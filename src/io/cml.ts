@@ -114,8 +114,12 @@ export function readCml(text: string): Contents | null {
   let next = 1;
   const hTotal = new Map<number, number>();
   const singletMark = new Set<number>();
-  // (the molecules with an atom with no spinMultiplicity: such a file gives it only where it means something)
-  const spinless = new Set<Element | null>();
+  // (the molecules and elements with an atom with no spinMultiplicity: such a file gives it only where it means something)
+  // (keyed by molecule and element: an unmarked carbon beside a marked one says the file marks only
+  // what it means; an unmarked oxygen says nothing about the carbons)
+  const spinless = new Set<string>();
+  const molKey = new Map<Element | null, number>();
+  const keyOf = (m: Element | null, z: number) => { if (!molKey.has(m)) molKey.set(m, molKey.size); return `${molKey.get(m)}:${z}`; };
   const molOf = new Map<number, Element | null>();
   for (const a of all(root, 'atom')) {
     // An atom without 2D coordinates can't be put anywhere (not at 0,0: Number(null) is 0; review
@@ -151,7 +155,7 @@ export function readCml(text: string): Contents | null {
     if (a.getAttribute('spinMultiplicity')?.trim() === '1') { singletMark.add(id); molOf.set(id, mol); }
     // (a heavy atom with neither mark, in this molecule: the file gives spin only where it means
     // something; a hydrogen atom left plain says nothing)
-    else if (!a.hasAttribute('spinMultiplicity') && !a.hasAttribute('radical') && z !== 1) spinless.add(mol);
+    else if (!a.hasAttribute('spinMultiplicity') && !a.hasAttribute('radical') && z !== undefined && z !== 1) spinless.add(keyOf(mol, z));
   }
   if (!atoms.length) return null;
   for (const b of all(root, 'bond')) {
@@ -186,7 +190,7 @@ export function readCml(text: string): Contents | null {
     if (a.charge || a.radical || a.label) continue;
     // (a file that gives spinMultiplicity on some atoms only marks its singlets: hydrogens it doesn't
     // state, as Chem4Word re-saves a carbene, are then worked out for the singlet)
-    const some = spinless.has(molOf.get(id) ?? null);
+    const some = spinless.has(keyOf(molOf.get(id) ?? null, a.z));
     if ((some || n !== undefined) && (spinOneIsSinglet(a.z, used, some ? ownUsed : used, some) || (a.z === 6 && aromatic && n === drawn && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
   }
   for (const [id, n] of hTotal) {

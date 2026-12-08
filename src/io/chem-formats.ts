@@ -777,8 +777,8 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   const groupOf = new Map<number, string>();
   const hTotal = new Map<number, number>();
   const singletMark = new Set<number>();
-  // (an atom with no spinMultiplicity: the file gives it only where it means something)
-  let spinless = false;
+  // (the elements with an atom with no spinMultiplicity: the file gives it to them only where it means something)
+  const spinless = new Set<string>();
   let placeless = 0;
   const vals = new Map<number, number>();
   const addAtoms = (owner: Element) => {
@@ -822,7 +822,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         const hc = parseInt(r.hydrogenCount ?? '', 10);
         if (hc >= 0) hTotal.set(atoms.length, hc);
         if (!r.radical && r.spinMultiplicity?.trim() === '1') singletMark.add(atoms.length);
-        else if (!r.radical && !r.spinMultiplicity && sym !== 'H' && sym !== 'D' && sym !== 'T') spinless = true;
+        else if (!r.radical && !r.spinMultiplicity && sym !== 'H' && sym !== 'D' && sym !== 'T') spinless.add(sym);
         // Marvin's mrvValence: the atom's whole valence, as a molfile's (ChemAxon, Marvin Documents format)
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);
@@ -949,16 +949,18 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     atoms[i].hCount = Math.max(0, n - drawn);
   }
   // CML's spinMultiplicity 1 is every ordinary atom's: it is a singlet only on a neutral carbon whose bonds and stated hydrogens use exactly two valences (:CH2), or three with no hydrogen where its bonds are aromatic (an N-heterocyclic carbene)
-  // (or, in a file that gives spinMultiplicity on some atoms only, any neutral C, Si, N or P it
-  // marks that uses no more than a singlet's valence, its bonds to metals left out: spinOneIsSinglet)
+  // (or, in a file that gives spinMultiplicity to only some atoms of an element, any neutral C, Si,
+  // N or P it marks that uses no more than a singlet's valence, its bonds to metals left out: spinOneIsSinglet)
   for (const i of singletMark) {
     const a = atoms[i];
-    if (!a || a.label || a.charge || a.rad || (!spinless && !hTotal.has(i))) continue;
+    // (an unmarked atom of the same element beside it: the file marks only what it means)
+    const some = !!a && spinless.has(a.sym);
+    if (!a || a.label || a.charge || a.rad || (!some && !hTotal.has(i))) continue;
     const z = elementNumber(a.sym);
     const sum = sums.get(i) ?? 0;
     const own = sum - (final.get(i) ?? []).reduce((t, k) => { const b = bonds[k]; const o = atoms[b.a === i ? b.b : b.a]; return t + (o && isMetal(elementNumber(o.sym) ?? 0) ? b.order : 0); }, 0);
     const used = sum + (a.hCount ?? 0);
-    if (spinOneIsSinglet(z, used, spinless ? own + (a.hCount ?? 0) : used, spinless)
+    if (spinOneIsSinglet(z, used, some ? own + (a.hCount ?? 0) : used, some)
       || (a.sym === 'C' && a.hCount === 0 && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));

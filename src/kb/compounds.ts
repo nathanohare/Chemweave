@@ -89,7 +89,7 @@ const PRESSURE = /^\s*(?:at|@|\/|\((?:\s*at\b)?)\s*(\d*\.?\d+)(?:\s*-\s*\d*\.?\d
  * vacuo"): the boiling point beside it is then not given as a value, only behind the "i", since it
  * isn't known to be at normal pressure. "3 mm capillary" is a length, not a pressure.
  */
-const PRESSURE_UNREAD = /\d\s*(?:mm\s*hg|mmhg|mm(?![a-z]|\s+[a-z])|torr|mtorr|m?bar\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi\b|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|vacuum|vacuo|reduced pressure/i;
+const PRESSURE_UNREAD = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*(?:mm\s*hg|mmhg|mm(?![a-z]|\s+[a-z])|torr|mtorr|m?bar\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi\b|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|10\s*[⁻−-]?\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]|vacuum|vacuo|reduced pressure/i;
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */

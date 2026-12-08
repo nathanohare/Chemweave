@@ -30,7 +30,7 @@ const SINGLET_USES: Record<number, number> = { 6: 2, 14: 2, 32: 2, 50: 2, 7: 1, 
  * Whether a CML atom's spinMultiplicity="1" is a singlet (a carbene, a silylene, a nitrene). The
  * schema makes 1 every ordinary atom's, so where a file gives it on every atom it says nothing,
  * and is read as a singlet only where the atom's bonds and stated hydrogens `used` leave exactly
- * the singlet's valence; where the file gives it on some atoms only, it marks them, and any
+ * the singlet's valence; where the file gives it to some atoms of an element and not others, it marks them, and any
  * neutral one using no more than that valence (`own`: its bonds to metals left out, as a Fischer
  * carbene's to its metal; its hydrogens, when the file states them) is a singlet.
  */

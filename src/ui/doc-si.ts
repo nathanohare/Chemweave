@@ -453,7 +453,7 @@ export class DocSiPanel {
     // a link the document came with is read only when the person asks (see allowedSi)
     if (!siReadAllowed(link, si)) {
       const p = el('p', 'muted', `Linked to the SI project at ${short(link.path, 80)}, not read yet. `);
-      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { allowSiRead(link.path); void this.ui.update(false, false, true).then(() => this.refresh()); }));
+      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { void this.ui.mayRead(link).then((ok) => (ok ? this.ui.update(false, false, true) : undefined)).then(() => this.refresh()); }));
       this.body.replaceChildren(p);
       return;
     }

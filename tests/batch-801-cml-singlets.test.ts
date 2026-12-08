@@ -40,13 +40,25 @@ describe('a carbene that another program saved again', () => {
     expect(readCml(text)!.atoms[1].radical).toBeUndefined();
   });
 
-  it('keeps a Fischer carbene on its metal, and a carbene carbon with one bond', () => {
-    // Cl2C(:)=Fe: the carbon's bond to iron is left out of the singlet's valence
-    const fischer = doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1" hydrogenCount="0"/><cml:atom id="a2" elementType="Cl" x2="-20" y2="10"/><cml:atom id="a3" elementType="Cl" x2="-20" y2="-10"/><cml:atom id="a4" elementType="Fe" x2="20" y2="0"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/><cml:bond atomRefs2="a1 a3" order="S"/><cml:bond atomRefs2="a1 a4" order="D"/></cml:bondArray></cml:molecule>');
-    expect(readCml(fischer)!.atoms[0].radical).toBe('singlet');
-    // CH3–C(:)H drawn as a bare C with one bond and its hydrogen stated
-    const bare = doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" hydrogenCount="3"/><cml:atom id="a2" elementType="C" x2="20" y2="0" spinMultiplicity="1" hydrogenCount="1"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule>');
-    expect(readCml(bare)!.atoms[1].radical).toBe('singlet');
+  it('keeps a Fischer carbene on its metal, and a carbene carbon with one bond, through both CML writers', async () => {
+    // Cl2C(:)=Fe, and CH3–C(:)H: each singlet carries radical="divalent1", which says so whatever its bonds
+    const fischer = contents([atom(1, 6, 0, 0, { radical: 'singlet' }), atom(2, 17, -20, 10), atom(3, 17, -20, -10), atom(4, 26, 20, 0)], [bond(10, 1, 2), bond(11, 1, 3), bond(12, 1, 4, 2)]);
+    expect(readCml(writeCml(fischer, 'g1'))!.atoms[0].radical).toBe('singlet');
+    const bare = contents([atom(1, 6, 0, 0), atom(2, 6, 20, 0, { radical: 'singlet' })], [bond(10, 1, 2)]);
+    expect(readCml(writeCml(bare, 'g1'))!.atoms[1].radical).toBe('singlet');
+    const { Doc } = await import('../src/model');
+    const { writeCmlFile } = await import('../src/io/chem-formats');
+    const d = new Doc();
+    d.edit('Draw', () => { const c = d.addAtom(0, 0, 6, { radical: 'singlet' }); for (const [x, y] of [[-20, 10], [-20, -10]]) d.addBond(c.id, d.addAtom(x, y, 17).id, 1); d.addBond(c.id, d.addAtom(20, 0, 26).id, 2); });
+    expect(readScene('cml', writeCmlFile(d).text)!.mols[0].atoms[0].rad).toBe(1);
+  });
+
+  it('does not take a marked methyl or CH2 for a carbene where only another element is unmarked', () => {
+    // CH3–CH2–OH with spinMultiplicity 1 on the carbons and none on the oxygen, no hydrogenCount
+    const text = doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1"/><cml:atom id="a2" elementType="C" x2="20" y2="0" spinMultiplicity="1"/><cml:atom id="a3" elementType="O" x2="40" y2="0"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/><cml:bond atomRefs2="a2 a3" order="S"/></cml:bondArray></cml:molecule>');
+    expect(readCml(text)!.atoms.map((a) => a.radical)).toEqual([undefined, undefined, undefined]);
+    const plain = text.replace(/cml:/g, '').replace(/<\?xml[^>]*>/, '').replace(/ xmlns:c4w="[^"]*"/, '').replace('xmlns:cml=', 'xmlns=').replace(/<c4w:customXmlPartGuid>g1<\/c4w:customXmlPartGuid>/, '');
+    expect(readScene('cml', plain)!.mols[0].atoms.map((a) => a.rad)).toEqual([undefined, undefined, undefined]);
   });
 
   it('still reads spinMultiplicity 1 on every atom as nothing but on a carbene', () => {
