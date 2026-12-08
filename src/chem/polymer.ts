@@ -115,10 +115,10 @@ export function repeatLabelPlace(s: Shape, size: number, width: number): Vec {
   let low = s.y2 >= s.y1 ? { x: s.x2, y: s.y2 } : { x: s.x1, y: s.y1 };
   // outward is away from the lips; the text hangs just below the end
   let out = { x: -lip.x, y: -lip.y };
-  // a pair drawn as one shape, its own half opening to the right (drawn from the bottom up): the label
-  // goes by the other half, 0.6 of the spine's length along the lips, which closes to the left, as ChemDraw
-  // puts it on the closing bracket (setRepeatGroup), not on the opening one
-  if (s.pair && lip.x > 0.5) {
+  // a pair drawn as one shape, its own half opening to the right (drawn from the bottom up, at any slant: its
+  // lips have any rightward part): the label goes by the other half, 0.6 of the spine's length along the lips,
+  // which closes to the left, as ChemDraw puts it on the closing bracket (setRepeatGroup), not on the opening one
+  if (s.pair && lip.x > 1e-9) {
     const gap = Math.hypot(s.x2 - s.x1, s.y2 - s.y1) * 0.6;
     low = { x: low.x + lip.x * gap, y: low.y + lip.y * gap };
     out = lip;

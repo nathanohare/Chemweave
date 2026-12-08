@@ -432,16 +432,39 @@ describe('Expanding a label whose atoms have hydrogens its text does not write',
 
 describe('The repeat label of a bracket pair drawn from the bottom up', () => {
   const pair = (which: 0 | 1) => ({ ...bracketsAround({ x1: 0, y1: 0, x2: 40, y2: 30 }, 'square')[which], id: 1, pair: true, repeat: 'n' });
+  /** The lower end of a pair's other (closing) half: its spine moved 0.6 of its length along the lips, as the pair is drawn. */
+  const closingEnd = (s: { x1: number; y1: number; x2: number; y2: number }) => {
+    const l = Math.hypot(s.x2 - s.x1, s.y2 - s.y1), lip = { x: -(s.y2 - s.y1) / l, y: (s.x2 - s.x1) / l };
+    const ends = [{ x: s.x1 + lip.x * l * 0.6, y: s.y1 + lip.y * l * 0.6 }, { x: s.x2 + lip.x * l * 0.6, y: s.y2 + lip.y * l * 0.6 }];
+    return ends[0].y >= ends[1].y ? ends[0] : ends[1];
+  };
 
   it('goes by the closing half, on the right, not by the opening half', () => {
     // the left bracket of bracketsAround runs from the bottom up, its lips pointing right; the other half is drawn 0.6 of its length (18) to the right of it
-    const at = repeatLabelPlace(pair(0), 8, 5);
-    expect(at.x).toBeGreaterThan(18);
+    const s = pair(0);
+    const at = repeatLabelPlace(s, 8, 5);
+    const end = closingEnd(s);
+    // (just outside the closing half's lower end, within a label's height of it)
+    expect(at.x).toBeGreaterThanOrEqual(end.x);
+    expect(Math.hypot(at.x - end.x, at.y - end.y)).toBeLessThan(8);
   });
 
   it('is still outside the bracket when the pair is drawn from the top down', () => {
     const at = repeatLabelPlace(pair(1), 8, 5);
     expect(at.x).toBeGreaterThan(40);
+  });
+
+  it('goes by the closing half of a slanted pair too, in a saved ChemDraw file', async () => {
+    // (a pair whose spine rises from (0, 10) to (40, 0), its lips pointing down and a little to the right)
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const shape = { kind: 'bracket' as const, bracket: 'square' as const, pair: true, repeat: 'n', x1: 0, y1: 10, x2: 40, y2: 0 };
+    const d = new Doc();
+    d.edit('bracket', () => { d.addShape(shape as never); });
+    const text = writeCdxml(d, { name: 'slant.cdxml', textMeasure: (t, size) => t.length * size * 0.5 });
+    const p = /Name="bracketusage"><t p="([-\d.]+) ([-\d.]+)"/.exec(text);
+    expect(p).not.toBeNull();
+    const end = closingEnd(shape);
+    expect(Math.hypot(Number(p![1]) - end.x, Number(p![2]) - end.y)).toBeLessThan(8);
   });
 });
 
