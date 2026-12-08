@@ -186,12 +186,6 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
 
   const list = document.createElement('div');
   list.className = 'palette-list';
-  if (!palettes.length) {
-    const none = document.createElement('p');
-    none.className = 'muted';
-    none.textContent = 'No custom palettes yet. Start an empty palette, or add a preset row below.';
-    list.append(none);
-  }
   palettes.forEach((p, i) => {
     const row = document.createElement('div');
     row.className = 'palette-edit-row';
@@ -333,7 +327,7 @@ function fillDialog(d: HTMLDialogElement): void {
   d.replaceChildren();
   const h = document.createElement('h2');
   h.textContent = 'Color Palettes';
-  addInfo(h, 'Rows of colors shown in every color menu, in every mode. Click a color to change it; × removes it.');
+  addInfo(h, 'Rows of colors shown in every color menu, in every mode. Start an empty palette or add a preset row. Click a color to change it; × removes it.');
   const host = document.createElement('div');
   renderPaletteEditor(host);
   const foot = document.createElement('div');

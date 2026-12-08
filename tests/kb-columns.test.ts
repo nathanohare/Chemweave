@@ -38,7 +38,7 @@ describe('Knowledge Base column layout', () => {
 // ---- the window: right-click a heading, columns kept per table
 import { afterEach } from 'vitest';
 import type { KbLayout } from '../src/kb/tables';
-import { BUILT_IN_TABLES } from '../src/kb/data';
+import { BUILT_IN_TABLES, LATER_ROWS } from '../src/kb/data';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
 
 describe('Knowledge Base headings', { timeout: 30000 }, () => {
@@ -59,6 +59,23 @@ describe('Knowledge Base headings', { timeout: 30000 }, () => {
     th.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     [...document.querySelectorAll<HTMLButtonElement>('.context-menu button')].find((b) => b.textContent?.startsWith(label))!.click();
   };
+
+  it('keeps each physical constant citation in a focusable source detail', async () => {
+    await open({});
+    const rows = [...BUILT_IN_TABLES[0].rows, ...await LATER_ROWS[0].rows()];
+    const displayed = [...document.querySelectorAll<HTMLElement>('.kb-window tbody tr')].slice(0, 2);
+    expect(displayed).toHaveLength(2);
+    for (const row of displayed) {
+      const name = row.querySelector<HTMLElement>('td[data-col="name"]')!.textContent;
+      const source = rows.find((r) => r.name === name)!.sources;
+      const icon = row.querySelector<HTMLElement>('td[data-col="sources"] .info-icon')!;
+      expect(icon.dataset.tip).toBe(source);
+      expect(icon.tabIndex).toBe(0);
+      icon.click();
+      expect(icon.getAttribute('aria-expanded')).toBe('true');
+      expect(document.querySelector('[role="tooltip"]')!.textContent).toBe(source);
+    }
+  });
 
   it('moves a column from the right-click menu and keeps the order for the table', async () => {
     const saved: Record<string, KbLayout> = {};

@@ -100,6 +100,39 @@ it('tests the AI connection again on Save after a failed test, with nothing chan
   expect(vi.mocked(ask).mock.calls.at(-1)![2]?.note).toMatch(/^Linked/);
 });
 
+it('disables fixed edge appearance controls while preserving their values', async () => {
+  vi.mocked(ask).mockResolvedValueOnce(null);
+  const open = shell<() => Promise<void>>(shellFunction('canvasViewSettings'), 'canvasViewSettings', {
+    pageLook: DEFAULT_SETTINGS.pageLook, orientPrefs: DEFAULT_SETTINGS.orient, PAPER,
+    defaultPage: null, rulerPrefs: { units: 'in' }, ask,
+    docMode: null, showGuides: () => {}, setPageLook: () => {}, setOrient: () => {}, storeSettings: () => {},
+  });
+  await open();
+  const fields = vi.mocked(ask).mock.calls[0][1];
+  const realAsk = (await vi.importActual<typeof import('../src/ui/ask')>('../src/ui/ask')).ask;
+  const result = realAsk('Page Grid', fields);
+  const dialog = document.querySelector('dialog.ask')!;
+  const edges = dialog.querySelector<HTMLInputElement>('[data-field="edges"] input')!;
+  const names = ['wallStyle', 'wallWidth', 'hatchSpacing', 'hatchLength', 'hatchWidth', 'hatchAngle', 'hatchCorner'];
+  const controls = names.map((name) => dialog.querySelector<HTMLSelectElement>(`[data-field="${name}"] select`)!);
+  const paste = dialog.querySelector<HTMLSelectElement>('[data-field="pasteAtWall"] select')!;
+  const saved = controls.map((control) => control.value);
+
+  expect(edges.checked).toBe(false);
+  expect(controls.every((control) => control.disabled)).toBe(true);
+  expect(paste.disabled).toBe(false);
+  edges.checked = true;
+  edges.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(controls.every((control) => !control.disabled)).toBe(true);
+  controls[0].value = 'line';
+  edges.checked = false;
+  edges.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(controls.every((control) => control.disabled)).toBe(true);
+  dialog.querySelector('form')!.requestSubmit();
+  const values = await result;
+  expect(names.map((name) => values![name])).toEqual(['line', ...saved.slice(1)]);
+});
+
 it.each([false, true])('keeps all fixed page settings when changing ruler units (landscape %s)', async (wide) => {
   const letter = PAPER.find((p) => p.name === 'letter')!;
   const fixed: PageSetup = { name: letter.name, w: wide ? letter.h : letter.w, h: wide ? letter.w : letter.h,

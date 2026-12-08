@@ -58,6 +58,7 @@ import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCa
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
+import { nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
 import { paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
@@ -68,7 +69,7 @@ import { dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction,
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
-import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
+import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
 import { nmrAutoPredict, nmrRange, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
@@ -889,7 +890,11 @@ const MAIN_ITEMS: string[] = [
   'pal:tpl-conformers', 'pal:tpl-projections',
 ];
 
-const periodicTable = new PeriodicTable((z) => editor.pickElement(z), () => editor.element);
+let periodicTableInvoked = false;
+const periodicTable = new PeriodicTable((z) => editor.pickElement(z), () => editor.element, () => {
+  periodicTableInvoked = true;
+  if (!welcomeCard.hidden) $('#welcome-close').click();
+});
 const toolbar = new Toolbar($<HTMLDivElement>('#tools'), TOOL_GROUPS, (name) => {
   if (name === OWN_ADD) { void saveTemplate(); return; }
   if (name === LIGAND_LIBRARY_OPEN) { openLigandLibrary(); return; }
@@ -5193,7 +5198,7 @@ async function mapAtomsCommand(): Promise<void> {
     ...(arrow !== undefined ? [{ name: 'which', label: 'Map', value: 'step', options: [{ value: 'step', label: 'The selected reaction step' }, { value: 'all', label: 'Every step in the drawing' }] }] : []),
     { name: 'numbers', label: 'Show the map numbers beside the atoms', type: 'checkbox', value: mapChoice.numbers },
     { name: 'look', label: 'Map number boxes', value: docMapLook(doc.style).look, options: MAP_LOOKS.map((l) => ({ value: l.value, label: l.label })) },
-    { name: 'colours', label: 'Color each atom and its matching product atom the same', type: 'checkbox', value: mapChoice.colours },
+    { name: 'colours', label: 'Give matching reactant and product atoms the same color', type: 'checkbox', value: mapChoice.colours },
     { name: 'bonds', label: 'Mark bonds made (green) and broken (red)', type: 'checkbox', value: mapChoice.bonds },
   ], { ok: 'Map', note: 'Atoms are paired the way Animate Reaction pairs them. To change a pair, pair it manually in Animate Reaction and map again. Map numbers are included in copied reaction SMILES and RXN files.' });
   if (!got || here.left()) return;
@@ -8132,11 +8137,13 @@ async function pickFolder(start = ''): Promise<string | null> {
 /** Chemistry > Compound Library > Library Location: on this computer, or in a folder (to use it on other computers, or share it). */
 async function libraryLocation(): Promise<void> {
   const lib = await useLibrary();
-  const where = await lib.place.where().catch(() => '');
   if (!isTauri()) {
-    await ask('Library Location', [], { ok: 'Close', noCancel: true, note: `Your library is kept in this browser's storage for the page (${where}). In the desktop app it can be kept in a folder instead, such as one in OneDrive, to use it on other computers or share it with your group.` });
+    const pending = ask('Library Location', [], { ok: 'Close', noCancel: true, note: 'Your library is stored in this browser. In the desktop app, you can store it in a shared folder, such as OneDrive.' });
+    [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('library-location');
+    await pending;
     return;
   }
+  const where = await lib.place.where().catch(() => '');
   const choice = await readPlaceChoice(keepStore());
   const got = await ask('Library Location', [{
     name: 'place', label: 'Keep it', value: choice.folder ? 'folder' : 'here',
@@ -16093,9 +16100,11 @@ function nmrSettingsPreview(v: Record<string, string>, was: PeakLabels): HTMLEle
   const box = document.createElement('div');
   box.className = 'nmr-set-preview';
   const pic = (title: string, svg: string) => { const f = document.createElement('figure'); const c = document.createElement('figcaption'); c.textContent = title; f.innerHTML = svg; f.append(c); f.setAttribute('aria-label', title); return f; };
+  const sample = sampleSpectrumData(sf, false);
+  const previewSize = spectrumPreviewSize(sample, pl);
   box.append(
-    pic('Peak labels (ethyl acetate)', spectrumSvg(sampleSpectrumData(sf, false), { w: 240, h: 170, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: pl, trace })),
-    pic('A pasted report against the prediction', spectrumSvg(sampleSpectrumData(sf, true), { w: 240, h: 150, hi: 4.6, lo: 0.8, labels: false, hotRow: null, overlay: true, compare, trace })),
+    pic('Peak labels (ethyl acetate)', spectrumSvg(sample, { ...previewSize, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: pl, trace, yZoom: 1 })),
+    pic('A pasted report against the prediction', spectrumSvg(sampleSpectrumData(sf, true), { w: 240, h: 150, hi: 4.6, lo: 0.8, labels: false, hotRow: null, overlay: true, compare, trace, yZoom: 1, legendSpace: true })),
   );
   return box;
 }
@@ -17097,13 +17106,17 @@ function showAnalysisList(): void {
 
 /** The NMR commands on the Canvas ribbon: bring the Analysis list into view, then act on the first structure's NMR section (once the panel has it). */
 function nmrRibbon(act: Parameters<NmrPanel['ribbon']>[0]): void {
-  if (!nmrHere) { flash('NMR prediction is available only in the desktop app (Windows, Mac and Linux).'); return; }
+  const blocked = nmrCommandBlock(act, nmrHere, chem);
+  if (blocked) {
+    void ask(blocked.title, [], { ok: 'Close', noCancel: true, note: blocked.message });
+    return;
+  }
   showAnalysisList();
   let tries = 0;
   const go = () => {
     if (nmrPanel.ribbon(act)) return;
     if (++tries < 30) { setTimeout(go, 100); return; }
-    flash('Select a structure to predict its NMR spectrum.');
+    void ask(nmrCommandTitle(act), [], { ok: 'Close', noCancel: true, note: 'Select a structure, then run this command again.' });
   };
   go();
 }
@@ -20555,13 +20568,13 @@ async function canvasViewSettings(): Promise<void> {
     { name: 'ghost', label: 'Outline adjacent pages where drawing adds pages', type: 'checkbox', value: String(pl.ghost) },
     { name: 'edges', label: 'Show fixed page edges', type: 'checkbox', value: String(pl.edges),
       help: 'Draws a bold line where content cannot cross the page grid (configured in File ▸ Page Setup or by right-clicking a page edge).' },
-    { name: 'wallStyle', label: 'Fixed edge appearance', value: pl.wallStyle, options: [{ value: 'hatch', label: 'Bold line, hatched on the outside' }, { value: 'line', label: 'Bold line' }] },
-    { name: 'wallWidth', label: 'Fixed edge line thickness', value: String(pl.wallWidth), options: px([1.5, 2, 2.2, 2.5, 3, 4], pl.wallWidth) },
-    { name: 'hatchSpacing', label: 'Hatching: gap between strokes', value: String(pl.hatchSpacing), options: px([4, 5, 6, 7, 8, 10, 12, 14], pl.hatchSpacing) },
-    { name: 'hatchLength', label: 'Hatching: stroke length', value: String(pl.hatchLength), options: px([4, 5, 6, 7, 8, 10, 12, 16], pl.hatchLength) },
-    { name: 'hatchWidth', label: 'Hatching: stroke width', value: String(pl.hatchWidth), options: px([0.5, 0.75, 1, 1.25, 1.5, 2], pl.hatchWidth) },
-    { name: 'hatchAngle', label: 'Hatching: slant angle', value: String(pl.hatchAngle), options: [{ value: '45', label: '45° (/)' }, { value: '135', label: '45° (\\)' }, { value: '60', label: '60° (steep /)' }, { value: '120', label: '60° (steep \\)' }, { value: '30', label: '30° (shallow /)' }, { value: '150', label: '30° (shallow \\)' }] },
-    { name: 'hatchCorner', label: 'Hatching at corners', value: pl.hatchCorner, options: [{ value: 'wrap', label: 'Continue around the corner' }, { value: 'mirror', label: 'Chevron at the corner' }] },
+    { name: 'wallStyle', label: 'Fixed edge appearance', value: pl.wallStyle, disabledWhen: (v) => v.edges !== 'true', options: [{ value: 'hatch', label: 'Bold line, hatched on the outside' }, { value: 'line', label: 'Bold line' }] },
+    { name: 'wallWidth', label: 'Fixed edge line thickness', value: String(pl.wallWidth), disabledWhen: (v) => v.edges !== 'true', options: px([1.5, 2, 2.2, 2.5, 3, 4], pl.wallWidth) },
+    { name: 'hatchSpacing', label: 'Hatching: gap between strokes', value: String(pl.hatchSpacing), disabledWhen: (v) => v.edges !== 'true', options: px([4, 5, 6, 7, 8, 10, 12, 14], pl.hatchSpacing) },
+    { name: 'hatchLength', label: 'Hatching: stroke length', value: String(pl.hatchLength), disabledWhen: (v) => v.edges !== 'true', options: px([4, 5, 6, 7, 8, 10, 12, 16], pl.hatchLength) },
+    { name: 'hatchWidth', label: 'Hatching: stroke width', value: String(pl.hatchWidth), disabledWhen: (v) => v.edges !== 'true', options: px([0.5, 0.75, 1, 1.25, 1.5, 2], pl.hatchWidth) },
+    { name: 'hatchAngle', label: 'Hatching: slant angle', value: String(pl.hatchAngle), disabledWhen: (v) => v.edges !== 'true', options: [{ value: '45', label: '45° (/)' }, { value: '135', label: '45° (\\)' }, { value: '60', label: '60° (steep /)' }, { value: '120', label: '60° (steep \\)' }, { value: '30', label: '30° (shallow /)' }, { value: '150', label: '30° (shallow \\)' }] },
+    { name: 'hatchCorner', label: 'Hatching at corners', value: pl.hatchCorner, disabledWhen: (v) => v.edges !== 'true', options: [{ value: 'wrap', label: 'Continue around the corner' }, { value: 'mirror', label: 'Chevron at the corner' }] },
     { name: 'pasteAtWall', label: 'Pasting beyond a fixed edge', value: pl.pasteAtWall, options: [{ value: 'ask', label: 'Ask each time' }, { value: 'pages', label: 'Move inside, adding pages' }, { value: 'wrap', label: 'Wrap structures at the page edge' }] },
 
     { name: 'hNav', label: 'Document Map, edge arrows and dot grid', type: 'heading', value: '', sec: 'navigation' },
@@ -20693,6 +20706,7 @@ function showStartView(): void {
  * "Don't show this again" is ticked on it (a browser has no installer or first-run step to explain the app).
  */
 function showWelcome(): void {
+  if (periodicTableInvoked) return;
   const web = !isTauri();
   if (web ? welcomeOff : welcomed) { showStartView(); return; }
   if (doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;

@@ -42,7 +42,9 @@ export interface DrawOpts { w: number; h: number; hi: number; lo: number; labels
   /** The range being dragged out (shaded). */
   band?: PpmRange | null;
   /** The trace color (Settings ▸ NMR Prediction when left out). */
-  trace?: TraceColor }
+  trace?: TraceColor;
+  /** Reserve space for the comparison legend in the Settings preview. */
+  legendSpace?: boolean }
 
 /** Between the baseline and the x-axis line, px, so the two never overlap. */
 const BASE_GAP = 4;
@@ -172,6 +174,21 @@ function labelBand(items: { lines: string[] }[], p: PeakLabels, h: number): numb
   return Math.max(...items.map((x) => x.lines.length)) * lh + 6;
 }
 
+/** A preview large enough for the selected label size and placement. */
+export function spectrumPreviewSize(d: SpectrumData, p: PeakLabels): { w: number; h: number } {
+  const items = peakLines(d, p, d.spec?.sf ?? 400).filter((x) => x.lines.length);
+  if (!items.length) return { w: 240, h: 170 };
+  const cw = p.size * 0.56, lh = p.size * 1.2;
+  const lengths = items.map((x) => p.place === 'top'
+    ? x.lines.join(', ').length
+    : p.place === 'upright' ? x.lines.join(' · ').length : Math.max(...x.lines.map((line) => line.length)));
+  const width = p.place === 'upright' ? items.length * lh + p.size : lengths.reduce((a, b) => a + b, 0) * cw + (items.length - 1) * 6;
+  const height = p.place === 'upright'
+    ? (Math.max(...lengths) * cw + 8) / 0.45 + 20
+    : Math.max(...items.map((x) => x.lines.length)) * lh + 75;
+  return { w: Math.max(240, Math.ceil(width + 12)), h: Math.max(170, Math.ceil(height)) };
+}
+
 /** The sample Settings ▸ NMR Prediction draws its preview with: ethyl acetate in CDCl₃, δ 4.12 (q,
  *  J = 7 Hz, 2H, OCH₂), 2.05 (s, 3H, COCH₃), 1.26 (t, J = 7 Hz, 3H, CH₂CH₃) (Fulmer, G. R. et al.,
  *  Organometallics 2010, 29, 2176–2179, doi:10.1021/om100106e, Table 1: ethyl acetate in CDCl₃,
@@ -206,10 +223,11 @@ export function spectrumSvg(d: SpectrumData, o: DrawOpts & { overlay?: boolean }
   const cmp: CompareMode = ov ? o.compare ?? 'inverted' : 'inverted';
   const split = ov && cmp !== 'overlay';
   const mid = split ? top + (o.h - top - bot) / 2 : 0;
+  const legend = ov && o.legendSpace ? 16 : 0;
   // predicted band: base line and height (upward; downward under the measured list when inverted)
   // (the baseline sits BASE_GAP px above the x-axis line)
   // (and, one above the other, BASE_GAP px from the line between the two)
-  const pBase = split && cmp === 'inverted' ? mid + BASE_GAP : o.h - bot - BASE_GAP, pH = split ? o.h - bot - 2 * BASE_GAP - mid : o.h - top - bot - BASE_GAP, pDir = split && cmp === 'inverted' ? 1 : -1;
+  const pBase = split && cmp === 'inverted' ? mid + BASE_GAP : o.h - bot - BASE_GAP, pH = (split ? o.h - bot - 2 * BASE_GAP - mid : o.h - top - bot - BASE_GAP) - legend, pDir = split && cmp === 'inverted' ? 1 : -1;
   const mk = Math.max(0.1, o.measScale ?? 1);
   const xs = (v: number) => ((o.hi - v) / (o.hi - o.lo)) * o.w;
   // the window's intensity: the tallest peak in the fitted range at 3/4 of the height, times yZoom
@@ -262,7 +280,7 @@ export function spectrumSvg(d: SpectrumData, o: DrawOpts & { overlay?: boolean }
     if (!any) s += `<text x="${(o.w / 2).toFixed(1)}" y="${((top + o.h - bot) / 2).toFixed(1)}" text-anchor="middle" class="sp-tick sp-empty">${esc(o.emptyNote)}</text>`;
   }
   if (ov) {
-    const mBase = split ? mid - BASE_GAP : o.h - bot - BASE_GAP, mH = split ? mid - BASE_GAP - top : o.h - bot - BASE_GAP - top;
+    const mBase = split ? mid - BASE_GAP : o.h - bot - BASE_GAP, mH = (split ? mid - BASE_GAP - top : o.h - bot - BASE_GAP - top) - legend;
     if (ov.spec) {
       const { col, ymax: auto } = columns(ov.spec, o, yz !== undefined);
       const ymax = yz !== undefined ? specTop(ov.spec) : auto;
@@ -765,11 +783,11 @@ function drawPeakLabels(items: { ppm: number; row: number; lines: string[] }[], 
   let right = -Infinity;
   for (const it of shown) {
     const w = width(it);
-    const x = Math.max(it.x, right + w / 2 + 6, w / 2);
+    const x = Math.max(it.x, right + w / 2 + 6, w / 2 + 0.1);
     xsPlaced.push(x);
     right = x + w / 2;
   }
-  for (let k = shown.length - 1, edge = o.w; k >= 0; k--) {
+  for (let k = shown.length - 1, edge = o.w - 0.1; k >= 0; k--) {
     const w = width(shown[k]);
     xsPlaced[k] = Math.min(xsPlaced[k], edge - w / 2);
     edge = xsPlaced[k] - w / 2 - 6;

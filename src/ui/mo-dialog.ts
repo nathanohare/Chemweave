@@ -614,7 +614,7 @@ export function askMo(
 
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     addInfo($('h2'), 'On the canvas, orbital levels can be dragged up or down, clicked to add or remove electrons, and double-clicked to rename.');
-    addInfo($('.mo-mix-head'), 'With 2s–2p mixing, the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it, σ lies below π, as in O₂ and F₂.');
+    addInfo($('.mo-mix-head'), 'With 2s–2p mixing, the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it, σ lies below π, as in O₂ and F₂. This option requires both atoms to have more than one orbital.');
 
     const canvas = $<HTMLCanvasElement>('.plate-preview');
     canvas.hidden = !preview;
@@ -654,7 +654,7 @@ export function askMo(
       const canMix = !isMol && !isCustom && !!A && !!B && !A.orbital && !B.orbital && A.orbitals.length > 1 && B.orbitals.length > 1;
       mixRow.hidden = isMol || isCustom;
       mixInp.disabled = !canMix;
-      mixInp.checked = sides.mixing;
+      mixInp.checked = canMix && sides.mixing;
 
       const counts = moCounts(spec.levels);
       elecInp.max = String(2 * counts.moOrbitals);

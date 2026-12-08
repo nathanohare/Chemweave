@@ -293,7 +293,7 @@ const MINUTE_CHOICES = [0, 1, 2, 5, 10, 15, 30];
 /** File > Versions and Recovery > AutoSave and Recovery Options. */
 export async function optionsDialog(p: KeepPrefs, where: string, desktop: boolean): Promise<KeepPrefs | null> {
   const pending = ask('AutoSave and Recovery Options', [
-    { name: 'autoSave', label: 'AutoSave: automatically save files that have already been saved (File ▸ AutoSave turns it on or off per file)', type: 'checkbox', value: String(p.autoSave) },
+    { name: 'autoSave', label: 'AutoSave files that have already been saved', type: 'checkbox', value: String(p.autoSave) },
     { name: 'autoSaveSeconds', label: 'AutoSave after the last change', type: 'number', value: String(p.autoSaveSeconds), unit: 'seconds' },
     { name: 'recoveryMinutes', label: 'Copy unsaved work for recovery', value: String(MINUTE_CHOICES.includes(p.recoveryMinutes) ? p.recoveryMinutes : 2),
       options: MINUTE_CHOICES.map((m) => ({ value: String(m), label: m === 0 ? 'Never' : m === 1 ? 'Every minute' : `Every ${m} minutes` })) },
@@ -310,7 +310,7 @@ export async function optionsDialog(p: KeepPrefs, where: string, desktop: boolea
       { name: 'lockFiles', label: 'Create a hidden lock file for open files, like Word, so others can see they\'re in use', type: 'checkbox' as const, value: String(p.lockFiles) },
       { name: 'warnOpenElsewhere', label: 'Warn me when an open file is also open elsewhere, or OneDrive creates a conflict copy', type: 'checkbox' as const, value: String(p.warnOpenElsewhere) },
     ] : []),
-  ], { ok: 'Save', note: `A Save always adds a version. Recovery copies and versions are kept in ${where}.` });
+  ], { ok: 'Save', note: `File ▸ AutoSave turns AutoSave on or off per file. A Save always adds a version. Recovery copies and versions are kept in ${where}.` });
   // room for the longer labels (the window is in the page as soon as ask() is called)
   [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('keep-options');
   const r = await pending;

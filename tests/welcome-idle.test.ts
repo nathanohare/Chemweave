@@ -20,6 +20,11 @@ describe('the welcome card', () => {
     expect(main).toMatch(/editor\.onChange = \(\) => \{ welcomeWatch\?\.\(\);/);
   });
 
+  it('is dismissed when the periodic table opens, including before the startup timer fires', () => {
+    expect(main).toMatch(/new PeriodicTable\([^]*?periodicTableInvoked = true;[^]*?if \(!welcomeCard\.hidden\) \$\('#welcome-close'\)\.click\(\);/);
+    expect(body).toMatch(/if \(periodicTableInvoked\) return;/);
+  });
+
   it('has a "Don\'t show this again" box, shown only in a browser', () => {
     const card = html.slice(html.indexOf('<section id="welcome"'), html.indexOf('</section>', html.indexOf('<section id="welcome"')));
     expect(card).toMatch(/<label class="[^"]*welcome-never[^"]*" hidden><input type="checkbox"> Don't show this again<\/label>/);

@@ -54,7 +54,8 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     const body = $<HTMLTableElement>('.plate-table').tBodies[0];
     // lane names and the eluent (caption) are rich text boxes, as the Energy Diagram window's names (F8b)
     const names = nameFields(() => redraw());
-    $('.plate-table-wrap').before(names.bar);
+    names.bar.setAttribute('aria-label', tlc ? 'Lane and eluent formatting' : 'Lane and caption formatting');
+    $('.plate-note-slot').parentElement!.before(names.bar);
     let note: RichName = { label: start.note, ...(start.noteRich ? { rich: start.noteRich } : {}) };
     const noteField = names.field(note, tlc ? 'Eluent' : 'Caption', (n) => { note = n; });
     noteField.el.dataset.placeholder = tlc ? '20% EtOAc/hexanes' : 'optional';

@@ -61,6 +61,7 @@ export function chooseRefsToInsert(groups: RefGroup[], byDoi: () => Promise<Refe
       }
       preview.replaceChildren(picked.length ? p : el('p', 'muted', 'Check the references to insert.'));
       ok.disabled = !picked.length;
+      ok.title = picked.length ? '' : 'Check a reference to insert it';
     };
     const fill = (gs: RefGroup[]) => {
       const kids: HTMLElement[] = [];
@@ -82,9 +83,9 @@ export function chooseRefsToInsert(groups: RefGroup[], byDoi: () => Promise<Refe
           l.title = shortLabel(r);
           kids.push(l);
         }
-        if (!g.refs.length) kids.push(el('p', 'muted small', 'No references.'));
+        if (!g.refs.length) kids.push(el('p', 'muted small', 'No references. Use By DOI… or Manage References… to add one.'));
       }
-      if (!all.length) kids.push(el('p', 'muted', 'No open document or presentation has references. Look one up by its DOI, or add references with Manage References.'));
+      if (!all.length) kids.push(el('p', 'muted', 'No references. Use By DOI… or Manage References… to add one.'));
       list.replaceChildren(...kids);
       show();
     };
