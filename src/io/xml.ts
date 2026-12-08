@@ -39,13 +39,17 @@ export function withoutDoctype(text: string): string {
   // the app before it was refused (review F626).
   // (found in the text itself, never in a lower-cased copy, whose length can differ: İ becomes two
   // characters; review of batch 03)
-  // (comments and CDATA sections are stepped over whole: "<!DOCTYPE x>" or "<!ENTITY" written as text
-  // in one is text, kept as it is; review of PR #1085)
+  // (comments, CDATA sections and processing instructions are stepped over whole: "<!DOCTYPE x>" or
+  // "<!ENTITY" written as text in one is text, kept as it is; one left unclosed is refused, so it can
+  // never hide a DOCTYPE from this scan that the parser would still read; review of PR #1085)
   const parts: string[] = [];
   let from = 0, at = 0;
-  for (let lt = text.indexOf('<!', at); lt >= 0; lt = text.indexOf('<!', at)) {
-    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) break; at = e + 3; continue; }
-    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) break; at = e + 3; continue; }
+  for (let lt = text.indexOf('<', at); lt >= 0; lt = text.indexOf('<', at)) {
+    const next = text[lt + 1];
+    if (next === '?') { const e = text.indexOf('?>', lt + 2); if (e < 0) throw refuse(); at = e + 2; continue; }
+    if (next !== '!') { at = lt + 1; continue; }
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) throw refuse(); at = e + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) throw refuse(); at = e + 3; continue; }
     if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
     if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
     parts.push(text.slice(from, lt));

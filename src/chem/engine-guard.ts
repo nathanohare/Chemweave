@@ -176,12 +176,13 @@ export function v2000BondEnds(line: string): [number, number] | null {
 /**
  * The atom and bond lines of a V2000 molfile (split into lines; `start`, its name line's index in
  * them, for one record of an SD file), or null for V3000 or an unreadable atom count. A blank
- * count reads as zero. The atom scan stops at "M  END" or
- * the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
+ * count reads as zero. The atom scan stops at "M  END", an SD file's "$$$$", 999 atoms (the most
+ * three columns can state) or the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
  * counts as an atom because the engine accepts some unusually written coordinates.
  * The bonds start after those atoms. With a whole bond count they are that many lines (fewer when
  * the file ends or a line isn't shaped like a bond); a bond line naming an atom the file hasn't got
- * is left out and counted in `skipped` (with a damaged count it also ends the bonds), and `short` says the file gave fewer bond lines than stated.
+ * is left out and counted in `skipped` and reading goes on, and `short` says the file gave fewer
+ * bond lines than stated.
  * A damaged count (such as "1x" or "???") reads bond lines until the first line that isn't a bond
  * between two of the atoms, and no more than 999, the most three columns can state.
  */

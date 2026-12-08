@@ -703,7 +703,9 @@ class OdtReader {
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
-      const rep = Math.min(MAX_COLS - cols.length, Number(attr(c, 'table', 'number-columns-repeated') ?? '1') || 1);
+      // (a whole number of at least 1: a damaged fraction would add a column too many; review of PR #1085)
+      const asked = Math.floor(Number(attr(c, 'table', 'number-columns-repeated') ?? '1'));
+      const rep = Math.min(MAX_COLS - cols.length, Number.isFinite(asked) && asked >= 1 ? asked : 1);
       for (let i = 0; i < rep; i++) cols.push(w ?? 72);
     }
     const rows: TableCell[][] = [];

@@ -3,7 +3,6 @@
 // each side's cut; Crop to Proportions fits a frame of those proportions. Nothing changes until
 // Crop; the picture's file is never changed (the figure keeps the crop), so a crop can be undone or changed later.
 
-import { parseNoDoctype } from '../io/xml';
 import { cleanCrop, cropRect, editSvg, NO_CROP, orientation, svgSize, svgText, type Crop, type PictureEdit } from '../si/picture-edit';
 import { pictureDpi } from '../si/compile-doc';
 import { PICTURE_MIME } from './si-picture';
@@ -219,7 +218,7 @@ export async function renderEdited(rel: string, bytes: Uint8Array, e: PictureEdi
     const got = editSvg(svgText(bytes), e);
     if (!got) return null;
     // (a picture that isn't well-formed after the change is not saved)
-    if (typeof DOMParser !== 'undefined' && parseNoDoctype(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+    if (typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
     return { bytes: new TextEncoder().encode(got), svg: true, mime: 'image/svg+xml' };
   }
   if (kind !== 'bitmap') return null;

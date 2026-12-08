@@ -218,7 +218,12 @@ export function hatchLines(polys: Vec[][], angle: number, gap: number): [Vec, Ve
   const out: [Vec, Vec][] = [];
   // at most 4,000 lines: on a very big shape (or with a very small spacing) the lines spread out to that, rather than none being drawn
   if (hi - lo > gap * 4000) gap = (hi - lo) / 4000;
-  for (let k = Math.ceil(lo / gap) * gap; k <= hi; k += gap) {
+  if (![lo, hi, gap].every(Number.isFinite)) return [];
+  // (counted by whole steps, not by adding the gap: far out, k + gap is k again and the walk would
+  // never end; review of PR #1085)
+  const k0 = Math.ceil(lo / gap), steps = Math.min(Math.floor(hi / gap) - k0, 4001);
+  for (let j = 0; j <= steps; j++) {
+    const k = (k0 + j) * gap;
     // where the line n·p = k crosses each edge, as a distance along d
     const ts: number[] = [];
     for (const p of polys) {

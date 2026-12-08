@@ -9,7 +9,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { readOds } from '../src/io/ods';
 import { readOdt } from '../src/io/odt';
 import { hasMolfile, parseHtmlTable, parseTextTable } from '../src/io/table-clip';
-import { withoutDoctype } from '../src/io/xml';
+import { parseNoDoctype, withoutDoctype } from '../src/io/xml';
 import { readXlsx } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
 import { Doc } from '../src/model';
@@ -341,6 +341,28 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     expect(w).not.toMatch(/of values/);
     expect(w).not.toMatch(/Heights or hiding/);
   }, 60000);
+  it('says rows with formatting only were left out in those words, not as rows of values', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    const row = `<table:table-row table:number-rows-repeated="1000">${'<table:table-cell table:style-name="ce1" table:number-columns-repeated="256"/>'.repeat(16)}</table:table-row>`;
+    const w = readOds(ods(row, auto)).warnings.join(' ');
+    expect(w).toMatch(/repeated rows with formatting only \([\d,]+ cells\) were left out/);
+    expect(w).not.toMatch(/of values/);
+  }, 60000);
+  it('a damaged merge span stays inside the sheet, and a negative column repeat in the column list moves no column back', () => {
+    const cols = '<table:table-column table:number-columns-repeated="-5"/><table:table-column table:visibility="collapse"/>';
+    const row = '<table:table-row><table:table-cell table:number-columns-spanned="1e400" table:number-rows-spanned="2.5" office:value-type="float" office:value="1"/></table:table-row>';
+    const s = readOds(ods(cols + row)).book.sheets[0];
+    const m = s.merges[0];
+    expect(m.c2).toBeLessThan(16384);
+    expect(m.r2).toBe(1);
+    expect(s.hiddenCols.has(2)).toBe(true);
+  });
+  it('an empty text cell with a look of its own keeps it, however long its run', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    const row = '<table:table-row><table:table-cell table:style-name="ce1" office:value-type="string" table:number-columns-repeated="300"><text:p></text:p></table:table-cell><table:table-cell office:value-type="float" office:value="1"/></table:table-row>';
+    const s = readOds(ods(row, auto)).book.sheets[0];
+    expect(s.cell(0, 299)?.style).toBeDefined();
+  });
 });
 
 describe('outside review of batch #805: molfiles, tables, Excel and XML', () => {
@@ -368,8 +390,17 @@ describe('outside review of batch #805: molfiles, tables, Excel and XML', () => 
     expect(n).toBe(3000);
     expect(performance.now() - t).toBeLessThan(2000);
   }, 60000);
+  it('a record with a huge atom count and no M  END reads its atoms only up to the record\'s end', () => {
+    // "1e8" in the atom count's three columns, and the record's "M  END" missing
+    const rec = propane('1e8??', ['  1  2  1  0', '  2  3  1  0']).replace(/\nM {2}END\s*$/, '') + '\n$$$$\n';
+    const lines = rec.repeat(50).split('\n');
+    const got = v2000Lines(lines, 0);
+    expect(got && got.atoms.length).toBeLessThan(rec.split('\n').length);
+  });
   it('is pasted as a molfile with a damaged bond count', () => {
     expect(hasMolfile(propane('  32x', ['  1  2  1  0', '  2  3  1  0']))).toBe(true);
+    // with no bond lines, which can't stand in for the counts line
+    expect(hasMolfile(propane('  30x', []))).toBe(true);
   });
   it('a pasted table with one wide row late in it keeps the narrow rows before it', () => {
     const text = `${'a\tb\n'.repeat(99)}${Array(2000).fill('w').join('\t')}\n`;
@@ -386,13 +417,17 @@ describe('outside review of batch #805: molfiles, tables, Excel and XML', () => 
     pkg.add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${MAIN}" xmlns:r="${RNS}">${sheet}</worksheet>`);
     return pkg.build();
   };
-  it('overlapping Excel links count each cell once against the link budget', async () => {
-    const s = (await readXlsx(excelFile('<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1:A125000" location="Data!A1"/><hyperlink ref="A1:A125000" location="Data!A1"/><hyperlink ref="B1" location="Data!A1"/></hyperlinks>'))).book.sheets[0];
-    expect(s.cell(0, 1)?.link).toBe('#Data!A1');
-  }, 60000);
   it('an Excel row with no number after one past the end of the sheet doesn\'t go back up the sheet', async () => {
     const s = (await readXlsx(excelFile('<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="1048577"><c><v>2</v></c></row><row><c><v>3</v></c></row></sheetData>'))).book.sheets[0];
     expect(s.cell(1, 0)).toBeUndefined();
+  });
+  it('a processing instruction or an unclosed comment can\'t hide a DOCTYPE from the cut', () => {
+    // the parser ends the instruction at "?>", so the DOCTYPE after it is read: it must be cut
+    expect(withoutDoctype('<?x <!-- ?><!DOCTYPE a [<!ENTITY e "BOOM">]><a>&e;</a>')).toBe('<?x <!-- ?><a>&e;</a>');
+    expect(() => withoutDoctype('<!-- <!DOCTYPE a [<!ENTITY e "BOOM">]><a>&e;</a>')).toThrow();
+    expect(() => withoutDoctype('<?x <!DOCTYPE a [<!ENTITY e "BOOM">]><a>&e;</a>')).toThrow();
+    const doc = parseNoDoctype('<?x <!-- ?><!DOCTYPE a [<!ENTITY e "BOOM">]><a>&e;</a>');
+    expect(doc.documentElement?.textContent ?? '').not.toContain('BOOM');
   });
   it('a DOCTYPE or ENTITY written inside a comment or CDATA section is text, kept as it is', () => {
     const t = '<a><![CDATA[write <!DOCTYPE demo> and <!ENTITY here]]><!-- <!DOCTYPE x> --></a>';

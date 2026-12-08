@@ -9,7 +9,6 @@
 // Each compound's title paragraph carries a bookmark (si_<compound id>), so a manuscript can
 // point at the compound's block.
 
-import { parseNoDoctype } from '../io/xml';
 import { captionRuns, storedCaption, type LiftedCaption } from './object-captions';
 import { dictionaryWords } from './dictionary';
 import { DocBuilder, headingId } from '../io/doc-build';
@@ -722,7 +721,7 @@ class Compiler {
     if (/\.svg$/i.test(name)) {
       const got = editSvg(svgText(bytes), e);
       // (one that isn't well-formed after the change is printed whole instead)
-      if (got && typeof DOMParser !== 'undefined' && parseNoDoctype(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
+      if (got && typeof DOMParser !== 'undefined' && new DOMParser().parseFromString(got, 'image/svg+xml').getElementsByTagName('parsererror').length) return null;
       return got ? { bytes: new TextEncoder().encode(got), mime: 'image/svg+xml' } : null;
     }
     return this.host.editPicture ? await this.host.editPicture(name, bytes, e).catch(() => null) : null;

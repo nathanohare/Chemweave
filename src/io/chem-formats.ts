@@ -230,7 +230,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   if (!c || !Number.isFinite(na) || na < 0) return null;
   // (with a damaged bond count, an atom count that isn't a plain whole number, 2.5 or 1e2, is read
   // differently by each reader: not read at all; review of PR #1085)
-  if (c.bonds === null && !/^ *\d+$/.test(counts.slice(0, 3))) return null;
+  if (c.bonds === null && !/^ *\d+ *$/.test(counts.slice(0, 3))) return null;
   const guess = c.bonds === null ? v2000Lines(lines, start) : null;
   // (the bond lines there are, those skipped for naming an atom past the count among them)
   const nb = c.bonds ?? (guess ? guess.bonds.length + guess.skipped : 0);

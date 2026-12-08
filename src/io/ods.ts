@@ -146,7 +146,7 @@ function cellText(cell: Element): string {
 }
 
 /**
- * A repeat count (table:number-rows-repeated or number-columns-repeated): a whole number of at least
+ * A repeat or span count (table:number-rows-repeated, number-columns-repeated or a span): a whole number of at least
  * 1, so a damaged negative or fractional one can't cancel another in the repeat budget (review of PR #1085).
  */
 function repeats(v: string | null | undefined): number {
@@ -308,7 +308,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   const warnings: string[] = [];
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, repeatBudget = REPEATED_CELLS;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, repeatBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -321,7 +321,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const longRuns: { c: number; n: number; w: number | undefined; hidden: boolean; style: string | null }[] = [];
       let c = 0;
       for (const col of columnsOf(t)) {
-        const n = Math.min(Number(tAttr(col, 'number-columns-repeated') ?? 1) || 1, MAX_COLS - c);
+        const n = Math.min(repeats(tAttr(col, 'number-columns-repeated')), MAX_COLS - c);
         const w = styles.colWidths.get(tAttr(col, 'style-name') ?? '');
         const hidden = tAttr(col, 'visibility') === 'collapse';
         if (n <= 1024) {
@@ -352,11 +352,12 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           const at = col;
           const cn = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
           col += cn;
-          // (an empty string holds nothing: it neither uses the repeat budget nor counts as a value)
+          // (an empty string with no look holds nothing: it neither uses the repeat budget nor counts as a value)
           const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
-          const input = got && got.text === '' && !got.numFmt ? undefined : got;
           const style = styles.cells.get(tAttr(cell, 'style-name') ?? colStyleAt(at) ?? '');
           const shown = style && Object.keys(style).length ? style : undefined;
+          // (one with a look of its own is kept as before, so its look isn't lost on a long run)
+          const input = got && got.text === '' && !got.numFmt && !shown ? undefined : got;
           if (input !== undefined || (shown && cn <= 256)) lastUsed = Math.max(lastUsed, at + cn - 1);
           return { cell, at, cn, input, shown };
         });
@@ -426,12 +427,13 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(repeatBudget / lookOnly.length)));
           repeatBudget = Math.max(0, repeatBudget - lookCopies * lookOnly.length);
           // (what is left out is said, as for values)
-          if (lookCopies < want) { cutRows += want - lookCopies; cutCells += (want - lookCopies) * lookOnly.length; }
+          if (lookCopies < want) { cutLookRows += want - lookCopies; cutLookRowCells += (want - lookCopies) * lookOnly.length; }
         }
         s.loadRepeatedRows(r, copies, full);
         s.loadRepeatedRows(r, lookCopies, lookOnly);
         for (const { cell, at } of read) {
-          const cs = Number(tAttr(cell, 'number-columns-spanned') ?? 1), rs = Number(tAttr(cell, 'number-rows-spanned') ?? 1);
+          // (whole numbers of at least 1, kept inside the sheet: a damaged span can't reach past its edge; review of PR #1085)
+          const cs = Math.min(repeats(tAttr(cell, 'number-columns-spanned')), MAX_COLS - at), rs = Math.min(repeats(tAttr(cell, 'number-rows-spanned')), MAX_ROWS - r);
           if (cell.localName === 'table-cell' && (cs > 1 || rs > 1)) merges.push({ r1: r, c1: at, r2: r + rs - 1, c2: at + cs - 1 });
         }
         r += rn;
@@ -451,6 +453,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
   if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  // (rows of formatting alone said apart from rows of values; review of PR #1085)
+  if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cells) ${cutLookRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
   if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
   if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
   if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);

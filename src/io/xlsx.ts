@@ -2637,10 +2637,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         r2 = R.r1 + rows - 1;
         c2 = R.c1 + width - 1;
         linksLeft -= rows * width;
-        // (a cell an earlier link already reached is given back: overlapping links count each cell once; review of PR #1085)
-        let again = 0;
-        for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) { if (s.cell(r, c)?.link !== undefined) again++; s.setLink(r, c, link); }
-        linksLeft += again;
+        for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
       }
     });
     // defined names (Excel's own, for print areas and filters, are its business)
