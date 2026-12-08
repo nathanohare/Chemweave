@@ -77,10 +77,15 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
       const s = t.o;
       const { id, ...rest } = structuredClone(s);
       const a = map({ x: s.x1, y: s.y1 }), b = map({ x: s.x2, y: s.y2 });
+      // (a ring fill's outline and where a pinned shape was put move with it, as on a paste: else a fill stays where the
+      // structure was before it was moved or resized in PowerPoint)
+      if (rest.poly) rest.poly = rest.poly.map((p) => map(p));
+      if (rest.pin?.was) rest.pin = { ...rest.pin, was: map(rest.pin.was) };
       shapes.set(id, doc.addShape({ ...rest, x1: a.x, y1: a.y, x2: b.x, y2: b.y }).id);
     } else {
       const r = t.o;
       const { id, ...rest } = structuredClone(r);
+      if (rest.pin) for (const end of ['tail', 'head'] as const) { const pin = rest.pin[end]; if (pin?.was) rest.pin[end] = { ...pin, was: map(pin.was) }; }
       arrows.set(id, doc.addArrow({ ...rest, tail: map(r.tail), head: map(r.head) }).id);
     }
   }

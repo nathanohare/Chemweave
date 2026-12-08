@@ -206,7 +206,7 @@ describe('setting a field', () => {
       [{ field: 'yield', value: { percnt: '57' } }, /Yield has no part "percnt"/],
       [{ field: 'nmr', value: [{ nucleus: '7Li', text: '7Li NMR δ 1.0.' }] }, /"7Li" is not a nucleus Chemweave lists/],
       [{ field: 'references', value: { refs: ['r-12345678'] } }, /no reference "r-12345678"/],
-      [{ field: 'structure', value: 'not a molfile' }, /V2000 molfile/],
+      [{ field: 'structure', value: 'not a molfile' }, /V2000 or V3000 molfile/],
       [{ field: 'spectra', value: [] }, /holds files/],
       [{ field: 'colour', value: 'red' }, /"colour" is not a field/],
     ];
@@ -600,7 +600,7 @@ describe('the changes asked for in review', () => {
     const bad: [string, RegExp][] = [
       [head + '  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\n    1.0000    0.0000    0.0000 O   0  0\n  1  5  1  0\nM  END\n', /counts line says 2 atoms and 1 bonds, and 2 atoms and 0 bonds could be read/],
       [head + '  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 Qq  0  0\n    1.0000    0.0000    0.0000 O   0  0\n  1  2  1  0\nM  END\n', /"Qq" is not an element/],
-      ['CCO', /^Nothing was saved\. Structure: give a V2000 molfile with 2D coordinates \(line 4 must be its counts line\)\.$/],
+      ['CCO', /^Nothing was saved\. Structure: give a V2000 or V3000 molfile with 2D coordinates \(line 4 must be its counts line\)\.$/],
     ];
     for (const [value, why] of bad) expect((await call(o, { op: 'si-set-field', compound: '2b', field: 'structure', value })).error).toMatch(why);
     // a picture pasted for the structure is the chemist's too

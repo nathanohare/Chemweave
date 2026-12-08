@@ -1934,7 +1934,7 @@ export class SiProject {
   }
   hasStructure(c: SiCompound): boolean { return this.present.has(join(c.folder, STRUCTURE_FILE)); }
 
-  /** Store a structure drawn here (a V2000 molfile). A ChemDraw picture pasted with an earlier structure no longer matches it, so it stops being used. */
+  /** Store a structure drawn here (a molfile, V2000 or, for what V2000 can't hold, V3000: the one written for files, molfileToKeep). A ChemDraw picture pasted with an earlier structure no longer matches it, so it stops being used. */
   async setStructure(c: SiCompound, molblock: string): Promise<void> {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');

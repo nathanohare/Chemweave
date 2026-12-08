@@ -7,6 +7,7 @@ import { VectorContext, VecPath, Item, itemBounds } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
 import { cropPicturesForSvg, itemsToSvg } from './svg';
+import { hidesPart } from './picture-fx';
 
 export interface Picture {
   items: Item[];
@@ -54,7 +55,13 @@ export function pictureSvg(p: Picture): string {
  * such a drawing given to someone: the cropped-away part would be in the file.
  */
 export function holdsCroppedPicture(doc: Doc): boolean {
-  for (const s of doc.shapes.values()) { const c = s.crop; if (c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) return true; }
+  for (const s of doc.shapes.values()) {
+    const c = s.crop;
+    if (c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) return true;
+    // (a picture cut to a shape, or with its background removed or a color made see-through, hides part of itself the
+    // same way: the drawing keeps the picture whole)
+    if (s.kind === 'picture' && hidesPart(s.fx)) return true;
+  }
   return false;
 }
 

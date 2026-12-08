@@ -342,3 +342,183 @@ describe('Whole Scheme', () => {
     expect(schemeCopy(doc, plan).atoms.has(acid[0])).toBe(false);
   }));
 });
+
+describe('high-severity app fixes (set app)', () => {
+  /** Code of main.ts made runnable, with what it uses from the rest of the app passed in. */
+  const run = <T>(src: string, deps: Record<string, unknown>): T =>
+    new Function(...Object.keys(deps), `return (${ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText.trim().replace(/;$/, '')});`)(...Object.values(deps)) as T;
+
+  it('leaving a slide while a structure is drawn in a box over it keeps that structure, as Done does', () => {
+    // the slide's drawing is put away by Deck.detach, which calls onLeave first: the structure being
+    // drawn has to be finished there, or the slide is put away holding it
+    const line = main.split('\n').find((l) => l.trimStart().startsWith('deck.onLeave = () =>'))!;
+    expect(line).toContain('finishCellStructure(true)');
+    expect(line.indexOf('editor.sketcher.flush()')).toBeLessThan(line.indexOf('finishCellStructure(true)'));
+  });
+
+  /**
+   * The app's drawing, `doc`, as main.ts has it: one object whose contents (its atoms map, the
+   * contentsKey) are swapped when another slide or tab shows. `leave` shows another slide's.
+   */
+  const appDrawing = () => {
+    const slide = { atoms: new Map(), shapes: new Map<number, { energy?: object; diagram?: object }>([[7, { energy: {}, diagram: {} }]]) };
+    const other = { atoms: new Map(), shapes: new Map<number, { energy?: object; diagram?: object }>([[7, { energy: {}, diagram: {} }]]) };
+    let on = slide;
+    const doc = { style: { bondLength: 14.4 }, get contentsKey() { return on.atoms; }, get shapes() { return on.shapes; } };
+    return { doc, leave: () => { on = other; }, back: () => { on = slide; } };
+  };
+  const sameDrawingOf = (doc: unknown, flash: (m: string) => void) => run<(what?: string, done?: string) => { left: () => boolean }>(body('function sameDrawing('), { doc, flash });
+
+  it('an Energy Diagram or Diagram whose slide was left while its window was open is neither changed nor added on the slide showing', async () => {
+    for (const fn of ['energyDiagram', 'smartDiagram'] as const) {
+      for (const id of [7, null]) {
+        const { doc, leave } = appDrawing();
+        const told: string[] = [];
+        const flash = (m: string) => { told.push(m); };
+        const put = vi.fn();
+        // (the window's answer comes back after another slide came up, as when its structure was drawn and the slide changed)
+        const ask = async () => { leave(); return { w: 10, h: 10 }; };
+        const f = run<(id: number | null) => Promise<void>>(body(`${fn === 'energyDiagram' ? 'async function energyDiagram(' : 'async function smartDiagram('}`), {
+          finishTyping: () => {}, doc, flash, sameDrawing: sameDrawingOf(doc, flash),
+          askEnergy: ask, askDiagram: ask, paintEnergyPreview: null, chem: {}, energyStructureHooks: {}, diagramSvg: null,
+          readDiagramStructures: () => ({}), renderDiagramDoc: () => ({ shapes: new Map() }),
+          editor: { putEnergyDiagram: put, putDiagramAt: put, energyPreview: () => ({ box: { x1: 0, y1: 0, x2: 1, y2: 1 } }), fullMeasure: () => null },
+          pasteCentre: () => ({ x: 0, y: 0 }), deckNow: () => null, placeWithPointer: async () => ({ x: 0, y: 0 }), centerForBox: () => ({ x: 0, y: 0 }), shapeBox: () => ({ x1: 0, y1: 0, x2: 1, y2: 1 }),
+        });
+        await f(id);
+        expect(put, `${fn} ${id}`).not.toHaveBeenCalled();
+        expect(told, `${fn} ${id}`).toHaveLength(1);
+      }
+    }
+    // (and with the slide still showing, the diagram is changed as before)
+    const { doc } = appDrawing();
+    const put = vi.fn();
+    const f = run<(id: number | null) => Promise<void>>(body('async function energyDiagram('), {
+      finishTyping: () => {}, doc, flash: () => {}, sameDrawing: sameDrawingOf(doc, () => {}), askEnergy: async () => ({ w: 10, h: 10 }), paintEnergyPreview: null, chem: {}, energyStructureHooks: {},
+      editor: { putEnergyDiagram: put }, pasteCentre: () => ({ x: 0, y: 0 }), deckNow: () => null,
+    });
+    await f(7);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it('a diagram item\'s structure drawn while its slide was left is not put in a diagram of the slide showing', async () => {
+    const at = main.indexOf('editDiagramStructure: (frameId, line) => {');
+    expect(at).toBeGreaterThan(-1);
+    const src = main.slice(at + 'editDiagramStructure: '.length, main.indexOf('\n  },', at) + '\n  }'.length);
+    const { doc, leave } = appDrawing();
+    const told: string[] = [];
+    const flash = (m: string) => { told.push(m); };
+    const edit = vi.fn();
+    const f = run<(frameId: number, line: number) => void>(src, {
+      readDiagramStructures: () => ({}), sameDrawing: sameDrawingOf(doc, flash), flash,
+      energyStructureHooks: { edit: async () => { leave(); return { atoms: [{}], bonds: [], captions: [], arrows: [], shapes: [] }; } },
+      editor: { doc: Object.assign(doc, { edit }), fullMeasure: () => null, changed: () => {} }, applyDiagramStructures: () => {},
+    });
+    f(7, 1);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(edit).not.toHaveBeenCalled();
+    expect(told).toHaveLength(1);
+  });
+
+  it('a label being typed is kept on its own slide when the mouse wheel, Zotero or an issue goes to another slide', () => {
+    const order: string[] = [];
+    const deck = { index: 0, slides: [{ id: 1 }, { id: 2 }], current: {}, go: (i: number) => { order.push(`go ${i}`); } };
+    const scroll = run<(dir: 1 | -1) => boolean>(main.slice(main.indexOf('editor.onScrollPast = ') + 'editor.onScrollPast = '.length, main.indexOf('\n};\n', main.indexOf('editor.onScrollPast = ')) + 2), {
+      deckNow: () => deck, orientPrefs: { slideScroll: true }, finishTyping: () => { order.push('finish typing'); },
+    });
+    expect(scroll(1)).toBe(true);
+    expect(order).toEqual(['finish typing', 'go 1']);
+    // Zotero's Go To and an issue's place on a slide too
+    expect(main).toMatch(/goTo: \(id\) => \{ const i = d\.slides\.findIndex\(\(s\) => s\.id === id\); if \(i >= 0 && deckNow\(\) === d\) \{ finishTyping\(\); d\.go\(i\); \} \},/);
+    expect(body('function goToIssue(')).toContain('{ finishTyping(); closeMasterView(); deck.go(p.slide); }');
+  });
+
+  it('an SI compound\'s structure is kept as the molfile written for files, so its labels come back as labels', async () => {
+    const { keptMolfileDoc, molfileToKeep } = await import('../src/io/chem-formats');
+    const { structureDoc, structureMolfile } = await import('../src/sheet/structure-doc');
+    const { ACS_1996 } = await import('../src/style');
+    const at = main.indexOf('molfileOf: (c) => {');
+    expect(at).toBeGreaterThan(-1);
+    const src = main.slice(at + 'molfileOf: '.length, main.indexOf('\n      },', at) + '\n      }'.length);
+    const molfileOf = run<(c: unknown) => { molblock: string | null; problem?: string }>(src, { structureMolfile, structureDoc, molfileToKeep, siStyleNow: () => ACS_1996 });
+    // methyl acetate, CH3C(=O)OCH3 (IUPAC, Nomenclature of Organic Chemistry, 2013, P-65.6.3.2), its methoxy group drawn as the label OMe
+    const L = 14.4, d = new Doc();
+    d.edit('ester', () => {
+      const me = d.addAtom(0, 0, 6), c = d.addAtom(L, -L / 2, 6), o = d.addAtom(L, -1.5 * L, 8), ome = d.addAtom(2 * L, 0, 8, { label: 'OMe' });
+      d.addBond(me.id, c.id, 1);
+      d.addBond(c.id, o.id, 2);
+      d.addBond(c.id, ome.id, 1);
+    });
+    const m = molfileOf(d.contents());
+    expect(m.molblock).toMatch(/M {2}SMT +\d+ OMe/);
+    const back = keptMolfileDoc(m.molblock!, ACS_1996)!;
+    expect([...back.atoms.values()].map((a) => a.label).filter(Boolean)).toEqual(['OMe']);
+    // nothing drawn still says why
+    expect(molfileOf({ atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }).molblock).toBeNull();
+    // and the engine is given the molfile worked out from that drawing (engineMolfileOf), for every
+    // formula, weight, SMILES, name and check of an SI structure
+    const host = body('function loadSiMode(');
+    expect(host).toContain('chem.analyze([{ molblock: engineMolfileOf(mol, siStyleNow()), map: [] }])');
+    expect(host).toContain('smiles: (mol) => chem.molToSmiles(engineMolfileOf(mol, siStyleNow())),');
+    expect(host).toContain('const mol = engineMolfileOf(kept, siStyleNow());');
+    expect(main.match(/chem\.siFacts\((?!siEngineMols\()/g)).toBeNull();
+  });
+
+  it('Reload Project (web) holds AutoSave off while it asks whether to discard the changes', async () => {
+    const p = {}, tab = { id: 1 };
+    const st: { ref: { kind: string }; counter: { dirty: boolean; saved: number; changes: number }; saving: Promise<boolean> | null; autoPaused: boolean; discarded: boolean; name: string } = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, discarded: false, name: 'Example.chemsi' };
+    let pausedWhileAsked: boolean | null = null;
+    const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
+      siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
+      askChoice: async () => { pausedWhileAsked = st.autoPaused; return 'cancel'; },
+      siSavesDone: async () => {}, readRef: async () => null, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+      siWebReloading: new WeakSet(),
+    });
+    await reload(p);
+    expect(pausedWhileAsked).toBe(true);
+    // Cancel: AutoSave goes on as before
+    expect(st.autoPaused).toBe(false);
+  });
+
+  it('Reload Project (web) puts AutoSave back however it ends, and a second Reload while one is open does nothing', async () => {
+    const p = {}, tab = { id: 1 };
+    const st = { ref: { kind: 'handle' }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, discarded: false, name: 'Example.chemsi' };
+    let answer!: (v: string) => void;
+    const asked: number[] = [];
+    const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
+      siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
+      askChoice: () => { asked.push(1); if (asked.length > 1) throw new Error('asked twice'); return new Promise<string>((r) => { answer = r; }); },
+      siSavesDone: async () => {}, readRef: async () => { throw new Error('the file is gone'); }, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+      siWebReloading: new WeakSet(),
+    });
+    const first = reload(p);
+    await new Promise((r) => setTimeout(r, 0));
+    // (pressed again while the question is up: the first Reload goes on, and AutoSave stays paused for it)
+    await reload(p);
+    expect(asked).toHaveLength(1);
+    expect(st.autoPaused).toBe(true);
+    answer('reload');
+    await expect(first).rejects.toThrow('the file is gone');
+    expect(st.autoPaused).toBe(false);
+  });
+
+  it('an AutoSave waiting on the browser\'s permission when Reload Project pauses it saves nothing', async () => {
+    const p = {}, tab = { si: p };
+    const st = { ref: { kind: 'handle', handle: {} }, counter: { dirty: true, saved: 0, changes: 2 }, saving: null, autoPaused: false, stamp: null, name: 'Example.chemsi' };
+    let allow!: (v: boolean) => void;
+    const wrote = vi.fn();
+    const save = run<(tab: unknown, how: string, as: boolean) => Promise<boolean>>(body('async function saveSiWeb('), {
+      siWebStates: new Map([[p, st]]), flash: () => {}, siWebSaveName: () => st.name, canSaveBack: () => true,
+      mayWrite: () => new Promise<boolean>((r) => { allow = r; }),
+      siMode: { saved: async () => { wrote(); } }, stampOf: async () => { wrote(); return null; },
+    });
+    const autosave = save(tab, 'autosaved', false);
+    await new Promise((r) => setTimeout(r, 0));
+    // (Reload Project starts while the browser is asked, and pauses AutoSave for its question)
+    st.autoPaused = true;
+    allow(true);
+    expect(await autosave).toBe(false);
+    expect(wrote).not.toHaveBeenCalled();
+    expect(st.saving).toBeNull();
+  });
+});

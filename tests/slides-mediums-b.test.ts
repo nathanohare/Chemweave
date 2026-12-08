@@ -244,10 +244,14 @@ describe('bitmap sizes from their headers', () => {
 });
 
 describe('Export and Print with a picture with effects still loading', () => {
-  it('wait for it, but not for pictures without effects', async () => {
+  it('wait for it, and for plain pictures too (one not yet shown on screen would otherwise be a gray box: coordinators #719)', async () => {
     const t0 = Date.now();
-    await fxPicturesReady([{ src: A }, { src: B, fx: {} }], 400);
+    // (nothing to wait for: no pictures, or none with data)
+    await fxPicturesReady([{}, { fx: {} }], 400);
     expect(Date.now() - t0).toBeLessThan(300);
+    const t2 = Date.now();
+    await fxPicturesReady([{ src: A }, { src: B, fx: {} }], 200);
+    expect(Date.now() - t2).toBeGreaterThanOrEqual(150);
     const t1 = Date.now();
     // (jsdom never finishes loading a picture: it is waited for until the time runs out)
     await fxPicturesReady([{ src: A, fx: { bright: 0.3 } }], 200);

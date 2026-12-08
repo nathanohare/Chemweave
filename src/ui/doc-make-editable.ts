@@ -19,6 +19,7 @@ import { partPixels, schemeParts } from '../recognise/leftover';
 import { withoutFrames } from '../recognise/frames';
 import { findArrows, rubOut, type ReadLine } from '../recognise/scheme-extras';
 import { fromDataUrl } from '../render/images';
+import { fxPng, hasFx, hidesPart } from '../render/picture-fx';
 import { cropFraction } from '../render/crop';
 import { drawnPixels, isDrawnPicture } from './drawn-pixels';
 import { decodePicture } from './import-structures';
@@ -47,6 +48,13 @@ export function canMakeEditable(o: DocObject | undefined): o is Picture {
 export async function pictureForReading(o: Picture): Promise<{ p: Pixels; ptPerPx: number } | null> {
   let got: { mime: string; bytes: Uint8Array };
   try { got = fromDataUrl(o.src); } catch { return null; }
+  // (as it is shown: Picture Format's settings worked in, so what a shape cut or a removed background hides is never
+  // read or sent to an AI model; one that hides part of the picture and can't be worked out here is not read)
+  if (hasFx(o.fx)) {
+    const png = await fxPng(o).catch(() => null);
+    if (png) got = { mime: 'image/png', bytes: png };
+    else if (hidesPart(o.fx)) return null;
+  }
   // the reader works on up to 2000 pixels: more is only slower. A drawing (a metafile, as ChemDraw
   // pastes into Word, or SVG) is drawn at 300 dpi for it
   let p = isDrawnPicture(got.mime) ? await vectorPixels(o, got, 2000) : await decodePicture(got.bytes, got.mime, 2000);

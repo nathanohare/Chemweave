@@ -8,8 +8,9 @@
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
-import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
-import { fromDataUrl, pictureMime as sniffPicture } from '../render/images';
+import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts } from './rtf';
+import { fromDataUrl, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
@@ -659,8 +660,8 @@ export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left o
 export interface OdtDeps {
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
-  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
-  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** A picture Word and older versions of LibreOffice can't show (WebP) as PNG; null when it can't be read (it is then saved as it is). */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
@@ -831,6 +832,15 @@ class OdtWriter {
       const m = /^image\/(png|jpeg|jpg|gif|svg\+xml|bmp|webp)$/i.exec(mime);
       if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       let bytes = got.bytes, ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box, cropped too (as rtf.ts)
+      const turn = turnOf(o);
+      if (turn) {
+        const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop ?? NO_CROP, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps, turn);
+        if (part) { const box = turnedSize(o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt); }
+        // (a crop that can't be made leaves the picture out, as below; a turn that can't be made leaves it upright)
+        if (cuts(o.crop)) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+        this.deps.warn?.(TURN_PICTURE_NOTE);
+      }
       // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
       if (cuts(o.crop)) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);
@@ -844,6 +854,8 @@ class OdtWriter {
       }
       return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
     }
+    // (a turned or flipped drawing goes upright: said so)
+    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt);

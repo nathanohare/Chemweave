@@ -15,7 +15,8 @@ import type { DocStyle } from '../style';
 import { maxOf } from './min-max';
 import { defaultTabTwips } from './docx-settings';
 import { coveringCell, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
-import { dataUrl, fromDataUrl } from '../render/images';
+import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
+import { turnOf } from '../document/arrange';
 import { cropFraction } from '../render/crop';
 import { linkFromTarget, officeTarget } from '../links';
 import { bibliography } from '../document/references';
@@ -873,8 +874,8 @@ export interface RtfDeps {
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** A PNG of an SVG picture (w × h pixels). */
   svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array>;
-  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
-  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** Told what was left out of the file (each note once), to say so when it is saved. */
   warn?(note: string): void;
 }
@@ -885,11 +886,12 @@ export const RTF_PICTURE_NOTE = 'Some pictures in a format RTF can\'t hold were 
 /** Said when a cropped picture can't be cut down to the part shown (the whole picture isn't saved, so what was cropped away stays out of the file). */
 /**
  * The part of a cropped picture shown (`w` by `h` points), as PNG, or null when it can't be cut
- * down. An SVG picture is drawn as PNG first (whole, at 300 dpi), as a picture to cut needs to be
+ * down (turned and flipped as shown, with `turn`). An SVG picture is drawn as PNG first (whole, at 300 dpi), as a picture to cut needs to be
  * one the browser reads as a bitmap, which an SVG file isn't.
  */
 export async function croppedPart(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, w: number, h: number,
-  deps: { cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>; svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array> }): Promise<Uint8Array | null> {
+  deps: { cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>; svgToPng?(svg: string, w: number, h: number): Promise<Uint8Array> },
+  /** Turned and flipped as shown (Arrange > Rotate): the PNG is then the turned picture's whole bounding box (turnedSize). */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null): Promise<Uint8Array | null> {
   if (!deps.cropPicture) return null;
   try {
     if (/^image\/svg\+xml$/i.test(mime)) {
@@ -899,15 +901,21 @@ export async function croppedPart(bytes: Uint8Array, mime: string, crop: { l: nu
       // canvas can hold: at most 16,384 pixels a side and 16 million in all)
       const k = Math.min(300 / 72, 16384 / Math.max(fw, fh, 1), Math.sqrt(16e6 / Math.max(1, fw * fh)));
       const png = await deps.svgToPng(new TextDecoder().decode(bytes), Math.max(1, Math.round(fw * k)), Math.max(1, Math.round(fh * k)));
-      return await deps.cropPicture(png, 'image/png', crop);
+      return await deps.cropPicture(png, 'image/png', crop, turn, { w, h });
     }
-    return await deps.cropPicture(bytes, mime, crop);
+    return await deps.cropPicture(bytes, mime, crop, turn, { w, h });
   } catch {
     return null;
   }
 }
 
 export const CROP_PICTURE_NOTE = 'Some cropped pictures could not be cut down to the part shown and were left out: save as .docx to keep them.';
+
+/** Said when a turned or flipped picture could not be made as shown (it is saved upright instead). */
+export const TURN_PICTURE_NOTE = 'Some turned or flipped pictures or drawings were saved upright: save as .docx to keep them as shown.';
+
+/** No cropping. */
+export const NO_CROP = { l: 0, t: 0, r: 0, b: 0 };
 
 /** A crop that cuts something off. */
 export const cuts = (c: { l: number; t: number; r: number; b: number } | undefined): c is { l: number; t: number; r: number; b: number } => !!c && (c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0);
@@ -1156,7 +1164,9 @@ class RtfWriter {
       return `{${this.runProps({ ...r, sup: true, obj: undefined, text: '' })}\\chftn}{\\footnote${o.end ? '\\ftnalt' : ''}\\pard\\plain{\\super\\chftn} ${inner}}`;
     }
     if (o.kind === 'textbox') return await this.textBox(o);
-    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop);
+    if (o.kind === 'picture') return await this.picture(o.src, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.px, o.crop, turnOf(o));
+    // (a turned or flipped drawing goes upright: said so)
+    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.pictureBytes(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1));
@@ -1167,10 +1177,18 @@ class RtfWriter {
   }
 
   /** A picture: PNG and JPEG as they are, others (GIF, BMP, WebP, SVG) as PNG when they can be made one. */
-  private async picture(src: string, w: number, h: number, px?: { w: number; h: number }, crop?: { l: number; t: number; r: number; b: number }): Promise<string> {
+  private async picture(src: string, w: number, h: number, px?: { w: number; h: number }, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null): Promise<string> {
     let got: { mime: string; bytes: Uint8Array };
     try { got = fromDataUrl(src); } catch { this.deps.warn?.(RTF_PICTURE_NOTE); return ''; }
     const mime = got.mime.toLowerCase();
+    // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box (RTF's \pict has no turn of its own)
+    if (turn) {
+      const part = await croppedPart(got.bytes, mime, crop ?? NO_CROP, w, h, this.deps, turn);
+      if (part) { const box = turnedSize(w, h, turn.rot); return this.pictureBytes(part, 'png', box.w, box.h); }
+      // (a crop that can't be made leaves the picture out, as below; a turn that can't be made leaves it upright)
+      if (cuts(crop)) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+      this.deps.warn?.(TURN_PICTURE_NOTE);
+    }
     // cropped: only the part shown goes in the file (\piccrop would keep the rest in it, to be uncropped by anyone)
     if (cuts(crop)) {
       const part = await croppedPart(got.bytes, mime, crop, w, h, this.deps);
