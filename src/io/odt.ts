@@ -15,7 +15,8 @@ import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
-import { fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
+import { fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfZones, type PageNumFormat } from '../document/document';
+import { bodyEmpty } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
@@ -656,6 +657,21 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp' };
 
 /** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
+/** Said when a table of contents, a table of figures, an index or a table of authorities is left out of an OpenDocument file. */
+export const ODT_LIST_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
+/** Said when the headers, footers or page numbers are left out of an OpenDocument file. */
+export const ODT_HF_NOTE = 'Headers and footers were left out: save as .docx to keep them.';
+
+/**
+ * Whether a document has text in its headers or footers, or a header or footer of its own. (Page
+ * numbers alone, which every new document has, are not said: else every OpenDocument file saved would say so.)
+ */
+function hasHeaderFooter(hf: HeaderFooter): boolean {
+  const zones = (z?: HfZones) => !!z && [...z.header, ...z.footer].some((x) => x.trim());
+  return [...hf.header, ...hf.footer].some((x) => x.trim()) || (!!hf.firstPage && zones(hf.first)) || (!!hf.oddEven && zones(hf.even))
+    || Object.values(hf.bodies ?? {}).some((b) => !!b && !bodyEmpty(b));
+}
+
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
 
 export interface OdtDeps {
@@ -868,6 +884,8 @@ class OdtWriter {
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt);
     }
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
+    // (a contents, a figure list, an index or a table of authorities: not written here, and said so)
+    if (o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa') this.deps.warn?.(ODT_LIST_NOTE);
     return '';
   }
 
@@ -1012,6 +1030,8 @@ export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Arr
   t = decideEverywhere(t, true);
   const w = new OdtWriter(t, deps);
   const body = await w.body();
+  // (headers and footers are not written here: said so when the document has any)
+  if (hasHeaderFooter(t.hf)) deps.warn?.(ODT_HF_NOTE);
   const styles = w.stylesXml();
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;

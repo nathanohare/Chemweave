@@ -40,7 +40,7 @@ import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev } from '../document/revisions';
@@ -1136,7 +1136,7 @@ class DocxWriter {
     const pages = this.pages;
     const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
     const dirty = pages ? '' : ' w:dirty="true"';
-    const instr = name ? ` TOC \\h \\z \\c "${xml(name)}" ` : ' TOC \\h \\z \\t "Caption,1" ';
+    const instr = name ? ` TOC \\h \\z \\c "${xml(captionSwitch(name))}" ` : ' TOC \\h \\z \\t "Caption,1" ';
     const begin = `<w:r><w:fldChar w:fldCharType="begin"${dirty}/></w:r><w:r><w:instrText xml:space="preserve">${instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
     const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
