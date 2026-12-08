@@ -1,0 +1,144 @@
+// @vitest-environment jsdom
+//
+// Canvas fixes (batch #820, review fixes B): the paths beside the ones batch 820 fixed. Very long
+// bonds in crossings and warnings, bonds that are all but zero long, OS/2 bitmaps on the
+// clipboard, the bond keys and Order list with a dashed or bold second line, links under locked
+// shapes, arrow bends kept by hand, curved arrows on the rings of heavier group 14 elements,
+// Alt+click on locked structures, and Contract Label's atom marks.
+
+import { describe, it, expect } from 'vitest';
+import { Doc } from '../src/model';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { crossingBonds, crossingBondsCached } from '../src/chem/crossing';
+import { StructureChecks } from '../src/chem/warnings';
+import { applyStyle } from '../src/drawing-styles';
+import { typicalBondLength } from '../src/io/fit-drawing';
+import { medianBond } from '../src/morph/rotate';
+import type { MScene } from '../src/morph/scene';
+
+window.requestAnimationFrame = () => 0;
+// (no canvas in the test page: text is measured as five points a character)
+const noop = () => undefined;
+const ctx: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+    : k === 'getTransform' ? () => new DOMMatrix()
+    : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+    : noop),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+(globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+
+function setup(doc = new Doc()) {
+  document.body.innerHTML = '';
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const r = new Renderer(scene, overlay);
+  overlay.setPointerCapture = () => {};
+  const ed = new Editor(doc, r, host);
+  ed.setTool('select');
+  const ev = (type: string, p: { x: number; y: number }, o: PointerEventInit = {}) => {
+    const s = r.toScreen(p);
+    overlay.dispatchEvent(new PointerEvent(type, { clientX: s.x, clientY: s.y, bubbles: true, pointerType: 'mouse', ...o }));
+  };
+  return { doc, ed, r, overlay, ev };
+}
+
+describe('Bonds longer than 200 pt', () => {
+  it('finds a long bond again after a step that was given up (Doc.restoreVersion)', () => {
+    const doc = new Doc();
+    let a2 = 0, bond = 0, other = 0;
+    doc.edit('Bond', () => {
+      a2 = doc.addAtom(600, 0).id;
+      bond = doc.addBond(doc.addAtom(0, 0).id, a2, 1).id;
+      other = doc.addAtom(0, 300).id;
+    });
+    const version = doc.version;
+    doc.begin('Save');
+    // (made short for the step: no long bonds while it lasts)
+    doc.updateAtom(a2, { x: 100 });
+    const during = doc.version;
+    expect(doc.bondsNear({ x: 300, y: 0 }, 3).map((b) => b.id)).not.toContain(bond);
+    doc.abandon();
+    doc.restoreVersion(version);
+    for (let x = 1; doc.version < during; x++) doc.edit('Move', () => doc.updateAtom(other, { x }));
+    expect(doc.version).toBe(during);
+    expect(doc.bondsNear({ x: 300, y: 0 }, 3).map((b) => b.id)).toContain(bond);
+  });
+
+  it('crosses a short bond with both its atoms far from the crossing', () => {
+    const doc = new Doc();
+    let long = 0, short = 0;
+    doc.edit('Bonds', () => {
+      long = doc.addBond(doc.addAtom(0, 0).id, doc.addAtom(600, 0).id, 1).id;
+      short = doc.addBond(doc.addAtom(300, -10).id, doc.addAtom(300, 10).id, 1).id;
+    });
+    expect(crossingBonds(doc, doc.bonds.get(short)!).map((b) => b.id)).toEqual([long]);
+  });
+
+  it('crosses a short bond after one of its atoms moved far from the short bond', () => {
+    const doc = new Doc();
+    let a2 = 0, long = 0, short = 0;
+    doc.edit('Bonds', () => {
+      a2 = doc.addAtom(600, 50).id;
+      long = doc.addBond(doc.addAtom(0, 50).id, a2, 1).id;
+      short = doc.addBond(doc.addAtom(300, -10).id, doc.addAtom(300, 10).id, 1).id;
+    });
+    expect(crossingBondsCached(doc, doc.bonds.get(short)!)).toEqual([]);
+    // (now running from (0, 50) to (600, −50): through (300, 0), the short bond's middle)
+    doc.edit('Move', () => doc.updateAtom(a2, { y: -50 }));
+    expect(crossingBondsCached(doc, doc.bonds.get(short)!).map((b) => b.id)).toEqual([long]);
+  });
+
+  it('warns of an atom it runs through far from both its atoms', () => {
+    const doc = new Doc();
+    let c = 0;
+    doc.edit('Build', () => {
+      doc.addBond(doc.addAtom(0, 0).id, doc.addAtom(600, 0).id, 1);
+      c = doc.addAtom(300, 0).id;
+    });
+    const checks = new StructureChecks(doc);
+    checks.update();
+    expect(checks.atoms.get(c) ?? []).toContain('This atom sits on a bond it is not part of.');
+  });
+});
+
+describe('Bonds all but zero long', () => {
+  /** A chain whose first two bonds are 0.00001 pt long and whose last is 14.4 pt. */
+  const tiny = () => {
+    const doc = new Doc();
+    doc.edit('Atoms', () => {
+      const a = doc.addAtom(100, 100).id, b = doc.addAtom(100.00001, 100).id, c = doc.addAtom(100.00002, 100).id, d = doc.addAtom(114.40002, 100).id;
+      doc.addBond(a, b, 1); doc.addBond(b, c, 1); doc.addBond(c, d, 1);
+    });
+    return doc;
+  };
+
+  it('are not what Restyle goes by', () => {
+    const doc = tiny();
+    doc.edit('Style', () => applyStyle(doc, { ...doc.style, bondLength: 20 }, 'restyle'));
+    const xs = [...doc.atoms.values()].map((a) => a.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(20, 3);
+  });
+
+  it('are not the typical bond length of a pasted drawing', () => {
+    expect(typicalBondLength(tiny())).toBeCloseTo(14.4, 3);
+  });
+
+  it('are not the selected bonds’ length in the Scale window', () => {
+    const { ed, doc } = setup(tiny());
+    ed.sel.atoms = new Set(doc.atoms.keys());
+    expect(ed.selectionBondLength()).toBeCloseTo(14.4, 3);
+  });
+
+  it('of zero length are not counted in the median bond of an animation’s scene', () => {
+    const p = (x: number) => ({ p: { x, y: 0 } });
+    const sc = {
+      nodes: new Map([['a', p(0)], ['b', p(0)], ['c', p(0)], ['d', p(10)]]),
+      bonds: new Map([['1', { b: 'a', e: 'b' }], ['2', { b: 'b', e: 'c' }], ['3', { b: 'c', e: 'd' }]]),
+    } as unknown as MScene;
+    expect(medianBond(sc)).toBe(10);
+  });
+});

@@ -1919,8 +1919,11 @@ interface UndoEntry {
 }
 
 const CELL = 12; // spatial grid cell size in points
-/** Bonds longer than this are found by a list of their own rather than around their atoms (bondsNear). */
-const LONG_BOND = 200;
+/**
+ * Bonds longer than this are found by a list of their own rather than around their atoms
+ * (Doc.bondsNear, Doc.longBonds): a search round a point looks only this far for a bond's atoms.
+ */
+export const LONG_BOND = 200;
 
 function cellKey(cx: number, cy: number): number {
   return cx * 100003 + cy; // cx, cy stay well inside ±1e5 for any real drawing
@@ -2101,6 +2104,7 @@ export class Doc {
     this.version = version;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.longMemo = null;
     forgetAromaticRings(this);
   }
 
@@ -2584,8 +2588,11 @@ export class Doc {
   }
 
   private longMemo: { version: number; bonds: Bond[] } | null = null;
-  /** Bonds longer than LONG_BOND (worked out again only when the drawing has changed). */
-  private longBonds(): Bond[] {
+  /**
+   * Bonds longer than LONG_BOND (worked out again only when the drawing has changed): a search that
+   * looks round a point for bonds' atoms only as far as LONG_BOND checks these too.
+   */
+  longBonds(): readonly Bond[] {
     if (this.longMemo?.version === this.version) return this.longMemo.bonds;
     const bonds: Bond[] = [];
     for (const b of this.bonds.values()) {

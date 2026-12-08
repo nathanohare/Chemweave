@@ -36,7 +36,7 @@ import { tidyStyle } from '../render/highlight';
 import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
-import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees } from '../geom';
+import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
 import { clampMove, inWalls } from '../page-grid';
 
 /** A change to a text box's settings from the ribbon (see Editor.setTextBox). */
@@ -7737,14 +7737,11 @@ export class Editor {
     const ls: number[] = [];
     for (const b of this.doc.bonds.values()) {
       if (!this.sel.atoms.has(b.a1) || !this.sel.atoms.has(b.a2)) continue;
-      // (a bond between atoms drawn on top of each other has no length to go by)
-      const l = dist(this.doc.atoms.get(b.a1)!, this.doc.atoms.get(b.a2)!);
-      if (l > 1e-6) ls.push(l);
+      ls.push(dist(this.doc.atoms.get(b.a1)!, this.doc.atoms.get(b.a2)!));
       if (ls.length > 2000) break;
     }
-    if (!ls.length) return null;
-    ls.sort((x, y) => x - y);
-    return ls[ls.length >> 1];
+    // (a bond between atoms drawn on top of each other, or all but, has no length to go by)
+    return typicalLength(ls, TINY_BOND * this.doc.style.bondLength);
   }
 
   /**
