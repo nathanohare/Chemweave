@@ -479,7 +479,7 @@ describe('Group radicals: what is checked once and what is left alone', () => {
     'M  V30 END CTAB', 'M  END',
   ].join('\n'))?.atoms;
 
-  it('works out the label\'s Kekulé structures once, whichever pass of hydrogens looks at the group', () => {
+  it('calculates the group\'s Kekulé structures once, whichever pass of hydrogens looks at it', () => {
     const forms = vi.spyOn(labelsModule, 'kekuleForms');
     expect(cn(1)?.map((a) => a.sym)).toEqual(['C', 'N']);
     expect(forms).toHaveBeenCalledTimes(1);
@@ -572,7 +572,7 @@ describe('Compound Library: importing an SD file with nothing new', () => {
 });
 
 describe('Crystal Structure window', () => {
-  // a made-up CIF of a bonded pair of carbon atoms in P 1 (one 1.54 Å bond: ethane, C-C 1.54 Å, CRC Handbook)
+  // a made-up CIF of three carbon atoms in P 1, two bonded pairs (C1-C2 and C2-C3, each about 1.54 Å: the C-C bond of ethane, 1.54 Å, CRC Handbook)
   const CIF = `data_pair
 _cell_length_a 10
 _cell_length_b 10
