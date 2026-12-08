@@ -149,7 +149,7 @@ export const isRxn = (text: string): boolean => text.trimStart().startsWith('$RX
 
 const i3 = (n: number) => String(n).padStart(3, ' ');
 /** The most molecules the counts line of a V2000 RXN file can give for one part of a reaction. */
-export const MAX_RXN_COUNT = 999;
+const MAX_RXN_COUNT = 999;
 
 /** An RXN file (V2000) from molfiles; agents are counted on the counts line as many programs do. */
 export function rxnBlock(parts: ReactionParts<string>, name = ''): string {

@@ -297,7 +297,7 @@ describe('Huge or non-finite ids in a CDXML file', () => {
 
 describe('An atom a ChemDraw table cell holds', () => {
   /** The table cell's structure of ChemDraw's text-to-structure: one atom with a label, as ChemDraw 25 writes one for "Na+" (here with a charge of its own). */
-  function cellWith(atom: string): string {
+  function cellWith(atom: string, child = ''): string {
     const { doc } = tableDoc();
     const xml = parseXml(writeCdxml(doc, { name: 'a.cdxml' }).replace(/<!DOCTYPE[^>]*>/i, ''));
     const frag = xml.getElementsByTagName('fragment')[0];
@@ -310,13 +310,20 @@ describe('An atom a ChemDraw table cell holds', () => {
     const s = xml.createElement('s');
     s.setAttribute('font', '3'); s.setAttribute('size', '10'); s.setAttribute('color', '0');
     s.textContent = 'Na+';
-    t.appendChild(s); n.appendChild(t); frag.appendChild(n);
+    t.appendChild(s); n.appendChild(t);
+    if (child) { const g = xml.createElement(child); g.setAttribute('id', '42'); n.appendChild(g); }
+    frag.appendChild(n);
     return new XMLSerializer().serializeToString(xml);
   }
 
   it('stays a structure when it has a charge of its own', () => {
     const doc = readCdxml(cellWith('{"Charge":"1"}')).doc;
     expect([...doc.atoms.values()].map((a) => [a.z, a.charge])).toEqual([[11, 1]]);
+  });
+
+  it('stays a structure when it has a symbol drawn on it', () => {
+    const doc = readCdxml(cellWith('{}', 'graphic')).doc;
+    expect(doc.atoms.size).toBe(1);
   });
 
   it('is still the cell\'s text when it has nothing of its own', () => {

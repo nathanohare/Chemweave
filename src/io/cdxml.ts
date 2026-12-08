@@ -1036,7 +1036,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // (only text ChemDraw read as chemistry is a label: an atom with a charge, an isotope or a radical of its own, or with a graphic on it, is a structure)
     const [atom] = nodes;
     if (['Charge', 'Isotope', 'Radical'].some((k) => { const v = atom.getAttribute(k); return v !== null && v !== '' && v !== '0' && v !== 'None'; })) return null;
-    if (kids(atom).some((k) => k.nodeName !== 't' && k.nodeName !== 'objecttag')) return null;
+    if (kids(atom).some((k) => k.nodeName === 'graphic' || k.nodeName === 'curve')) return null;
     return kids(atom).find((k) => k.nodeName === 't') ?? null;
   };
 
