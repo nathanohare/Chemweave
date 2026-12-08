@@ -12,7 +12,7 @@ import { frame } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
 import { resolve, MappingError } from '../morph/mapping';
-import { configOf } from '../morph/clip';
+import { configOf, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
@@ -453,7 +453,10 @@ export class AnimateDialog {
   private editPairing(i: number): void {
     this.pause();
     const base = this.steps[i];
-    const A = base.A, B = base.B;
+    const A = base.A;
+    // (a turn measured in 3-D is measured again for each new pairing: the product is laid over the
+    // start, and the guide that carries the atoms is made, from the pairs as they now stand)
+    let B = base.B, opt = base.opt;
     const m: MorphStep = structuredClone(this.morphs[i] ?? {});
     let pending: string | null = null;
     let hover: { side: 'A' | 'B'; key: string } | null = null;
@@ -512,6 +515,9 @@ export class AnimateDialog {
         out.push(xs.map((x) => {
           const id = byNum.get(x);
           if (id === undefined) throw new MappingError(`There is no atom ${x}.`);
+          // (both are typed in the starting structure's numbers: an atom of the product is a mistake
+          // to say, not one to leave out quietly and save)
+          if (!A.nodes.has(String(id))) throw new MappingError(`“${item}”: atom ${x} is not in the starting structure. Type it in the starting structure's numbers.`);
           return id;
         }));
       }
@@ -533,12 +539,15 @@ export class AnimateDialog {
     const refresh = () => {
       err.textContent = '';
       try {
-        map = resolve(configOf(current(), A, B), A, B, base.kind === 'turn');
+        if (base.solid) {
+          const got = solidTurn(A, base.solid, configOf(current(), A, base.solid.Bdrawn));
+          B = got.B; map = got.map; opt = got.opt;
+        } else map = resolve(configOf(current(), A, B), A, B, base.kind === 'turn');
       } catch (e) {
-        if (!(e instanceof MappingError)) throw e;
-        err.textContent = e.message;
+        if (!(e instanceof MappingError) && !(base.solid && e instanceof Error)) throw e;
+        err.textContent = e instanceof MappingError ? e.message : `This rotation could not be measured in 3-D with these pairs (${e.message}).`;
       }
-      const sm = stepSummary({ ...base, map });
+      const sm = stepSummary({ ...base, B, map, opt });
       const n = (k: string) => nn(Number(k));
       const bt = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');
       facts.textContent = `${sm.paired} of ${sm.startAtoms} atoms paired (${m.pairs?.length ?? 0} by you). Breaking: ${bt(sm.breaking)}. Forming: ${bt(sm.forming)}.${piText(sm, n)}`;
@@ -549,7 +558,7 @@ export class AnimateDialog {
     const views = { A: { c: cA, box: null as Rect | null, k: 1, ox: 0, oy: 0 }, B: { c: cB, box: null as Rect | null, k: 1, ox: 0, oy: 0 } };
     const draw = () => {
       const breaking = new Set<string>(), forming = new Set<string>();
-      const sm = stepSummary({ ...base, map });
+      const sm = stepSummary({ ...base, B, map, opt });
       for (const [a, b] of sm.breaking) breaking.add(A.bondBetween(a, b) ?? '');
       for (const [a, b] of sm.forming) forming.add(B.bondBetween(a, b) ?? '');
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
@@ -558,7 +567,7 @@ export class AnimateDialog {
       for (const side of ['A', 'B'] as const) {
         const v = views[side];
         const sc = side === 'A' ? A : B;
-        const F = frame(A, B, map, side === 'A' ? 0 : 1, base.opt);
+        const F = frame(A, B, map, side === 'A' ? 0 : 1, opt);
         const box = framesBox([F], 10);
         const cssW = Math.max(160, (pane.clientWidth - 8) / 2 || 300), cssH = Math.round(cssW * 0.9);
         const dpr = window.devicePixelRatio || 1;
@@ -655,7 +664,7 @@ export class AnimateDialog {
       let mm: MorphStep;
       try {
         mm = current();
-        resolve(configOf(mm, A, B), A, B);
+        resolve(configOf(mm, A, B), A, B, base.kind === 'turn');
       } catch (e) {
         err.textContent = e instanceof Error ? e.message : String(e);
         return;

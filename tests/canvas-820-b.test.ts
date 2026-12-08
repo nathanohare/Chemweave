@@ -6,6 +6,12 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
+// (every frame the pairing editor draws, to see where its preview puts the atoms)
+const framed = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock('../src/morph/frame', async (orig) => {
+  const real = await orig<typeof import('../src/morph/frame')>();
+  return { ...real, frame: (...args: Parameters<typeof real.frame>) => { framed.calls.push(args); return real.frame(...args); } };
+});
 import { askEnergy } from '../src/ui/energy-dialog';
 import { changingButton, dialogChanged, watchOutsideClick } from '../src/ui/outside-click';
 import { formatBackground } from '../src/ui/background-dialog';
@@ -20,6 +26,14 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { itemBox } from '../src/preflight';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
+import { planOf, buildSteps, savedMorph, setTurnMorph } from '../src/morph/clip';
+import { atomNumbers } from '../src/morph/numbers';
+import type { FrameOptions } from '../src/morph/frame';
+import type { MScene } from '../src/morph/scene';
+import type { Mapping } from '../src/morph/mapping';
+import { AnimateDialog } from '../src/ui/animate-dialog';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { arialWidth } from '../src/text-metrics';
 
 beforeAll(() => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
@@ -197,4 +211,99 @@ describe('where Preflight says a piece of text or a picture is', () => {
   it('is unchanged for level text', () => {
     expect(itemBox(text)).toEqual({ x1: 100, y1: 192, x2: 140, y2: 202.5 });
   });
+});
+
+// ---------------------------------------------------------------- the pairing editor (Animate Reaction)
+
+/**
+ * Propan-1-ol (textbook) drawn twice, the second copy turned over, with an equivalency sign between
+ * them; with `solid`, each atom keeps a 3-D place, so the step turns in 3-D. Atoms made and deleted
+ * first, so atom ids differ from the numbers shown.
+ */
+function turnScheme(solid = false) {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  const left: number[] = [], right: number[] = [];
+  doc.edit('Draw', () => {
+    for (let k = 0; k < 10; k++) doc.removeAtom(doc.addAtom(-500, -500, 6).id);
+    const chain = (x0: number, dir: number, out: number[]) => {
+      [6, 6, 8].forEach((z, i) => {
+        const x = x0 + dir * i * L * 0.87, y = i % 2 ? -L / 2 : 0;
+        const a = doc.addAtom(x, y, z);
+        if (solid) doc.updateAtom(a.id, { xyz: [x, y, i === 1 ? L / 3 : 0] });
+        out.push(a.id);
+      });
+      doc.addBond(out[0], out[1]); doc.addBond(out[1], out[2]);
+    };
+    chain(0, 1, left);
+    chain(200, -1, right);
+    doc.addShape({ kind: 'line', x1: 90, y1: -6, x2: 110, y2: -6 } as never);
+    doc.addShape({ kind: 'line', x1: 90, y1: 0, x2: 110, y2: 0 } as never);
+  });
+  return { doc, left, right };
+}
+const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+const arial = <T>(f: () => T) => withMeasure((t, z) => arialWidth(t, z), f);
+const hooksFor = (doc: Doc) => ({
+  doc: () => doc, renderer: () => new Renderer(noCanvas, noCanvas), selectedAtoms: () => new Set<number>(),
+  setMorph: () => { throw new Error('no arrow'); }, name: () => 'scheme', flash: () => undefined, onSlide: () => false, putOnSlide: () => undefined,
+});
+const buttonNamed = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
+
+describe('the pairing editor of Animate Reaction', () => {
+  it('names atoms by their numbers, not internal ids, when a pairing does not fit', () => arial(() => {
+    const { doc, left, right } = turnScheme();
+    const num = atomNumbers(doc);
+    expect(num.get(right[0])).not.toBe(String(right[0]));
+    const [step] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas), [{ pairs: [[left[0], right[0]], [left[1], right[0]]] }]);
+    expect(step.error).toContain(`Product atom ${num.get(right[0])} is paired with both ${num.get(left[0])} and ${num.get(left[1])}`);
+  }));
+
+  it('says to drop the shift or change the pairing (not to unpair an atom) when the pairing keeps the bond that shifts', () => arial(() => {
+    const { doc, left } = turnScheme();
+    const [step] = buildSteps(doc, planOf(doc), new Renderer(noCanvas, noCanvas), [{ shifts: [[left[0], left[1], left[2]]] }]);
+    expect(step.error).toContain('keeps that bond in the product');
+    expect(step.error).toContain('Drop the shift');
+    expect(step.error).not.toMatch(/Unpair/i);
+  }));
+
+  it('says so, and saves nothing, when a group shift names an atom of the product', () => arial(() => {
+    const { doc, left, right } = turnScheme();
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[0]]] }));
+    const num = atomNumbers(doc);
+    const dlg = new AnimateDialog(hooksFor(doc));
+    dlg.open();
+    buttonNamed('Edit Pairing…').click();
+    const shiftIn = document.querySelector<HTMLInputElement>('input[aria-label="Group shifts"]')!;
+    shiftIn.value = `${num.get(left[0])}-${num.get(left[1])}>${num.get(right[2])}`;
+    shiftIn.dispatchEvent(new Event('change'));
+    const err = document.querySelector('.animate-pair-canvases')!.parentElement!.querySelector('.animate-error')!;
+    expect(err.textContent).toContain(`atom ${num.get(right[2])} is not in the starting structure`);
+    buttonNamed('Save Pairing').click();
+    expect(savedMorph(doc, planOf(doc), 0)).toEqual({ pairs: [[left[0], right[0]]] });
+    dlg.close();
+  }));
+
+  it('on a turn measured in 3-D, shows each atom landing on its new partner once the pairing is changed', () => arial(() => {
+    const { doc, left, right } = turnScheme(true);
+    // a pairing by hand that is not the automatic one: the chain paired end to end the other way
+    doc.edit('Animation Pairing', () => setTurnMorph(doc, planOf(doc).groups[1], { pairs: [[left[0], right[2]], [left[1], right[1]], [left[2], right[0]]], exact: true }));
+    const dlg = new AnimateDialog(hooksFor(doc));
+    dlg.open();
+    const steps = (dlg as unknown as { steps: { turn?: unknown }[] }).steps;
+    expect(steps[0].turn).toBeTruthy();
+    buttonNamed('Edit Pairing…').click();
+    framed.calls = [];
+    buttonNamed('Clear My Pairs').click();
+    // the product as the preview draws it (t = 1), with the pairing it now has
+    const last = framed.calls.filter((c) => c[3] === 1).pop()! as [MScene, MScene, Mapping, number, FrameOptions];
+    const [, B, map, , opt] = last;
+    expect(map.nmap.get(String(left[0]))).toBe(String(right[0]));
+    const at = opt.place!(1).pos;
+    for (const [a, b] of map.nmap) {
+      const p = at.get(a)!, q = B.nodes.get(b)!.p;
+      expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeLessThan(1e-6);
+    }
+    dlg.close();
+  }));
 });
