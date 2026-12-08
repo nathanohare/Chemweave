@@ -13,7 +13,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
-import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
+import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
 import { bakedPart, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, type Rect, type Vec } from '../geom';
@@ -1320,29 +1320,32 @@ class Writer {
     // (the Chemweave tag and the ChemDraw object keep the whole selection, the editable drawing; only the SVG's own copy of it
     // holds just what the picture shows, picture-embed.ts. A hidden text or shape is never in a structure's selection:
     // split-slide saves it as a hidden shape of its own, as PowerPoint keeps one, so the two are the same here in practice)
-    const part = extractDrawing(d, sel);
+    // (a ChemDraw object hidden in PowerPoint's Selection Pane is saved whole, its picture drawn with all its parts: its frame's hidden="1" hides it)
+    const part = shownOle(extractDrawing(d, sel));
     // a ChemDraw object not changed here goes back as the file had it, picture and all
+    // (one made a plain structure keeps only its Selection Pane name and Hide: OleMark.plain)
     const was = parts.chemdraw.get(sel);
-    const keptOle = was && this.deck.oleKept?.get(was.id);
-    if (was && keptOle && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
+    const obj = was && !was.plain ? was : undefined;
+    const keptOle = obj && this.deck.oleKept?.get(obj.id);
+    if (obj && keptOle && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, was.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), was.hidden));
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden));
         return;
       }
     }
     // highlights animated on their own go in pictures of their own, under the structure
     const moving = highlightParts(d, sel).filter((h) => (anims ?? []).some((a) => partHolds(h, a.target)));
-    const bare = moving.length ? extractDrawing(d, sel) : part;
+    const bare = moving.length ? shownOle(extractDrawing(d, sel)) : part;
     for (const h of moving) {
       for (const a of h.sel.atoms) { const x = bare.atoms.get(a); if (x) { delete x.highlight; delete x.hl; } }
       for (const b of h.sel.bonds) { const x = bare.bonds.get(b); if (x) { delete x.highlight; delete x.hl; } }
     }
     // a ChemDraw object from PowerPoint goes back as one, which opens in ChemDraw (with the drawing as made here kept beside it),
     // and so does every structure when structures are saved as ChemDraw objects
-    const prog = was?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
+    const prog = obj?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
@@ -1352,7 +1355,7 @@ class Writer {
     const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
-      const only = extractDrawing(d, sel);
+      const only = shownOle(extractDrawing(d, sel));
       only.onlyHighlights = true;
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
@@ -1366,14 +1369,16 @@ class Writer {
       const id = next();
       for (const a of h.sel.atoms) spids.set(`highlight ${a}`, [...(spids.get(`highlight ${a}`) ?? []), id]);
       for (const b of h.sel.bonds) spids.set(`highlight b${b}`, [...(spids.get(`highlight b${b}`) ?? []), id]);
-      out.push(picXml(id, `Highlight ${id - 1}`, hpng, hsvg, hp.box, null, htags));
+      // (hidden with a hidden object, as the object is)
+      out.push(picXml(id, `Highlight ${id - 1}`, hpng, hsvg, hp.box, null, htags, undefined, undefined, undefined, { hidden: was?.hidden }));
     }
     const cdx = prog ? chemdrawCdxOf(cdxml) : null;
-    // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags)
-    const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(d, sel), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
+    // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags; `part` holds a hidden object's
+    // parts shown, so a hidden object's picture holds the whole object it shows)
+    const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(part), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
     const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, shownCdxml, box));
     // (a picture's print, its SVG's and its PNG's: the drawing kept with it is used only while PowerPoint shows this picture)
-    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(was ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
+    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(obj ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
     const png = this.addMedia(path, pic.png, 'png');
     const svg = this.addMedia(path, svgBytes, 'svg');
     const id = next();
@@ -1381,7 +1386,7 @@ class Writer {
     const smiles = await this.opts.smiles?.(part).catch(() => null) ?? null;
     const alt = contentsAlt(part.contents()) ?? structureAltText(smiles);
     if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
-    else out.push(picXml(id, `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt));
+    else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
 
   /** The picture the file read had for a structure still as it was read (wherever it now stands), if any. */
@@ -2304,6 +2309,20 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
   return `<p:pic><p:nvPicPr>${more.click ? `${cNv}>${more.click}</p:cNvPr>` : `${cNv}/>`}<p:cNvPicPr><a:picLocks${ph ? ' noGrp="1"' : ''} noChangeAspect="1"/></p:cNvPicPr>${nvPr}</p:nvPicPr>` +
     `<p:blipFill><a:blip r:embed="${blipId}">${blipEffectsXml(fx)}${ext}</a:blip>${src}<a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
     `<p:spPr>${xfrm(box, rotAttr(more.rot) + flipAttrs(more))}${pictureLookXml(look, fx)}</p:spPr></p:pic>`;
+}
+
+/**
+ * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
+ * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
+ * out); the object's frame is what is hidden.
+ */
+function shownOle(d: Doc): Doc {
+  const show = (x: { ole?: OleMark }) => { if (x.ole?.hidden) { const { hidden: _h, ...rest } = x.ole; x.ole = rest; } };
+  for (const x of d.atoms.values()) show(x);
+  for (const x of d.captions.values()) show(x);
+  for (const x of d.arrows.values()) show(x);
+  for (const x of d.shapes.values()) show(x);
+  return d;
 }
 
 /** The hash the CDX tag holds, of the drawing in an object's part. */

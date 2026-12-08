@@ -4,16 +4,32 @@
 // Pane (hidden="1") with a name of its own keeps both after the structure is changed here and
 // saved (it is drawn again, not kept as the file had it), and it is hidden in the slide view,
 // with the same Show and Hide as other slide items. Files are built here in code.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { Doc } from '../src/model';
+import { Doc, type OleMark } from '../src/model';
 import { defaultMaster } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { Renderer } from '../src/render/renderer';
 import { boxOf } from '../src/objects';
+import { pptxOptionsWith } from '../src/io/office-options';
+import { embedDrawingOf } from '../src/io/picture-embed';
+import { drawingInSvg } from '../src/io/ole-kept';
+import { Editor } from '../src/editor/editor';
+import { LayersPanel } from '../src/ui/layers-panel';
 
 (globalThis as { Path2D?: unknown }).Path2D ??= class { addPath() {} moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} };
+window.requestAnimationFrame = () => 0;
+// (a canvas that measures text: 5 px a character)
+const noop = () => undefined;
+const ctx2d: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+    : k === 'getTransform' ? () => new DOMMatrix()
+    : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+    : noop),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx2d;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const drawing: PptxOptions = {
   async picture(doc) {
@@ -95,5 +111,193 @@ describe('a hidden, named ChemDraw object edited here (coordinators #952)', () =
     expect(painted()).toBe(0);
     doc.edit('Show', () => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { ole: { id: a.ole!.id, prog: a.ole!.prog } }); });
     expect(painted()).toBeGreaterThan(0);
+  });
+});
+
+const PROG = 'ChemDraw.Document.6.0';
+/** The real picture path the app saves with (office-options.ts: recordPicture, so drawn as the renderer draws). */
+const real = (chemdraw: boolean): PptxOptions => pptxOptionsWith({ png: async () => PNG, svgToPng: async () => PNG, chemdraw: () => chemdraw });
+// (the slide's own frames and pictures, not the picture inside a ChemDraw object, which has id 0)
+const frames = (xml: string): string[] => (xml.match(/<p:(?:graphicFrame><p:nvGraphicFramePr|pic><p:nvPicPr)><p:cNvPr [^>]*>/g) ?? []).filter((f) => !/ id="0"/.test(f));
+
+describe('a hidden ChemDraw object saved with the real picture path (coordinators #952)', () => {
+  it('is still in the file after it was changed: its own picture is drawn with all its parts', async () => {
+    const { deck, doc } = reopen(await hiddenObjectDeck());
+    doc.edit('Move', () => { const a = [...doc.atoms.values()][0]; doc.updateAtom(a.id, { x: a.x + 20, y: a.y + 15 }); });
+    const bytes = await writePptx({ size: deck.size, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }], oleKept: deck.oleKept, picKept: deck.picKept }, real(true));
+    const got = frames(strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toContain('name="Reactant"');
+    expect(got[0]).toContain('hidden="1"');
+  });
+
+  it('writes the highlight pictures animated on their own hidden with it', async () => {
+    const { deck, doc } = reopen(await hiddenObjectDeck());
+    const a = [...doc.atoms.values()][0];
+    doc.edit('Highlight', () => doc.updateAtom(a.id, { highlight: '#ffff00' }));
+    const anims = [{ target: { kind: 'highlight' as const, id: a.id }, effect: 'appear' as const, start: 'click' as const, dur: 0, delay: 0 }];
+    const bytes = await writePptx({ size: deck.size, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '', anims }], oleKept: deck.oleKept, picKept: deck.picKept }, drawing);
+    const pics = frames(strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml'])).filter((f) => /name="Highlight/.test(f));
+    expect(pics).toHaveLength(1);
+    expect(pics[0]).toContain('hidden="1"');
+  });
+
+  it('keeps the whole object in its picture\'s own drawing, while copies elsewhere leave it out', async () => {
+    const { deck, doc } = reopen(await hiddenObjectDeck());
+    const mark = [...doc.atoms.values()][0].ole!;
+    // a hidden text of its own in the object, so the picture's drawing is the shown one (embedDrawingOf)
+    doc.edit('Move', () => {
+      const a = [...doc.atoms.values()][0]; doc.updateAtom(a.id, { x: a.x + 20 });
+      doc.addCaption({ x: a.x, y: a.y + 30, runs: [{ text: 'note' }], hidden: true, ole: mark });
+    });
+    // elsewhere (Copy, Export Picture) the hidden object is not in the picture's drawing
+    const shown = embedDrawingOf(doc);
+    expect(shown.atoms.size).toBe(0);
+    expect(shown.bonds.size).toBe(0);
+    const bytes = await writePptx({ size: deck.size, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }], oleKept: deck.oleKept, picKept: deck.picKept }, drawing);
+    const files = unzipSync(bytes);
+    const svg = Object.keys(files).filter((n) => /^ppt\/media\/.*\.svg$/.test(n)).map((n) => drawingInSvg(files[n])?.cdxml).find((t) => t);
+    expect(svg).toBeTruthy();
+    // its two atoms, not the hidden text
+    expect(svg!.match(/<n\b/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+    expect(svg).not.toContain('note');
+  });
+});
+
+describe('a structure made plain keeps its Selection Pane name and Hide (coordinators #952)', () => {
+  const plainDoc = () => {
+    const doc = new Doc();
+    const mark: OleMark = { id: 1, prog: PROG, plain: true, name: 'Reactant', hidden: true };
+    doc.edit('Draw', () => { const a = doc.addAtom(300, 300, 6, { ole: mark }), b = doc.addAtom(300 + doc.style.bondLength, 300, 6, { ole: mark }); doc.addBond(a.id, b.id); });
+    return doc;
+  };
+
+  it('saved as a picture (Convert ChemDraw Objects to Pictures): a picture with its name, hidden', async () => {
+    const bytes = await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc: plainDoc(), notes: '' }] }, { ...drawing, chemdrawObjects: false });
+    const xml = strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']);
+    expect(xml).not.toContain('<p:graphicFrame>');
+    const got = frames(xml);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toContain('name="Reactant"');
+    expect(got[0]).toContain('hidden="1"');
+  });
+
+  it('saved as a ChemDraw object by the setting, and read back: a plain structure still named and hidden', async () => {
+    const bytes = await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc: plainDoc(), notes: '' }] }, drawing);
+    const xml = strFromU8(unzipSync(bytes)['ppt/slides/slide1.xml']);
+    expect(frames(xml)[0]).toMatch(/name="Reactant".*hidden="1"|hidden="1".*name="Reactant"/);
+    const atoms = readPptx(bytes).slides[0].contents.atoms;
+    expect(atoms.length).toBe(2);
+    expect(atoms.every((a) => a.ole?.plain === true && a.ole.hidden === true && a.ole.name === 'Reactant')).toBe(true);
+  });
+});
+
+let lastEditor: Editor | null = null;
+afterEach(() => { if (lastEditor) lastEditor.paused = true; });
+
+/** A slide drawing with a hidden ChemDraw object (two atoms, a text and an arrow) and a shown text beside it. */
+function hiddenParts(): Doc {
+  const doc = new Doc();
+  const mark: OleMark = { id: 1, prog: PROG, hidden: true };
+  doc.edit('Draw', () => {
+    const a = doc.addAtom(100, 100, 6, { ole: mark }), b = doc.addAtom(100 + doc.style.bondLength, 100, 6, { ole: mark });
+    doc.addBond(a.id, b.id);
+    doc.addCaption({ x: 100, y: 160, runs: [{ text: 'inside' }], ole: mark });
+    doc.addArrow({ tail: { x: 100, y: 220 }, head: { x: 200, y: 220 } } as never);
+    const r = [...doc.arrows.values()][0];
+    doc.updateArrow(r.id, { ole: mark });
+    doc.addCaption({ x: 400, y: 100, runs: [{ text: 'shown' }] });
+  });
+  return doc;
+}
+
+describe('a hidden ChemDraw object can\'t be picked in the slide (coordinators #952)', () => {
+  function setup(doc: Doc) {
+    document.body.innerHTML = '';
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+    const host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const r = new Renderer(scene, overlay);
+    overlay.setPointerCapture = () => {};
+    const ed = new Editor(doc, r, host);
+    lastEditor = ed;
+    ed.setTool('select');
+    const ev = (type: string, p: { x: number; y: number }, o: PointerEventInit = {}) => {
+      const q = r.toScreen(p);
+      overlay.dispatchEvent(new PointerEvent(type, { clientX: q.x, clientY: q.y, bubbles: true, pointerType: 'mouse', ...o }));
+    };
+    return { ed, ev };
+  }
+
+  it('is not under the pointer: its atoms, bond, text and arrow', () => {
+    const doc = hiddenParts();
+    const { ed } = setup(doc);
+    const L = doc.style.bondLength;
+    expect(ed.hitTest({ x: 100, y: 100 })).toBeNull();
+    expect(ed.hitTest({ x: 100 + L / 2, y: 100 })).toBeNull();
+    expect(ed.hitTest({ x: 105, y: 160 })).toBeNull();
+    expect(ed.hitTest({ x: 150, y: 220 })).toBeNull();
+    // (shown, it is)
+    doc.edit('Show', () => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { ole: { id: 1, prog: PROG } }); });
+    expect(ed.hitTest({ x: 100, y: 100 })?.kind).toBe('atom');
+  });
+
+  it('is left out of Select All and a drag round everything', () => {
+    const doc = hiddenParts();
+    const { ed, ev } = setup(doc);
+    const shown = [...doc.captions.values()].find((c) => !c.ole)!.id;
+    ed.selectAll();
+    expect([...ed.sel.atoms, ...ed.sel.bonds, ...ed.sel.arrows]).toEqual([]);
+    expect([...ed.sel.captions]).toEqual([shown]);
+    ed.selectAll();
+    ed.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    ev('pointermove', { x: 20, y: 20 });
+    ev('pointerdown', { x: 20, y: 20 }, { button: 0, buttons: 1 });
+    ev('pointermove', { x: 700, y: 400 }, { buttons: 1 });
+    ev('pointerup', { x: 700, y: 400 }, { button: 0 });
+    expect([...ed.sel.atoms, ...ed.sel.bonds, ...ed.sel.arrows]).toEqual([]);
+    expect([...ed.sel.captions]).toEqual([shown]);
+  });
+});
+
+describe('the Selection Pane shows and hides a ChemDraw object whatever it is made of (coordinators #952)', () => {
+  function pane(doc: Doc) {
+    const section = document.createElement('section');
+    document.body.replaceChildren(section);
+    const edits: string[] = [];
+    const panel = new LayersPanel(section, {
+      select: () => {}, selected: () => [], edit: (label, f) => { edits.push(label); doc.edit(label, f); },
+      pick: () => {}, picked: () => ({ shapes: [], captions: [], atoms: [], arrows: [] }),
+    });
+    panel.show(doc, true);
+    panel.refresh();
+    const button = (label: string) => [...section.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes(label) || b.title === label)!;
+    return { section, edits, button, panel };
+  }
+  const allHidden = (doc: Doc) => [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values()].filter((x) => x.ole).every((x) => x.ole!.hidden);
+
+  it('Show All shows it and Hide All hides it, one step each', () => {
+    const doc = hiddenParts();
+    const { button, edits, panel } = pane(doc);
+    button('Show All').click();
+    expect(edits).toEqual(['Show All']);
+    expect([...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values()].some((x) => x.ole?.hidden)).toBe(false);
+    panel.refresh();
+    button('Hide All').click();
+    expect(allHidden(doc)).toBe(true);
+    doc.undo();
+    expect([...doc.atoms.values()].some((a) => a.ole?.hidden)).toBe(false);
+  });
+
+  it('a hidden object of only text and an arrow is shown again from its text\'s eye', () => {
+    const doc = hiddenParts();
+    // only text and an arrow: no structure row
+    doc.edit('Delete', () => { for (const a of [...doc.atoms.values()]) doc.removeAtom(a.id); });
+    const { section, edits } = pane(doc);
+    const row = [...section.querySelectorAll<HTMLElement>('.layer')].find((r) => r.textContent?.includes('inside'))!;
+    row.querySelector<HTMLButtonElement>('button')!.click();
+    expect(edits).toEqual(['Show']);
+    expect([...doc.captions.values(), ...doc.arrows.values()].some((x) => x.ole?.hidden)).toBe(false);
   });
 });

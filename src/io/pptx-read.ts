@@ -1676,10 +1676,17 @@ class Reader {
     const prog = isChemDraw(ole.getAttribute('progId') ?? '') ? ole.getAttribute('progId')! : CHEMDRAW_PROG;
     const from = doc.idMark;
     const tags = this.tagsOf(s.path, kid(el, 'nvGraphicFramePr', 'nvPr'));
+    const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
+    // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
+    const given = nv?.getAttribute('name')?.trim() ?? '';
+    const pane = { ...(given && !PPT_NAME.test(given) ? { name: given } : {}), ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true } : {}) };
     if (tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx)) {
       if (!this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) return false;
-      // one of ours saved as a ChemDraw object by the setting: a plain structure again
-      if (tags[TAG.oleOwn] === '1') return true;
+      // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
+      if (tags[TAG.oleOwn] === '1') {
+        if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
+        return true;
+      }
     } else {
       let text: string, src: Doc;
       try {
@@ -1695,17 +1702,14 @@ class Reader {
       const ids = tags[TAG.oleIds] && tags[TAG.oleCdx] === bytesHash(cdx) ? readOleIds(tags[TAG.oleIds], { a: made.a.size, b: made.b.size, c: made.c.size, r: made.r.size, s: made.s.size }) : null;
       if (ids) oleIdsBack(made, ids, (k, saved, now) => this.saveId(k, saved, now));
     }
-    const nv = kid(el, 'nvGraphicFramePr', 'cNvPr');
-    // (its name and Show/Hide in the Selection Pane stay with it, so they are kept when the structure is changed here)
-    const given = nv?.getAttribute('name')?.trim() ?? '';
-    const mark: OleMark = { id: ++this.oleCount, prog, ...(given && !PPT_NAME.test(given) ? { name: given } : {}), ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true } : {}) };
+    const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
       this.oleKept.set(mark.id, {
         bin, ...(target ? { part: target } : {}), ...preview, print: '', x: 0, y: 0, frame: { x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2 },
         imgW: ole.getAttribute('imgW') ?? '', imgH: ole.getAttribute('imgH') ?? '', objectName: ole.getAttribute('name') ?? '',
-        name: nv?.getAttribute('name') ?? '', descr: nv?.getAttribute('descr') ?? '', ...(isOn(nv?.getAttribute('hidden') ?? null) ? { hidden: true } : {}),
+        name: nv?.getAttribute('name') ?? '', descr: nv?.getAttribute('descr') ?? '',
         ...(tags[TAG.cdxml] && tags[TAG.oleCdx] === bytesHash(cdx) ? { cdxmlTag: tags[TAG.cdxml], boxTag: tags[TAG.box] ?? '' } : {}),
       });
     }
