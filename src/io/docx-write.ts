@@ -56,7 +56,7 @@ import { addChart, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
 import type { ChartBox } from '../sheet/chart-box';
-import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
+import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
@@ -1987,7 +1987,7 @@ class DocxWriter {
   private unlinkedControl(cc: string | undefined, objs: (number | undefined)[]): boolean {
     const c = cc ? this.t.controls?.[cc] : undefined;
     if (!c || !this.unlinked.size) return false;
-    const tag = /<w:tag w:val="([^"]*)"/.exec(c.head)?.[1];
+    const tag = controlTag(c);
     return !!tag && objs.some((id) => { if (id === undefined || !this.unlinked.has(id)) return false; const o = this.t.objects[id]; return o?.kind === 'drawing' && o.c4w?.guid === tag; });
   }
 
@@ -3055,9 +3055,11 @@ function changedCml(t: DocText, warn?: (note: string) => void): Map<number, stri
 
 /**
  * Chem4Word's CML parts, by their place among the kept custom XML parts, that nothing in the
- * document shows any more: no Chem4Word structure left (its last copy was deleted here) and no
- * content control kept with its tag. Left out of the saved file, so a deleted structure's
- * chemistry doesn't stay in it (#759). Other custom XML is always kept.
+ * document shows any more: no Chem4Word structure left (its last copy was deleted here), no
+ * content control kept round text with its tag (Chem4Word's own, the structure's id, or one of
+ * its labels', "prefix:id"), and no other part kept as Word wrote it (building blocks, comments)
+ * that names it. Left out of the saved file, so a deleted structure's chemistry doesn't stay in
+ * it (#759). Other custom XML is always kept.
  */
 function orphanCml(t: DocText): Set<number> {
   const out = new Set<number>();
@@ -3068,10 +3070,17 @@ function orphanCml(t: DocText): Set<number> {
   // (content controls still round text anywhere: the text, its tables' cells, text boxes, notes, headers and footers)
   const used = usedControlIds(t.runs, t.paras, t.objects, [t.hf, ...t.paras.map((p) => p?.section?.hf)]);
   for (const id of used) {
-    const tag = /<w:tag w:val="([^"]*)"/.exec(t.controls?.[id]?.head ?? '')?.[1];
-    if (tag) shown.add(tag);
+    const tag = controlTag(t.controls?.[id]);
+    if (tag) shown.add(tag.slice(tag.lastIndexOf(':') + 1));
   }
-  parts.forEach((x, i) => { const g = cmlGuid(x.xml); if (g && !shown.has(g)) out.add(i); });
+  // XML written back as it was: kept parts' (Word's building blocks...) and comments' paragraphs
+  const raw: string[] = [];
+  for (const tree of t.kept?.trees ?? []) for (const p of tree.parts) if (p.xml) raw.push(p.xml);
+  for (const c of Object.values(t.comments ?? {})) for (const n of [c, ...(c.replies ?? [])]) raw.push(...(n.word?.paras ?? []));
+  parts.forEach((x, i) => {
+    const g = cmlGuid(x.xml);
+    if (g && !shown.has(g) && !raw.some((r) => r.includes(g))) out.add(i);
+  });
   return out;
 }
 

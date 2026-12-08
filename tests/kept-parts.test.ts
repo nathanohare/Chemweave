@@ -239,6 +239,38 @@ describe('other programs\u2019 data in Word files', () => {
     expect(parts(await writeDocx(whole, deps, 't'))['customXml/item3.xml']).toBe(CML);
   });
 
+  /** The file read, with its Chem4Word structure deleted (its character taken out of the text). */
+  const withoutStructure = async (files = unzipSync(wordFile())) => {
+    const { doc } = await readDocx(zipSync(files), readDeps);
+    const id = Number(Object.entries(doc.objects).find(([, o]) => o.kind === 'drawing')![0]);
+    doc.runs = doc.runs.filter((r) => r.obj !== id);
+    return doc;
+  };
+  const savedCml = async (doc: Awaited<ReturnType<typeof withoutStructure>>) => Object.values(parts(await writeDocx(doc, deps, 't'))).some((x) => x === CML);
+
+  it('keeps the CML of a deleted structure while a Chem4Word label control ("prefix:id") still names it', async () => {
+    // Chem4Word's labels (a formula, a name) are content controls tagged with a prefix, a colon and the structure's id
+    const files = unzipSync(wordFile());
+    files['word/document.xml'] = u8(strFromU8(files['word/document.xml']).replace('<w:p><w:r><w:t>After</w:t></w:r></w:p>',
+      `<w:p><w:sdt><w:sdtPr><w:tag w:val="2m1.f1:${GUID}"/><w:id w:val="12"/></w:sdtPr><w:sdtContent><w:r><w:t>Label</w:t></w:r></w:sdtContent></w:sdt></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>`));
+    expect(await savedCml(await withoutStructure(files))).toBe(true);
+  });
+
+  it('reads a content control\'s tag whatever the order of its attributes', async () => {
+    const doc = await withoutStructure();
+    // the whole-paragraph control, its tag now the structure's id, written with another attribute first
+    const block = Object.entries(doc.controls ?? {}).find(([, c]) => c.head.includes('whole-block'))![0];
+    doc.controls![block] = { ...doc.controls![block], head: `<w:tag xmlns:x="urn:example" x:note="1"  w:val='${GUID}' />` };
+    expect(await savedCml(doc)).toBe(true);
+  });
+
+  it('keeps the CML of a deleted structure that a part kept as Word wrote it still names (building blocks)', async () => {
+    const doc = await withoutStructure();
+    const glossary = `<?xml version="1.0"?><w:glossaryDocument ${W}><w:docParts><w:docPart><w:docPartBody><w:sdt><w:sdtPr><w:tag w:val="${GUID}"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt></w:docPartBody></w:docPart></w:docParts></w:glossaryDocument>`;
+    doc.kept = { ...doc.kept, trees: [...(doc.kept?.trees ?? []), { from: 'main', type: 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/glossaryDocument', path: 'word/glossary/document.xml', parts: [{ path: 'word/glossary/document.xml', xml: glossary, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.glossary+xml' }], rels: [] }] };
+    expect(await savedCml(doc)).toBe(true);
+  });
+
   it('keeps content controls in table cells, text boxes and headers through a save (#758)', async () => {
     const inline = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="1"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>${text}</w:t></w:r></w:sdtContent></w:sdt>`;
     const block = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="2"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:sdtContent></w:sdt>`;
