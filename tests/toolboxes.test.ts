@@ -228,4 +228,11 @@ describe('workArea', () => {
     const bottomPanel = { left: 0, top: 580, right: 640, bottom: 740 };
     expect(workArea(narrow, [], [bottomPanel])).toEqual(narrow);
   });
+
+  it('trims a right pane that sits inside another right pane, whatever order they come in', () => {
+    const chartPane = { left: 806, top: 150, right: 1106, bottom: 740 };
+    const masterPanel = { left: 1106, top: 150, right: 1366, bottom: 740 };
+    expect(workArea(work, [], [chartPane, masterPanel]).right).toBe(806);
+    expect(workArea(work, [], [masterPanel, chartPane]).right).toBe(806);
+  });
 });

@@ -6600,7 +6600,8 @@ function showSlideState(): void {
   const show = deck.settings.show;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="use-timings"]')) b.checked = !show?.manual;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="play-narrations"]')) b.checked = !show?.noNarration;
-  if (ws.active.mode === 'slides' && !geoHintOn) showToolStatus();
+  // (a shape's typing hint belongs to Normal view: the Sorter and Notes Page show slide status instead)
+  if (ws.active.mode === 'slides' && (!geoHintOn || slideViewNow() !== 'normal')) showToolStatus();
 }
 
 // ---------------------------------------------------------------- transitions and animations (Slides mode)
@@ -9353,7 +9354,8 @@ function showMasterView(opened = false): void {
     },
   });
   masterPanel.refresh();
-  if (ws.active.mode === 'slides' && !geoHintOn) showToolStatus();
+  // (a shape's typing hint belongs to Normal view: the Sorter and Notes Page show slide status instead)
+  if (ws.active.mode === 'slides' && (!geoHintOn || slideViewNow() !== 'normal')) showToolStatus();
   if (!d) return;
   const def = d.pageLayout();
   const caps = [...doc.captions.values()];
@@ -13654,7 +13656,8 @@ const COMMANDS: Record<string, () => unknown> = {
   'toolbox-biopolymers': () => { contextBoxes.byHand('biopolymers'); },
   'toolbox-perspective': () => { contextBoxes.byHand('perspective'); },
   // the panel taken out as a toolbox folds up to its title bar; at the right it folds to a strip
-  'fold-side': () => foldSide(!sideIsFolded()),
+  // (an empty floating panel hidden until something is selected counts as closed: the command shows it)
+  'fold-side': () => foldSide(!sideIsFolded() && !sideHiddenEmpty()),
   'customize-toolbox': () => openCustomToolbox(),
   'customize-quick-bar': () => quickBar?.edit(),
   'customize-ribbon': () => ribbonEditor.open(RIBBON_OF_MODE[ws.active.mode]),
@@ -19700,9 +19703,6 @@ function placeSidePanel(): void {
   const box = $('.toolbox[data-id="details"]');
   const opening = !!box?.classList.contains('collapsed') && !folded;
   box?.classList.toggle('collapsed', folded);
-  // (opened on purpose: an empty floating panel shows its bare header until it next has content and
-  // loses it, rather than seeming to ignore the command)
-  if (opening) box?.classList.add('ss-asked');
   if (opening && toolboxesBuilt) toolboxes.keepOnScreen();
   const fold = sideFold();
   fold.textContent = '×';
@@ -19719,12 +19719,22 @@ const narrowWindow = () => innerWidth < NARROW_WINDOW;
 let narrowOpen = false;
 
 /** The side panel is folded away in the mode showing (each mode keeps its own choice), or the window is narrow. */
+/** The floating side panel is open but hidden, having nothing to show (and not opened on purpose). */
+function sideHiddenEmpty(): boolean {
+  const box = $('.toolbox[data-id="details"]');
+  return !!box?.classList.contains('floating') && box.classList.contains('ss-empty') && !box.classList.contains('ss-asked');
+}
+
 function sideIsFolded(): boolean {
   return sideFolded(toolboxState, ws.active.mode) || (narrowWindow() && !narrowOpen);
 }
 
 /** Fold or open the side panel. In a narrow window that lasts until it widens; otherwise it is kept for the mode. */
 function foldSide(fold: boolean): void {
+  // (opened on purpose: an empty floating panel shows its bare header until it next has content and
+  // loses it, rather than seeming to ignore the command)
+  const box = $('.toolbox[data-id="details"]');
+  if (!fold) box?.classList.add('ss-asked');
   if (narrowWindow()) {
     narrowOpen = !fold;
     if (!fold && sideFolded(toolboxState, ws.active.mode)) { toolboxes.setSideCollapsed(ws.active.mode, false); requestAnimationFrame(() => motionEnter(document.querySelector('.toolbox[data-id="details"]:not(.collapsed)'), 'slide-in-right', 'large')); return; }

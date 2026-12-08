@@ -540,7 +540,9 @@ export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: reado
       left = Math.max(left, p.right);
     }
   }
-  for (const p of rightPanes) {
+  // (outermost first: a pane only touches the edge once the one beyond it is trimmed off, as the
+  // chart pane beside the Slide Master panel)
+  for (const p of [...rightPanes].sort((a, b) => b.right - a.right)) {
     const pw = p.right - p.left, ph = p.bottom - p.top;
     if (pw <= 0 || ph <= 0) continue;
     if (p.right >= right - 4 && p.left > left && p.left < right) right = Math.min(right, p.left);
@@ -775,7 +777,14 @@ export class Toolboxes {
     body.className = 'tb-body';
     f.append(head, tab, body);
     if (def.id === 'details') this.stripEdge(f, body);
-    head.addEventListener('pointerdown', (e) => { if (e.button === 0 && !(e.target as Element).closest('button')) this.drag(def.id, f, e); });
+    // (the header's buttons drag it too once the pointer moves, so a narrow header full of buttons,
+    // the upright Drawing Tools, can still be moved; a press that doesn't move is the button's click)
+    head.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const onButton = !!(e.target as Element).closest('button');
+      if (onButton && boxLocked(this.hooks.get(), def.id)) return;
+      this.drag(def.id, f, e, onButton);
+    });
     // right-click the title, or the box round its buttons (a locked docked box has no title showing)
     f.addEventListener('contextmenu', (e) => {
       if ((e.target as Element).closest('.tb-body button, .tb-body input, .tb-body select')) return;
@@ -867,14 +876,15 @@ export class Toolboxes {
   }
 
   /** Drag a toolbox by its title: it follows the pointer, and the dock it would go to lights up. */
-  private drag(id: string, f: HTMLElement, e: PointerEvent): void {
+  private drag(id: string, f: HTMLElement, e: PointerEvent, fromButton = false): void {
     if (boxLocked(this.hooks.get(), id)) {
       // say once why nothing moves
       if (!this.toldLocked) this.hooks.say?.('This toolbox is locked in place. Click its padlock, or the Locked button at the top, to move it.');
       this.toldLocked = true;
       return;
     }
-    e.preventDefault();
+    // (a button keeps its own press: only a plain header press stops the browser's selection)
+    if (!fromButton) e.preventDefault();
     const r = f.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     let moved = false;
@@ -906,6 +916,12 @@ export class Toolboxes {
       for (const el of Object.values(this.docks)) el.classList.remove('drop');
       f.classList.remove('dragging');
       if (!moved) return;
+      // (dragged by one of its buttons: the click the release makes is not a press of that button)
+      if (fromButton) {
+        const swallow = (c: Event) => { c.stopPropagation(); c.preventDefault(); };
+        window.addEventListener('click', swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+      }
       // a drag the system cancelled: the toolbox goes back where it was
       if (ev?.type === 'pointercancel') { this.render(); return; }
       const fr = f.getBoundingClientRect();
