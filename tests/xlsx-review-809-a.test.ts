@@ -9,9 +9,10 @@ import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
 import { chartFromRange } from '../src/sheet/chart';
 import { makeStructure } from '../src/sheet/workbook';
-import { readSdf } from '../src/io/sheet-files';
 import { newTable } from '../src/sheet/table-styles';
 import { newCondFormat } from '../src/sheet/conditional';
+import type { Query } from '../src/sheet/query';
+import { readSdf, decodeCsvText } from '../src/io/sheet-files';
 import { makeSparklines, type SparklineGroup } from '../src/sheet/sparklines';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
@@ -187,4 +188,21 @@ describe('a chemistry formula\'s spilled block in this program\'s copy of the wo
     expect(back.cell(0, 0)?.input).toBe('=IF(TRUE,SEQUENCE(3),SIGMA("NO2"))');
     expect(back.cell(5, 3)?.input).toBe('kept');
   }, 20000);
+});
+
+describe('a query\'s File Origin', () => {
+  it('keeps a query\'s File Origin when the workbook is saved and opened again, and reads its file with it', async () => {
+    const wb = new Workbook(['Data']);
+    const q: Query = { id: 1, name: 'Water', source: { kind: 'text', file: 'water.csv', delimiter: ',', encoding: 'windows-1251' }, steps: [], table: null };
+    wb.edit('query', () => wb.setQueries([q]));
+    const { book } = await readXlsx(await writeXlsx(wb, pictures));
+    const src = book.queries[0].source;
+    expect(src).toMatchObject({ kind: 'text', encoding: 'windows-1251' });
+    // "В,18" in windows-1251 (C2 is В: the WHATWG Encoding Standard's index-windows-1251), one
+    // letter, too few to take for Cyrillic unasked (C2 is Â in windows-1252)
+    const bytes = new Uint8Array([0xc2, 0x2c, 0x31, 0x38]);
+    expect(decodeCsvText(bytes, src.kind === 'text' ? src.encoding : undefined)).toBe('В,18');
+    expect(decodeCsvText(bytes)).toBe('Â,18');
+  });
+
 });

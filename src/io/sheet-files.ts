@@ -128,7 +128,28 @@ export function decodeCsvText(bytes: Uint8Array, encoding?: string): string {
   return decodeWith(bytes, encoding, true);
 }
 
+/**
+ * The File Origin (query.ts FILE_ORIGINS) a CSV or other delimited text file is read in when none is
+ * chosen (decodeCsvText): shown chosen in Get Data's list, as Excel shows the one it takes.
+ */
+export function detectFileOrigin(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le';
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be';
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return 'utf-8';
+  } catch {
+    return guessCodePage(bytes);
+  }
+}
+
 function decodeWith(bytes: Uint8Array, encoding: string | undefined, guess: boolean): string {
+  // (ISO 8859-1 itself, each byte the character of that number: TextDecoder's iso-8859-1 is windows-1252)
+  if (encoding === 'iso-8859-1') {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) out += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return out;
+  }
   if (bytes[0] === 0xff && bytes[1] === 0xfe && (!encoding || encoding === 'auto' || encoding === 'utf-16le')) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
   if (bytes[0] === 0xfe && bytes[1] === 0xff && (!encoding || encoding === 'auto' || encoding === 'utf-16be')) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
   if (encoding && encoding !== 'auto') {

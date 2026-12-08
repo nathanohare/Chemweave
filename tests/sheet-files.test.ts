@@ -4,7 +4,8 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { parseDelimited, detectSeparator, toDelimited } from '../src/sheet/csv';
-import { bookFromText, csvText, decodeText, decodeCsvText, safeSheetName, parseSdf, readSdf, sdfText, molblockContents } from '../src/io/sheet-files';
+import { FILE_ORIGINS } from '../src/sheet/query';
+import { bookFromText, csvText, decodeText, decodeCsvText, detectFileOrigin, safeSheetName, parseSdf, readSdf, sdfText, molblockContents } from '../src/io/sheet-files';
 import { zipHas } from '../src/io/ooxml';
 import { cfHtml, fromCfHtml } from '../src/io/clipboard';
 import { generalFitting } from '../src/sheet/numfmt';
@@ -99,6 +100,22 @@ describe('CSV and tab-separated text', () => {
   });
   it('guesses no code page for text other than CSV (JSON, a web page)', () => {
     expect(decodeText(new Uint8Array([0xc2, 0xee, 0xe4, 0xe0, 0x2c, 0x31, 0x38]))).toBe('Âîäà,18');
+  });
+
+  it('offers Excel\'s File Origin names, each read with an encoding this program has, and shows the one the file suggests', () => {
+    // (Excel's names as its Power Query dialog shows them: Microsoft's "Text/CSV" connector article)
+    const names = FILE_ORIGINS.map(([, n]) => n);
+    for (const n of ['65001: Unicode (UTF-8)', '1252: Western European (Windows)', '1254: Turkish (Windows)', '1200: Unicode', '1201: Unicode (Big-Endian)', '28591: Western European (ISO)']) expect(names).toContain(n);
+    expect(FILE_ORIGINS.some(([v]) => v === 'auto')).toBe(false);
+    for (const [v] of FILE_ORIGINS) expect(() => new TextDecoder(v)).not.toThrow();
+    // ISO 8859-1 itself: 0x93 is a control character there, not Windows' “
+    expect(decodeCsvText(new Uint8Array([0x93, 0x41]), 'iso-8859-1')).toBe('\u0093A');
+    expect(decodeCsvText(new Uint8Array([0, 0x41]), 'utf-16be')).toBe('A');
+    expect(detectFileOrigin(new Uint8Array([0xc2, 0xee, 0xe4, 0xe0, 0x2c, 0x31, 0x38]))).toBe('windows-1251');
+    expect(detectFileOrigin(new Uint8Array([0x63, 0x61, 0x66, 0xe9]))).toBe('windows-1252');
+    expect(detectFileOrigin(new Uint8Array([0x63, 0x61, 0x66, 0xc3, 0xa9]))).toBe('utf-8');
+    expect(detectFileOrigin(new Uint8Array([0xff, 0xfe, 0x63, 0]))).toBe('utf-16le');
+    expect(FILE_ORIGINS.map(([v]) => v)).toEqual(expect.arrayContaining(['windows-1251', 'windows-1252', 'utf-8', 'utf-16le', 'utf-16be']));
   });
 
   it('keeps sheet names to Excel’s rules', () => {

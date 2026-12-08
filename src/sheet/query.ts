@@ -108,16 +108,21 @@ export function rawTable(rows: Value[][]): QTable {
 }
 
 /**
- * The text encodings a text file can be read in (Excel's File Origin in Data ▸ From Text/CSV,
- * with its code page numbers), as TextDecoder labels (the WHATWG Encoding Standard, 4.2).
+ * The text encodings a text file can be read in: Excel's File Origin in Data ▸ Get Data ▸ From
+ * Text/CSV, by Excel's own names for them (its code page and the name Windows gives it, as in the
+ * dialog pictured in Microsoft's "Text/CSV" Power Query connector article), in Excel's order (by
+ * name), each with the TextDecoder label it is read with (the WHATWG Encoding Standard, 4.2;
+ * iso-8859-1 is read here byte for byte, as ISO 8859-1 is, not as that label's windows-1252). The
+ * list has no entry for "worked out from the file": as in Excel, the one the file's bytes suggest
+ * is shown chosen (sheet-files.ts detectFileOrigin).
  */
 export const FILE_ORIGINS: [string, string][] = [
-  ['auto', 'Detect'], ['utf-8', '65001: Unicode (UTF-8)'], ['windows-1252', '1252: Western European (Windows)'],
-  ['windows-1250', '1250: Central European (Windows)'], ['windows-1251', '1251: Cyrillic (Windows)'], ['windows-1253', '1253: Greek (Windows)'],
-  ['windows-1254', '1254: Turkish (Windows)'], ['windows-1255', '1255: Hebrew (Windows)'], ['windows-1256', '1256: Arabic (Windows)'],
-  ['windows-1257', '1257: Baltic (Windows)'], ['windows-1258', '1258: Vietnamese (Windows)'], ['windows-874', '874: Thai (Windows)'],
-  ['shift_jis', '932: Japanese (Shift-JIS)'], ['gbk', '936: Chinese Simplified (GBK)'], ['euc-kr', '949: Korean'], ['big5', '950: Chinese Traditional (Big5)'],
-  ['iso-8859-1', '28591: Western European (ISO)'], ['utf-16le', '1200: Unicode (UTF-16)'],
+  ['windows-1256', '1256: Arabic (Windows)'], ['windows-1257', '1257: Baltic (Windows)'], ['windows-1250', '1250: Central European (Windows)'],
+  ['gbk', '936: Chinese Simplified (GB2312)'], ['big5', '950: Chinese Traditional (Big5)'], ['windows-1251', '1251: Cyrillic (Windows)'],
+  ['windows-1253', '1253: Greek (Windows)'], ['windows-1255', '1255: Hebrew (Windows)'], ['shift_jis', '932: Japanese (Shift-JIS)'],
+  ['euc-kr', '949: Korean'], ['windows-874', '874: Thai (Windows)'], ['windows-1254', '1254: Turkish (Windows)'],
+  ['utf-16le', '1200: Unicode'], ['utf-16be', '1201: Unicode (Big-Endian)'], ['utf-8', '65001: Unicode (UTF-8)'],
+  ['windows-1258', '1258: Vietnamese (Windows)'], ['iso-8859-1', '28591: Western European (ISO)'], ['windows-1252', '1252: Western European (Windows)'],
 ];
 
 export const DELIMITERS: [string, string][] = [['auto', 'Detect'], [',', 'Comma'], ['\t', 'Tab'], [';', 'Semicolon'], ['|', 'Vertical bar'], [' ', 'Space'], [':', 'Colon'], ['=', 'Equals sign']];
