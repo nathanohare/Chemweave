@@ -4,7 +4,7 @@
 // phenyl would pair with a Boc group or with any carbon of the skeleton, and an ¹⁸O with a plain O.
 
 import { ELEMENT_WITH_H, type Atom } from '../model';
-import { tokenize, atomLabelGraph, isGenericLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
+import { tokenize, atomLabelGraph, labelGraphWithMass, isGenericLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 
 /** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
@@ -90,9 +90,17 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }):
   const at = g?.atoms[0];
   // (the mass goes with the element written right after it: in ¹⁸O2N the bonds meet the nitrogen, and the ¹⁸O are its oxygens)
   const massZ = mass ? elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') : undefined;
-  const elsewhere = !!mass && !!at && massZ !== undefined && massZ !== at.z;
-  if (elsewhere) iso = a.isotope || 0;
-  const isoOf = (x: MiniGraph['atoms'][number], i: number) => (i === 0 ? 0 : elsewhere && x.z === massZ && !x.iso ? Number(mass![1].replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPERSCRIPT.indexOf(c)))) : x.iso ?? 0);
+  // (the label read again with its mass: the atoms the reader built from that first element, and
+  // only those: in 13CH3CH2O one C, in 18O2N both O, wherever the label joins)
+  const massNo = mass ? Number(mass[1].replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String(SUPERSCRIPT.indexOf(c)))) : 0;
+  const gm = mass && g && massZ !== undefined ? labelGraphWithMass(label, massNo) : null;
+  const marked = new Set<number>();
+  if (gm && g && gm.atoms.length === g.atoms.length) gm.atoms.forEach((x, i) => { if (x.iso === massNo && !g.atoms[i].iso && x.z === g.atoms[i].z) marked.add(i); });
+  // (an abbreviation read whole takes none: the old reading, the mass on the joining atom when it is that element, else on each of its atoms)
+  const fallback = !!mass && !marked.size;
+  const elsewhere = fallback && !!at && massZ !== undefined && massZ !== at.z;
+  if (mass && (fallback ? elsewhere : !marked.has(0))) iso = a.isotope || 0;
+  const isoOf = (x: MiniGraph['atoms'][number], i: number) => (i === 0 ? 0 : (marked.has(i) || (elsewhere && x.z === massZ)) && !x.iso ? massNo : x.iso ?? 0);
   if (g && at && !at.dummy && at.z > 0) {
     const atIso = iso || at.iso || 0;
     // (a hydrogen of another mass, the D of CD3 or OD, is part of what the atom is)

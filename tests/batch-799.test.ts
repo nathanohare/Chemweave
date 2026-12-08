@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { labelGraph } from '../src/chem/labels';
+import { labelGraphWithMass } from '../src/chem/labels';
+import { kindOf } from '../src/morph/kind';
 import { addExplicitHydrogens } from '../src/chem/hydrogens';
 // Coordinators batch #799 (structure chemistry, 2 of 5). Drawings are built here in code, with
 // textbook structures (chlorobenzene and bromobenzene as the element list [Cl, Br] on benzene).
@@ -171,4 +173,21 @@ describe('#799 Expand Label keeps a nickname\'s stereochemistry (#737)', () => {
       expect(canon(toMolfile(d, keep).molblock)).toBe(canon('C[C@@H](C(=O)O)N'));
     });
   }
+});
+
+describe('#799 a mass number before a label goes on the first element written (from #902)', () => {
+  it('puts ¹⁸O on the nitro group\'s two O in 18O2NCH2CH2O, not on the O the label joins by', () => {
+    // O2N–CH2–CH2–O–: the 18 is written before O2, the nitro group's oxygens
+    const g = labelGraphWithMass('O2NCH2CH2O', 18)!;
+    const o18 = g.atoms.map((a, i) => (a.iso === 18 ? i : -1)).filter((i) => i >= 0);
+    expect(o18.length).toBe(2);
+    for (const i of o18) expect(g.bonds.some((b) => (b.a === i || b.b === i) && g.atoms[b.a + b.b - i].z === 7)).toBe(true);
+    expect(g.atoms[0].iso ?? 0).toBe(0);
+    // (Map Atoms tells it from the label with the ¹⁸O where it joins)
+    expect(kindOf({ z: 8, label: '18O2NCH2CH2O', isotope: 0 }).key).not.toBe(kindOf({ z: 8, label: 'O2NCH2CH2O', isotope: 18 }).key);
+  });
+  it('puts ¹³C on one carbon of 13CH3CH2O, and on both of 13C2H5O', () => {
+    expect(labelGraphWithMass('CH3CH2O', 13)!.atoms.filter((a) => a.iso === 13).length).toBe(1);
+    expect(labelGraphWithMass('C2H5O', 13)!.atoms.filter((a) => a.iso === 13).length).toBe(2);
+  });
 });

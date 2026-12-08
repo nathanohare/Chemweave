@@ -230,6 +230,8 @@ export interface Token {
   charge: string;
   /** The count was written out (so "Ar1" keeps its 1). */
   explicit?: boolean;
+  /** A mass number written before the label's first element (¹³CH3CO): its atoms only. */
+  mass?: number;
   /** An R group's number (the 1 of R1 or OR1, not the 2 of NR2): raised when Settings ▸ Drawing says so. */
   rNum?: boolean;
   /** Where the token, its count and its charge start in the label text. */
@@ -1542,7 +1544,7 @@ class LabelBuilder {
         return;
       }
       const z = t.text === 'D' || t.text === 'T' ? 1 : elementNumber(t.text) ?? 0;
-      const iso = t.text === 'D' ? 2 : t.text === 'T' ? 3 : undefined;
+      const iso = t.mass ?? (t.text === 'D' ? 2 : t.text === 'T' ? 3 : undefined);
       const extra: Partial<MiniAtom> = iso ? { iso } : {};
       const b = this.backbone;
       let last = -1;
@@ -1958,12 +1960,12 @@ export function isElementList(label: string): boolean {
 
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
 
-function buildLabel(label: string, ext: number, charge = 0): { g: MiniGraph | null; over: OverValent[] } {
-  const key = ext + '|' + charge + '|' + label;
+function buildLabel(label: string, ext: number, charge = 0, mass = 0): { g: MiniGraph | null; over: OverValent[] } {
+  const key = ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
   if (r) return r;
   try {
-    r = readLabel(label, ext, charge);
+    r = readLabel(label, ext, charge, mass);
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
     if (!(e instanceof TooBig)) throw e;
@@ -1974,7 +1976,7 @@ function buildLabel(label: string, ext: number, charge = 0): { g: MiniGraph | nu
   return r;
 }
 
-function readLabel(label: string, ext: number, charge: number): { g: MiniGraph | null; over: OverValent[] } {
+function readLabel(label: string, ext: number, charge: number, mass = 0): { g: MiniGraph | null; over: OverValent[] } {
   const r: { g: MiniGraph | null; over: OverValent[] } = { g: null, over: [] };
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
@@ -1996,6 +1998,9 @@ function readLabel(label: string, ext: number, charge: number): { g: MiniGraph |
     items = null;
   } else if (!nick) {
     items = groupItems(formulaGroups(tokenize(label)));
+    // (a mass number written before it goes with the first element's atoms, wherever they end up)
+    const lead = items?.[0];
+    if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
     const rev = items && ext > 0 ? reversedItems(items, ext) : null;
     if (rev) {
       const t = rev.map(itemText).join('');
@@ -2023,6 +2028,15 @@ function readLabel(label: string, ext: number, charge: number): { g: MiniGraph |
  */
 export function labelGraph(label: string, ext = 1): MiniGraph | null {
   return buildLabel(label, ext).g;
+}
+
+/**
+ * labelGraph for a label written with a mass number before it (¹³CH3CO given as CH3CO and 13):
+ * the same graph, with the mass on the atoms of the first element written, wherever the label
+ * joins. Null when it can't be read; no mass anywhere when the label is a whole abbreviation.
+ */
+export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGraph | null {
+  return buildLabel(label, ext, 0, mass).g;
 }
 
 const groupGraphs = new Map<string, MiniGraph>();
