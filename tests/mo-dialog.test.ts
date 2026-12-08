@@ -34,6 +34,25 @@ describe('medium default insert sizes', () => {
 });
 
 describe('askDSplit dialog', () => {
+  it('exposes spin as one keyboard-selectable choice', async () => {
+    const pending = askDSplit(null, 14);
+    const dlg = openDialog();
+    const group = dlg.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Spin"]')!;
+    const low = group.querySelector<HTMLButtonElement>('[data-spin="low"]')!;
+    const high = group.querySelector<HTMLButtonElement>('[data-spin="high"]')!;
+    expect(low.getAttribute('aria-checked')).toBe('true');
+    expect(high.getAttribute('aria-checked')).toBe('false');
+    low.focus();
+    low.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(low.getAttribute('aria-checked')).toBe('false');
+    expect(high.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(high);
+    expect(high.tabIndex).toBe(0);
+    expect(low.tabIndex).toBe(-1);
+    dlg.querySelector<HTMLButtonElement>('[data-act="cancel"]')!.click();
+    expect(await pending).toBeNull();
+  });
+
   it('applies presets, switches geometry tiles, reads typed ions, and submits', async () => {
     const preview = vi.fn<(d: PlateData, c: HTMLCanvasElement) => void>();
     const pending = askDSplit(null, 14, preview);

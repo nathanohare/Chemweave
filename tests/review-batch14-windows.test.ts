@@ -62,6 +62,33 @@ function compoundHost(over: Partial<CompoundLibraryHost> = {}) {
   return host as typeof host & CompoundLibraryHost;
 }
 
+describe('Compound Library selection actions', () => {
+  it('updates actions when selection changes and keeps library location available', async () => {
+    const { lib } = libraryWith(2);
+    const host = compoundHost({ findInFiles: vi.fn() });
+    const w = new CompoundLibraryWindow(lib, host);
+    await w.open();
+    const d = document.querySelector('dialog.compound-library')!;
+    const button = (name: string) => [...d.querySelectorAll('button')].find((b) => b.textContent === name)!;
+    const actions = ['Edit…', 'Find in Files…', 'Delete…', 'Insert'];
+    for (const name of actions) expect(button(name).disabled).toBe(true);
+    expect(button('Location…').disabled).toBe(false);
+    expect(button('Insert').closest('.refs-insert')).not.toBeNull();
+    const rows = [...d.querySelectorAll('tbody tr')];
+    rows[0].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    for (const name of actions) expect(button(name).disabled).toBe(false);
+    rows[1].dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1, ctrlKey: true }));
+    expect(button('Delete…').disabled).toBe(false);
+    expect(button('Insert').disabled).toBe(true);
+    const search = d.querySelector<HTMLInputElement>('input[type=search]')!;
+    search.value = 'no matching compound';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    for (const name of actions) expect(button(name).disabled).toBe(true);
+    button('Location…').click();
+    expect(host.location).toHaveBeenCalledOnce();
+  });
+});
+
 describe('F152: keys on a focused button of the Compound Library press the button', () => {
   it('Enter on Add Selected does not insert; Enter elsewhere still does', async () => {
     const { lib, ids } = libraryWith(3);
@@ -437,6 +464,7 @@ describe('F742: a pointer press that is cancelled does not leave a drag behind',
 // ---- Crystal Structure ------------------------------------------------------------------------
 
 import { askCrystal } from '../src/ui/crystal-dialog';
+import { defaultView } from '../src/design/xray';
 
 describe('F154: Enter in the atom Find box finishes the search, not the window', () => {
   it('does not submit the form', async () => {
@@ -449,5 +477,93 @@ describe('F154: Enter in the atom Find box finishes the search, not the window',
     expect(e.defaultPrevented).toBe(true);
     // other keys are left alone
     expect(key(find, 'a').defaultPrevented).toBe(false);
+  });
+});
+
+describe('Crystal Structure availability', () => {
+  it('disables structure controls without a structure, even without a canvas context', async () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => null) as never);
+    try {
+      void askCrystal(null, 14.4, {
+        pickFile: async () => ({ name: 'empty.cif', text: 'data_empty' }),
+        copy: async () => {},
+      });
+      const d = document.querySelector('dialog.crystal-dialog')!;
+      const place = d.querySelector<HTMLButtonElement>('button[type=submit]')!;
+      const open = d.querySelector<HTMLButtonElement>('[data-act=open]')!;
+      const fieldsets = [...d.querySelectorAll<HTMLFieldSetElement>('.crystal-side fieldset')];
+      const find = d.querySelector<HTMLInputElement>('.crystal-find')!;
+      expect(place.disabled).toBe(true);
+      expect(fieldsets.every((f) => f.disabled)).toBe(true);
+      expect(find.disabled).toBe(true);
+      expect(open.disabled).toBe(false);
+      open.click();
+      await tick();
+      expect(place.disabled).toBe(true);
+      expect(fieldsets.every((f) => f.disabled)).toBe(true);
+    } finally {
+      context.mockRestore();
+    }
+  });
+
+  it('enables controls for an existing structure without a canvas context', () => {
+    const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => null) as never);
+    try {
+      const crystal = { name: 'Example', atoms: [], bonds: [], view: defaultView() };
+      void askCrystal({ kind: 'crystal', w: 288, h: 202, crystal } as Parameters<typeof askCrystal>[0], 14.4, {
+        pickFile: async () => null,
+        copy: async () => {},
+      });
+      const d = document.querySelector('dialog.crystal-dialog')!;
+      expect(d.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false);
+      expect([...d.querySelectorAll<HTMLFieldSetElement>('.crystal-side fieldset')].every((f) => !f.disabled)).toBe(true);
+      expect(d.querySelector<HTMLInputElement>('.crystal-find')!.disabled).toBe(false);
+    } finally {
+      context.mockRestore();
+    }
+    });
+  });
+
+describe('Crystal Structure atom controls', () => {
+  it('shows the atom column only while a structure is loaded, including an empty search result', async () => {
+    const cif = `data_example
+_cell_length_a 10
+_cell_length_b 10
+_cell_length_c 10
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C1 C 0.1 0.1 0.1
+`;
+    const files = [
+      { name: 'example.cif', text: cif },
+      { name: 'empty.cif', text: 'data_empty\n' },
+    ];
+    void askCrystal(null, 14.4, { pickFile: async () => files.shift() ?? null, copy: async () => {} });
+    const d = document.querySelector<HTMLDialogElement>('dialog.crystal-dialog')!;
+    const atoms = d.querySelector<HTMLElement>('.crystal-atoms')!;
+    const open = d.querySelector<HTMLButtonElement>('[data-act=open]')!;
+    expect(atoms.hidden).toBe(true);
+
+    open.click();
+    await tick();
+    expect(atoms.hidden).toBe(false);
+    expect(atoms.querySelectorAll('.crystal-atom')).toHaveLength(1);
+
+    const find = atoms.querySelector<HTMLInputElement>('.crystal-find')!;
+    find.value = 'not found';
+    find.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(atoms.querySelectorAll('.crystal-atom')).toHaveLength(0);
+    expect(atoms.hidden).toBe(false);
+
+    open.click();
+    await tick();
+    expect(atoms.hidden).toBe(true);
   });
 });

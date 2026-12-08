@@ -87,7 +87,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
           </fieldset>
           <fieldset class="crystal-shown"><legend>Shown</legend><div class="crystal-parts"></div></fieldset>
         </div>
-        <div class="crystal-atoms">
+        <div class="crystal-atoms" hidden>
           <div class="crystal-atoms-head"><span data-info="Check an atom to label it, and choose where its label goes (Default: as Labels ▸ Position). Point at a row to find its atom in the drawing.">Atoms</span><span class="crystal-fill"></span><button type="button" class="link" data-act="atoms-all">All</button><button type="button" class="link" data-act="atoms-none">None</button></div>
           <input type="search" class="crystal-find" placeholder="Find (C1, N…)" aria-label="Find an atom" />
           <div class="crystal-atom-list" role="list"></div>
@@ -112,6 +112,18 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     // ---- the settings boxes
     const input = (n: string) => form.querySelector<HTMLInputElement>(`input[name=${n}]`)!;
     const show = () => {
+      const unavailable = !spec;
+      for (const fieldset of form.querySelectorAll<HTMLFieldSetElement>('.crystal-side fieldset')) {
+        fieldset.disabled = unavailable;
+        fieldset.title = unavailable ? 'Open a CIF file first' : '';
+      }
+      for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.crystal-atoms input, .crystal-atoms button')) {
+        control.disabled = unavailable;
+        control.title = unavailable ? 'Open a CIF file first' : '';
+      }
+      place.disabled = unavailable;
+      place.title = unavailable ? 'Open a CIF file first' : '';
+      canvas.tabIndex = unavailable ? -1 : 0;
       const v = spec?.view ?? { ...defaultView(), ...lastLook };
       form.querySelectorAll<HTMLInputElement>('input[name=style]').forEach((r) => (r.checked = r.value === v.style));
       $<HTMLSelectElement>('select[name=probability]').value = String(v.probability);
@@ -182,6 +194,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     let hot: string | null = null;
     const fillAtoms = () => {
       const list = $<HTMLElement>('.crystal-atom-list');
+      $<HTMLElement>('.crystal-atoms').hidden = !spec?.atoms.length;
       list.innerHTML = '';
       if (!spec) return;
       const s = spec;
@@ -274,7 +287,6 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, cw, ch);
-      place.disabled = !spec;
       if (!spec) {
         shown = [];
         ctx.fillStyle = '#6b6b6b';

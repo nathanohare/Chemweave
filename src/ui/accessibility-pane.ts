@@ -80,7 +80,7 @@ export class AccessibilityPane {
     const e = count('error'), w = count('warning'), t = count('tip');
     this.summary.textContent = issues.length
       ? [e && `${e} error${e > 1 ? 's' : ''}`, w && `${w} warning${w > 1 ? 's' : ''}`, t && `${t} tip${t > 1 ? 's' : ''}`].filter(Boolean).join(', ')
-      : 'No accessibility issues found. People with disabilities should find this file easy to read.';
+      : 'No accessibility issues found.';
     this.list.replaceChildren();
     let level: string | null = null;
     for (const g of groupIssues(issues)) {
