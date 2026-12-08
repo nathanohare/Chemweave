@@ -26,6 +26,19 @@ describe('package part names (OPC compares them without case, ECMA-376 part 2, 6
     const files = Object.keys(unzipSync(pkg.build())).filter((n) => /image1\.png$/i.test(n));
     expect(files).toEqual(['ppt/media/Image1.png']);
   });
+
+  it('one relationships part for a part named in two cases, and percent-escaped names stay apart', () => {
+    const pkg = new Package();
+    pkg.add('ppt/slides/Slide1.xml', '<x/>');
+    pkg.relate('ppt/slides/Slide1.xml', 'http://example.com/a', '../media/a.png');
+    pkg.relate('ppt/slides/slide1.xml', 'http://example.com/b', '../media/b.png');
+    pkg.add('ppt/media/a%2Fb.png', new Uint8Array([1]));
+    pkg.add('ppt/media/a/b.png', new Uint8Array([2]));
+    const names = Object.keys(unzipSync(pkg.build()));
+    expect(names.filter((n) => /slide1\.xml\.rels$/i.test(n))).toHaveLength(1);
+    expect(names).toContain('ppt/media/a%2Fb.png');
+    expect(names).toContain('ppt/media/a/b.png');
+  });
 });
 
 describe('grow animations with Strict percentages', () => {
@@ -55,8 +68,10 @@ describe('a Design-mode deck reopened (coordinators #702)', () => {
     const table = back.shapes.find((s) => s.kind === 'table');
     expect(table?.table?.title?.map((r) => r.text).join('')).toBe('Table 1. Yields');
     expect(table?.table?.notes?.map((r) => r.text).join('')).toBe('a Isolated yield.');
-    const kinds = back.shapes.map((s) => (s.kind === 'geo' ? `geo:${(s as { geo?: string }).geo}` : s.kind)).sort();
-    expect(kinds.filter((k) => k !== 'table')).toHaveLength(2);
+    // (a rectangle and an oval: as themselves, or as the library's same shapes)
+    const kinds = back.shapes.filter((s) => s.kind !== 'table').map((s) => (s.kind === 'geo' ? (s as { geo?: string }).geo : s.kind)).sort();
+    expect(kinds).toHaveLength(2);
+    expect(kinds.every((k) => /rect|oval|ellipse/i.test(String(k)))).toBe(true);
     expect(back.captions.map((c) => c.runs.map((r) => r.text).join(''))).not.toContain('Table 1. Yields');
   });
 });

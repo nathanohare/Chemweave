@@ -1640,7 +1640,7 @@ class Writer {
     }
     const all = { x1: minOf(items.map((x) => x.box.x1)), y1: minOf(items.map((x) => x.box.y1)), x2: maxOf(items.map((x) => x.box.x2)), y2: maxOf(items.map((x) => x.box.y2)) };
     // (its name and hidden as the Selection Pane has them: the first picture's name, hidden when all are)
-    const name = zs[0]?.p.name?.trim() || `Summary Zoom ${id - 1}`;
+    const name = zs[0]?.p.grpName?.trim() || `Summary Zoom ${id - 1}`;
     const named = nameAttrs(name, zs.every((z) => z.p.hidden));
     const zmId = (k: number) => `{${(0x5b00 + id).toString(16).padStart(8, '0').toUpperCase()}-0000-4000-8000-${(2000000 + k).toString(16).padStart(12, '0').toUpperCase()}}`;
     const objs = items.map((x) =>
@@ -1654,7 +1654,7 @@ class Writer {
     // ids for the pictures in the fallback: after every id this slide could use (they are a different branch)
     const pics = items.map((x, k) => {
       const pid = 10000 + id * 100 + k;
-      return `<p:pic><p:nvPicPr><p:cNvPr id="${pid}" name="Zoom ${k + 1}"><a:hlinkClick r:id="${x.rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
+      return `<p:pic><p:nvPicPr><p:cNvPr id="${pid}"${nameAttrs(`Zoom ${k + 1}`, zs[k]?.p.hidden)}><a:hlinkClick r:id="${x.rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
         `<p:nvPr><p:custDataLst><p:tags r:id="${x.tags}"/></p:custDataLst></p:nvPr></p:nvPicPr>` +
         `<p:blipFill><a:blip r:embed="${x.blip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
         `<p:spPr>${xfrm(x.box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p:spPr></p:pic>`;

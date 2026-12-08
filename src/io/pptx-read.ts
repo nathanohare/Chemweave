@@ -3271,7 +3271,7 @@ class Reader {
       {
         const ls = inheritEl(pPr, chain, lvl, ['lnSpc']);
         const pct = kid(ls, 'spcPct')?.getAttribute('val'), fixed = kid(ls, 'spcPts')?.getAttribute('val');
-        const red = shrinks ? 0 : dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0);
+        const red = shrinks ? 0 : Math.min(1, Math.max(0, dmlFraction(kid(bodyPrs[0], 'normAutofit')?.getAttribute('lnSpcReduction'), 0)));
         // (within the schema's ranges, ECMA-376 part 1, 20.1.10.74 and 20.1.10.77: a damaged file's negative spacing isn't drawn)
         const own = fixed ? { pt: spacingPt(fixed) } : { pct: Math.min(132, Math.max(0, dmlFraction(pct, 1))) * (1 - red) };
         if (pi === 0) {

@@ -15,9 +15,9 @@ const alphaXml = (transparency?: number) => (transparency ? `<a:alpha val="${pc(
 const colourXml = (c: string, transparency?: number) => (transparency ? `<a:srgbClr val="${hex6(c)}">${alphaXml(transparency)}</a:srgbClr>` : `<a:srgbClr val="${hex6(c)}"/>`);
 const sidesXml = (name: string, s: Sides) => (s.l || s.t || s.r || s.b ? `<a:${name} l="${pc(s.l)}" t="${pc(s.t)}" r="${pc(s.r)}" b="${pc(s.b)}"/>` : `<a:${name}/>`);
 
-/** A picture's file in the package: its relationship id, and its SVG's when it is one. */
 const positive = (v: number): number => (Number.isFinite(v) && v > 0 ? v : 1);
 
+/** A picture's file in the package: its relationship id, and its SVG's when it is one. */
 export interface BlipIds { id: string; svg: string | null }
 const SVG_EXT = '{96DAC541-7B7A-43D3-8B79-37D633B846F1}';
 const NS_SVG = 'http://schemas.microsoft.com/office/drawing/2016/SVG/main';
