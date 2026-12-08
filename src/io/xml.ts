@@ -29,6 +29,13 @@ export function descendants(root: Element): Element[] {
  */
 export const MAX_NESTING = 1000;
 
+/**
+ * The largest id a ChemDraw object may have: CDX gives each object's ID as a UINT32 (ChemDraw's CDX
+ * format documentation), so 2^32 - 1. CDXML ids, and the ids a paste of a drawing read from one
+ * carries, are held to the same.
+ */
+export const MAX_OBJECT_ID = 2 ** 32 - 1;
+
 /** How many levels of elements lie below `root` (0 for none), counted without calling itself, so any depth can be measured. */
 export function nestingDepth(root: Element): number {
   let deepest = 0;

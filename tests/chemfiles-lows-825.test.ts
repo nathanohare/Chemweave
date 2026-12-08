@@ -419,6 +419,13 @@ describe('A hand-damaged tag on a table', () => {
 describe('Huge or non-finite ids in a CDXML file', () => {
   const file = (id: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="0.6"><page id="1" BoundingBox="0 0 300 300"><fragment id="${id}"><n id="2" p="10 10"/><n id="3" p="30 10"/><b id="4" B="2" E="3"/></fragment></page></CDXML>`;
 
+  it('keep an id up to 2^32 - 1, the largest a CDX object id (a UINT32) can be, and no larger', () => {
+    // ChemDraw's CDX format documentation: each object's ID is a UINT32, 0 to 4,294,967,295
+    const atomFile = (id: string) => `<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="0.6"><page id="1" BoundingBox="0 0 300 300"><fragment id="2"><n id="${id}" p="10 10"/></fragment></page></CDXML>`;
+    expect([...readCdxml(atomFile('4294967295')).doc.atoms.keys()]).toEqual([4294967295]);
+    expect([...readCdxml(atomFile('4294967296')).doc.atoms.keys()]).not.toEqual([4294967296]);
+  });
+
   it.each(['1e20', '1e400', '9007199254740993'])('give new objects ids of their own when an id is %s', (id) => {
     const doc = readCdxml(file(id)).doc;
     const first = doc.newId(), second = doc.newId();
@@ -693,6 +700,20 @@ describe('A pasted drawing with an empty table or a picture setting of the wrong
     const t = { ...emptyTable(2, 2, 10), rows: [] };
     expect(soundContents(contentsWith({ kind: 'table', table: t }))).toBeNull();
     expect(soundContents(contentsWith({ kind: 'table', table: emptyTable(2, 2, 10) }))).not.toBeNull();
+  });
+
+  it('is not accepted when the table\'s rows and columns do not make a table', () => {
+    const base = emptyTable(2, 2, 10);
+    const bad = [
+      { ...base, rows: [[]] },
+      { ...base, cols: [] },
+      { ...base, rows: [base.rows[0], [base.rows[1][0]]] },
+      { ...base, head: 99 },
+      { ...base, rows: [[{ ...base.rows[0][0], span: 99 }, base.rows[0][1]], base.rows[1]] },
+      { ...base, rows: [[{ ...base.rows[0][0], rowSpan: 99 }, base.rows[0][1]], base.rows[1]] },
+    ];
+    for (const t of bad) expect(soundContents(contentsWith({ kind: 'table', table: t }))).toBeNull();
+    expect(soundContents(contentsWith({ kind: 'table', table: { ...base, rows: [[{ ...base.rows[0][0], span: 2 }, base.rows[0][1]], base.rows[1]] } }))).not.toBeNull();
   });
 
   it('draws no borders for a table of no rows or columns', () => {

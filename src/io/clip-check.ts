@@ -13,6 +13,7 @@
 
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { emptyTable } from '../table';
+import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
 import { newPlate } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -41,11 +42,11 @@ const LONG = new Set(['trimStart', 'trimEnd', 'length']);
 /**
  * Object ids and the lists that name objects by id: read from a ChemDraw file they are the file's
  * own ids, which may be any 32-bit number (CDX format: each object's ID is a UINT32), so a whole
- * number up to 2^32 rather than a place within a million.
+ * number up to 2^32 - 1 (MAX_OBJECT_ID, as reading a CDXML file takes them) rather than a place within a million.
  */
 // (a reaction step's atom pairs, 1,2-shifts and slides (MorphStep), and a text's object (TextRun.obj), too)
 const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair', 'pairs', 'shifts', 'slides', 'obj']);
-const MAX_ID = 2 ** 32;
+const MAX_ID = MAX_OBJECT_ID;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** Any value whose numbers are finite (JSON's 1e400 reads as Infinity), nested no more than 40 deep. */
@@ -214,6 +215,20 @@ const KINDS: Record<string, [Spec, string[]]> = {
 };
 const needs = (o: Obj, keys: string[]) => keys.every((k) => o[k] !== undefined);
 
+/**
+ * Whether a table's rows and columns make a table that can be drawn and saved: at least one row and
+ * one column, every row a list of one cell for each column, each cell with its runs, the heading
+ * rows from none to all of them, and each cell joined across or down no further than the table goes.
+ */
+function soundTableShape(t: Obj): boolean {
+  const { rows, cols } = t;
+  if (!Array.isArray(rows) || !Array.isArray(cols) || !rows.length || !cols.length) return false;
+  if (!rows.every((row) => Array.isArray(row) && row.length === cols.length && row.every((c) => obj(c) && Array.isArray(c.runs)))) return false;
+  if (!(typeof t.head === 'number' && Number.isInteger(t.head) && t.head >= 0 && t.head <= rows.length)) return false;
+  const within = (v: unknown, room: number) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= room);
+  return (rows as Obj[][]).every((row, r) => row.every((c, k) => within(c.span, cols.length - k) && within(c.rowSpan, rows.length - r)));
+}
+
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
 function inner(o: Obj): boolean {
   for (const r of (o.runs ?? []) as Obj[]) if (!obj(r) || typeof r.text !== 'string') return false;
@@ -225,10 +240,7 @@ function inner(o: Obj): boolean {
   if (obj(o.stereoLabel) && !needs(o.stereoLabel, ['text', 'dx', 'dy', 'size'])) return false;
   if (obj(o.numberLabel) && !needs(o.numberLabel, ['dx', 'dy', 'size'])) return false;
   if (obj(o.table) && !needs(o.table, ['cols', 'rows', 'head', 'lines'])) return false;
-  // (a table of no rows has nothing to draw or save)
-  if (obj(o.table) && Array.isArray(o.table.rows) && !o.table.rows.length) return false;
-  // (each cell its runs: a cell without them can't be drawn or saved)
-  if (obj(o.table) && Array.isArray(o.table.rows) && !o.table.rows.every((row) => !Array.isArray(row) || row.every((c) => !obj(c) || Array.isArray(c.runs)))) return false;
+  if (obj(o.table) && !soundTableShape(o.table)) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
