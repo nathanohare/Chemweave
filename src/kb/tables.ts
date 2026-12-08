@@ -6,6 +6,7 @@
 
 import type { Template } from '../chem/templates';
 import { plainScripts } from '../text/plain-scripts';
+import { elementNumber } from '../chem/elements';
 
 export type Cell = string | number | null;
 
@@ -204,9 +205,55 @@ export function isCas(text: string): boolean {
 /** Does this look like SMILES rather than a word or number (has ring digits, bonds or brackets)? */
 export function looksLikeSmiles(q: string): boolean {
   const s = q.trim();
-  // (a SMILES can't start with "(": a branch needs an atom before it, so "(S)-proline" is a name)
-  if (!s || /\s/.test(s) || s.startsWith('(') || isCas(s) || searchedShift(s) !== null) return false;
-  return /[=#()[\]@]|[a-z]\d|\d[A-Za-z]/.test(s) && /^[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/.test(s);
+  if (!s || /\s/.test(s) || isCas(s) || searchedShift(s) !== null) return false;
+  return /[=#()[\]@]|[a-z]\d|\d[A-Za-z]/.test(s) && /^[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/.test(s) && smilesSyntax(s);
+}
+
+/** Atoms written without brackets (OpenSMILES specification, the organic subset, and its aromatic atoms), longest first. */
+const ORGANIC = ['Cl', 'Br', 'B', 'C', 'N', 'O', 'P', 'S', 'F', 'I', 'b', 'c', 'n', 'o', 'p', 's', '*'];
+/** Aromatic atoms in brackets (OpenSMILES specification). */
+const AROMATIC_BRACKET = new Set(['b', 'c', 'n', 'o', 'p', 's', 'se', 'as', 'te']);
+/** A bracket atom (OpenSMILES specification): isotope, symbol, chirality, hydrogens, charge and class. */
+const BRACKET_ATOM = /^\d*([A-Z][a-z]?|[a-z]{1,2}|\*)(?:@(?:@|TH[12]|AL[12]|SP[123]|TB\d{1,2}|OH\d{1,2})?)?(?:H\d*)?(?:[+-]{1,3}\d{0,2})?(?::\d+)?$/;
+
+/**
+ * Whether a string is written as SMILES can be (OpenSMILES specification): atoms of the organic subset
+ * or in brackets with an element's symbol, bonds and ring numbers after an atom, a branch "(" only
+ * after an atom and closed, "." between atoms. A name is not: (S)-proline (a branch with no atom
+ * before it), L-(+)-tartaric (L is no atom), N-Boc-(S)-proline (a bond before a branch), [18]crown-6
+ * (a bracket with no element), 4-(dimethylamino)pyridine (a ring number before any atom; m and e are
+ * no atoms). A SMILES that uses (S) as a branch, CC(S)C, is one. Ring numbers aren't paired up.
+ */
+function smilesSyntax(s: string): boolean {
+  // (what came last: an atom, or a ring number after one; a bond after an atom, or after a branch's "(")
+  let prev: 'start' | 'atom' | 'bond' | 'branchBond' | 'open' | 'dot' = 'start', depth = 0, i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '[') {
+      const end = s.indexOf(']', i);
+      const m = end < 0 ? null : BRACKET_ATOM.exec(s.slice(i + 1, end));
+      if (!m) return false;
+      const sym = m[1];
+      if (sym !== '*' && (sym === sym.toLowerCase() ? !AROMATIC_BRACKET.has(sym) : elementNumber(sym) === undefined || sym === 'D' || sym === 'T')) return false;
+      prev = 'atom'; i = end + 1; continue;
+    }
+    const organic = ORGANIC.find((a) => s.startsWith(a, i));
+    if (organic) { prev = 'atom'; i += organic.length; continue; }
+    if (/\d/.test(c) || c === '%') {
+      const len = c === '%' ? (/^%\d\d/.test(s.slice(i, i + 3)) ? 3 : 0) : 1;
+      if (!len || (prev !== 'atom' && prev !== 'bond')) return false;
+      prev = 'atom'; i += len; continue;
+    }
+    if ('-=#$:/\\'.includes(c)) {
+      if (prev !== 'atom' && prev !== 'open') return false;
+      prev = prev === 'open' ? 'branchBond' : 'bond'; i++; continue;
+    }
+    if (c === '(') { if (prev !== 'atom') return false; depth++; prev = 'open'; i++; continue; }
+    if (c === ')') { if (prev !== 'atom' || depth === 0) return false; depth--; prev = 'atom'; i++; continue; }
+    if (c === '.') { if (prev !== 'atom') return false; prev = 'dot'; i++; continue; }
+    return false;
+  }
+  return prev === 'atom' && depth === 0;
 }
 
 export interface RowMatch {

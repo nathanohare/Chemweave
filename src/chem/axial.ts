@@ -21,7 +21,7 @@
 
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { mostCommonIsotope } from '../si/isotope-masses';
-import { v2000Lines } from './engine-guard';
+import { inRing, joinV3000, v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
 
@@ -31,9 +31,44 @@ interface MBond { a: number; b: number; order: number; stereo: number }
 
 export interface Mol { atoms: MAtom[]; bonds: MBond[]; nbrs: Nb[][] }
 
-/** Reads the atoms, bonds, charges and isotopes of a V2000 molfile. */
+/**
+ * The atoms and bonds of a V3000 molfile (BIOVIA CTfile Formats, V3000 atom and bond blocks): CHG=
+ * and MASS= on atoms, and a bond's CFG= read as the V2000 stereo numbers (1 up, 3 down as 6, 2 either
+ * as 4 on a single bond and 3 on a double). Atoms are numbered by their IDs, which needn't run
+ * without gaps. Null when unreadable.
+ */
+function readV3000Mol(lines: string[]): { atoms: MAtom[]; bonds: MBond[] } | null {
+  const body = joinV3000(lines).filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7).trim());
+  const a0 = body.indexOf('BEGIN ATOM'), a1 = body.indexOf('END ATOM');
+  const b0 = body.indexOf('BEGIN BOND'), b1 = body.indexOf('END BOND');
+  if (a0 < 0 || a1 < a0 || (b0 >= 0) !== (b1 > b0)) return null;
+  const key = (w: string[], k: string) => { const f = w.find((t) => t.startsWith(`${k}=`)); return f ? parseInt(f.slice(k.length + 1), 10) || 0 : 0; };
+  const ids = new Map<string, number>();
+  const atoms: MAtom[] = [];
+  for (const t of body.slice(a0 + 1, a1)) {
+    const w = t.split(/\s+/);
+    const sym = (w[1] ?? '').replace(/^"|"$/g, '');
+    if (ids.has(w[0])) return null;
+    ids.set(w[0], atoms.length);
+    atoms.push({ z: sym === '*' || sym === 'R' || sym === 'A' ? 0 : elementNumber(sym) ?? 0, x: parseFloat(w[2]), y: parseFloat(w[3]), charge: key(w, 'CHG'), iso: key(w, 'MASS') || (sym === 'D' ? 2 : sym === 'T' ? 3 : 0), h: 0 });
+  }
+  const bonds: MBond[] = [];
+  for (const t of b0 >= 0 ? body.slice(b0 + 1, b1) : []) {
+    const w = t.split(/\s+/);
+    const a = ids.get(w[2]), b = ids.get(w[3]), order = parseInt(w[1], 10), cfg = key(w, 'CFG');
+    if (a === undefined || b === undefined) return null;
+    bonds.push({ a, b, order, stereo: cfg === 1 ? 1 : cfg === 3 ? 6 : cfg === 2 ? (order === 2 ? 3 : 4) : 0 });
+  }
+  return atoms.every((a) => Number.isFinite(a.x) && Number.isFinite(a.y)) ? { atoms, bonds } : null;
+}
+
+/** Reads the atoms, bonds, charges and isotopes of a V2000 or V3000 molfile. */
 export function readMol(molblock: string): Mol | null {
   const lines = molblock.split(/\r?\n/);
+  if (lines[3]?.includes('V3000')) {
+    const v3 = readV3000Mol(lines);
+    return v3 ? finish(v3.atoms, v3.bonds) : null;
+  }
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines);
   if (!table) return null;
@@ -59,6 +94,11 @@ export function readMol(molblock: string): Mol | null {
       if (m[1] === 'CHG') atoms[i].charge = v; else atoms[i].iso = v;
     }
   }
+  return finish(atoms, bonds);
+}
+
+/** The molecule from its atoms and bonds: aromatic rings marked, neighbors listed and hydrogens counted. */
+function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   if (bonds.some((b) => !atoms[b.a] || !atoms[b.b])) return null;
   markAromatic(atoms, bonds);
   const nbrs: Nb[][] = atoms.map(() => []);
@@ -96,13 +136,15 @@ function markAromatic(atoms: MAtom[], bonds: MBond[]): void {
   };
   for (let i = 0; i < atoms.length; i++) if (nb[i].length >= 2) walk([i], []);
   const ringAtoms = rings.map((r) => new Set(r.flatMap((bi) => [bonds[bi].a, bonds[bi].b])));
-  // (rings that share atoms are one ring system, naphthalene's two rings: a double bond may run from one
-  // ring of it to the other, but not to a six-membered ring of another system, as in a quinoid ring
-  // with two cyclohexylidene groups, which is no aromatic ring)
-  const system = new Map<number, number>();
-  const root = (a: number): number => { let r = a; while (system.get(r) !== r) r = system.get(r)!; return r; };
-  ringAtoms.forEach((s) => s.forEach((a) => { inSixRing.add(a); if (!system.has(a)) system.set(a, a); }));
-  ringAtoms.forEach((s) => { const [first, ...rest] = s; for (const a of rest) system.set(root(a), root(first)); });
+  // (atoms joined through rings of any size are one ring system: naphthalene's two rings, and
+  // biphenylene's two benzene rings, fused through a four-membered ring. A double bond may run from
+  // one ring of a system to another, but not out to a six-membered ring of another system, as in a
+  // quinoid ring with two cyclohexylidene groups, which is no aromatic ring)
+  const system = atoms.map((_, k) => k);
+  const root = (a: number): number => { while (system[a] !== a) a = system[a] = system[system[a]]; return a; };
+  const cyclic = inRing(atoms.length, bonds.map((b) => [b.a, b.b] as [number, number]));
+  bonds.forEach((b, i) => { if (cyclic[i]) system[root(b.a)] = root(b.b); });
+  ringAtoms.forEach((s) => s.forEach((a) => inSixRing.add(a)));
   rings.forEach((r, k) => {
     const ok = [...ringAtoms[k]].every((a) => {
       if (r.some((bi) => bonds[bi].order === 4 && (bonds[bi].a === a || bonds[bi].b === a))) return true;

@@ -249,9 +249,11 @@ const EXPLICIT_CHARGE = [
 // brackets must be one pair, so [C5H5][Fe]2+ is not taken for one: see outerPair)
 // (read as typed, spaces kept, and a run of plain digits never joined with raised ones: in
 // "[(C5H5)2Fe]2 2+" and "[(C5H5)2Fe]2²⁺" the first 2 is a count, not part of a charge of 22)
-// (a space just inside the "[" or between the charge's number and its sign, [ Fe(CN)6]3- and [Fe(C5H5)2]2 +,
-// is read as it is typed, not as a charge of 1 after a count of 2)
-const BRACKETED_ION = new RegExp(`^\\[\\s*(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)\\s*(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
+// (a space just inside the "[" is read past, [ Fe(CN)6]3-; one between the number and the sign
+// (sp) makes the number the charge only when it is one digit, 1 to 9, and one sign follows with no
+// number: [Fe(C5H5)2]2 + is 2+, as a chemist typing a lone "2 +" after the bracket means it, while
+// [Fe(C5H5)2]2 ++ (two units, 2+), [Fe(C5H5)2]12 + (twelve units, 1+) and [M]2 2+ keep it a count)
+const BRACKETED_ION = new RegExp(`^\\[\\s*(?<f>[A-Z([].*)\\][${RADICAL}]?(?<n>[0-9]*|[${SUPER}]*)(?<sp>\\s*)(?<signs>[${SIGNS}]+)(?<n2>[0-9]*|[${SUPER}]*)$`);
 /** Does the "[" that starts `t` close at its last "]"? */
 const outerPair = (t: string): boolean => {
   let depth = 0;
@@ -281,7 +283,10 @@ const stripEnd = (t: string, chars: string): string => { let e = t.length; while
 export function parseMFormulaAndCharge(text: string): [Counts, number] {
   let cleaned = stripEnd(subToPlain(text ?? '').trim(), RADICAL + ' \t');
   let charge = 0;
-  const b = BRACKETED_ION.exec(cleaned);
+  const bi = BRACKETED_ION.exec(cleaned);
+  const bg = bi?.groups;
+  // (a number spaced off from its sign that can't be the charge is the count, read below as typed)
+  const b = bg && bg.sp && bg.n && !(/^[1-9]$/.test(superToPlain(bg.n)) && bg.signs.length === 1 && !bg.n2) ? null : bi;
   // (brackets that aren't one pair round the ion, as in [C5H5]Fe[C5H5]+, are read as groups; with a
   // number before the charge, as in [C5H5][Fe]2+, that number could be the last group's count or
   // the charge, so it is asked about)

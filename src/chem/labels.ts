@@ -1785,6 +1785,8 @@ const itemText = (it: Item): string => isBond(it) ? (it.bond === 2 ? '=' : '#') 
  */
 function reversedItems(items: Item[], ext: number): Item[] | null {
   if (items.some(isBond)) return null;
+  const hFirst = hydrogensFirst(items, ext);
+  if (hFirst) return hFirst;
   // (a group in what is read backwards is joined by the end written next to the atom)
   const flip = (its: Item[]): Item[] => its.map((it) => ('group' in it && !it.hang ? { ...it, rev: true } : it));
   const mirror = (): Item[][] | null => {
@@ -1813,19 +1815,6 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     return hs.length ? null : units;
   };
   const units = mirror() ?? byHand();
-  // One element with a count and the hydrogens written before it (H5C2, H7C3, H5C6) is the formula
-  // written backwards, C2H5 (ethyl), C3H7, C6H5 (phenyl): read forwards its hydrogens would all be on
-  // the first atom, over its valence. Only when forwards is over-valent and backwards is not.
-  if (units?.length === 1 && units[0].length > 1 && 'tok' in units[0][0] && units[0][0].tok.kind === 'el' && units[0][0].tok.count > 1) {
-    const forward = new LabelBuilder(ext);
-    forward.seq(items);
-    forward.finish();
-    if (forward.overValent().length) {
-      const back = new LabelBuilder(ext);
-      back.seq(units[0]);
-      if (back.finish() && !back.overValent().length) return units[0];
-    }
-  }
   if (!units || units.length < 2) return null;
   const first = units[0][0];
   const el = (u: Item[] | undefined, sym: string, count = 1) => !!u && u.length === 1 && 'tok' in u[0] && u[0].tok.kind === 'el' && u[0].tok.text === sym && u[0].tok.count <= count && !u[0].tok.charge;
@@ -1883,6 +1872,27 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
   }
   return null;
+}
+
+/**
+ * A formula written with the hydrogens before the element that holds them, the element with a count
+ * (H5C2, H7C3, H5C6, H5C6O, H5C6CH2 on a structure; H6C2, H4N2 on their own): the items with those two
+ * swapped, read as C2H5 (ethyl), C3H7 (propyl), C6H5 (phenyl), C6H5O (phenoxy), C6H5CH2 (benzyl),
+ * C2H6 (ethane) and N2H4 (hydrazine) are, and on a structure from the end that joins it. Only when
+ * read as written the hydrogens would all go on the first atom, over its valence, and swapped they
+ * don't; else null (H3C2 reads as written).
+ */
+function hydrogensFirst(items: Item[], ext: number): Item[] | null {
+  const el = items[1];
+  if (items.length < 2 || !isH(items[0]) || items.some(isBond) || !el || !('tok' in el) || el.tok.kind !== 'el' || isH(el) || el.tok.count < 2) return null;
+  const over = (its: Item[]) => { const b = new LabelBuilder(ext); b.seq(its); return !b.finish() || b.overValent().length > 0; };
+  if (!over(items)) return null;
+  // (read again from its text, so C6H5 is the phenyl group it is when typed that way; it starts with
+  // the element now, so reversedItems doesn't come back here)
+  const swapped = groupItems(formulaGroups(tokenize([items[1], items[0], ...items.slice(2)].map(itemText).join(''))));
+  if (!swapped || (swapped[0] && isH(swapped[0]))) return null;
+  const read = (ext > 0 ? reversedItems(swapped, ext) : null) ?? swapped;
+  return over(read) ? null : read;
 }
 
 /**
@@ -2026,7 +2036,7 @@ function readLabel(label: string, ext: number, charge: number): { g: MiniGraph |
       const t = rev.map(itemText).join('');
       if (NICKNAMES[t]) nick = t;
       else items = rev;
-    } else if (items && ext === 0) items = leadingGroupsFirst(items) ?? items;
+    } else if (items && ext === 0) items = hydrogensFirst(items, 0) ?? leadingGroupsFirst(items) ?? items;
   }
   // an abbreviation is read as one token, so a second bond to it shows up as too many bonds
   if (nick) items = [{ tok: { kind: 'nick', text: nick, count: 1, charge: '' } }];

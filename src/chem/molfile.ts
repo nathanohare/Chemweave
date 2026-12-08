@@ -331,13 +331,17 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
 /**
  * Whether a label is written to a file as a superatom group, so it comes back as the label: any
  * label of several atoms, and a one-atom label that is more than its atom's element with
- * hydrogens (Me, DCM's Cl… but not N, OH or NH2 on N, which read back as the element; review F1b-R02),
+ * hydrogens, and on a structure a charge (Me, DCM's Cl… but not N, OH, NH2, or bonded NH2+, on N, which read back as the element; review F1b-R02),
  * nor D or T.
  */
-function asGroup(g: MiniGraph, label: string, z: number | undefined): boolean {
+function asGroup(g: MiniGraph, label: string, z: number | undefined, bonded = false): boolean {
   // (D and T are hydrogen with its mass, which every format holds: never a group; review F1c-R02)
   if (g.atoms.length === 1 && (label === 'D' || label === 'T') && g.atoms[0].z === 1) return false;
-  return g.atoms.length > 1 || (g.atoms.length === 1 && (z === undefined || labelHydrogens(label, z) === null || g.atoms[0].z !== z));
+  // (a charge typed at the end of a label on a structure, N+ or NH2+, is the atom's, written with the
+  // hydrogens the label shows as for N: it reads back as the element too. An ion on its own, Cl-, keeps
+  // its label: review F1c-R01)
+  const bare = bonded && z !== undefined ? labelWithoutCharge(label, z) : label;
+  return g.atoms.length > 1 || (g.atoms.length === 1 && (z === undefined || labelHydrogens(bare, z) === null || g.atoms[0].z !== z));
 }
 
 /**
@@ -644,7 +648,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const mx = near.reduce((t, p) => t + (p.x - first.x) / L, 0) / (near.length || 1), my = near.reduce((t, p) => t - (p.y - first.y) / L, 0) / (near.length || 1);
       const len = Math.hypot(x - mx, y - my);
       laid = layOutGroup(g, x, y, near.length && len > 1e-6 ? { x: (x - mx) / len, y: (y - my) / len } : { x: 1, y: 0 });
-      if (asGroup(g, a.label!, labelZ(g, a.z))) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
+      if (asGroup(g, a.label!, labelZ(g, a.z), doc.degree(id) > 0)) sgroups.push({ atoms: g.atoms.map((_, k) => base + k), label: a.label! });
     }
     // the label's own charge (the charge tool's, or one kept from a CDXML file: PPh3 +, CO2 −) goes on
     // its first atom, unless the charge is negative and that atom can't take it with its bonds:

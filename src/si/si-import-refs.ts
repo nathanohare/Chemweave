@@ -313,16 +313,25 @@ export function numbersOf(spec: string): string[] | null {
 const NOT_BEFORE = rx('(?:(?:[A-Za-z]|[a-zµμ]?m|[kM]?Hz|[kmµμ]?[gL]|[mµμ]?mol|[mµ]?M|min|cm|mm|nm|Å|eV|kJ|kcal|cal|bar|Pa|ppm|Ar|Het|Nu|PG|Ln|Me|Et|Pr|Bu|Ph|Bn|Ts|Ms|Tf|Ac|Bz|Boc|Cbz|Si|Sn|Ge|Pd|Pt|Rh|Ir|Ru|Cu|Ni|Co|Fe|Zn|Mg|Li|Na|Cs|Al|Ti|Zr)\\s?)$', '', (m, t) => m.index === 0 || !/[A-Za-z]/.test(t[m.index - 1]));
 
 /**
+ * An orbital set in brackets, whose superscript counts its electrons: (t_{2g})^{6}, (t2g)^{6},
+ * [t_{2g}]^{6}, (e_{g}*)^{2}, (t_{2g}↑)^{3}, (a_{1g})^{2}. Its label is a Mulliken symmetry symbol
+ * (IUPAC Green Book, Quantities, Units and Symbols in Physical Chemistry, 3rd ed., 2007, symmetry
+ * species): a lowercase a, b, e or t for an orbital, with a number, g or u, or both, after it, then a
+ * star or a spin arrow. Any other bracketed subscript, (k_{obs})^{12}, (T_{1})^{12}, (pK_{a})^{3},
+ * (R_{f})^{12}, can be followed by a citation.
+ */
+const ORBITAL_SET = /[([]\s*[abet](?:_\{(?:\d[gu]?|[gu])\}|\d[gu]?|[gu])[*↑↓]?\s*[)\]]$/;
+
+/**
  * Is the text before a superscript number one after which it is no citation, whatever comes before
  * that: a power of ten (10⁴, 2.0 × 10⁴, ~10⁴, ca.10³, not 2010), an orbital (sp³ in C(sp³)–H and Csp³, but not "grasp"), a
- * Greek letter (η⁵, κ², μ³, Δ⁹) or a subscript (t₂g⁶ written t_{2g}^{6}). A number otherwise
+ * Greek letter (η⁵, κ², μ³, Δ⁹), a subscript (t₂g⁶ written t_{2g}^{6}) or an orbital set in brackets. A number otherwise
  * (compound 12, 2019, CDCl3, DMSO-d6) can be followed by a citation.
  */
 const notAfter = (before: string): boolean =>
   /(?:^|[^A-Za-z0-9])10$/.test(before) || (/sp$/.test(before) && !/[a-z]sp$/.test(before))
   || /[\u0370-\u03ff\u1f00-\u1fff]$/u.test(before) || (/_\{[^{}]*\}$/.test(before) && !formulaCount(before))
-  // (the same in brackets, an orbital set (t_{2g})^{6}; a formula in brackets, (CDCl_{3})^{3}, can be cited)
-  || (/_\{[^{}]*\}\)$/.test(before) && !formulaCount(before.slice(0, -1)));
+  || ORBITAL_SET.test(before);
 
 /**
  * A subscript that is a formula's count: digits after an element's symbol or a closing bracket
