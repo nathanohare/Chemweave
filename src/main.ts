@@ -11053,7 +11053,7 @@ function loadSiMode(): Promise<SiMode> {
         const files = (svg: string | null) => svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
         // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
         // CDXML kept beside it to edit the drawing again keeps the whole drawing)
-        if (holdsCroppedPicture(extractDrawing(drawing, null))) return drawingSvgToShare(drawing, null).then((got) => files(got?.svg ?? null));
+        if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => files(got?.svg ?? null));
         return files(drawingSvg(drawing, null));
       },
       contentsOfCdxml: (text) => { try { const d = readCdxml(text).doc; return { contents: d.contents(), style: { ...d.style } }; } catch { return null; } },
