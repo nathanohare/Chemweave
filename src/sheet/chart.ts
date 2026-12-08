@@ -58,6 +58,8 @@ export function withDir(e: ErrorBars, was: ErrorBars | undefined): ErrorBars {
 export interface Series {
   /** A name typed in, or a cell reference ("=Sheet1!$B$1"). */
   name?: string;
+  /** The name is text, even though it starts with "=" (a name typed in, or a literal one read from a file): not a cell reference. */
+  nameText?: boolean;
   /** X values (scatter) or category labels, as a reference; unset: 1, 2, 3… */
   x?: string;
   /** The numbers, as a reference ("=Sheet1!$B$2:$B$9"). */
@@ -357,6 +359,9 @@ export function refValues(wb: Workbook, text: string | undefined, home: Sheet, s
  * one at each end; a treemap box or tree node is one at each level down to it.
  */
 export type CategoryPick = { level: number; value: string }[];
+/** Whether a series' name is a cell reference (starts with =) rather than text. */
+export const nameIsRef = (s: { name?: string; nameText?: boolean }): boolean => !!s.name?.startsWith('=') && !s.nameText;
+
 /** A series made ready to draw. */
 export interface SeriesData {
   name: string;
@@ -399,7 +404,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     const xs = xv ? xv.map(toNum) : ys.map((_, j) => j + 1);
     const cats = xv ? xv.map(cellLabel) : ys.map((_, j) => String(j + 1));
     let name = s.name ?? '';
-    if (name.startsWith('=')) name = (refValues(wb, name, home, true) ?? []).map(cellLabel).join(' ');
+    if (nameIsRef(s)) name = (refValues(wb, name, home, true) ?? []).map(cellLabel).join(' ');
     const d: SeriesData = { name: name || `Series ${i + 1}`, xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];

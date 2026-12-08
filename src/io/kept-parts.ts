@@ -19,7 +19,7 @@
 // Excel's theme are kept the same way: as the file had them, brought up to date where saving
 // changes them, as Office does.
 
-import { REL, kids, xml, type Package, type PackageReader } from './ooxml';
+import { REL, asciiLower, kids, xml, type Package, type PackageReader } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
 import { CUSTOM_PROPS_FMTID } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
@@ -277,8 +277,8 @@ export function readTree(pkg: PackageReader, start: string): Pick<KeptTree, 'par
   const rels: KeptTree['rels'] = [];
   const seen = new Set<string>();
   const visit = (path: string) => {
-    if (seen.has(path)) return;
-    seen.add(path);
+    if (seen.has(asciiLower(path))) return;
+    seen.add(asciiLower(path));
     const bytes = pkg.bytes(path);
     if (!bytes) return;
     const type = pkg.contentType(path);
@@ -342,10 +342,12 @@ export function writeTree(pkg: Package, tree: KeptTree, main: string): string | 
   if (pkg.has(tree.path)) return null;
   // a part whose name the saved file already uses (a picture in word/media) goes under a name of its own
   const at = new Map<string, string>();
+  const taken = new Set<string>();
   for (const p of tree.parts) {
     let path = p.path;
-    for (let n = 1; pkg.has(path) || [...at.values()].includes(path); n++) path = p.path.replace(/(\.[^./]*)?$/, (ext) => `_kept${n}${ext}`);
+    for (let n = 1; pkg.has(path) || taken.has(asciiLower(path)); n++) path = p.path.replace(/(\.[^./]*)?$/, (ext) => `_kept${n}${ext}`);
     at.set(p.path, path);
+    taken.add(asciiLower(path));
   }
   for (const p of tree.parts) pkg.add(at.get(p.path)!, p.xml ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   // (with the ids the parts' XML refers to them by)

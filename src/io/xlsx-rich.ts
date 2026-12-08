@@ -139,3 +139,112 @@ export function keepPointers(book: Workbook, found: Map<Sheet, Map<number, numbe
 
 /** A cell's pointer to its rich value, while the cell is as it was read. */
 export const pointerOf = (cell: Cell | undefined): number | undefined => (cell ? pointers.get(cell) : undefined);
+
+const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+
+/**
+ * A workbook's rich values cut down to the ones its cells still point at (the pictures deleted
+ * here don't ride along in the file): the value metadata's records, their entries in each kind's
+ * list, the rich values, the pictures' places in richValueRel.xml and the media they lead to, all
+ * numbered afresh. `map` gives each kept pointer's new number (vm). Null when every value is still
+ * used, or when the rich values have a shape this program doesn't follow (nested values, web
+ * images…): they are then all kept, as they were.
+ */
+export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: RichValues; map: Map<number, number> } | null {
+  const total = rich.metadata.blocks.length;
+  const vms = [...used].filter((vm) => Number.isInteger(vm) && vm >= 1 && vm <= total).sort((a, b) => a - b);
+  if (vms.length === total) return null;
+  const known = /\/(?:rdRichValue|rdRichValueStructure|richValueRel|rdRichValueTypes|richStyles)$/;
+  if (rich.trees.some((t) => !known.test(t.type))) return null;
+  const find = (type: string) => rich.trees.find((t) => t.type.endsWith(type));
+  const parse = (text: string | undefined): Document | null => {
+    try {
+      const doc = text ? new DOMParser().parseFromString(text, 'application/xml') : null;
+      return doc && !doc.getElementsByTagName('parsererror').length ? doc : null;
+    } catch { return null; }
+  };
+  const partOf = (tree: ReturnType<typeof find>) => tree?.parts.find((p) => p.path === tree.path);
+  const valueTree = find('/rdRichValue'), structTree = find('/rdRichValueStructure'), relTree = find('/richValueRel');
+  const rvDoc = parse(partOf(valueTree)?.xml), stDoc = parse(partOf(structTree)?.xml), relDoc = parse(partOf(relTree)?.xml);
+  if (!rvDoc || !stDoc || !valueTree) return null;
+  const map = new Map(vms.map((vm, i) => [vm, i + 1]));
+  const blocks = vms.map((vm) => rich.metadata.blocks[vm - 1]);
+
+  // each kind's list: the entries still used, renumbered
+  const keptV = new Map<string, number[]>();
+  for (const [name, v] of blocks.flat()) {
+    const list = keptV.get(name) ?? [];
+    if (!list.includes(v)) list.push(v);
+    keptV.set(name, list.sort((a, b) => a - b));
+  }
+  const futures = new Map<string, Document>();
+  const keptRv = new Set<number>();
+  for (const t of rich.metadata.types) {
+    if (!t.future) continue;
+    const doc = parse(t.future);
+    if (!doc) return null;
+    const list = keptV.get(t.name) ?? [];
+    kids(doc.documentElement, 'bk').forEach((bk, i) => {
+      if (!list.includes(i)) { bk.parentNode?.removeChild(bk); return; }
+      for (const rvb of Array.from(bk.getElementsByTagNameNS(RD_NS, 'rvb'))) keptRv.add(Number(rvb.getAttribute('i')));
+    });
+    futures.set(t.name, doc);
+  }
+  if ([...keptRv].some((i) => !Number.isInteger(i) || i < 0)) return null;
+  const rvOrder = [...keptRv].sort((a, b) => a - b);
+  for (const doc of futures.values()) {
+    for (const rvb of Array.from(doc.getElementsByTagNameNS(RD_NS, 'rvb'))) rvb.setAttribute('i', String(rvOrder.indexOf(Number(rvb.getAttribute('i')))));
+    doc.documentElement.setAttribute('count', String(kids(doc.documentElement, 'bk').length));
+  }
+
+  // the rich values still used, and the pictures they lead to
+  const structures = kids(stDoc.documentElement, 's').map((s) => kids(s, 'k').map((k) => [k.getAttribute('n') ?? '', k.getAttribute('t') ?? ''] as [string, string]));
+  const values = kids(rvDoc.documentElement, 'rv');
+  const keptRel = new Set<number>();
+  for (const i of rvOrder) {
+    const rv = values[i];
+    const keys = rv ? structures[Number(rv.getAttribute('s'))] : undefined;
+    if (!keys) return null;
+    if (keys.some(([, t]) => t === 'r')) return null;
+    const vs = kids(rv, 'v');
+    keys.forEach(([n], j) => { if (n.startsWith('_rvRel:') && vs[j]) keptRel.add(Number(vs[j].textContent)); });
+  }
+  if ([...keptRel].some((i) => !Number.isInteger(i) || i < 0)) return null;
+  const relOrder = [...keptRel].sort((a, b) => a - b);
+  values.forEach((rv, i) => { if (!keptRv.has(i)) rv.parentNode?.removeChild(rv); });
+  for (const i of rvOrder) {
+    const rv = values[i];
+    const keys = structures[Number(rv.getAttribute('s'))];
+    const vs = kids(rv, 'v');
+    keys.forEach(([n], j) => { if (n.startsWith('_rvRel:') && vs[j]) vs[j].textContent = String(relOrder.indexOf(Number(vs[j].textContent))); });
+  }
+  rvDoc.documentElement.setAttribute('count', String(rvOrder.length));
+  const keptIds = new Set<string>();
+  if (relDoc) kids(relDoc.documentElement, 'rel').forEach((rel, i) => {
+    if (keptRel.has(i)) keptIds.add(rel.getAttributeNS(R_NS, 'id') ?? ''); else rel.parentNode?.removeChild(rel);
+  });
+  else if (keptRel.size) return null;
+
+  const head = (xml: string | undefined, doc: Document) => (/^\s*<\?xml/.test(xml ?? '') ? '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' : '') + elementXml(doc.documentElement);
+  const trees = rich.trees.map((tree): KeptTree => {
+    const parts = tree.parts.map((p) => {
+      if (tree === valueTree && p.path === tree.path) return { ...p, xml: head(p.xml, rvDoc) };
+      if (tree === relTree && p.path === tree.path && relDoc) return { ...p, xml: head(p.xml, relDoc) };
+      return p;
+    });
+    // a picture whose place is gone leaves with its relationship
+    const rels = tree.rels.filter((r) => !(tree === relTree && relDoc && r.from === tree.path && r.id && !keptIds.has(r.id)));
+    const reach = new Set<string>([tree.path]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const r of rels) if (!r.external && reach.has(r.from) && !reach.has(r.target)) { reach.add(r.target); grew = true; }
+    }
+    return { ...tree, parts: parts.filter((p) => reach.has(p.path)), rels: rels.filter((r) => reach.has(r.from)) };
+  });
+  const types = rich.metadata.types.map((t) => {
+    const doc = futures.get(t.name);
+    return doc ? { ...t, future: elementXml(doc.documentElement) } : t;
+  });
+  const remapped = blocks.map((b) => b.map(([name, v]): [string, number] => [name, keptV.has(name) && futures.has(name) ? keptV.get(name)!.indexOf(v) : v]));
+  return { rich: { trees, metadata: { types, blocks: remapped } }, map };
+}

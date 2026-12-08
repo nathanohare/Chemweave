@@ -288,7 +288,7 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
 /** A part name as compared with another: ECMA-376 Part 2 §6.2.2.3 makes part names equal when they
  * differ only in ASCII case, and a target may be written as an IRI (é) or a URI (%C3%A9). */
 /** A part name as OPC compares names: ASCII letters without case (ECMA-376 part 2, 6.3.5). */
-const asciiLower = (p: string): string => p.replace(/[A-Z]/g, (c) => c.toLowerCase());
+export const asciiLower = (p: string): string => p.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
 function partKey(path: string): string {
   try { path = decodeURIComponent(path); } catch { /* a stray % */ }

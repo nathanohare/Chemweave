@@ -290,7 +290,9 @@ export class SheetCharts {
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
     if (!got || !got.y.trim()) return;
     const y = this.asRef(got.y)!;
-    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: seriesNameIsCell(got.name, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase())) ? this.asRef(got.name) : got.name.trim() || undefined });
+    const isCell = seriesNameIsCell(got.name, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase()));
+    // (a name typed with a leading = that is no cell stays text)
+    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: isCell ? this.asRef(got.name) : got.name.trim() || undefined, nameText: !isCell && got.name.trim().startsWith('=') ? true : undefined });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add series');
   }
 
