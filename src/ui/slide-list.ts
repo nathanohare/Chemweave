@@ -161,6 +161,18 @@ export class SlideList {
     this.list.addEventListener('dragleave', (e) => {
       if (!this.list.contains(e.relatedTarget as Node)) this.dropMark.hidden = true;
     });
+    // (the blank part of the pane under the last slide and New Slide acts as the list's own end:
+    // right-click there for the slide menu, drop a slide there to move it to the end)
+    if (!this.grid) {
+      el.addEventListener('contextmenu', (e) => {
+        if (e.target !== el) return;
+        e.preventDefault();
+        this.list.focus();
+        hooks.menu(e.clientX, e.clientY);
+      });
+      el.addEventListener('dragover', (e) => { if (e.target === el) this.onDragOver(e); });
+      el.addEventListener('drop', (e) => { if (e.target === el) this.onDrop(e); });
+    }
   }
 
   /** Show this deck's slides (or none). */

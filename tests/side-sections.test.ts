@@ -196,4 +196,21 @@ describe('the tabs in the header row', () => {
     expect(box.classList.contains('ss-empty')).toBe(false);
     expect(shown).toBe(2);
   });
+
+  it('keeps a panel the user opened while empty until it has had content and lost it', () => {
+    const ss = make();
+    const box = document.querySelector('.toolbox')!;
+    expect(box.classList.contains('ss-empty')).toBe(true);
+    // (opened on purpose with nothing to show: main.ts marks it asked-for)
+    box.classList.add('ss-asked');
+    ss.refresh();
+    expect(box.classList.contains('ss-asked')).toBe(true);
+    sec('anim-section').hidden = false;
+    ss.refresh();
+    expect(box.classList.contains('ss-asked')).toBe(true);
+    sec('anim-section').hidden = true;
+    ss.refresh();
+    expect(box.classList.contains('ss-empty')).toBe(true);
+    expect(box.classList.contains('ss-asked')).toBe(false);
+  });
 });

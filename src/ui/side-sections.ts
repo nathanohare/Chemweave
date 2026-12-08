@@ -331,6 +331,8 @@ export class SideSections {
     box?.classList.toggle('ss-bare', !body);
     box?.classList.toggle('ss-empty', empty);
     if (wasEmpty && !empty) this.hooks.shown?.();
+    // (a panel the user opened while it was empty stays up until it has had content and lost it)
+    if (!wasEmpty && empty) box?.classList.remove('ss-asked');
   }
 
   private fillTabs(tabs: string[], active: string | null, byId: Map<string, HTMLElement>): void {

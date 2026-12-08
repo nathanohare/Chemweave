@@ -1178,7 +1178,7 @@ function setHint(text: string): void {
   el.classList.remove('steps');
   const dot = text.search(/\.(\s|$)/);
   let short = dot > 0 ? text.slice(0, dot + 1) : text;
-  // a second short sentence fits too ("Ctrl+drag to copy. Hold Shift while dragging to lock orientation.")
+  // a second short sentence fits too ("Drag to move. Hold Shift while dragging to lock orientation.")
   const rest = text.slice(short.length);
   const dot2 = rest.search(/\.(\s|$)/);
   if (dot > 0 && dot2 > 0 && short.length + dot2 + 1 <= 80) short = text.slice(0, short.length + dot2 + 1);
@@ -19700,6 +19700,9 @@ function placeSidePanel(): void {
   const box = $('.toolbox[data-id="details"]');
   const opening = !!box?.classList.contains('collapsed') && !folded;
   box?.classList.toggle('collapsed', folded);
+  // (opened on purpose: an empty floating panel shows its bare header until it next has content and
+  // loses it, rather than seeming to ignore the command)
+  if (opening) box?.classList.add('ss-asked');
   if (opening && toolboxesBuilt) toolboxes.keepOnScreen();
   const fold = sideFold();
   fold.textContent = '×';
