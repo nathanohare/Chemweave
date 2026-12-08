@@ -8192,7 +8192,9 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
-    out.push({ molfile: kept[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
+    // (a generic structure, R groups or an element list, stands for several compounds: no formula or weight, coordinators #656)
+    const generic = genericNamesOf(d, p.atoms).length > 0 || r.smiles.includes('*');
+    out.push({ molfile: kept[i], smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
   });
   return out;
 }
@@ -8362,7 +8364,9 @@ const compoundHost = {
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
       try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true }); }); } catch { return null; }
-      return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
+      // (a record with an R group or other wildcard atom stands for several compounds: no formula or weight)
+      const generic = r.smiles.includes('*');
+      return { molfile: mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: d.contents() };
     });
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
     const note = flattenNoteFor(flat, (i) => !!made[i]);

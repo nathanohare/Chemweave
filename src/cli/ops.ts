@@ -14,6 +14,8 @@ import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
 import { addMolfile, chemFormatOf, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
+import { genericNamesOf } from '../chem/markush';
+import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
@@ -698,6 +700,14 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // arithmetic, as the Analysis panel's withUnits counts it: its unit cut out and weighed, and
     // added that many times; its SMILES and InChI would be of one unit, so none are given
     const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
+    // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
+    // compounds: no formula or masses at all, as the Analysis panel gives none, coordinators #656)
+    const names = genericNamesOf(doc, ids);
+    if (names.length) {
+      const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
+      out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}, so this structure has no formula or masses. Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.` });
+      continue;
+    }
     const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
     if (left.length) {

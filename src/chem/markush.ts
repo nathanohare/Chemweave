@@ -42,7 +42,8 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
     // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
     if (a) for (const t of anyGroupNames(a)) groups.add(t);
   }
-  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [s.label] : [])));
+  // (one spelling for each list: [Cl,Br] and [Cl, Br] are the same choice, named once)
+  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [`[${s.elements.join(', ')}]`] : [])));
   return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists].sort()];
 }
 

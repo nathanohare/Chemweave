@@ -898,11 +898,14 @@ export function genericAtoms(molblock: string): string[] {
     const f = l.slice(6).trim().split(/\s+/).map(Number);
     for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
   }
+  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br])
+  const alias = new Map<number, string>();
+  lines.forEach((l, k) => { const m = /^A\s+(\d+)\s*$/.exec(l); if (m && lines[k + 1] !== undefined) alias.set(Number(m[1]), lines[k + 1].trim()); });
   const out = new Set<string>();
   atomLines.forEach((l, i) => {
     const sym = l.slice(31, 34).trim();
     if (sym === 'R#') out.add(rgp.has(i + 1) ? `R${rgp.get(i + 1)}` : 'R');
-    else if (sym === 'R' || sym === '*') out.add('R');
+    else if (sym === 'R' || sym === '*') out.add(alias.get(i + 1) || 'R');
     else if (['A', 'Q', 'X', 'M', 'L', 'AH', 'QH', 'XH', 'MH'].includes(sym)) out.add(sym);
   });
   return [...out].sort();
