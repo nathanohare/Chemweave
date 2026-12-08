@@ -129,3 +129,24 @@ describe('Tracked changes in RTF (#763)', () => {
     expect(rt.plainText(again.runs)).toBe('Stir overnight.');
   });
 });
+
+describe('Cropped pictures in RTF (#764)', () => {
+  const HEX = Array.from(Uint8Array.from(atob(PNG.split(',')[1]), (c) => c.charCodeAt(0)), (b) => b.toString(16).padStart(2, '0')).join('');
+  // \picwgoal2880 \pichgoal1440: 144 × 72 pt; \piccropl720 (36 pt), \piccropr360 (18 pt), \piccropt360 (18 pt) cut off its sides
+  const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\\piccropl720\\piccropr360\\piccropt360\\piccropb0\n${HEX}}\\par}`;
+
+  it('opens a picture cropped with \\piccrop as cropped, the part left its size', () => {
+    const { doc } = readRtf(bytes(src));
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    // 144 − 36 − 18 = 90 pt wide, 72 − 18 = 54 pt high
+    expect(pic).toMatchObject({ w: 90, h: 54, crop: { l: 0.25, r: 0.125, t: 0.25, b: 0 } });
+  });
+
+  it('saves it as the part shown, which opens again uncropped at the same size', async () => {
+    const { doc } = readRtf(bytes(src));
+    const again = readRtf(await writeRtf(doc, { cropPicture: async () => Uint8Array.from(atob(PNG.split(',')[1]), (c) => c.charCodeAt(0)) })).doc;
+    const pic = Object.values(again.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 90, h: 54 });
+    expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
+  });
+});

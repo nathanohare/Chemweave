@@ -19,7 +19,7 @@ import { dataUrl, fromDataUrl, turnedSize } from '../render/images';
 import { hidesPart, knownShape, tidyFx } from '../render/picture-fx';
 import type { PictureFx } from '../model';
 import { turnOf } from '../document/arrange';
-import { cropFraction } from '../render/crop';
+import { cropFraction, cropKeeps } from '../render/crop';
 import { linkFromTarget, officeTarget } from '../links';
 import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
@@ -200,7 +200,7 @@ class RtfReader {
   private name = '';
   private rgb: [number, number, number] | null = null;
   private styleNum = 0;
-  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number } | null = null;
+  private pict: { hex: string; bins: Uint8Array[]; type?: string; w?: number; h?: number; goalW?: number; goalH?: number; scaleX?: number; scaleY?: number; cropL?: number; cropR?: number; cropT?: number; cropB?: number } | null = null;
   /** Footnotes and text boxes being read (one inside another stacks): their runs, kept apart from the text. */
   private notes: NoteState[] = [];
   private get note(): NoteState | null { return this.notes[this.notes.length - 1] ?? null; }
@@ -602,6 +602,12 @@ class RtfReader {
       case 'pichgoal': if (this.pict) this.pict.goalH = (n ?? 0) / TWIP; return;
       case 'picscalex': if (this.pict) this.pict.scaleX = (n ?? 100) / 100; return;
       case 'picscaley': if (this.pict) this.pict.scaleY = (n ?? 100) / 100; return;
+      // cropping, in twips from each side of the picture's own size (RTF 1.9.1, Pictures: \piccroplN and the rest;
+      // a negative value adds a border round it, which pictures here can't have: read as no cropping)
+      case 'piccropl': if (this.pict) this.pict.cropL = Math.max(0, (n ?? 0) / TWIP); return;
+      case 'piccropr': if (this.pict) this.pict.cropR = Math.max(0, (n ?? 0) / TWIP); return;
+      case 'piccropt': if (this.pict) this.pict.cropT = Math.max(0, (n ?? 0) / TWIP); return;
+      case 'piccropb': if (this.pict) this.pict.cropB = Math.max(0, (n ?? 0) / TWIP); return;
       // binary picture data (RTF 1.9.1, Pictures: \binN, then N bytes), as the hex digits it stands for
       case 'bin': if (st.dest === 'pict' && this.pict) this.readBin(n); else this.skipBin(n); return;
       default:
@@ -761,8 +767,14 @@ class RtfReader {
     for (const part of parts) { bytes.set(part, at); at += part.length; }
     if (!bytes.length) return;
     const src = dataUrl(bytes, p.type);
-    const w = (p.goalW ?? (p.w ?? 100) * 0.75) * (p.scaleX ?? 1), h = (p.goalH ?? (p.h ?? 100) * 0.75) * (p.scaleY ?? 1);
-    const o: DocObject = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(p.w && p.h ? { px: { w: p.w, h: p.h } } : {}) };
+    // its own size (\picwgoal, \pichgoal), less what is cropped off each side, then scaled (\picscalex, \picscaley): what the page shows
+    const fullW = p.goalW ?? (p.w ?? 100) * 0.75, fullH = p.goalH ?? (p.h ?? 100) * 0.75;
+    const crop = fullW > 0 && fullH > 0 ? { l: (p.cropL ?? 0) / fullW, t: (p.cropT ?? 0) / fullH, r: (p.cropR ?? 0) / fullW, b: (p.cropB ?? 0) / fullH } : NO_CROP;
+    // (a crop that leaves next to nothing, as only a damaged file has, is read as none, as docx-read.ts does)
+    const cut = cuts(crop) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b);
+    const w = fullW * (cut ? 1 - crop.l - crop.r : 1) * (p.scaleX ?? 1), h = fullH * (cut ? 1 - crop.t - crop.b : 1) * (p.scaleY ?? 1);
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    const o: DocObject = { kind: 'picture', src, w: Math.round(w * 100) / 100, h: Math.round(h * 100) / 100, ...(p.w && p.h ? { px: { w: p.w, h: p.h } } : {}), ...(cut ? { crop: { l: r4(crop.l), t: r4(crop.t), r: r4(crop.r), b: r4(crop.b) } } : {}) };
     this.place(o, this.look());
   }
 

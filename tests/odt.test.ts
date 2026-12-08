@@ -173,3 +173,42 @@ describe('Tracked changes in ODT (#763)', () => {
     expect(warnings).toContain(TRACKED_DELETIONS_NOTE);
   });
 });
+
+describe('Cropped pictures in ODT (#764)', () => {
+  /** A PNG's signature, header (w × h pixels) and, when given, its resolution (pHYs, pixels a meter: PNG 1.2, 4.2.4.2); CRCs left 0 (only the header is read). */
+  function pngOf(w: number, h: number, perMeter?: number): Uint8Array {
+    const be = (v: number) => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+    const chunk = (type: string, data: number[]) => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+    return Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...be(w), ...be(h), 8, 6, 0, 0, 0]), ...(perMeter ? chunk('pHYs', [...be(perMeter), ...be(perMeter), 1]) : []), ...chunk('IEND', [])]);
+  }
+  const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"';
+  const odtWith = (png: Uint8Array, clip: string, w: string, h: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSD}><office:automatic-styles><style:style style:name="fr1" style:family="graphic"><style:graphic-properties fo:clip="${clip}"/></style:style></office:automatic-styles><office:body><office:text><text:p><draw:frame draw:style-name="fr1" text:anchor-type="as-char" svg:width="${w}" svg:height="${h}"><draw:image xlink:href="Pictures/a.png"/></draw:frame></text:p></office:text></office:body></office:document-content>`), true],
+    ['Pictures/a.png', png, false],
+  ]);
+
+  it('opens a picture cropped with fo:clip as cropped, the clip measured on its own size at 96 dpi', () => {
+    // 200 × 100 pixels at 96 dpi is 150 × 75 pt; rect(top, right, bottom, left) cuts 15 pt, 30 pt, 0, 15 pt
+    const { doc } = readOdt(odtWith(pngOf(200, 100), 'rect(15pt, 30pt, 0pt, 15pt)', '105pt', '60pt'));
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 105, h: 60, px: { w: 200, h: 100 } });
+    expect(pic?.kind === 'picture' && pic.crop).toEqual({ t: 0.2, r: 0.2, b: 0, l: 0.1 });
+  });
+
+  it('measures the clip at the resolution the PNG gives', () => {
+    // 3937 pixels a meter is 100 dpi (3937 × 0.0254 = 99.9998): 200 × 100 pixels are 144 × 72 pt
+    const { doc } = readOdt(odtWith(pngOf(200, 100, 3937), 'rect(18pt, 36pt, 0pt, 0pt)', '108pt', '54pt'));
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic?.kind === 'picture' && pic.crop).toEqual({ t: 0.25, r: 0.25, b: 0, l: 0 });
+  });
+
+  it('saves the cropped picture as the part shown, which opens again uncropped at the same size', async () => {
+    const { doc } = readOdt(odtWith(pngOf(200, 100), 'rect(15pt, 30pt, 0pt, 15pt)', '105pt', '60pt'));
+    const part = pngOf(140, 80);
+    const bytes = await writeOdt(doc, { cropPicture: async () => part });
+    const pic = Object.values(readOdt(bytes).doc.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 105, h: 60 });
+    expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
+  });
+});

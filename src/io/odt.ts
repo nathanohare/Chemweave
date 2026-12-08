@@ -9,7 +9,8 @@ import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { cropKeeps } from '../render/crop';
 import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
@@ -498,7 +499,9 @@ class OdtReader {
           if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); break; }
           if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); break; }
           const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
-          this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}) }, out, look, cell);
+          const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
+          const px = crop ? imageSize(bytes, mime) : null;
+          this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell);
           break;
         }
         case 'page-number': case 'page-count': {
@@ -557,6 +560,28 @@ class OdtReader {
       ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
     };
     this.holdObject(o, out, look, cell);
+  }
+
+  /**
+   * A picture's cropping from its frame's style (fo:clip="rect(top, right, bottom, left)", ODF 1.3 Part 3,
+   * 20.180: lengths cut off each side of the picture at its own size), as fractions of that size, which
+   * is its pixels at the resolution the picture file gives (96 per inch when it gives none, as
+   * LibreOffice takes it). The frame's size is the part left. Null when it isn't cropped, or when it
+   * keeps next to nothing (as docx-read.ts reads such a crop); a negative side (a border) is read as 0.
+   */
+  private clipOf(style: string | null, bytes: Uint8Array, mime: string): { l: number; t: number; r: number; b: number } | null {
+    let clip: string | null = null;
+    for (const g of this.graphicProps(style)) { clip = attr(g, 'fo', 'clip'); if (clip !== null) break; }
+    const m = /^\s*rect\(([^)]*)\)\s*$/.exec(clip ?? '');
+    if (!m) return null;
+    const sides = m[1].split(/\s*,\s*|\s+/).filter(Boolean);
+    if (sides.length !== 4) return null;
+    const [t, r, b, l] = sides.map((v) => (v === 'auto' ? 0 : Math.max(0, points(v) ?? 0)));
+    const size = pictureSizePt(bytes, mime);
+    if (!size) return null;
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    const crop = { l: r4(l / size.w), t: r4(t / size.h), r: r4(r / size.w), b: r4(b / size.h) };
+    return cuts(crop) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? crop : null;
   }
 
   /** A frame style's graphic properties, its own first, then its parents'. */
@@ -685,6 +710,35 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   // ("BM" starts other things: a BMP's header has to fit too)
   if (got === 'image/bmp' && !(b && looksBmp(b))) return null;
   return got && PICTURE_TYPES.has(got) ? got : null;
+}
+
+/**
+ * A picture's own size in points: its pixels at the resolution its file gives (a PNG's pHYs chunk in
+ * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter),
+ * else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch).
+ */
+function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  const px = imageSize(b, mime);
+  if (!px || px.w <= 0 || px.h <= 0) return null;
+  let dx = 96, dy = 96;
+  const u32 = (at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+  if (mime === 'image/png') {
+    // chunks from byte 8: length, type, data, CRC; pHYs comes before the image data
+    for (let at = 8; at + 8 <= b.length && at < 1 << 20;) {
+      const len = u32(at), type = String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7]);
+      if (type === 'IDAT' || type === 'IEND') break;
+      if (type === 'pHYs' && len === 9 && at + 17 <= b.length && b[at + 16] === 1) {
+        const x = u32(at + 8), y = u32(at + 12);
+        if (x > 0 && y > 0) { dx = x * 0.0254; dy = y * 0.0254; }
+        break;
+      }
+      at += 12 + len;
+    }
+  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
+    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
+    if (x > 0 && y > 0 && (unit === 1 || unit === 2)) { dx = unit === 1 ? x : x * 2.54; dy = unit === 1 ? y : y * 2.54; }
+  }
+  return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
 }
 
 /** Open an OpenDocument text as a document. */
