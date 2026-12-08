@@ -4,7 +4,7 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { parseDelimited, detectSeparator, toDelimited } from '../src/sheet/csv';
-import { bookFromText, csvText, decodeText, safeSheetName, parseSdf, readSdf, sdfText, molblockContents } from '../src/io/sheet-files';
+import { bookFromText, csvText, decodeText, decodeCsvText, safeSheetName, parseSdf, readSdf, sdfText, molblockContents } from '../src/io/sheet-files';
 import { zipHas } from '../src/io/ooxml';
 import { cfHtml, fromCfHtml } from '../src/io/clipboard';
 import { generalFitting } from '../src/sheet/numfmt';
@@ -75,12 +75,30 @@ describe('CSV and tab-separated text', () => {
     // "Вода,18" (water) in windows-1251: В 0xC2, о 0xEE, д 0xE4, а 0xE0 (the WHATWG Encoding
     // Standard's index-windows-1251)
     const water = new Uint8Array([0xc2, 0xee, 0xe4, 0xe0, 0x2c, 0x31, 0x38]);
-    expect(decodeText(water)).toBe('Вода,18');
+    expect(decodeCsvText(water)).toBe('Вода,18');
     // German text in windows-1252 stays Western European: "Größe" (ö 0xF6, ß 0xDF)
-    expect(decodeText(new Uint8Array([0x47, 0x72, 0xf6, 0xdf, 0x65]))).toBe('Größe');
+    expect(decodeCsvText(new Uint8Array([0x47, 0x72, 0xf6, 0xdf, 0x65]))).toBe('Größe');
     // chosen by hand: Central European (1250), where 0xF8 is ř ("Kořen")
     expect(decodeText(new Uint8Array([0x4b, 0x6f, 0xf8, 0x65, 0x6e]), 'windows-1250')).toBe('Kořen');
     expect(decodeText(new Uint8Array([0x4b, 0x6f, 0xf8, 0x65, 0x6e]))).toBe('Koøen');
+  });
+
+  // (batch #809 review: the guess took no-break spaces and Windows' curly quotes for letters)
+  it('reads punctuation and no-break spaces past ASCII as Western European text, not Cyrillic words', () => {
+    // windows-1252 (the WHATWG Encoding Standard's index-windows-1252): A0 no-break space, E9 é,
+    // 93 “, 85 …, 94 ”, EF ï
+    expect(decodeCsvText(new Uint8Array([0x31, 0xa0, 0xa0, 0xa0, 0xa0, 0x32, 0x2c, 0x63, 0x61, 0x66, 0xe9]))).toBe('1\u00a0\u00a0\u00a0\u00a02,café');
+    expect(decodeCsvText(new Uint8Array([0x93, 0x85, 0x94, 0x20, 0x6e, 0x61, 0xef, 0x76, 0x65]))).toBe('“…” naïve');
+  });
+  it('reads Turkish Windows text (code page 1254) the Western European way unless chosen by hand, never as Cyrillic', () => {
+    // "Kütle,Işık" (mass, light) in windows-1254: FC ü, FE ş, FD ı (index-windows-1254); in
+    // windows-1252 FE is þ and FD ý (index-windows-1252), the letters of the Latin alphabet nearest
+    const bytes = new Uint8Array([0x4b, 0xfc, 0x74, 0x6c, 0x65, 0x2c, 0x49, 0xfe, 0xfd, 0x6b]);
+    expect(decodeCsvText(bytes)).toBe('Kütle,Iþýk');
+    expect(decodeCsvText(bytes, 'windows-1254')).toBe('Kütle,Işık');
+  });
+  it('guesses no code page for text other than CSV (JSON, a web page)', () => {
+    expect(decodeText(new Uint8Array([0xc2, 0xee, 0xe4, 0xe0, 0x2c, 0x31, 0x38]))).toBe('Âîäà,18');
   });
 
   it('keeps sheet names to Excel’s rules', () => {
