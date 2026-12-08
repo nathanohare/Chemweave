@@ -570,7 +570,7 @@ export class Editor {
     fixedLength: true,
     /** New bonds point in fixed degree steps, unless Alt is held (Ctrl+E). */
     fixedAngles: true,
-    /** Degree increment when fixedAngles is on (10°, 15° default, or 30°). */
+    /** Degree increment when fixedAngles is on or Shift is held (10°, 15° default, or 30°). */
     snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
@@ -740,7 +740,8 @@ export class Editor {
     });
     const el = r.overlay;
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
-    installPenAndTouch({ overlay: el, view: r.view, requestScene: (ts) => this.requestScene(ts), abandonPress: () => this.abandonPress() });
+    // (the renderer's view is read each time: zooming, fitting and the Settings shortcut sandbox put a new view object in its place)
+    installPenAndTouch({ overlay: el, get view() { return r.view; }, requestScene: (ts) => this.requestScene(ts), abandonPress: () => this.abandonPress() });
     el.addEventListener('pointerdown', (e) => this.onDown(e));
     // pressing on the text being typed keeps the keys going to it
     el.addEventListener('mousedown', (e) => { if (this.captionEd?.hit(this.docPoint(e))) e.preventDefault(); });
@@ -2896,6 +2897,17 @@ export class Editor {
   }
 
   /**
+   * Where a metal drawn from a π-system's middle `at` toward `p` goes: below it for a short drag, else at
+   * the pointer, turned to the angle increment while angles snap (Fixed Angles, or Shift; not with Alt).
+   */
+  private haptoMetalAt(at: Vec, p: Vec, mods: Pick<Drag, 'alt' | 'shift'>): Vec {
+    const L = this.doc.style.bondLength, r = dist(p, at);
+    if (r < L * 0.5) return add(at, { x: 0, y: L });
+    if (!(this.options.fixedAngles || mods.shift) || mods.alt) return p;
+    return add(at, fromAngle(snapAngle(angleOf(sub(p, at)), this.options.snapAngleStep * DEG), r));
+  }
+
+  /**
    * The hapto tool's drag: from a metal to a ring, bond or allyl (or the other way), bonding the
    * metal to its middle. Either end may be empty space, which makes a new metal there.
    */
@@ -2903,16 +2915,15 @@ export class Editor {
     const doc = this.doc;
     const from = this.haptoEnd(d.start);
     const to = this.haptoEnd(p, from.atom?.id);
-    const L = doc.style.bondLength;
     let metal: Atom | undefined, pi: { atoms: number[]; at: Vec } | undefined;
     if (from.atom && to.pi) { metal = from.atom; pi = to.pi; }
     else if (from.pi && to.atom) { metal = to.atom; pi = from.pi; }
     else if (from.atom && !to.atom && !to.pi) {
       // from a metal into empty space: an ordinary bond (to a ring drawn later)
-      const end = this.snapEnd(from.atom, p, bondLength(doc, from.atom), from.atom.id, d.alt);
+      const end = this.snapEnd(from.atom, p, bondLength(doc, from.atom), from.atom.id, d);
       this.lastEdited = bondTo(doc, from.atom, end.pt).id;
       return;
-    } else if (from.pi && !to.atom && !to.pi) { pi = from.pi; metal = this.newMetal(dist(p, pi.at) < L * 0.5 ? add(pi.at, { x: 0, y: L }) : p); }
+    } else if (from.pi && !to.atom && !to.pi) { pi = from.pi; metal = this.newMetal(this.haptoMetalAt(pi.at, p, d)); }
     else if (!from.atom && !from.pi && to.pi) { pi = to.pi; metal = this.newMetal(d.start); }
     else if (from.atom && to.atom) {
       if (!doc.bondBetween(from.atom.id, to.atom.id)) doc.addBond(from.atom.id, to.atom.id);
@@ -3056,22 +3067,23 @@ export class Editor {
     return best;
   }
 
-  private snapEnd(from: Vec, p: Vec, L: number, fromId?: number, alt = false, order = 1): { pt: Vec; atom?: Atom } {
+  private snapEnd(from: Vec, p: Vec, L: number, fromId?: number, mods: Pick<Drag, 'alt' | 'shift'> = { alt: false, shift: false }, order = 1): { pt: Vec; atom?: Atom } {
     const h = this.hitTest(p);
     if (h && h.kind === 'atom' && h.id !== fromId) {
       const a = this.doc.atoms.get(h.id)!;
       return { pt: a, atom: a };
     }
     const raw = angleOf(sub(p, from));
-    let ang = this.options.fixedAngles && !alt ? snapAngle(raw, this.options.snapAngleStep * DEG) : raw;
+    const snapAngles = (this.options.fixedAngles || mods.shift) && !mods.alt;
+    let ang = snapAngles ? snapAngle(raw, this.options.snapAngleStep * DEG) : raw;
     // a triple bond (or an allene's second double bond) dragged roughly straight on goes straight on
-    const straight = this.options.fixedAngles && !alt && fromId !== undefined ? linearDir(this.doc, fromId, order) : null;
+    const straight = snapAngles && fromId !== undefined ? linearDir(this.doc, fromId, order) : null;
     if (straight) {
       let diff = Math.abs(normAngle(raw - angleOf(straight)));
       if (diff > Math.PI) diff = 2 * Math.PI - diff;
       if (diff < 35 * DEG) ang = angleOf(straight);
     }
-    const len = this.options.fixedLength && !alt ? L : Math.max(L * 0.2, dist(p, from));
+    const len = this.options.fixedLength && !mods.alt ? L : Math.max(L * 0.2, dist(p, from));
     return { pt: add(from, fromAngle(ang, len)) };
   }
 
@@ -3099,7 +3111,7 @@ export class Editor {
       doc.edit('Bond', () => {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
         const L = bondLength(doc, a);
-        const end = this.snapEnd(a, p, L, a.id, d.alt, t.order);
+        const end = this.snapEnd(a, p, L, a.id, d, t.order);
         const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display);
         if (end.atom && !doc.bondBetween(a.id, end.atom.id)) doc.addBond(a.id, end.atom.id, t.order, t.display);
         this.secondLine(t, a.id, to.id);
@@ -9494,7 +9506,12 @@ export class Editor {
     this.mods = m;
     // a ring being dragged out: Shift moves its double bonds round and Ctrl puts in the circle, as the keys go down and up
     const d = this.drag;
-    if (d && d.mode === 'draw' && this.tool.kind === 'ring') { d.shift = m.shift; d.ctrl = m.ctrl; this.requestOverlay(); }
+    if (d?.mode === 'draw' && this.tool.kind === 'ring') {
+      d.shift = m.shift; d.ctrl = m.ctrl; this.requestOverlay();
+    } else if (d?.mode === 'draw' && this.tool.kind === 'bond' && !this.options.fixedAngles && d.shift !== m.shift) {
+      d.shift = m.shift;
+      if (redraw) this.requestOverlay();
+    }
     if (redraw && this.aids.hints && this.pointerInside) this.requestOverlay();
   }
 
@@ -9509,7 +9526,7 @@ export class Editor {
         const startAtom = d.hit?.kind === 'atom' ? doc.atoms.get(d.hit.id) ?? null : null;
         const start: Vec = startAtom ?? d.start;
         const L = startAtom ? bondLength(doc, startAtom) : doc.style.bondLength;
-        return { a: start, b: this.snapEnd(start, d.last, L, startAtom?.id, d.alt, t.order).pt };
+        return { a: start, b: this.snapEnd(start, d.last, L, startAtom?.id, d, t.order).pt };
       }
       if (t.kind === 'arrow') {
         if (this.freehand(d) || this.pushFor(d, d.last)) return null;
@@ -9601,6 +9618,7 @@ export class Editor {
       shape: t.kind === 'shape' ? t.shape.kind : undefined,
       curved: t.kind === 'arrow' && this.curvedTool(),
       aromatic: t.kind === 'ring' && t.aromatic,
+      variable: t.kind === 'bond' && !!t.variable,
       drag: d && !d.moved && drag !== 'draw' && drag !== 'pan' ? 'none' : drag,
       over: over === 'atom' || over === 'bond' || over === 'arrow' || over === 'shape' || over === 'caption' ? over : null,
       handle: h && (h.kind === 'arrow' || h.kind === 'shape') ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,
@@ -10251,13 +10269,17 @@ export class Editor {
       // the line from one end's atom or π-system to the other's, with the π-system outlined
       const from = this.haptoEnd(d.start), to = this.haptoEnd(d.last, from.atom?.id);
       const at = (e: ReturnType<Editor['haptoEnd']>, p: Vec): Vec => e.atom ?? e.pi?.at ?? p;
-      poly([at(from, d.start), at(to, d.last)], false);
+      const end = from.atom && !to.atom && !to.pi
+        ? this.snapEnd(from.atom, d.last, from.atom === startAtom ? L : bondLength(doc, from.atom), from.atom.id, d).pt
+        : from.pi && !to.atom && !to.pi ? this.haptoMetalAt(from.pi.at, d.last, d)
+        : at(to, d.last);
+      poly([at(from, d.start), end], false);
       ctx.save();
       ctx.setLineDash([3 / this.r.view.scale, 2 / this.r.view.scale]);
       for (const e of [from, to]) if (e.pi) poly(e.pi.atoms.map((id) => doc.atoms.get(id)!), e.pi.atoms.length > 2);
       ctx.restore();
     } else if (t.kind === 'bond') {
-      const end = this.snapEnd(start, d.last, L, startAtom?.id, d.alt, t.order);
+      const end = this.snapEnd(start, d.last, L, startAtom?.id, d, t.order);
       bonds([{ a: start, b: end.pt, order: t.display === 'solid' || t.display === 'bold' ? t.order : 1 }]);
     } else if (t.kind === 'chain') {
       const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last));

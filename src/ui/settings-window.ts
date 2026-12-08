@@ -61,11 +61,12 @@ export function changedKeys(a: Record<string, unknown>, b: Record<string, unknow
   return [...keys].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
 }
 
-/** The values of a page's boxes, to tell whether anything was changed in it. */
+/** The values of a page's boxes and on/off format buttons (Bold, Italic), to tell whether anything was changed in it. */
 function formState(root: HTMLElement): string {
-  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')]
+  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>('input, select, textarea, button.md-toggle[aria-pressed]')]
     .filter((el) => !el.closest('.sw-foot, [data-no-dirty]') && el.type !== 'search')
-    .map((el) => (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value))
+    .map((el) => (el instanceof HTMLButtonElement ? String(el.getAttribute('aria-pressed'))
+      : el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value))
     .join('\u0001');
 }
 
@@ -161,11 +162,17 @@ export class SettingsWindow {
     d.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
-      // (but a list that is open, a colour palette or a key being recorded takes it first; so does the
-      // "Apply your changes?" question, whose own Esc is Keep Editing: closing from here would never answer it)
-      if (t?.closest('select, [aria-expanded="true"], .colour-pop, .recording, .sw-unapplied')) return;
+      // An open list, palette, shortcut search or key recording takes Esc first.
+      // The confirmation dialog also handles Esc itself so the person can keep editing.
+      if (t?.closest('select, [aria-expanded="true"], .colour-pop, .kb-remap-search, .recording, .sw-unapplied')) return;
       e.preventDefault();
       e.stopPropagation();
+      // (Esc in the search box clears it first, as in the shortcut search)
+      if (t === this.search && this.search.value) {
+        this.search.value = '';
+        this.search.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
       void this.close();
     }, true);
     this.search.addEventListener('input', () => {
@@ -235,6 +242,8 @@ export class SettingsWindow {
   private dirty(): boolean {
     if (!this.start || this.pageOf(this.page).actions) return false;
     if (this.current && formState(this.current) !== this.start.form) return true;
+    // (a page can say it has something to apply with nothing changed: a test that did not work, to run again)
+    if (this.current?.querySelector('[data-unapplied]')) return true;
     return !!this.host && changedKeys(this.start.settings, this.snap()).length > 0;
   }
 

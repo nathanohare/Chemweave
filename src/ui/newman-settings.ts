@@ -62,7 +62,7 @@ function mountDownwardFontPicker(host: HTMLElement, hiddenInput: HTMLInputElemen
     pop = null;
     btn.setAttribute('aria-expanded', 'false');
     window.removeEventListener('mousedown', onOutside, true);
-    window.removeEventListener('scroll', close, true);
+    window.removeEventListener('scroll', onScroll, true);
     window.removeEventListener('resize', close, true);
   };
 
@@ -70,6 +70,10 @@ function mountDownwardFontPicker(host: HTMLElement, hiddenInput: HTMLInputElemen
     const t = e.target as Node | null;
     if (t && (btn.contains(t) || pop?.contains(t))) return;
     close();
+  };
+
+  const onScroll = (e: Event) => {
+    if (!(e.target instanceof Node) || !pop?.contains(e.target)) close();
   };
 
   const choose = (val: string) => {
@@ -114,7 +118,7 @@ function mountDownwardFontPicker(host: HTMLElement, hiddenInput: HTMLInputElemen
     btn.setAttribute('aria-expanded', 'true');
     box.querySelector<HTMLElement>('.current')?.scrollIntoView({ block: 'nearest' });
     window.addEventListener('mousedown', onOutside, true);
-    window.addEventListener('scroll', (ev) => { if (pop && !pop.contains(ev.target as Node)) close(); }, true);
+    window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', close, true);
   };
 
@@ -476,7 +480,10 @@ export function newmanSettings(
     });
 
     d.append(form);
+    let finished = false;
     const finish = () => {
+      if (finished) return;
+      finished = true;
       cancelAnimationFrame(raf);
       fontPicker.close();
       d.remove();
@@ -484,7 +491,7 @@ export function newmanSettings(
     };
     $<HTMLButtonElement>('[data-act=cancel]').addEventListener('click', () => { d.close(); finish(); });
     d.addEventListener('cancel', () => finish());
-    d.addEventListener('close', () => { if (d.isConnected) finish(); });
+    d.addEventListener('close', finish);
     d.addEventListener('keydown', (e) => { if (e.key !== 'Escape') e.stopPropagation(); });
     form.addEventListener('submit', (e) => {
       e.preventDefault();

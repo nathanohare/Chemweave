@@ -182,7 +182,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         if (on.checked && ratio.value.trim() === '') {
           const lbl = curLbl(), curSz = parseFloat(targetSize.value);
           ratio.value = Number.isFinite(curSz) && curSz > 0 && Math.abs(curSz - lbl) > 1e-6
-            ? String(within(RATIO_LIMITS, Math.round((curSz / lbl) * 100) / 100))
+            ? String(within(RATIO_LIMITS, Math.round((curSz / lbl) * 1000) / 1000))
             : String(defaultRatio);
         }
         sync(true);
@@ -196,7 +196,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         sync,
         load: (saved) => {
           on.checked = saved !== undefined;
-          ratio.value = saved !== undefined ? String(+saved.toFixed(2)) : '';
+          ratio.value = saved !== undefined ? String(+saved.toFixed(3)) : '';
           sync(false);
         },
         readRatio: () => {
@@ -451,8 +451,11 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     // ------------------------------------------------------------ filling and reading
 
     let shown: DocStyle = { ...o.current };
+    // the bond length a proportional change scales from: whatever was last filled in or typed
+    let lastBond = shown.bondLength;
     const fill = (st: DocStyle) => {
       shown = { ...st };
+      lastBond = st.bondLength;
       for (const [k, i] of inputs) {
         i.value = k === 'labelSize' || k === 'captionSize' ? fmtFont(st[k]) : String(+st[k].toFixed(3));
       }
@@ -588,7 +591,6 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
 
     pick.addEventListener('change', () => { fill(chosen()); describe(); said.textContent = ''; });
     const bondIn = inputs.get('bondLength')!;
-    let lastBond = shown.bondLength;
     bondIn.addEventListener('focus', () => { lastBond = parseFloat(bondIn.value) || shown.bondLength; });
     bondIn.addEventListener('change', () => {
       const v = parseFloat(bondIn.value);
@@ -599,7 +601,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         fill(scaled);
         name.value = keepName;
       }
-      lastBond = v;
+      // (a box left empty or not a number keeps the length to scale from)
+      if (Number.isFinite(v) && v > 0) lastBond = v;
       showCm();
     });
     for (const i of inputs.values()) i.addEventListener('input', showCm);
