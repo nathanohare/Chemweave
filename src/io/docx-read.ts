@@ -72,10 +72,10 @@ import { cropFraction, cropKeeps } from '../render/crop';
 
 export interface DocxReadDeps {
   /**
-   * A font face embedded in the file (TrueType, its embedding allowed), for showing the document
-   * where the font isn't installed.
+   * The faces of a font embedded in the file (TrueType, their embedding allowed), all of one
+   * font's at once, for showing the document where the font isn't installed.
    */
-  embeddedFont?(family: string, bold: boolean, italic: boolean, data: Uint8Array): void;
+  embeddedFont?(family: string, faces: { bold: boolean; italic: boolean; data: Uint8Array }[]): void;
   /** A ChemDraw drawing (CDX data) as a drawing in the document's style; null when it can't be read. */
   chemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
   /**
@@ -1107,6 +1107,7 @@ class DocxReader {
       if (cls) hintFontClass(name, cls);
       // fonts embedded in the file (obfuscated with their key, ECMA-376 part 1, 17.8.1)
       if (!this.deps.embeddedFont || !path) continue;
+      const faces: { bold: boolean; italic: boolean; data: Uint8Array }[] = [];
       for (const [tag, bold, italic] of [['embedRegular', false, false], ['embedBold', true, false], ['embedItalic', false, true], ['embedBoldItalic', true, true]] as const) {
         const el = f.getElementsByTagNameNS(W_NS, tag)[0];
         const id = el ? rAttr(el, 'id') : null;
@@ -1117,9 +1118,10 @@ class DocxReader {
         try {
           const ttf = obfuscate(bytes, key);
           // (a font whose maker restricts embedding is left to the computer's own)
-          if (embeddable(ttf)) this.deps.embeddedFont(name, bold, italic, ttf);
+          if (embeddable(ttf)) faces.push({ bold, italic, data: ttf });
         } catch { /* a damaged font is skipped */ }
       }
+      if (faces.length) this.deps.embeddedFont(name, faces);
     }
   }
 

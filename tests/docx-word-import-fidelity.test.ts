@@ -24,7 +24,7 @@ import { emfToSvg } from '../src/render/emf-read';
 import { emfPlusPixels } from '../src/render/emf-plus';
 import { listInfo } from '../src/text/paragraphs';
 import { tocEntries, tocLevelStyle, tocLines } from '../src/document/toc';
-import { pdfStandIn, registerEmbeddedFont } from '../src/fonts';
+import { MAX_EMBEDDED_COPIES, pdfStandIn, registerEmbeddedFonts } from '../src/fonts';
 import { newDocument, numberStyle, paraFromStyle, styleOf, type DocText } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
 import { DESCENT, FONT_STACK, layoutText, withStack, SQUEEZE } from '../src/text/layout';
@@ -517,38 +517,81 @@ describe('fonts embedded in a Word file', () => {
     const inter = woffToSfnt(new Uint8Array(readFileSync('node_modules/@fontsource/inter/files/inter-latin-400-normal.woff')));
     const key = '{11111111-2222-3333-4444-555555555555}';
     const fontTable = `<w:font w:name="Lab Font"><w:family w:val="swiss"/><w:embedRegular r:id="rId1" w:fontKey="${key}"/><w:embedBold r:id="rId2" w:fontKey="${key}"/></w:font>`;
-    const got: [string, boolean, boolean, Uint8Array][] = [];
+    const got: [string, { bold: boolean; italic: boolean; data: Uint8Array }[]][] = [];
     await readDocx(wordFile('<w:p><w:r><w:t>Text</w:t></w:r></w:p>', { fontTable, fontFiles: { 'fonts/font1.odttf': obfuscate(inter, key), 'fonts/font2.odttf': new Uint8Array(64).fill(7) } }),
-      { embeddedFont: (family, bold, italic, data) => got.push([family, bold, italic, data]) });
-    // (the second isn't a font, so it is left out)
+      { embeddedFont: (family, faces) => got.push([family, faces]) });
+    // (the second isn't a font, so it is left out; a font's faces come together)
     expect(got).toHaveLength(1);
-    expect(got[0].slice(0, 3)).toEqual(['Lab Font', false, false]);
-    expect(got[0][3]).toEqual(inter);
+    expect(got[0][0]).toBe('Lab Font');
+    expect(got[0][1].map((f) => [f.bold, f.italic])).toEqual([[false, false]]);
+    expect(got[0][1][0].data).toEqual(inter);
   });
 
-  it('shows each of two documents with its own subset of the same embedded font (#741)', () => {
-    // Word embeds only the letters a document uses: two documents' copies of one font differ
-    const added: { family: string; bytes: number[] }[] = [];
+  /** Runs `body` with FontFace and document.fonts faked, giving it the faces added (family, weight, style, bytes). */
+  const withFakeFonts = (body: (added: { family: string; weight: string; style: string; bytes: number[] }[]) => void) => {
+    const added: { family: string; weight: string; style: string; bytes: number[] }[] = [];
     class FakeFace {
-      constructor(public family: string, src: ArrayBuffer) { added.push({ family, bytes: Array.from(new Uint8Array(src)) }); }
+      constructor(public family: string, src: ArrayBuffer, d: { weight: string; style: string }) { added.push({ family, weight: d.weight, style: d.style, bytes: Array.from(new Uint8Array(src)) }); }
       load() { return Promise.resolve(this); }
     }
     vi.stubGlobal('FontFace', FakeFace);
     const fonts = (document as unknown as { fonts?: unknown }).fonts;
     Object.defineProperty(document, 'fonts', { configurable: true, value: { add: () => undefined } });
-    try {
-      registerEmbeddedFont('Subset Font', false, false, new Uint8Array([1, 2, 3]));
-      registerEmbeddedFont('Subset Font', false, false, new Uint8Array([4, 5, 6]));
+    try { body(added); } finally {
+      vi.unstubAllGlobals();
+      Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    }
+  };
+  const regular = (data: number[]) => ({ bold: false, italic: false, data: new Uint8Array(data) });
+  const bold = (data: number[]) => ({ bold: true, italic: false, data: new Uint8Array(data) });
+
+  it('shows each of two documents with its own subset of the same embedded font (#741)', () => {
+    // Word embeds only the letters a document uses: two documents' copies of one font differ
+    withFakeFonts((added) => {
+      registerEmbeddedFonts('Subset Font', [regular([1, 2, 3])]);
+      registerEmbeddedFonts('Subset Font', [regular([4, 5, 6])]);
       // the same copy opened again is loaded once
-      registerEmbeddedFont('Subset Font', false, false, new Uint8Array([1, 2, 3]));
+      registerEmbeddedFonts('Subset Font', [regular([1, 2, 3])]);
       expect(added.map((a) => a.family)).toEqual(['Subset Font (embedded)', 'Subset Font (embedded 2)']);
       expect(added[1].bytes).toEqual([4, 5, 6]);
       // both copies are in the font list, so each document's letters come from the copy that has them
       expect(fallbackFonts('Subset Font')).toEqual(expect.arrayContaining(['Subset Font (embedded)', 'Subset Font (embedded 2)']));
-    } finally {
-      vi.unstubAllGlobals();
-      Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
-    }
+    });
+  });
+
+  it('keeps all of one document\'s faces of a font under one name, even when one face matches another document\'s', () => {
+    withFakeFonts((added) => {
+      registerEmbeddedFonts('Split Font', [regular([1, 1]), bold([2, 2])]);
+      // the second document's bold is the first's, its regular another subset
+      registerEmbeddedFonts('Split Font', [regular([3, 3]), bold([2, 2])]);
+      const second = added.filter((a) => a.family === 'Split Font (embedded 2)');
+      // its bold is loaded with its regular, so its bold text isn't drawn as a regular face made bold
+      expect(second.map((a) => [a.weight, a.bytes])).toEqual([['400', [3, 3]], ['700', [2, 2]]]);
+      // and it comes first in the font list, ahead of the first document's copy
+      expect(fallbackFonts('Split Font').slice(0, 2)).toEqual(['Split Font (embedded 2)', 'Split Font (embedded)']);
+      // a document whose faces are all under a name already uses that name
+      registerEmbeddedFonts('Split Font', [bold([2, 2])]);
+      expect(added).toHaveLength(4);
+      expect(fallbackFonts('Split Font')[0]).toBe('Split Font (embedded)');
+    });
+  });
+
+  it('tells apart two subsets whose bytes share a hash', () => {
+    // two 8-byte runs with the same 32-bit FNV-1a hash (found by searching), so the same length too
+    const a = [251, 164, 110, 147, 27, 139, 124, 180], b = [203, 211, 129, 127, 87, 196, 65, 250];
+    withFakeFonts((added) => {
+      registerEmbeddedFonts('Hash Font', [regular(a)]);
+      registerEmbeddedFonts('Hash Font', [regular(b)]);
+      expect(added.map((f) => [f.family, f.bytes])).toEqual([['Hash Font (embedded)', a], ['Hash Font (embedded 2)', b]]);
+    });
+  });
+
+  it('loads at most a few copies of one font, however many documents are opened', () => {
+    withFakeFonts((added) => {
+      for (let n = 0; n < MAX_EMBEDDED_COPIES + 3; n++) registerEmbeddedFonts('Many Font', [regular([n])]);
+      expect(new Set(added.map((a) => a.family)).size).toBe(MAX_EMBEDDED_COPIES);
+      expect(fallbackFonts('Many Font').filter((f) => f.startsWith('Many Font'))).toHaveLength(MAX_EMBEDDED_COPIES);
+    });
   });
 });
 

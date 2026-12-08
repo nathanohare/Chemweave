@@ -52,43 +52,76 @@ export function registerBundledFonts(changed: () => void): void {
   document.fonts.addEventListener('loadingdone', () => changed());
 }
 
-/** Faces loaded so far, by alias|bold|italic: a hash of each one's bytes. */
-const embeddedFaces = new Map<string, string>();
+/** One face of a font embedded in a document: its weight and style and its TrueType bytes. */
+export interface EmbeddedFace { bold: boolean; italic: boolean; data: Uint8Array }
 
-/** A short hash of a font's bytes (FNV-1a and the length), to tell two documents' subsets apart. */
+/** A copy of a font loaded under its alias: its faces, by "bold|italic", with a hash of each one's bytes. */
+interface LoadedCopy { alias: string; faces: Map<string, { hash: string; data: Uint8Array }> }
+
+/** The copies of each embedded font loaded so far, by lower-case family name, oldest first. */
+const embeddedCopies = new Map<string, LoadedCopy[]>();
+
+/**
+ * Copies of one font kept at most: each document with a subset of its own adds one, so a long
+ * session of opening documents doesn't fill the font list. A document past these shows its text
+ * from the copies already loaded, then the stand-in.
+ */
+export const MAX_EMBEDDED_COPIES = 8;
+
+/** A short hash of a font's bytes (FNV-1a and the length), to tell two documents' subsets apart quickly. */
 function bytesHash(data: Uint8Array): string {
   let h = 0x811c9dc5;
   for (let i = 0; i < data.length; i++) h = Math.imul(h ^ data[i], 0x01000193);
   return `${(h >>> 0).toString(16)}:${data.length}`;
 }
 
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
 /**
- * A font embedded in a Word document, for showing it on a computer without that font: loaded
- * under a name of its own ("Calibri (embedded)"), which comes after the font itself, so an
- * installed copy is still used first. Fonts that forbid it never get here (embeddable()).
- * Word embeds only the letters a document uses, so another document's copy of the same font
- * (another subset) is loaded under a name of its own ("Calibri (embedded 2)") rather than
- * skipped: every copy is in the font list, and each letter comes from a copy that has it (#741).
+ * The faces of a font embedded in one Word document, for showing it on a computer without that
+ * font: loaded under a name of their own ("Calibri (embedded)"), which comes after the font
+ * itself, so an installed copy is still used first. Fonts that forbid it never get here
+ * (embeddable()). Word embeds only the letters a document uses, so another document's copy of the
+ * same font (another subset) is loaded under a name of its own ("Calibri (embedded 2)") rather
+ * than skipped: every copy is in the font list, and each letter comes from a copy that has it
+ * (#741). All of one document's faces go under one name, so its bold text finds its own bold face;
+ * a name is used again only when every face the document has is already under it, byte for byte.
  */
-export function registerEmbeddedFont(family: string, bold: boolean, italic: boolean, data: Uint8Array): void {
-  if (typeof FontFace === 'undefined' || typeof document === 'undefined') return;
-  const base = `${family.trim()} (embedded)`;
-  const hash = bytesHash(data);
-  // the first name whose face of this weight and style is free or already these very bytes
-  let alias = base;
-  for (let n = 2; ; n++) {
-    const had = embeddedFaces.get(`${alias}|${bold}|${italic}`);
-    if (had === hash) return;
-    if (had === undefined) break;
-    alias = `${family.trim()} (embedded ${n})`;
+export function registerEmbeddedFonts(family: string, faces: EmbeddedFace[]): void {
+  if (typeof FontFace === 'undefined' || typeof document === 'undefined' || !faces.length) return;
+  const name = family.trim();
+  const own = new Map<string, { hash: string; data: Uint8Array }>();
+  for (const f of faces) {
+    const k = `${f.bold}|${f.italic}`;
+    if (!own.has(k)) own.set(k, { hash: bytesHash(f.data), data: f.data });
   }
-  embeddedFaces.set(`${alias}|${bold}|${italic}`, hash);
-  try {
-    const face = new FontFace(alias, data.slice().buffer, { weight: bold ? '700' : '400', style: italic ? 'italic' : 'normal' });
-    document.fonts.add(face);
-    useEmbeddedFont(family, alias);
-    void face.load().then(() => fontsChanged?.(), () => { /* a font the browser can't read is left out */ });
-  } catch { /* left out */ }
+  const copies = embeddedCopies.get(name.toLowerCase()) ?? [];
+  // (the hash only rules copies out quickly: two different fonts can share one, so the bytes decide)
+  const holds = (c: LoadedCopy) => [...own].every(([k, f]) => {
+    const had = c.faces.get(k);
+    return !!had && had.hash === f.hash && sameBytes(had.data, f.data);
+  });
+  const same = copies.find(holds);
+  if (same) { useEmbeddedFont(name, same.alias); return; }
+  if (copies.length >= MAX_EMBEDDED_COPIES) return;
+  const copy: LoadedCopy = { alias: copies.length ? `${name} (embedded ${copies.length + 1})` : `${name} (embedded)`, faces: own };
+  copies.push(copy);
+  embeddedCopies.set(name.toLowerCase(), copies);
+  let added = false;
+  for (const [k, f] of own) {
+    const [bold, italic] = k.split('|').map((v) => v === 'true');
+    try {
+      const face = new FontFace(copy.alias, f.data.slice().buffer, { weight: bold ? '700' : '400', style: italic ? 'italic' : 'normal' });
+      document.fonts.add(face);
+      added = true;
+      void face.load().then(() => fontsChanged?.(), () => { /* a font the browser can't read is left out */ });
+    } catch { /* left out */ }
+  }
+  if (added) useEmbeddedFont(name, copy.alias);
 }
 
 /** The bundled Latin file of a font (WOFF, which can be turned into the TrueType that Word and PowerPoint embed). */
