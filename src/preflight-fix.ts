@@ -35,7 +35,7 @@ export function enlargeText(doc: Doc, issue: PreflightIssue, ctx: FixContext): b
   if (!where.length || !(want > 0)) return false;
   let changed = false;
   const used = new Set<number>();
-  doc.edit('Enlarge small text', () => {
+  doc.edit('Enlarge Small Text', () => {
     for (const c of [...doc.captions.values()]) {
       if (c.hidden) continue;
       const box = ctx.captionBox(c.id);
@@ -91,7 +91,7 @@ export function thickenLines(doc: Doc, issue: PreflightIssue, ctx: FixContext): 
   const where = issue.where ?? [], sizes = issue.sizes ?? [], want = issue.want ?? 0;
   if (!where.length || !(want > 0)) return false;
   let changed = false;
-  doc.edit('Thicken thin lines', () => {
+  doc.edit('Thicken Thin Lines', () => {
     const used = new Set<number>();
     for (const a of [...doc.arrows.values()]) {
       const pts = [a.tail, a.head];
@@ -127,7 +127,7 @@ export function useArial(doc: Doc, fonts: string[]): boolean {
   const off = new Set(fonts.map((f) => f.trim().toLowerCase()));
   const bad = (f: string | undefined) => !!f && off.has(f.trim().toLowerCase());
   let changed = false;
-  doc.edit('Change fonts to Arial', () => {
+  doc.edit('Change Fonts to Arial', () => {
     const fixRuns = (runs: TextRun[]) => runs.some((r) => bad(r.font)) ? runs.map((r) => (bad(r.font) ? { ...r, font: 'Arial' } : r)) : null;
     for (const c of [...doc.captions.values()]) {
       const runs = fixRuns(c.runs);

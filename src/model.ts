@@ -6,7 +6,7 @@ import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
-import { followPins } from './chem/pins';
+import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -352,19 +352,40 @@ export interface EnhancedStereo {
  * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
  */
 export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
-  const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
+  const used = usedStereoGroups(existing);
   if (!used.and.size && !used.or.size) return (_t, g) => g;
+  return enhancedGroupsFrom(used, incoming);
+}
+
+/** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
+export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
+
+/** The AND and OR group numbers these atoms use, read once. */
+export function usedStereoGroups(existing: Doc | Iterable<Atom>): UsedStereoGroups {
+  const used: UsedStereoGroups = { and: new Set<number>(), or: new Set<number>() };
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  return used;
+}
+
+/**
+ * enhancedGroupsFor against numbers already known to be used (`used`), which is updated with each
+ * number handed out: adding many structures one after another, each looks at that running set
+ * instead of going through every atom drawn so far.
+ */
+export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
+  // (the numbers in use before this structure: the ones it hands out are added to `used` for the next one)
+  const before = { and: new Set(used.and), or: new Set(used.or) };
+  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   // (the drawing's own numbers are taken too, so two of its groups never become one)
-  const taken = { and: new Set(used.and), or: new Set(used.or) };
+  const taken = { and: new Set(before.and), or: new Set(before.or) };
   for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
   return (type, group) => {
     const m = map[type];
     if (!m.has(group)) {
       let n = group;
-      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
+      if (before[type].has(group)) for (n = 1; taken[type].has(n); n++);
       taken[type].add(n);
+      used[type].add(n);
       m.set(group, n);
     }
     return m.get(group)!;
@@ -420,6 +441,32 @@ export interface StereoInfo {
   asFirst?(kind: 'a' | 'b', id: number): boolean;
   /** Changes whenever a label does. */
   readonly version?: number;
+}
+
+/**
+ * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
+ * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
+ * live, and are swapped for another tab's when one comes to the front). Null for null.
+ */
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+  if (!info) return null;
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  const keep = (kind: 'a' | 'b', id: number): Kept => ({
+    label: kind === 'a' ? info.atom(id) : info.bond(id),
+    ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
+    ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+  });
+  const a = new Map<number, Kept>(), b = new Map<number, Kept>();
+  for (const id of atoms) a.set(id, keep('a', id));
+  for (const id of bonds) b.set(id, keep('b', id));
+  const of = (kind: 'a' | 'b', id: number) => (kind === 'a' ? a : b).get(id);
+  return {
+    atom: (id) => a.get(id)?.label,
+    bond: (id) => b.get(id)?.label,
+    ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
+    ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    version: info.version ?? 0,
+  };
 }
 
 export interface Bond {
@@ -1126,6 +1173,12 @@ export interface Pin {
    * it turns with its atoms as well as going with them. Not set for things that point no way.
    */
   dir?: Vec;
+  /**
+   * With `dir`: which way the line from the first atom to the second ran on the page when it was
+   * last put in place, so a turn of its atoms about it (a dz² ring's neighbours turning round its
+   * middle, where it stays put) is told from a turn of the thing itself by hand.
+   */
+  turn?: Vec;
 }
 
 /**
@@ -1416,7 +1469,7 @@ export interface Shape {
   energy?: EnergyData;
   /** A Newman or sawhorse projection's groups, look and the bond it shows, kept on the invisible frame round it (design/newman.ts). */
   newman?: NewmanData;
-  /** A torsional energy diagram's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
+  /** A torsional energy chart's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
   torsion?: TorsionData;
   /** A TLC plate's or gel's lanes and look, kept on the invisible frame round its drawing (design/plates.ts). */
   plate?: PlateData;
@@ -1802,16 +1855,18 @@ export function keepOnPage(doc: Doc): boolean {
   if (b.x2 - b.x1 > W || b.y2 - b.y1 > H) return false;
   const dx = b.x1 < 0 ? -b.x1 : b.x2 > W ? W - b.x2 : 0, dy = b.y1 < 0 ? -b.y1 : b.y2 > H ? H - b.y2 : 0;
   if (!dx && !dy) return true;
-  doc.edit('Keep on page', () => shiftDrawing(doc, dx, dy));
+  doc.edit('Keep on Page', () => shiftDrawing(doc, dx, dy));
   return true;
 }
 
 /** Move the whole drawing. Call inside an edit. */
 export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
   doc.moveAtoms(new Set(doc.atoms.keys()), dx, dy);
+  // (what is stuck to a structure moves with it, where it was put too, so it isn't taken as moved by hand)
+  const d = { x: dx, y: dy };
   for (const c of [...doc.captions.values()]) doc.updateCaption(c.id, { x: c.x + dx, y: c.y + dy });
-  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy } });
-  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });
+  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy }, ...(r.pin ? { pin: shiftArrowPins(r.pin, d) } : {}) });
+  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
 }
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
@@ -1885,6 +1940,11 @@ interface UndoEntry {
 }
 
 const CELL = 12; // spatial grid cell size in points
+/**
+ * Bonds longer than this are found by a list of their own rather than around their atoms
+ * (Doc.bondsNear, Doc.longBonds): a search round a point looks only this far for a bond's atoms.
+ */
+export const LONG_BOND = 200;
 
 function cellKey(cx: number, cy: number): number {
   return cx * 100003 + cy; // cx, cy stay well inside ±1e5 for any real drawing
@@ -2065,6 +2125,7 @@ export class Doc {
     this.version = version;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.longMemo = null;
     forgetAromaticRings(this);
   }
 
@@ -2522,7 +2583,8 @@ export class Doc {
 
   /** Bonds that could lie within `r` of p (candidates; caller checks distance). */
   bondsNear(p: Vec, r: number): Bond[] {
-    const reach = Math.min(this.maxBondLength, 200) / 2 + r;
+    const longest = this.maxBondLength;
+    const reach = Math.min(longest, LONG_BOND) / 2 + r;
     const seen = new Set<number>();
     const out: Bond[] = [];
     for (const a of this.atomsNear(p, reach)) {
@@ -2532,7 +2594,34 @@ export class Doc {
         out.push(this.bonds.get(bid)!);
       }
     }
+    // the middle of a bond longer than the search reaches is far from both its atoms: such bonds
+    // (few, and only in drawings that have one) are kept in a list of their own, checked by their box
+    if (longest > LONG_BOND) {
+      for (const b of this.longBonds()) {
+        if (seen.has(b.id)) continue;
+        const u = this.atoms.get(b.a1)!, v = this.atoms.get(b.a2)!;
+        if (p.x < Math.min(u.x, v.x) - r || p.x > Math.max(u.x, v.x) + r || p.y < Math.min(u.y, v.y) - r || p.y > Math.max(u.y, v.y) + r) continue;
+        seen.add(b.id);
+        out.push(b);
+      }
+    }
     return out;
+  }
+
+  private longMemo: { version: number; bonds: Bond[] } | null = null;
+  /**
+   * Bonds longer than LONG_BOND (worked out again only when the drawing has changed): a search that
+   * looks round a point for bonds' atoms only as far as LONG_BOND checks these too.
+   */
+  longBonds(): readonly Bond[] {
+    if (this.longMemo?.version === this.version) return this.longMemo.bonds;
+    const bonds: Bond[] = [];
+    for (const b of this.bonds.values()) {
+      const u = this.atoms.get(b.a1), v = this.atoms.get(b.a2);
+      if (u && v && Math.hypot(u.x - v.x, u.y - v.y) > LONG_BOND) bonds.push(b);
+    }
+    this.longMemo = { version: this.version, bonds };
+    return bonds;
   }
 
   // ---------------------------------------------------------------- mutators
@@ -2582,7 +2671,8 @@ export class Doc {
   moveAtoms(ids: Iterable<number>, dx: number, dy: number): void {
     for (const id of ids) {
       const a = this.atoms.get(id);
-      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy });
+      // (a 3-D place kept with it, in the page's frame, moves with it: see Atom.xyz)
+      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy, ...(a.xyz ? { xyz: [a.xyz[0] + dx, a.xyz[1] + dy, a.xyz[2]] as [number, number, number] } : {}) });
     }
   }
 

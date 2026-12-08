@@ -18,6 +18,7 @@ import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyl
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
@@ -973,13 +974,19 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     const dx = (to.w - from.w) / 2, dy = (to.h - from.h) / 2;
     d.moveAtoms([...d.atoms.keys()], dx, dy);
   } else {
-    for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    for (const a of [...d.atoms.values()]) {
+      // (a 3-D place kept with it, and its depth, go with it as Scale takes them)
+      const q = a.xyz && at(a.xyz[0], a.xyz[1]);
+      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}) });
+    }
     for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k) });
   }
   for (const c of [...d.captions.values()]) if (!c.ph || placeholders) d.updateCaption(c.id, at(c.x, c.y));
   for (const r of [...d.arrows.values()]) {
     d.updateArrow(r.id, {
       tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y),
+      // (an end stuck to a structure, which goes with it, stays stuck where it was put)
+      ...(r.pin ? { pin: mapArrowPins(r.pin, (p) => at(p.x, p.y)) } : {}),
       ...(k !== 1 ? {
         headLength: r.headLength * k, headWidth: r.headWidth * k,
         // (its own line width, a bold shaft, the gap between shafts and a dashed one's dashes go with it)
@@ -992,6 +999,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
     d.updateShape(s.id, {
       x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+      ...(s.pin ? { pin: mapPin(s.pin, (p) => at(p.x, p.y)) } : {}),
       // a freeform's corners and a table's columns, rows and drawn structures go with the box (text keeps its size)
       ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
       ...(k !== 1 && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),

@@ -7,7 +7,7 @@
 import { flattenEach, flattenNote, type Flattened } from './molfile-3d';
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
-import { addMolfile, writeMolFile } from './chem-formats';
+import { addMolfile, queryNotes, writeMolFile, type QueryCounts } from './chem-formats';
 import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
@@ -379,6 +379,8 @@ export function readSdf(
   // taken for the titles on saving (a Name item), so that the item stays an item
   const named = recs.some((r) => r.title) || fields.some((f) => TITLE_HEAD.test(f));
   let failed = 0, wide = 0, flatLost = 0;
+  // (atom lists and query bonds a drawing can't hold, said as opening a molfile says them)
+  const query: QueryCounts = {};
   wb.build(() => {
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
@@ -392,7 +394,7 @@ export function readSdf(
       const r = i + 1;
       // (an SD file's record: a real file, so its crossed double bonds stay crossed)
       // (`drawn`: a 3-D record laid out flat by the engine, drawn in its place)
-      const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true });
+      const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true, query });
       // (the record itself is kept with the drawing, to be written back while it is unchanged)
       // (a record that can't be drawn, or has no atoms, keeps its molfile too, in an empty
       // structure cell, so saving writes it back as it was rather than as an empty one)
@@ -420,6 +422,7 @@ export function readSdf(
   });
   const warnings = failed ? [`${failed} structure${failed > 1 ? 's' : ''} could not be read.`] : [];
   if (flatLost) warnings.push(flattenNote(flatLost));
+  for (const n of queryNotes(query)) warnings.push(`${n.charAt(0).toUpperCase()}${n.slice(1)}.`);
   if (truncated) warnings.push(truncatedNote(truncated));
   if (wide) warnings.push(`${wide} data item column${wide > 1 ? 's' : ''} past column XFD, the end of the sheet, ${wide > 1 ? 'were' : 'was'} not opened.`);
   return { book: wb, warnings };
@@ -448,7 +451,7 @@ function textInput(v: string): string {
 const SD_NUMBER = /^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$|^-?(?:0|[1-9]\d*)(?:\.\d+)?%$/;
 
 /** A molfile (V2000 or V3000) drawn in a style, through the same reader as File > Open (null when it can't be read). */
-export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean } = {}): Contents | null {
+export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean; query?: QueryCounts } = {}): Contents | null {
   const d = new Doc();
   d.style = { ...style };
   try {

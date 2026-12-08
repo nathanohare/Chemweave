@@ -318,8 +318,8 @@ export function statusHint(o: {
 }
 
 /**
- * A tool's name and the rest of its tooltip: "Wedge. Click again to reverse" → "Wedge",
- * "Click again to reverse". Parts that only say what a key does are left out of the rest when
+ * A tool's name and the rest of its tooltip: "Wedge. Used on a wedge, it reverses the wedge" → "Wedge",
+ * "Used on a wedge, it reverses the wedge". Parts that only say what a key does are left out of the rest when
  * the tip lists the keys itself.
  */
 export function splitTitle(title: string, keysListed: boolean): { name: string; rest: string } {

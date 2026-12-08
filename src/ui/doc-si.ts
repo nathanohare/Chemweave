@@ -179,7 +179,7 @@ export class DocSiUI {
     }
     const up = updateSiFields(t, got.view);
     // (`linked`: the text the link was just made in; what it brings in joins that step, unless the text was typed in since: that step is the typing's)
-    if (up.t !== f.t) f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make compound numbers' : 'Update from SI');
+    if (up.t !== f.t) f.ed.update(up.t, linked && f.t === linked ? null : made ? 'Make Compound Numbers' : 'Update from SI');
     if (!say && !up.missing.length) return;
     const parts = [made ? `${made} compound number${made === 1 ? '' : 's'} made` : '', changed.length ? `renumbered by first mention: ${changed.map((x) => `${x.from}→${x.to}`).join(', ')}` : '', up.changed ? `${up.changed} SI label${up.changed === 1 ? '' : 's'} updated` : '', up.missing.length ? `${up.missing.length} point${up.missing.length === 1 ? 's' : ''} at something no longer in the SI` : ''].filter(Boolean);
     this.host.flash(`Linked to “${short(got.link.title, 40)}”${parts.length ? ': ' + parts.join('; ') : ': up to date'}.`, 8000);
@@ -222,7 +222,7 @@ export class DocSiUI {
     if (choice.as === 'new') {
       const ed = this.host.ed();
       const style = ed.typingStyle();
-      this.host.insertObject({ kind: 'seq', name: COMPOUND, si: { '': target.key } }, 'Insert compound number', { bold: true });
+      this.host.insertObject({ kind: 'seq', name: COMPOUND, si: { '': target.key } }, 'Insert Compound Number', { bold: true });
       ed.setStyle({ bold: style.bold });
       return;
     }
@@ -251,9 +251,9 @@ export class DocSiUI {
     const ed = this.host.ed();
     // the link, the number and its letter are one step of Undo
     f.ed.together(() => {
-      if (link) f.ed.update(linkNumber(f.t, seq, letters, key), 'Link compound number');
+      if (link) f.ed.update(linkNumber(f.t, seq, letters, key), 'Link Compound Number');
       const style = ed.typingStyle();
-      this.host.insertObject({ kind: 'ref', target: seq }, 'Insert compound number', { bold: true });
+      this.host.insertObject({ kind: 'ref', target: seq }, 'Insert Compound Number', { bold: true });
       if (letters) { ed.setStyle({ bold: true }); ed.type(letters); }
       ed.setStyle({ bold: style.bold });
     });
@@ -300,11 +300,11 @@ export class DocSiUI {
     const target = targets.find((x) => x.key === pick?.key);
     if (!target || !pick) return;
     if (pick.what === 'page' && !got.view.pages.has(target.key)) { this.host.flash(`${target.label} isn’t printed in the SI yet, so it has no page.`); return; }
-    if (pick.what === 'page') { this.host.insertObject(siField('page', target, got.view), 'Insert SI reference'); return; }
-    this.host.insertObject(siField(target.kind === 'compound' ? 'id' : 'label', target, got.view), 'Insert SI reference', target.kind === 'compound' ? { bold: true } : {});
+    if (pick.what === 'page') { this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference'); return; }
+    this.host.insertObject(siField(target.kind === 'compound' ? 'id' : 'label', target, got.view), 'Insert SI Reference', target.kind === 'compound' ? { bold: true } : {});
     if (pick.what === 'both' && got.view.pages.has(target.key)) {
       this.host.ed().type(', page ');
-      this.host.insertObject(siField('page', target, got.view), 'Insert SI reference');
+      this.host.insertObject(siField('page', target, got.view), 'Insert SI Reference');
     }
   }
 
@@ -325,7 +325,7 @@ export class DocSiUI {
     if (f.box) this.host.stopBox?.();
     const t = useSiValue(f.t, x);
     if (!t) return false;
-    f.ed.update(t, 'Use SI value');
+    f.ed.update(t, 'Use SI Value');
     return true;
   }
 

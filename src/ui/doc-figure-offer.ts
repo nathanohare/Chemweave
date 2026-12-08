@@ -95,7 +95,7 @@ export async function makeFigures(f: DocFile, ps: Proposal[]): Promise<DocText> 
         const pl = lay.objects.find((x) => x.id === id);
         if (o?.kind !== 'drawing' || !pl) continue;
         const centre = { x: box.x1 + (pl.x + pl.w / 2 - placed.x) / k, y: box.y1 + (pl.y + pl.h / 2 - placed.y) / k };
-        insertDrawing(d, structureDoc(o.contents, style), centre, 'Convert structure to figure');
+        insertDrawing(d, structureDoc(o.contents, style), centre, 'Convert Structure to Figure');
         gone.push(id);
       }
       contents = d.contents();
@@ -201,7 +201,7 @@ export class FigureOffer {
     const n = ps.filter((p) => p.on).length;
     const t = await makeFigures(f, ps);
     this.close();
-    if (n) this.hooks.apply(t, n === 1 ? 'Convert structure to figure' : 'Convert structures to figures');
+    if (n) this.hooks.apply(t, n === 1 ? 'Convert Structure to Figure' : 'Convert Structures to Figures');
   }
 
   private close(): void {

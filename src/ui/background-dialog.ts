@@ -206,6 +206,8 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
         remove.type = 'button';
         remove.textContent = '✕';
         remove.title = 'Remove this stop';
+        // (a name other than its ✕, so pressing it counts as a change when the window is clicked outside)
+        remove.setAttribute('aria-label', `Remove stop ${k + 1}`);
         remove.disabled = gradient.stops.length <= 2;
         remove.addEventListener('click', () => { gradient = { ...gradient, stops: gradient.stops.filter((_, j) => j !== k) }; buildGradient(); draw(); });
         row(gradControls, `Stop ${k + 1}`,

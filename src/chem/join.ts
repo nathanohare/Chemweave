@@ -1,7 +1,7 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
-import type { Doc } from '../model';
+import type { Doc, Pin } from '../model';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
 
 /**
@@ -20,6 +20,29 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     if (b.a1 === drop) doc.addBond(keep, other, b.order, b.display, rest);
     else doc.addBond(other, keep, b.order, b.display, rest);
   }
+  // a multicentre point (a hapto ligand's, a delocalized bond's) that held `drop` holds `keep` in
+  // its place, rather than losing it (and going, once fewer than two are left); not where `keep`
+  // is bonded to that point (a ring's carbon joined onto the metal on the ring's middle), which
+  // would hold its own atom, and only loses `drop`
+  const swap = (ids: number[]) => [...new Set(ids.map((m) => (m === drop ? keep : m)))];
+  for (const c of [...(doc.centresOf.get(drop) ?? [])]) {
+    const ca = doc.atoms.get(c);
+    if (!ca?.multi || c === keep || doc.bondBetween(c, keep)) continue;
+    const multi = swap(ca.multi);
+    if (multi.length < 2) continue;
+    doc.updateAtom(c, { multi, ...(ca.ringOf ? { ringOf: swap(ca.ringOf) } : {}) });
+  }
+  // what is stuck to `drop` (a lone pair, an electron-pushing arrow's end) is stuck to `keep`
+  // (unless it then names `keep` twice, as on the bond between them: then it is put back afresh, or let go, as before)
+  const pin = <P extends Pin | undefined>(p: P): P => {
+    if (!p || !p.ref.includes(drop) || p.ref.includes(keep)) return p;
+    return { ...p, ref: p.ref.map((m) => (m === drop ? keep : m)) };
+  };
+  for (const s of [...doc.shapes.values()]) if (s.pin && pin(s.pin) !== s.pin) doc.updateShape(s.id, { pin: pin(s.pin) });
+  for (const r of [...doc.arrows.values()]) {
+    if (!r.pin || (pin(r.pin.tail) === r.pin.tail && pin(r.pin.head) === r.pin.head)) continue;
+    doc.updateArrow(r.id, { pin: { ...(r.pin.tail ? { tail: pin(r.pin.tail) } : {}), ...(r.pin.head ? { head: pin(r.pin.head) } : {}) } });
+  }
   doc.removeAtom(drop);
 }
 
@@ -28,8 +51,10 @@ function moveRigid(doc: Doc, ids: Iterable<number>, pivot: Vec, turn: number, sh
   const c = Math.cos(turn), s = Math.sin(turn);
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    const d = sub(a, pivot);
-    doc.updateAtom(id, { x: pivot.x + d.x * c - d.y * s + shift.x, y: pivot.y + d.x * s + d.y * c + shift.y });
+    const to = (p: Vec): Vec => { const d = sub(p, pivot); return { x: pivot.x + d.x * c - d.y * s + shift.x, y: pivot.y + d.x * s + d.y * c + shift.y }; };
+    // (a 3-D place kept with it goes with it, its depth kept)
+    const q = a.xyz && to({ x: a.xyz[0], y: a.xyz[1] });
+    doc.updateAtom(id, { ...to(a), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
   }
 }
 

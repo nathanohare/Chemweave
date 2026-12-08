@@ -914,7 +914,7 @@ export class SheetData {
     // (a row in both blocks is counted once)
     const was = [...s.hiddenRows.keys()].filter((r) => (r >= R.r1 && r <= R.r2) || (T !== null && r >= T.r1 && r <= T.r2)).length;
     const conditions = s.filter ? Object.keys(s.filter.conditions).length : 0;
-    this.host.edit('Clear filter', (sh) => {
+    this.host.edit('Clear Filter', (sh) => {
       if (sh.filter) for (const c of Object.keys(sh.filter.conditions)) sh.setCondition(Number(c), null);
       showAllRows(sh, R);
       if (T) showAllRows(sh, T);
