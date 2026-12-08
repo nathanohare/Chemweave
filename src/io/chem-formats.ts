@@ -236,7 +236,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     // dd, the mass difference (-3 to +4) from the element's most common isotope (BIOVIA CTfile
     // Formats, V2000 atom block; RDKit reads it the same way); M  ISO lines replace it below
     const dd = parseInt(l.slice(34, 36), 10);
-    if (dd && dd >= -3 && dd <= 4) { const common = mostCommonIsotope(sym); if (common) a.iso = common[0] + dd; }
+    if (dd && dd >= -3 && dd <= 4) { const common = mostCommonIsotope(sym); if (common && common[0] + dd >= 1) a.iso = common[0] + dd; }
     // the old charge column: 1 = +3, 2 = +2, 3 = +1, 4 = doublet radical, 5 = −1, 6 = −2, 7 = −3
     if (ccc >= 1 && ccc <= 7 && ccc !== 4) a.charge = 4 - ccc;
     if (ccc === 4) a.rad = 2;

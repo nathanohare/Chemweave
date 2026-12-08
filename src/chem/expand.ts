@@ -332,7 +332,7 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   raw.atoms.forEach((p, i) => {
     const z = elementNumber(p.sym);
     if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
-    const bonded = raw.bonds.filter(([u, v]) => u === i || v === i);
+    const bonded = raw.bonds.filter(([u, v]) => (u === i || v === i) && u !== dummy && v !== dummy);
     const used = bonded.reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0) + (i === f && old ? old.order : 0);
     const h = Math.round(p.val - used);
     if (h <= 0 || h > 8) return;

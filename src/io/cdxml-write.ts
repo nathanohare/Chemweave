@@ -953,10 +953,13 @@ class CdxmlWriter {
       // A text label (abbreviation, R group…) keeps its text, styling and structure; only its placement changes.
       const inner = this.child(n, 'fragment');
       if (inner) shift(inner, dx, dy);
-      // (a direction set here turns a formula's text, as ChemDraw shows it: OMe made to run left is
-      // written MeO, which reads back as OMe; the text is written again only when it now differs)
-      const turned = (a.just ?? 'auto') !== (o.just ?? 'auto') || !!a.fixedDir !== !!o.fixedDir;
-      if (t && turned && t.textContent !== this.autoText(a).text) this.nodeLabel(n, a, false);
+      // (the way it runs turns a formula's text, as ChemDraw shows it: OMe made to run left, by a
+      // direction set here or by its bonds, is written MeO, which reads back as OMe. The text is
+      // written again only when it is the same characters the other way round and has no marks)
+      const want = t ? this.autoText(a).text : '';
+      const sorted = (x: string) => [...x].sort().join('');
+      const turned = !!t && !a.labelMarks && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
+      if (t && turned) this.nodeLabel(n, a, false);
       else if (t) this.placeLabel(t, a);
       // (its bonds may have changed: one left on its own must not read back as text)
       if (this.doc.degree(a.id) === 0) n.removeAttribute('NeedsClean');

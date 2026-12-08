@@ -46,7 +46,7 @@ function workspace() {
 // methane as a V2000 molfile whose name line reads PK11195 (a name that starts like a ZIP)
 const MOL = 'PK11195\n  test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
 
-describe('opening a molfile titled PK…', () => {
+describe('opening a molfile whose title starts with PK', () => {
   it('opens it as a drawing, not as PowerPoint', async () => {
     const { ws, host } = workspace();
     expect(await ws.openBytes(new TextEncoder().encode(MOL), 'pk.mol')).toBe(true);
@@ -109,5 +109,30 @@ describe('Import Structures: a SMILES typed without Enter', () => {
     place.click();
     await done;
     expect(placed).toEqual(['CCO']);
+  });
+  it('keeps the window open when a correction typed without Enter can\'t be read', async () => {
+    const checked = (smiles: string | null): Checked => {
+      const doc = new Doc();
+      if (smiles) doc.edit('b', () => doc.addAtom(0, 0));
+      return { doc, smiles, problems: [], molblock: null } as Checked;
+    };
+    const placed: string[] = [];
+    openReview({
+      title: 'Import Structures', note: '', tickDoubtful: true,
+      found: [{ where: 'q.png', pixels: { width: 1, height: 1, data: new Uint8ClampedArray(4) } as never }],
+      read: async () => ({ kind: 'smiles', smiles: 'C', note: '', ms: 0 }),
+      check: async (r: ReadResult) => checked(r.kind === 'smiles' && r.smiles !== 'not-a-smiles' ? r.smiles : null),
+      typed: (smiles) => ({ kind: 'smiles', smiles, note: '', ms: 0 }),
+      place: (chosen) => { placed.push(...chosen.map((c) => c.checked.smiles ?? '')); },
+    });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    const box = [...document.querySelectorAll<HTMLInputElement>('.import-smiles')].at(-1)!;
+    box.value = 'not-a-smiles';
+    const place = [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => /^Place/.test(b.textContent ?? '')).at(-1)!;
+    place.click();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    // the old reading (methane) is not placed, and the window stays for the person to correct it
+    expect(placed).toEqual([]);
+    expect(box.isConnected).toBe(true);
   });
 });

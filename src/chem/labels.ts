@@ -254,7 +254,8 @@ export function tokenize(label: string): Token[] {
       // (the P of a phosphine such as PtBu3 or PnBu3, not platinum or nobelium, with a charge after it too: PtBu3+)
       const phosphineP = i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
-      const aminoN = i === 0 && /^N(?:iPr|iBu)/.test(label);
+      // (also after an alkali metal: LiNiPr2, lithium diisopropylamide)
+      const aminoN = /^N(?:iPr|iBu)/.test(rest) && (i === 0 || /^(?:Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;

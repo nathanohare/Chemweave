@@ -182,6 +182,8 @@ export function openReview(o: ReviewOptions): void {
   async function readRow(row: Row, read: (p: Pixels) => Promise<ReadResult>): Promise<void> {
     row.out.textContent = 'Reading…';
     if (row.aiButton) row.aiButton.disabled = true;
+    // (a new reading: the same SMILES typed again afterwards is a new correction)
+    row.typedText = undefined;
     const gen = ++row.gen;
     try {
       const r = await read(row.found.pixels);
@@ -195,12 +197,17 @@ export function openReview(o: ReviewOptions): void {
 
   place.addEventListener('click', async () => {
     // corrections still being typed or checked are placed as typed, not the reading before them
-    for (const r of rows) commit(r);
-    const waiting = rows.map((r) => r.pending).filter((p): p is Promise<void> => !!p);
+    const typing = rows.filter((r) => !r.el.hidden);
+    const before = new Map(typing.map((r) => [r, r.gen]));
+    for (const r of typing) commit(r);
+    const waiting = typing.map((r) => r.pending).filter((p): p is Promise<void> => !!p);
     if (waiting.length) {
       place.disabled = true;
       await Promise.all(waiting);
       if (closed) return;
+      // a correction that couldn't be read stays in front of the person instead of the old reading going in
+      const failed = typing.some((r) => r.gen !== before.get(r) && (!r.checked || r.checked.smiles === null || r.out.textContent === 'Not read'));
+      if (failed) { count(); return; }
     }
     const chosen = ticked().filter((r) => r.result && r.checked).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();

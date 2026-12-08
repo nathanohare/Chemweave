@@ -84,6 +84,36 @@ describe('CIF elements and shared sites', () => {
     // a label alone keeps its old reading where the letters are unlikely as an element
     expect(elementOf('NO1', null)).toBe('N');
     expect(elementOf('CL1', null)).toBe('Cl');
+    expect(elementOf('CM1', null)).toBe('C');
+    // a type symbol that is a group's formula is its first element, not nobelium, polonium or copernicium
+    expect(elementOf('N1', 'NO3')).toBe('N');
+    expect(elementOf('P1', 'PO4')).toBe('P');
+    expect(elementOf('C1', 'CN')).toBe('C');
+    expect(elementOf('Pu1', 'Pu4+')).toBe('Pu');
+  });
+  it('still places a symmetry copy that lands on another listed site once', () => {
+    // two carbons listed at ±x with the inversion operation as well: each is the other's copy
+    const [block] = readCif(`data_inv
+_cell_length_a 10
+_cell_length_b 10
+_cell_length_c 10
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+loop_
+_space_group_symop_operation_xyz
+'x, y, z'
+'-x, -y, -z'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+C1 C 0.075 0 0
+C2 C -0.075 0 0
+`);
+    expect(grow(structureFromCif(block)).atoms).toHaveLength(2);
   });
   it('places both species of a mixed-occupancy site', () => {
     const [block] = readCif(`data_mixed
@@ -147,6 +177,15 @@ describe('Expand Label keeps the hydrogens of an element with no hydrogen rule',
     expect(d.neighbors(al.id).map((n) => n.z)).toEqual([1, 1, 1, 1]);
     expect([...d.atoms.values()].filter((x) => x.z === 3).map((x) => x.charge)).toEqual([1]);
   });
+  it('counts the bond the label hangs from once (AlH2 on a carbon gets two H)', () => {
+    const d = newDoc();
+    const a = d.edit('Build', () => { const c = d.addAtom(0, 0); const l = d.addAtom(30, 0, 6, { label: 'AlH2' }); d.addBond(c.id, l.id, 1); return l; });
+    // *[AlH2] as the engine writes it: Al's valence 3 (two H and the attachment)
+    const mb = `\n     RDKit          2D\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 *   0  0  0  0  0  0  0  0  0  0  0  0\n    1.0000    0.0000    0.0000 Al  0  0  0  0  0  3  0  0  0  0  0  0\n  1  2  1  0\nM  END\n`;
+    d.edit('Expand Label', () => expandWithMolblock(d, a.id, mb));
+    const al = [...d.atoms.values()].find((x) => x.z === 13)!;
+    expect(d.neighbors(al.id).map((n) => n.z).sort()).toEqual([1, 1, 6]);
+  });
 });
 
 describe('NiPr2 is diisopropylamino, not nickel', () => {
@@ -158,12 +197,19 @@ describe('NiPr2 is diisopropylamino, not nickel', () => {
     expect(syms.filter((s) => s === 'N')).toHaveLength(1);
     expect(syms.filter((s) => s === 'C')).toHaveLength(7);
   });
+  it('reads LiNiPr2 (lithium diisopropylamide) as Li and N, not nickel', () => {
+    const d = newDoc();
+    d.edit('Build', () => d.addAtom(0, 0, 3, { label: 'LiNiPr2' }));
+    const syms = toMolfile(d, d.atoms.keys()).molblock.split('\n').slice(4).filter((l) => /^\s+-?\d+\.\d{4}\s+-?\d/.test(l)).map((l) => l.slice(31, 34).trim());
+    expect(syms).not.toContain('Ni');
+    expect(syms).toContain('Li');
+  });
 });
 
 describe('generic metal labels with their ligands', () => {
   it('reads MCl2, MX2, MH, MO and MCp2 as metals, and MOM, MEM and MPM as groups', () => {
     for (const l of ['M', 'MLn', 'MCl2', 'MX2', 'MH', 'MO', 'MCp2']) expect(isMetalLabel(l), l).toBe(true);
-    for (const l of ['MOM', 'MEM', 'MPM', 'MTM', 'Me']) expect(isMetalLabel(l), l).toBe(false);
+    for (const l of ['MOM', 'MEM', 'MPM', 'MTM', 'MACHO', 'MTBE', 'MIDA', 'Me']) expect(isMetalLabel(l), l).toBe(false);
   });
 });
 
