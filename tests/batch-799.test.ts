@@ -2,6 +2,8 @@
 import { labelGraph } from '../src/chem/labels';
 import { labelGraphWithMass } from '../src/chem/labels';
 import { kindOf } from '../src/morph/kind';
+import { cleanUpWays } from '../src/chem/cleanup';
+import { axialTags } from '../src/chem/axial';
 import { addExplicitHydrogens } from '../src/chem/hydrogens';
 // Coordinators batch #799 (structure chemistry, 2 of 5). Drawings are built here in code, with
 // textbook structures (chlorobenzene and bromobenzene as the element list [Cl, Br] on benzene).
@@ -189,5 +191,44 @@ describe('#799 a mass number before a label goes on the first element written (f
   it('puts ¹³C on one carbon of 13CH3CH2O, and on both of 13C2H5O', () => {
     expect(labelGraphWithMass('CH3CH2O', 13)!.atoms.filter((a) => a.iso === 13).length).toBe(1);
     expect(labelGraphWithMass('C2H5O', 13)!.atoms.filter((a) => a.iso === 13).length).toBe(2);
+  });
+});
+
+// (from #911: not reproduced. A 2,2'-disubstituted biphenyl with its axis shown by a wedge, on the
+// Me or on a ring bond, drawn untidily, keeps its Ra/Sa through Clean Up Structure. This keeps it so.)
+/** 2-methoxy-2'-methylbiphenyl, its Me (or a ring bond) wedged, each atom moved at random by up to `jitter`. */
+function biaryl(scale: number, jitter: number, ringWedge: boolean, seed: number): { d: Doc; ids: number[] } {
+  let r = seed;
+  const rnd = () => { r = (r * 16807) % 2147483647; return r / 2147483647 - 0.5; };
+  const d = new Doc();
+  const ids: number[] = [];
+  d.bulk(() => {
+    const P: [number, number, number][] = [];
+    const ring = (cx: number, cy: number, start: number) => { for (let k = 0; k < 6; k++) P.push([6, cx + Math.cos(start + (k * Math.PI) / 3), cy + Math.sin(start + (k * Math.PI) / 3)]); };
+    ring(0, 0, 0);
+    ring(3, 0, Math.PI);
+    P.push([8, 1.5, 1.9], [6, 1.2, 2.8], [6, 2.5, 1.9]);
+    P.forEach(([z, x, y]) => ids.push(d.addAtom(x * scale + rnd() * jitter, -y * scale + rnd() * jitter, z).id));
+    const B: [number, number, number, number][] = [];
+    for (let k = 0; k < 6; k++) B.push([1 + k, 1 + ((k + 1) % 6), k % 2 ? 1 : 2, 0]);
+    for (let k = 0; k < 6; k++) B.push([7 + k, 7 + ((k + 1) % 6), k % 2 ? 1 : 2, ringWedge && k === 1 ? 1 : 0]);
+    B.push([1, 7, 1, 0], [2, 13, 1, 0], [13, 14, 1, 0], [8, 15, 1, ringWedge ? 0 : 1]);
+    for (const [a, b, o, st] of B) d.addBond(ids[a - 1], ids[b - 1], o, st ? 'wedge' : 'solid');
+  });
+  return { d, ids };
+}
+
+describe('#799 Clean Up Structure keeps a biaryl\'s axis (#911)', () => {
+  it('gives the same Ra/Sa after every way it offers', () => {
+    for (const ringWedge of [false, true]) for (let seed = 1; seed < 8; seed++) {
+      const { d, ids } = biaryl(30, 25, ringWedge, seed);
+      const before = axialTags(toMolfile(d, ids).molblock).bonds.map((b) => b[2]);
+      expect(before.length).toBe(1);
+      for (const w of cleanUpWays(d, new Set(ids))) {
+        const e = biaryl(30, 25, ringWedge, seed);
+        e.d.bulk(() => { for (const [id, p] of w.moves) e.d.updateAtom(id, { x: p.x, y: p.y }); for (const [id, ds] of w.displays) e.d.updateBond(id, { display: ds }); });
+        expect(axialTags(toMolfile(e.d, e.ids).molblock).bonds.map((b) => b[2])).toEqual(before);
+      }
+    }
   });
 });
