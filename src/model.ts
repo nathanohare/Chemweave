@@ -444,6 +444,11 @@ export interface Bond {
   hashSpacing?: number;
   marginWidth?: number;
   bondLength?: number;
+  /**
+   * The gap between a double bond's lines as a percentage of its bond length, where it isn't the
+   * document's (ChemDraw's BondSpacing): kept when a drawing takes a new style for new work only.
+   */
+  bondSpacing?: number;
   /** An aromatic bond (order 1.5) in a ring drawn with a circle rather than a dashed second line. */
   circle?: boolean;
   /** An aromatic bond (order 1.5) drawn as one line, as ChemDraw draws its Order="1.5" with no second line (its dashed aromatic bond is Order 2 with Display2 Dash). */
