@@ -959,7 +959,12 @@ class CdxmlWriter {
       // written again only when it is the same characters the other way round and has no marks)
       const want = t ? this.autoText(a).text : '';
       const sorted = (x: string) => [...x].sort().join('');
-      const turned = !!t && !a.labelMarks && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
+      // (and only when its runs all look alike: one written with an O in red or a Me in another font
+      // keeps its text and its runs, rather than lose their colors and fonts to one rebuilt look)
+      const runs = t ? [...t.childNodes].filter((c): c is Element => c.nodeName === 's') : [];
+      const look = (e: Element) => ['font', 'size', 'color', 'face'].map((k) => e.getAttribute(k) ?? '').join('|');
+      const alike = runs.every((e) => look(e) === look(runs[0]));
+      const turned = !!t && !a.labelMarks && alike && t.textContent !== want && sorted(t.textContent ?? '') === sorted(want);
       if (t && turned) this.nodeLabel(n, a, false);
       else if (t) this.placeLabel(t, a);
       // (its bonds may have changed: one left on its own must not read back as text)
