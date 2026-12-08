@@ -936,8 +936,12 @@ export class Editor {
 
   /** The link under a point of a caption (not one being typed), if any. */
   captionLinkAt(p: Vec): string | null {
+    // (with objects in an order of their own, a link under a shape or text put in front of it is covered: issue #406's rule)
+    let front: Hit | undefined;
     for (const c of this.doc.captions.values()) {
       if (c.hidden || oleHidden(c) || !c.runs.some((r) => r.link)) continue;
+      if (front === undefined) front = this.stackRank() ? this.stackedHit(p) : null;
+      if (front && !(front.kind === 'caption' && front.id === c.id)) continue;
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       const span = linkAtPoint(this.r.captionLayout(c), c.runs, q.x - c.x, q.y - c.y);
       if (span) return span.link;
