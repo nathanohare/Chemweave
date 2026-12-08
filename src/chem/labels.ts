@@ -425,8 +425,9 @@ export function styleLabel(label: string, marks?: LabelMarks, look: AlkylLook = 
 
 /**
  * A label's group as text that doesn't depend on the order its atoms were read in, nor on whether a
- * ring was written aromatic or with alternating bonds (Ph, C1=CC=CC=C1): each atom by element,
- * charge, written hydrogens, mass, bonds and π bonds, each bond by its two atoms.
+ * ring was written aromatic or with alternating bonds (Ph, C1=CC=CC=C1): the atom that joins the
+ * structure, then each atom by element, charge, written hydrogens, mass, bonds and π bonds, each
+ * bond by its two atoms.
  */
 function readingKey(g: MiniGraph): string {
   const deg = g.atoms.map(() => 0), pi = g.atoms.map(() => 0);
@@ -434,7 +435,8 @@ function readingKey(g: MiniGraph): string {
   const atom = (i: number) => { const a = g.atoms[i]; return `${a.z}${a.dummy ? '*' : ''}${a.charge}h${a.hCount ?? '?'}i${a.iso ?? 0}d${deg[i]}p${Math.round(pi[i])}`; };
   const atoms = g.atoms.map((_, i) => atom(i)).sort();
   const bonds = g.bonds.map((b) => [atom(b.a), atom(b.b)].sort().join('-')).sort();
-  return atoms.join(',') + '|' + bonds.join(',');
+  // (with the atom that joins the structure: the same atoms joined by another one are another group)
+  return (g.atoms.length ? atom(0) : '') + '@' + atoms.join(',') + '|' + bonds.join(',');
 }
 
 /**

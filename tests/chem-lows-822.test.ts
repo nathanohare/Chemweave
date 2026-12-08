@@ -9,7 +9,7 @@ import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { mirrorRule, possibleStereocentres } from '../src/chem/stereo';
 import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
-import { removeNickname } from '../src/chem/labels';
+import { addNicknames, removeNickname, styleLabel } from '../src/chem/labels';
 
 describe('electron counting', () => {
   // The counts follow Green's covalent bond classification (J. Organomet. Chem. 1995, 500, 127):
@@ -109,5 +109,17 @@ describe('stereo with labels', () => {
     expect(possibleStereocentres(doc, doc.atoms.keys()).has(r[0])).toBe(true);
     // kept bold, the mirror image would invert C2: it must be turned over
     expect(mirrorRule(doc)(doc.bonds.get(bs[5])!)).toBe('hash');
+  });
+});
+
+describe('labels', () => {
+  it('a custom abbreviation keeps its spelling when the restyled one joins by another atom', () => {
+    // "iPrO" defined as 2-hydroxypropan-2-yl, joined by its carbon (C(C)(C)O); "i-PrO" reads as
+    // isopropoxy, joined by its O: the same atoms, another group
+    addNicknames({ iPrO: 'C(C)(C)O' });
+    try { expect(styleLabel('iPrO', undefined, 'dash').label).toBe('iPrO'); } finally { removeNickname('iPrO'); }
+    // defined as isopropoxy itself (OC(C)C), the dash may be added
+    addNicknames({ iPrO: 'OC(C)C' });
+    try { expect(styleLabel('iPrO', undefined, 'dash').label).toBe('i-PrO'); } finally { removeNickname('iPrO'); }
   });
 });
