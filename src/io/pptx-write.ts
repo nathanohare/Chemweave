@@ -1329,7 +1329,7 @@ class Writer {
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, was.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel)));
+        out.push(this.keptChemdraw(path, keptOle, was.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), was.hidden));
         return;
       }
     }
@@ -1380,7 +1380,7 @@ class Writer {
     mark(sel, id);
     const smiles = await this.opts.smiles?.(part).catch(() => null) ?? null;
     const alt = contentsAlt(part.contents()) ?? structureAltText(smiles);
-    if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf));
+    if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
     else out.push(picXml(id, `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt));
   }
 
@@ -1425,14 +1425,14 @@ class Writer {
    * A ChemDraw object (an OLE object holding the drawing's CDX), as PowerPoint writes one: a
    * double-click in PowerPoint opens it in ChemDraw; until then PowerPoint shows its picture.
    */
-  private chemdrawObject(path: string, cdx: Uint8Array, prog: string, id: number, png: string, svg: string, box: Rect, tags: string, alt?: string, emf?: Uint8Array): string {
+  private chemdrawObject(path: string, cdx: Uint8Array, prog: string, id: number, png: string, svg: string, box: Rect, tags: string, alt?: string, emf?: Uint8Array, name?: string, hidden?: boolean): string {
     const bin = chemdrawObject(cdx, prog, emf ? { emf, w: box.x2 - box.x1, h: box.y2 - box.y1 } : null);
     const part = this.olePart(bin)!;
     this.pkg.defaultType('bin', OLE_TYPE);
     this.pkg.add(part, bin);
     const rid = this.pkg.relate(path, OLE_REL, fromPpt(path, part));
     const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
-    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Object ${id - 1}"${alt ? ` descr="${xmlAttr(alt)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
+    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(name || `Object ${id - 1}`, hidden)}${alt ? ` descr="${xmlAttr(alt)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
@@ -1483,7 +1483,7 @@ class Writer {
    * A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy), with
    * the ids its things have here (`ids`, ole-kept.ts oleIds) when no drawing of ours is kept with it.
    */
-  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string): string {
+  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string, hidden?: boolean): string {
     const kept = this.olePart(k.bin, k);
     const part = kept ?? k.part!;
     if (kept) {
@@ -1498,7 +1498,7 @@ class Writer {
     const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin) })
       : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin) }) : null;
     const descr = k.descr || alt;
-    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, k.hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
+    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(box.x2 - box.x1)}" cy="${emu(box.y2 - box.y1)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
