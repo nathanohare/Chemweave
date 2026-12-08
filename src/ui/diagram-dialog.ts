@@ -985,8 +985,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       wIn,
       hIn,
       $<HTMLSelectElement>('select[name=size-unit]'),
-      Math.round(look.w),
-      Math.round(look.h),
+      look.w,
+      look.h,
       { w: 40, h: 30 },
       () => later(),
     );

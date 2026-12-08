@@ -289,7 +289,7 @@ export function askDSplit(
     const spinBtns = [...form.querySelectorAll<HTMLButtonElement>('button[data-spin]')];
     const resetBtn = form.querySelector<HTMLButtonElement>('[data-act=reset-levels]');
 
-    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, Math.round(base.w), Math.round(base.h), { w: 40, h: 40 }, () => redraw());
+    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, base.w, base.h, { w: 40, h: 40 }, () => redraw());
 
     const syncIonValidity = () => {
       const unread = ionD(spec.dsplit!.ion) === null;
@@ -636,7 +636,7 @@ export function askMo(
     const hInp = $<HTMLInputElement>('input[name=h]');
     const sizeUnitSel = $<HTMLSelectElement>('select[name="size-unit"]');
 
-    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, Math.round(base.w), Math.round(base.h), { w: 40, h: 40 }, () => redraw());
+    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, base.w, base.h, { w: 40, h: 40 }, () => redraw());
 
     const syncAll = () => {
       const sides = moSides(spec);

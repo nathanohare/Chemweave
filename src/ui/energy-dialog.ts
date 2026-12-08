@@ -971,8 +971,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLInputElement>('input[name=w]'),
       $<HTMLInputElement>('input[name=h]'),
       $<HTMLSelectElement>('select[name=size-unit]'),
-      Math.round(editing?.w ?? size.w),
-      Math.round(editing?.h ?? size.h),
+      editing?.w ?? size.w,
+      editing?.h ?? size.h,
       { w: 60, h: 40 },
       () => { renderOverlay(); redraw(); },
     );
