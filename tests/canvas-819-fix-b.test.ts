@@ -3,6 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import type { NamerGraph } from '../src/chem/namer-graph';
 import { nmrListHtml, nmrRows } from '../src/ui/nmr-panel';
+import { Doc, type StereoInfo } from '../src/model';
+import { extractDrawing } from '../src/io/extract-drawing';
+import { snapshotOf, embedDrawingOf } from '../src/io/picture-embed';
+import { withoutHidden } from '../src/live/visible';
 
 describe('13C NMR of carbons labeled with a mass number other than 13', () => {
   // Natural carbon is about 1.1% 13C (IUPAC, Isotopic compositions of the elements 2013, Pure Appl.
@@ -48,5 +52,61 @@ describe('13C NMR of carbons labeled with a mass number other than 13', () => {
     const rows = nmrRows(rev, [{ ...shifts[1], atom: 0 }, { ...shifts[0], atom: 1 }]);
     expect(rows[0].c13?.value).toBe(7.3);
     expect(nmrListHtml(rows, '13C')).toMatch(/<td>1<\/td>/);
+  });
+});
+
+describe('copies of a drawing keep its stereo labels, as they were when copied', () => {
+  // (labels as the window's live ones: a map that changes when the drawing does or another tab comes up)
+  const drawing = (hidden = false) => {
+    const d = new Doc();
+    let c = 0, b = 0;
+    d.bulk(() => {
+      c = d.addAtom(0, 0, 6).id;
+      const o = d.addAtom(20, 0, 8).id;
+      b = d.addBond(c, o, 1).id;
+      if (hidden) d.addCaption({ x: 10, y: 40, runs: [{ text: 'Hidden note' }], justify: 'left', hidden: true });
+    });
+    const labels = new Map<string, string | null>([[`a${c}`, 'R'], [`b${b}`, 'E']]);
+    const live: StereoInfo & { version: number } = {
+      atom: (id) => labels.get(`a${id}`), bond: (id) => labels.get(`b${id}`),
+      undecided: () => false, asFirst: () => false, version: 1,
+    };
+    d.stereo = live;
+    d.onlyHighlights = true;
+    return { d, c, b, labels };
+  };
+  const sel = (c: number) => ({ atoms: new Set([c]), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+  it('(sibling) a copy of a selection or of the whole drawing (Copy, Copy as SVG) keeps the labels and highlights-only setting', () => {
+    const { d, c, b } = drawing();
+    const part = extractDrawing(d, sel(c));
+    expect(part.stereo?.atom(c)).toBe('R');
+    expect(part.onlyHighlights).toBe(true);
+    const all = extractDrawing(d, null);
+    expect(all.stereo?.atom(c)).toBe('R');
+    expect(all.stereo?.bond(b)).toBe('E');
+  });
+  it('(sibling) a copy does not change when the drawing\'s labels do', () => {
+    const { d, c, labels } = drawing();
+    const part = extractDrawing(d, sel(c));
+    const snap = snapshotOf(d);
+    labels.set(`a${c}`, 'S');
+    expect(part.stereo?.atom(c)).toBe('R');
+    expect(snap.stereo?.atom(c)).toBe('R');
+    expect(snap.stereo).not.toBe(d.stereo);
+  });
+  it('the drawing without its hidden things, and a picture\'s drawing, keep the labels as they were', () => {
+    const { d, c, labels } = drawing(true);
+    const shown = withoutHidden(d);
+    const pic = embedDrawingOf(d, sel(c));
+    labels.set(`a${c}`, 'S');
+    expect(shown.stereo?.atom(c)).toBe('R');
+    expect(pic.stereo?.atom(c)).toBe('R');
+    expect(pic.onlyHighlights).toBe(true);
+  });
+  it('a drawing with no labels worked out gives copies with none', () => {
+    const d = new Doc();
+    d.bulk(() => { d.addAtom(0, 0, 6); });
+    expect(extractDrawing(d, null).stereo).toBeNull();
+    expect(snapshotOf(d).stereo).toBeNull();
   });
 });

@@ -14,7 +14,7 @@
 // file's SVG. The editable drawing a person reopens (Embed Source, ChemDraw's copy, a Word object's
 // data, a Slides file's tag, Chemweave's own clipboard formats) keeps everything, hidden things too.
 
-import { Doc, DATA_FRAME_KINDS, type Shape } from '../model';
+import { Doc, DATA_FRAME_KINDS, frozenStereo, type Shape } from '../model';
 import type { Selection } from '../editor/editor';
 import { plainText } from '../richtext';
 import { withoutHidden, isHidden } from '../live/visible';
@@ -33,15 +33,9 @@ export function snapshotOf(doc: Doc): Doc {
   out.loadFrom(doc);
   out.textStyles = doc.textStyles;
   out.onlyHighlights = doc.onlyHighlights;
-  out.stereo = doc.stereo;
+  // (the labels as they are now, not the window's live ones, which change with another tab)
+  out.stereo = frozenStereo(doc.stereo, doc.atoms.keys(), doc.bonds.keys());
   return out;
-}
-
-/** `part`, a copy of some of `doc`, with `doc`'s stereo labels and highlights-only setting, as snapshotOf keeps them. */
-function withLabels(part: Doc, doc: Doc): Doc {
-  part.onlyHighlights = doc.onlyHighlights;
-  part.stereo = doc.stereo;
-  return part;
 }
 
 /**
@@ -56,9 +50,9 @@ export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
   const hiddenShapes = new Set([...doc.shapes.values()].filter(isHidden).map((s) => s.id));
   const hiddenOle = [...doc.atoms.values()].some(isHidden) || [...doc.arrows.values()].some(isHidden);
   // (nothing hidden, the usual case: no look through the whole drawing for it)
-  if (!hiddenCaptions.length && !hiddenShapes.size && !hiddenOle) return sel ? withLabels(extractDrawing(doc, sel), doc) : snapshotOf(doc);
+  if (!hiddenCaptions.length && !hiddenShapes.size && !hiddenOle) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
   const shown = withoutHidden(doc);
-  const part = sel ? withLabels(extractDrawing(shown, sel), doc) : shown;
+  const part = sel ? extractDrawing(shown, sel) : shown;
   const gone = new Set<string>([...hiddenCaptions.map((c) => `c${c.id}`), ...[...hiddenShapes].map((id) => `s${id}`)]);
   const words = new Set(hiddenCaptions.map((c) => plainText(c.runs)).filter((t) => t));
   // (a kept ChemDraw object that names a hidden thing is only meaningful with it)
