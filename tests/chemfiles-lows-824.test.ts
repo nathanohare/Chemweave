@@ -665,6 +665,20 @@ describe('Chem4Word CML with single quotes on its namespace', () => {
     expect(readCmlFile(cml(single, `<!-- ${'x'.repeat(5000)} -->`))?.yDown).toBe(true);
     expect(readCmlFile(cml(`xmlns:cml='http://www.xml-cml.org/schema'`))?.yDown).toBeUndefined();
   });
+
+  it('is found from the parsed file: not in a comment, on a molecule far down, or as the default namespace', () => {
+    // (a comment naming the namespace in plain CML declares nothing)
+    expect(readCmlFile(cml(`xmlns:cml='http://www.xml-cml.org/schema'`, '<!-- xmlns:c4w="http://www.chem4word.com/cml" -->'))?.yDown).toBeUndefined();
+    // (declared on the molecule, after 5000 characters of another molecule's name)
+    const late = `<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema"><cml:molecule id="m0"><cml:name>${'x'.repeat(5000)}</cml:name></cml:molecule>`
+      + `<cml:molecule id="m1" xmlns:c4w='http://www.chem4word.com/cml'><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="C" x2="1.5" y2="0"/></cml:atomArray>`
+      + '<cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule></cml:cml>';
+    expect(readCmlFile(late)?.yDown).toBe(true);
+    // (the Chem4Word namespace as the default one, its elements unprefixed)
+    const plain = `<?xml version="1.0"?><cml xmlns="http://www.chem4word.com/cml"><molecule id="m1"><atomArray><atom id="a1" elementType="C" x2="0" y2="0"/>`
+      + '<atom id="a2" elementType="C" x2="1.5" y2="0"/></atomArray><bondArray><bond atomRefs2="a1 a2" order="S"/></bondArray></molecule></cml>';
+    expect(readCmlFile(plain)?.yDown).toBe(true);
+  });
 });
 
 describe('The list of what a ChemDraw file has that is not shown yet', () => {

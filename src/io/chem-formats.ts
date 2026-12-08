@@ -25,6 +25,7 @@
 // ACD/ChemSketch's .sk2 has no published description, so it isn't read (ChemSketch saves MOL).
 
 import { sdTitle } from './sd-text';
+import { C4W_NS } from './cml';
 import { Doc, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, keepOnPage, shiftDrawing, type Arrow, type BondDisplay, type EnhancedStereo, type StepRoles, type UsedStereoGroups } from '../model';
 import type { DocStyle } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, SYMBOLS, v2000LineMass } from '../chem/elements';
@@ -1107,9 +1108,10 @@ export function readCmlFile(text: string): FScene | null {
   if (!doc) return null;
   // Chem4Word keeps its coordinates y downwards (as on its page), unlike CML's usual y upwards:
   // read the other way up, its wedges would show the other enantiomer (src/io/cml.ts reads them the same way)
-  // (found from the namespaces the file declares, whichever quotes it writes them in, and not only in its first characters)
-  const c4w = Array.from(doc.documentElement.attributes).some((x) => x.name.startsWith('xmlns:') && x.value === 'http://www.chem4word.com/cml')
-    || /xmlns:\w+\s*=\s*(?:"http:\/\/www\.chem4word\.com\/cml"|'http:\/\/www\.chem4word\.com\/cml')/.test(text.slice(0, 4000));
+  // (found from the namespaces the parsed file declares on its root or on a molecule, by a prefix or as the default
+  // namespace, whichever quotes it writes them in: never from its text, where a comment could hold the words)
+  const declares = (e: Element) => Array.from(e.attributes).some((x) => (x.name === 'xmlns' || x.name.startsWith('xmlns:')) && x.value.trim() === C4W_NS);
+  const c4w = declares(doc.documentElement) || below(doc, 'molecule').some(declares);
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1.54, ...(c4w ? { yDown: true } : {}) };
   const inReaction = new Set<Element>();
   const byId = new Map<string, FAtom>();
