@@ -133,6 +133,17 @@ export function compoundSdf(c: LibCompound): string {
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', c.tags.join(', '))}${item('Notes', c.notes)}$$$$\n`;
 }
 
+/**
+ * A compound's number and name from an SD record: its ID and Name items, else its title line (a
+ * short one as the number, a long one as the name). A title that is the record's Name, as
+ * compoundSdf writes for a compound with no number, is its name, not a number too.
+ */
+export function sdLabelAndName(title: string, item: (...keys: string[]) => string): { label: string; name: string } {
+  const named = item('name', 'iupac name', 'common name');
+  const label = item('id', 'compound', 'compound id', 'number', 'no') || (title.length <= 12 && title.trim() !== named ? title : '');
+  return { label, name: named || (title.length > 12 ? title : '') };
+}
+
 /** A path's file name. */
 const fileOf = (p: string) => splitPath(p).name;
 
@@ -454,8 +465,7 @@ export class CompoundLibraryWindow {
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
-      const label = item(r, 'id', 'compound', 'compound id', 'number', 'no') || (r.title.length <= 12 ? r.title : '');
-      const name = item(r, 'name', 'iupac name', 'common name') || (r.title.length > 12 ? r.title : '');
+      const { label, name } = sdLabelAndName(r.title, (...keys) => item(r, ...keys));
       list.push({ ...s, label: label || undefined, name: name || undefined });
       extra.set(s.smiles, { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) });
     });

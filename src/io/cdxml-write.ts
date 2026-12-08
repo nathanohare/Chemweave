@@ -8,7 +8,7 @@
 
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
@@ -1679,7 +1679,7 @@ class CdxmlWriter {
       else if (b.display === 'wavyWedge') { display = 'Wavy'; look.display = b.display; }
       const line2 = b.order === 2 && b.display !== 'dative' && !look.display ? b.line2 : undefined;
       if (line2) look.line2 = line2;
-      this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : orderAttr(b.order));
+      this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : (b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : orderAttr(b.order)));
       this.set(e, 'Display', display);
       this.set(e, 'Display2', dashed || line2 === 'dash' ? 'Dash' : null);
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);

@@ -416,6 +416,12 @@ export interface Bond {
   a2: number;
   /** 1, 1.5 (aromatic), 2, 3 or 4. */
   order: number;
+  /**
+   * A ChemDraw order this program has no bond for (2.5, 3.5, 4.5, 5, 5.5 or 6), read from a file:
+   * the bond is drawn as `order`, the nearest it has (fileOrderShown), and written back with the
+   * file's order while that is unchanged.
+   */
+  fileOrder?: string;
   display: BondDisplay;
   dpos: DoublePos;
   color?: string;
@@ -3080,4 +3086,10 @@ function unchanged(tx: UndoEntry): boolean {
     if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
   }
   return true;
+}
+
+/** The order this program draws for a ChemDraw order it has no bond for (fileOrder): 2.5 as 2, 3.5 as 3, 4.5 to 6 as 4. Null for any other. */
+export function fileOrderShown(order: string): number | null {
+  const n = /^(2\.5|3\.5|4\.5|5|5\.5|6)$/.test(order) ? Number(order) : NaN;
+  return Number.isNaN(n) ? null : Math.min(4, Math.floor(n));
 }

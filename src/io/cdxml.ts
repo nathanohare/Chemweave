@@ -17,7 +17,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -213,6 +213,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
   };
   const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0, ...(damaged ? { damaged: true } : {}) };
+  // (bonds of an order this program has none for, 2.5 to 6: shown as the nearest, said once)
+  let highOrders = 0;
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
   /** What the file's compressed pictures may unpack to in all. */
   const pictureBudget = unpackBudget();
@@ -601,6 +603,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (a1 === undefined || a2 === undefined || a1 === a2) continue;
       const ord = b.getAttribute('Order') ?? '1';
       let order = ord === '2' ? 2 : ord === '3' ? 3 : ord === '4' ? 4 : ord === '1.5' ? 1.5 : ord === '0.5' ? PARTIAL : 1;
+      // (ChemDraw's 2.5 to 6, which this program has no bond for: drawn as the nearest it has, not as
+      // single, said once on opening, and written back as the file had it)
+      const shownAs = fileOrderShown(ord);
+      if (shownAs !== null) { order = shownAs; highOrders++; }
       let display: BondDisplay = 'solid';
       const disp = b.getAttribute('Display');
       let swap = false;
@@ -642,7 +648,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         [a1, a2] = [a2, a1];
         if (dpos === 'left') dpos = 'right'; else if (dpos === 'right') dpos = 'left';
       }
-      const extra: Partial<Bond> = { id: idFor(b), dpos };
+      const extra: Partial<Bond> = { id: idFor(b), dpos, ...(shownAs !== null ? { fileOrder: ord } : {}) };
       // ChemDraw's aromatic bond (Order="1.5") on its own is drawn as one line; with Display2 Dash it is its
       // dashed aromatic bond (as ChemDraw saves one, though it reads Order 2 with Display2 Dash the same way)
       if (ord === '1.5' && d2 !== 'Dash') extra.plain = true;
@@ -1645,7 +1651,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         if (atom.fixedDir && atom.just === 'left' && !atom.labelMarks) {
-          const drawn = (label: string) => layoutLabel(labelSpec(atom.z, label, 0, 0, 1, 1, false, false)!, labelBonds(doc, atom), 10, (t, z) => t.length * z, 'left').runs.map((r) => r.text).join('');
+          // (an empty or charge-only text has no label to lay out: kept as it is, not a failed file)
+          const drawn = (label: string) => { const spec = label.trim() ? labelSpec(atom.z, label, 0, 0, 1, 1, false, false) : null; return spec ? layoutLabel(spec, labelBonds(doc, atom), 10, (t, z) => t.length * z, 'left').runs.map((r) => r.text).join('') : label; };
           const turned = drawn(text);
           if (turned !== text && drawn(turned) === text) atom.label = turned;
         }
@@ -1674,6 +1681,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
     }
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
+    if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} this program has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)

@@ -152,7 +152,7 @@ const atom = {
   ecount: null, turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;
 const bond = {
-  id: 0, a1: 0, a2: 0, order: 0,
+  id: 0, a1: 0, a2: 0, order: 0, fileOrder: oneOf('2.5', '3.5', '4.5', '5', '5.5', '6'),
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,

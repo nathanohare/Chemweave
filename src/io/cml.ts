@@ -218,9 +218,10 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   for (const b of bonds) {
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
-      if (other?.z === 1 && !other.label) s.drawn++;
       if (b.order === 1.5) s.aromatic = true;
+      // (a hydrogen or ionic bond to a drawn H isn't that atom's H: only bonds that count do)
       if (outsideValence(b)) continue;
+      if (other?.z === 1 && !other.label) s.drawn++;
       if (isMetalAtom(other)) s.toMetal += b.order;
       else { s.own += b.order; if (b.order === 1.5) s.arom++; }
     }
@@ -269,7 +270,9 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   // a label's count, as it shows: a bonded label that shows another number than the rule (a methyl N
   // labelled "N") means that atom with those hydrogens, as the .cml file and this program's molfile
   // say too (maintainer, 2026-11-23; it was left out before, review F1b-R12)
-  const n = label ? labelHydrogens(label, a.z) : rule;
+  // (a label read from a file whose hydrogens the file left to the rule, N with no NumHydrogens, has
+  // the rule's: as this program's molfile says, shownValence)
+  const n = label && !(a.fileLabel && a.hByRule) ? labelHydrogens(label, a.z) : rule;
   return n === null ? null : n + drawn;
 }
 
@@ -377,7 +380,8 @@ function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string;
   }
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
-interface SigAtom { key: string; type: string; charge: number; iso: number; x: number; y: number }
+/** `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given. */
+interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number }
 
 /** A short hash of a text (two FNV-1a 32-bit hashes), standing for it in the next round. */
 function shortHash(t: string): string {
@@ -396,7 +400,7 @@ function shortHash(t: string): string {
  * molecule): two atoms get the same type only when everything round them is alike.
  */
 function refinedTypes(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): Map<string, string> {
-  let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}`]));
+  let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}${a.spin ? `^${a.spin}` : ''}${a.h ? `H${a.h}` : ''}`]));
   const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
   for (const b of bonds) {
     if (!type.has(b.a) || !type.has(b.b)) continue;
@@ -438,6 +442,11 @@ function copyEl(el: Element, d: Document): Element {
 const ROOT_NS: [string, string][] = [['conventions', 'http://www.xml-cml.org/convention/'], ['cml', CML_NS], ['cmlDict', 'http://www.xml-cml.org/dictionary/cml/'], ['nameDict', 'http://www.xml-cml.org/dictionary/cml/name/'], ['c4w', C4W_NS]];
 
 /** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels), by the molecule's chemistry. */
+/** A doublet's or triplet's spinMultiplicity, for a molecule's signature (chemSig). */
+const SIG_SPIN: Record<string, string> = { 2: 'd', 3: 't' };
+/** Before the signature of a kept molecule whose file left out some atoms' hydrogenCount. */
+const NO_H = 'noH:';
+
 function keptNames(text: string | undefined): Map<string, string[][]> {
   const out = new Map<string, string[][]>();
   const root = text ? parse(text) : null;
@@ -453,6 +462,7 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
     const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => ({
       key: a.getAttribute('id') ?? '', type: a.getAttribute('elementType') ?? 'C',
       charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
+      spin: SIG_SPIN[a.getAttribute('spinMultiplicity')?.trim() ?? ''] ?? '', h: a.getAttribute('hydrogenCount')?.trim() ?? '',
       x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
     }));
     const bondArr = kids(m).find((k) => k.localName === 'bondArray');
@@ -463,7 +473,11 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
     }) : [];
     const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
     // (each molecule's own: two of the same chemistry keep theirs, in order)
-    if (names.length) { const sig = chemSig(atoms, bonds); const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
+    // (with each atom's hydrogenCount where the file gives every heavy atom's, so a changed count is a
+    // changed structure; a file that leaves some out, as Chem4Word's own do, is matched without them)
+    const everyH = atoms.every((a) => a.h || a.type === 'H');
+    const sig = !names.length ? '' : everyH ? chemSig(atoms, bonds) : NO_H + chemSig(atoms.map((a) => ({ ...a, h: '' })), bonds);
+    if (names.length) { const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
   }
   return out;
 }
@@ -521,9 +535,11 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
     // (worked out only when the earlier CML kept names to give back)
-    const sig = names.size ? chemSig(atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, x: a.x, y: a.y })),
-      bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }))) : '';
-    const own = (sig && names.get(sig)?.shift()) || [];
+    const sigAtoms = (withH: boolean) => atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', h: withH ? String(hydrogenCount(a, stats) ?? '') : '', x: a.x, y: a.y }));
+    const sigBonds = () => bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }));
+    // (matched with the hydrogens as written, or without them for a file that left some out)
+    const sig = names.size ? chemSig(sigAtoms(true), sigBonds()) : '';
+    const own = (sig && names.get(sig)?.shift()) || (names.size && names.get(NO_H + chemSig(sigAtoms(false), sigBonds()))?.shift()) || [];
     out.push(`<cml:molecule id="m${m}">${own.join('')}<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}</cml:molecule>`);
   }
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
