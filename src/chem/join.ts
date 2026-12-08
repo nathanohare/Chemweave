@@ -49,8 +49,10 @@ function moveRigid(doc: Doc, ids: Iterable<number>, pivot: Vec, turn: number, sh
   const c = Math.cos(turn), s = Math.sin(turn);
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
-    const d = sub(a, pivot);
-    doc.updateAtom(id, { x: pivot.x + d.x * c - d.y * s + shift.x, y: pivot.y + d.x * s + d.y * c + shift.y });
+    const to = (p: Vec): Vec => { const d = sub(p, pivot); return { x: pivot.x + d.x * c - d.y * s + shift.x, y: pivot.y + d.x * s + d.y * c + shift.y }; };
+    // (a 3-D place kept with it goes with it, its depth kept)
+    const q = a.xyz && to({ x: a.xyz[0], y: a.xyz[1] });
+    doc.updateAtom(id, { ...to(a), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
   }
 }
 

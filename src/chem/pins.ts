@@ -379,6 +379,44 @@ export function shiftArrowPins(pin: Arrow['pin'], d: Vec, moved: ReadonlySet<num
   return { ...(pin.tail ? { tail: shiftPin(pin.tail, d, moved) } : {}), ...(pin.head ? { head: shiftPin(pin.head, d, moved) } : {}) };
 }
 
+/**
+ * A pin carried by `f` (a turn, mirror image or uniform resize of the page, as Rotate, Flip and
+ * Scale make) with what it holds, when every atom it is stuck to was carried by `f` too (all of
+ * them, given null): where it was put goes with it, and the lengths it is measured in grow or
+ * shrink with it, so it isn't taken as moved by hand (and let go, being further off its atoms
+ * than a hand may move it), nor its atoms as turned over under it a second time.
+ */
+export function mapPin<P extends Pin | undefined>(pin: P, f: (p: Vec) => Vec, moved: ReadonlySet<number> | null = null): P {
+  if (!pin || (moved && !pin.ref.every((id) => moved.has(id)))) return pin;
+  const o = f({ x: 0, y: 0 });
+  const lin = (v: Vec): Vec => sub(f(v), o);
+  const ex = lin({ x: 1, y: 0 }), k = len(ex);
+  if (!(k > 1e-12)) return pin;
+  const mirror = cross(ex, lin({ x: 0, y: 1 })) < 0;
+  const unit = (v: Vec): Vec => mul(lin(v), 1 / k);
+  const out: Pin = { ...pin, was: f(pin.was), ...(pin.len !== undefined ? { len: pin.len * k } : {}) };
+  if (pin.on === 'atom' && pin.ref.length < 2) {
+    // (a point on an atom with nothing to measure by is held in points, along the page's own axes)
+    out.at = lin(pin.at);
+    if (pin.dir) out.dir = unit(pin.dir);
+  } else {
+    if (pin.turn) out.turn = unit(pin.turn);
+    if (mirror) {
+      // a third atom turned over with it tells the mirror image by itself; without one the frame
+      // keeps its way round, and the point and its direction go to the other side of the line
+      if (pin.ref.length > 2) out.hand = -pin.hand;
+      else { out.at = { x: pin.at.x, y: -pin.at.y }; if (pin.dir) out.dir = { x: pin.dir.x, y: -pin.dir.y }; }
+    }
+  }
+  return out as P;
+}
+
+/** An arrow's pins carried by `f` with it (see mapPin). */
+export function mapArrowPins(pin: Arrow['pin'], f: (p: Vec) => Vec, moved: ReadonlySet<number> | null = null): Arrow['pin'] {
+  if (!pin) return pin;
+  return { ...(pin.tail ? { tail: mapPin(pin.tail, f, moved) } : {}), ...(pin.head ? { head: mapPin(pin.head, f, moved) } : {}) };
+}
+
 /** Ids of atoms in pins, renamed (for a copy pasted with new ids); a pin naming an atom not copied is dropped. */
 export function renamePin(pin: Pin | undefined, ids: Map<number, number>): Pin | undefined {
   if (!pin) return undefined;

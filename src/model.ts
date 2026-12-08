@@ -2590,7 +2590,8 @@ export class Doc {
   moveAtoms(ids: Iterable<number>, dx: number, dy: number): void {
     for (const id of ids) {
       const a = this.atoms.get(id);
-      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy });
+      // (a 3-D place kept with it, in the page's frame, moves with it: see Atom.xyz)
+      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy, ...(a.xyz ? { xyz: [a.xyz[0] + dx, a.xyz[1] + dy, a.xyz[2]] as [number, number, number] } : {}) });
     }
   }
 

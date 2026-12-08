@@ -72,7 +72,14 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
   });
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
   src.bulk(() => {
-    for (const a of [...src.atoms.values()]) src.updateAtom(a.id, { ...at(a), s: rel(a.s, ka), ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    for (const a of [...src.atoms.values()]) {
+      src.updateAtom(a.id, {
+        ...at(a), s: rel(a.s, ka), ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
+        // a kept 3-D place and depth grow or shrink with it, as Scale does
+        ...(a.xyz ? { xyz: [a.xyz[0] * k, a.xyz[1] * k, a.xyz[2] * k] as [number, number, number] } : {}),
+        ...(a.depth !== undefined ? { depth: a.depth * k } : {}),
+      });
+    }
     for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {

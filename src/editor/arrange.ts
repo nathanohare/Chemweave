@@ -5,7 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
-import { makePin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
+import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault } from '../chem/focal';
@@ -359,47 +359,42 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
       patch.sweep = -r.sweep || 0;
       if (r.bez) patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
       if (!r.equilibrium) { patch.headStyle = half(r.headStyle); patch.tailStyle = half(r.tailStyle); }
-      // an end stuck to atoms turned over with it is stuck again where it went, so the arrow's
-      // bend, mirrored here already, isn't mirrored a second time as the pins are put back (an
-      // end on the mirror line stays put, and its atoms' turning over would read as a flip)
-      if (r.pin) {
-        const pin = { ...r.pin };
-        for (const end of ['tail', 'head'] as const) {
-          const p = r.pin[end];
-          if (!p || !p.ref.every((id) => moved.has(id))) continue;
-          pin[end] = makePin(doc, p.on, p.on === 'atom' ? p.ref.slice(0, 1) : p.ref.slice(0, 2), patch[end]!) ?? undefined;
-        }
-        patch.pin = pin.tail || pin.head ? pin : undefined;
-      }
     }
+    // an end stuck to atoms turned, turned over or resized with it goes with them where it was put
+    // too, so it stays stuck however far off it is, and the arrow's bend, mirrored here already,
+    // isn't mirrored a second time as the pins are put back (an end on the mirror line stays put,
+    // and its atoms' turning over would read as a flip)
+    if (r.pin) patch.pin = mapArrowPins(r.pin, f, moved);
     doc.updateArrow(r.id, patch);
   }
   // an orbital's lobes (and the ring round a dz²'s middle, grouped with them) point a way
   const orbitals = new Set(snap.shapes.filter((s) => s.grp !== undefined && isOrbitalPart(s)).map((s) => s.grp));
   const orbital = (s: Shape) => isOrbitalPart(s) || (s.kind === 'oval' && s.grp !== undefined && orbitals.has(s.grp));
+  // (what is stuck to atoms that went with it goes where it was put too: see mapPin)
+  const pinned = (s: Shape): Partial<Shape> => (s.pin ? { pin: mapPin(s.pin, f, moved) } : {});
   for (const s of snap.shapes) {
     // a lone pair's two dots (a bar, a radical ion's dot and sign) go where they are taken, each
     if (s.kind === 'symbol' && shapeAxis(s)) {
       const p = f({ x: s.x1, y: s.y1 }), q = f({ x: s.x2, y: s.y2 });
-      doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y });
+      doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...pinned(s) });
       continue;
     }
     if (orbital(s)) {
       // turned or turned over about its middle, so it still points from its atom
       const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, axis = shapeAxis(s)!;
       const m = f(mid), d = sub(f(add(mid, axis)), m);
-      doc.updateShape(s.id, { x1: s.x1 + m.x - mid.x, y1: s.y1 + m.y - mid.y, x2: s.x2 + m.x - mid.x, y2: s.y2 + m.y - mid.y, ...pointShape(s, d) });
+      doc.updateShape(s.id, { x1: s.x1 + m.x - mid.x, y1: s.y1 + m.y - mid.y, x2: s.x2 + m.x - mid.x, y2: s.y2 + m.y - mid.y, ...pointShape(s, d), ...pinned(s) });
       continue;
     }
     if (s.kind === 'line' || s.kind === 'bracket') {
       let p = f({ x: s.x1, y: s.y1 }), q = f({ x: s.x2, y: s.y2 });
       // a bracket's lips are on the right of its direction, so a mirror image runs the other way
       if (mirror && s.kind === 'bracket') [p, q] = [q, p];
-      doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y });
+      doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...pinned(s) });
     } else {
       const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
       const d = sub(f(mid), mid);
-      const patch: Partial<Shape> = { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y };
+      const patch: Partial<Shape> = { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...pinned(s) };
       // in Slides and Design pictures and shapes turn with the selection, as in PowerPoint
       if (turn?.shapes && turnsFreely(s)) {
         const rot = normDegrees((s.rot ?? 0) + turn.deg);
