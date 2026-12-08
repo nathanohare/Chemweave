@@ -8,6 +8,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { Doc } from '../src/model';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
+import { qmBonds } from '../src/chem/qm-bonds';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -121,5 +122,16 @@ describe('canvas editor (batch #818)', () => {
     fx.mockRestore();
     // each layer paints the one highlight on its own structure
     expect(painted).toEqual([[s1[0]], [s2[0]]]);
+  });
+});
+
+describe('energy diagram geometries (batch #818)', () => {
+  it('bonds the two atoms of H2', () => {
+    // H–H equilibrium bond length 0.741 Å (NIST Computational Chemistry Comparison and Benchmark
+    // Database, experimental geometry of H2; CRC Handbook of Chemistry and Physics, 0.74144 Å)
+    const h2 = [{ el: 'H', x: 0, y: 0, z: 0 }, { el: 'H', x: 0.741, y: 0, z: 0 }];
+    expect(qmBonds(h2).map((b) => [b.i, b.j, b.order, b.partial])).toEqual([[0, 1, 1, false]]);
+    // two hydrogens 1.5 Å apart are not bonded
+    expect(qmBonds([h2[0], { ...h2[1], x: 1.5 }])).toEqual([]);
   });
 });

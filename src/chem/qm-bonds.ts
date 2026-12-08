@@ -22,8 +22,13 @@ export interface QmBond {
 const rad = (el: string) => COVALENT[el] ?? 1.5;
 const dist = (a: QmAtom, b: QmAtom) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** A bond is up to this many times the two covalent radii; a partial bond up to PARTIAL times. */
+/**
+ * A bond is up to this many times the two covalent radii (and at least FLOOR Å more than them, so
+ * the shortest pair, H–H at 0.741 Å against radii of 0.31 Å each, still counts); a partial bond
+ * up to PARTIAL times.
+ */
 const FULL = 1.18;
+const FLOOR = 0.15;
 const PARTIAL = 1.75;
 
 /** How many bonds an element makes at most (for the bond-order guess). */
@@ -49,8 +54,8 @@ export function qmBonds(atoms: QmAtom[], ts = false): QmBond[] {
     for (let j = i + 1; j < n; j++) {
       const d = dist(atoms[i], atoms[j]);
       if (d < 0.4) continue;
-      const r = d / (rad(atoms[i].el) + rad(atoms[j].el));
-      if (r < FULL) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
+      const sum = rad(atoms[i].el) + rad(atoms[j].el), r = d / sum;
+      if (r < FULL || d < sum + FLOOR) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
       else if (ts && r < PARTIAL && !(atoms[i].el === 'H' && atoms[j].el === 'H')) longer.push({ i, j, d, r });
     }
   }
