@@ -57,7 +57,7 @@ interface ListRun { n: (number | undefined)[] }
 /** Where a list paragraph is: its kind and level, the number the standard gives its item (`want`, for a numbered one), the list it counts in and its list style. */
 interface ListCtx { kind: 'bullet' | 'number'; level: number; cont?: boolean; want?: number; run: ListRun; style?: string }
 /** The text a block's paragraphs go into (a table cell, a note, a table's title), with a count of its own numbered items. */
-interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean }
+interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Its numbered paragraphs' lists, by text:list-id. */ numbered?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean }
 
 /** The largest number a list is started at (Word's own limit): a damaged file can give any, and a number past it is not written in digits. */
 const MAX_START = 32767;
@@ -146,6 +146,8 @@ class OdtReader {
   private fonts = new Map<string, string>();
   /** List styles: whether each is numbered (by its first level). */
   private listKinds = new Map<string, 'bullet' | 'number'>();
+  /** List styles: whether each level is numbered (by text:level, from 1), as each level has a style of its own (ODF 1.3 Part 3, 16.31). */
+  private levelKinds = new Map<string, Map<number, 'bullet' | 'number'>>();
   /** The number each numbered level of a list style starts at (text:start-value on its level style), by style and level (1 is the first). */
   private listStarts = new Map<string, Map<number, number>>();
   /** Lists by their xml:id, for text:continue-list; and the last list of each list style, for text:continue-numbering. */
@@ -220,6 +222,14 @@ class OdtReader {
       const first = kids(l).find((k) => /^list-level-style-/.test(k.localName));
       if (name && first) this.listKinds.set(name, first.localName === 'list-level-style-number' ? 'number' : 'bullet');
       if (name) {
+        const byLevel = new Map<number, 'bullet' | 'number'>();
+        for (const lv of kids(l)) {
+          const at = Number(attr(lv, 'text', 'level'));
+          if (/^list-level-style-/.test(lv.localName) && at >= 1 && at <= 10) byLevel.set(at, lv.localName === 'list-level-style-number' ? 'number' : 'bullet');
+        }
+        this.levelKinds.set(name, byLevel);
+      }
+      if (name) {
         // (text:start-value on a level's style, ODF 1.3 Part 3: the number its first item shows; 1 when not given)
         const starts = new Map<number, number>();
         for (const lv of kids(l)) {
@@ -290,8 +300,9 @@ class OdtReader {
           // (a list with no list style of its own takes its surrounding list's, else the one its
           // paragraphs' style names, style:list-style-name: ODF 1.3 Part 3 §19.880 text:style-name, §19.509)
           const named = style ?? ctx.list?.style ?? this.paraListStyle(el);
-          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? (named ? this.listKinds.get(named) : undefined) ?? 'bullet';
           const level = ctx.list ? ctx.list.level + 1 : 0;
+          // (numbered or bulleted as the list style's own level says: a list style's levels can differ)
+          const kind: 'bullet' | 'number' = (named ? this.kindAt(named, level) : undefined) ?? ctx.list?.kind ?? 'bullet';
           const run = this.listRun(el, ctx.list, level, named, into ? (into.last ??= new Map()) : this.lastList);
           const first = this.listStarts.get(named ?? '')?.get(level + 1) ?? 1;
           for (const item of kids(el)) {
@@ -316,6 +327,7 @@ class OdtReader {
           }
           break;
         }
+        case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
         case 'table': {
           if (into) { this.warnings.add('Tables inside table cells were left out.'); break; }
           // (the paragraphs in the notes style just below it are its notes)
@@ -336,6 +348,43 @@ class OdtReader {
       }
     }
   }
+
+  /** Whether a list style's level (0 the first) is numbered or bulleted: its own level's style, else its first level's. */
+  private kindAt(style: string, level: number): 'bullet' | 'number' | undefined {
+    return this.levelKinds.get(style)?.get(level + 1) ?? this.listKinds.get(style);
+  }
+
+  /**
+   * A numbered paragraph (text:numbered-paragraph, ODF 1.3 Part 3, 5.3.6): a list item of its own, at
+   * its text:level (from 1), in its list style (text:style-name, else its paragraph's style's), numbered
+   * on from the numbered paragraphs with the same text:list-id, unless it has its own text:start-value.
+   * It is read as a list paragraph. Its text:number is the number it showed, which is worked out here again.
+   */
+  private numberedParagraph(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
+    const p = kids(el).find(isPara);
+    if (!p) return;
+    const level = Math.max(0, Math.min(9, Math.round(Number(attr(el, 'text', 'level') ?? '1')) - 1 || 0));
+    const own = attr(el, 'text', 'style-name');
+    const fromPara = this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list;
+    const named = own ?? (fromPara && this.listKinds.has(fromPara) ? fromPara : undefined) ?? ctx.list?.style;
+    const kind = (named ? this.kindAt(named, level) : undefined) ?? 'bullet';
+    // the numbered paragraphs of one list (text:list-id) count together; one without an id counts on its own
+    const id = attr(el, 'text', 'list-id');
+    const runs = into ? (into.numbered ??= new Map()) : this.numbered;
+    let run = id ? runs.get(id) : undefined;
+    if (!run) { run = { n: [] }; if (id) runs.set(id, run); }
+    run.n.length = Math.min(run.n.length, level + 1);
+    let want: number | undefined;
+    if (kind === 'number') {
+      const given = attr(el, 'text', 'start-value'), sv = Math.round(Number(given));
+      const first = this.listStarts.get(named ?? '')?.get(level + 1) ?? 1;
+      want = given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : run.n[level] === undefined ? first : run.n[level]! + 1;
+      run.n[level] = want;
+    }
+    this.blocks([p], { list: { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}) } }, into);
+  }
+  /** Numbered paragraphs' lists in the body, by text:list-id. */
+  private numbered = new Map<string, ListRun>();
 
   /**
    * The count a list numbers in. A list inside another goes on counting in it (its level starts

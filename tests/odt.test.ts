@@ -244,3 +244,29 @@ describe('Line breaks (Shift+Enter) in ODT (#765)', () => {
     expect(doc.paras[5]).toMatchObject({ list: 'number', cont: true });
   });
 });
+
+describe('ODT lists: each level\'s kind, and numbered paragraphs', () => {
+  const NSL = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+  // a list style numbered at level 1 and bulleted at level 2 (ODF 1.3 Part 3, 16.31: each level has its own style)
+  const LIST = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-bullet text:level="2" text:bullet-char="•"/></text:list-style>';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSL}><office:automatic-styles>${LIST}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  it('takes a nested list\'s kind from its own level of the list style', () => {
+    const { doc } = readOdt(odtOf('<text:list text:style-name="L1"><text:list-item><text:p>Step</text:p><text:list><text:list-item><text:p>Detail</text:p></text:list-item></text:list></text:list-item></text:list>'));
+    expect(doc.paras.map((p) => [p.list, p.level ?? 0])).toEqual([['number', 0], ['bullet', 1]]);
+  });
+
+  it('opens numbered paragraphs (text:numbered-paragraph) as list items, numbered on by their list id', () => {
+    const { doc } = readOdt(odtOf('<text:numbered-paragraph text:list-id="a" text:style-name="L1" text:level="1"><text:number>1.</text:number><text:p>First</text:p></text:numbered-paragraph>'
+      + '<text:p>Between</text:p>'
+      + '<text:numbered-paragraph text:list-id="a" text:style-name="L1" text:level="1"><text:number>2.</text:number><text:p>Second</text:p></text:numbered-paragraph>'
+      + '<text:numbered-paragraph text:list-id="a" text:style-name="L1" text:level="2"><text:p>Point</text:p></text:numbered-paragraph>'));
+    expect(rt.plainText(doc.runs)).toBe('First\nBetween\nSecond\nPoint');
+    expect(doc.paras.map((p) => [p.list ?? '', p.level ?? 0])).toEqual([['number', 0], ['', 0], ['number', 0], ['bullet', 1]]);
+    // the second goes on from the first, as its list id says, past the paragraph between them
+    expect(doc.paras[2].startAt).toBe(2);
+  });
+});
