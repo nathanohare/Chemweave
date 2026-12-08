@@ -5,7 +5,7 @@
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
 import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
-import { joback, esolLogS, vapourPressure, fishtine, henryConstant, type JobackResult } from './analysis';
+import { joback, esolLogS, vapourPressure, fishtine, henryConstant, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
 
@@ -42,7 +42,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
       formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: d.CrippenClogP, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) ?? undefined,
-      bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
+      bp: jb ? jobackTb(jb) : null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
     };
   } finally {
     mol.delete();
@@ -195,7 +195,8 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
     jb = { tb: null, tm: null, groups: {}, missing: String(e) };
   }
   const logS = esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json));
-  const vp = jb.tb === null ? null : vapourPressure(jb.tb, fishtine(jb.groups), jb.tm);
+  const tb = jobackTb(jb);
+  const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];
   try {
     pka = estimatePka(json);

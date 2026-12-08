@@ -120,9 +120,24 @@ export function dataPart(text: string): string {
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
   const d = text.indexOf('δ');
-  if (d >= 0) return text.slice(d + 1);
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
-  return m ? text.slice(m[0].length) : text;
+  const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
+  return unlabelled(data);
+}
+
+/**
+ * The peak list without the headings and atom labels Check NMR Data reads past too (chem/nmr/check.ts
+ * parseBlock): a δH or δC heading, glued to the first shift or not ("δH7.26", "δC 170.5"; though not
+ * the C of a label, "δC1 (170.5)"); an atom label with its shift in brackets ("C1 (170.5)", "C-2
+ * (77.2)"), read as the shift; a hyphenated label before a shift ("C-1 170.5", "H-2 7.26"); and
+ * "ppm" between a shift and its brackets ("7.26 ppm (s, 1H)").
+ */
+function unlabelled(data: string): string {
+  return data
+    .replace(/^[HC](?=[−-]?\d)(?![−-]?\d+\s*\(\s*[−-]?\d)/, '')
+    .replace(/(^|[^\w.])[A-Z][a-z]?-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d+)?)\s*\)/g, '$1$2')
+    .replace(/(^|[^\w.])[A-Z]-\d+[a-z']*(?=\s)/g, '$1')
+    .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
 
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';

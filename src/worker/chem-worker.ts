@@ -59,6 +59,8 @@ export interface FragmentResult {
   tooDeep?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */
   props?: PanelProps;
+  /** A polymer, (C2H4)n: its formula has the unit in brackets and its masses are the end groups' only. */
+  polymer?: boolean;
   error?: string;
 }
 

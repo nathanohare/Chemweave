@@ -4,7 +4,7 @@
 import type { FragmentResult } from '../worker/chem-worker';
 import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
-import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, type IsotopePeak, type JobackResult } from '../chem/analysis';
+import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, jobackTb, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
 import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
@@ -222,7 +222,7 @@ function pkaSitesHtml(sites: PkaSite[]): string {
 /** Joback's critical constants and thermochemistry, and the volatility worked out from them. */
 function thermoHtml(jb: JobackResult, vp: number | null, henry: number | null, tip: string): string {
   const v = (x: number | null | undefined, d: number, unit: string) => (x === null || x === undefined ? '<span class="muted">—</span>' : `${x.toFixed(d).replace('-', '−')} ${unit}`);
-  if (jb.tb === null) return '';
+  if (jobackTb(jb) === null) return '';
   const sci = (x: number) => x.toExponential(1).replace('e', ' × 10^').replace(/\^\+?(-?\d+)$/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
   const vpTip = 'Estimated at 25 °C from the boiling point (Lyman\'s Antoine-type method; solids corrected with Walden\'s rule). Rough: often within a factor of 2–3.';
   return `<details class="thermo"><summary title="${esc(tip)}">Critical point and thermochemistry (est.)</summary><table>
@@ -297,7 +297,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   const e = (k: keyof Bench, v: number | null | undefined) => { if (!out[k] && v !== null && v !== undefined && isFinite(v)) out[k] = { v, measured: false }; };
   if (p) {
     e('density', p.density);
-    e('bp', p.joback.tb === null ? null : p.joback.tb - 273.15);
+    e('bp', jobackTb(p.joback) === null ? null : jobackTb(p.joback)! - 273.15);
     e('mp', p.joback.tm === null ? null : p.joback.tm - 273.15);
     e('vp', p.vp === null ? null : p.vp / 1000);
   }
@@ -585,7 +585,7 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
       <tr><th>Rotatable bonds</th><td>${p.rotb}</td></tr>
       <tr><th>Heavy atoms</th><td>${p.heavy}</td></tr>
       <tr><th title="Fraction of carbons that are sp³">Fsp<sup>3</sup></th><td>${p.fsp3.toFixed(2)}</td></tr>
-      <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jb.tb === null ? '<span class="muted">—</span>' : deg(jb.tb)}</td></tr>
+      <tr><th title="${esc(tip)}">Boiling point (est.)</th><td>${jobackTb(jb) === null ? '<span class="muted">—</span>' : deg(jobackTb(jb)!)}</td></tr>
       <tr><th title="${esc(tip)}">Melting point (est.)</th><td>${jb.tm === null ? '<span class="muted">—</span>' : deg(jb.tm)}</td></tr>
       ${p.density === null || p.density === undefined ? '' : `<tr><th title="${esc(BENCH_TIPS.density)}">Density (est.)</th><td>${p.density.toFixed(2)} g/mL</td></tr>`}
       <tr><th title="Water solubility at 25 °C by Delaney's ESOL equation (J. Chem. Inf. Comput. Sci. 2004, 44, 1000), log mol/L. Typical error 0.8 log units.">logS (est.)</th><td>${p.logS === null ? '<span class="muted">—</span>' : `${p.logS.toFixed(2).replace('-', '−')} <span class="muted">(${solubility(p.logS, r.mw)})</span>`}</td></tr>
@@ -723,7 +723,7 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   const ends = Object.keys(counts).length ? hillFormula(counts, endCharge) : '';
   const parts = letters.map((u) => ({ text: u.text, formula: hillFormula(u.counts, u.charge ?? 0), exact: u.exact, mw: u.mw }));
   const formula = ends + parts.map((p) => `(${p.formula})${p.text}`).join('');
-  return { r: { ...r, formula, exact, mw, charge, props: undefined }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
+  return { r: { ...r, formula, exact, mw, charge, props: undefined, polymer: true }, polymer: { ends, units: parts, endExact: exact, endMw: mw, partial: r.partial } };
 }
 
 /**

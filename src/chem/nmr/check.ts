@@ -84,7 +84,9 @@ export interface CheckResult {
 // ---------------------------------------------------------------------------------------------
 // Reading peak lists
 
-const NUM = String.raw`-?\d+(?:\.\d+)?`;
+// (a minus sign written as a hyphen or as the true minus, U+2212, which the app itself writes)
+const NUM = String.raw`[-−]?\d+(?:\.\d+)?`;
+const num = (s: string): number => Number(s.replace('−', '-'));
 const DASH = String.raw`\s*[-–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
@@ -122,9 +124,9 @@ export const plainDigits = (t: string): string => t
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
   const t = plainDigits(text.replace(/ /g, ' '));
-  const marks: { at: number; nuc: CheckNucleus }[] = [];
+  const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])\b/g;
-  for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C' });
+  for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
   const stops = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')).map((m) => m.index!);
@@ -134,7 +136,9 @@ export function parsePeakLists(text: string): MeasuredList[] {
   marks.forEach((m, k) => {
     const end = Math.min(k + 1 < marks.length ? marks[k + 1].at : t.length, stops.find((x) => x > m.at) ?? t.length);
     const last = blocks[blocks.length - 1];
-    if (last && last.nuc === m.nuc && !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, ''))) last.text += t.slice(m.at, end);
+    // (and a δH or δC written again before each shift of the same list, "δH 7.26 (…), δH 0.00 (…)",
+    // goes on the list rather than starting another, which would go unchecked)
+    if (last && last.nuc === m.nuc && (m.head || !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, '')))) last.text += t.slice(m.at, end);
     else blocks.push({ nuc: m.nuc, text: t.slice(m.at, end) });
   });
   return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
@@ -158,14 +162,17 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   let body = head ? text.slice(head.index + head[0].length) : text;
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
-  if (delta >= 0) body = body.slice(delta + 1).replace(/^[HC](?=-?\d)/, '');
+  // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
+  if (delta >= 0) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d+\s*\(\s*[-−]?\d)/, '');
+  // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
+  body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*${PAREN}`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
-      const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
+      const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a > 20 || b > 20) continue;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...readParen(m[3], nuc) };
       out.peaks.push(p);
@@ -176,7 +183,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (!m[1].includes('.') && !m[3]) continue; // bare integers are not shifts (years, counts)
-      const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
+      const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...(m[3] ? readParen(m[3], nuc) : {}) };
       out.peaks.push(p);

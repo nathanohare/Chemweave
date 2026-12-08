@@ -420,7 +420,9 @@ function readGaussianJob(text: string, name: string): QmResult {
       // a method this reader doesn't know, but a log that names its answer: the CCSD(T) or QCISD(T)
       // line. Never for an HF or DFT job (its energy is the SCF energy): that line is another job's,
       // and is noted, not used (review F1c-R06).
-      const scfJob = SCF_METHOD.test(method.replace(/\(.*$/, '').replace(/-d\w*$/i, ''));
+      // (its name without options or a dispersion suffix: upbe2dhx(maxcyc=100), b3lyp-d3)
+      const bare = method.replace(/\(.*$/, '').replace(/-d\w*$/i, '');
+      const scfJob = SCF_METHOD.test(bare);
       const found = other ? undefined : tLine(text);
       const e = found ? fortran(lastAt(text, found.key, found.re)) : null;
       if (found && e !== null && !scfJob) { scf = e; energyFrom = found.name; }
@@ -429,7 +431,7 @@ function readGaussianJob(text: string, name: string): QmResult {
       else if (!scfJob && CORR_LINE.test(text)) missing = (method || 'post-SCF').toUpperCase();
       // (a double hybrid this reader doesn't know, named like a DFT method, PBE… or mPW…: its own
       // E2(…) line says so)
-      else if (scfJob && method && hasE2Line(text, method)) missing = method.toUpperCase();
+      else if (scfJob && bare && hasE2Line(text, bare)) missing = bare.toUpperCase();
     }
   }
   // a method whose energy couldn't be read: no enthalpy or free energy either, since a frequency

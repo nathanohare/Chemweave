@@ -532,6 +532,18 @@ export const JOBACK: Record<string, (number | null)[]> = {
   '-S- (ring)': [0.0019, 0.0051, 38.0, 52.1, 79.93, 39.1, 27.76, 16.7, 0.00481, 2.77e-05, -2.11e-08, 1.557, 5.984],
 };
 
+/**
+ * The highest boiling point Joback's method is taken to give (K). Its Tb sum grows with every
+ * group, without bound (a C₂₀₀ polyyne: 5638 K), though no organic compound boils far above
+ * 1000 K (it decomposes first), and the method was fitted on far smaller molecules.
+ */
+const TB_MAX = 1000;
+
+/** Joback's boiling point (K) where it is a guide: none past TB_MAX, so none is shown or used for a vapor pressure. */
+export function jobackTb(jb: Pick<JobackResult, 'tb'>): number | null {
+  return jb.tb !== null && jb.tb <= TB_MAX ? jb.tb : null;
+}
+
 export const JOBACK_KEYS = ['tc', 'pc', 'vc', 'tb', 'tm', 'hf', 'gf', 'cpa', 'cpb', 'cpc', 'cpd', 'hfus', 'hvap'] as const;
 
 export interface JobackResult {
@@ -600,8 +612,10 @@ export function joback(json: string): JobackResult {
 
   // groups of several atoms first
   for (let a = 0; a < n; a++) {
-    if (z[a] === 6 && !arom.has(a) && !chg[a]) {
-      const dO = nb[a].find(([b, bo]) => bo === 2 && z[b] === 8 && terminal(b) && !chg[b]);
+    // (an aromatic carbon too when it carries a C=O, as RDKit reads pyridones, coumarins, uracils
+    // and caffeine: a ring carbonyl, not a ring =C< and an O of its own)
+    const dO = z[a] === 6 && !chg[a] ? nb[a].find(([b, bo]) => bo === 2 && z[b] === 8 && terminal(b) && !chg[b]) : undefined;
+    if (z[a] === 6 && (!arom.has(a) || dO) && !chg[a]) {
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
@@ -717,7 +731,8 @@ export function joback(json: string): JobackResult {
   // is among the highest).
   const dTc = sTc === null ? 0 : 0.584 + 0.965 * sTc - sTc * sTc;
   const dPc = sPc === null ? 0 : 0.113 + 0.0032 * atoms - sPc;
-  const tc = sTc === null || !(dTc > 0) || (sTc > 0.965 / 2 && dTc < 0.8) ? null : tb / dTc;
+  // (and none worked out from a boiling point past TB_MAX: see jobackTb)
+  const tc = tb > TB_MAX || sTc === null || !(dTc > 0) || (sTc > 0.965 / 2 && dTc < 0.8) ? null : tb / dTc;
   const pc = sPc === null || !(dPc > 1000 ** -0.5) ? null : dPc ** -2;
   const [a, b, c, d] = (['cpa', 'cpb', 'cpc', 'cpd'] as const).map(sum);
   const T = 298.15;
