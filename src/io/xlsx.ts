@@ -1554,7 +1554,6 @@ const absRef = (R: Range) => `$${colName(R.c1)}$${R.r1 + 1}:$${colName(R.c2)}$${
 
 const OPS: Record<CompareOp, string> = { '<': 'lessThan', '<=': 'lessThanOrEqual', '>': 'greaterThan', '>=': 'greaterThanOrEqual', '=': 'equal', '<>': 'notEqual' };
 
-/** A filter condition as Excel writes it (a substructure can't be: the rows it hid stay hidden). */
 /**
  * What Excel is given for a substructure filter, which it can't test: "does not equal" this text,
  * which keeps every row. Excel shows the column as filtered, and Clear Filter there takes it away,
@@ -1563,6 +1562,7 @@ const OPS: Record<CompareOp, string> = { '<': 'lessThan', '<=': 'lessThanOrEqual
  */
 export const SUBSTRUCTURE_FILTER_MARK = '(Chemweave substructure filter)';
 
+/** A filter condition as Excel writes it (a substructure as SUBSTRUCTURE_FILTER_MARK, which Excel can't test: the rows it hid stay hidden). */
 function filterColumnXml(colId: number, cond: Condition): string {
   const val = (v: number | string) => xml(String(v));
   switch (cond.kind) {
@@ -2076,7 +2076,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     book.macros = { project: vbaBytes, signatures, ...(codeName ? { codeName } : {}) };
   }
 
-  const filters: { s: Sheet; f: Filter }[] = [];
+  // (with the columns given to Excel as substructure filters, SUBSTRUCTURE_FILTER_MARK, that Excel's copy still has)
+  const filters: { s: Sheet; f: Filter; marked?: Set<number> }[] = [];
   /** Tables made in Excel: given ids once every saved table's id is known (so none is shared). */
   const foreignTables: TableDef[] = [];
   // (a table id our copy gives once only: a file saved with two tables of one id, before ids were
@@ -2365,12 +2366,15 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       const afRange = af ? parseRange(af.getAttribute('ref') ?? '') : null;
       if (af && afRange) {
         const conditions: Record<number, Condition> = {};
+        const marked = new Set<number>();
         for (const fc of kids(af, 'filterColumn')) {
+          const col = afRange.c1 + Number(fc.getAttribute('colId') ?? 0);
           const cond = readFilterColumn(fc);
-          if (cond) conditions[afRange.c1 + Number(fc.getAttribute('colId') ?? 0)] = cond;
+          if (cond) conditions[col] = cond;
+          else if (substructureMark(fc)) marked.add(col);
           else notKept.add('some filter settings');
         }
-        filters.push({ s, f: { range: afRange, conditions } });
+        filters.push({ s, f: { range: afRange, conditions }, marked });
       }
 
       // what Excel can't show for itself, where the cells still hold what was saved (wherever Excel moved them)
@@ -2395,7 +2399,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f) && !clearedInExcel(s, ms, mine, filters[i].f)) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = mine;
+          else if (i >= 0) filters[i].f = withSubstructures(filters[i].f, mine, filters[i].marked);
         }
       }
 
@@ -2427,7 +2432,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (cf.skipped) notKept.add('some conditional formatting rules');
       // tables
       const tables: TableDef[] = [];
-      const tableFilters: { range: Range; conditions: Record<number, Condition>; set: boolean }[] = [];
+      const tableFilters: { range: Range; conditions: Record<number, Condition>; marked: Set<number>; set: boolean }[] = [];
       for (const r of pkg.rels(path!).values()) {
         if (r.type !== RELS.table) continue;
         const td = pkg.xml(r.target);
@@ -2454,11 +2459,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const afr = got.autoFilter ? parseRange(got.autoFilter.getAttribute('ref') ?? '') : null;
         if (got.autoFilter && afr) {
           const conditions: Record<number, Condition> = {};
+          const marked = new Set<number>();
           for (const fc of kids(got.autoFilter, 'filterColumn')) {
+            const col = afr.c1 + Number(fc.getAttribute('colId') ?? 0);
             const cond = readFilterColumn(fc);
-            if (cond) conditions[afr.c1 + Number(fc.getAttribute('colId') ?? 0)] = cond;
+            if (cond) conditions[col] = cond;
+            else if (substructureMark(fc)) marked.add(col);
           }
-          tableFilters.push({ range: afr, conditions, set: kids(got.autoFilter, 'filterColumn').length > 0 });
+          tableFilters.push({ range: afr, conditions, marked, set: kids(got.autoFilter, 'filterColumn').length > 0 });
         }
       }
       // the sheet's one filter, from its tables' (each table has its buttons): ours where we saved it,
@@ -2466,9 +2474,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!filters.some((f) => f.s === s)) {
         // (our filter where its rows are now, for which rows it hides)
         const tf = ms?.filter ? moveFilter(ms.filter, mover) ?? ms.filter : null;
-        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions })) : undefined;
+        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }, x.marked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
-        if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : { range: pick.range, conditions: pick.conditions } });
+        // (Excel's, with our substructure tests on the columns Excel still has them on)
+        if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
       }
       if (tables.length) s.setTables(tables);
       // data tables and PivotTables: our own copy where it says the same as Excel's
@@ -3016,8 +3025,8 @@ function hidesRows(s: Sheet, f: Filter): boolean {
  * SUBSTRUCTURE_FILTER_MARK), cleared in Excel? Excel's copy then says the same as the one it was
  * given, but the rows ours hid are shown again.
  */
-function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter): boolean {
-  return !!ms.filterHid && Object.keys(excel.conditions).length === 0 && Object.keys(ours.conditions).length > 0 && !hidesRows(s, ours);
+function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter, marked?: ReadonlySet<number>): boolean {
+  return !!ms.filterHid && Object.keys(excel.conditions).length === 0 && !marked?.size && Object.keys(ours.conditions).length > 0 && !hidesRows(s, ours);
 }
 
 /**
@@ -3025,13 +3034,18 @@ function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter): 
  * taken (it holds what Excel can't: a substructure, a test Excel's part can't say); a filter
  * changed in Excel is Excel's.
  */
-export function filterAsExcel(ours: Filter, excel: Filter): boolean {
+export function filterAsExcel(ours: Filter, excel: Filter, marked?: ReadonlySet<number>): boolean {
   if (!sameRange(ours.range, excel.range)) return false;
   const asRead = (f: Filter, own: boolean): string => {
     const out: string[] = [];
-    for (const [c, cond] of Object.entries(f.conditions).sort(([a], [b]) => Number(a) - Number(b))) {
+    // (a substructure column is written with its mark, SUBSTRUCTURE_FILTER_MARK, which reads as no
+    // condition but as a column Excel was given and still has)
+    const entries: [string, Condition | null][] = Object.entries(f.conditions);
+    if (!own) for (const c of marked ?? []) entries.push([String(c), null]);
+    for (const [c, cond] of entries.sort(([a], [b]) => Number(a) - Number(b))) {
+      if (own ? cond?.kind === 'substructure' : cond === null) { out.push(`${c}:mark`); continue; }
       let back: Condition | null = cond;
-      if (own) {
+      if (own && cond) {
         const x = filterColumnXml(Number(c) - f.range.c1, cond);
         const el = x ? new DOMParser().parseFromString(`<f xmlns="${MAIN}">${x}</f>`, 'application/xml').documentElement.firstElementChild : null;
         back = el ? readFilterColumn(el) : null;
@@ -3045,8 +3059,32 @@ export function filterAsExcel(ours: Filter, excel: Filter): boolean {
   return asRead(ours, true) === asRead(excel, false);
 }
 
-/** A filter column as a condition (null for kinds not read yet: top 10, colours, dates). */
+/** Is a filter column the mark a substructure filter is given to Excel as (SUBSTRUCTURE_FILTER_MARK)? */
+function substructureMark(fc: Element): boolean {
+  const list = kids(kid(fc, 'customFilters'), 'customFilter');
+  return list.length === 1 && list[0].getAttribute('operator') === OPS['<>'] && list[0].getAttribute('val') === SUBSTRUCTURE_FILTER_MARK;
+}
+
+/**
+ * Excel's filter where our copy of it isn't taken as a whole (another column's filter changed in
+ * Excel, say): with our substructure test back on each column Excel still has its mark on.
+ */
+function withSubstructures(excel: Filter, ours: Filter | null | undefined, marked: ReadonlySet<number> | undefined): Filter {
+  if (!ours || !marked?.size) return excel;
+  const conditions = { ...excel.conditions };
+  for (const c of marked) {
+    const cond = ours.conditions[c];
+    if (cond?.kind === 'substructure' && inRange(excel.range, excel.range.r1, c)) conditions[c] = cond;
+  }
+  return { ...excel, conditions };
+}
+
+/**
+ * A filter column as a condition (null for kinds not read yet: top 10, colours, dates, and for the
+ * mark a substructure filter is given to Excel as, substructureMark).
+ */
 function readFilterColumn(fc: Element): Condition | null {
+  if (substructureMark(fc)) return null;
   const filters = kid(fc, 'filters');
   if (filters) {
     const allowed = kids(filters, 'filter').map((f) => f.getAttribute('val') ?? '');

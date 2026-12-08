@@ -8,6 +8,9 @@ import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
 import { chartFromRange } from '../src/sheet/chart';
+import { makeStructure } from '../src/sheet/workbook';
+import { readSdf } from '../src/io/sheet-files';
+import { newTable } from '../src/sheet/table-styles';
 
 const pictures: XlsxPictures = { box: () => ({ w: 60, h: 40 }), picture: async () => null };
 type Files = Record<string, Uint8Array>;
@@ -66,5 +69,55 @@ describe('a chart title set lower in Excel', () => {
     edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/(<a:r><a:rPr lang="en-US" sz="\d+" b="0")\/><a:t>kobs<\/a:t><\/a:r>/, '$1/><a:t>k</a:t></a:r>$1 baseline="-25000"/><a:t>obs</a:t></a:r>'));
     const c = (await reopen(f)).book.sheets[0].charts[0];
     expect(c.title).toBe('k_{obs}');
+  });
+});
+
+// ethanol, a textbook structure
+const ETHANOL = ['', '  test', '', '  3  2  0  0  0  0  0  0  0  0999 V2000',
+  '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+  '    1.2990    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+  '    2.5980    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0',
+  '  1  2  1  0', '  2  3  1  0', 'M  END'].join('\n');
+
+describe('a substructure filter given to Excel as a mark', () => {
+  /** Structures in A, x or y in B, filtered on both columns; in a table when asked. */
+  const book = (table: boolean) => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    const mol = readSdf(`${ETHANOL}\n$$$$\n`, 'x').book.sheet.cell(1, 0)!.structure!.contents;
+    wb.build(() => {
+      s.setInput(0, 0, 'Structure'); s.setInput(0, 1, 'Group');
+      for (const r of [1, 2, 3]) { s.setCell(r, 0, { structure: makeStructure(mol) }); s.setInput(r, 1, r === 2 ? 'y' : 'x'); }
+      if (table) s.setTables([newTable({ r1: 0, c1: 0, r2: 3, c2: 1 }, [])]);
+    });
+    wb.edit('filter', () => s.setFilter({ range: { r1: 0, c1: 0, r2: 3, c2: 1 }, conditions: { 0: { kind: 'substructure', query: mol }, 1: { kind: 'values', allowed: ['x'] } } }));
+    return wb;
+  };
+  const toY = (t: string) => t.replace('<filter val="x"/>', '<filter val="y"/>');
+  it('keeps the substructure test when another column\'s filter was changed in Excel', async () => {
+    const f = await saved(book(false));
+    edit(f, 'xl/worksheets/sheet1.xml', toY);
+    const back = (await reopen(f)).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+    expect(back.filter?.conditions[1]).toEqual({ kind: 'values', allowed: ['y'] });
+  });
+  it('keeps it on a table\'s filter too', async () => {
+    const f = await saved(book(true));
+    const part = Object.keys(f).find((n) => /^xl\/tables\/table\d+\.xml$/.test(n))!;
+    edit(f, part, toY);
+    const back = (await reopen(f)).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+    expect(back.filter?.conditions[1]).toEqual({ kind: 'values', allowed: ['y'] });
+  });
+  it('is no filter of Excel\'s own when this program\'s copy is gone', async () => {
+    const f = await saved(book(false));
+    delete f['customXml/item1.xml'];
+    const back = (await reopen(f)).book.sheet;
+    expect(back.filter?.conditions[0]).toBeUndefined();
+    expect(back.filter?.conditions[1]).toEqual({ kind: 'values', allowed: ['x'] });
+  });
+  it('comes back whole when nothing was changed in Excel', async () => {
+    const back = (await reopen(await saved(book(true)))).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
   });
 });
