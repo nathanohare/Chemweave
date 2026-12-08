@@ -644,10 +644,12 @@ export class SheetAnalysis {
   goalSeekWindow(): void {
     const s = this.view.sheet;
     if (!s || s.dashboard) return;
-    const w = this.window('Goal Seek');
+    const w = this.window('Goal Seek', 'goal-seek');
     const set = w.ref('Set cell:', s.formulas.has(keyOf(this.view.sel.active.r, this.view.sel.active.c)) ? absText({ r1: this.view.sel.active.r, c1: this.view.sel.active.c, r2: this.view.sel.active.r, c2: this.view.sel.active.c }, null) : '');
     const to = w.num('To value:', '');
     const by = w.ref('By changing cell:', '');
+    set.placeholder = 'Select a cell, or type $A$1';
+    by.placeholder = 'Select a cell, or type $A$1';
     w.actions('Solve', () => {
       const a = this.cells(set.value, 'set cell'), b = this.cells(by.value, 'changing cell');
       if (typeof a === 'string') return a;

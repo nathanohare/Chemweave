@@ -55,6 +55,19 @@ describe('F701: Equation window', () => {
     expect(tip.dataset.tip).toContain('Type LaTeX');
     expect(d.querySelector<HTMLElement>('p.muted')!.hidden).toBe(true);
   });
+  it('names symbol groups and inserts a named symbol at the cursor', () => {
+    void askEquation({ tex: '', font: 'Arial', ok: 'Insert' });
+    const d = lastDialog();
+    const labels = [...d.querySelectorAll('.eq-palette')].map((p) => p.getAttribute('aria-label'));
+    expect(labels).toEqual(['Structures', 'Greek letters', 'Operators', 'Arrows', 'Other symbols']);
+    const arrow = [...d.querySelectorAll<HTMLButtonElement>('.eq-palette button')].find((b) => b.textContent === '⇌')!;
+    expect(arrow.title).toBe('Equilibrium arrows (\\rightleftharpoons)');
+    arrow.click();
+    expect(d.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('\\rightleftharpoons ');
+    expect(d.querySelector('label')?.textContent).toContain('Equation (LaTeX)');
+    expect(d.querySelector('.eq-preview')?.getAttribute('aria-labelledby')).toBe('eq-preview-label');
+    d.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+  });
 });
 
 describe('F732, F733: Insert Link window', () => {
@@ -67,6 +80,16 @@ describe('F732, F733: Insert Link window', () => {
     const t = tips(d);
     expect(t).toContain('A DOI links through doi.org, so it finds the paper wherever the journal moves it.');
     expect(t.some((x) => x.includes('relative to this file'))).toBe(true);
+  });
+
+  it('names the primary action for inserting or editing a link', () => {
+    void askLink({ text: '' });
+    const insert = lastDialog();
+    expect(insert.querySelector<HTMLButtonElement>('button.primary')!.textContent).toBe('Insert');
+
+    void askLink({ text: '', link: 'https://example.org' });
+    const edit = lastDialog();
+    expect(edit.querySelector<HTMLButtonElement>('button.primary')!.textContent).toBe('OK');
   });
 });
 

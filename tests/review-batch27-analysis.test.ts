@@ -124,6 +124,18 @@ describe('F242: a whole column as the input range', () => {
 });
 
 describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none', () => {
+  it('suggests a single cell for each Goal Seek reference', () => {
+    const { ui } = setup(['Sheet1'], 0);
+    ui.goalSeekWindow();
+    const refs = refBoxes(open());
+    expect(refs).toHaveLength(2);
+    expect(refs.map((ref) => ref.placeholder)).toEqual([
+      'Select a cell, or type $A$1',
+      'Select a cell, or type $A$1',
+    ]);
+    ToolWindow.open?.close();
+  });
+
   function goalSeekOn(ui: SheetAnalysis, state: { sel: { r1: number; c1: number; r2: number; c2: number } }) {
     state.sel = { r1: 1, c1: 0, r2: 1, c2: 0 };
     ui.goalSeekWindow();

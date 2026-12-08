@@ -20,6 +20,20 @@ const ROOT = '../../docs/';
 const ORDER = ['README.md', 'guide/getting-started.md', 'guide/keyboard-and-mouse.md', 'guide/drawing.md', 'guide/slides.md', 'guide/sheets.md',
   'guide/documents.md', 'guide/design.md', 'guide/si-project.md', 'guide/si-import-for-ai.md', 'guide/libraries.md', 'guide/files-and-sharing.md', 'guide/troubleshooting.md', 'guide/feedback.md', 'developers.md'];
 
+/** Short names for the navigation; page titles remain unchanged in search results. */
+const NAV_TITLES: Record<string, string> = {
+  'README.md': 'Overview',
+  'guide/drawing.md': 'Canvas',
+  'guide/slides.md': 'Presentation',
+  'guide/sheets.md': 'Spreadsheet',
+  'guide/documents.md': 'Document',
+  'guide/design.md': 'Design',
+  'guide/si-project.md': 'SI Project',
+  'guide/si-import-for-ai.md': 'Import an SI',
+  'guide/libraries.md': 'Libraries',
+  'guide/feedback.md': 'Feedback',
+};
+
 /** A section of the guide, for Search Commands. */
 export interface GuideHeading { page: string; anchor: string; title: string; pageTitle: string }
 
@@ -154,13 +168,12 @@ export class GuideWindow {
       this.texts.set(page, text);
       this.titles.set(page, /^#\s+(.+)$/m.exec(text)?.[1].trim() ?? page);
     }));
-    this.titles.set('README.md', 'Contents');
     const pages = [...ORDER.filter((p) => this.texts.has(p)), ...[...this.texts.keys()].filter((p) => !ORDER.includes(p))];
     this.list.replaceChildren(...pages.map((p) => {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.page = p;
-      b.textContent = this.titles.get(p)!;
+      b.textContent = NAV_TITLES[p] ?? this.titles.get(p)!;
       b.addEventListener('click', () => { this.search.value = ''; void this.go(p, ''); });
       return b;
     }));
@@ -182,7 +195,11 @@ export class GuideWindow {
     const samePage = page === this.page;
     this.page = page;
     this.back.disabled = !this.history.length;
-    for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === page);
+    for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) {
+      const current = b.dataset.page === page;
+      b.classList.toggle('on', current);
+      if (current) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    }
     this.article.innerHTML = await this.md.parse(this.texts.get(page)!);
     const seen = new Map<string, number>();
     for (const h of this.article.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
@@ -212,6 +229,10 @@ export class GuideWindow {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     // emptying the box shows the page again but leaves the cursor in the box, so typing carries on
     if (!words.length) { void this.show(this.page, '', false); return; }
+    for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) {
+      b.classList.remove('on');
+      b.removeAttribute('aria-current');
+    }
     const hits: { page: string; heading: string; anchor: string }[] = [];
     for (const [page, text] of this.texts) {
       let heading = this.titles.get(page)!, anchor = '', body = '';

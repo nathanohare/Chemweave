@@ -208,14 +208,15 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
         const n = numbers.get(r.id);
         return el('label', { className: 'cite-row' }, box, el('span', { className: 'cite-num', textContent: n ? String(n) : '' }), el('span', { textContent: describe(r) }));
       }));
-      empty.textContent = !doc.references?.length ? 'There are no references yet: Manage References… adds them (by DOI, manually, or from a BibTeX or RIS file).'
+      empty.textContent = !doc.references?.length ? 'No references yet. Use Manage References… to add one.'
         : !refs.length ? 'No reference matches.' : '';
+      d.querySelector<HTMLButtonElement>('.ask-buttons > button:first-child')!.classList.toggle('primary', !doc.references?.length);
     };
     search.addEventListener('input', fillList);
     const ok = el('button', { type: 'submit', className: 'primary', textContent: 'Insert' });
     ok.disabled = !ticked.length;
     const form = el('form', {},
-      withInfo(el('h2', { textContent: 'Insert Citation' }), 'Check one or more references to cite them together (3,5–7). Numbers follow order of first citation and update automatically as text moves.'),
+      withInfo(el('h2', { textContent: 'Insert Citation' }), 'Check one or more references to cite them together (3,5–7). Numbers follow order of first citation and update automatically as text moves. Manage References… adds references by DOI, manually, or from a BibTeX or RIS file.'),
       search, list, empty,
       el('p', { className: 'ask-buttons' },
         button('Manage References…', 'Add, edit or import references', async () => {

@@ -28,6 +28,12 @@ const SIGNS: [string, string][] = [
   ['times', '×'], ['cdot', '⋅'], ['pm', '±'], ['leq', '≤'], ['geq', '≥'], ['neq', '≠'], ['approx', '≈'], ['propto', '∝'],
   ['rightarrow', '→'], ['rightleftharpoons', '⇌'], ['leftrightarrow', '↔'], ['infty', '∞'], ['partial', '∂'], ['degree', '°'], ['ddagger', '‡'], ['circ', '∘'],
 ];
+const SIGN_NAMES: Record<string, string> = {
+  times: 'Multiplication', cdot: 'Centered dot', pm: 'Plus or minus', leq: 'Less than or equal to',
+  geq: 'Greater than or equal to', neq: 'Not equal to', approx: 'Approximately equal to', propto: 'Proportional to',
+  rightarrow: 'Right arrow', rightleftharpoons: 'Equilibrium arrows', leftrightarrow: 'Left-right arrow',
+  infty: 'Infinity', partial: 'Partial derivative', degree: 'Degree', ddagger: 'Double dagger', circ: 'Circle',
+};
 
 /** Equations chemists use often, to start from. */
 export const EXAMPLES: { name: string; tex: string }[] = [
@@ -59,10 +65,16 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
     const form = document.createElement('form');
     form.innerHTML = `<h2>Equation</h2>
       <p class="muted">Type LaTeX: <code>x^2</code>, <code>k_{obs}</code>, <code>\\frac{a}{b}</code>, <code>\\alpha</code>. Letters are italic; use <code>\\mathrm{…}</code> for element symbols and <code>\\text{…}</code> for text and units. ${opts.app ?? 'Word'} opens it as a native equation.</p>
-      <div class="eq-palette" role="toolbar" aria-label="Pieces"></div>
-      <div class="eq-palette eq-symbols" role="toolbar" aria-label="Greek letters and signs"></div>
-      <textarea name="tex" rows="3" spellcheck="false" aria-label="Equation (LaTeX)"></textarea>
-      <div class="eq-preview" aria-label="Equation preview"><canvas></canvas></div>
+      <div class="eq-group"><span>Structures</span><div class="eq-palette" role="group" aria-label="Structures"></div></div>
+      <div class="eq-group"><span>Greek letters</span><div class="eq-palette" role="group" aria-label="Greek letters"></div></div>
+      <div class="eq-group"><span>Operators</span><div class="eq-palette" role="group" aria-label="Operators"></div></div>
+      <div class="eq-group"><span>Arrows</span><div class="eq-palette" role="group" aria-label="Arrows"></div></div>
+      <div class="eq-group"><span>Other symbols</span><div class="eq-palette" role="group" aria-label="Other symbols"></div></div>
+      <label class="eq-label">Equation (LaTeX)
+        <textarea name="tex" rows="3" spellcheck="false"></textarea>
+      </label>
+      <div class="eq-label" id="eq-preview-label">Preview</div>
+      <div class="eq-preview" role="region" aria-labelledby="eq-preview-label"><canvas></canvas></div>
       <label class="ask-row"><span>Start from</span><select name="example"><option value="">An equation chemists use often…</option></select></label>
       <label class="ask-row ask-check" data-display><input type="checkbox" name="display"><span>On a line of its own, centered</span></label>
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary"></button></p>`;
@@ -119,14 +131,20 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
       btn.type = 'button';
       btn.textContent = label;
       btn.title = title;
+      btn.setAttribute('aria-label', title);
       btn.addEventListener('mousedown', (e) => e.preventDefault());
       btn.addEventListener('click', () => put(tex));
       parent.append(btn);
     };
-    const [pieces, symbols] = form.querySelectorAll('.eq-palette');
+    const [pieces, greek, operators, arrows, other] = form.querySelectorAll('.eq-palette');
     for (const p of PIECES) button(pieces, p.label, p.title, p.tex);
-    for (const g of GREEK) button(symbols, GREEK_CH[g], `\\${g}`, `\\${g} `);
-    for (const [name, ch] of SIGNS) button(symbols, ch, `\\${name}`, `\\${name} `);
+    for (const g of GREEK) {
+      const name = `${g[0] === g[0].toUpperCase() ? 'Capital ' : ''}${g.toLowerCase()}`;
+      button(greek, GREEK_CH[g], `${name} (\\${g})`, `\\${g} `);
+    }
+    for (const [i, [name, ch]] of SIGNS.entries()) {
+      button(i < 8 ? operators : i < 11 ? arrows : other, ch, `${SIGN_NAMES[name]} (\\${name})`, `\\${name} `);
+    }
 
     sel.addEventListener('change', () => {
       if (!sel.value) return;

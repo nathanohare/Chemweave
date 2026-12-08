@@ -5,7 +5,7 @@
 // erase the list and copy blanks. Such a place is refused; places clear of the list still copy.
 
 import { describe, it, expect } from 'vitest';
-import { copyMeetsList } from '../src/ui/sheet-data-ui';
+import { copyMeetsList, SheetData } from '../src/ui/sheet-data-ui';
 import { Workbook } from '../src/sheet/workbook';
 import { applyAdvancedFilter } from '../src/sheet/data-tools';
 
@@ -13,6 +13,38 @@ import { applyAdvancedFilter } from '../src/sheet/data-tools';
 const list = { r1: 4, c1: 0, r2: 19, c2: 2 };
 
 describe('Advanced Filter, Copy to', () => {
+  it('enables the destination only when copying and keeps its value when switched back', () => {
+    const wb = new Workbook();
+    const view = { sheet: wb.sheet, commitEdit() {} };
+    const ui = new SheetData({ view, table: () => null } as never);
+    const original = HTMLDialogElement.prototype.showModal;
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    try {
+      ui.advancedFilter();
+      const d = document.querySelector<HTMLDialogElement>('dialog.sd-adv')!;
+      const dest = [...d.querySelectorAll('label.ask-row')]
+        .find((row) => row.querySelector('span')?.textContent === 'Copy to')!
+        .querySelector('input')!;
+      const copy = d.querySelector<HTMLInputElement>('input[value="copy"]')!;
+      const place = d.querySelector<HTMLInputElement>('input[value="place"]')!;
+      expect(dest.disabled).toBe(true);
+      copy.checked = true;
+      copy.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(dest.disabled).toBe(false);
+      dest.value = '$K$1';
+      place.checked = true;
+      place.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(dest.disabled).toBe(true);
+      copy.checked = true;
+      copy.dispatchEvent(new Event('change', { bubbles: true }));
+      expect(dest.disabled).toBe(false);
+      expect(dest.value).toBe('$K$1');
+    } finally {
+      document.querySelector('dialog.sd-adv')?.remove();
+      HTMLDialogElement.prototype.showModal = original;
+    }
+  });
+
   it('refuses a place in the list’s columns at or above its last row', () => {
     expect(copyMeetsList({ row: 0, col: 0 }, list)).toBe(true); // A1, above the list
     expect(copyMeetsList({ row: 2, col: 1 }, list)).toBe(true); // B3, above, overlapping columns
