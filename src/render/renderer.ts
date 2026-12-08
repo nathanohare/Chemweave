@@ -39,6 +39,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
+import { figureHeld } from '../editor/frames';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -180,7 +181,8 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   let sx = 0, sy = 0;
   for (const n of doc.neighbors(a.id)) { const d = norm(sub(n, a)); sx += d.x; sy += d.y; }
   const away = len({ x: sx, y: sy }) > 0.1 ? norm({ x: -sx, y: -sy }) : { x: 0.7, y: -0.7 };
-  const size = doc.style.labelSize * 0.8;
+  // (at the atom's own size, as its label and radical dots are, for a resized structure)
+  const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
   const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
   return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
 }
@@ -355,10 +357,36 @@ export class Renderer {
         if (a) rects.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y });
       }
       for (const id of doc.dirtyBonds) this.bondCache.delete(id);
+      // a highlight with effects (a gradient, a glow, soft edges) is painted whole: a change to part
+      // of it changes how all of it looks, so every tile it covers is painted again, not only those near the change
+      for (const id of doc.dirtyBonds) { const b = doc.bonds.get(id); if (b) { seen.add(b.a1); seen.add(b.a2); } }
+      this.wholeFxRects(doc, seen, rects);
       doc.dirtyAtoms.clear();
       doc.dirtyBonds.clear();
     }
     if (rects.length) this.dropTiles(doc, rects);
+  }
+
+  /** The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`. */
+  private wholeFxRects(doc: Doc, touched: ReadonlySet<number>, rects: Rect[]): void {
+    const fx = (hl: HighlightStyle | undefined) => needsFx(fullStyle(hl));
+    let any = false;
+    for (const id of touched) {
+      const a = doc.atoms.get(id);
+      if (a?.highlight && fx(a.hl)) { any = true; break; }
+      for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid); if (b?.highlight && fx(b.hl)) { any = true; break; } }
+      if (any) break;
+    }
+    if (!any) return;
+    for (const g of this.wholeHighlights(doc).values()) {
+      if (!needsFx(g.style)) continue;
+      if (!g.atoms.some((a) => touched.has(a.id)) && !g.lit.some((b) => touched.has(b.a1) || touched.has(b.a2))) continue;
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      const take = (p: Vec) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); };
+      for (const a of g.atoms) take(a);
+      for (const [p, q] of g.bonds) { take(p); take(q); }
+      if (x1 <= x2) rects.push({ x1, y1, x2, y2 });
+    }
   }
 
   /** The font list atom labels are set in (after useStyle). */
@@ -437,7 +465,7 @@ export class Renderer {
     if (o.order === 2 || (o.order === 1.5 && !o.circle)) {
       const info = this.bondInfo(doc, o);
       if (!info.pi) {
-        const n = perp(norm(sub(q, p))), gap = doubleBondGap({ ...ds, bondLength: w.bondLength }) + extra;
+        const n = perp(norm(sub(q, p))), gap = doubleBondGap({ ...ds, bondLength: w.bondLength, bondSpacing: w.bondSpacing }) + extra;
         const shifted = (by: number): FrontLine => ({ a: add(p, mul(n, by)), b: add(q, mul(n, by)), extra });
         return info.side ? [shifted(0), shifted(info.side * gap)] : [shifted(gap / 2), shifted(-gap / 2)];
       }
@@ -472,7 +500,7 @@ export class Renderer {
     if ((b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid') {
       const looks = piLooksOf(doc, b);
       if (looks.length) {
-        const gap = doubleBondGap({ ...doc.style, bondLength: bondWidths(doc.style, b).bondLength });
+        const gap = doubleBondGap({ ...doc.style, ...bondWidths(doc.style, b) });
         c.pi = looks.flatMap((lk) => {
           if (lk.kind === 'ring') return [{ circle: ringCircle(doc, lk.ring) }];
           const pieces = chainArc(lk.chain.map((id) => doc.atoms.get(id)!), gap);
@@ -1000,7 +1028,7 @@ export class Renderer {
         if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
-        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks);
+        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks, run.atoms);
       }
     }
     if (warns.length) this.drawWarnMarks(ctx, warns);
@@ -1043,15 +1071,19 @@ export class Renderer {
     }
   }
 
-  /** Structures (the given atoms and their bonds): highlights, bonds, labels. False when only highlights are drawn. */
-  private drawStructures(ctx: CanvasRenderingContext2D, doc: Doc, vis: Rect, atoms: Atom[], warns: Rect[], checks: Renderer['checks'] | null): boolean {
+  /**
+   * Structures (the given atoms and their bonds): highlights, bonds, labels. False when only
+   * highlights are drawn. `layer`: the atoms of the structures in this layer, when objects are
+   * put in order (Format > Order), so highlights with effects are only theirs.
+   */
+  private drawStructures(ctx: CanvasRenderingContext2D, doc: Doc, vis: Rect, atoms: Atom[], warns: Rect[], checks: Renderer['checks'] | null, layer?: ReadonlySet<number>): boolean {
     const st = doc.style;
     // Only atoms near this area, and their bonds (found through the spatial index).
     const bondSet = new Set<Bond>();
     for (const a of atoms) for (const bid of doc.adj.get(a.id) ?? []) bondSet.add(doc.bonds.get(bid)!);
 
     // Highlights behind the structures: broad bands under bonds and discs under atoms
-    this.drawHighlights(ctx, doc, atoms, bondSet);
+    this.drawHighlights(ctx, doc, atoms, bondSet, layer);
     if (doc.onlyHighlights) return false;
 
     // Bonds, batched by how they are stroked (and by size, for resized structures).
@@ -1120,7 +1152,8 @@ export class Renderer {
           // underlined by hand (Ctrl+U on part of the label)
           if (r.underline) ctx.fillRect(a.x + r.dx, a.y + r.dy + r.size * 0.12, ctx.measureText(r.text).width, Math.max(0.5, r.size * 0.06));
         }
-      } else if (a.charge && a.z === 6 && !a.hideCharge) {
+      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge) {
+        // (a labelled carbon whose label is being typed shows its charge in the label, not beside a bare carbon)
         curFont = this.drawCarbonCharge(ctx, doc, a);
       }
       if (a.hDot && !info.layout) this.drawHDot(ctx, doc, a);
@@ -1138,8 +1171,10 @@ export class Renderer {
 
   private drawArrowList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Arrow>, vis: Rect): void {
     const st = doc.style;
+    // (an arrow of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
+    const held = figureHeld(doc).hidden.arrows;
     for (const r of list) {
-      if (r.ole?.hidden) continue;
+      if (r.ole?.hidden || held.has(r.id)) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
       const top = Math.min(r.tail.y, r.head.y), bot = Math.max(r.tail.y, r.head.y);
       if (r.sweep && !r.bez?.length && Math.abs(r.sweep) > Math.PI) {
@@ -1155,9 +1190,11 @@ export class Renderer {
     }
   }
 
-  private drawCaptionList(ctx: CanvasRenderingContext2D, _doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
+  private drawCaptionList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
+    // (the text of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
+    const held = figureHeld(doc).hidden.captions;
     for (const c of list) {
-      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden) continue;
+      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden || held.has(c.id)) continue;
       const r = this.captionBox(c);
       if (r.x1 > vis.x2 || r.x2 < vis.x1 || r.y1 > vis.y2 || r.y2 < vis.y1) continue;
       if (c.ph && isEmptyText(c)) { if (this.screen) this.drawPrompt(ctx, c); continue; }
@@ -1426,7 +1463,7 @@ export class Renderer {
     const k = b.s ?? 1;
     const ds = doc.style;
     const w = bondWidths(ds, b);
-    const st = { ...ds, lineWidth: w.lineWidth, boldWidth: w.boldWidth, hashSpacing: w.hashSpacing, bondLength: w.bondLength };
+    const st = { ...ds, lineWidth: w.lineWidth, boldWidth: w.boldWidth, hashSpacing: w.hashSpacing, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
     const [s, e] = this.bondEnds(doc, p, q);
     const d = sub(e, s);
     const l = len(d);
@@ -1709,6 +1746,59 @@ export class Renderer {
       }
       return;
     }
+    // One line of a centered wedged or hashed double or aromatic bond (a perspective ring's bond), from
+    // a (at a1) to c, drawn as the single bond would be: a wedge (filled or hollow) narrow at a1,
+    // hashes widening toward a2, or even hashes; in pieces where a bond crosses in front, and the hashes a hash
+    // spacing short at an atom with other bonds and no label, as a single bond's are. False when
+    // the bond is neither (or its hash spacing is no length: two plain lines then).
+    const centredStereoLine = (a: Vec, c: Vec): boolean => {
+      const dv = sub(c, a), lv = len(dv);
+      if (lv < 1e-6 || (b.display !== 'wedge' && b.display !== 'hashWedge' && b.display !== 'hash' && b.display !== 'hollowWedge')) return false;
+      const lw = st.lineWidth, wide = wedgeWidth(st) / 2;
+      if (b.display === 'hollowWedge') {
+        // (its outline, as the single bond's is stroked)
+        thin.moveTo(a.x + nrm.x * lw / 2, a.y + nrm.y * lw / 2);
+        thin.lineTo(c.x + nrm.x * wide, c.y + nrm.y * wide);
+        thin.lineTo(c.x - nrm.x * wide, c.y - nrm.y * wide);
+        thin.lineTo(a.x - nrm.x * lw / 2, a.y - nrm.y * lw / 2);
+        thin.closePath();
+        return true;
+      }
+      if (b.display === 'wedge') {
+        // (the stretches of the line clear of the bonds crossing in front of it, as line() cuts them)
+        const fa = along(a), fc = along(c);
+        const spans: [number, number][] = [];
+        let from = 0;
+        if (Math.abs(fc - fa) > 1e-9) {
+          for (const [g0, g1] of gaps.map(([x, y]) => [(x - fa) / (fc - fa), (y - fa) / (fc - fa)].sort((u, v) => u - v)).sort((u, v) => u[0] - v[0])) {
+            if (g1 <= from || g0 >= 1) continue;
+            if (g0 > from) spans.push([from, g0]);
+            from = Math.max(from, g1);
+          }
+        }
+        if (from < 1) spans.push([from, 1]);
+        const at = (t: number, side: number) => add(add(a, mul(dv, t)), mul(nrm, side * (lw / 2 + (wide - lw / 2) * t)));
+        for (const [t0, t1] of spans) {
+          if (t1 - t0 < 1e-3) continue;
+          const u = at(t0, 1), v = at(t1, 1), w2 = at(t1, -1), x = at(t0, -1);
+          fills.moveTo(u.x, u.y); fills.lineTo(v.x, v.y); fills.lineTo(w2.x, w2.y); fills.lineTo(x.x, x.y); fills.closePath();
+        }
+        return true;
+      }
+      if (!(st.hashSpacing > 0)) return false;
+      const short = (at: Atom, end: Vec) => doc.degree(at.id) > 1 && len(sub(end, at)) < 1e-6 ? st.hashSpacing : 0;
+      const h0 = Math.min(short(p, s), lv / 3), h1 = Math.min(short(q, e), lv / 3);
+      const run = Math.max(0, lv - h0 - h1 - lw);
+      const n = Math.min(MAX_HASHES, Math.max(2, Math.floor(run / st.hashSpacing) + 1));
+      for (let i = 0; i < n; i++) {
+        const t = (h0 + lw / 2 + (run * i) / (n - 1)) / lv;
+        const m = add(a, mul(dv, t));
+        const hw = b.display === 'hash' ? st.boldWidth / 2 : lw / 2 + (wide - lw / 2) * t;
+        // (a hash across the line: line() leaves it out where a bond crosses in front)
+        line(thin, add(m, mul(nrm, hw)), sub(m, mul(nrm, hw)));
+      }
+      return true;
+    };
     if (info.side === 0) {
       // Each line is carried in to meet the bond beside it at a bare atom (an exocyclic C=O on a
       // ring), so it joins that bond with no gap; that end is then covered by the bond, not capped.
@@ -1716,6 +1806,8 @@ export class Renderer {
       for (const sg of [1, -1]) {
         const a = add(s, mul(nrm, h * sg)), c = add(e, mul(nrm, h * sg));
         const a2 = this.meetNeighbour(doc, p, q, a, dir), c2 = this.meetNeighbour(doc, q, p, c, mul(dir, -1));
+        // (a wedged or hashed bond keeps its perspective cue when centered too: the first line drawn so)
+        if (sg > 0 && centredStereoLine(a2 ?? a, c2 ?? c)) continue;
         if (sg > 0) offLine(main, a2 ?? a, c2 ?? c, !a2, !c2);
         else secondLine(a2 ?? a, c2 ?? c, !a2, !c2);
       }
@@ -2418,7 +2510,7 @@ export class Renderer {
    * shadow, soft edges, a gradient, a texture, an outline or a glow when asked (highlight-fx.ts).
    * Each colour and look is filled at once, so overlaps don't show darker.
    */
-  private drawHighlights(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Iterable<Atom>, bonds: Iterable<Bond>): void {
+  private drawHighlights(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Iterable<Atom>, bonds: Iterable<Bond>, layer?: ReadonlySet<number>): void {
     const near = this.highlightGroups(doc, atoms, bonds);
     if (!near.size) return;
     const L = doc.style.bondLength;
@@ -2426,7 +2518,7 @@ export class Renderer {
     let whole: Map<string, HighlightGroup> | null = null;
     const groups = [...near].map(([k, g]) => {
       if (!needsFx(g.style)) return g;
-      whole ??= this.wholeHighlights(doc);
+      whole ??= this.wholeHighlights(doc, layer);
       return whole.get(k) ?? g;
     });
     const fill = (ps: Piece[], colour: string) => {
@@ -2613,15 +2705,24 @@ export class Renderer {
     return groups;
   }
 
-  /** Every highlight in the drawing (worked out once for each change to it). */
-  private wholeHighlights(doc: Doc): Map<string, HighlightGroup> {
-    const got = this.wholeCache.get(doc);
-    if (got && got.version === doc.version) return got.groups;
-    const groups = this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-    this.wholeCache.set(doc, { version: doc.version, groups });
+  /**
+   * Every highlight in the drawing, or only those on the structures of one layer (`layer`, when
+   * objects are put in order: another layer's are painted with it), worked out once for each
+   * change to the drawing.
+   */
+  private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
+    const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
+    if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    const groups = layer
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => doc.atoms.get(id) ?? []), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2)))
+      : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+    const e = { doc, version: doc.version, groups };
+    if (layer) this.layerCache.set(layer, e);
+    else this.wholeCache.set(doc, e);
     return groups;
   }
-  private wholeCache = new WeakMap<Doc, { version: number; groups: Map<string, HighlightGroup> }>();
+  private wholeCache = new WeakMap<Doc, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
+  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
 
   /** A highlight's pieces at `t` times their size, widened by `grow`. */
   private highlightPieces(doc: Doc, g: HighlightGroup, t: number, grow: number): Piece[] {

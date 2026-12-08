@@ -286,7 +286,10 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
     }
     case 'rowdiff': case 'coldiff': {
       // each row (column) compared with the cell in the active cell's column (row)
-      const R = s.clip(sel) ?? sel;
+      // (a block past the cells in use, on a blank sheet everything selected say, has nothing to
+      // compare: no cells found, as Excel says, rather than a walk over every cell of the sheet)
+      const R = s.clip(sel) ?? (isSingle(sel) ? sel : null);
+      if (!R) return null;
       const byRow = o.kind === 'rowdiff';
       const comparison = (r: number, c: number) => (byRow ? [r, active.c] : [active.r, c]);
       const look = (r: number, c: number): string => {
@@ -315,7 +318,9 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
     case 'precedents': {
       // every block a formula reads is selected whole (=SUM(A1:A25000) selects all of A1:A25000);
       // for every level, the formulas inside those blocks are followed in turn
-      const R = s.clip(sel) ?? sel;
+      // (a block past the cells in use has no formulas to follow)
+      const R = s.clip(sel) ?? (isSingle(sel) ? sel : null);
+      if (!R) return null;
       const blocks: Range[] = [];
       const named = new Set<string>();
       const visited = new Set<number>();
@@ -374,7 +379,8 @@ export function goToSpecial(s: Sheet, sel: Range, active: { r: number; c: number
           }
         }
       }
-      const R = s.clip(sel) ?? sel;
+      // (the selection itself: a formula may read empty cells past the ones in use)
+      const R = sel;
       const overlaps = (x: Range, t: Range) => x.r1 <= t.r2 && t.r1 <= x.r2 && x.c1 <= t.c2 && t.c1 <= x.c2;
       const seen = new Set<number>();
       // the first level: every formula reading the selection

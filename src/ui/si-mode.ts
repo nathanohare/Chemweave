@@ -122,6 +122,7 @@ import { paintCanRun } from './can-run';
 import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
+import { dragPress } from './drag-press';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -139,7 +140,8 @@ export interface SiModeHost {
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
   /** Formula and masses, with a flag for isotope labels omitted from the formula. */
-  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean } | null>;
+  /** `wildcard`: the structure has a wildcard atom (*), so no formula or masses (empty and 0). */
+  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
@@ -304,7 +306,7 @@ const RIBBON = `
   <div class="rb-panel" data-si-panel="insert" hidden>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, author notes and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
-      <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (click again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
+      <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (choose it again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
     </div><div class="rb-label">Pages</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="import-si" data-ic="get-data" title="Import SI: read a Supporting Information (Word or PDF) and import its general procedures, compounds, sections, figures, tables and references, after checking them in a review window. One step of Undo"><span class="rb-icon">⇩</span>Import SI…</button>
@@ -615,12 +617,12 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="live-preview" data-ic="print-preview" aria-pressed="true" title="Live Preview (Ctrl+Shift+L): the whole SI as it prints, beside the page, with the selected page in view; type in it to change the fields"><span class="rb-icon">◧</span>Live Preview</button>
       <div class="rb-col">
-        <button data-si="view-multiple" aria-pressed="false" title="Multiple Pages: the Live Preview's pages two side by side in each row (click again for one)">Multiple Pages</button>
+        <button data-si="view-multiple" aria-pressed="false" title="Multiple Pages: the Live Preview's pages two side by side in each row (choose it again for one)">Multiple Pages</button>
         <button data-si="show-marks" aria-pressed="false" title="Show/Hide ¶: paragraph marks, spaces and tabs in the Live Preview. They show on screen only, never in print">Show/Hide ¶</button>
         <button data-si="nav-pane" data-ic="nav-pane" aria-pressed="true" title="Navigation Pane: the list of sections and compounds at the left (hide it for more room)">Navigation Pane</button>
       </div>
       <div class="rb-col">
-        <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (click again, or the arrow on the divider, to show the page)">Hide SI Page</button>
+        <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (choose it again, or the arrow on the divider, to show the page)">Hide SI Page</button>
         <label class="rb-check" title="Ruler: the indents and tab stops of the paragraph the cursor is in, above the Live Preview, to drag and click"><input type="checkbox" data-si="view-ruler" /> <span>Ruler</span></label>
       </div>
     </div><div class="rb-label">Show</div></div>
@@ -767,11 +769,11 @@ const RIBBON = `
         </div>
         <div class="rb-pair">
           <span class="rb-split">
-            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; click again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
+            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; choose it again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
             <select class="rb-mini rb-drop" data-si-para="bulletlib" data-list-picker="bullets" title="Bullet Library: the bullet for the selected list items" aria-label="Bullet Library"></select>
           </span>
           <span class="rb-split">
-            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; click again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
+            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; choose it again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
             <select class="rb-mini rb-drop" data-si-para="multilevel" data-list-picker="multilevel" title="Multilevel List: how each level of the selected numbered list is numbered (Increase and Decrease Indent change the level)" aria-label="Multilevel List"></select>
           </span>
           <button class="rb-sq rb-iconbtn" data-si-para="outdent" title="Decrease Indent (a list item: one level out)" aria-label="Decrease Indent">${RIBBON_ICONS['doc-outdent']}</button>
@@ -3944,7 +3946,8 @@ export class SiMode {
     // (no answer from the engine, as while it loads or restarts, is not kept: the page is drawn again when it is ready)
     if (!this.analyzed.has(key)) { const got = await this.host.analyze(mol).then((r) => r, () => undefined); if (got !== undefined) this.analyzed.set(key, got); }
     const a = this.analyzed.get(key);
-    if (a) {
+    if (a?.wildcard) facts.textContent = 'It has a wildcard atom (*), which stands for any atom, so it has no one formula or mass.';
+    else if (a) {
       facts.replaceChildren();
       facts.append(formulaNode(a.formula), document.createTextNode(` · MW ${a.mw.toFixed(2)} · Exact mass ${a.exact.toFixed(4)}`));
     }
@@ -4156,7 +4159,7 @@ export class SiMode {
     const k = this.kept(p);
     let got = k.thumbs.get(path);
     if (!got) {
-      got = (async () => {
+      const made = (async () => {
         const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
         const mime = PICTURE_MIME[ext];
         if (ext !== 'pdf' && !mime) return null;
@@ -4171,6 +4174,8 @@ export class SiMode {
         const { pdfFirstPage } = await import('../render/pdf-page');
         return (await pdfFirstPage(bytes))?.src ?? null;
       })();
+      // (one that failed, a PDF page that couldn't be made or its code that didn't load, is not kept: it is tried again next time)
+      got = made.catch(() => { if (k.thumbs.get(path) === got) k.thumbs.delete(path); return null; });
       k.thumbs.set(path, got);
     }
     return got;
@@ -4328,14 +4333,23 @@ export class SiMode {
     grip.setAttribute('aria-orientation', 'vertical');
     grip.setAttribute('aria-label', 'Width of the Live Preview');
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       // (the SI page hidden: the preview has all the width, nothing to drag)
       if (this.pageCollapsed) return;
       grip.setPointerCapture(e.pointerId);
       const right = this.pane.getBoundingClientRect().right;
+      const was = this.pane.style.getPropertyValue('--si-live-w');
       const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
+          this.live.view?.resize();
+          return;
+        }
         try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
         this.live.view?.resize();
       };
@@ -4618,14 +4632,23 @@ export class SiMode {
     const set = (w: number): void => { this.pane.style.setProperty('--si-tree-w', `${Math.round(Math.max(160, Math.min(640, w)))}px`); };
     const keep = (): void => { try { localStorage.setItem('si.treeWidth', this.pane.style.getPropertyValue('--si-tree-w')); } catch { /* (not kept) */ } this.live.view?.resize(); };
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       grip.classList.add('on');
       const left = this.pane.getBoundingClientRect().left;
+      const was = this.pane.style.getPropertyValue('--si-tree-w');
       const move = (ev: PointerEvent): void => set(ev.clientX - left);
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.classList.remove('on');
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-tree-w', was); else this.pane.style.removeProperty('--si-tree-w');
+          this.live.view?.resize();
+          return;
+        }
         keep();
       };
       grip.addEventListener('pointermove', move);

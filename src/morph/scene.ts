@@ -113,8 +113,18 @@ export class MScene {
   circles: string[][] = [];
   private nbrMemo: Map<string, string[]> | null = null;
   ringMemo = new Map<string, string[] | null>();
+  /**
+   * The numbers shown for every atom of the drawing, this scene's or not, so a message about an
+   * atom outside it (a pairing naming an atom of the other structure) names it by its number too.
+   */
+  shown?: Map<number, string>;
 
   constructor(public style: MStyle) {}
+
+  /** An atom as the person sees it numbered (its key when it has no number). */
+  nameOf(k: string): string {
+    return this.nodes.get(k)?.num ?? this.shown?.get(Number(k)) ?? k;
+  }
 
   /** Neighbours of every atom. */
   get nbr(): Map<string, string[]> {
@@ -164,6 +174,7 @@ export class MScene {
   /** A copy moved by (dx, dy): labels travel with their atoms, so only positions change. */
   translated(dx: number, dy: number): MScene {
     const out = new MScene(this.style);
+    out.shown = this.shown;
     for (const [k, n] of this.nodes) out.nodes.set(k, { ...n, p: { x: n.p.x + dx, y: n.p.y + dy } });
     out.bonds = this.bonds;
     out.circles = this.circles;
@@ -185,6 +196,7 @@ export class MScene {
   /** Only the atoms (and bonds among them) not in `drop`. */
   without(drop: Set<string>): MScene {
     const out = new MScene(this.style);
+    out.shown = this.shown;
     for (const [k, n] of this.nodes) if (!drop.has(k)) out.nodes.set(k, n);
     for (const [k, b] of this.bonds) if (out.nodes.has(b.b) && out.nodes.has(b.e)) out.bonds.set(k, b);
     return out;
@@ -193,6 +205,7 @@ export class MScene {
   /** Only the atoms (and bonds among them) of one drawn fragment. */
   fragment(frag: string): MScene {
     const out = new MScene(this.style);
+    out.shown = this.shown;
     for (const [k, n] of this.nodes) if (n.frag === frag) out.nodes.set(k, n);
     for (const [k, b] of this.bonds) if (out.nodes.has(b.b) && out.nodes.has(b.e)) out.bonds.set(k, b);
     return out;
@@ -223,6 +236,7 @@ const MAX_HASHES = 400;
 export function sceneOf(doc: Doc, atoms: Iterable<number>, r: Renderer, nums?: Map<number, string>, anums?: Map<number, string>): MScene {
   r.useStyle(doc);
   const sc = new MScene(styleOf(doc, r.labelFontStack()));
+  if (nums) sc.shown = nums;
   const ids = new Set(atoms);
   const frags = fragmentsOf(doc, ids);
   for (const id of ids) {
@@ -307,12 +321,12 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     for (const n of doc.neighbors(a.id)) { const l = Math.hypot(n.x - a.x, n.y - a.y) || 1; sx += (n.x - a.x) / l; sy += (n.y - a.y) / l; }
     const l = Math.hypot(sx, sy);
     const away = l > 0.1 ? { x: -sx / l, y: -sy / l } : { x: 0.7, y: -0.7 };
-    const size = doc.style.labelSize * 0.8;
+    const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
     const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
     const w = r.measure(text, size);
     charge = { value: a.charge, glyph: { text, dx: away.x * size * 0.8 - w / 2, dy: away.y * size * 0.8 + size * 0.35, size }, color };
   }
-  const kind = kindOf(a);
+  const kind = kindOf(a, doc.degree(a.id));
   const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
   if (kind.attach) out.at = kind.attach;
   if (a.xyz) out.xyz = a.xyz;

@@ -12,9 +12,10 @@ import { toMolfile } from './molfile';
 import { chemText, readSpecies, type StepMember } from './species';
 import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
+import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
-export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; error?: string } | undefined)[] } | null>;
+export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
 
 export async function stoichRows(doc: Doc, members: readonly StepMember[], analyze: StoichAnalyze): Promise<StoichRow[]> {
   const rows: StoichRow[] = [];
@@ -66,6 +67,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   at.forEach((r, i) => {
     const row = rows[r];
     const one = res?.results[i];
+    // (one the engine finds a wildcard atom in, *, however it was drawn, is generic too)
+    if (one && !one.error && hasWildcard(one)) row.generic = true;
     if (row.generic) {
       const core = one && !one.error ? one.formula : '';
       if (!row.name) row.name = core ? `${core} (core only)` : 'Generic structure';

@@ -84,7 +84,7 @@ describe('losing nothing across an await', () => {
   it('the R-group table, the descriptors names, the analysis repeat loop and the fragment tool look again after waiting', () => {
     const r = fn('async function rGroupTable(');
     expect(r.indexOf('here.left()')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
-    expect(r.indexOf('gone()')).toBeLessThan(r.indexOf('substituted('));
+    expect(r.indexOf('gone()')).toBeLessThan(r.indexOf('rowMolfiles('));
     const d = fn('async function attachDescriptors(');
     expect(d.indexOf('here.left()')).toBeLessThan(d.indexOf('descriptorName('));
     const a = fn('async function runAnalysis(');

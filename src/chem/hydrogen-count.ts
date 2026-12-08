@@ -24,6 +24,16 @@ export function labelHydrogens(label: string, z: number): number | null {
   return after ? (after[1] ? parseInt(after[1], 10) : 1) : null;
 }
 
+/**
+ * A label without a charge written at its end (NH3+, O−, Fe3+). A digit before the sign is the
+ * element's hydrogens where the label is the element with them (NH3+ is N with three), else the
+ * charge number (Fe3+).
+ */
+export function labelWithoutCharge(label: string, z: number): string {
+  const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
+  return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
+}
+
 /** The label of an element with n hydrogens: N, OH, CH2. */
 export function hLabel(z: number, n: number): string {
   return `${SYMBOLS[z]}${n > 0 ? 'H' : ''}${n > 1 ? n : ''}`;

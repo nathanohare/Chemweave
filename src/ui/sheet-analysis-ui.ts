@@ -74,7 +74,9 @@ export class SheetAnalysis {
     const s = this.view.sheet!;
     const R = this.view.sel.range;
     if (R.r1 === R.r2 && R.c1 === R.c2 && s.value(R.r1, R.c1) === null) return '';
-    return absText(s.clip(R) ?? R, null);
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const used = s.chartableIn(R);
+    return used ? absText(used, null) : '';
   }
 
   private window(title: string, cls = ''): ToolWindow {
@@ -850,7 +852,7 @@ export class SheetAnalysis {
     // (the model belongs to the sheet it was set up on; not kept when that sheet or workbook is no longer the one showing)
     if (!this.wb.sheets.includes(s)) return;
     const next = this.solverNames(s, mm);
-    if (next) this.wb.edit('Solver model', () => this.wb.setNames(next), this.view.place());
+    if (next) this.wb.edit('Solver Model', () => this.wb.setNames(next), this.view.place());
   }
 
   /** Solver Results: keep the answer or put the values back, and the Answer Report. */
@@ -909,7 +911,7 @@ export class SheetAnalysis {
       takeBack();
       let sheet: Sheet | undefined;
       const names = this.solverNames(s, m);
-      wb.edit(wantKeep || rows ? 'Solver' : 'Solver model', () => {
+      wb.edit(wantKeep || rows ? 'Solver' : 'Solver Model', () => {
         if (names) wb.setNames(names);
         if (wantKeep) keepAnswer(s, run);
         if (!rows) return;

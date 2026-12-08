@@ -5,7 +5,7 @@
 // Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
 // aromatic ring systems.
 
-import { isMetalAtom, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
+import { isMetalAtom, LONG_BOND, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticBondInRing } from './aromatic';
 import { stereoDisagrees } from './stereo';
@@ -118,8 +118,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;
         out.push(tooManyText(`${SYMBOLS[o.z] ?? '?'} in “${a.label}”`, o.z, charge, o.used, o.max));
-      } else if (!a.asTyped && !a.group) {
-        // (typed on its own, N or NH2 is that atom or radical as written)
+      } else if (!a.asTyped && !a.group && !(a.fileLabel && a.hByRule)) {
+        // (typed on its own, N or NH2 is that atom or radical as written; and a ChemDraw file's label
+        // with no hydrogen count of its own has the valence rule's hydrogens, as molfile.ts shownValence
+        // and the electron count read it, so a bare N on one bond is an amine, not an N short of bonds)
         const few = tooFewBonds(a, orders);
         if (few) out.push(few);
       }
@@ -166,11 +168,16 @@ export function isotopeOk(z: number, mass: number): boolean {
   return Number.isInteger(mass) && mass >= z && mass <= 3 * z + 16;
 }
 
-/** A single bond on its own between two plain carbons, which reads as ethane. */
+/**
+ * A single bond on its own between two plain carbons, which reads as ethane. Not one drawn to be
+ * something else (a dative, ionic or hydrogen bond), nor one whose ends already show what they are:
+ * a radical (the ethyl radical), an isotope or a shown carbon (H3C–CH3).
+ */
 export function isLoneBond(doc: Doc, b: Bond): boolean {
-  if (b.order !== 1 || b.display === 'dative') return false;
+  if (b.order !== 1 || b.display === 'dative' || b.display === 'ionic' || b.display === 'hydrogen') return false;
   const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
   if (!p || !q || p.label || q.label || p.z !== 6 || q.z !== 6 || p.charge || q.charge) return false;
+  if (p.radical || q.radical || p.isotope || q.isotope || p.showCarbon || q.showCarbon) return false;
   return doc.degree(p.id) === 1 && doc.degree(q.id) === 1;
 }
 
@@ -340,25 +347,35 @@ export class StructureChecks {
     const r = TOO_CLOSE_BOND * L;
     // (the nearer end of a bond running through it is up to half the bond's length away: as far
     // as Doc.bondsNear looks, not only for bonds of up to 4 bond lengths)
-    const reach = Math.min(doc.maxBondLength, 200) / 2 + r, reach2 = reach * reach;
+    const reach = Math.min(doc.maxBondLength, LONG_BOND) / 2 + r, reach2 = reach * reach;
     let onBond = false;
+    const inReach = (p: Atom) => (p.x - a.x) ** 2 + (p.y - a.y) ** 2 <= reach2;
+    const candidates: Bond[] = [];
     for (const n of doc.atomsNear(a, reach)) {
       for (const bid of doc.adj.get(n.id) ?? []) {
         const b = doc.bonds.get(bid)!;
-        if (b.a1 === a.id || b.a2 === a.id) continue;
-        const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
         // each bond once: through its first atom, or its second when the first is out of reach
-        if (p !== n && (p.x - a.x) ** 2 + (p.y - a.y) ** 2 <= reach2) continue;
-        if (Math.max(p.x, q.x) < a.x - r || Math.min(p.x, q.x) > a.x + r || Math.max(p.y, q.y) < a.y - r || Math.min(p.y, q.y) > a.y + r) continue;
-        // a bond to a ring's middle runs over the ring as it is meant to
-        if (p.multi || q.multi) continue;
-        const { d, t } = segDist(a, p, q);
-        if (t <= 0 || t >= 1 || d >= r) continue;
-        if (p.depth !== undefined && q.depth !== undefined && behind(p.depth + (q.depth - p.depth) * t)) continue;
-        onBond = true;
-        this.link(a.id, p.id);
-        this.link(a.id, q.id);
+        const p = doc.atoms.get(b.a1)!;
+        if (p === n || !inReach(p)) candidates.push(b);
       }
+    }
+    // a bond longer than that can run through it with both its atoms out of reach: those are in
+    // the drawing's list of long bonds (the one Doc.bondsNear uses too)
+    if (doc.maxBondLength > LONG_BOND) {
+      for (const b of doc.longBonds()) if (!inReach(doc.atoms.get(b.a1)!) && !inReach(doc.atoms.get(b.a2)!)) candidates.push(b);
+    }
+    for (const b of candidates) {
+      if (b.a1 === a.id || b.a2 === a.id) continue;
+      const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
+      if (Math.max(p.x, q.x) < a.x - r || Math.min(p.x, q.x) > a.x + r || Math.max(p.y, q.y) < a.y - r || Math.min(p.y, q.y) > a.y + r) continue;
+      // a bond to a ring's middle runs over the ring as it is meant to
+      if (p.multi || q.multi) continue;
+      const { d, t } = segDist(a, p, q);
+      if (t <= 0 || t >= 1 || d >= r) continue;
+      if (p.depth !== undefined && q.depth !== undefined && behind(p.depth + (q.depth - p.depth) * t)) continue;
+      onBond = true;
+      this.link(a.id, p.id);
+      this.link(a.id, q.id);
     }
     if (onBond && !onAtom) list.push(ON_BOND);
     if (list.length) this.atoms.set(a.id, list);

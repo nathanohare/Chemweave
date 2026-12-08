@@ -523,7 +523,13 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
-    let R = s.clip(v.sel.range) ?? v.sel.range;
+    // (one column at a time, as Excel; a column selected whole as far as its last filled cell, and
+    // nothing to split on a blank sheet)
+    const sel = v.sel.range;
+    if (sel.c1 !== sel.c2) { this.host.flash(SHEET_REASONS['text-to-columns'], 6000); return; }
+    const used = sel.r1 === sel.r2 ? sel : s.chartableIn(sel);
+    if (!used) { this.host.flash('The selected cells hold no text to split.'); return; }
+    let R = used;
     if (R.c1 !== R.c2) { this.host.flash(SHEET_REASONS['text-to-columns'], 6000); return; }
     if (R.r1 === R.r2) {
       // one cell: the column of the table around it
@@ -908,7 +914,7 @@ export class SheetData {
     // (a row in both blocks is counted once)
     const was = [...s.hiddenRows.keys()].filter((r) => (r >= R.r1 && r <= R.r2) || (T !== null && r >= T.r1 && r <= T.r2)).length;
     const conditions = s.filter ? Object.keys(s.filter.conditions).length : 0;
-    this.host.edit('Clear filter', (sh) => {
+    this.host.edit('Clear Filter', (sh) => {
       if (sh.filter) for (const c of Object.keys(sh.filter.conditions)) sh.setCondition(Number(c), null);
       showAllRows(sh, R);
       if (T) showAllRows(sh, T);

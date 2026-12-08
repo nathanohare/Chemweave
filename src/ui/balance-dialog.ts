@@ -12,8 +12,10 @@ export interface BalanceInput {
   starting: BalanceSpecies[];
   reagents: BalanceSpecies[];
   products: BalanceSpecies[];
-  /** Species that could not be read as compounds (named in a note). */
+  /** Starting materials and products that could not be read as compounds (named in a note). */
   unread: string[];
+  /** Reagents that could not be read as compounds (named, and counted against the verdict, only while the reagents are counted). */
+  unreadReagents?: string[];
 }
 
 /** Subscript the digits of a formula for showing (C7H6O2 → C₇H₆O₂). */
@@ -75,15 +77,23 @@ export function showBalance(input: BalanceInput, reagentsCount = true): Promise<
         table.append(tr);
       }
       const parts: string[] = [];
-      if (b.balanced) parts.push('Balanced: every atom on the left is on the right.');
+      // (a species not read isn't counted: what was read may balance, but the step can't be said to;
+      // an unread reagent matters only while the reagents are counted)
+      const unread = box.checked ? [...input.unread, ...(input.unreadReagents ?? [])] : input.unread;
+      const whole = !unread.length;
+      if (b.balanced && !whole) parts.push('What was read balances, but not every species could be counted, so the step may not balance.');
+      else if (b.balanced) parts.push('Balanced: every atom on the left is on the right.');
       else {
-        if (b.missing) parts.push(`The products are short of ${sub(b.missing)}${b.missingName ? ` (${b.missingName}?)` : ''}.`);
-        if (b.extra) parts.push(`The products have ${sub(b.extra)} more than the left side${b.extraName ? ` (${b.extraName}?)` : ''}.`);
-        if (!b.missing && !b.extra) parts.push('The atoms balance but the charges do not.');
+        // (with a species not counted, what seems short may be in it)
+        const are = whole ? 'are' : 'may be', have = whole ? 'have' : 'may have';
+        if (b.missing) parts.push(`The products ${are} short of ${sub(b.missing)}${b.missingName ? ` (${b.missingName}?)` : ''}.`);
+        if (b.extra) parts.push(`The products ${have} ${sub(b.extra)} more than the left side${b.extraName ? ` (${b.extraName}?)` : ''}.`);
+        if (!b.missing && !b.extra) parts.push(whole ? 'The atoms balance but the charges do not.' : 'What was read balances in atoms but not in charge.');
+        if (!whole && (b.missing || b.extra)) parts.push('Not every species could be counted.');
       }
       verdict.textContent = parts.join(' ');
-      verdict.classList.toggle('ok', b.balanced);
-      note.textContent = input.unread.length ? `Not counted (not read as a compound): ${input.unread.join(', ')}.` : '';
+      verdict.classList.toggle('ok', b.balanced && whole);
+      note.textContent = unread.length ? `Not counted (not read as a compound): ${unread.join(', ')}.` : '';
       note.hidden = !note.textContent;
     };
     box.addEventListener('change', draw);

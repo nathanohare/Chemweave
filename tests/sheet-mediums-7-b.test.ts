@@ -20,7 +20,7 @@ import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { ToolWindow } from '../src/ui/tool-window';
 import { cellPaintTarget } from '../src/format-painter';
 import { readSdf, sdfText, parseSdf } from '../src/io/sheet-files';
-import { parsePasted, rememberTabCopy } from '../src/sheet/csv';
+import { parsePasted } from '../src/sheet/csv';
 import { writeXlsx, readXlsx, chemistryTest, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { newValidation } from '../src/sheet/validation';
@@ -231,10 +231,45 @@ describe('Excel files (coordinators #562)', () => {
       s.setRowHidden(2, true);
     });
     const f = await saved(wb);
-    // Excel's Clear Filter: its rows shown again, the filter part as it was given
-    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, ''));
+    // Excel's Clear Filter: its rows shown again, and the column's filter taken off (batch #809: the
+    // substructure column is given to Excel as a filter that keeps every row, which Clear takes off)
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, '').replace(/<filterColumn [^]*?<\/filterColumn>/, ''));
     const back = (await reopen(f)).book.sheet;
     expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
+    expect(back.hiddenRows.has(2)).toBe(false);
+  });
+
+  // (batch #809: a filter that hid nothing gave no sign of being cleared, and rows shown again by hand
+  // in Excel, the filter left on, were taken for a cleared filter)
+  const substructureBook = (hide: boolean) => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Structure');
+      s.setCell(1, 0, { structure: makeStructure(readSdf(`${ETHANOL}\n$$$$\n`, 'x').book.sheet.cell(1, 0)!.structure!.contents) });
+      s.setInput(2, 0, 'none');
+    });
+    wb.edit('filter', () => {
+      s.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 0 }, conditions: { 0: { kind: 'substructure', query: s.cell(1, 0)!.structure!.contents } } });
+      if (hide) s.setRowHidden(2, true);
+    });
+    return wb;
+  };
+  it('a substructure filter that hid no rows, cleared in Excel, stays cleared', async () => {
+    const f = await saved(substructureBook(false));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/<filterColumn [^]*?<\/filterColumn>/, ''));
+    const back = (await reopen(f)).book.sheet;
+    expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
+  });
+  it('a substructure filter that hid no rows, left alone in Excel, comes back', async () => {
+    const back = (await reopen(await saved(substructureBook(false)))).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+  });
+  it('rows shown again by hand in Excel, the filter left on, keep the substructure filter', async () => {
+    const f = await saved(substructureBook(true));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, ''));
+    const back = (await reopen(f)).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
     expect(back.hiddenRows.has(2)).toBe(false);
   });
 
@@ -338,10 +373,10 @@ describe('the fixes above, as the reviews of them tried them', () => {
     expect(list.slice(0, 3)).toEqual(['123456789012', '1234567', 'Reagent number 3']);
   });
 
-  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell; the same text from elsewhere still splits', () => {
-    rememberTabCopy('Run 1, repeat\n');
+  // (batch #809: text from elsewhere is split at tabs only too, as Excel's Paste does; it was split at commas before)
+  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell, and so does the same text from elsewhere', () => {
     expect(parsePasted('Run 1, repeat\r\n')).toEqual([['Run 1, repeat']]);
-    expect(parsePasted('a, b\n')[0]).toHaveLength(2);
+    expect(parsePasted('a, b\n')).toEqual([['a, b']]);
   });
 
   it('a tool window whose sheet was deleted reads no sheet, not one given its name later', () => {

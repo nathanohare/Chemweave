@@ -108,6 +108,25 @@ describe('spilled cells of a chemistry formula edited in Excel (batch 9, fix 2)'
   });
 });
 
+describe('spilled cells of a chemistry formula of more than 100,000 cells edited in Excel', () => {
+  it('keeps a value typed in one of its spill cells, and still clears the cells left as saved', async () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    // as above, but spilling 100,001 numbers: past the size whose values are listed one by one
+    wb.build(() => s.setInput(0, 0, '=IF(TRUE,SEQUENCE(100001),SIGMA("NO2"))'));
+    wb.recalc();
+    expect(s.value(100000, 0)).toBe(100001);
+    const bytes = await writeXlsx(wb, pictures);
+    // Excel's user types 0.5 (none of the values saved) over the second value
+    const edited = patchSheet(bytes, (xml) => xml.replace(/(<c r="A2"[^>]*>)<v>2<\/v>/, '$1<v>0.5</v>'));
+    const back = (await readXlsx(edited)).book.sheet;
+    expect(back.cell(0, 0)?.input).toBe('=IF(TRUE,SEQUENCE(100001),SIGMA("NO2"))');
+    expect(back.cell(1, 0)?.input).toBe('0.5');
+    expect(back.cell(2, 0)?.input).toBeUndefined();
+    expect(back.cell(100000, 0)?.input).toBeUndefined();
+  }, 120000);
+});
+
 describe('scatter series with their own x values in a dashboard saved for Excel (batch 9, fix 3)', () => {
   it('gives each series its own x column when the x values differ', () => {
     const wb = new Workbook(['Screen']);
@@ -166,6 +185,38 @@ describe('OpenDocument spreadsheets (batch 9, fixes 4 and 8 to 10)', () => {
     const s = book.sheets[0];
     expect(s.shownText(0, 0)).toBe('25:30:00');
     expect(s.shownText(0, 1)).toBe('13:30:00');
+  });
+
+  it('a formula whose value is a time or an amount of money shows as one', () => {
+    const { book } = readOds(ods(
+      '<table:table table:name="T"><table:table-row>' +
+      '<table:table-cell office:value-type="time" office:time-value="PT13H30M00S"><text:p>13:30:00</text:p></table:table-cell>' +
+      '<table:table-cell office:value-type="time" office:time-value="PT00H30M00S"><text:p>00:30:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=[.A1]+[.B1]" office:value-type="time" office:time-value="PT14H00M00S"><text:p>14:00:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=[.A1]*2" office:value-type="time" office:time-value="PT27H00M00S"><text:p>27:00:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=1234.5" office:value-type="currency" office:currency="USD" office:value="1234.5"><text:p>1,234.50</text:p></table:table-cell>' +
+      '</table:table-row></table:table>'));
+    const s = book.sheets[0];
+    book.recalc();
+    expect(s.shownText(0, 2)).toBe('14:00:00');
+    expect(s.shownText(0, 3)).toBe('27:00:00');
+    expect(s.shownText(0, 4)).toBe('1,234.50');
+  });
+
+  it('a formula whose value is a percentage with places, or a date with a time of day, shows as a typed one does', () => {
+    const { book } = readOds(ods(
+      '<table:table table:name="T"><table:table-row>' +
+      '<table:table-cell table:formula="of:=1/8" office:value-type="percentage" office:value="0.125"><text:p>12.50%</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=1/4" office:value-type="percentage" office:value="0.25"><text:p>25%</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=DATE(2024;3;1)+0.5" office:value-type="date" office:date-value="2024-03-01T12:00:00"><text:p>2024-03-01 12:00</text:p></table:table-cell>' +
+      '<table:table-cell table:formula="of:=DATE(2024;3;1)" office:value-type="date" office:date-value="2024-03-01"><text:p>2024-03-01</text:p></table:table-cell>' +
+      '</table:table-row></table:table>'));
+    const s = book.sheets[0];
+    book.recalc();
+    expect(s.shownText(0, 0)).toBe('12.50%');
+    expect(s.shownText(0, 1)).toBe('25%');
+    expect(s.shownText(0, 2)).toBe('2024-03-01 12:00');
+    expect(s.shownText(0, 3)).toBe('2024-03-01');
   });
 
   it('a percentage cell with no value attribute reads its text, and stays empty when it has none', () => {

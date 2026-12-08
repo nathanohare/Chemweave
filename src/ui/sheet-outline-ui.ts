@@ -55,7 +55,7 @@ export class SheetOutline {
     const run = (axis: Axis) => {
       const [a, b] = this.span(R, axis);
       let ok = true;
-      this.host.edit(`Group ${axis === 'row' ? 'rows' : 'columns'}`, (s) => { ok = group(s, axis, a, b); });
+      this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); });
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
     };
     this.pickAxis(R, 'Group', run, x, y);
@@ -67,7 +67,7 @@ export class SheetOutline {
     const run = (axis: Axis) => {
       const [a, b] = this.span(R, axis);
       let any = true;
-      this.host.edit(`Ungroup ${axis === 'row' ? 'rows' : 'columns'}`, (s) => { any = ungroup(s, axis, a, b); });
+      this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { any = ungroup(s, axis, a, b); });
       if (!any) this.host.flash(`The selected ${axis === 'row' ? 'rows aren\'t' : 'columns aren\'t'} in a group.`);
     };
     this.pickAxis(R, 'Ungroup', run, x, y);
@@ -86,9 +86,10 @@ export class SheetOutline {
     const s = this.view.sheet;
     if (!s) return;
     const R = this.view.sel.range;
-    const block = R.r1 === R.r2 && R.c1 === R.c2 ? s.currentRegion(R.r1, R.c1) : (s.clip(R) ?? R);
+    // (a selection running past the cells in use as far as its last filled cell; nothing on a blank sheet)
+    const block = R.r1 === R.r2 && R.c1 === R.c2 ? s.currentRegion(R.r1, R.c1) : s.chartableIn(R);
     let n = 0;
-    this.host.edit('Auto Outline', (sh) => { n = autoOutline(sh, block); });
+    if (block) this.host.edit('Auto Outline', (sh) => { n = autoOutline(sh, block); });
     if (!n) this.host.flash('No totals to outline: Auto Outline groups the rows (or columns) a SUM or SUBTOTAL just after them adds up.');
   }
 
@@ -187,7 +188,7 @@ export class SheetOutline {
       const away = stillHere();
       if (away) { w.error(away); return; }
       let out = R;
-      this.host.edit('Remove subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
+      this.host.edit('Remove Subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
       w.close();
     }]]);
     w.show();

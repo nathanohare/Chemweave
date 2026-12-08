@@ -422,9 +422,18 @@ export function readChartExXml(doc: Document, at: Chart['at'], w: number, h: num
   const legendEl = kid(ch, 'legend');
   const pos = legendEl?.getAttribute('pos');
   chart.legend = !legendEl ? 'none' : pos === 'b' ? 'bottom' : pos === 't' ? 'top' : 'right';
-  putTitle(chart, readTitle(kid(ch, 'title')));
+  const chartTitle = readTitle(kid(ch, 'title'));
+  putTitle(chart, chartTitle);
   const chartSp = kid(root, 'spPr');
   if (kid(chartSp, 'noFill')) chart.background = 'none';
+  // the chart's own text size and the title's, as for the older chart part (readChartXml), so a
+  // title's size kept here is not taken for one changed in Excel
+  const sz = Number(kid(root, 'txPr', 'p', 'pPr', 'defRPr')?.getAttribute('sz') ?? 0);
+  if (sz && Math.abs(sz / 100 / 0.75 - 12) > 0.5) chart.fontSize = Math.round((sz / 100 / 0.75) * 10) / 10;
+  if (chart.title && chartTitle.size) {
+    const own = Math.round((chartTitle.size / 0.75) * 100) / 100;
+    if (Math.abs(own - (chart.fontSize ?? 12) * 1.4) > 0.5) chart.titleSize = own;
+  }
   seenChartId(id);
   return { chart, partial: mine.length < sers.length };
 }

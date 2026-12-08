@@ -1,6 +1,7 @@
 // Characters for Insert > Symbol, by group, with their Unicode names (written out by scripts/symbol-table.py
 // from Python's unicodedata, plus the words chemists look for: degree, angstrom, equilibrium).
-// A character can be in more than one group.
+// A character can be in more than one group. Degrees Celsius and Fahrenheit are the degree sign and
+// the letter, as ChemDraw keeps them (its fonts have no ℃ or ℉).
 
 /** The groups, in the order the window lists them. */
 export const SYMBOL_GROUPS: { id: string; title: string }[] = [{id: 'greek', title: 'Greek'}, {id: 'arrows', title: 'Arrows'}, {id: 'maths', title: 'Math'}, {id: 'chem', title: 'Chemistry and units'}, {id: 'scripts', title: 'Superscripts and subscripts'}, {id: 'numbers', title: 'Numbers and fractions'}, {id: 'punct', title: 'Punctuation'}, {id: 'letters', title: 'Accented letters'}, {id: 'currency', title: 'Currency'}, {id: 'shapes', title: 'Shapes and marks'}];
@@ -208,8 +209,8 @@ export const SYMBOL_TABLE: [string, string, string][] = [
   ['⇋', 'leftwards harpoon over rightwards equilibrium reversible', 'chem'],
   ['⇄', 'rightwards arrow over leftwards', 'chem'],
   ['Å', 'latin capital letter a with ring above angstrom', 'chem'],
-  ['℃', 'degree celsius', 'chem'],
-  ['℉', 'degree fahrenheit', 'chem'],
+  ['°C', 'degree celsius', 'chem'],
+  ['°F', 'degree fahrenheit', 'chem'],
   ['µ', 'micro sign mu', 'chem'],
   ['Ω', 'greek capital letter omega ohm', 'chem'],
   ['℧', 'inverted ohm sign mho siemens', 'chem'],

@@ -717,7 +717,8 @@ export function schemeSpan(doc: Doc, key: string, scheme: Partial<SchemePrefs>):
     }
     case 'headWidth': {
       const hl = r.headLength ?? lw * 10, hw = r.headWidth ?? lw * 2.5;
-      return { from: { x: x1 - hl, y: y - hw }, to: { x: x1 - hl, y: y + hw }, label: pt(hw), side: { x: -1, y: 0 } };
+      // (the width set is each barb's reach from the shaft's middle, as ChemDraw's HeadWidth: bracketed on one side)
+      return { from: { x: x1 - hl, y }, to: { x: x1 - hl, y: y + hw }, label: pt(hw), side: { x: -1, y: 0 } };
     }
   }
 }

@@ -165,8 +165,10 @@ function installLongPress(): void {
   const end = () => { if (hold) { clearTimeout(hold.timer); hold = null; } };
   window.addEventListener('pointerdown', (e) => {
     end();
-    // a new first touch means the held one is gone, however it ended
+    // a new first touch means the held one is gone, however it ended (and the lift's click, if
+    // the browser sent none, isn't waited for: the click this touch makes is its own)
     if (e.isPrimary && swallowId !== null && swallowId !== e.pointerId) swallowId = null;
+    if (e.isPrimary) swallowUntil = 0;
     if (e.pointerType === 'mouse' || !touchOn() || e.button !== 0 || !e.isPrimary) return;
     const target = e.target as Element;
     // typing places keep the system's own long press (select, paste, Scribble)
@@ -212,15 +214,39 @@ function installLongPress(): void {
 
 // ------------------------------------------------------------------ double tap = double-click
 
+/** What a double tap's two taps may be on: an option, row, list item, button or the canvas. */
+const TAP_THING = '[role=option],tr,li,button,canvas';
+
+/**
+ * Were two taps on the same thing? One inside the other counts, as does the same row or button;
+ * and when the first tap's element is gone (the list was drawn again on the first tap, as the
+ * Name Manager's is) the two taps' nearness says it alone.
+ */
+function sameThing(a: Element, b: Element): boolean {
+  if (a === b || a.contains(b) || b.contains(a) || !a.isConnected) return true;
+  const t = a.closest(TAP_THING);
+  return !!t && t === b.closest(TAP_THING);
+}
+
 function installDoubleTap(): void {
   let last: { t: number; x: number; y: number; target: Element } | null = null;
   let pending: number | null = null;
+  // where each touch went down: one that lifts somewhere else was a drag, not a tap
+  const downs = new Map<number, { x: number; y: number }>();
+  window.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') downs.set(e.pointerId, { x: e.clientX, y: e.clientY }); }, true);
+  // (a first touch the browser took over, to scroll or zoom, was no tap: another finger's says nothing)
+  window.addEventListener('pointercancel', (e) => { downs.delete(e.pointerId); if (e.isPrimary && e.pointerType !== 'mouse') last = null; }, true);
   // the browser sent its own: no need to make one
   window.addEventListener('dblclick', (e) => { if (e.isTrusted && pending !== null) { clearTimeout(pending); pending = null; } }, true);
   window.addEventListener('pointerup', (e) => {
+    // (each lift forgets where it went down, whether or not it counts as a tap)
+    const down = downs.get(e.pointerId);
+    downs.delete(e.pointerId);
     if (e.pointerType === 'mouse' || !touchOn() || !e.isPrimary) return;
     const now = e.timeStamp, target = e.target as Element;
-    if (last && now - last.t < DOUBLE_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < DOUBLE_SLOP) {
+    // a drag is no tap: it starts no double-tap and ends none
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= DOUBLE_SLOP) { last = null; return; }
+    if (last && sameThing(last.target, target) && now - last.t < DOUBLE_MS && Math.hypot(e.clientX - last.x, e.clientY - last.y) < DOUBLE_SLOP) {
       const x = e.clientX, y = e.clientY;
       last = null;
       // wait a moment for the browser's own double-click (Chrome sends one; Safari on iPad doesn't)

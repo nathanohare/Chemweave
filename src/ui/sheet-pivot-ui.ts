@@ -138,12 +138,13 @@ export class SheetPivots {
     const { r, c } = this.view.sel.active;
     const R = this.view.sel.range;
     const table = s.tableAt(r, c);
-    const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
+    // (a selection running past the cells in use, everything selected say, as far as its last filled cell; nothing on a blank sheet)
+    const block = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     const w = new ToolWindow(chart ? 'Create PivotChart' : 'Create PivotTable');
     w.home = s;
     w.bind(() => this.view.wb, this.wb, s);
     w.note('Choose the data that you want to analyze');
-    const src = w.ref('Table/Range:', table ? table.name : s.value(block.r1, block.c1) === null && block.r1 === block.r2 ? '' : absText(block, null));
+    const src = w.ref('Table/Range:', table ? table.name : !block || (s.value(block.r1, block.c1) === null && block.r1 === block.r2) ? '' : absText(block, null));
     const g = w.group(`Choose where you want the ${chart ? 'PivotChart' : 'PivotTable'} to be placed`);
     const where = w.radios('pivot-where', [['new', 'New Worksheet'], ['here', 'Existing Worksheet']], 'new', g);
     const loc = w.ref('Location:', '', g);
@@ -338,28 +339,28 @@ export class SheetPivots {
     // layout
     const g = w.group('Layout');
     const layout = w.select('Report layout', (Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k) => [k, LAYOUT_NAMES[k]]), pt.layout, g);
-    layout.addEventListener('change', () => this.change('Report layout', (p) => ({ ...p, layout: layout.value as PivotLayout })));
+    layout.addEventListener('change', () => this.change('Report Layout', (p) => ({ ...p, layout: layout.value as PivotLayout })));
     const sub = w.check('Subtotals', pt.subtotals, g);
     sub.addEventListener('change', () => this.change('Subtotals', (p) => ({ ...p, subtotals: sub.checked })));
     const gr = w.check('Grand Totals for Rows', pt.grandCols, g);
     addInfo(gr.nextElementSibling, 'A Grand Total column at the right (totals each row).');
-    gr.addEventListener('change', () => this.change('Grand totals', (p) => ({ ...p, grandCols: gr.checked })));
+    gr.addEventListener('change', () => this.change('Grand Totals', (p) => ({ ...p, grandCols: gr.checked })));
     const gc = w.check('Grand Totals for Columns', pt.grandRows, g);
     addInfo(gc.nextElementSibling, 'A Grand Total row at the bottom (totals each column).');
-    gc.addEventListener('change', () => this.change('Grand totals', (p) => ({ ...p, grandRows: gc.checked })));
+    gc.addEventListener('change', () => this.change('Grand Totals', (p) => ({ ...p, grandRows: gc.checked })));
     if (pt.values.length > 1) {
       const vr = w.check('Σ Values on Rows', !!pt.valuesOnRows, g);
       addInfo(vr.nextElementSibling, 'Σ Values go down the rows instead of across the columns.');
       vr.addEventListener('change', () => this.change('Σ Values', (p) => ({ ...p, valuesOnRows: vr.checked || undefined })));
     }
     const empty = w.text('For empty cells show', pt.emptyText ?? '', g);
-    empty.addEventListener('change', () => this.change('Empty cells', (p) => ({ ...p, emptyText: empty.value === '' ? undefined : empty.value })));
+    empty.addEventListener('change', () => this.change('Empty Cells', (p) => ({ ...p, emptyText: empty.value === '' ? undefined : empty.value })));
     const name = w.text('PivotTable name', pt.name, g);
     name.addEventListener('change', () => {
       const v = name.value.trim();
       if (!v) { name.value = pt.name; return; }
       if (this.wb.sheets.some((x) => x.pivots.some((p) => p.id !== pt.id && p.name.toLowerCase() === v.toLowerCase()))) { this.host.flash('A PivotTable with this name already exists.'); name.value = pt.name; return; }
-      this.change('PivotTable name', (p) => ({ ...p, name: v }));
+      this.change('PivotTable Name', (p) => ({ ...p, name: v }));
     });
   }
 
@@ -486,7 +487,7 @@ export class SheetPivots {
   /** Report Layout, Subtotals and Grand Totals menus (the PivotTable tab). */
   layoutMenu(x: number, y: number): void {
     if (!this.focusHere()) return;
-    popupMenu(x, y, (Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k) => [`Show in ${LAYOUT_NAMES[k]}`, () => this.change('Report layout', (p) => ({ ...p, layout: k }))]));
+    popupMenu(x, y, (Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k) => [`Show in ${LAYOUT_NAMES[k]}`, () => this.change('Report Layout', (p) => ({ ...p, layout: k }))]));
   }
 
   subtotalsMenu(x: number, y: number): void {
@@ -499,7 +500,7 @@ export class SheetPivots {
 
   grandMenu(x: number, y: number): void {
     if (!this.focusHere()) return;
-    const set = (r: boolean, c: boolean) => () => this.change('Grand totals', (p) => ({ ...p, grandRows: r, grandCols: c }));
+    const set = (r: boolean, c: boolean) => () => this.change('Grand Totals', (p) => ({ ...p, grandRows: r, grandCols: c }));
     popupMenu(x, y, [
       ['Off for Rows and Columns', set(false, false)],
       ['On for Rows and Columns', set(true, true)],
@@ -611,10 +612,10 @@ export class SheetPivots {
     }
     items.push(
       ['PivotTable Options ▸', () => popupMenu(x, y, [
-        ...(Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k): [string, () => void] => [`Show in ${LAYOUT_NAMES[k]}`, () => this.change('Report layout', (p) => ({ ...p, layout: k }))]),
+        ...(Object.keys(LAYOUT_NAMES) as PivotLayout[]).map((k): [string, () => void] => [`Show in ${LAYOUT_NAMES[k]}`, () => this.change('Report Layout', (p) => ({ ...p, layout: k }))]),
         null,
         [c.pt.subtotals ? 'Do Not Show Subtotals' : 'Show All Subtotals', () => this.change('Subtotals', (p) => ({ ...p, subtotals: !p.subtotals }))],
-        [c.pt.grandRows && c.pt.grandCols ? 'Grand Totals Off' : 'Grand Totals On', () => this.change('Grand totals', (p) => { const on = !(p.grandRows && p.grandCols); return { ...p, grandRows: on, grandCols: on }; })],
+        [c.pt.grandRows && c.pt.grandCols ? 'Grand Totals Off' : 'Grand Totals On', () => this.change('Grand Totals', (p) => { const on = !(p.grandRows && p.grandCols); return { ...p, grandRows: on, grandCols: on }; })],
       ])],
       ['Show Field List', () => this.fieldsWindow()],
       ['Change Data Source…', () => this.changeSource()],

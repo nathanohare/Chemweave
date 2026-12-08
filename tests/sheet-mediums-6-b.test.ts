@@ -89,6 +89,21 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
     expect(book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', min: { type: 'num', value: 5 } });
   });
 
+  // (batch #809: Excel's own solid fill, in its x14 copy of the rule, was not read)
+  it('a data bar changed to Solid Fill in Excel reads as solid (MS-XLSX 2.6.21 x14:dataBar gradient="0")', async () => {
+    const wb = squares();
+    wb.edit('cf', () => wb.sheet.setCondFormats([newCondFormat([{ r1: 1, c1: 1, r2: 4, c2: 1 }], { kind: 'bar', color: '#638ec6' })]));
+    const f = await saved(wb);
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).not.toMatchObject({ gradient: false });
+    // Excel: Data Bars > Solid Fill writes the rule's x14 copy, named by an id in the rule's own extLst
+    const X14 = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+    const id = '{00000000-0000-0000-0000-000000000001}';
+    edit(f, SHEET, (t) => t
+      .replace(/(<cfRule type="dataBar"[^>]*>[^]*?<\/dataBar>)/, `$1<extLst><ext uri="{B025F937-C7B1-47D3-B67F-A62EFF666E3E}" xmlns:x14="${X14}"><x14:id>${id}</x14:id></ext></extLst>`)
+      .replace('</worksheet>', `<extLst><ext uri="{78C0D931-6437-407d-A8EE-F0AAD7539E65}" xmlns:x14="${X14}"><x14:conditionalFormattings><x14:conditionalFormatting xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><x14:cfRule type="dataBar" id="${id}"><x14:dataBar minLength="0" maxLength="100" gradient="0"><x14:cfvo type="autoMin"/><x14:cfvo type="autoMax"/></x14:dataBar></x14:cfRule><xm:sqref>B2:B5</xm:sqref></x14:conditionalFormatting></x14:conditionalFormattings></ext></extLst></worksheet>`));
+    expect((await reopen(f)).book.sheets[0].condFormats[0].rule).toMatchObject({ kind: 'bar', gradient: false });
+  });
+
   it('a chart\'s title and error bars changed in Excel, kept as ours until then', async () => {
     const wb = squares();
     wb.edit('c', () => {
@@ -105,6 +120,50 @@ describe('what was changed in Excel wins over the saved copy (coordinators #562)
     const c = (await reopen(f)).book.sheets[0].charts[0];
     expect(c.title).toBe('Squares of x');
     expect(c.series[0].errors).toMatchObject({ kind: 'fixed', value: 3 });
+  });
+});
+
+// (batch #809: only the title's words were compared, so its looks, its size and the axes' titles
+// changed in Excel went back to ours on opening)
+describe('a chart\'s title looks and axis titles changed in Excel', () => {
+  const chartBook = () => {
+    const wb = squares();
+    wb.edit('c', () => {
+      const c = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 4, c2: 1 }, 'scatter');
+      c.title = 'Squares';
+      c.x = { ...c.x, title: 'Side' };
+      c.y = { ...c.y, title: 'Area' };
+      wb.sheet.setCharts([c]);
+    });
+    return wb;
+  };
+  it('left alone, come back as ours', async () => {
+    const c = (await reopen(await saved(chartBook()))).book.sheets[0].charts[0];
+    expect(c.title).toBe('Squares');
+    expect(c.titleRuns).toBeUndefined();
+    expect(c.titleSize).toBeUndefined();
+    expect(c.x.title).toBe('Side');
+    expect(c.y.title).toBe('Area');
+  });
+  it('the title made bold and larger, and an axis title retyped, are taken from Excel', async () => {
+    const f = await saved(chartBook());
+    const chart = 'xl/charts/chart1.xml';
+    // (Excel: the title bold at 20 pt, the value axis's title retyped)
+    edit(f, chart, (t) => t.replace(/<a:rPr lang="en-US" sz="\d+" b="0"\/><a:t>Squares<\/a:t>/, '<a:rPr lang="en-US" sz="2000" b="1"/><a:t>Squares</a:t>').replace('<a:t>Area</a:t>', '<a:t>Area (cm²)</a:t>'));
+    const c = (await reopen(f)).book.sheets[0].charts[0];
+    expect(c.title).toBe('Squares');
+    expect(c.titleRuns?.[0]).toMatchObject({ text: 'Squares', bold: true });
+    // (20 pt is 26.67 of the chart's units, 0.75 pt each)
+    expect(c.titleSize).toBeCloseTo(20 / 0.75, 1);
+    expect(c.y.title).toBe('Area (cm²)');
+    expect(c.x.title).toBe('Side');
+  });
+  it('an axis title deleted in Excel stays deleted', async () => {
+    const f = await saved(chartBook());
+    edit(f, 'xl/charts/chart1.xml', (t) => t.replace(/<c:title><c:tx><c:rich>(?:(?!<\/c:title>)[^])*?<a:t>Side<\/a:t>[^]*?<\/c:title>/, ''));
+    const c = (await reopen(f)).book.sheets[0].charts[0];
+    expect(c.x.title).toBeUndefined();
+    expect(c.y.title).toBe('Area');
   });
 });
 

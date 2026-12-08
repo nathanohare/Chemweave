@@ -400,11 +400,38 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   return { book, warnings };
 }
 
+/** A percentage's format: whole percents, else two places (45% and 12.50%). */
+const percentFormat = (v: number): string => (Number.isInteger(+(v * 100).toFixed(9)) ? '0%' : '0.00%');
+/** A date's format: with its time of day when the date-value has one. */
+const dateFormat = (raw: string, v: number): string => (raw.includes('T') && v % 1 ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd');
+
+/** The number format a formula cell's value type needs (as the same type of constant gets, below). */
+function formulaFormat(cell: Element, type: string | null): string | undefined {
+  switch (type) {
+    case 'date': {
+      const raw = oAttr(cell, 'date-value') ?? '';
+      const v = dateValue(raw);
+      return v === null ? 'yyyy-mm-dd' : dateFormat(raw, v);
+    }
+    case 'percentage': {
+      const v = Number(oAttr(cell, 'value') ?? NaN);
+      return Number.isFinite(v) ? percentFormat(v) : '0%';
+    }
+    case 'currency': return '#,##0.00';
+    case 'time': {
+      // (a duration of a day or more shows its hours past 24, as a typed one does)
+      const v = timeValue(oAttr(cell, 'time-value') ?? '');
+      return v !== null && Math.abs(v) >= 1 ? '[h]:mm:ss' : 'h:mm:ss';
+    }
+    default: return undefined;
+  }
+}
+
 /** What to type into the cell for an OpenDocument cell, and the number format its value needs. */
 function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text: string; numFmt?: string } | undefined {
   const f = tAttr(cell, 'formula');
   const type = oAttr(cell, 'value-type');
-  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: type === 'date' ? 'yyyy-mm-dd' : type === 'percentage' ? '0%' : undefined };
+  if (f) return { text: normalizeFormula(excelFromOpenFormula(f, renamed)), numFmt: formulaFormat(cell, type) };
   switch (type) {
     case 'float': case 'currency': {
       const v = oAttr(cell, 'value');
@@ -421,13 +448,13 @@ function cellInput(cell: Element, renamed?: ReadonlyMap<string, string>): { text
         return typed && typeof typed.value === 'number' ? { text: String(typed.value), numFmt: typed.format ?? '0%' } : { text: textInput(shown) };
       }
       const v = Number(raw);
-      return { text: String(v), numFmt: Number.isInteger(+(v * 100).toFixed(9)) ? '0%' : '0.00%' };
+      return { text: String(v), numFmt: percentFormat(v) };
     }
     case 'date': {
       const raw = oAttr(cell, 'date-value') ?? '';
       const v = dateValue(raw);
       if (v === null) return { text: textInput(cellText(cell)) };
-      return { text: String(v), numFmt: raw.includes('T') && v % 1 ? 'yyyy-mm-dd h:mm' : 'yyyy-mm-dd' };
+      return { text: String(v), numFmt: dateFormat(raw, v) };
     }
     case 'time': {
       const v = timeValue(oAttr(cell, 'time-value') ?? '');
