@@ -23,7 +23,7 @@ export const sprm = (code: number, ...op: number[]) => [code & 0xff, code >> 8, 
 /** A style for the stylesheet: its built-in id (sti), kind (1 paragraph, 2 character), the style it is based on, and its character sprms. */
 export interface TestStyle { sti: number; stk?: 1 | 2; base?: number; chpx?: number[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number } = {}): Uint8Array {
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; ccpAtn?: number; ccpEdn?: number } = {}): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
   const all = main + ftn + (ftn ? '\r' : '');
@@ -54,6 +54,8 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   const put = (off: number, v: number) => { wd.b[off] = v & 0xff; wd.b[off + 1] = (v >> 8) & 0xff; wd.b[off + 2] = (v >> 16) & 0xff; wd.b[off + 3] = (v >>> 24) & 0xff; };
   put(lw + 12, damage.ccpText ?? main.length);
   put(lw + 16, ftn ? ftn.length + 1 : 0);
+  if (damage.ccpAtn) put(lw + 28, damage.ccpAtn);
+  if (damage.ccpEdn) put(lw + 32, damage.ccpEdn);
   wd.at(TEXT);
   for (const ch of all) wd.u8(ch.charCodeAt(0));
   // CHPX page
