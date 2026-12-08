@@ -217,6 +217,44 @@ describe('other programs\u2019 data in Word files', () => {
     expect(back.map((o) => o.kind === 'drawing' && o.contents.bonds.map((b) => b.order))).toEqual([[1, 2, 1], [1, 2, 2]]);
   });
 
+  it('keeps content controls in table cells, text boxes and headers through a save (#758)', async () => {
+    const inline = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="1"/><w:text/></w:sdtPr><w:sdtContent><w:r><w:t>${text}</w:t></w:r></w:sdtContent></w:sdt>`;
+    const block = (tag: string, text: string) => `<w:sdt><w:sdtPr><w:tag w:val="${tag}"/><w:id w:val="2"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:sdtContent></w:sdt>`;
+    const cellP = `<w:p><w:r><w:t xml:space="preserve">Yield: </w:t></w:r>${inline('cell-inline', '85%')}</w:p>`;
+    const table = '<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
+      + `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${cellP}</w:tc><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr>${block('cell-block', 'Checked by')}<w:p/></w:tc></w:tr></w:tbl>`;
+    const box = '<w:p><w:r><w:drawing><wp:anchor behindDoc="0" distT="0" distB="0" distL="0" distR="0" simplePos="0" locked="0" layoutInCell="1" allowOverlap="1" relativeHeight="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>'
+      + '<wp:extent cx="1270000" cy="635000"/><wp:wrapTopAndBottom/><wp:docPr id="3" name="Text Box 3"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>'
+      + `<wps:txbx><w:txbxContent>${block('box-block', 'Boxed')}<w:p>${inline('box-inline', 'Sample A')}</w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>`;
+    const header = `<?xml version="1.0"?><w:hdr ${W}>${block('head-block', 'Example Lab')}<w:p><w:r><w:t xml:space="preserve">Notebook </w:t></w:r>${inline('head-inline', 'AB-1')}</w:p></w:hdr>`;
+    const WPS = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+    const files: Record<string, string> = {
+      '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+      '_rels/.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/_rels/document.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}header" Target="header1.xml"/></Relationships>`,
+      'word/document.xml': `<?xml version="1.0"?><w:document ${W} ${DML} ${WPS}><w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p>${table}${box}<w:p><w:r><w:t>After</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+      'word/header1.xml': header,
+    };
+    const { doc } = await readDocx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, u8(v)]))), readDeps);
+    const tags = (c: Record<string, { head: string }> | undefined) => Object.values(c ?? {}).map((x) => /w:val="([^"]*)"/.exec(x.head)?.[1]).sort();
+    const ALL = ['box-block', 'box-inline', 'cell-block', 'cell-inline', 'head-block', 'head-inline'];
+    expect(tags(doc.controls)).toEqual(ALL);
+    const out = parts(await writeDocx(doc, deps, 't'));
+    const body = out['word/document.xml'];
+    const head = Object.entries(out).find(([k]) => /^word\/header\d*\.xml$/.test(k))?.[1] ?? '';
+    // each control round what it was round: a cell's text and paragraph, a box's, the header's
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:tag w:val="cell-inline"\/>(?:(?!<\/w:sdtContent>).)*85%(?:(?!<\/w:tc>).)*<\/w:tc>/s);
+    expect(body).toMatch(/<w:tc>(?:(?!<\/w:tc>).)*<w:sdt><w:sdtPr><w:tag w:val="cell-block"\/><w:id w:val="\d+"\/><\/w:sdtPr><w:sdtContent><w:p>(?:(?!<\/w:sdtContent>).)*Checked by(?:(?!<\/w:sdtContent>).)*<\/w:sdtContent><\/w:sdt>/s);
+    expect(body).toMatch(/<w:txbxContent><w:sdt><w:sdtPr><w:tag w:val="box-block"\/>(?:(?!<\/w:sdtContent>).)*Boxed/s);
+    expect(body).toMatch(/<w:txbxContent>(?:(?!<\/w:txbxContent>).)*<w:tag w:val="box-inline"\/>(?:(?!<\/w:sdtContent>).)*Sample A/s);
+    expect(head).toMatch(/<w:sdt><w:sdtPr><w:tag w:val="head-block"\/>(?:(?!<\/w:sdtContent>).)*Example Lab/s);
+    expect(head).toMatch(/<w:tag w:val="head-inline"\/>(?:(?!<\/w:sdtContent>).)*AB-1/s);
+    for (const x of [body, head]) expect(new DOMParser().parseFromString(x, 'application/xml').getElementsByTagName('parsererror')).toHaveLength(0);
+    // and opens with all of them again
+    const { doc: again } = await readDocx(await writeDocx(doc, deps, 't'), readDeps);
+    expect(tags(again.controls)).toEqual(ALL);
+  });
+
   it('works out relationship targets between parts', () => {
     expect(relativeTarget('word/document.xml', 'customXml/item2.xml')).toBe('../customXml/item2.xml');
     expect(relativeTarget('customXml/item2.xml', 'customXml/itemProps2.xml')).toBe('itemProps2.xml');

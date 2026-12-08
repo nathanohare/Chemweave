@@ -4319,7 +4319,7 @@ class DocxReader {
       ...(zoteroPrefs ? { zoteroPrefs } : {}),
       // (a theme made here from a Design choice is written from that choice, not kept)
       ...(this.kept ? { kept: parseDesign(m?.design) && this.kept.theme ? { ...this.kept, theme: undefined } : this.kept } : {}),
-      ...(usedControls(runs, out.map((p) => p.ps), this.controls) ?? {}),
+      ...(usedControls(runs, out.map((p) => p.ps), this.controls, objects, [hf, ...out.map((p) => p.ps.section?.hf)]) ?? {}),
       ...(m?.citeOptions && Object.keys(cleanOptions(m.citeOptions)).length ? { citeOptions: cleanOptions(m.citeOptions) } : {}),
     };
   }
@@ -4439,11 +4439,22 @@ function schemeFor(levels: Level[], ilvl: number): string | null {
   return fits[0]?.id ?? null;
 }
 
-/** The content controls the text still has (those round runs or paragraphs), for DocText.controls. */
-function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, ContentControl>): { controls: Record<string, ContentControl> } | null {
+/**
+ * The content controls the text still has (those round runs or paragraphs), for DocText.controls:
+ * in the text, and in its tables' cells, text boxes, notes and headers and footers (#758).
+ */
+function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, ContentControl>, objects: Record<number, DocObject> = {}, hfs: (HeaderFooter | undefined)[] = []): { controls: Record<string, ContentControl> } | null {
   const used = new Set<string>();
-  for (const r of runs) if (r.cc) used.add(r.cc);
-  for (const p of paras) if (p.cc) used.add(p.cc);
+  const add = (rs: TextRun[], ps: (ParaStyle | undefined)[] = []) => {
+    for (const r of rs) if (r.cc) used.add(r.cc);
+    for (const p of ps) if (p?.cc) used.add(p.cc);
+  };
+  add(runs, paras);
+  for (const o of Object.values(objects)) {
+    if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) add(c.runs, c.paras);
+    else if (o.kind === 'textbox' || o.kind === 'note') add(o.runs, o.paras);
+  }
+  for (const hf of hfs) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
   if (!used.size) return null;
   const controls: Record<string, ContentControl> = {};
   for (const id of used) if (all[id]) controls[id] = all[id];

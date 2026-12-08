@@ -582,14 +582,7 @@ class DocxWriter {
     const endsSection = new Map<number, Section>();
     for (const s of secs.slice(0, -1)) endsSection.set(s.end - 1, s);
     // other programs' content controls round whole paragraphs (kept from the file read), opened and closed as they change
-    let block: string | undefined;
-    const blockTo = (cc: string | undefined) => {
-      const want = cc && t.controls?.[cc] ? cc : undefined;
-      if (want === block) return;
-      if (block !== undefined) out.push(`</w:sdtContent></w:sdt>`);
-      block = want;
-      if (want !== undefined) out.push(this.sdtStart(t.controls![want]));
-    };
+    const blockTo = this.blockControls(out);
     let inSec = -1;
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
@@ -597,7 +590,7 @@ class DocxWriter {
       // figures fit their own section's column (a landscape section's is wider; coordinators #224)
       const k = secs.findIndex((s) => p < s.end);
       if (k !== inSec && k >= 0) { inSec = k; const pg = secs[k].page; this.textW = columnsOf(pg, Math.max(36, pg.w - pg.left - pg.right)).w; }
-      blockTo(this.unlinkedControl(ps.cc, runs.map((r) => r.obj)) ? undefined : ps.cc);
+      blockTo(ps.cc, runs.map((r) => r.obj));
       const ending = endsSection.get(p);
       const sectXml = ending ? await this.section(main, ending, secs) : '';
       // a section ending with a table, contents or bibliography: an empty paragraph after it holds the section's properties
@@ -1483,11 +1476,15 @@ class DocxWriter {
     const ps: string[] = [];
     const lists = this.ownLists(paras);
     const outer = this.shownN;
+    const blockTo = this.blockControls(ps);
     for (let p = 0; p < n; p++) {
       this.shownN = lists[p].n;
-      if (p > 0 && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
+      const before = ps.length;
+      blockTo(paras[p]?.cc, (runsOf[p] ?? []).map((r) => r.obj));
+      if (p > 0 && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
       else ps.push(await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num));
     }
+    blockTo(undefined);
     this.shownN = outer;
     const N = styleOf(this.t, {});
     const lines = o.runs.reduce((a, r) => a + (r.text.match(/\n/g)?.length ?? 0), 1);
@@ -1891,9 +1888,13 @@ class DocxWriter {
         // a cell's numbered lists made here, as the text's: a new Word list where the number starts
         // again (at its start number), one on the same levels for an item with its own (review F2c-R03)
         let cellList = 0;
+        // other programs' content controls round paragraphs in the cell (#758)
+        const blockTo = this.blockControls(paras);
         for (let i = 0; i < n; i++) {
           const pr = parts[i] ?? [];
           const inner = pr.length === 1 && pr[0].obj !== undefined && pr[0].text === OBJECT_CHAR ? this.t.objects[pr[0].obj] : undefined;
+          const before = paras.length;
+          blockTo(ps[i]?.cc, pr.map((x) => x.obj));
           if (inner?.kind === 'table') {
             if (lastTable) paras.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
             paras.push(await this.docTable(main, inner.table, ps[i]?.align ?? ca));
@@ -1907,11 +1908,12 @@ class DocxWriter {
             cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt });
           }
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
-          if (i > 0 && !lastTable && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
+          if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList));
           lastTable = false;
         }
         this.shownN = outer;
+        blockTo(undefined);
         // (Word's cells end with a paragraph, after any table in them)
         if (lastTable || !paras.length) paras.push('<w:p/>');
         // a heading row that doesn't repeat, where neither a style nor a rule under it says it is one:
@@ -1938,6 +1940,23 @@ class DocxWriter {
   /** Chem4Word drawings written outside their control (c4wUnlinked), worked out once. */
   private unlinkedMemo: Set<number> | null = null;
   private get unlinked(): Set<number> { return (this.unlinkedMemo ??= c4wUnlinked(this.t)); }
+  /**
+   * Other programs' content controls round whole paragraphs (ParaStyle.cc), written into `out`:
+   * called with each paragraph's control before it is written (a Chem4Word control whose drawing
+   * was taken out of it counts as none), and with undefined after the last, to close one still open.
+   * In the text, and in table cells, text boxes and headers and footers (#758).
+   */
+  private blockControls(out: string[]): (cc: string | undefined, objs?: (number | undefined)[]) => void {
+    let block: string | undefined;
+    return (cc, objs = []) => {
+      const want = cc && this.t.controls?.[cc] && !this.unlinkedControl(cc, objs) ? cc : undefined;
+      if (want === block) return;
+      if (block !== undefined) out.push('</w:sdtContent></w:sdt>');
+      block = want;
+      if (want !== undefined) out.push(this.sdtStart(this.t.controls![want]));
+    };
+  }
+
   /** Whether the content control `cc` is the Chem4Word control of a drawing taken out of it. */
   private unlinkedControl(cc: string | undefined, objs: (number | undefined)[]): boolean {
     const c = cc ? this.t.controls?.[cc] : undefined;
@@ -2050,9 +2069,11 @@ class DocxWriter {
     const out: string[] = [];
     const lists = this.ownLists(ps);
     const outer = this.shownN;
+    const blockTo = this.blockControls(out);
     for (let p = 0; p < runsOf.length; p++) {
       const runs = runsOf[p];
       this.shownN = lists[p].n;
+      blockTo(ps[p]?.cc, runs.map((r) => r.obj));
       // what its fields show when saved (Word works them out again on each page)
       for (const r of runs) {
         const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
@@ -2063,13 +2084,14 @@ class DocxWriter {
       if (tbo?.kind === 'table') {
         out.push(await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
         // Word ends a header with a paragraph
-        if (p === runsOf.length - 1) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
+        if (p === runsOf.length - 1) { blockTo(undefined); out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>'); }
         continue;
       }
       const joined = p > 0 && out.length && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
       if (joined) out[out.length - 1] = joinTo(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true), ps[p]);
       else out.push(await this.paragraph(part, ps[p], runs, lists[p].num));
     }
+    blockTo(undefined);
     this.shownN = outer;
     const wm = kind === 'header' && t.watermark?.text ? watermarkXml(t.watermark, pg, this.watermarks++) : '';
     // the watermark goes in the first paragraph, behind the text
