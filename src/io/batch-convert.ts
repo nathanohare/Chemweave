@@ -11,7 +11,7 @@ import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
-import { chemFormatOf, molfileToSave, readScene, sceneToDoc } from './chem-formats';
+import { addQueryCounts, chemFormatOf, molfileToSave, readScene, sceneToDoc, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
@@ -121,17 +121,21 @@ export async function freeBatchName(stem: string, ext: string, used: Set<string>
 const stemOf = (file: string) => file.replace(/\.[^.\\/]+$/, '');
 const extensionOf = (file: string) => /\.([^.\\/]+)$/.exec(file)?.[1].toLowerCase() ?? '';
 
-function molDoc(molblock: string, style: DocStyle, fromFile = false): Doc | null {
-  return sceneDoc('x.mol', molblock, style, fromFile);
+function molDoc(molblock: string, style: DocStyle, fromFile = false, query?: QueryCounts): Doc | null {
+  return sceneDoc('x.mol', molblock, style, fromFile, query);
 }
 
-/** A molfile (V2000 or V3000), RXN, Marvin, Ketcher, CML or ChemDoodle file as a drawing, or null. */
-function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true): Doc | null {
+/**
+ * A molfile (V2000 or V3000), RXN, Marvin, Ketcher, CML or ChemDoodle file as a drawing, or null.
+ * `query` is given the file's atom lists and query bonds (queryNotes), as opening it says them.
+ */
+function sceneDoc(file: string, text: string, style: DocStyle, fromFile = true, query?: QueryCounts): Doc | null {
   const fmt = chemFormatOf(file, text);
   const scene = fmt ? readScene(fmt, text) : null;
   if (!scene) return null;
   try {
     const d = sceneToDoc(scene, style, null, { fromFile }).doc;
+    if (query && d.atoms.size) addQueryCounts(query, scene);
     return d.atoms.size ? d : null;
   } catch {
     return null;
@@ -149,19 +153,21 @@ const flat = async (molblock: string, deps: BatchDeps): Promise<{ molblock: stri
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
  */
-export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number }> {
+export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts }> {
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
   const items: BatchItem[] = [];
   let failed = 0;
   // (3-D structures the engine couldn't lay out flat: read as their x-y projection)
   const flatFailed = { n: 0 };
+  // (atom lists and query bonds a drawing can't hold, said as opening the file says them)
+  const query: QueryCounts = {};
   if (ext === 'cdx') items.push({ name: stem, doc: readCdxml(cdxToCdxml(bytes)).doc });
   else if (ext === 'cdxml') items.push({ name: stem, doc: readCdxml(text()).doc });
   else if (['mol', 'rxn', 'mrv', 'ket', 'cml', 'json'].includes(ext)) {
     // (a 3-D molfile is laid out flat with its stereochemistry kept, as opening it does)
     const f = ext === 'mol' ? await flat(text(), deps) : { molblock: text(), failed: false };
-    const d = sceneDoc(file, f.molblock, deps.style);
+    const d = sceneDoc(file, f.molblock, deps.style, true, query);
     // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
     if (d) { items.push({ name: stem, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
   } else if (ext === 'sdf' || ext === 'sd') {
@@ -169,7 +175,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
     for (const r of splitSdf(text())) {
       i++;
       const f = await flat(r.molblock, deps);
-      const d = molDoc(f.molblock, deps.style, true);
+      const d = molDoc(f.molblock, deps.style, true, query);
       if (d) { items.push({ name: r.name || `${stem}_${i}`, doc: d }); if (f.failed) flatFailed.n++; } else failed++;
     }
   } else if (ext === 'smi' || ext === 'smiles') {
@@ -181,7 +187,7 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
     }
   } else failed++;
-  return { items, failed, flatFailed: flatFailed.n };
+  return { items, failed, flatFailed: flatFailed.n, query };
 }
 
 /**
