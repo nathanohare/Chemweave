@@ -50,7 +50,7 @@ export class SheetCharts {
 
   get chart(): Chart | null { return this.target ? this.target.get() : this.view.selectedChart; }
 
-  private change(c: Chart, label = 'Change chart'): void {
+  private change(c: Chart, label = 'Change Chart'): void {
     if (this.target) this.target.set(c, label);
     else this.view.replaceChart(c, label);
   }
@@ -92,7 +92,7 @@ export class SheetCharts {
       return;
     }
     const chart = v.clearOfCharts(chartFromRange(s, R, kind));
-    this.host.edit(`Insert ${CHART_NAMES[kind].toLowerCase()} chart`, (sh) => sh.setCharts([...sh.charts, chart]));
+    this.host.edit(`Insert ${CHART_NAMES[kind].replace(/ \(.*/, '').replace(/\b(?!and\b)[a-z]/g, (c) => c.toUpperCase())} Chart`, (sh) => sh.setCharts([...sh.charts, chart]));
     v.pickChart(chart.id);
     v.focus();
     if (kind === 'scatter') this.host.flash('Chart tab ▸ Fit Line adds a straight line (or curve) with its equation and R². Drag the chart to move it; the corners resize it.', 7000);
@@ -142,13 +142,13 @@ export class SheetCharts {
       // (a pie has no axes, so its grid setting is left as it was and comes back with the next kind)
       out.y = { ...c.y, grid: c.y.grid ?? true };
       return out;
-    }, 'Chart type');
+    }, 'Chart Type');
   }
 
   fitMenu(x: number, y: number): void {
     const c = this.chart;
     if (!c) return;
-    const all = (fn: (s: Series) => Series) => this.patch((x2) => ({ ...x2, series: x2.series.map((s) => clean(fn(s))) }), 'Fitted line');
+    const all = (fn: (s: Series) => Series) => this.patch((x2) => ({ ...x2, series: x2.series.map((s) => clean(fn(s))) }), 'Fitted Line');
     const first = c.series[0]?.fit;
     popupMenu(x, y, [
       [`${!c.series.some((s) => s.fit) ? '✓ ' : ''}None`, () => all((s) => ({ ...s, fit: undefined }))],
@@ -176,7 +176,7 @@ export class SheetCharts {
     const c = this.chart;
     if (!c) return;
     popupMenu(x, y, [
-      ...Object.entries(CHART_PALETTES).map(([k, p]) => [`${(c.palette ?? (c.themePalette ? '' : 'office')) === k ? '✓ ' : ''}${p.name}`, () => this.patch((x2) => ({ ...x2, palette: k === 'office' ? undefined : k, themePalette: undefined, series: x2.series.map((s) => ({ ...s, color: undefined, scheme: undefined, themeColor: undefined })) }), 'Chart colors')] as MenuItem),
+      ...Object.entries(CHART_PALETTES).map(([k, p]) => [`${(c.palette ?? (c.themePalette ? '' : 'office')) === k ? '✓ ' : ''}${p.name}`, () => this.patch((x2) => ({ ...x2, palette: k === 'office' ? undefined : k, themePalette: undefined, series: x2.series.map((s) => ({ ...s, color: undefined, scheme: undefined, themeColor: undefined })) }), 'Chart Colors')] as MenuItem),
       null,
       ['Each Series Its Own Color…', () => this.focusPanel()],
     ]);
@@ -186,7 +186,7 @@ export class SheetCharts {
     const c = this.chart;
     if (!c) return;
     // (each series keeps the Direction of its bars)
-    const all = (e: ErrorBars | undefined) => this.patch((x2) => ({ ...x2, series: x2.series.map((s) => clean({ ...s, errors: e && withDir(e, s.errors) })) }), 'Error bars');
+    const all = (e: ErrorBars | undefined) => this.patch((x2) => ({ ...x2, series: x2.series.map((s) => clean({ ...s, errors: e && withDir(e, s.errors) })) }), 'Error Bars');
     const now = c.series[0]?.errors;
     popupMenu(x, y, [
       [`${!now ? '✓ ' : ''}None`, () => all(undefined)],
@@ -200,7 +200,7 @@ export class SheetCharts {
   private async fixedErrors(): Promise<void> {
     const got = await ask('Error Bars', [{ name: 'v', label: 'Amount', value: String(this.chart?.series[0]?.errors?.value ?? 1), type: 'number' }], { ok: 'Apply' });
     const v = got ? num(got.v) : undefined;
-    if (v !== undefined) this.patch((c) => ({ ...c, series: c.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error bars');
+    if (v !== undefined) this.patch((c) => ({ ...c, series: c.series.map((s) => ({ ...s, errors: withDir({ kind: 'fixed', value: v }, s.errors) })) }), 'Error Bars');
   }
 
   private async cellErrors(): Promise<void> {
@@ -219,7 +219,7 @@ export class SheetCharts {
         if (!p) return { ...s, errors: undefined };
         return { ...s, errors: withDir({ kind: 'cells', plus: p, ...(this.asRef(got[`m${i}`]) ? { minus: this.asRef(got[`m${i}`]) } : {}) }, s.errors) };
       }),
-    }), 'Error bars');
+    }), 'Error Bars');
   }
 
   /** "D2:D9" or "=Sheet2!D2:D9" as a full reference on this sheet ("=Sheet1!$D$2:$D$9"); '' stays unset. */
@@ -252,7 +252,7 @@ export class SheetCharts {
     this.patch((x) => clean({
       ...x, ...titleWithLook(retitle(x, got.title), { bold: got.titleBold === 'true', italic: got.titleItalic === 'true' }, markupRuns), x: clean({ ...x.x, ...retitle(x.x, got.x) }), y: clean({ ...x.y, ...retitle(x.y, got.y) }),
       ...(got.y2 !== undefined ? { y2: clean({ ...x.y2, ...retitle(x.y2 ?? {}, got.y2) }) } : {}),
-    }), 'Chart titles');
+    }), 'Chart Titles');
   }
 
   async axes(): Promise<void> {
@@ -291,7 +291,7 @@ export class SheetCharts {
     if (!got || !got.y.trim()) return;
     const y = this.asRef(got.y)!;
     const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), ...this.seriesName(got.name) });
-    this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add series');
+    this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add Series');
   }
 
   /** A series name typed (Add Series, the panel's Name): a cell as a reference, anything else as text (a leading = that is no cell stays text). */
@@ -305,7 +305,7 @@ export class SheetCharts {
     const c = this.chart;
     if (!c) return;
     const on = !c.series.every((s) => s.labels);
-    this.patch((x) => ({ ...x, series: x.series.map((s) => clean({ ...s, labels: on || undefined })) }), 'Data labels');
+    this.patch((x) => ({ ...x, series: x.series.map((s) => clean({ ...s, labels: on || undefined })) }), 'Data Labels');
   }
 
   /** The chart as shapes in points, and a bitmap of it. */
@@ -423,7 +423,7 @@ export class SheetCharts {
     const got = await askAltText(c.title?.trim() ? `"${c.title.trim()}"` : 'chart', c.alt);
     const cur = this.chart;
     if (got === null || !cur || cur.id !== c.id) return;
-    this.change({ ...cur, alt: got || undefined }, 'Alt text');
+    this.change({ ...cur, alt: got || undefined }, 'Alt Text');
   }
 
   contextMenu(x: number, y: number): void {
@@ -434,7 +434,7 @@ export class SheetCharts {
   private restack(dir: 1 | -1): void {
     const c = this.chart;
     if (!c) return;
-    this.host.edit(dir > 0 ? 'Bring to front' : 'Send to back', (s) => {
+    this.host.edit(dir > 0 ? 'Bring to Front' : 'Send to Back', (s) => {
       const rest = s.charts.filter((x) => x.id !== c.id);
       s.setCharts(dir > 0 ? [...rest, c] : [c, ...rest]);
     });
@@ -453,11 +453,11 @@ export class SheetCharts {
     const note = (t: string, cls = 'muted small') => Object.assign(document.createElement('p'), { textContent: t, className: cls });
     out.push(withInfo(head('Chart'), this.ownData ? 'Everything here can be changed; a blank box means automatic. Series take ranges of the data, such as B2:B5.' : 'Drag the chart to move it and its corners to resize it. Everything here can be changed; a blank box means automatic.'));
     out.push(row('Type', select(KINDS.map((k) => [k, CHART_NAMES[k]]), c.kind, (v) => this.setKind(v as ChartKind))));
-    out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart title'), 'none')));
+    out.push(row('Title', text(c.title ?? '', (v) => this.patch((x) => clean({ ...x, title: v || undefined }), 'Chart Title'), 'none')));
     out.push(row('Legend', select([['right', 'Right'], ['bottom', 'Bottom'], ['top', 'Top'], ['none', 'None']], c.legend, (v) => this.patch((x) => ({ ...x, legend: v as Chart['legend'] }), 'Legend'))));
-    out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart colors'))));
+    out.push(row('Colors', select([...(c.themePalette && !c.palette ? [['theme', "The file's theme"]] : []), ...Object.entries(CHART_PALETTES).map(([k, p]) => [k, p.name])] as [string, string][], c.palette ?? (c.themePalette ? 'theme' : 'office'), (v) => v !== 'theme' && this.patch((x) => clean({ ...x, palette: v === 'office' ? undefined : v, themePalette: undefined, series: x.series.map((s) => ({ ...s, scheme: undefined, themeColor: undefined })) }), 'Chart Colors'))));
     if (c.kind === 'column' || c.kind === 'bar' || c.kind === 'area') out.push(row('Stacked', check(!!c.stacked, (v) => this.patch((x) => clean({ ...x, stacked: v || undefined }), 'Stacked'))));
-    if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled radar'), 'Shapes filled in')));
+    if (c.kind === 'radar') out.push(row('Filled', check(!!c.filled, (v) => this.patch((x) => clean({ ...x, filled: v || undefined }), 'Filled Radar'), 'Shapes filled in')));
     if (c.kind === 'histogram') {
       const b = c.bins ?? {};
       const setB = (q: Partial<Bins>) => this.patch((x) => { const bins = clean({ ...x.bins, ...q }); return clean({ ...x, bins: Object.keys(bins).length ? bins : undefined }); }, 'Bins');
@@ -472,18 +472,18 @@ export class SheetCharts {
     }
     if (c.kind === 'box') {
       const o = c.boxes ?? {};
-      const setO = (q: Partial<BoxOptions>) => this.patch((x) => { const boxes = clean({ ...x.boxes, ...q }); return clean({ ...x, boxes: Object.keys(boxes).length ? boxes : undefined }); }, 'Box options');
+      const setO = (q: Partial<BoxOptions>) => this.patch((x) => { const boxes = clean({ ...x.boxes, ...q }); return clean({ ...x, boxes: Object.keys(boxes).length ? boxes : undefined }); }, 'Box Options');
       out.push(row('Mean', check(o.mean !== false, (v) => setO({ mean: v ? undefined : false }), 'Cross'), check(!!o.meanLine, (v) => setO({ meanLine: v || undefined }), 'Line joining them')));
       out.push(row('Points', check(o.outliers !== false, (v) => setO({ outliers: v ? undefined : false }), 'Outliers'), check(!!o.points, (v) => setO({ points: v || undefined }), 'All the others')));
       out.push(row('Quartiles', select([['exclusive', 'Exclusive median (Excel\'s default)'], ['inclusive', 'Inclusive median']], o.quartiles ?? 'exclusive', (v) => setO({ quartiles: v === 'inclusive' ? 'inclusive' : undefined }))));
     }
-    out.push(row('Font', text(c.font ?? '', (v) => this.patch((x) => clean({ ...x, font: v || undefined }), 'Chart font'), 'Arial')));
-    out.push(row('Font size', numberBox(c.fontSize, (v) => this.patch((x) => clean({ ...x, fontSize: v, titleSize: undefined }), 'Chart font size'), '12', 'px', 1)));
-    if (!this.ownData) out.push(row('Size', numberBox(c.w, (v) => v && this.patch((x) => ({ ...x, w: Math.max(80, v) }), 'Resize chart'), '', '×'), numberBox(c.h, (v) => v && this.patch((x) => ({ ...x, h: Math.max(80, v) }), 'Resize chart'), '', 'px')));
-    out.push(row('Background', colour(c.background && c.background !== 'none' ? c.background : '#ffffff', (v) => this.patch((x) => ({ ...x, background: v === '#ffffff' ? undefined : v }), 'Chart background')),
-      check(c.background === 'none', (v) => this.patch((x) => clean({ ...x, background: v ? 'none' : undefined }), 'Chart background'), 'No Fill (transparent)')));
-    out.push(row('Border', check(c.border !== false, (v) => this.patch((x) => clean({ ...x, border: v ? undefined : false }), 'Chart border'))));
-    if (!this.ownData) out.push(row('Hidden rows', check(!!c.showHidden, (v) => this.patch((x) => clean({ ...x, showHidden: v || undefined }), 'Chart hidden rows'), 'Chart them too (off: a filtered table charts what shows)')));
+    out.push(row('Font', text(c.font ?? '', (v) => this.patch((x) => clean({ ...x, font: v || undefined }), 'Chart Font'), 'Arial')));
+    out.push(row('Font size', numberBox(c.fontSize, (v) => this.patch((x) => clean({ ...x, fontSize: v, titleSize: undefined }), 'Chart Font Size'), '12', 'px', 1)));
+    if (!this.ownData) out.push(row('Size', numberBox(c.w, (v) => v && this.patch((x) => ({ ...x, w: Math.max(80, v) }), 'Resize Chart'), '', '×'), numberBox(c.h, (v) => v && this.patch((x) => ({ ...x, h: Math.max(80, v) }), 'Resize Chart'), '', 'px')));
+    out.push(row('Background', colour(c.background && c.background !== 'none' ? c.background : '#ffffff', (v) => this.patch((x) => ({ ...x, background: v === '#ffffff' ? undefined : v }), 'Chart Background')),
+      check(c.background === 'none', (v) => this.patch((x) => clean({ ...x, background: v ? 'none' : undefined }), 'Chart Background'), 'No Fill (transparent)')));
+    out.push(row('Border', check(c.border !== false, (v) => this.patch((x) => clean({ ...x, border: v ? undefined : false }), 'Chart Border'))));
+    if (!this.ownData) out.push(row('Hidden rows', check(!!c.showHidden, (v) => this.patch((x) => clean({ ...x, showHidden: v || undefined }), 'Chart Hidden Rows'), 'Chart them too (off: a filtered table charts what shows)')));
 
     // treemaps and decomposition trees open up by clicks on the chart once it is selected
     const opened = c.path?.length ? c.path.join(' › ') : '';
@@ -493,7 +493,7 @@ export class SheetCharts {
       out.push(drilled);
     } else if (c.kind === 'decomp') {
       const expanded = row('Expanded', note(opened || 'The first level only', 'cp-value'), opened ? button('Collapse', () => this.patch((x) => clean({ ...x, path: undefined }), 'Collapse Tree')) : null);
-      addInfo(expanded.firstElementChild, 'Click a node of the chart to split it by the next level, and click it again to close it.');
+      addInfo(expanded.firstElementChild, 'Choosing a node of the chart splits it by the next level; choosing it again closes it.');
       out.push(expanded);
     }
 
@@ -504,7 +504,7 @@ export class SheetCharts {
         const a = c[p] ?? {};
         const set = (q: Partial<ChartAxis>, label = 'Axis') => this.patch((x) => ({ ...x, [p]: clean({ ...x[p], ...q }) }), label);
         out.push(head(name));
-        out.push(row('Title', text(a.title ?? '', (v) => set({ title: v || undefined }, 'Axis title'), 'none')));
+        out.push(row('Title', text(a.title ?? '', (v) => set({ title: v || undefined }, 'Axis Title'), 'none')));
         const numeric = p === 'x' ? isXY(c.kind) || c.kind === 'bar' : c.kind !== 'bar';
         if (numeric) {
           out.push(row('From', numberBox(a.min, (v) => set({ min: v }), 'auto'), numberBox(a.max, (v) => set({ max: v }), 'auto', 'to')));
@@ -524,50 +524,50 @@ export class SheetCharts {
     const fits = chartFits(c, data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
-      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series name'), `Series ${i + 1}`)));
-      out.push(row(levels ? 'Weights' : 'Values', text(s.y, (v) => v && this.patchSeries(i, { y: this.asRef(v)! }, 'Series values'), '', true)));
-      if ((c.kind !== 'pie' || i === 0) && c.kind !== 'histogram') out.push(row(isXY(c.kind) ? 'X values' : levels ? 'Categories' : 'Labels', text(s.x ?? '', (v) => this.patchSeries(i, { x: this.asRef(v) }, 'Series x values'), c.kind === 'box' ? 'one box' : '1, 2, 3…', true)));
+      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series Name'), `Series ${i + 1}`)));
+      out.push(row(levels ? 'Weights' : 'Values', text(s.y, (v) => v && this.patchSeries(i, { y: this.asRef(v)! }, 'Series Values'), '', true)));
+      if ((c.kind !== 'pie' || i === 0) && c.kind !== 'histogram') out.push(row(isXY(c.kind) ? 'X values' : levels ? 'Categories' : 'Labels', text(s.x ?? '', (v) => this.patchSeries(i, { x: this.asRef(v) }, 'Series X Values'), c.kind === 'box' ? 'one box' : '1, 2, 3…', true)));
       if (levels) {
-        if (c.series.length > 1) out.push(row('', button('Remove Level', () => this.patch((x) => ({ ...x, series: x.series.filter((_, j) => j !== i) }), 'Remove level'))));
+        if (c.series.length > 1) out.push(row('', button('Remove Level', () => this.patch((x) => ({ ...x, series: x.series.filter((_, j) => j !== i) }), 'Remove Level'))));
         return;
       }
-      if (c.kind === 'bubble') out.push(row('Sizes', text(s.size ?? '', (v) => this.patchSeries(i, { size: this.asRef(v) }, 'Bubble sizes'), 'all the same', true)));
+      if (c.kind === 'bubble') out.push(row('Sizes', text(s.size ?? '', (v) => this.patchSeries(i, { size: this.asRef(v) }, 'Bubble Sizes'), 'all the same', true)));
       if (c.kind === 'combo') {
-        out.push(row('Drawn as', select([['column', 'Columns'], ['line', 'A line']], comboAs(s, i), (v) => this.patchSeries(i, { as: v === (i === 0 ? 'column' : 'line') ? undefined : v as 'column' | 'line' }, 'Series drawn as')),
-          check(onSecondAxis(s, i), (v) => this.patchSeries(i, { secondary: v === i > 0 ? undefined : v }, 'Second axis'), 'Second axis')));
+        out.push(row('Drawn as', select([['column', 'Columns'], ['line', 'A line']], comboAs(s, i), (v) => this.patchSeries(i, { as: v === (i === 0 ? 'column' : 'line') ? undefined : v as 'column' | 'line' }, 'Series Drawn as')),
+          check(onSecondAxis(s, i), (v) => this.patchSeries(i, { secondary: v === i > 0 ? undefined : v }, 'Second Axis'), 'Second axis')));
       }
       if (c.kind !== 'pie') {
-        out.push(row('Color', colour(data[i]?.color ?? '#4472c4', (v) => this.patchSeries(i, { color: v }, 'Series color')),
-          s.color ? button('Auto', () => this.patchSeries(i, { color: undefined }, 'Series color')) : null));
+        out.push(row('Color', colour(data[i]?.color ?? '#4472c4', (v) => this.patchSeries(i, { color: v }, 'Series Color')),
+          s.color ? button('Auto', () => this.patchSeries(i, { color: undefined }, 'Series Color')) : null));
       }
       const lineLike = c.kind === 'scatter' || c.kind === 'line' || (c.kind === 'radar' && !c.filled) || (c.kind === 'combo' && comboAs(s, i) === 'line');
       if (lineLike) {
         const joined = c.kind !== 'scatter';
         if (c.kind === 'scatter') out.push(row('Sticks', check(!!s.sticks, (v) => this.patchSeries(i, { sticks: v || undefined, ...(v ? { errors: undefined } : {}) }, 'Sticks'), 'Peaks drawn from zero, as a mass spectrum')));
         out.push(row('Markers', select([...MARKERS, 'none'].map((m) => [m, m[0].toUpperCase() + m.slice(1)]), s.marker ?? (c.kind === 'scatter' && !s.sticks ? 'circle' : 'none'), (v) => this.patchSeries(i, { marker: v as MarkerShape }, 'Markers')),
-          numberBox(s.markerSize, (v) => this.patchSeries(i, { markerSize: v !== undefined ? Math.max(0, v) : undefined }, 'Marker size'), '7', 'px', 0)));
-        out.push(row('Line', check(joined ? s.line !== false : !!s.line, (v) => this.patchSeries(i, { line: joined ? (v ? undefined : false) : v || undefined }, 'Series line')),
-          c.kind !== 'radar' ? check(!!s.smooth, (v) => this.patchSeries(i, { smooth: v || undefined }, 'Smooth line'), 'Smooth') : null));
-        out.push(row('Line style', select([['solid', 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']], s.dash ?? 'solid', (v) => this.patchSeries(i, { dash: v === 'solid' ? undefined : (v as 'dash') }, 'Line style')),
-          numberBox(s.lineWidth, (v) => this.patchSeries(i, { lineWidth: v !== undefined ? Math.max(0, v) : undefined }, 'Line width'), '2', 'px', 0)));
+          numberBox(s.markerSize, (v) => this.patchSeries(i, { markerSize: v !== undefined ? Math.max(0, v) : undefined }, 'Marker Size'), '7', 'px', 0)));
+        out.push(row('Line', check(joined ? s.line !== false : !!s.line, (v) => this.patchSeries(i, { line: joined ? (v ? undefined : false) : v || undefined }, 'Series Line')),
+          c.kind !== 'radar' ? check(!!s.smooth, (v) => this.patchSeries(i, { smooth: v || undefined }, 'Smooth Line'), 'Smooth') : null));
+        out.push(row('Line style', select([['solid', 'Solid'], ['dash', 'Dashed'], ['dot', 'Dotted']], s.dash ?? 'solid', (v) => this.patchSeries(i, { dash: v === 'solid' ? undefined : (v as 'dash') }, 'Line Style')),
+          numberBox(s.lineWidth, (v) => this.patchSeries(i, { lineWidth: v !== undefined ? Math.max(0, v) : undefined }, 'Line Width'), '2', 'px', 0)));
       }
       const remove = () => row('', button('Remove Series', () => this.patch((x) => ({ ...x, series: x.series.filter((_, j) => j !== i) }), 'Remove Series')));
-      if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data labels')),
-        c.kind === 'scatter' ? check(!!s.labelX, (v) => this.patchSeries(i, { labelX: v || undefined, ...(v ? { labels: true } : {}) }, 'Data labels'), 'Show x (m/z)') : null));
+      if (c.kind !== 'box') out.push(row('Values shown', check(!!s.labels, (v) => this.patchSeries(i, { labels: v || undefined }, 'Data Labels')),
+        c.kind === 'scatter' ? check(!!s.labelX, (v) => this.patchSeries(i, { labelX: v || undefined, ...(v ? { labels: true } : {}) }, 'Data Labels'), 'Show x (m/z)') : null));
       if (!FITTED.has(c.kind)) { if (c.series.length > 1 && c.kind !== 'pie') out.push(remove()); return; }
       // error bars
       const e = s.errors;
-      if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? withDir({ kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 }, e) : undefined }, 'Error bars'))));
+      if (!s.sticks) out.push(row('Error bars', select([['', 'None'], ['fixed', 'Fixed amount'], ['percent', 'Percentage'], ['stdev', 'Standard deviations'], ['cells', 'From cells']], e?.kind ?? '', (v) => this.patchSeries(i, { errors: v ? withDir({ kind: v as ErrorBars['kind'], value: v === 'percent' ? 5 : 1 }, e) : undefined }, 'Error Bars'))));
       // Excel's Direction: both ways, or up (Plus) or down (Minus) only
-      if (e) out.push(row('Direction', select([['', 'Both'], ['minus', 'Minus'], ['plus', 'Plus']], e.dir ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, dir: (v || undefined) as ErrorBars['dir'] }) }, 'Error bars'))));
-      if (e && e.kind !== 'cells') out.push(row(e.kind === 'percent' ? 'Percent' : e.kind === 'stdev' ? 'How many' : 'Amount', numberBox(e.value, (v) => this.patchSeries(i, { errors: { ...e, value: v } }, 'Error bars'), '1', '', 0)));
+      if (e) out.push(row('Direction', select([['', 'Both'], ['minus', 'Minus'], ['plus', 'Plus']], e.dir ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, dir: (v || undefined) as ErrorBars['dir'] }) }, 'Error Bars'))));
+      if (e && e.kind !== 'cells') out.push(row(e.kind === 'percent' ? 'Percent' : e.kind === 'stdev' ? 'How many' : 'Amount', numberBox(e.value, (v) => this.patchSeries(i, { errors: { ...e, value: v } }, 'Error Bars'), '1', '', 0)));
       if (e?.kind === 'cells') {
-        out.push(row('Plus', text(e.plus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, plus: this.asRef(v) }) }, 'Error bars'), 'D2:D9', true)));
-        out.push(row('Minus', text(e.minus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, minus: this.asRef(v) }) }, 'Error bars'), 'same as plus', true)));
+        out.push(row('Plus', text(e.plus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, plus: this.asRef(v) }) }, 'Error Bars'), 'D2:D9', true)));
+        out.push(row('Minus', text(e.minus ?? '', (v) => this.patchSeries(i, { errors: clean({ ...e, minus: this.asRef(v) }) }, 'Error Bars'), 'same as plus', true)));
       }
       // fitted line
       const f = s.fit;
-      const setFit = (q: Partial<SeriesFit> | null) => this.patchSeries(i, { fit: q === null ? undefined : clean({ kind: 'linear', showEq: true, showR2: true, ...f, ...q } as SeriesFit) }, 'Fitted line');
+      const setFit = (q: Partial<SeriesFit> | null) => this.patchSeries(i, { fit: q === null ? undefined : clean({ kind: 'linear', showEq: true, showR2: true, ...f, ...q } as SeriesFit) }, 'Fitted Line');
       const how: Partial<Record<FitKind, string>> = {
         order1: 'Fitted as ln y against x. k is in the reciprocal of the x units (s⁻¹ for seconds).',
         order2: 'Fitted as 1/y against x. k is in 1/(concentration × time) of your units.',

@@ -67,7 +67,7 @@ describe('F249: the totals row', () => {
     expect(s.cell(5, 0)?.input).toBeUndefined();
     expect(s.cell(7, 0)?.input).toBe('below');
     expect(s.tables[0].range.r2).toBe(4);
-    expect(wb.undoLabel).toBe('No totals row');
+    expect(wb.undoLabel).toBe('No Totals Row');
     wb.undo();
     expect(s.cell(5, 0)?.input).toBe('Total');
   });

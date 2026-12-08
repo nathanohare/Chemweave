@@ -145,7 +145,7 @@ export class SheetCompounds {
     }
     // into the sheet looked up from, even when another tab or sheet shows by now
     let made = 0;
-    const wrote = this.host.editSheet(s, onlyCards ? 'Refresh compound data' : 'Compound data type', (sh) => {
+    const wrote = this.host.editSheet(s, onlyCards ? 'Refresh Compound Data' : 'Compound Data Type', (sh) => {
       for (const f of found) {
         const cell = sh.cell(f.r, f.c);
         // skip a cell changed while the look-ups ran (a name as it was typed, spaces and all; a

@@ -469,7 +469,7 @@ export class Sketcher {
       verts = on ? ringOnAtom(on, unit(sub(k.centre, on)), n, bondLength(doc, on)) : freeRing(k.centre, n, L);
     }
     let first: number | undefined;
-    doc.edit(aromatic ? 'Sketch benzene' : `Sketch ${n}-ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
+    doc.edit(aromatic ? 'Sketch Benzene' : `Sketch ${n}-ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
     if (first !== undefined) this.h.setHot(first);
     this.h.done();
   }

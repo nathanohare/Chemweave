@@ -129,19 +129,19 @@ export class SheetFormatting {
         ['Below Average…', () => void this.average(true)],
       ])],
       ['Data Bars ▸', () => this.liveMenu(popupMenu(x, y, [
-        ...PRESET_BARS.map((b) => [`${b.name}, shaded`, () => this.add(barRule(b.color, true), 'Data bars'), true, barPic(b.color, true)] as MenuItem),
+        ...PRESET_BARS.map((b) => [`${b.name}, shaded`, () => this.add(barRule(b.color, true), 'Data Bars'), true, barPic(b.color, true)] as MenuItem),
         null,
-        ...PRESET_BARS.map((b) => [`${b.name}, solid`, () => this.add(barRule(b.color, false), 'Data bars'), true, barPic(b.color, false)] as MenuItem),
+        ...PRESET_BARS.map((b) => [`${b.name}, solid`, () => this.add(barRule(b.color, false), 'Data Bars'), true, barPic(b.color, false)] as MenuItem),
         null,
         ['Custom…', () => void this.ruleDialog(barRule('#638ec6', true))],
       ]), [...PRESET_BARS.map((b) => barRule(b.color, true)), ...PRESET_BARS.map((b) => barRule(b.color, false))])],
       ['Color Scales ▸', () => this.liveMenu(popupMenu(x, y, [
-        ...PRESET_SCALES.map((p) => [p.name, () => this.add(scaleRule(p.colors), 'Color scale'), true, scalePic(p.colors)] as MenuItem),
+        ...PRESET_SCALES.map((p) => [p.name, () => this.add(scaleRule(p.colors), 'Color Scale'), true, scalePic(p.colors)] as MenuItem),
         null,
         ['Custom…', () => void this.ruleDialog(scaleRule(['#f8696b', '#ffeb84', '#63be7b']))],
       ]), PRESET_SCALES.map((p) => scaleRule(p.colors)))],
       ['Icon Sets ▸', () => this.liveMenu(popupMenu(x, y, [
-        ...(Object.keys(ICON_SETS) as IconSetName[]).map((k) => [ICON_SETS[k], () => this.add({ kind: 'icons', set: k }, 'Icon set'), true, iconSetPic(k)] as MenuItem),
+        ...(Object.keys(ICON_SETS) as IconSetName[]).map((k) => [ICON_SETS[k], () => this.add({ kind: 'icons', set: k }, 'Icon Set'), true, iconSetPic(k)] as MenuItem),
       ]), (Object.keys(ICON_SETS) as IconSetName[]).map((k): CfRule => ({ kind: 'icons', set: k })))],
       null,
       ['New Rule…', () => void this.ruleDialog(null)],
@@ -189,7 +189,7 @@ export class SheetFormatting {
     if (!ranges) { this.host.flash('The "Applies to" cells don\'t read as a range (like B2:B20).'); return; }
     const l = await this.pickLook(got);
     if (!l) return;
-    this.add(ruleOf(got, l), 'Highlight cells', ranges);
+    this.add(ruleOf(got, l), 'Highlight Cells', ranges);
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
@@ -202,7 +202,7 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     const l = ranges && (await this.pickLook(got));
     if (!ranges || !l) return;
-    this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} values`, ranges);
+    this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} Values`, ranges);
   }
 
   private async average(below: boolean): Promise<void> {
@@ -214,7 +214,7 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     const l = ranges && (await this.pickLook(got));
     if (!ranges || !l) return;
-    this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} average`, ranges);
+    this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} Average`, ranges);
   }
 
   private clear(where: 'selection' | 'sheet'): void {
@@ -387,7 +387,7 @@ export class SheetFormatting {
     if (!ranges) { this.host.flash('The "Applies to" cells don\'t read as a range (like B2:B20).'); return; }
     const rule = build(got);
     const stop = got.stop === 'true';
-    this.host.edit(existing ? 'Change rule' : 'New rule', (s) => {
+    this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {
       if (existing) s.setCondFormats(s.condFormats.map((cf) => (cf.id === existing.id ? { ...cf, rule, ranges, stop: stop || undefined } : cf)));
       else s.setCondFormats([newCondFormat(ranges, rule, stop), ...s.condFormats]);
     });
@@ -541,7 +541,7 @@ export class SheetFormatting {
     const s = this.sheet;
     const { r, c } = v.sel.active;
     const already = s.tableAt(r, c);
-    if (already) { this.setTable(already, { style }, 'Table style'); return; }
+    if (already) { this.setTable(already, { style }, 'Table Style'); return; }
     const R = v.sel.range;
     // (a selection running past the cells in use, everything selected say, as far as its last
     // filled cell, as Excel shrinks one to the used range; nothing on a blank sheet, to type in)
@@ -620,7 +620,7 @@ export class SheetFormatting {
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.host.edit(on ? 'Totals row' : 'No totals row', (sh) => {
+    this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const R = sh.tables.find((x) => x.id === t.id)!.range;
       if (on) {
         const row = R.r2 + 1;

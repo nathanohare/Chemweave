@@ -173,6 +173,17 @@ describe('tooltips of commands that are chosen again to turn them off', () => {
     for (const f of ['src/ui/font-group.ts', 'src/ui/si-mode.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/title="[^"]*click again/i);
     expect(readFileSync('src/main.ts', 'utf8')).not.toMatch(/compareBtn\.title = '[^']*click again/i);
     expect(readFileSync('src/ui/energy-dialog.ts', 'utf8')).not.toMatch(/title="Click two states/);
+    // the ribbons and menus of every mode, the tools' tooltips, and the help on tiles and charts
+    const bad: string[] = [];
+    for (const f of ['index.html', 'src/main.ts', 'src/ui/toolbar.ts', 'src/ui/dashboard-ui.ts', 'src/ui/sheet-chart-ui.ts']) {
+      const s = readFileSync(f, 'utf8');
+      const tips = [
+        ...s.matchAll(/title="([^"]*)"/g), ...s.matchAll(/\btitle: '((?:[^'\\]|\\.)*)'/g), ...s.matchAll(/\.title = [`']((?:[^`'\\]|\\.)*)[`']/g),
+        ...s.matchAll(/titleTool\([^,]+,[^,]+,\s*`([^`]*)`/g), ...s.matchAll(/addInfo\([^,]+,\s*'((?:[^'\\]|\\.)*)'/g), ...s.matchAll(/\b(?:decomp|[a-z]+): '((?:[^'\\]|\\.)*click[^']*)'/g),
+      ];
+      for (const m of tips) if (/click (it |one )?again/i.test(m[1])) bad.push(`${f}: ${m[1]}`);
+    }
+    expect(bad).toEqual([]);
   });
 });
 
@@ -188,12 +199,59 @@ describe('undo names', () => {
     const SMALL = new Set(['a', 'an', 'the', 'to', 'of', 'in', 'on', 'for', 'and', 'or', 'as', 'by', 'from', 'with', 'at', 'into', 'onto']);
     // (scratch drawings that are never undone: an R group or polymer expanded, a format favorite's sample)
     const SCRATCH = new Set(['r', 'expand', 'look']);
+    // (Excel's own name for the command, hyphen and all)
+    const OFFICE = new Set(['Pick From Drop-down List']);
+    // the calls that take an undo name, and where: doc.edit('…', …), a sheet's editSheet(s, '…', …), a
+    // document's ed.update(t, '…'), insertObject(o, '…'), setTable(id, t, '…'), the Style panel's
+    // set('…', …) and so on; anywhere in src, or (for names this short) only in src/ui
+    const CALLS = /(?:\.|\b)(edit|editSheet|insertObject|insertDrawing|replaceObject|replaceChart|change|setTable|update|setLook|record|setThread|replaceSelection|setSection|changeSec|setRefs|setGroup|setComments|patch|patchSeries|setSettings)\(/g;
+    const UI_CALLS = /(?:\bthis\.(add|set|style)|(?<![.\w])(set))\(/g;
     const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const f = join(dir, n); return statSync(f).isDirectory() ? files(f) : f.endsWith('.ts') ? [f] : []; });
+    /** The top-level arguments of the call whose '(' is at `i` (skipping strings, comments and regular expressions). */
+    const args = (s: string, i: number): string[] => {
+      const out: string[] = [];
+      let depth = 0, start = i + 1;
+      for (let k = i + 1; k < s.length; k++) {
+        const c = s[k];
+        if (c === '/' && s[k + 1] === '/') { while (k < s.length && s[k] !== '\n') k++; continue; }
+        if (c === '/' && s[k + 1] === '*') { k = s.indexOf('*/', k + 2) + 1; continue; }
+        if (c === '/' && /[(,=:[!&|?{};]\s*$/.test(s.slice(Math.max(0, k - 20), k))) {
+          for (k++; k < s.length && s[k] !== '/'; k++) { if (s[k] === '\\') k++; else if (s[k] === '[') { while (k < s.length && s[k] !== ']') { if (s[k] === '\\') k++; k++; } } }
+          continue;
+        }
+        if (c === '\'' || c === '"' || c === '`') { for (k++; k < s.length && s[k] !== c; k++) if (s[k] === '\\') k++; continue; }
+        if ('([{'.includes(c)) depth++;
+        else if (')]}'.includes(c)) { if (depth === 0) { out.push(s.slice(start, k)); return out; } depth--; }
+        else if (c === ',' && depth === 0) { out.push(s.slice(start, k)); start = k + 1; }
+      }
+      return out;
+    };
+    /** The names an argument gives: a text, a `text ${…}` (its own words), or each text of a ? : choice. */
+    const names = (a: string): string[] => {
+      const t = a.trim();
+      const one = /^'([^'\\]*)'$/.exec(t) ?? /^`([^`\\]*)`$/.exec(t);
+      if (one) return [one[1].replace(/\$\{[^}]*\}/g, 'X')];
+      let flat = '', d = 0;
+      for (let k = 0; k < t.length; k++) {
+        const c = t[k];
+        if (c === '\'') { let e = k + 1; while (e < t.length && t[e] !== '\'') { if (t[e] === '\\') e++; e++; } if (d === 0) flat += t.slice(k, e + 1); k = e; continue; }
+        if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--; else if (d === 0) flat += c;
+      }
+      return flat.includes('?') ? [...flat.matchAll(/[?:]\s*'([^'\\]*)'/g)].map((m) => m[1]) : [];
+    };
+    const titled = (l: string) => !l.split(' ').some((w, i) => (/^[a-z]/.test(w) && !(i > 0 && SMALL.has(w))) || /-[a-z]/.test(w));
     const bad: string[] = [];
     for (const f of files('src')) {
-      for (const m of readFileSync(f, 'utf8').matchAll(/\.edit\('([^'\\]*)'\s*,/g)) {
-        if (SCRATCH.has(m[1])) continue;
-        if (m[1].split(' ').some((w, i) => /^[a-z]/.test(w) && !(i > 0 && SMALL.has(w)))) bad.push(`${f}: ${m[1]}`);
+      const s = readFileSync(f, 'utf8');
+      const calls = [...s.matchAll(CALLS), ...(f.startsWith(join('src', 'ui')) ? s.matchAll(UI_CALLS) : [])];
+      for (const m of calls) {
+        for (const a of args(s, m.index! + m[0].length - 1)) {
+          for (const l of names(a)) {
+            // (a name starts with a capital: a lower-case text is a key, as in v === 'single' ? …)
+            if (SCRATCH.has(l) || OFFICE.has(l) || !/^[A-Z]/.test(l)) continue;
+            if (!titled(l)) bad.push(`${f}: ${l}`);
+          }
+        }
       }
     }
     expect(bad).toEqual([]);

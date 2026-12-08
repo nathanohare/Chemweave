@@ -911,7 +911,7 @@ export class SheetAnalysis {
       takeBack();
       let sheet: Sheet | undefined;
       const names = this.solverNames(s, m);
-      wb.edit(wantKeep || rows ? 'Solver' : 'Solver model', () => {
+      wb.edit(wantKeep || rows ? 'Solver' : 'Solver Model', () => {
         if (names) wb.setNames(names);
         if (wantKeep) keepAnswer(s, run);
         if (!rows) return;

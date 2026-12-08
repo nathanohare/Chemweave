@@ -24,7 +24,7 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
       const t = file.t;
       const sup = citeSuper(citeFormat(style, options));
       const runs = t.runs.map((r) => (r.obj !== undefined && t.objects[r.obj]?.kind === 'cite' && !!r.sup !== sup ? { ...r, sup: sup || undefined, sub: undefined } : r));
-      file.ed.update({ ...t, runs, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation style');
+      file.ed.update({ ...t, runs, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation Style');
       changed();
     },
     uses: () => citeCounts(file.t),
@@ -33,7 +33,7 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     warning: () => citationWarning(file.t),
     manager: {
       get: () => file.t.citeManager,
-      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Save citations for'); changed(); },
+      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Save Citations for'); changed(); },
     },
   };
 }
@@ -57,7 +57,7 @@ export function deckHolder(key: string, name: string, deck: Deck, design: boolea
     setStyle: (style, options) => {
       const next = { ...cur(), style, ...(Object.keys(options).length ? { options } : {}) };
       if (!Object.keys(options).length) delete next.options;
-      deck.setRefs(next, 'Citation style');
+      deck.setRefs(next, 'Citation Style');
       changed();
     },
     uses: () => slideUses(deck),

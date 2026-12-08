@@ -44,7 +44,7 @@ export class DashboardUi {
     this.wb.edit(label, () => s.setDashboard(d), this.view.place());
   }
 
-  private update(id: number, patch: Partial<Tile>, label = 'Change tile'): void {
+  private update(id: number, patch: Partial<Tile>, label = 'Change Tile'): void {
     this.view.dash.update(id, patch, label);
   }
 
@@ -205,7 +205,7 @@ export class DashboardUi {
   private static readonly LEVEL_NOTES: Partial<Record<ChartKind, string>> = {
     sankey: 'Check the columns for the rows to flow through, in table order: each becomes a column of nodes. On the dashboard, click a node or band to filter the other tiles by it.',
     treemap: 'Check the columns to break the total down by, in table order: the first makes the big boxes, the next the boxes inside them. On the dashboard, click a box to drill into it and filter the other tiles by it.',
-    decomp: 'Check the columns to split the total by, in table order: each is a level of the tree. On the dashboard, click a node to split it by the next level and filter the other tiles by it, and click it again to close it.',
+    decomp: 'Check the columns to split the total by, in table order: each is a level of the tree. On the dashboard, choosing a node splits it by the next level and filters the other tiles by it; choosing it again closes it.',
   };
 
   /** A tile with a chart of levels (Sankey chart, treemap or decomposition tree): its level columns, and the column weighing the rows. */
@@ -226,7 +226,7 @@ export class DashboardUi {
 
   clearFilters(): void {
     const d = this.dash;
-    if (d && hasFilters(d)) this.set(withoutFilters(d), 'Clear filters');
+    if (d && hasFilters(d)) this.set(withoutFilters(d), 'Clear Filters');
   }
 
   /** Right-click on the dashboard: the tile's commands, or adding tiles. */
@@ -282,7 +282,7 @@ export class DashboardUi {
   }
 
   private clearPick(t: ChartTile): void {
-    this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear chart filter');
+    this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear Chart Filter');
   }
 
   focusPanel(): void {
@@ -306,8 +306,8 @@ export class DashboardUi {
         this.set({ ...d, cols: n, tiles: d.tiles.map((x) => ({ ...x, w: Math.min(x.w, n), x: Math.min(x.x, Math.max(0, n - x.w)) })) }, 'Dashboard Columns');
       })));
       out.push(row('Row height', numberBox(d.rowH, (v) => v && this.set({ ...d, rowH: Math.max(20, v) }, 'Dashboard Row Height'), '', 'px')));
-      out.push(row('Gap', numberBox(d.gap, (v) => v !== undefined && this.set({ ...d, gap: Math.max(0, v) }, 'Dashboard gap'), '', 'px')));
-      out.push(row('Background', colour(d.background ?? '#f3f4f6', (v) => this.set({ ...d, background: v }, 'Dashboard background')), d.background ? button('Default', () => this.set({ ...d, background: undefined }, 'Dashboard background')) : null));
+      out.push(row('Gap', numberBox(d.gap, (v) => v !== undefined && this.set({ ...d, gap: Math.max(0, v) }, 'Dashboard Gap'), '', 'px')));
+      out.push(row('Background', colour(d.background ?? '#f3f4f6', (v) => this.set({ ...d, background: v }, 'Dashboard Background')), d.background ? button('Default', () => this.set({ ...d, background: undefined }, 'Dashboard Background')) : null));
       out.push(head('Add a tile'));
       const btns = document.createElement('div');
       btns.className = 'cp-buttons';
@@ -325,10 +325,10 @@ export class DashboardUi {
     }
 
     out.push(head(TILE_NAMES[t.kind]));
-    out.push(row('Title', text(t.title ?? '', (v) => this.update(t.id, { title: v || undefined }, 'Tile title'), t.kind === 'chart' ? 'none (the chart has its own)' : 'automatic')));
-    out.push(row('Place', numberBox(t.x + 1, (v) => v && this.update(t.id, { x: Math.max(0, Math.min(d.cols - t.w, Math.round(v) - 1)) }, 'Move tile'), '', 'across'), numberBox(t.y + 1, (v) => v && this.update(t.id, { y: Math.max(0, Math.round(v) - 1) }, 'Move tile'), '', 'down')));
-    out.push(row('Size', numberBox(t.w, (v) => v && this.update(t.id, { w: Math.max(1, Math.min(d.cols - t.x, Math.round(v))) }, 'Resize tile'), '', 'wide'), numberBox(t.h, (v) => v && this.update(t.id, { h: Math.max(1, Math.round(v)) }, 'Resize tile'), '', 'high')));
-    out.push(row('Fill', colour(t.fill ?? '#ffffff', (v) => this.update(t.id, { fill: v === '#ffffff' ? undefined : v }, 'Tile fill'))));
+    out.push(row('Title', text(t.title ?? '', (v) => this.update(t.id, { title: v || undefined }, 'Tile Title'), t.kind === 'chart' ? 'none (the chart has its own)' : 'automatic')));
+    out.push(row('Place', numberBox(t.x + 1, (v) => v && this.update(t.id, { x: Math.max(0, Math.min(d.cols - t.w, Math.round(v) - 1)) }, 'Move Tile'), '', 'across'), numberBox(t.y + 1, (v) => v && this.update(t.id, { y: Math.max(0, Math.round(v) - 1) }, 'Move Tile'), '', 'down')));
+    out.push(row('Size', numberBox(t.w, (v) => v && this.update(t.id, { w: Math.max(1, Math.min(d.cols - t.x, Math.round(v))) }, 'Resize Tile'), '', 'wide'), numberBox(t.h, (v) => v && this.update(t.id, { h: Math.max(1, Math.round(v)) }, 'Resize Tile'), '', 'high')));
+    out.push(row('Fill', colour(t.fill ?? '#ffffff', (v) => this.update(t.id, { fill: v === '#ffffff' ? undefined : v }, 'Tile Fill'))));
 
     const sourceRow = (src: Source | undefined, set: (s: Source) => void) => {
       const list = this.sources();
@@ -359,7 +359,7 @@ export class DashboardUi {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s } as Partial<KpiTile>)));
         out.push(row('Show the', select(AGGS.map((a) => [a, AGGREGATE_NAMES[a]]), t.agg, (v) => this.update(t.id, { agg: v as Aggregate } as Partial<KpiTile>))));
         out.push(row('Of', select(names, t.column ?? '', (v) => this.update(t.id, { column: v } as Partial<KpiTile>))));
-        out.push(row('Or a formula', text(t.formula ?? '', (v) => this.update(t.id, { formula: v ? (v.startsWith('=') ? v : '=' + v) : undefined } as Partial<KpiTile>, 'Tile formula'), '=AVERAGE(Sheet1!C2:C30)', true)));
+        out.push(row('Or a formula', text(t.formula ?? '', (v) => this.update(t.id, { formula: v ? (v.startsWith('=') ? v : '=' + v) : undefined } as Partial<KpiTile>, 'Tile Formula'), '=AVERAGE(Sheet1!C2:C30)', true)));
         out.push(row('Number format', text(t.numFmt ?? '', (v) => this.update(t.id, { numFmt: v || undefined } as Partial<KpiTile>), 'automatic')));
         out.push(row('Suffix', text(t.suffix ?? '', (v) => this.update(t.id, { suffix: v || undefined } as Partial<KpiTile>), ' %')));
         out.push(row('Target', numberBox(t.target, (v) => this.update(t.id, { target: v } as Partial<KpiTile>), 'none'), check(t.higherIsBetter !== false, (v) => this.update(t.id, { higherIsBetter: v ? undefined : false } as Partial<KpiTile>), 'Higher is better')));
@@ -373,7 +373,7 @@ export class DashboardUi {
             const next = (res?.names ?? []).filter((m) => (m === n ? v : shown.has(m)));
             // (an empty list would mean every column, so the last one stays checked)
             if (!next.length) { (box.querySelector('input') ?? box as HTMLInputElement).checked = true; return; }
-            this.update(t.id, { columns: next.length === res?.names.length ? undefined : next } as Partial<TableTile>, 'Table columns');
+            this.update(t.id, { columns: next.length === res?.names.length ? undefined : next } as Partial<TableTile>, 'Table Columns');
           }, n);
           out.push(row('', box));
         }
@@ -384,7 +384,7 @@ export class DashboardUi {
       case 'slicer': {
         out.push(sourceRow(t.source, (s) => this.update(t.id, { source: s, selected: undefined } as Partial<SlicerTile>)));
         const filterBy = row('Filter by', select(names, t.column, (v) => this.update(t.id, { column: v, selected: undefined } as Partial<SlicerTile>)));
-        addInfo(filterBy.firstElementChild, 'Click buttons on the tile to filter (click again to remove one).');
+        addInfo(filterBy.firstElementChild, 'Choose buttons on the tile to filter by them (choose one again to remove its filter).');
         out.push(filterBy);
         out.push(note(t.selected?.length ? `Showing only: ${t.selected.join(', ')}` : 'Showing everything.'));
         if (t.selected?.length) out.push(rowOf(button('Clear This Slicer', () => this.update(t.id, { selected: undefined } as Partial<SlicerTile>, 'Clear Slicer'))));
@@ -396,7 +396,7 @@ export class DashboardUi {
         out.push(row('Card width', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<GalleryTile>), '120', 'px')));
         const labels = new Set(t.labels ?? []);
         out.push(withInfo(head('Card Labels'), 'Choose the columns shown under each structure.'));
-        for (const [n] of names) if (n !== t.structure) out.push(row('', check(labels.has(n), (v) => this.update(t.id, { labels: (res?.names ?? []).filter((m) => (m === n ? v : labels.has(m))) } as Partial<GalleryTile>, 'Gallery labels'), n)));
+        for (const [n] of names) if (n !== t.structure) out.push(row('', check(labels.has(n), (v) => this.update(t.id, { labels: (res?.names ?? []).filter((m) => (m === n ? v : labels.has(m))) } as Partial<GalleryTile>, 'Gallery Labels'), n)));
         break;
       }
       case 'text': {
@@ -405,7 +405,7 @@ export class DashboardUi {
         ta.rows = 3;
         ta.className = 'cp-textarea';
         ta.addEventListener('keydown', (e) => e.stopPropagation());
-        ta.addEventListener('change', () => this.update(t.id, { text: ta.value } as Partial<TextTile>, 'Tile text'));
+        ta.addEventListener('change', () => this.update(t.id, { text: ta.value } as Partial<TextTile>, 'Tile Text'));
         out.push(ta);
         out.push(row('Size', numberBox(t.size, (v) => this.update(t.id, { size: v } as Partial<TextTile>), '16', 'px'), check(!!t.bold, (v) => this.update(t.id, { bold: v || undefined } as Partial<TextTile>), 'Bold')));
         out.push(row('Align', select([['left', 'Left'], ['center', 'Center'], ['right', 'Right']], t.align ?? 'left', (v) => this.update(t.id, { align: v as TextTile['align'] } as Partial<TextTile>))));

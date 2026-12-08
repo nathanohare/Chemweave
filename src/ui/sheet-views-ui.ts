@@ -38,7 +38,7 @@ export class SheetViews {
     if (!s || s.dashboard) return;
     const cur = s.viewOpts?.layout ?? 'normal';
     if (cur === which) return;
-    this.set(which === 'normal' ? 'Normal view' : which === 'pageLayout' ? 'Page Layout view' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
+    this.set(which === 'normal' ? 'Normal View' : which === 'pageLayout' ? 'Page Layout View' : 'Page Break Preview', { layout: which === 'normal' ? undefined : which });
     if (which === 'pageLayout' && (s.frozen.rows || s.frozen.cols)) this.host.flash('Frozen panes are not shown in Page Layout view; they return in Normal view.');
   }
 
@@ -76,7 +76,7 @@ export class SheetViews {
       if (!v) return;
       let to: Sheet | undefined;
       let active = new Map<Sheet, [number, number]>();
-      this.host.edit(`Show view: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); });
+      this.host.edit(`Show View: ${v.name}`, () => { ({ sheet: to, active } = applyView(wb, v)); });
       w.close();
       if (to) this.view.goSheet(wb.sheets.indexOf(to));
       const a = active.get(this.view.sheet!);

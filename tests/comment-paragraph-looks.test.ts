@@ -209,6 +209,6 @@ describe('a comment edited and left as it was makes no step (F3-R02)', () => {
     a.edit('ok', 0, null);
     expect(steps).toEqual([]);
     a.edit('hello there', undefined, null);
-    expect(steps).toEqual(['Edit comment']);
+    expect(steps).toEqual(['Edit Comment']);
   });
 });

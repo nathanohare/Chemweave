@@ -145,7 +145,7 @@ export class Toolbar {
     const t = pal.def.items.find((i) => i.name === this.current.get(pal.def.palette)) ?? pal.def.items[0];
     if (!t) return;
     pal.button.innerHTML = this.icon(pal.def, t.name);
-    this.titleTool(pal.button, t, `. Click again, or right-click, for all ${pal.def.title.toLowerCase()}`);
+    this.titleTool(pal.button, t, `. Choose it again, or right-click it, for all ${pal.def.title.toLowerCase()}`);
     pal.button.dataset.tool = t.name;
   }
 

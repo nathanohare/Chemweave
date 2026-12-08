@@ -147,7 +147,7 @@ export class DocFile {
     ed.onChange = (kind) => {
       if (kind === 'text') {
         const t = made(ed.t);
-        if (t) this.record(box, t, 'Edit text box');
+        if (t) this.record(box, t, 'Edit Text Box');
         ed.relayout();
       }
       this.listener(kind);
@@ -185,7 +185,7 @@ export class DocFile {
       if (kind === 'text') {
         const t = made(ed.t);
         const cur = this.t.objects[id];
-        if (t) this.record(box, t, cur?.kind === 'note' && cur.end ? 'Edit endnote' : 'Edit footnote');
+        if (t) this.record(box, t, cur?.kind === 'note' && cur.end ? 'Edit Endnote' : 'Edit Footnote');
         ed.relayout();
       }
       this.listener(kind);
@@ -230,7 +230,7 @@ export class DocFile {
     ed.onChange = (kind) => {
       if (kind === 'text') {
         const t = made(ed.t);
-        if (t) this.record(box, t, 'Edit table');
+        if (t) this.record(box, t, 'Edit Table');
         ed.relayout();
       }
       this.listener(kind);
@@ -300,7 +300,7 @@ export class DocFile {
       const objects = { ...before.objects };
       let next = nextObjectId(before);
       body = zonesAsBody(before, sec.hf, key, textW, () => { const id = next++; objects[id] = { kind: 'field', code: 'page' }; return id; });
-      this.ed.update(changeSection({ ...before, objects }, section, { hf: { ...sec.hf, bodies: { ...sec.hf.bodies, [key]: body } } }), kind === 'header' ? 'Edit header' : 'Edit footer');
+      this.ed.update(changeSection({ ...before, objects }, section, { hf: { ...sec.hf, bodies: { ...sec.hf.bodies, [key]: body } } }), kind === 'header' ? 'Edit Header' : 'Edit Footer');
       // refused (a protected document): no step was made, so there is nothing to type into
       if (this.t === before) return null;
     }
@@ -321,7 +321,7 @@ export class DocFile {
     ed.onChange = (k) => {
       if (k === 'text') {
         const t = made(ed.t);
-        if (t) this.record(box, t, kind === 'header' ? 'Edit header' : 'Edit footer');
+        if (t) this.record(box, t, kind === 'header' ? 'Edit Header' : 'Edit Footer');
         ed.relayout();
       }
       this.listener(k);

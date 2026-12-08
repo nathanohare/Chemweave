@@ -339,7 +339,7 @@ export class StylePanel {
     const kind = arrowKind(r);
     this.select('Type', kinds, kinds.some(([k]) => k === kind) ? kind : kinds[0][0], (v) => set('Arrow Type', (a) => ({ kind: v === drawnKind(a) ? undefined : v })));
     const shafts = r.equilibrium ? 'equilibrium' : r.shaftSpacing ? 'retro' : 'one';
-    this.select('Shafts', SHAFTS, shafts, (v) => set('Arrow shafts', (a) => {
+    this.select('Shafts', SHAFTS, shafts, (v) => set('Arrow Shafts', (a) => {
       const w = a.lineWidth ?? lw;
       if (v === 'equilibrium') return { equilibrium: true, shaftSpacing: undefined, headStyle: 'halfLeft', tailStyle: 'halfLeft', headType: 'solid', sweep: 0, bez: undefined };
       if (v === 'retro') return { equilibrium: false, shaftSpacing: w * 6, headStyle: 'full', tailStyle: 'none', headType: 'angle', headLength: w * 6, headWidth: w * 1.5, sweep: 0, bez: undefined };
@@ -348,18 +348,18 @@ export class StylePanel {
     if (!r.equilibrium) {
       const heads = isCurved(r) ? CURVED_HEADS : HEADS;
       this.select('Head', heads, r.headStyle, (v) => set('Arrowhead', () => ({ headStyle: v })));
-      this.select('Tail', heads, r.tailStyle, (v) => set('Arrow tail', () => ({ tailStyle: v })));
+      this.select('Tail', heads, r.tailStyle, (v) => set('Arrow Tail', () => ({ tailStyle: v })));
     }
-    this.select('Head shape', HEAD_TYPES, r.headType, (v) => set('Arrowhead shape', () => ({ headType: v })));
-    this.select('Line', LINES, r.line, (v) => set('Arrow line', () => ({ line: v })));
-    this.select('No-go', NO_GOS, r.noGo ? r.noGoKind ?? 'cross' : 'none', (v) => set('No-go arrow', () => ({ noGo: v !== 'none', noGoKind: v === 'hash' ? 'hash' : undefined })));
+    this.select('Head shape', HEAD_TYPES, r.headType, (v) => set('Arrowhead Shape', () => ({ headType: v })));
+    this.select('Line', LINES, r.line, (v) => set('Arrow Line', () => ({ line: v })));
+    this.select('No-go', NO_GOS, r.noGo ? r.noGoKind ?? 'cross' : 'none', (v) => set('No-Go Arrow', () => ({ noGo: v !== 'none', noGoKind: v === 'hash' ? 'hash' : undefined })));
     if (r.headType === 'solid' && (r.headStyle !== 'none' || r.tailStyle !== 'none')) {
       this.number('Head center (pt)', round(r.headLength * (r.headCenter ?? 0.75), 2), 0.25, 0, 100,
-        (v) => set('Arrowhead center', (a) => ({ headCenter: a.headLength > 0 ? Math.max(0, Math.min(1, v / a.headLength)) : undefined })),
+        (v) => set('Arrowhead Center', (a) => ({ headCenter: a.headLength > 0 ? Math.max(0, Math.min(1, v / a.headLength)) : undefined })),
         'Depth of the arrowhead\'s notch, measured from the tip. The full head length gives a plain triangle; less gives a swept-back head.');
     }
     if (!r.equilibrium && !r.shaftSpacing) {
-      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow connector', () => ({ elbow: v || undefined, sweep: 0, bez: undefined })));
+      this.check('Square bends (elbow)', !!r.elbow, (v) => set('Elbow Connector', () => ({ elbow: v || undefined, sweep: 0, bez: undefined })));
     }
     if (r.from || r.to) {
       const loose = (_a: Arrow) => ({ from: undefined, to: undefined } as Partial<Arrow>);
@@ -387,7 +387,7 @@ export class StylePanel {
       if (!now) opts.push(['path', `Own path (${(r.bez!.length + 1) / 3} curves)`]);
       this.select('Shape', opts, now ?? 'path', (v) => {
         if (v === 'path') return;
-        set(v === 'single' ? 'Single-curve arrow' : v === 's' ? 'S-shaped arrow' : v === 'u' ? 'U-turn arrow' : 'Loop arrow', (a) => {
+        set(v === 'single' ? 'Single-Curve Arrow' : v === 's' ? 'S-Shaped Arrow' : v === 'u' ? 'U-Turn Arrow' : 'Loop Arrow', (a) => {
           const side = firstBend(a);
           const patch: Partial<Arrow> = v === 'single' ? { bez: undefined, sweep: -side * 120 * DEG } : { sweep: 0, bez: shapeBez(v as 's' | 'u' | 'loop', side) };
           if (headBend(a) !== headBend({ ...a, ...patch })) Object.assign(patch, { headStyle: swapHalf(a.headStyle), tailStyle: swapHalf(a.tailStyle) });
@@ -398,20 +398,20 @@ export class StylePanel {
     const ef = arrowEllipseFrame(r);
     if (ef) {
       const ratio = (f: { u: Vec; v: Vec }) => Math.hypot(f.u.x, f.u.y) / Math.max(Math.hypot(f.v.x, f.v.y), 1e-6);
-      this.number('Width/Height (%)', Math.round(ratio(ef) * 100), 5, 10, 1000, (v) => set('Reshape arc', (a) => {
+      this.number('Width/Height (%)', Math.round(ratio(ef) * 100), 5, 10, 1000, (v) => set('Reshape Arc', (a) => {
         const f = arrowEllipseFrame(a);
         if (!f || !(v > 0)) return {};
         return ellipseArrow(f.c, mul(f.u, v / 100 / ratio(f)), f.v, f.t0, f.sweep);
       }), 'How wide the curve’s ellipse is for its height: 100 is a circle. Drag the diamonds on the selected arrow to reshape it.');
     }
     if (!r.equilibrium && !r.shaftSpacing && !r.elbow && !r.bez?.length) {
-      this.number('Curve (°)', round(r.sweep / DEG, 1), 5, -330, 330, (v) => set('Bend arrow', () => ({ sweep: v * DEG })),
+      this.number('Curve (°)', round(r.sweep / DEG, 1), 5, -330, 330, (v) => set('Bend Arrow', () => ({ sweep: v * DEG })),
         'Positive bends to the left of the arrow’s direction, negative to the right; 0 is straight.');
     }
-    this.number('Head length (pt)', round(r.headLength), 0.5, 0, 100, (v) => set('Arrowhead size', () => ({ headLength: v })));
-    this.number('Head width (pt)', round(r.headWidth), 0.25, 0, 100, (v) => set('Arrowhead size', () => ({ headWidth: v })));
-    this.number('Line width (pt)', round(r.lineWidth ?? lw), 0.1, 0.1, 20, (v) => set('Arrow line width', () => ({ lineWidth: Math.abs(v - lw) < 1e-9 ? undefined : v })));
-    this.color('Color', r.color, (v) => set('Arrow color', () => ({ color: v })));
+    this.number('Head length (pt)', round(r.headLength), 0.5, 0, 100, (v) => set('Arrowhead Size', () => ({ headLength: v })));
+    this.number('Head width (pt)', round(r.headWidth), 0.25, 0, 100, (v) => set('Arrowhead Size', () => ({ headWidth: v })));
+    this.number('Line width (pt)', round(r.lineWidth ?? lw), 0.1, 0.1, 20, (v) => set('Arrow Line Width', () => ({ lineWidth: Math.abs(v - lw) < 1e-9 ? undefined : v })));
+    this.color('Color', r.color, (v) => set('Arrow Color', () => ({ color: v })));
     // the dashed boxes for typing text above and below: shown on plain reaction arrows, and on any other straight arrow when asked
     if (this.reaction && arrows.every(canShowGuides)) {
       this.check('Show text guides', arrows.every((a) => guidesOn(a, this.doc)), (v) => this.reaction!.setGuides(arrows.map((a) => a.id), v), // (each arrow against its own default: review F332)
@@ -549,12 +549,12 @@ export class StylePanel {
       if (ff) {
         // a freeform (or ChemDraw curve): closed or open, smooth or with straight sides, through the same points
         const isFree = (x: Shape) => !!freeformPoints(x);
-        this.check('Closed', ff.closed, (v) => set(v ? 'Close shape' : 'Open shape', isFree, (x) => reshapeFreeform(x, { closed: v }) ?? {}));
-        this.check('Smooth', isSmoothPath(ff.pts), (v) => set(v ? 'Smooth shape' : 'Straighten shape', isFree, (x) => reshapeFreeform(x, { smooth: v }) ?? {}));
-      } else if (this.pickShape) this.shapePicker(own.id, (v) => set('Change shape', isGeo, () => ({ geo: v })));
+        this.check('Closed', ff.closed, (v) => set(v ? 'Close Shape' : 'Open Shape', isFree, (x) => reshapeFreeform(x, { closed: v }) ?? {}));
+        this.check('Smooth', isSmoothPath(ff.pts), (v) => set(v ? 'Smooth Shape' : 'Straighten Shape', isFree, (x) => reshapeFreeform(x, { smooth: v }) ?? {}));
+      } else if (this.pickShape) this.shapePicker(own.id, (v) => set('Change Shape', isGeo, () => ({ geo: v })));
       else {
         const opts = [...(own.icon ? [own] : []), ...GEOS].map((g): Opt<string> => [g.id, `${g.name} (${g.group.toLowerCase()})`]);
-        this.select('Shape', opts, own.id, (v) => set('Change shape', isGeo, () => ({ geo: v })));
+        this.select('Shape', opts, own.id, (v) => set('Change Shape', isGeo, () => ({ geo: v })));
       }
     }
     const lined = (x: Shape) => x.kind !== 'symbol' && x.kind !== 'ring';
@@ -567,12 +567,12 @@ export class StylePanel {
       // a ring fill has no line of its own: its colour unless chosen is the soft blue
       const ringOnly = shapes.every((x) => x.kind === 'ring');
       if (f.filled) {
-        this.color(f.fill === 'gradient' ? 'From color' : 'Fill color', f.fillColor, (v) => set('Fill color', fillable, (x) => (x.kind === 'ring' && !v ? { fillColor: undefined, color: undefined } : { fillColor: v })),
+        this.color(f.fill === 'gradient' ? 'From color' : 'Fill color', f.fillColor, (v) => set('Fill Color', fillable, (x) => (x.kind === 'ring' && !v ? { fillColor: undefined, color: undefined } : { fillColor: v })),
           ringOnly ? 'Soft blue' : 'Same as the line', ringOnly ? RING_FILL_COLOUR : f.color ?? '#000000');
       }
       if (f.filled && f.fill === 'gradient') {
-        this.color('To color', f.fill2, (v) => set('Gradient color', fillable, () => ({ fill2: v })), 'White', '#ffffff');
-        this.select('Direction', GRAD_DIRS, f.gradRadial ? 'radial' : String(f.gradAngle ?? 90), (v) => set('Gradient direction', fillable, () => (v === 'radial' ? { gradRadial: true } : { gradRadial: undefined, gradAngle: Number(v) })));
+        this.color('To color', f.fill2, (v) => set('Gradient Color', fillable, () => ({ fill2: v })), 'White', '#ffffff');
+        this.select('Direction', GRAD_DIRS, f.gradRadial ? 'radial' : String(f.gradAngle ?? 90), (v) => set('Gradient Direction', fillable, () => (v === 'radial' ? { gradRadial: true } : { gradRadial: undefined, gradAngle: Number(v) })));
       }
       const see = any((x) => x.kind === 'geo' || x.kind === 'ring');
       if (f.filled && see) {
@@ -583,16 +583,16 @@ export class StylePanel {
       this.patternPicker('Pattern', f.pattern ?? 'none', (v) => set('Pattern', fillable, () => ({ pattern: v === 'none' ? undefined : (v as Pattern) })));
       if (f.pattern === 'dots' || f.pattern === 'dense-dots') {
         const ring = f.kind === 'ring';
-        this.densityPicker(patternSpacing(f), ring, (gap) => set('Dot density', fillable, () => ({ pattern: 'dots', patternSize: gap })));
+        this.densityPicker(patternSpacing(f), ring, (gap) => set('Dot Density', fillable, () => ({ pattern: 'dots', patternSize: gap })));
       }
       if (f.pattern) {
-        this.color('Pattern color', f.patternColor, (v) => set('Pattern color', fillable, () => ({ patternColor: v })),
+        this.color('Pattern color', f.patternColor, (v) => set('Pattern Color', fillable, () => ({ patternColor: v })),
           f.kind === 'ring' ? 'Light gray' : 'Same as the line', f.kind === 'ring' ? RING_PATTERN_COLOUR : f.color ?? '#000000');
-        this.number('Pattern Transparency (%)', Math.round((f.patternTransparency ?? 0) * 100), 5, 0, 100, (v) => set('Pattern transparency', fillable, () => ({ patternTransparency: v ? v / 100 : undefined })),
+        this.number('Pattern Transparency (%)', Math.round((f.patternTransparency ?? 0) * 100), 5, 0, 100, (v) => set('Pattern Transparency', fillable, () => ({ patternTransparency: v ? v / 100 : undefined })),
           'How much shows through the lines or dots: 0 is solid');
-        this.number('Pattern spacing (pt)', round(patternSpacing(f)), 0.25, 0.5, 40, (v) => set('Pattern spacing', fillable, () => ({ patternSize: v })), 'How far apart the lines or dots are');
+        this.number('Pattern spacing (pt)', round(patternSpacing(f)), 0.25, 0.5, 40, (v) => set('Pattern Spacing', fillable, () => ({ patternSize: v })), 'How far apart the lines or dots are');
         const ring = any((x) => x.kind === 'ring' && !!x.pattern);
-        if (ring) this.check('Pattern under double bonds', !ring.patternClear, (v) => set('Pattern under double bonds', (x) => x.kind === 'ring', () => ({ patternClear: v ? undefined : true })),
+        if (ring) this.check('Pattern under double bonds', !ring.patternClear, (v) => set('Pattern Under Double Bonds', (x) => x.kind === 'ring', () => ({ patternClear: v ? undefined : true })),
           'Run the lines or dots up to the bonds and under the double bonds; clear to keep them clear of the bonds and labels');
       }
     }
@@ -603,23 +603,23 @@ export class StylePanel {
       const dist = (x: Shape) => (x.kind === 'ring' ? ringShadowSize(x, this.doc.style.bondLength) : x.shadowSize ?? Math.max(2, 0.04 * Math.min(Math.abs(x.x2 - x.x1), Math.abs(x.y2 - x.y1))));
       const look = shadowLook(sh, dist(sh));
       this.group('Shadow', sh.shadow ? `${Math.round(look.opacity * 100)}%${look.blur ? ', blurred' : ''}` : 'off', () => {
-        this.check('Shadow', !!sh.shadow, (v) => set(sh.kind === 'ring' ? 'Ring fill shadow' : 'Shadow', shaded, () => ({ shadow: v || undefined })), 'A drop shadow, down and to the right unless you choose another way');
+        this.check('Shadow', !!sh.shadow, (v) => set(sh.kind === 'ring' ? 'Ring Fill Shadow' : 'Shadow', shaded, () => ({ shadow: v || undefined })), 'A drop shadow, down and to the right unless you choose another way');
         if (sh.shadow) this.shadowRows({ ...look }, 'pt', (p) => set('Shadow', shaded, () => ({
           ...(p.colour !== undefined ? { shadowColor: p.colour === '#000000' ? undefined : p.colour } : {}), ...(p.opacity !== undefined ? { shadowOpacity: p.opacity } : {}),
           ...(p.angle !== undefined ? { shadowAngle: p.angle === 45 ? undefined : p.angle } : {}), ...(p.distance !== undefined ? { shadowSize: p.distance } : {}), ...(p.blur !== undefined ? { shadowBlur: p.blur || undefined } : {}),
         })));
         // fused ring fills cast one shadow round their outer edge unless asked for one between them
         const ring = any((x) => x.kind === 'ring' && !!x.shadow);
-        if (ring) this.check('Shadow between fused rings', !!ring.shadowBetween, (v) => set('Shadow between fused rings', (x) => x.kind === 'ring', () => ({ shadowBetween: v || undefined })),
+        if (ring) this.check('Shadow between fused rings', !!ring.shadowBetween, (v) => set('Shadow Between Fused Rings', (x) => x.kind === 'ring', () => ({ shadowBetween: v || undefined })),
           'Each ring casts its own shadow, onto the rings fused to it too; clear for one shadow around the outer edge');
       });
     }
     if (geo) {
-      this.select('Horizontal Alignment', JUSTIFY, geo.textAlign ?? 'center', (v) => set('Text alignment', isGeo, () => ({ textAlign: v === 'center' ? undefined : v })));
-      this.select('Vertical Alignment', VALIGN, geo.textValign ?? 'middle', (v) => set('Text alignment', isGeo, () => ({ textValign: v === 'middle' ? undefined : v })));
+      this.select('Horizontal Alignment', JUSTIFY, geo.textAlign ?? 'center', (v) => set('Text Alignment', isGeo, () => ({ textAlign: v === 'center' ? undefined : v })));
+      this.select('Vertical Alignment', VALIGN, geo.textValign ?? 'middle', (v) => set('Text Alignment', isGeo, () => ({ textValign: v === 'middle' ? undefined : v })));
     }
     const br = any((x) => x.kind === 'bracket');
-    if (br) this.select('Bracket', BRACKETS, br.bracket ?? 'square', (v) => set('Bracket shape', (x) => x.kind === 'bracket', () => ({ bracket: v })));
+    if (br) this.select('Bracket', BRACKETS, br.bracket ?? 'square', (v) => set('Bracket Shape', (x) => x.kind === 'bracket', () => ({ bracket: v })));
     const mate = br && this.bracketPartner?.state();
     if (mate) {
       const row = document.createElement('div');
@@ -647,7 +647,7 @@ export class StylePanel {
     }
     if (l || box) this.subheading('Border');
     if (shapes.some((x) => x.kind !== 'ring')) this.color(f?.filled && f.fillColor ? 'Line color' : 'Color', s.color, (v) => set('Color', (x) => x.kind !== 'ring', () => ({ color: v })));
-    if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
+    if (geo) this.number('Outline (pt)', round(geo.lineWidth ?? (geo.bold ? lw * 2.5 : lw)), 0.25, 0, 50, (v) => set('Outline Width', isGeo, () => ({ lineWidth: v, bold: undefined })), '0 for no outline');
     if (l) {
       this.check('Dashed', !!l.dashed && !l.dotted, (v) => set('Dashed', lined, () => ({ dashed: v, dotted: false })));
       if (l.kind === 'line') this.check('Dotted', !!l.dotted, (v) => set('Dotted', (x) => x.kind === 'line', () => ({ dotted: v, dashed: v })));
@@ -655,15 +655,15 @@ export class StylePanel {
     }
     if (box) {
       const isBox = (x: Shape) => x.kind === 'rect';
-      this.check('Round corners', !!box.rounded, (v) => set('Round corners', isBox, () => ({ rounded: v })));
-      if (box.rounded) this.number('Corner radius (pt)', round(box.radius ?? 6 * lw), 0.5, 0, 200, (v) => set('Corner radius', isBox, () => ({ radius: v })));
+      this.check('Round corners', !!box.rounded, (v) => set('Round Corners', isBox, () => ({ rounded: v })));
+      if (box.rounded) this.number('Corner radius (pt)', round(box.radius ?? 6 * lw), 0.5, 0, 200, (v) => set('Corner Radius', isBox, () => ({ radius: v })));
       this.check('Shadow', !!box.shadow, (v) => set('Shadow', isBox, () => ({ shadow: v })));
-      if (box.shadow) this.number('Shadow size (pt)', round(box.shadowSize ?? 4 * lw), 0.5, 0, 100, (v) => set('Shadow size', isBox, () => ({ shadowSize: v })));
+      if (box.shadow) this.number('Shadow size (pt)', round(box.shadowSize ?? 4 * lw), 0.5, 0, 100, (v) => set('Shadow Size', isBox, () => ({ shadowSize: v })));
     }
     if (oval && !box) {
       const isOval = (x: Shape) => x.kind === 'oval';
       this.check('Shadow', !!oval.shadow, (v) => set('Shadow', isOval, () => ({ shadow: v || undefined })));
-      if (oval.shadow) this.number('Shadow size (pt)', round(oval.shadowSize ?? 4 * lw), 0.5, 0, 100, (v) => set('Shadow size', isOval, () => ({ shadowSize: v })));
+      if (oval.shadow) this.number('Shadow size (pt)', round(oval.shadowSize ?? 4 * lw), 0.5, 0, 100, (v) => set('Shadow Size', isOval, () => ({ shadowSize: v })));
     }
   }
 
@@ -1116,11 +1116,11 @@ export class StylePanel {
       const seen = new Set<number>();
       let n = f.captions.length + f.arrows.length + f.shapes.length;
       for (const id of f.atoms) if (this.doc.atoms.has(id) && !seen.has(id)) { n++; for (const a of this.doc.fragmentOf(id)) seen.add(a); }
-      this.check('Fit to Contents', f.fit, (v) => (v ? this.frames?.fit(sh.id) : set('Stop fitting frame', { fit: false })),
+      this.check('Fit to Contents', f.fit, (v) => (v ? this.frames?.fit(sh.id) : set('Stop Fitting Frame', { fit: false })),
         `${f.fit ? 'Follows' : 'Surrounds'} ${n} ${n === 1 ? 'object' : 'objects'} (structures, text, arrows, shapes). ${about}`);
-      this.number('Horizontal Padding (pt)', round(f.padX, 10), 0.5, 0, 500, (v) => set('Frame gap', { padX: v }),
+      this.number('Horizontal Padding (pt)', round(f.padX, 10), 0.5, 0, 500, (v) => set('Frame Gap', { padX: v }),
         'Space between the frame and what it surrounds, left and right.');
-      this.number('Vertical Padding (pt)', round(f.padY, 10), 0.5, 0, 500, (v) => set('Frame gap', { padY: v }),
+      this.number('Vertical Padding (pt)', round(f.padY, 10), 0.5, 0, 500, (v) => set('Frame Gap', { padY: v }),
         'Space between the frame and what it surrounds, above and below.');
     }
     if (!f || !f.fit) {
@@ -1174,7 +1174,7 @@ export class StylePanel {
     }
     else if (pics.length === 1 && p.px) this.note(/^data:image\/(svg|x-emf)/.test(p.src ?? '') ? pictureType(p.src) : `${pictureType(p.src)}, ${p.px.w} × ${p.px.h} pixels`);
     // sizes change from the top left corner, as in PowerPoint's size boxes
-    const size = (w: number | null, h: number | null) => set('Resize picture', (x) => {
+    const size = (w: number | null, h: number | null) => set('Resize Picture', (x) => {
       const b = box(x);
       let nw = w ?? b.w, nh = h ?? b.h;
       if (this.keepProportions && w !== null && h === null) nh = b.h * (w / b.w);
@@ -1201,7 +1201,7 @@ export class StylePanel {
     const c = p.crop ?? { l: 0, t: 0, r: 0, b: 0 };
     const sides: [keyof typeof c, string][] = [['l', 'Crop left (%)'], ['t', 'Crop top (%)'], ['r', 'Crop right (%)'], ['b', 'Crop bottom (%)']];
     for (const [k, label] of sides) {
-      this.number(label, round(c[k] * 100, 10), 1, 0, 98, (v) => set('Crop picture', (x) => cropTo(x, { ...(x.crop ?? { l: 0, t: 0, r: 0, b: 0 }), [k]: v / 100 })),
+      this.number(label, round(c[k] * 100, 10), 1, 0, 98, (v) => set('Crop Picture', (x) => cropTo(x, { ...(x.crop ?? { l: 0, t: 0, r: 0, b: 0 }), [k]: v / 100 })),
         'How much of the picture is cut off on this side, as a percentage of its full width or height.');
     }
     this.pictureLook(pics);
@@ -1218,11 +1218,11 @@ export class StylePanel {
     const plain = pics.filter((x) => !x.video);
     if (plain.length) button('Picture Format…', 'Brightness, contrast, sharpen, recolor, transparency, Remove Background, crop to a shape or proportions (saved as PowerPoint\'s own settings)', () => this.formatPicture());
     if (pics.length === 1) button('Crop', 'Drag the black handles to cut the edges off; Esc when done', () => this.cropWithMouse(p.id));
-    if (pics.some((x) => x.crop)) button('Uncrop', 'Show the whole picture again', () => set('Uncrop picture', (x) => cropTo(x, { l: 0, t: 0, r: 0, b: 0 })));
+    if (pics.some((x) => x.crop)) button('Uncrop', 'Show the whole picture again', () => set('Uncrop Picture', (x) => cropTo(x, { l: 0, t: 0, r: 0, b: 0 })));
     // only pictures made of pixels have a background to take out
     const bitmaps = pics.filter((x) => x.src && !/^data:image\/(svg|x-emf|x-wmf)/.test(x.src));
     if (bitmaps.length) button('Remove White…', 'Make the white background see-through (a logo or a picture of a structure on white)', () => this.removeWhite(bitmaps.map((x) => x.id)));
-    button('Original Size', 'Its own size: 96 pixels to the inch, as in PowerPoint', () => set('Picture size', (x) => {
+    button('Original Size', 'Its own size: 96 pixels to the inch, as in PowerPoint', () => set('Picture Size', (x) => {
       const bx = box(x), cc = x.crop ?? { l: 0, t: 0, r: 0, b: 0 };
       if (!x.px) return {};
       return { x2: bx.x1 + x.px.w * 0.75 * (1 - cc.l - cc.r), y2: bx.y1 + x.px.h * 0.75 * (1 - cc.t - cc.b) };
@@ -1262,15 +1262,15 @@ export class StylePanel {
     if (preset === 'custom') opts.push(['custom', 'Custom']);
     this.select('Frame style', opts, preset, (v) => {
       const p = PICTURE_STYLES.find((x) => x.id === v);
-      if (p) setLook('Picture style', () => p.look && { ...p.look });
+      if (p) setLook('Picture Style', () => p.look && { ...p.look });
     });
-    this.number('Frame line (pt)', look.line ?? 0, 0.5, 0, 72, (v) => setLook('Picture frame', (l) => ({ ...l, line: v })),
+    this.number('Frame line (pt)', look.line ?? 0, 0.5, 0, 72, (v) => setLook('Picture Frame', (l) => ({ ...l, line: v })),
       'The width of the line around the picture; 0 for none.');
-    if (look.line) this.color('Frame color', look.lineColor, (v) => setLook('Picture frame color', (l) => ({ ...l, lineColor: v ?? '#000000' })));
-    this.number('Rounded corners (%)', round((look.round ?? 0) * 100, 10), 1, 0, 50, (v) => setLook('Rounded corners', (l) => ({ ...l, round: v / 100 })),
+    if (look.line) this.color('Frame color', look.lineColor, (v) => setLook('Picture Frame Color', (l) => ({ ...l, lineColor: v ?? '#000000' })));
+    this.number('Rounded corners (%)', round((look.round ?? 0) * 100, 10), 1, 0, 50, (v) => setLook('Rounded Corners', (l) => ({ ...l, round: v / 100 })),
       'How round the corners are, as a percentage of the shorter side (50 makes a circle or a pill).');
     this.select<'none' | 'soft' | 'hard'>('Shadow', [['none', 'None'], ['soft', 'Soft'], ['hard', 'Hard']], look.shadow ?? 'none',
-      (v) => setLook('Picture shadow', (l) => ({ ...l, shadow: v === 'none' ? undefined : v })));
+      (v) => setLook('Picture Shadow', (l) => ({ ...l, shadow: v === 'none' ? undefined : v })));
   }
 
   // ------------------------------------------------------------------ tables
@@ -1305,28 +1305,28 @@ export class StylePanel {
     };
     const r = cell?.r ?? t.rows.length - 1, c = cell?.c ?? t.cols.length - 1;
     buttons([
-      ['Insert Row Above', 'Put a new row above this one', cell ? () => set('Add table row', insertRow(t, r), { r: r + 1, c }) : null],
-      ['Insert Row Below', 'Put a new row below this one', () => set('Add table row', insertRow(t, r + 1), { r: r + 1, c })],
-      ['Delete Row', 'Delete this row', cell && t.rows.length > 1 ? () => set('Delete table row', deleteRow(t, r), { r: Math.min(r, t.rows.length - 2), c }) : null],
+      ['Insert Row Above', 'Put a new row above this one', cell ? () => set('Add Table Row', insertRow(t, r), { r: r + 1, c }) : null],
+      ['Insert Row Below', 'Put a new row below this one', () => set('Add Table Row', insertRow(t, r + 1), { r: r + 1, c })],
+      ['Delete Row', 'Delete this row', cell && t.rows.length > 1 ? () => set('Delete Table Row', deleteRow(t, r), { r: Math.min(r, t.rows.length - 2), c }) : null],
     ]);
     buttons([
-      ['Insert Column Left', 'Put a new column to the left of this one', cell ? () => set('Add table column', insertColumn(t, c), { r, c: c + 1 }) : null],
-      ['Insert Column Right', 'Put a new column to the right of this one', () => set('Add table column', insertColumn(t, c + 1), { r, c: c + 1 })],
-      ['Delete Column', 'Delete this column', cell && t.cols.length > 1 ? () => set('Delete table column', deleteColumn(t, c), { r, c: Math.min(c, t.cols.length - 2) }) : null],
+      ['Insert Column Left', 'Put a new column to the left of this one', cell ? () => set('Add Table Column', insertColumn(t, c), { r, c: c + 1 }) : null],
+      ['Insert Column Right', 'Put a new column to the right of this one', () => set('Add Table Column', insertColumn(t, c + 1), { r, c: c + 1 })],
+      ['Delete Column', 'Delete this column', cell && t.cols.length > 1 ? () => set('Delete Table Column', deleteColumn(t, c), { r, c: Math.min(c, t.cols.length - 2) }) : null],
     ]);
-    this.number('Heading rows', t.head, 1, 0, t.rows.length, (v) => set('Table headings', { ...t, head: Math.round(v) }),
+    this.number('Heading rows', t.head, 1, 0, t.rows.length, (v) => set('Table Headings', { ...t, head: Math.round(v) }),
       'How many rows at the top are headings; in the ACS style a rule goes under them.');
     // a PowerPoint table style, or plain rules (ACS, a grid or none)
     const styleNow = slideTableStyle(t.style)?.id ?? `lines-${t.lines}`;
     const styles: Opt<string>[] = [...TABLE_LINES.map(([k, label]): Opt<string> => [`lines-${k}`, `No style: ${/^[A-Z]{2}/.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1)}`]), ...SLIDE_TABLE_STYLES.map((x): Opt<string> => [x.id, x.name])];
     this.select('Table style', styles, styleNow, (v) => {
-      if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
-      else set('Table style', { ...t, style: v });
+      if (v.startsWith('lines-')) { const { style: _, ...rest } = t; set('Table Style', { ...rest, lines: v.slice(6) as TableData['lines'] }); }
+      else set('Table Style', { ...t, style: v });
     });
     if (slideTableStyle(t.style)) {
       // PowerPoint's Table Style Options
       const o = lookOf(t);
-      const opt = (label: string, on: boolean, f: (v: boolean) => TableData, help: string) => this.check(label, on, (v) => set('Table style options', f(v)), help);
+      const opt = (label: string, on: boolean, f: (v: boolean) => TableData, help: string) => this.check(label, on, (v) => set('Table Style Options', f(v)), help);
       const flag = (k: 'total' | 'bandRows' | 'firstCol' | 'lastCol' | 'bandCols') => (v: boolean): TableData => ({ ...t, look: { ...t.look, [k]: v } });
       opt('Header row', o.header, (v) => ({ ...t, head: v ? Math.max(1, t.head) : 0 }), 'The first row in the style’s strong color, its text bold');
       opt('Total row', o.total, flag('total'), 'The last row set off with a line above it, its text bold');
@@ -1337,24 +1337,24 @@ export class StylePanel {
     }
     if (cell) {
       const colAlign = t.align?.[cell.c] ?? (cell.c === 0 ? 'left' : 'center');
-      this.select('Column Alignment', JUSTIFY, colAlign === 'justify' ? 'left' : colAlign, (v) => set('Column alignment', setColumnAlign(t, cell.c, v)));
-      this.number('Column width (pt)', round(t.cols[cell.c], 10), 1, 4, 2000, (v) => set('Column width', setColumnWidth(t, cell.c, v)),
+      this.select('Column Alignment', JUSTIFY, colAlign === 'justify' ? 'left' : colAlign, (v) => set('Column Alignment', setColumnAlign(t, cell.c, v)));
+      this.number('Column width (pt)', round(t.cols[cell.c], 10), 1, 4, 2000, (v) => set('Column Width', setColumnWidth(t, cell.c, v)),
         'You can also drag the handle at the right of the text box while typing in a cell.');
-      this.whole('Cell spans (columns)', spanOf(t, cell.r, cell.c), 1, t.cols.length - cell.c, (v) => set('Join table cells', setSpan(t, cell.r, cell.c, v)),
+      this.whole('Cell spans (columns)', spanOf(t, cell.r, cell.c), 1, t.cols.length - cell.c, (v) => set('Join Table Cells', setSpan(t, cell.r, cell.c, v)),
         'Join this cell with the ones to its right, for a heading over several columns.');
-      this.whole('Cell spans (rows)', rowSpanOf(t, cell.r, cell.c), 1, t.rows.length - cell.r, (v) => set('Join table cells', setRowSpan(t, cell.r, cell.c, v)),
+      this.whole('Cell spans (rows)', rowSpanOf(t, cell.r, cell.c), 1, t.rows.length - cell.r, (v) => set('Join Table Cells', setRowSpan(t, cell.r, cell.c, v)),
         'Join this cell with the ones under it (a vertical merge), for a label beside several rows.');
       buttons([
-        ['Merge Right', 'Join this cell with the one to its right; their text goes together', canMerge(t, cell.r, cell.c, 'right') ? () => set('Merge cells', mergeRight(t, cell.r, cell.c), cell) : null],
-        ['Merge Down', 'Join this cell with the one below it; their text goes together', canMerge(t, cell.r, cell.c, 'down') ? () => set('Merge cells', mergeDown(t, cell.r, cell.c), cell) : null],
-        ['Split Cells', 'Split a joined cell back into single cells', spanOf(t, cell.r, cell.c) > 1 || rowSpanOf(t, cell.r, cell.c) > 1 ? () => set('Split cell', splitCell(t, cell.r, cell.c), cell) : null],
+        ['Merge Right', 'Join this cell with the one to its right; their text goes together', canMerge(t, cell.r, cell.c, 'right') ? () => set('Merge Cells', mergeRight(t, cell.r, cell.c), cell) : null],
+        ['Merge Down', 'Join this cell with the one below it; their text goes together', canMerge(t, cell.r, cell.c, 'down') ? () => set('Merge Cells', mergeDown(t, cell.r, cell.c), cell) : null],
+        ['Split Cells', 'Split a joined cell back into single cells', spanOf(t, cell.r, cell.c) > 1 || rowSpanOf(t, cell.r, cell.c) > 1 ? () => set('Split Cell', splitCell(t, cell.r, cell.c), cell) : null],
       ]);
       const own = t.rows[cell.r][cell.c]?.fill;
-      this.color('Cell color', own, (v) => set('Cell color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
+      this.color('Cell color', own, (v) => set('Cell Color', { ...t, rows: t.rows.map((row, rr) => rr !== cell.r ? row : row.map((x, cc) => { if (cc !== cell.c) return x; const { fill: _, ...rest } = x; return v ? { ...rest, fill: v } : rest; })) }),
         undefined, slideCellLook(t, cell.r, cell.c)?.fill);
     }
     const size = t.size ?? this.doc.style.captionSize;
-    this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table text size', resizeTableText(t, v)),
+    this.number('Text size (pt)', round(size, 10), 0.5, 1, 200, (v) => set('Table Text Size', resizeTableText(t, v)),
       'Changes all the table’s text; the footnotes are set a little smaller. Double-click a cell to change part of it.');
     this.color('Line color', s.color, (v) => this.edit('Table Line Color', () => this.doc.updateShape(s.id, { color: v })));
     buttons([
@@ -1362,7 +1362,7 @@ export class StylePanel {
       [t.notes ? 'Edit Footnotes' : 'Add Footnotes', 'Notes under the table, such as “a Isolated yield.”', () => hooks.edit(s.id, 'notes')],
     ]);
     buttons([
-      ['Fit Columns to Text', 'Make each column as wide as its longest line', () => set('Fit table columns', fitColumns(t, hooks.measure, this.doc.style.captionSize))],
+      ['Fit Columns to Text', 'Make each column as wide as its longest line', () => set('Fit Table Columns', fitColumns(t, hooks.measure, this.doc.style.captionSize))],
     ]);
   }
 
@@ -1374,7 +1374,7 @@ export class StylePanel {
     const set = (label: string, patch: (x: Caption) => Partial<Caption>) => this.edit(label, () => { for (const x of caps) this.doc.updateCaption(x.id, patch(x)); });
     this.heading(caps.length > 1 ? `${caps.length} captions` : 'Caption');
     const size = c.runs[0]?.size ?? def;
-    this.number('Text size (pt)', round(size, 10), 1, 1, 200, (v) => set('Text size', (x) => ({ runs: x.runs.map((r) => ({ ...r, size: v })) })),
+    this.number('Text size (pt)', round(size, 10), 1, 1, 200, (v) => set('Text Size', (x) => ({ runs: x.runs.map((r) => ({ ...r, size: v })) })),
       'Changes the whole caption; double-click a caption to change part of it.');
     const all = (k: 'bold' | 'italic' | 'formula') => caps.every((x) => x.runs.every((r) => r[k] || !r.text.trim()));
     const whole = (label: string, k: 'bold' | 'italic' | 'formula') =>
@@ -1383,7 +1383,7 @@ export class StylePanel {
     whole('Italic', 'italic');
     whole('Formula style (CH₃, NH₄⁺)', 'formula');
     this.select('Alignment', JUSTIFY, c.justify, (v) => set('Justification', () => ({ justify: v })));
-    this.color('Color', c.runs[0]?.color, (v) => set('Text color', (x) => ({ runs: x.runs.map((r) => ({ ...r, color: v })) })));
+    this.color('Color', c.runs[0]?.color, (v) => set('Text Color', (x) => ({ runs: x.runs.map((r) => ({ ...r, color: v })) })));
     this.chemControls(caps);
     this.attachControls(caps);
   }
@@ -1432,7 +1432,7 @@ export class StylePanel {
     // text beside a structure lines up towards it; above and below, centred (Line up changes it back)
     if (tied.every((x) => x.attach!.role !== 'descriptors')) {
       const roles = new Set(tied.map((x) => x.attach!.role));
-      this.select<'label' | 'caption'>('Kind', TIED_KINDS, roles.size === 1 ? a.role as 'label' | 'caption' : 'caption', (v) => this.edit(v === 'label' ? 'Make ID label' : 'Make caption', () => {
+      this.select<'label' | 'caption'>('Kind', TIED_KINDS, roles.size === 1 ? a.role as 'label' | 'caption' : 'caption', (v) => this.edit(v === 'label' ? 'Make ID Label' : 'Make Caption', () => {
         for (const x of tied) this.doc.updateCaption(x.id, { attach: { ...x.attach!, role: v } });
       }));
     }
@@ -1493,10 +1493,10 @@ export class StylePanel {
       const kind = a.attach === 'Unspecified' || a.attach === 'Diamond' ? 'Numbered' : a.attach;
       const kinds: Opt<string>[] = [['Wavy', 'Wavy bond'], ['Star', 'Star (*)'], ['Numbered', 'Numbered (diamond)']];
       if (!kinds.some(([v]) => v === kind)) kinds.push([kind, kind]);
-      this.select('Kind', kinds, kind, (v) => set('Attachment point', v === 'Numbered'
+      this.select('Kind', kinds, kind, (v) => set('Attachment Point', v === 'Numbered'
         ? { attach: 'Unspecified', attachNum: a.attachNum ?? nextNumber(this.doc, a.id, (x) => (x.attach ? x.attachNum : undefined)) }
         : { attach: v, attachNum: undefined }));
-      if (kind === 'Numbered') this.whole('Number', a.attachNum ?? 0, 0, 99, (v) => set('Attachment number', { attachNum: v || undefined }),
+      if (kind === 'Numbered') this.whole('Number', a.attachNum ?? 0, 0, 99, (v) => set('Attachment Number', { attachNum: v || undefined }),
         'The number in the black diamond; 0 for none.');
       return;
     }
@@ -1504,8 +1504,8 @@ export class StylePanel {
     this.text('Label', a.label ?? '', a.z === 6 ? 'carbon (no label)' : 'automatic', (v) => this.edit('Label', () => this.applyLabel(a.id, v)),
       'Type a label (O, NH₂, OTBS, CO₂Et…); leave empty for a plain carbon.');
     this.whole('Charge', a.charge, -8, 8, (v) => this.edit('Charge', () => this.setCharge(a.id, v)));
-    this.color('Color', a.color, (v) => set('Atom color', { color: v }));
-    this.color('Highlight', a.highlight, (v) => { set(v ? 'Highlight' : 'Remove highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
+    this.color('Color', a.color, (v) => set('Atom Color', { color: v }));
+    this.color('Highlight', a.highlight, (v) => { set(v ? 'Highlight' : 'Remove Highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
     this.highlightControls([a], []);
     if (a.label || a.z !== 6 || a.showCarbon) this.labelFontControls([a]);
     if (a.label || a.z !== 6 || a.showCarbon) {
@@ -1515,16 +1515,16 @@ export class StylePanel {
       // a ring-fusion carbon with a hydrogen (not one with a double bond, as naphthalene's C4a): its H shown as a
       // dot (toward the viewer) or a hashed dot (away); one already shown can still be set back to None
       this.select<'' | 'dot' | 'dash'>('Ring-fusion H', [['', 'None'], ['dot', 'H-Dot (toward viewer)'], ['dash', 'H-Dash (away from viewer)']], a.hDot ?? '',
-        (v) => set(v ? 'Ring-fusion H' : 'No ring-fusion H', { hDot: v || undefined }));
+        (v) => set(v ? 'Ring-Fusion H' : 'No Ring-Fusion H', { hDot: v || undefined }));
     }
     if (methylState(this.doc, [a.id]) !== 'none') this.methylControls([a.id]);
     else if (a.z === 6 && !a.label && this.doc.degree(a.id) > 0) {
-      this.check('Show C and its H', !!a.showCarbon, (v) => set(v ? 'Show carbon' : 'Hide carbon', { showCarbon: v || undefined }));
+      this.check('Show C and its H', !!a.showCarbon, (v) => set(v ? 'Show Carbon' : 'Hide Carbon', { showCarbon: v || undefined }));
     }
-    this.check('Show atom number', !!a.showNumber, (v) => set(v ? 'Show atom number' : 'Hide atom number',
+    this.check('Show atom number', !!a.showNumber, (v) => set(v ? 'Show Atom Number' : 'Hide Atom Number',
       v ? { showNumber: true, atomNumber: a.atomNumber || String(nextNumber(this.doc, a.id, (x) => x.atomNumber)) } : { showNumber: false }));
     if (a.showNumber || a.atomNumber) {
-      this.text('Atom number', a.atomNumber ?? '', 'number', (v) => set('Atom number', { atomNumber: v.trim() || undefined, showNumber: !!v.trim() && a.showNumber }),
+      this.text('Atom number', a.atomNumber ?? '', 'number', (v) => set('Atom Number', { atomNumber: v.trim() || undefined, showNumber: !!v.trim() && a.showNumber }),
         'Any text: 1, 2a, C-7…');
     }
   }
@@ -1536,17 +1536,17 @@ export class StylePanel {
       // a group on one of several ring atoms
       this.heading('Variable attachment');
       this.help(`The group is on one of ${centre.multi!.length} ring atoms. With the Variable Attachment tool (on the Hapto bond button), click a ring atom to add it or remove it.`);
-      this.select('Style', BOND_STYLES.filter(([v]) => !['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic', 'dative'].includes(v)), b.display, (v) => set('Bond style', { display: v }));
-      this.color('Color', b.color, (v) => set('Bond color', { color: v }));
+      this.select('Style', BOND_STYLES.filter(([v]) => !['wedge', 'hashWedge', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic', 'dative'].includes(v)), b.display, (v) => set('Bond Style', { display: v }));
+      this.color('Color', b.color, (v) => set('Bond Color', { color: v }));
       return;
     }
     if (centre) {
       // a metal bonded to the middle of a ring or π-bond
       this.heading(`Hapto bond (${haptoText(centre.multi!.length)})`);
-      this.select('Style', BOND_STYLES.filter(([v]) => v !== 'wedge' && v !== 'hashWedge'), b.display, (v) => set('Bond style', { display: v }));
+      this.select('Style', BOND_STYLES.filter(([v]) => v !== 'wedge' && v !== 'hashWedge'), b.display, (v) => set('Bond Style', { display: v }));
       this.check('A line to each atom', !!b.spokes, (v) => set(v ? 'Hapto Bond to Each Atom' : 'Hapto Bond to the Center', { spokes: v || undefined }),
         'Draw a line from the metal to each atom of the ring or π-bond, instead of one line to its center. ChemDraw shows it to the center either way.');
-      this.color('Color', b.color, (v) => set('Bond color', { color: v }));
+      this.color('Color', b.color, (v) => set('Bond Color', { color: v }));
       const row = document.createElement('div');
       row.className = 'style-buttons';
       const split = document.createElement('button');
@@ -1570,13 +1570,13 @@ export class StylePanel {
       straightenAt(this.doc, b.id);
     }));
     const styles = bondStylesFor(b.order);
-    this.select('Style', styles.some(([v]) => v === b.display) ? styles : [...styles, ...BOND_STYLES.filter(([v]) => v === b.display)], b.display, (v) => set('Bond style', { display: v }));
+    this.select('Style', styles.some(([v]) => v === b.display) ? styles : [...styles, ...BOND_STYLES.filter(([v]) => v === b.display)], b.display, (v) => set('Bond Style', { display: v }));
     if (b.order === 2 && b.display !== 'wavy') {
-      this.select('Second line', DOUBLE_POS, b.dpos, (v) => set('Double bond position', { dpos: v }));
-      this.select('Second line style', SECOND_LINES, b.line2 ?? '', (v) => set('Second line style', { line2: (v || undefined) as Bond['line2'] }));
+      this.select('Second line', DOUBLE_POS, b.dpos, (v) => set('Double Bond Position', { dpos: v }));
+      this.select('Second line style', SECOND_LINES, b.line2 ?? '', (v) => set('Second Line Style', { line2: (v || undefined) as Bond['line2'] }));
     }
-    this.color('Color', b.color, (v) => set('Bond color', { color: v }));
-    this.color('Highlight', b.highlight, (v) => { set(v ? 'Highlight' : 'Remove highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
+    this.color('Color', b.color, (v) => set('Bond Color', { color: v }));
+    this.color('Highlight', b.highlight, (v) => { set(v ? 'Highlight' : 'Remove Highlight', { highlight: v }); if (v) this.highlightUsed(v); }, 'None');
     this.highlightControls([], [b]);
   }
 
@@ -1601,76 +1601,76 @@ export class StylePanel {
     if (looks.length) {
       this.select<string>('Style', [['', 'Choose a style…'], ...looks.map((l, i): Opt<string> => [String(i), l.name])], '', (v) => { if (v !== '') this.highlightLooks.apply(looks[Number(v)]); });
     }
-    this.select<HighlightShape>('Highlight shape', HL_SHAPES, st.shape, (v) => set('Highlight shape', { shape: v }));
+    this.select<HighlightShape>('Highlight shape', HL_SHAPES, st.shape, (v) => set('Highlight Shape', { shape: v }));
     // straight highlights are always one even band; round ones can have a disc on each atom
-    if (st.shape === 'round') this.check('Smooth outline', st.smooth, (v) => set(v ? 'Smooth highlight' : 'Highlight with discs', { smooth: v }),
+    if (st.shape === 'round') this.check('Smooth outline', st.smooth, (v) => set(v ? 'Smooth Highlight' : 'Highlight with Discs', { smooth: v }),
       'One even band along the bonds, with no disc bulging out at each atom (Chemistry ▸ Highlight and Fill ▸ Smooth Highlight).');
-    else this.select<HighlightEnds>('Highlight ends', HL_ENDS, st.ends, (v) => set('Highlight ends', { ends: v }));
-    this.number('Highlight size (%)', pct(st.size), 10, 20, 400, (v) => set('Highlight size', { size: v / 100 }),
+    else this.select<HighlightEnds>('Highlight ends', HL_ENDS, st.ends, (v) => set('Highlight Ends', { ends: v }));
+    this.number('Highlight size (%)', pct(st.size), 10, 20, 400, (v) => set('Highlight Size', { size: v / 100 }),
       '100% is the usual size; larger for a bolder highlight.');
 
     this.group('Placement', [st.centre && 'centered', !st.fit && 'labels not held'].filter(Boolean).join(', ') || 'on the bonds', () => {
-      this.check('Center on double bonds', st.centre, (v) => set(v ? 'Center highlight on double bonds' : 'Highlight on the bonds', { centre: v }),
+      this.check('Center on double bonds', st.centre, (v) => set(v ? 'Center Highlight on Double Bonds' : 'Highlight on the Bonds', { centre: v }),
         'Center the highlight between a double bond\'s two lines, and in rings between the ring and its inner double-bond lines (Chemistry ▸ Highlight and Fill ▸ Center Highlight on Double Bonds).');
-      this.check('Grow around atom labels', st.fit, (v) => set(v ? 'Highlight around labels' : 'Highlight not around labels', { fit: v }),
+      this.check('Grow around atom labels', st.fit, (v) => set(v ? 'Highlight Around Labels' : 'Highlight Not Around Labels', { fit: v }),
         'Make the highlight under a labeled atom (Me, OTBS, CO₂Et) big enough to hold its whole label.');
     });
 
     const fillName = HL_FILLS.find(([v]) => v === st.fill)![1].split(' (')[0];
     this.group('Fill and texture', [fillName, st.transparency > 0 && `${pct(st.transparency)}% transparent`, st.pattern !== 'none' && PATTERN_OPTS.find(([v]) => v === st.pattern)?.[1].split(' (')[0].toLowerCase()].filter(Boolean).join(', '), () => {
-      this.select<HighlightFill>('Fill', HL_FILLS, st.fill, (v) => set('Highlight fill', { fill: v }));
+      this.select<HighlightFill>('Fill', HL_FILLS, st.fill, (v) => set('Highlight Fill', { fill: v }));
       if (st.fill === 'linear' || st.fill === 'edge') {
-        this.color(st.fill === 'edge' ? 'Color at the edge' : 'Second color', st.colour2 || undefined, (v) => set('Highlight gradient color', { colour2: v ?? '' }), 'White', '#ffffff');
+        this.color(st.fill === 'edge' ? 'Color at the edge' : 'Second color', st.colour2 || undefined, (v) => set('Highlight Gradient Color', { colour2: v ?? '' }), 'White', '#ffffff');
         if (st.fill === 'linear') {
           const dirs = GRAD_DIRS.filter(([v]) => v !== 'radial');
-          this.select<string>('Direction', dirs.some(([v]) => v === String(st.gradAngle)) ? dirs : [...dirs, [String(st.gradAngle), `${st.gradAngle}°`]], String(st.gradAngle), (v) => set('Highlight gradient direction', { gradAngle: Number(v) }));
+          this.select<string>('Direction', dirs.some(([v]) => v === String(st.gradAngle)) ? dirs : [...dirs, [String(st.gradAngle), `${st.gradAngle}°`]], String(st.gradAngle), (v) => set('Highlight Gradient Direction', { gradAngle: Number(v) }));
         }
       }
-      this.number('Transparency (%)', pct(st.transparency), 5, 0, 100, (v) => set('Highlight transparency', { transparency: v / 100 }), 'How much shows through the fill and texture: 0 is solid');
-      this.patternPicker('Texture', st.pattern, (v) => set('Highlight texture', { pattern: v as HighlightStyle['pattern'] }));
+      this.number('Transparency (%)', pct(st.transparency), 5, 0, 100, (v) => set('Highlight Transparency', { transparency: v / 100 }), 'How much shows through the fill and texture: 0 is solid');
+      this.patternPicker('Texture', st.pattern, (v) => set('Highlight Texture', { pattern: v as HighlightStyle['pattern'] }));
       if (st.pattern === 'dots' || st.pattern === 'dense-dots') {
-        this.densityPicker(st.patternSize || (st.pattern === 'dense-dots' ? DOT_DENSITY[2].gap : DOT_DENSITY[1].gap), false, (gap) => set('Highlight dot density', { pattern: 'dots', patternSize: gap }));
+        this.densityPicker(st.patternSize || (st.pattern === 'dense-dots' ? DOT_DENSITY[2].gap : DOT_DENSITY[1].gap), false, (gap) => set('Highlight Dot Density', { pattern: 'dots', patternSize: gap }));
       }
       if (st.pattern !== 'none') {
-        this.color('Texture color', st.patternColour || undefined, (v) => set('Highlight texture color', { patternColour: v ?? '' }), 'A darker shade', '#808080');
-        this.number('Texture spacing (pt)', st.patternSize, 0.25, 0, 40, (v) => set('Highlight texture spacing', { patternSize: v }), 'How far apart the lines or dots are: 0 for the usual spacing');
+        this.color('Texture color', st.patternColour || undefined, (v) => set('Highlight Texture Color', { patternColour: v ?? '' }), 'A darker shade', '#808080');
+        this.number('Texture spacing (pt)', st.patternSize, 0.25, 0, 40, (v) => set('Highlight Texture Spacing', { patternSize: v }), 'How far apart the lines or dots are: 0 for the usual spacing');
       }
     });
 
     this.group('Outline', st.line === 'none' ? 'none' : HL_LINES.find(([v]) => v === st.line)![1].toLowerCase(), () => {
-      this.select<HighlightLine>('Line around it', HL_LINES, st.line, (v) => set('Highlight outline', { line: v }));
+      this.select<HighlightLine>('Line around it', HL_LINES, st.line, (v) => set('Highlight Outline', { line: v }));
       if (st.line !== 'none') {
-        this.color('Line color', st.lineColour || undefined, (v) => set('Highlight outline color', { lineColour: v ?? '' }), 'A darker shade', '#808080');
-        this.number('Line width (pt)', st.lineWidth, 0.25, 0.25, 10, (v) => set('Highlight outline width', { lineWidth: v }));
+        this.color('Line color', st.lineColour || undefined, (v) => set('Highlight Outline Color', { lineColour: v ?? '' }), 'A darker shade', '#808080');
+        this.number('Line width (pt)', st.lineWidth, 0.25, 0.25, 10, (v) => set('Highlight Outline Width', { lineWidth: v }));
       }
       if (st.fill !== 'none') this.help('For an outline only, set Fill to None (Chemistry ▸ Highlight and Fill ▸ Outline-Only Highlight).');
     });
 
     this.group('Soft edges', st.soft ? `${pct(st.softAmount)}%, ${HL_SOFT_SIDES.find(([v]) => v === st.softSide)![1].split(' (')[0].toLowerCase()}` : 'off', () => {
-      this.check('Soft edges', st.soft, (v) => set(v ? 'Soft highlight' : 'Sharp highlight', { soft: v }), 'Fade the highlight out instead of a sharp edge (Chemistry ▸ Highlight and Fill ▸ Soft Highlight Edges).');
+      this.check('Soft edges', st.soft, (v) => set(v ? 'Soft Highlight' : 'Sharp Highlight', { soft: v }), 'Fade the highlight out instead of a sharp edge (Chemistry ▸ Highlight and Fill ▸ Soft Highlight Edges).');
       if (st.soft) {
-        this.number('Soft Edge Amount (%)', pct(st.softAmount), 5, 5, 100, (v) => set('Soft edge amount', { softAmount: v / 100 }),
+        this.number('Soft Edge Amount (%)', pct(st.softAmount), 5, 5, 100, (v) => set('Soft Edge Amount', { softAmount: v / 100 }),
           'How much of the band fades, measured from its edge toward the center: 25% fades only the outer quarter');
-        this.select<HighlightSoftSide>('Fades', HL_SOFT_SIDES, st.softSide, (v) => set('Soft edge side', { softSide: v }));
+        this.select<HighlightSoftSide>('Fades', HL_SOFT_SIDES, st.softSide, (v) => set('Soft Edge Side', { softSide: v }));
       }
     });
 
     this.group('Shadow', st.shadow ? `${pct(st.shadowOpacity)}%${st.shadowBlur > 0 ? ', blurred' : ''}` : 'off', () => {
-      this.check('Shadow', st.shadow, (v) => set(v ? 'Highlight shadow' : 'No highlight shadow', { shadow: v }), 'A drop shadow under the highlight (Chemistry ▸ Highlight and Fill ▸ Highlight Shadow).');
+      this.check('Shadow', st.shadow, (v) => set(v ? 'Highlight Shadow' : 'No Highlight Shadow', { shadow: v }), 'A drop shadow under the highlight (Chemistry ▸ Highlight and Fill ▸ Highlight Shadow).');
       if (st.shadow) this.shadowRows(
         { colour: st.shadowColour, opacity: st.shadowOpacity, angle: st.shadowAngle, distance: pct(st.shadowDistance), blur: pct(st.shadowBlur) }, '% of a bond',
-        (p) => set('Highlight shadow', {
+        (p) => set('Highlight Shadow', {
           ...(p.colour !== undefined ? { shadowColour: p.colour } : {}), ...(p.opacity !== undefined ? { shadowOpacity: p.opacity } : {}), ...(p.angle !== undefined ? { shadowAngle: p.angle } : {}),
           ...(p.distance !== undefined ? { shadowDistance: p.distance / 100 } : {}), ...(p.blur !== undefined ? { shadowBlur: p.blur / 100 } : {}),
         }));
     });
 
     this.group('Glow', st.glow ? `${pct(st.glowSize)}%` : 'off', () => {
-      this.check('Glow', st.glow, (v) => set(v ? 'Highlight glow' : 'No highlight glow', { glow: v }), 'A soft halo of color around the outside (Chemistry ▸ Highlight and Fill ▸ Highlight Glow).');
+      this.check('Glow', st.glow, (v) => set(v ? 'Highlight Glow' : 'No Highlight Glow', { glow: v }), 'A soft halo of color around the outside (Chemistry ▸ Highlight and Fill ▸ Highlight Glow).');
       if (st.glow) {
-        this.color('Glow color', st.glowColour || undefined, (v) => set('Glow color', { glowColour: v ?? '' }), 'The highlight\'s', '#ffe680');
-        this.number('Glow size (% of a bond)', pct(st.glowSize), 1, 1, 200, (v) => set('Glow size', { glowSize: v / 100 }));
-        this.number('Glow Transparency (%)', pct(st.glowTransparency), 5, 0, 95, (v) => set('Glow transparency', { glowTransparency: v / 100 }));
+        this.color('Glow color', st.glowColour || undefined, (v) => set('Glow Color', { glowColour: v ?? '' }), 'The highlight\'s', '#ffe680');
+        this.number('Glow size (% of a bond)', pct(st.glowSize), 1, 1, 200, (v) => set('Glow Size', { glowSize: v / 100 }));
+        this.number('Glow Transparency (%)', pct(st.glowTransparency), 5, 0, 95, (v) => set('Glow Transparency', { glowTransparency: v / 100 }));
       }
     });
 
@@ -1728,7 +1728,7 @@ export class StylePanel {
     // a highlight picks out part of a structure: a disc under each atom and a band under each bond
     const hl = [...atoms, ...bonds].map((x) => x.highlight);
     this.color('Highlight', hl.every((c) => c === hl[0]) ? hl[0] : undefined, (v) => {
-      this.edit(v ? 'Highlight' : 'Remove highlight', () => {
+      this.edit(v ? 'Highlight' : 'Remove Highlight', () => {
         for (const a of atoms) this.doc.updateAtom(a.id, { highlight: v });
         for (const b of bonds) this.doc.updateBond(b.id, { highlight: v });
       });
@@ -2050,7 +2050,7 @@ export class StylePanel {
       this.help('An R, Ar or unrecognized group determines priority here, so CIP rules can\'t assign a label. Type one below if needed.');
     }
     const shown = [...centres, ...dbls].every((x) => x.showStereo || x.stereoLabel);
-    this.check('Show label on drawing', shown, (v) => this.edit(v ? 'Show stereo label' : 'Hide stereo label', () => setStereoShown(this.doc, centres.map((a) => a.id), dbls.map((b) => b.id), v)));
+    this.check('Show label on drawing', shown, (v) => this.edit(v ? 'Show Stereo Label' : 'Hide Stereo Label', () => setStereoShown(this.doc, centres.map((a) => a.id), dbls.map((b) => b.id), v)));
     if (n === 1) {
       const a = centres[0], b = dbls[0];
       const l = a ? a.stereoLabel : b.stereoLabel;

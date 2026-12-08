@@ -552,7 +552,7 @@ export class SheetMode {
       const sel = e.target as HTMLSelectElement;
       const v = sel.value;
       if (v === 'custom') { this.focusFormat(); return; }
-      this.style('Number format', { numFmt: v === 'General' ? undefined : v });
+      this.style('Number Format', { numFmt: v === 'General' ? undefined : v });
       sel.blur();
       this.view.focus();
     });
@@ -568,7 +568,7 @@ export class SheetMode {
         sizeBox.select();
         return;
       }
-      this.style('Font size', { size: n === 11 ? undefined : n });
+      this.style('Font Size', { size: n === 11 ? undefined : n });
       sizeBox.blur();
       this.view.focus();
     });
@@ -600,7 +600,7 @@ export class SheetMode {
         const opt = box.dataset.tableOpt as keyof TableDef;
         if (opt === 'totals') this.formatting.toggleTotals(t);
         else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
-        else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table options');
+        else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
         this.view.focus();
       });
     }
@@ -615,13 +615,13 @@ export class SheetMode {
       if (problem) { this.host.flash(problem.replace(/^A name/, 'A table name')); name.value = t.name; return; }
       // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
       if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook. Choose a unique table name.`); name.value = t.name; return; }
-      this.formatting.setTable(t, { name: v }, 'Rename table');
+      this.formatting.setTable(t, { name: v }, 'Rename Table');
     });
     for (const [id, key] of [['#sh-table-header', 'header'], ['#sh-table-band', 'band']] as const) {
       rb.querySelector<HTMLInputElement>(id)!.addEventListener('change', (e) => {
         const t = table();
         if (!t) return;
-        this.formatting.setTable(t, { custom: { ...t.custom, [key]: (e.target as HTMLInputElement).value } }, 'Table colors');
+        this.formatting.setTable(t, { custom: { ...t.custom, [key]: (e.target as HTMLInputElement).value } }, 'Table Colors');
       });
     }
   }
@@ -694,7 +694,7 @@ export class SheetMode {
       case 'pivot-grand': this.pivots.grandMenu(b.left, b.bottom + 2); return;
       case 'table-style': {
         const t = this.tableHere();
-        if (t) this.formatting.tableMenu(b.left, b.bottom + 2, (style) => this.formatting.setTable(t, { style }, 'Table style'));
+        if (t) this.formatting.tableMenu(b.left, b.bottom + 2, (style) => this.formatting.setTable(t, { style }, 'Table Style'));
         return;
       }
     }
@@ -743,7 +743,7 @@ export class SheetMode {
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
     // File > Print > Paper Size
     const paper = name.startsWith('sheet-paper-') ? name.slice('sheet-paper-'.length) : '';
-    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper size', { paper: paper as PaperName }); return true; }
+    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName }); return true; }
     // while typing in a cell, Bold, Italic and Underline are for the selected text (issue #503)
     const typing = name === 'cell-bold' ? 'bold' : name === 'cell-italic' ? 'italic' : name === 'cell-underline' ? 'underline' : name === 'cell-strike' ? 'strike' : null;
     if (typing && v.styleTyping(typing)) { this.showRibbonState(); return true; }
@@ -758,7 +758,7 @@ export class SheetMode {
       case 'cell-sup': this.style('Superscript', { pos: a.pos === 'sup' ? undefined : 'sup' }); break;
       case 'font-bigger': case 'font-smaller': {
         const n = stepSize(a.size ?? 11, name === 'font-bigger' ? 1 : -1);
-        this.style('Font size', { size: n === 11 ? undefined : n });
+        this.style('Font Size', { size: n === 11 ? undefined : n });
         break;
       }
       case 'align-left': case 'align-center': case 'align-right': {
@@ -771,9 +771,9 @@ export class SheetMode {
         this.style('Align', { valign: al === 'bottom' ? undefined : al });
         break;
       }
-      case 'wrap': this.style('Wrap text', { wrap: !a.wrap || undefined }); break;
+      case 'wrap': this.style('Wrap Text', { wrap: !a.wrap || undefined }); break;
       // on (as text is anyway, where it has formulas) or off for these cells
-      case 'format-chem': this.style('Formula style', { chem: this.chemShown() ? false : true }); break;
+      case 'format-chem': this.style('Formula Style', { chem: this.chemShown() ? false : true }); break;
       case 'cell-raise-charges': this.raiseCharges(); break;
       case 'merge-cells': this.mergeCells(); break;
       // the objects kept from Excel (not shown here), for a sheet that shouldn't take them back (review F2-R11)
@@ -783,10 +783,10 @@ export class SheetMode {
         this.host.flash(n ? `${n} embedded object${n > 1 ? 's' : ''} removed from this sheet.` : 'This sheet has no embedded objects.');
         break;
       }
-      case 'format-general': this.style('Number format', { numFmt: undefined }); break;
-      case 'format-number': this.style('Number format', { numFmt: FORMATS.number }); break;
-      case 'format-percent': this.style('Number format', { numFmt: FORMATS.percent }); break;
-      case 'format-scientific': this.style('Number format', { numFmt: FORMATS.scientific }); break;
+      case 'format-general': this.style('Number Format', { numFmt: undefined }); break;
+      case 'format-number': this.style('Number Format', { numFmt: FORMATS.number }); break;
+      case 'format-percent': this.style('Number Format', { numFmt: FORMATS.percent }); break;
+      case 'format-scientific': this.style('Number Format', { numFmt: FORMATS.scientific }); break;
       case 'decimals-more': case 'decimals-less': this.decimals(name === 'decimals-more' ? 1 : -1); break;
       case 'format-cells': this.focusFormat(); break;
       case 'fill-down': this.fillDown(); break;
@@ -833,7 +833,7 @@ export class SheetMode {
       case 'new-rule': void this.formatting.ruleDialog(null); break;
       case 'insert-table': if (v.sheet.dashboard) void this.dashUi.addTile('table'); else void this.formatting.formatAsTable(this.tableHere()?.style ?? 'TableStyleMedium2'); break;
       case 'table-convert': { const t = this.tableHere(); if (t) this.formatting.convertToRange(t); break; }
-      case 'table-colours-reset': { const t = this.tableHere(); if (t) this.formatting.setTable(t, { custom: undefined }, 'Table colors'); break; }
+      case 'table-colours-reset': { const t = this.tableHere(); if (t) this.formatting.setTable(t, { custom: undefined }, 'Table Colors'); break; }
       case 'chart-scatter': case 'chart-line': case 'chart-column': case 'chart-bar': case 'chart-area': case 'chart-pie':
       case 'chart-combo': case 'chart-histogram': case 'chart-box': case 'chart-bubble': case 'chart-radar':
       case 'chart-sankey': case 'chart-treemap': case 'chart-decomp':
@@ -906,7 +906,7 @@ export class SheetMode {
       case 'set-print-area': this.page.setPrintArea(false); break;
       case 'add-print-area': this.page.setPrintArea(true); break;
       case 'remove-page-break': this.page.removeBreak(); break;
-      case 'reset-page-breaks': this.page.set('Reset page breaks', { rowBreaks: undefined, colBreaks: undefined }); break;
+      case 'reset-page-breaks': this.page.set('Reset Page Breaks', { rowBreaks: undefined, colBreaks: undefined }); break;
       case 'sheet-margins-normal': case 'sheet-margins-wide': case 'sheet-margins-narrow': this.page.margins(name.slice('sheet-margins-'.length) as 'normal' | 'wide' | 'narrow'); break;
       case 'sheet-margins-custom': void this.page.pageSetupWindow('margins'); break;
       case 'sheet-portrait': this.page.set('Orientation', { orientation: undefined }); break;
@@ -915,7 +915,7 @@ export class SheetMode {
       case 'sheet-fit-page': this.page.scaling('page'); break;
       case 'sheet-fit-columns': this.page.scaling('columns'); break;
       case 'sheet-fit-rows': this.page.scaling('rows'); break;
-      case 'clear-print-area': this.page.set('Clear print area', { printArea: undefined }); break;
+      case 'clear-print-area': this.page.set('Clear Print Area', { printArea: undefined }); break;
       case 'print-preview': this.printPreview(); break;
       case 'data-analysis': this.analysis.dataAnalysis(); break;
       case 'indent-more': case 'indent-less': this.look.indent(name === 'indent-more' ? 1 : -1); break;
@@ -995,7 +995,7 @@ export class SheetMode {
       const got = await askAltText(chart.title?.trim() ? `"${chart.title.trim()}"` : 'chart', chart.alt);
       const cur = v.sheet?.charts.find((c) => c.id === chart.id);
       if (got === null || !cur) return false;
-      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt text');
+      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');
       return true;
     }
     const o = v.objSel !== null ? v.sheet?.objects.find((x) => x.id === v.objSel) : undefined;
@@ -1003,7 +1003,7 @@ export class SheetMode {
       const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
       const cur = v.sheet?.objects.find((x) => x.id === o.id);
       if (got === null || !cur) return false;
-      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt text');
+      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
       return true;
     }
     this.host.flash('Click a chart or picture first, then Alt Text.');
@@ -1233,7 +1233,7 @@ export class SheetMode {
     const s = v.sheet!;
     const { r, c } = v.sel.active;
     const code = changeDecimals(s.styleAt(r, c)?.numFmt, delta, s.shownText(r, c));
-    this.style(delta > 0 ? 'More decimal places' : 'Fewer decimal places', { numFmt: code === 'General' ? undefined : code });
+    this.style(delta > 0 ? 'More Decimal Places' : 'Fewer Decimal Places', { numFmt: code === 'General' ? undefined : code });
   }
 
   private mergeCells(): void {
@@ -1265,7 +1265,7 @@ export class SheetMode {
     grid.className = 'colour-grid';
     const pick = (c: string | undefined) => {
       m.remove();
-      this.style(which === 'fill' ? 'Fill color' : 'Text color', which === 'fill' ? { fill: c } : { color: c });
+      this.style(which === 'fill' ? 'Fill Color' : 'Text Color', which === 'fill' ? { fill: c } : { color: c });
       this.view.focus();
     };
     for (const c of COLOURS) {
@@ -1597,7 +1597,7 @@ export class SheetMode {
       this.book.recalc();
     }
     if (this.view.sheet !== s) return;
-    this.edit(cond ? 'Filter' : 'Clear filter', (sh) => sh.setCondition(col, cond));
+    this.edit(cond ? 'Filter' : 'Clear Filter', (sh) => sh.setCondition(col, cond));
     const rows = s.filterRows();
     if (rows && cond) {
       let shown = 0;
@@ -1802,7 +1802,7 @@ export class SheetMode {
       // record it was read from, one that couldn't be drawn included)
       const was = s.cell(r, c)?.structure;
       if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
-        wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+        wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
       }
       v.selectCell(r, c);
       v.focus();
@@ -1841,7 +1841,7 @@ export class SheetMode {
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
       // into the sheet the names were read from, even when another tab or sheet shows by now
-      const wrote = this.editSheet(s, 'Structures from names', (sh) => {
+      const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
         for (const g of got) sh.setStructure(g.r, col, g.contents);
         sh.setColWidth(col, 150);
@@ -1859,7 +1859,7 @@ export class SheetMode {
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
     });
     if (!got) return;
-    if (!this.editSheet(s, 'Structure from name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
+    if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
     if (got.notes.length) this.host.flash('Note from the name reader: ' + got.notes.join(' '), 9000);
   }
 
@@ -1926,7 +1926,7 @@ export class SheetMode {
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
     // (the sheet may have changed during the look-up: the structure goes where it was asked for)
-    if (!this.editSheet(s, 'Paste structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
+    if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     if (res.notes.length) this.host.flash('Note from the name reader: ' + res.notes.join(' '), 9000);
   }
 
@@ -2085,7 +2085,7 @@ export class SheetMode {
       if (chart) sh.setCharts([...sh.charts, chart]);
     };
     if (shown) this.edit('Insert Isotope Pattern', fill, () => range);
-    else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
+    else if (!this.editSheet(s, 'Insert Isotope Pattern', fill, range)) return;
     if (chart && shown) v.pickChart(chart.id);
     this.host.flash(found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.', 8000);
   }
@@ -2171,7 +2171,7 @@ export class SheetMode {
     const count = props.length + hm.length;
     if (!count) return;
     if (at + count > MAX_COLS || s.insertLosesData('col', at, count)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.edit(count > 1 ? 'Insert property columns' : 'Insert property column', (sh) => {
+    this.edit(count > 1 ? 'Insert Property Columns' : 'Insert Property Column', (sh) => {
       sh.insertCols(at, count);
       props.forEach((p, i) => {
         const def = PROPERTIES[p.name];
@@ -2530,7 +2530,7 @@ export class SheetMode {
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
       if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
-      if (!this.editSheet(s, 'Paste structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
+      if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.`);
       return;
     }
@@ -2740,7 +2740,7 @@ export class SheetMode {
     const table = this.tableHere();
     if (table) {
       items.push(
-        opens('Table Style', (px, py) => this.formatting.tableMenu(px, py, (style) => this.formatting.setTable(table, { style }, 'Table style'))),
+        opens('Table Style', (px, py) => this.formatting.tableMenu(px, py, (style) => this.formatting.setTable(table, { style }, 'Table Style'))),
         act(table.totals ? 'Remove the Totals Row' : 'Add a Totals Row', () => this.formatting.toggleTotals(table)),
         act('Convert Table to Range', () => this.formatting.convertToRange(table)),
       );
@@ -3138,7 +3138,7 @@ export class SheetMode {
       if (e.key === 'Enter') {
         e.preventDefault();
         const code = fmt.value.trim();
-        this.style('Number format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
+        this.style('Number Format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
         this.view.focus();
       } else if (e.key === 'Escape') { e.preventDefault(); this.view.focus(); }
     });
