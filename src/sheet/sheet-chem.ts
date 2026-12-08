@@ -26,6 +26,8 @@ type Answer = MolProps | CellError;
 
 /** How long building inputs may hold the window before letting it paint and take input, in ms. */
 const SLICE_MS = 40;
+/** How often settled() looks whether a loading engine has come up or failed, in ms. */
+const ENGINE_LOOK_MS = 100;
 /**
  * Answers kept at most (the least recently used go first; they're worked out again if needed).
  * An answer read since the last answers arrived is never dropped, however many there are: the
@@ -141,10 +143,32 @@ export class SheetChem implements ChemHost {
     return qid ? this.matchErrors.get(qid) : undefined;
   }
 
-  /** Waits until every question asked so far has its answer (an error, once the engine has failed for good). */
+  /**
+   * Waits until every question asked so far has its answer (an error, once the engine has failed for
+   * good). While the engine is loading it waits for it, and looks at the engine itself now and then,
+   * so an engine that comes up, or fails, without flush() being called (a stand-in) is seen too.
+   */
   settled(): Promise<void> {
     if (!this.busy) return Promise.resolve();
-    return new Promise((resolve) => this.waiters.push(resolve));
+    const p = new Promise<void>((resolve) => this.waiters.push(resolve));
+    this.watchEngine();
+    return p;
+  }
+
+  /** settled() is looking at the engine (see watchEngine). */
+  private watching = false;
+  /** While someone waits in settled(): sends the questions held back for a loading engine once it comes up or fails. */
+  private watchEngine(): void {
+    if (this.watching) return;
+    this.watching = true;
+    const look = () => {
+      if (!this.waiters.length || !this.busy) { this.watching = false; return; }
+      // (questions held back while the engine loaded: it is up, or has failed for good, so they go now)
+      const held = !this.scheduled && this.inFlight === 0;
+      if (held && (this.engine.ready || this.engine.error)) { this.watching = false; this.flush(); return; }
+      setTimeout(look, ENGINE_LOOK_MS);
+    };
+    setTimeout(look, ENGINE_LOOK_MS);
   }
 
   /** Why the chemistry engine cannot answer (it failed to load, or stopped for good), or undefined while it works or is still loading. */

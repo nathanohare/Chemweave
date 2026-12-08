@@ -85,7 +85,43 @@ describe('the chemistry engine fails to load', () => {
     expect(chem.busy).toBe(false);
     expect(wb.sheet.value(0, 1)).toBeInstanceOf(CellError);
   });
+});
 
+describe('settled() with a stand-in engine that is loading (ready false, no error)', () => {
+  /** A stand-in nobody calls flush() for: it changes its own ready and error. */
+  const standIn = () => {
+    const e = { ready: false, error: '', props: async (m: string[]) => m.map(props), substructure: async () => ({ results: [] }) };
+    const chem = new SheetChem(e as unknown as ChemEngine, () => ({ molblock: null }));
+    const wb = new Workbook();
+    wb.chem = chem;
+    chem.onAnswers = () => wb.recalc();
+    wb.edit('Type', () => { wb.sheet.setInput(0, 0, 'C1NO1'); wb.sheet.setInput(0, 1, '=MW(A1)'); });
+    return { e, chem, wb };
+  };
+  const within = (p: Promise<void>, ms: number) => Promise.race([p.then(() => 'settled'), new Promise<string>((r) => setTimeout(() => r('waiting'), ms))]);
+
+  it('waits while it loads, and returns with the answers once it comes up', async () => {
+    const { e, chem, wb } = standIn();
+    const done = chem.settled();
+    // (still loading: the questions have no answers yet, which is what settled() waits for)
+    expect(await within(done, 300)).toBe('waiting');
+    e.ready = true;
+    expect(await within(done, 2000)).toBe('settled');
+    // (the stand-in's own made-up weight, not a chemistry value)
+    expect(wb.sheet.value(0, 1)).toBe(45.041);
+  });
+
+  it('returns with errors once it fails for good', async () => {
+    const { e, chem, wb } = standIn();
+    const done = chem.settled();
+    e.error = failed;
+    e.props = () => Promise.reject(new Error(failed));
+    expect(await within(done, 2000)).toBe('settled');
+    expect(wb.sheet.value(0, 1)).toBeInstanceOf(CellError);
+  });
+});
+
+describe('the chemistry engine fails to load, in the dialog', () => {
   it('the dialog says so at once, with the engine\'s own words, and makes no table', async () => {
     const r = rig(['Sheet1']);
     priv(r.mode).chem = new SheetChem({ ready: false, error: failed, props: () => Promise.reject(new Error(failed)), substructure: async () => ({ results: [] }) } as never, (() => ({ molblock: 'm' })) as never);
@@ -109,7 +145,7 @@ describe('a typed compound', () => {
     await insert(r.mode, 'C2H6O');
     const s = r.wb.sheets[0];
     expect(s.cell(0, 3)?.input).toBe('C2H6O');
-    expect(s.cell(4, 3)?.input).toBe('=ISOMZ($D$1,$D$2,0)');
+    expect(s.cell(4, 3)?.input).toBe('=ISOMZ(D1,D2,0)');
     // [C2H7O]+: 2 x 12 + 7 x 1.007825 + 15.994915 - 0.000549 (electron) = 47.0491 (AME2020 atomic masses)
     expect(s.value(4, 3)).toBeCloseTo(47.0491, 3);
     r.wb.edit('Type', () => s.setInput(0, 3, 'C2H6'));

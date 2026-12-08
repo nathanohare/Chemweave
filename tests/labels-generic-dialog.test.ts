@@ -68,7 +68,7 @@ describe('Insert ▸ Isotope Pattern with typed SMILES', () => {
     const s = r.wb.sheets[0];
     expect(s.cell(0, 3)?.input).toBe('C1NO1');
     expect(s.cell(0, 3)?.style?.chem).toBeFalsy();
-    expect(s.cell(4, 3)?.input).toBe('=ISOMZ($D$1,$D$2,0)');
+    expect(s.cell(4, 3)?.input).toBe('=ISOMZ(D1,D2,0)');
   });
 
   it('sends CXSMILES, with its space, to the chemistry engine', async () => {

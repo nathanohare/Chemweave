@@ -3,7 +3,7 @@
 import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels } from '../src/chem/rgroup';
+import { rGroupsOf, substituted, rowNumbers, rGroupCells, rowsForLabels, rowMolfiles } from '../src/chem/rgroup';
 import { formulaFromJson } from '../src/chem/formula';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -49,6 +49,15 @@ describe('R-group tables', () => {
   it('flags groups it can\'t read', () => {
     const { doc, ids } = core();
     expect(substituted(doc, ids, { R1: 'Zork', R2: 'H' }).unknownLabels.length).toBeGreaterThan(0);
+  });
+
+  it('builds a molfile only for the rows it weighs, none for a row with a group left empty', () => {
+    const { doc, ids } = core();
+    const got = rowMolfiles(doc, ids, ['R1', 'R2'], [{ values: ['OMe', 'H'] }, { values: ['', 'H'] }, { values: ['Zork', 'H'] }, { values: ['Ar', 'H'] }]);
+    // anisole, C7H8O (PubChem CID 7519, https://pubchem.ncbi.nlm.nih.gov/compound/7519)
+    expect(formulaOf(got[0]!.molblock)).toBe('C7H8O');
+    // (a group left empty, one that can't be read and one that could be any aryl group: none)
+    expect(got.slice(1)).toEqual([null, null, null]);
   });
 
   it('numbers the rows', () => {
