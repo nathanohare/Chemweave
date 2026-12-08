@@ -20,7 +20,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
-import { reactionSmiles, isReactionSmiles, splitReactionSmiles } from '../src/chem/reaction-io';
+import { reactionGroupNames, reactionSmiles, isReactionSmiles, splitReactionSmiles } from '../src/chem/reaction-io';
+import { enhancedGroupsFor } from '../src/model';
+import { addMolfile, readMolfile } from '../src/io/chem-formats';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
 import { splitSmilesList, readBatchFile } from '../src/io/batch-convert';
 import { readDrawings, smilesLines, structures } from '../src/cli/ops';
@@ -55,13 +57,33 @@ describe('a reaction SMILES with a racemic species', () => {
     expect(splitReactionSmiles(reactionSmiles(parts), leftOut)).toEqual({ ...parts, products: ['C[C@H](N)C(=O)OC |&2:1|'] });
     expect(leftOut).toEqual([]);
     const more = { reactants: ['ClC[C@H](Br)[NH3+] |o1:2|'], agents: ['[Na+] |a:0|', '[Cl-]'], products: ['[C@@H](F)(Cl)Br |&1:0|'] };
-    expect(splitReactionSmiles(reactionSmiles(more))).toEqual({ ...more, products: ['[C@@H](F)(Cl)Br |&1:0|'] });
+    expect(splitReactionSmiles(reactionSmiles(more))).toEqual(more);
     // the racemic reactant reads as racemic again (V3000 MDLV30/STERAC1, BIOVIA CTfile Formats 2020)
     const mb = smilesMolblock(RDKit, splitReactionSmiles(reactionSmiles(parts)).reactants[0])!;
     expect(mb).toMatch(/MDLV30\/STERAC1 ATOMS=\(1 2\)/);
     // two of another program's species in one group: both keep the group's one name, so the paste
     // numbers them as one group (outside review of #976)
     expect(splitReactionSmiles('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7,o2:9|').reactants).toEqual(['C[C@H](N)C(=O)O |&1:1|', 'C[C@H](O)CC |&1:1,o2:3|']);
+  });
+
+  it('pastes one group spanning two species as one group, and two groups as two (outside review of #976)', () => {
+    // as Paste Reaction does: each species through the engine (which numbers its own groups from 1),
+    // then its groups matched to the reaction's by atom
+    const paste = (text: string) => {
+      const p = splitReactionSmiles(text);
+      const species = [...p.reactants, ...p.agents, ...p.products];
+      const mols = species.map((x) => smilesMolblock(RDKit, x)!);
+      const local = reactionGroupNames(species, mols.map((mb) => readMolfile(mb)!.atoms.map((a) => a.enh)));
+      const doc = new Doc();
+      const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
+      let ids: number[][] = [];
+      doc.edit('Paste Reaction', () => { ids = mols.map((mb, k) => addMolfile(doc, mb, 0, 0, { groups: (t, g) => shared(t, local[k].get(t + g) ?? g) })); });
+      return ids.map((list) => list.map((id) => doc.atoms.get(id)!.enhStereo).filter((e) => e).map((e) => `${e!.type}${e!.group ?? ''}`));
+    };
+    // (alanine's stereocentre is its atom 1; the second species' is atom 7 of the reaction)
+    expect(paste('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|')).toEqual([['and1'], ['and1']]);
+    // what Copy Reaction as SMILES writes for two racemic species of their own
+    expect(paste('C[C@H](N)C(=O)O.CO>>C[C@H](N)C(=O)OC |&1:1,&2:9|')).toEqual([['and1'], [], ['and2']]);
   });
 
   it('names what it can\'t give back to a species, rather than dropping it unsaid', () => {

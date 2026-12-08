@@ -243,7 +243,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -4391,9 +4391,10 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
   const leftOut: string[] = [];
+  let split: ReturnType<typeof splitReactionSmiles> | null = null;
   if (rxnFile) mols = parseRxn(text);
   else {
-    const p = splitReactionSmiles(text, leftOut);
+    const p = split = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
     const r = await read(p.reactants).catch(() => null), a = await read(p.agents).catch(() => null), q = await read(p.products).catch(() => null);
@@ -4416,14 +4417,24 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const stepBefore = doc.topStep;
   let placed = false;
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
-  // species stays one group: numbered once for every species; an RXN file's species each have their own)
-  const shared = rxnFile ? undefined
-    : enhancedGroupsFor(doc, [...mols.reactants, ...mols.agents, ...mols.products].flatMap((mb) => readMolfile(mb)?.atoms.map((a) => a.enh) ?? []));
+  // species stays one group and two groups stay two, numbered once for the whole paste: each
+  // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
+  // RXN file's species each have their own)
+  const byPlace: ((type: 'and' | 'or', group: number) => number)[] = [];
+  if (split) {
+    const local = reactionGroupNames([...split.reactants, ...split.agents, ...split.products],
+      [...mols.reactants, ...mols.agents, ...mols.products].map((mb) => readMolfile(mb)?.atoms.map((a) => a.enh) ?? []));
+    const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
+    for (const m of local) byPlace.push((t, g) => shared(t, m.get(t + g) ?? g));
+  }
+  // (the species are placed in the order read: reactants, agents, products)
+  let placing = 0;
+  const groupsNext = () => byPlace[placing++];
   try {
     doc.edit('Paste Reaction', () => {
       let x = 0;
       const place = (mb: string, at: number, y = 0) => {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: shared });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
         const b = boxOf(ids);
         doc.moveAtoms(ids, at - b.x1, y - (b.y1 + b.y2) / 2);
         made.push(...ids);
@@ -4444,7 +4455,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
       const tail = x;
       let ax = tail + gap * 0.5;
       for (const mb of mols!.agents) {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: shared });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
         const b = boxOf(ids);
         doc.moveAtoms(ids, ax - b.x1, -bl * 0.6 - b.y2);
         made.push(...ids);

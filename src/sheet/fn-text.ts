@@ -188,17 +188,27 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
       // (joined as read, never as a list of every cell: a range's empty cells past the part in use,
       // a million of them in a whole column, are only their separators, added a round at a time)
       let s = '', count = 0;
-      const sep = (i: number) => seps[i % seps.length] ?? '';
-      const add = (t: string) => { if (count) s += sep(count - 1); s += t; count++; };
+      const L = seps.length;
+      // (where each separator starts in one round of them, so any run of them is a slice: O(1) a run)
       const round = seps.join('');
+      const offs = [0];
+      for (const x of seps) offs.push(offs[offs.length - 1] + x.length);
+      /** The separators from the one at `from` (0 to L - 1), `k` of them, going round. */
+      const run = (from: number, k: number): string => {
+        let out = '';
+        const first = Math.min(k, L - from);
+        out += round.slice(offs[from], offs[from + first]);
+        k -= first;
+        const whole = Math.floor(k / L);
+        if (whole) { if (round.length * whole > MAX_TEXT) return 'x'.repeat(MAX_TEXT + 1); out += round.repeat(whole); }
+        return out + round.slice(0, offs[k - whole * L]);
+      };
+      const add = (t: string) => { if (count) s += seps[(count - 1) % L] ?? ''; s += t; count++; };
+      // k empty cells: their separators only
       const empties = (k: number) => {
         if (k <= 0) return;
         if (!count) { count = 1; k--; }
-        for (; k > 0 && (count - 1) % seps.length; k--) { s += sep(count - 1); count++; }
-        const whole = Math.floor(k / seps.length);
-        if (round && whole) { if (s.length + round.length * whole > MAX_TEXT) { s += 'x'.repeat(MAX_TEXT); return; } s += round.repeat(whole); }
-        count += whole * seps.length;
-        for (k -= whole * seps.length; k > 0; k--) { s += sep(count - 1); count++; }
+        if (k > 0) { s += run((count - 1) % L, k); count += k; }
       };
       for (const a of args.slice(2)) {
         if (every && isBlock(a)) {
@@ -208,8 +218,10 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
               const t = toText(row[j] ?? null);
               if (isError(t)) return t;
               add(t);
+              if (s.length > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
             }
             empties(a.w - Math.min(a.w, row.length));
+            if (s.length > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
           }
           empties((a.h - Math.min(a.h, a.block.length)) * a.w);
         } else for (const v of flat(a)) {
@@ -217,6 +229,7 @@ export const TEXT_FUNCTIONS: Record<string, FnDef> = {
           if (isError(t)) return t;
           if (skip && t === '') continue;
           add(t);
+          if (s.length > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
         }
         if (s.length > MAX_TEXT) return ERR.value('The text is longer than a cell can hold');
       }

@@ -66,3 +66,20 @@ describe('a CDXML file\'s kept originals (from the #1003 reviews)', () => {
     expect(writeCdxml(doc)).toContain('Salicylic acid');
   });
 });
+
+describe('spin marks that say nothing about singlets (review of batch #801)', () => {
+  it('leaves atoms beside a doublet, or beside plain hydrogens, as they were', () => {
+    // every atom has a spinMultiplicity (1, 2, 1): the 2 is a doublet radical, the 1s the schema's default
+    const doublet = doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1"/><cml:atom id="a2" elementType="C" x2="20" y2="0" spinMultiplicity="2"/><cml:atom id="a3" elementType="N" x2="40" y2="0" spinMultiplicity="1"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/><cml:bond atomRefs2="a2 a3" order="S"/></cml:bondArray></cml:molecule>');
+    expect(readCml(doublet)!.atoms.map((a) => a.radical)).toEqual([undefined, 'doublet', undefined]);
+    // methanol's heavy atoms carry 1, its drawn hydrogens nothing
+    const methanol = doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1"/><cml:atom id="a2" elementType="O" x2="20" y2="0" spinMultiplicity="1"/>'
+      + [3, 4, 5, 6].map((k) => `<cml:atom id="a${k}" elementType="H" x2="${k * 10}" y2="20"/>`).join('') + '</cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/>'
+      + [3, 4, 5].map((k) => `<cml:bond atomRefs2="a1 a${k}" order="S"/>`).join('') + '<cml:bond atomRefs2="a2 a6" order="S"/></cml:bondArray></cml:molecule>');
+    expect(readCml(methanol)!.atoms[0].radical).toBeUndefined();
+    // one molecule marked throughout, another with no marks: the marks of the first say nothing
+    const two = doc('<cml:molecule id="m1"><cml:atomArray><cml:atom id="a1" elementType="C" x2="0" y2="0" spinMultiplicity="1"/><cml:atom id="a2" elementType="C" x2="20" y2="0" spinMultiplicity="1"/></cml:atomArray><cml:bondArray><cml:bond atomRefs2="a1 a2" order="S"/></cml:bondArray></cml:molecule>'
+      + '<cml:molecule id="m2"><cml:atomArray><cml:atom id="b1" elementType="O" x2="60" y2="0"/></cml:atomArray></cml:molecule>');
+    expect(readCml(two)!.atoms.slice(0, 2).map((a) => a.radical)).toEqual([undefined, undefined]);
+  });
+});

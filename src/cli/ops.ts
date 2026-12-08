@@ -284,7 +284,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       let numbered: Drawing['numbered'];
       let numbering: Drawing['numbering'];
       if (d && r.fields && hasDataFields(r.fields) && d.atoms.size > 0) {
-        const count = molfileAtomCount(r.molblock), drawn = d;
+        const count = molfileAtomCount(r.molblock);
+        // (the drawing as read, for matching its atoms to the record's later: an edit made before
+        // the SD file is written doesn't change which atom is which)
+        const copy = d.contents(), style = { ...d.style };
         const asRead = { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(d) };
         if (!is3D(r.molblock)) { if (d.atoms.size === count) numbered = { doc: d, ...asRead, flat: true }; }
         else {
@@ -296,6 +299,9 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
             let again: Doc | null;
             try { const f = await flatten3DWith(molblock, { flatten3D: flattenMol }, true); again = f.flattened ? sceneDoc('mol', f.molblock) : null; } catch { again = null; }
             if (!again || again.atoms.size !== count) return undefined;
+            const drawn = new Doc();
+            drawn.style = style;
+            drawn.restoreContents(copy);
             const at = atomsIn(drawn, again);
             return { doc: again, ...asRead, flat: false, ...(at ? { at } : {}) };
           };
@@ -508,9 +514,9 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
 export async function withNumbering(ds: Drawing[]): Promise<Drawing[]> {
   const out: Drawing[] = [];
   for (const d of ds) {
-    if (!d.numbering || d.numbered) { out.push(d); continue; }
-    const numbered = await d.numbering();
-    out.push({ ...d, ...(numbered ? { numbered } : {}) });
+    // (worked out once: the drawing keeps it for the next SD file written)
+    if (d.numbering && !d.numbered) { const numbered = await d.numbering(); d.numbering = undefined; if (numbered) d.numbered = numbered; }
+    out.push(d);
   }
   return out;
 }

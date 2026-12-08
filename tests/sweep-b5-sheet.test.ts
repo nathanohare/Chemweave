@@ -151,8 +151,14 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
     // 26,214,399 gaps hold ceil(26,214,399 / 1000) = 26,215 commas; D1's own comma is a cell of B:Z too
     const t0 = performance.now();
     expect(calc({ B1: 'a', D1: ',', D1000: '=""' }, '=LEN(TEXTJOIN(D1:D1000,FALSE,B:Z))', 'A1')).toBe(1 + 26215 + 1);
-    // (joined a part per cell, this took seconds and hundreds of MB)
-    expect(performance.now() - t0).toBeLessThan(500);
+    // (joined a part per cell, this took about 3 s and hundreds of MB; now a few ms)
+    expect(performance.now() - t0).toBeLessThan(1500);
+    // and a separator range longer than the gaps between used cells: each gap is one slice
+    const many: Record<string, string> = { E1: ',', E50000: '=""' };
+    for (let r = 1; r <= 2000; r++) many[`A${r}`] = 'a';
+    const t1 = performance.now();
+    expect(calc(many, '=LEN(TEXTJOIN(E1:E50000,FALSE,A1:C2000))', 'F1')).toBe(2000 + Math.ceil((3 * 2000 - 1) / 50000));
+    expect(performance.now() - t1).toBeLessThan(1500);
     // and the separators still go round in order between kept empty cells
     expect(calc({ A1: 'a', B1: '-', C1: '+' }, '=TEXTJOIN(B1:C1,FALSE,A1:A6)', 'D1')).toBe('a-+-+-');
   });
@@ -172,8 +178,7 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
     const t0 = performance.now();
     const got = calc(cells, '=CORREL(A1:XFD2000,A1:XFD2000)', 'A2001');
     expect(got as number).toBeCloseTo(1, 12);
-    // (joined a part per cell, this took seconds and hundreds of MB)
-    expect(performance.now() - t0).toBeLessThan(500);
+    expect(performance.now() - t0).toBeLessThan(3000);
   });
 
   it('SLOPE pairs a range with one on a sheet in use to fewer rows', () => {

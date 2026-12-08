@@ -220,5 +220,6 @@ describe('Gaussian excited states across Link1 jobs (outside review of #976)', (
     expect(r.scf).toBeCloseTo(-114.3, 9);
     expect(r.free).toBeNull();
     expect(r.enthalpy).toBeNull();
+    expect(r.note).toMatch(/job 1 are on excited state 1, so they are not used with the energy of excited state 2/);
   });
 });

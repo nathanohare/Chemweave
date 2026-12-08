@@ -798,8 +798,7 @@ class Strings {
 
 // ---------------------------------------------------------------- writing
 
-/** Rows and columns as pixel positions, for placing pictures. */
-/** Exported for its tests. */
+/** Rows and columns as pixel positions, for placing pictures (exported for its tests). */
 export class Axis {
   private starts: number[] = [0];
   /** `last`: the sheet's last row or column (an anchor never goes past it: Excel refuses one that does). */

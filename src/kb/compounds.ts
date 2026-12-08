@@ -78,12 +78,18 @@ const TEMP = /((?:[-−] ?)?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s*(?:to|TO|
 /** A density: a number or range, then its unit or none. */
 const DENSITY = /((?:[-−] ?)?\d+(?:\.\d+)?)(?:\s*(?:to|TO|–|—|-)\s*((?:[-−] ?)?\d+(?:\.\d+)?))?\s*(g\s*\/\s*(?:cu\s*cm|cm3|cm³|cc|mL|ml)(?![A-Za-z0-9])|kg\s*\/\s*(?:L|l|dm3|dm³)(?![A-Za-z0-9])|kg\s*\/\s*(?:cu\s*m|m3|m³)(?![A-Za-z0-9])|g\s*\/\s*(?:L|l)(?![A-Za-z0-9])|mg\s*\/\s*(?:L|l|mL|ml)(?![A-Za-z0-9])|lbs?\s*\/|lb(?![A-Za-z]))?/gi;
 /** A pressure right after a number: "260 mm Hg" is not a temperature. */
-const PRESSURE_AFTER = /^\s*(?:mm|torr|kpa|pa\b|atm|bar|psi)/i;
+const PRESSURE_AFTER = /^\s*(?:mm|torr|kpa|hpa|mbar|pa\b|atm|bar|psi)/i;
 /**
  * The pressure a boiling point was measured at, right after it ("at 10 mm Hg", "@760 [mm Hg]", "AT 1 ATM",
  * "@ 0.013 mbar", "(0.05 mm Hg)"): a pressure missed here would show a vacuum boiling point as a normal one.
  */
-const PRESSURE = /^\s*(?:at|@|\/|\()\s*(\d*\.?\d+)(?:\s*-\s*\d*\.?\d+)?\s*\[?\s*(mm\s*hg|mmhg|mm|torr|mbar|hpa|kpa|pa\b|atm|bar|psi)\]?/i;
+const PRESSURE = /^\s*(?:at|@|\/|\((?:\s*at\b)?)\s*(\d*\.?\d+)(?:\s*-\s*\d*\.?\d+)?\s*\[?\s*(mm\s*hg|mmhg|mm(?![a-z]|\s+[a-z])|torr|mbar|hpa|kpa|pa\b|atm|bar|psi)\]?/i;
+/**
+ * A pressure the reading above can't take ("1X10-3 mm Hg", "l.0 mm Hg", "under 0.1 mbar", "in
+ * vacuo"): the boiling point beside it is then not given as a value, only behind the "i", since it
+ * isn't known to be at normal pressure. "3 mm capillary" is a length, not a pressure.
+ */
+const PRESSURE_UNREAD = /\d\s*(?:mm\s*hg|mmhg|mm(?![a-z]|\s+[a-z])|torr|mtorr|m?bar\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi\b|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|vacuum|vacuo|reduced pressure/i;
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
@@ -222,7 +228,7 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
   if (!t) return null;
   // the text as read: tolerances out ("326 +/- 4 °C" is 326), "ca.78" as "ca 78"
   const p = t.replace(TOLERANCE, '').replace(/\bca\.(?=\d)/gi, 'ca ');
-  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean };
+  type Hit = { at: number; end: number; a: string; b: string | undefined; unit: string; mmHg: number | null; closed: boolean; unread: boolean };
   const hits: Hit[] = [];
   for (const m of p.matchAll(TEMP)) {
     const at = m.index ?? 0, end = at + m[0].length;
@@ -240,14 +246,17 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     const pr = boiling ? pressureAfter(p.slice(end)) : null;
     const normal = pr !== null && Math.abs(pr.mmHg - 760) < 1;
     const seg = p.slice(end, (p.indexOf(';', end) + 1 || p.length + 1) - 1);
-    hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: /closed|\bc\.?c\.?\b|\btag\b/i.test(seg) });
+    // (a pressure given but not read: before any vapor pressure the same text gives)
+    const unread = boiling && pr === null && PRESSURE_UNREAD.test(seg.split(/vapou?r/i)[0]);
+    hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: /closed|\bc\.?c\.?\b|\btag\b/i.test(seg), unread });
   }
   if (!hits.length) return { value: null, note: noteText(t) };
   // at normal pressure first, then one with no pressure given, then the one at the highest pressure
   let h = boiling
-    ? hits.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? hits.find((x) => x.mmHg === null)
+    ? hits.find((x) => x.mmHg !== null && nearNormal(x.mmHg)) ?? hits.find((x) => x.mmHg === null && !x.unread)
       ?? hits.reduce((x, y) => ((y.mmHg ?? 0) > (x.mmHg ?? 0) ? y : x))
     : kind === 'flash' ? hits.find((x) => x.closed) ?? hits[0] : hits[0];
+  if (h.unread) return { value: null, note: noteText(t) };
   // the qualifier goes with the reading, even when the source's own °C is taken below
   const q = qualifier(p.slice(0, h.at));
   // "77 °F (25 °C)", "98 °F, 37 °C", "588 K (315 °C)": the source's own °C is taken rather than worked out

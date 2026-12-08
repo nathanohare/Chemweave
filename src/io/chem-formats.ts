@@ -822,7 +822,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         const hc = parseInt(r.hydrogenCount ?? '', 10);
         if (hc >= 0) hTotal.set(atoms.length, hc);
         if (!r.radical && r.spinMultiplicity?.trim() === '1') singletMark.add(atoms.length);
-        else if (!r.radical && !r.spinMultiplicity) spinless = true;
+        else if (!r.radical && !r.spinMultiplicity && sym !== 'H' && sym !== 'D' && sym !== 'T') spinless = true;
         // Marvin's mrvValence: the atom's whole valence, as a molfile's (ChemAxon, Marvin Documents format)
         const mv = parseInt(r.mrvValence ?? '', 10);
         if (mv >= 0) vals.set(atoms.length, mv);

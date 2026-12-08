@@ -232,3 +232,15 @@ describe('a boiling point measured at a pressure in mbar, or in brackets (outsid
     expect(tempCell('120 °C at 20 hPa', 'bp')?.estimate).toBe(true);
   });
 });
+
+describe('a boiling point at a pressure the reading can\'t take (review of batch #801)', () => {
+  it('is given only behind the "i", not as a value at normal pressure', () => {
+    for (const text of ['120 °C at 1X10-3 mmHg', '68 °F at 1e-07 mmHg', '170 °C at l.0 mm Hg', '119-120 °C (decomp) at 0.09 mm Hg', '97 °C under 0.1 mbar', '80 °C in vacuo'])
+      expect(tempCell(text, 'bp')?.value, text).toBeNull();
+    // a length in brackets is not a pressure; a vapor pressure given after the boiling point is not its pressure
+    expect(tempCell('120 °C (3 mm capillary)', 'bp')?.value).toBe(120);
+    expect(tempCell('56 °C (vapor pressure 230 mm Hg at 25 °C)', 'bp')?.value).toBe(56);
+    // (at …) in brackets is read: 0.05 mmHg is below 1 mmHg, so no estimate
+    expect(tempCell('138 °C (at 0.05 mm Hg)', 'bp')?.value).toBeNull();
+  });
+});

@@ -29,6 +29,31 @@ export function cxSmiles(text: string): { smiles: string; extras: string } | nul
 }
 
 /**
+ * For each species of a reaction CXSMILES split by splitReactionSmiles, its and/or groups as its
+ * molfile numbers them (`enh`: each atom's, in SMILES order; the engine numbers each molecule's
+ * groups from 1) to the group's number in the reaction ("and1" → 2 for |&2:…|), so the species of
+ * one paste share a group only where the reaction does.
+ */
+export function reactionGroupNames(species: readonly string[], enh: readonly (readonly ({ type: string; group?: number } | undefined)[])[]): Map<string, number>[] {
+  return species.map((t, k) => {
+    const local = new Map<string, number>();
+    const cx = cxSmiles(t);
+    if (!cx) return local;
+    let cur: { type: 'and' | 'or'; n: number } | null = null;
+    for (const tok of cx.extras.split(',')) {
+      const f = /^(a|&\d+|o\d+):(\d+)$/.exec(tok);
+      let at: number;
+      if (f) { cur = f[1] === 'a' ? null : { type: f[1][0] === '&' ? 'and' : 'or', n: +f[1].slice(1) }; at = +f[2]; }
+      else if (/^\d+$/.test(tok)) at = +tok;
+      else { cur = null; continue; }
+      const e = cur ? enh[k]?.[at] : undefined;
+      if (cur && e && e.type === cur.type) local.set(cur.type + (e.group ?? 1), cur.n);
+    }
+    return local;
+  });
+}
+
+/**
  * The CXSMILES extras a drawing has no place for, by name: polymer and other S-groups (Sg, SgD,
  * SgH), link nodes (LN), and atom values and lists that are query features (LO, $_AV:). Enhanced
  * stereo, coordinates, atom labels (R1, aliases), radicals and coordination bonds are kept.
@@ -48,8 +73,9 @@ export function cxSmilesLeftOut(extras: string): string[] {
  * reactants, agents, products) given back to each species, which then reads as its own CXSMILES
  * (C[C@H](N)C(=O)O |&1:1|): the inverse of reactionSmiles. Each and/or group keeps the name it has
  * in the reaction, so a group spanning two species (|&1:1,7|) is still one group when the species
- * are pasted together (pasteReaction numbers them as one; outside review of #976). Fields with no place in one species (fragment groups f:, coordinates, labels…)
- * are left out, and named in `leftOut` when it is given.
+ * are pasted together (reactionGroupNames; outside review of #976). Fields with no place in one
+ * species (fragment groups f:, coordinates, labels…) are left out, and named in `leftOut` when it
+ * is given.
  */
 export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionParts<string> {
   const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
@@ -63,15 +89,14 @@ export function splitReactionSmiles(text: string, leftOut?: string[]): ReactionP
   let total = 0;
   for (const x of all) { starts.push(total); total += smilesAtomCount(x); }
   const speciesOf = (i: number) => { let k = -1; while (k + 1 < starts.length && starts[k + 1] <= i) k++; return k; };
-  // each species' fields, in the order first met: its own group names and local atom indices
+  // each species' fields, in the order first met: the group names of the reaction and local atom indices
   const own: { name: string; ids: number[] }[][] = all.map(() => []);
   const unmapped = new Set<string>();
   const add = (name: string, i: number) => {
     const k = speciesOf(i);
     if (k < 0 || i >= total) { unmapped.add(name === 'a' ? 'a' : name[0]); return; }
-    const local = name;
-    let f = own[k].find((x) => x.name === local);
-    if (!f) own[k].push(f = { name: local, ids: [] });
+    let f = own[k].find((x) => x.name === name);
+    if (!f) own[k].push(f = { name, ids: [] });
     f.ids.push(i - starts[k]);
   };
   // a:i,j  &n:i,j  on:i,j: a field's name and first index, then its other indices, joined by commas

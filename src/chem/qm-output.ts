@@ -317,6 +317,8 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const tAt = parts.map((p) => thermal(p) && isExcitedEnergy(p) === isExcitedEnergy(e) && p.excitedRoot === e.excitedRoot).lastIndexOf(true);
   // (an excited-state energy with only a ground state's frequencies: those are left out, and said so)
   const groundLeft = isExcitedEnergy(e) && tAt < 0 ? parts.map((p) => thermal(p) && !isExcitedEnergy(p)).lastIndexOf(true) : -1;
+  // (one on another excited state: left out too, and said so)
+  const rootLeft = isExcitedEnergy(e) && tAt < 0 && groundLeft < 0 ? parts.map((p) => thermal(p) && isExcitedEnergy(p) && p.excitedRoot !== e.excitedRoot).lastIndexOf(true) : -1;
   const out: QmResult = { ...e, unfinished };
   if (!out.atoms.length) out.atoms = [...parts].reverse().find((p) => p.atoms.length)?.atoms ?? [];
   if (tAt >= 0 && tAt !== eAt) {
@@ -335,8 +337,9 @@ function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
   const later = top === 1 && lastE > eAt && !(tAt >= 0 && tAt !== eAt && parts[tAt].theory !== e.theory)
     ? [`The ${e.energyFrom} energy is from job ${no(eIdx)} of the log (${e.theory || 'its route'}), not from the last job (${parts[lastE].theory || 'its route'}).`] : [];
   const ground = groundLeft >= 0 ? [`The enthalpy and free energy of job ${no(groundLeft)} (${parts[groundLeft].theory || 'its route'}) are the ground state's, so they are not used with the ${e.energyFrom} energy of job ${no(eIdx)}: the free energy needs a frequency job on the excited state.`] : [];
+  const rootNote = rootLeft >= 0 ? [`The enthalpy and free energy of job ${no(rootLeft)} are on excited state ${parts[rootLeft].excitedRoot}, so they are not used with the energy of excited state ${e.excitedRoot} in job ${no(eIdx)}: the free energy needs a frequency job on that state.`] : [];
   const others = other.length ? [`${other.length > 1 ? 'Jobs' : 'Job'} ${other.join(', ')} of the log ${other.length > 1 ? 'are' : 'is'} on another molecule: not used.`] : [];
-  const notes = [out.note, ...later, ...unused, ...ground, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
+  const notes = [out.note, ...later, ...unused, ...ground, ...rootNote, ...others, ...parts.filter((p) => p !== e).map((p) => p.note)].filter(Boolean);
   if (notes.length) out.note = [...new Set(notes)].join(' ');
   return out;
 }
