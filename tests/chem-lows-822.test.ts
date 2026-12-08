@@ -11,6 +11,8 @@ import { mayHaveStereo, mirrorRule, possibleStereocentres } from '../src/chem/st
 import { toMolfile } from '../src/chem/molfile';
 import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
 import { circleRings } from '../src/chem/aromatic';
+import { analysisPercents, analysisRuns } from '../src/ui/analysis-panel';
+import type { FragmentResult } from '../src/worker/chem-worker';
 import { addNicknames, labelSpec, layoutLabel, removeNickname, styleLabel } from '../src/chem/labels';
 
 describe('electron counting', () => {
@@ -167,5 +169,28 @@ describe('Circle Aromatic Rings', () => {
     expect(tropylium.edit('c', () => circleRings(tropylium, []))).toBe(1);
     const azepinium = sevenRing(7, 2);
     expect(azepinium.edit('c', () => circleRings(azepinium, []))).toBe(0);
+  });
+});
+
+describe('isotope labels in the Analysis panel', () => {
+  // acetic acid-1-¹³C, C[13C](=O)O: C2H4O2 with one carbon ¹³C. Standard atomic weights (IUPAC CIAAW
+  // conventional values, Pure Appl. Chem. 2022, 94, 573): C 12.011, H 1.008, O 15.999; the ¹³C atomic
+  // mass 13.00335483507 u (AME2020, Chinese Physics C 2021, 45, 030003, as NIST lists it).
+  const r = {
+    smiles: 'C[13C](=O)O', formula: 'C2H4O2', charge: 0, exact: 61.0245, mw: 61.04, labeled: true,
+    props: { counts: { C: 2, H: 4, O: 2 }, weights: { C: 12.011, H: 1.008, O: 15.999 } },
+  } as unknown as FragmentResult;
+  it('elemental analysis weighs a 13C label at its own mass', () => {
+    const c = 12.011 + 13.00335483507, h = 4 * 1.008, o = 2 * 15.999, total = c + h + o;
+    const ea = analysisPercents(r)!;
+    expect(ea.find((x) => x.el === 'C')!.pct).toBeCloseTo((100 * c) / total, 6);
+    expect(ea.find((x) => x.el === 'H')!.pct).toBeCloseTo((100 * h) / total, 6);
+  });
+  it('the Calcd-for formulas of the elemental analysis and HRMS show the label', () => {
+    // nuclide symbols with the mass number raised before the symbol (IUPAC Red Book, 2005, IR-3.3.1)
+    const text = (runs: { text: string }[] | null) => runs!.map((x) => x.text).join('');
+    expect(text(analysisRuns('ea', r, ''))).toContain('Anal. Calcd for C¹³CH4O2:');
+    // [M+H]⁺ adds one H: C¹³CH5O2
+    expect(text(analysisRuns('hrms', r, '[M+H]+'))).toContain('Calcd for C¹³CH5O2 ');
   });
 });

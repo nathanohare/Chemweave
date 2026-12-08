@@ -12,6 +12,7 @@
 //   panel calls these estimates.
 
 import { ELECTRON, unalias, type Adduct } from './hrms';
+import { chargeText } from './formula';
 
 /** Element counts of a neutral formula such as C9H8O4, CH2Cl2, C2H5D or an adduct's NH4. */
 export function formulaCounts(formula: string): Map<string, number> | null {
@@ -333,6 +334,54 @@ export function labeledCounts(counts: Map<string, number>, smiles: string): Map<
     out.set(label, (out.get(label) ?? 0) + 1);
   }
   return out;
+}
+
+/**
+ * Elemental analysis of a structure with its isotope labels placed (labeledCounts: [13C] apart from
+ * C), each element's share by mass with its labeled atoms at their nuclide's mass (¹³C 13.00335 u,
+ * AME2020, as ISOTOPES lists it) rather than the standard atomic weight. `weights`: the standard
+ * atomic weights of the unlabeled elements (and D). Null when a weight or nuclide mass is missing.
+ */
+export function labeledElementalAnalysis(counts: Map<string, number>, weights: Record<string, number>): { el: string; pct: number }[] | null {
+  const mass: Record<string, number> = {};
+  for (const [k, n] of counts) {
+    const label = k.startsWith('[');
+    const el = label ? labelElement(k) : k;
+    const w = label ? isotopesOf(k)?.[0][0] : weights[k];
+    if (!el || w === undefined) return null;
+    mass[el] = (mass[el] ?? 0) + n * w;
+  }
+  return elementalAnalysis(new Map(Object.keys(mass).map((el) => [el, 1])), mass);
+}
+
+const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+
+/**
+ * A Hill-order formula from counts with isotope labels apart ([13C] beside C, as labeledCounts
+ * gives them), each labeled nuclide written after its element with its mass number raised before
+ * the symbol (C₅¹³CH₁₂O₆; IUPAC Red Book, 2005, IR-3.3.1, nuclide symbols). Counts with no labels
+ * give the same as hillFormula.
+ */
+export function labeledHill(counts: Map<string, number>, charge = 0): string {
+  const plain: Record<string, number> = {};
+  const labels = new Map<string, { mass: number; n: number }[]>();
+  for (const [k, n] of counts) {
+    if (n <= 0) continue;
+    const el = k.startsWith('[') ? labelElement(k) : null;
+    if (!el) { plain[k] = (plain[k] ?? 0) + n; continue; }
+    labels.set(el, [...(labels.get(el) ?? []), { mass: Number(/\d+/.exec(k)![0]), n }]);
+  }
+  const els = [...new Set([...Object.keys(plain), ...labels.keys()])];
+  const hasC = els.includes('C');
+  const rank = (e: string) => (hasC ? (e === 'C' ? 0 : e === 'H' ? 1 : 2) : 0);
+  els.sort((x, y) => rank(x) - rank(y) || (x < y ? -1 : x > y ? 1 : 0));
+  const sup = (n: number) => String(n).replace(/\d/g, (d) => SUP_DIGITS[Number(d)]);
+  let out = '';
+  for (const el of els) {
+    if (plain[el]) out += el + (plain[el] > 1 ? plain[el] : '');
+    for (const l of (labels.get(el) ?? []).sort((a, b) => a.mass - b.mass)) out += sup(l.mass) + el + (l.n > 1 ? l.n : '');
+  }
+  return out + (charge ? chargeText(charge) : '');
 }
 
 /**
