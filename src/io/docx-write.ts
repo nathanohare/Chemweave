@@ -1796,16 +1796,25 @@ class DocxWriter {
       const cells: string[] = [];
       const lastHead = tab.head > 0 && r === tab.head - 1;
       for (let c = 0; c < tab.cols.length; c++) {
-        if (isCovered(tab, r, c)) continue;
-        const span = spanOf(tab, r, c);
+        const own = coveringCell(tab, r, c);
+        // a cell under one merged down from above: Word's continuing cell, as wide as the merged
+        // one (as docTable writes it), so the cells after it stay in their columns (#755)
+        const under = own.r < r;
+        if (own.c !== c || (!under && isCovered(tab, r, c))) continue;
+        const span = spanOf(tab, own.r, own.c);
         const w = tab.cols.slice(c, c + span).reduce((a, b) => a + b, 0);
-        const cell = row[c] ?? { runs: [] };
+        const merge = under ? '<w:vMerge/>' : rowSpanOf(tab, r, c) > 1 ? '<w:vMerge w:val="restart"/>' : '';
         const tcBorders = tab.lines === 'acs' && lastHead && r < tab.rows.length - 1 ? `<w:tcBorders><w:bottom ${line}/></w:tcBorders>` : '';
+        if (under) {
+          cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${merge}${tcBorders}</w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p></w:tc>`);
+          continue;
+        }
+        const cell = row[c] ?? { runs: [] };
         const text = cellPara(cell.runs, cell.paras, cellAlign(tab, r, c)).replace('</w:pPr>', `</w:pPr>${mark}`);
         mark = '';
         // (its shading as Word's, so Word shows it and taking it off there takes it off here)
         const shd = cell.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(cell.fill)}"/>` : '';
-        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcBorders}${shd}</w:tcPr>${text}</w:tc>`);
+        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${merge}${tcBorders}${shd}</w:tcPr>${text}</w:tc>`);
       }
       rows.push(`<w:tr>${r < tab.head ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells.join('')}</w:tr>`);
     });

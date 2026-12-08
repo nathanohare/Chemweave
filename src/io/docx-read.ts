@@ -3321,7 +3321,7 @@ class DocxReader {
     const made = this.model.tables[ourId].table?.cols;
     const most = tableColumnLimit(true, Array.isArray(made) ? Math.min(made.length, cols.length) : 0);
     // the cells, each with how many grid columns it spans
-    type Cell = { cell: TableCell; span: number; vmerge: boolean; borders: Element | null; fill?: string };
+    type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
     let head = 0, counting = true;
     for (const tr of rows) {
@@ -3336,9 +3336,8 @@ class DocxReader {
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
-        if (vmerge) this.warn('vmerge');
         const shd = kid(tcPr, 'shd')?.getAttributeNS(W_NS, 'fill');
-        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd && /^[0-9a-f]{6}$/i.test(shd) ? { fill: `#${shd.toLowerCase()}` } : {}) });
+        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd && /^[0-9a-f]{6}$/i.test(shd) ? { fill: `#${shd.toLowerCase()}` } : {}) });
       }
       grid.push(row);
     }
@@ -3358,16 +3357,29 @@ class DocxReader {
     const table: TableData = { cols, rows: [], head: 0, lines: 'none' };
     // each cell's shading, by its place (used only for our own tables shaded in Word)
     const shades: (string | undefined)[][] = [];
+    // cells merged down a column (w:vMerge, as the writer puts them, #755): the cell each grid
+    // column's merge started at, while it carries on, as textTable reads them
+    const open = new Map<number, TableCell>();
     for (const row of grid) {
       const out: TableCell[] = [];
       const shade: (string | undefined)[] = [];
       shades.push(shade);
       for (const c of row) {
         if (out.length >= cols.length) break;
-        shade[out.length] = c.fill;
-        out.push(c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - out.length) } : c.cell);
+        const at = out.length;
+        shade[at] = c.fill;
+        const top = c.vmerge ? open.get(at) : undefined;
+        if (top) top.rowSpan = (top.rowSpan ?? 1) + 1;
+        else {
+          if (c.vmerge) this.warn('vmerge');
+          for (let k = 0; k < c.span; k++) open.delete(at + k);
+        }
+        const cell = top ? { runs: [] } : c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - at) } : c.cell;
+        out.push(cell);
+        if (c.restart) open.set(at, cell);
         for (let k = 1; k < c.span && out.length < cols.length; k++) out.push({ runs: [] });
       }
+      for (const k of [...open.keys()]) if (k >= out.length) open.delete(k);
       while (out.length < cols.length) out.push({ runs: [] });
       table.rows.push(out);
     }
