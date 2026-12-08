@@ -332,5 +332,3 @@ export function pivotCacheItems(cache: Document | null): Record<string, string[]
   }
   return out;
 }
-
-export { valueNames };

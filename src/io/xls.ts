@@ -122,7 +122,7 @@ class StringReader {
       if (cch > 0) {
         // (a 16-bit character cut in two by a CONTINUE record, which Excel doesn't write: its stray
         // half is skipped, so the next part's flags byte is read as flags and not as the half)
-        if (this.at < next) this.at = next;
+        if (this.at < next) { this.at = next; cch--; }
         if (this.at >= this.d.length) break;
         wide = (this.d[this.at++] & 1) === 1;
       }

@@ -72,10 +72,8 @@ describe('.xls text split by CONTINUE records (coordinators #869)', () => {
     // a damaged LABEL: 3 wide characters, the first part ending after "A" and half of "B"
     const label = [...rec(0x0204, [...u16(0), ...u16(0), ...u16(0), ...u16(3), 1, ...latin('A'), 0, ...latin('B')]), ...rec(CONTINUE, [1, ...latin('C'), 0])];
     const book = await open([], label);
-    const v = String(book.sheets[0].value(0, 0));
-    expect(v.startsWith('A')).toBe(true);
-    expect(v).toContain('C');
-    expect(v).not.toMatch(/[\u0000-\u001f]/);
+    // (the cut character is lost and counted, so the rest is read in step)
+    expect(book.sheets[0].value(0, 0)).toBe('AC');
   });
 });
 
@@ -99,5 +97,20 @@ describe('Office chart caches in several levels (coordinators #869)', () => {
     expect([1, 2, 3, 4].map((r) => [s.value(r, 0), s.value(r, 1), s.value(r, 2)])).toEqual([
       ['Pd', 'THF', 1], [null, '=Wet', 2], ['Ni', 'THF', 3], [null, '12', 4],
     ]);
+    // the chart's categories are the innermost level's column
+    expect(got!.box.chart.series[0].x).toBe('=Sheet1!$B$2:$B$5');
+  });
+
+  it('a reference with an absurd column or many huge caches is cut short, not read on forever', async () => {
+    const { cachesOf } = await import('../src/io/office-chart');
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    const wrap = (inner: string) => new DOMParser().parseFromString(`<c:chartSpace xmlns:c="${C}">${inner}</c:chartSpace>`, 'application/xml');
+    const far = 'A'.repeat(230);
+    const hostile = wrap(`<c:multiLvlStrRef><c:f>Sheet1!$${far}$2:$${far}$5</c:f><c:multiLvlStrCache><c:ptCount val="4"/><c:lvl><c:pt idx="0"><c:v>x</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef>`);
+    expect(cachesOf(hostile)).toEqual([]);
+    const many = wrap(Array.from({ length: 30 }, (_, i) => `<c:numRef><c:f>Sheet1!$A$${i + 1}</c:f><c:numCache><c:ptCount val="100000"/></c:numCache></c:numRef>`).join(''));
+    const got = cachesOf(many);
+    expect(got.reduce((n, c) => n + c.values.length, 0)).toBeLessThanOrEqual(1_000_000);
+    expect(got.length).toBe(10);
   });
 });

@@ -5,7 +5,7 @@
 
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
-import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { chartXml, readChartXml, levelBlock, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -62,15 +62,25 @@ function pointCount(v: string | null | undefined, pts: Element[]): number {
 }
 
 /** The numbers and labels a chart part cached beside each of its references. */
-function cachesOf(doc: Document): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
+  // (at most a million cached values in all, counted before each cache's room is made: a damaged
+  // file with many huge caches is cut short instead of using up memory)
+  let budget = CACHE_TOTAL;
+  const room = (n: number): boolean => {
+    if (n > budget) { budget = 0; return false; }
+    budget -= n;
+    return true;
+  };
   // a newer chart: each block of data's numbers and labels, with their references
   for (const dim of Array.from(doc.getElementsByTagNameNS(CX_NS, 'numDim')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'strDim')))) {
     const f = kids(dim, 'f')[0]?.textContent?.trim();
     const lvl = kids(dim, 'lvl')[0];
     if (!f || !lvl) continue;
     const pts = kids(lvl, 'pt');
-    const values: string[] = Array(pointCount(lvl.getAttribute('ptCount'), pts)).fill('');
+    const count = pointCount(lvl.getAttribute('ptCount'), pts);
+    if (!room(count)) continue;
+    const values: string[] = Array(count).fill('');
     const text = dim.localName === 'strDim';
     for (const pt of pts) {
       const i = Number(pt.getAttribute('idx'));
@@ -91,7 +101,9 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const values: string[] = Array(pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts)).fill('');
+      const count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts);
+      if (!room(count)) continue;
+      const values: string[] = Array(count).fill('');
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         const v = kids(pt, 'v')[0]?.textContent ?? '';
@@ -105,40 +117,25 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
   // column or row of the reference, the first level the innermost, the last column or row
   // (c:multiLvlStrRef, ECMA-376 part 1, 21.2.2.115 and 21.2.2.116)
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
-    const f = kids(el, 'f')[0]?.textContent?.trim();
     const cache = kids(el, 'multiLvlStrCache')[0];
-    const m = f ? /^((?:'(?:[^']|'')+'|[^!]+)!)\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$/i.exec(f.replace(/^=/, '')) : null;
-    if (!m || !cache) continue;
-    const c1 = Math.min(colOf(m[2]), colOf(m[4])), c2 = Math.max(colOf(m[2]), colOf(m[4]));
-    const r1 = Math.min(Number(m[3]), Number(m[5])), r2 = Math.max(Number(m[3]), Number(m[5]));
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), []);
-    // (the points run down the rows, the levels across the columns, unless the block is the other way round)
-    const down = r2 - r1 + 1 === n || c2 - c1 + 1 !== n;
-    kids(cache, 'lvl').forEach((lvl, li) => {
-      const at = down ? c2 - li : r2 - li;
-      if (at < (down ? c1 : r1)) return;
-      const pts = kids(lvl, 'pt');
-      const values: string[] = Array(Math.max(n, pointCount(null, pts))).fill('');
-      for (const pt of pts) {
+    const lvls = kids(cache, 'lvl');
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')));
+    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length, n);
+    if (!block) continue;
+    lvls.forEach((lvl, li) => {
+      if (li >= block.levels || !room(n)) return;
+      const values: string[] = Array(n).fill('');
+      for (const pt of kids(lvl, 'pt')) {
         const i = Number(pt.getAttribute('idx'));
         if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = textInput(kids(pt, 'v')[0]?.textContent ?? '');
       }
-      out.push({ ref: down ? `${m[1]}$${colName(at)}$${r1}:$${colName(at)}$${r2}` : `${m[1]}$${colName(c1)}$${at}:$${colName(c2)}$${at}`, values });
+      out.push({ ref: block.ref(li), values });
     });
   }
-  // (at most a million cached values in all: a damaged file with many huge caches is cut short)
-  let total = 0;
-  return out.filter((c) => (total += c.values.length) <= CACHE_TOTAL);
+  return out;
 }
 
 const CACHE_TOTAL = 1_000_000;
-/** A column's number from its letters (A is 0), and back. */
-const colOf = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
-function colName(n: number): string {
-  let t = '';
-  for (n++; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t;
-  return t;
-}
 
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
