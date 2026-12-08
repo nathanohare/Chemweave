@@ -6,7 +6,8 @@ import { fusions3d, template3d } from '../src/chem/fuse3d';
 import { elementNumber } from '../src/chem/elements';
 import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
 import type { Vec } from '../src/geom';
-import { plainMeasure } from '../src/chem/reaction';
+import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
+import { captionReading, stepMembers } from '../src/chem/species';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { depthCentres, viewRingOf } from '../src/chem/ring-views';
 import { pushEndAt } from '../src/chem/mechanism';
@@ -163,5 +164,41 @@ describe('curved arrow ends near a long atom label', () => {
     // on the label itself it is still the atom
     const b = boxes[boxes.length - 1];
     expect(pushEndAt(doc, m, { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 })).toEqual({ kind: 'atom', id: lab });
+  });
+});
+
+describe('a Results line under a reaction arrow', () => {
+  // a step drawn with structures each side, and a Results line under its arrow that happens to
+  // read as a formula (HCl)
+  const make = () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let res = 0, cond = 0;
+    const arrowLook = { headStyle: 'full' as const, tailStyle: 'none' as const, headType: 'solid' as const, line: 'solid' as const, noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5 };
+    doc.edit('setup', () => {
+      const a = doc.addAtom(0, 0, 6), b = doc.addAtom(L, 0, 8);
+      doc.addBond(a.id, b.id, 1);
+      const c = doc.addAtom(8 * L, 0, 6), d = doc.addAtom(9 * L, 0, 17);
+      doc.addBond(c.id, d.id, 1);
+      cond = doc.addCaption({ x: 3 * L, y: 1.2 * L, runs: [{ text: 'SOCl2' }] }).id;
+      res = doc.addCaption({ x: 3 * L, y: 2.6 * L, runs: [{ text: 'HCl' }], results: true }).id;
+      doc.addArrow({ ...arrowLook, tail: { x: 2.5 * L, y: 0 }, head: { x: 6.5 * L, y: 0 } });
+    });
+    return { doc, res, cond };
+  };
+  it('stays text, as the conditions do', () => {
+    const { doc, res, cond } = make();
+    const m = plainMeasure(doc);
+    expect(captionReading(doc, doc.captions.get(cond)!, m).why).toBe('arrow');
+    expect(captionReading(doc, doc.captions.get(res)!, m).species).toBeNull();
+  });
+  it('is no reagent of the step', () => {
+    const { doc, res } = make();
+    const m = plainMeasure(doc);
+    const items = schemeItems(doc, m);
+    const r = [...doc.arrows.values()][0];
+    const roles = rolesOf(r, items, doc.style.bondLength);
+    expect(roles.below).toContain('c' + res);
+    expect(stepMembers(doc, roles, items, m).some((w) => w.cap?.id === res)).toBe(false);
   });
 });
