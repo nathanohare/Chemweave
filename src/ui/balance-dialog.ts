@@ -75,14 +75,17 @@ export function showBalance(input: BalanceInput, reagentsCount = true): Promise<
         table.append(tr);
       }
       const parts: string[] = [];
-      if (b.balanced) parts.push('Balanced: every atom on the left is on the right.');
+      // (a species not read isn't counted: what was read may balance, but the step can't be said to)
+      const whole = !input.unread.length;
+      if (b.balanced && !whole) parts.push('What was read balances, but not every species could be counted, so the step may not balance.');
+      else if (b.balanced) parts.push('Balanced: every atom on the left is on the right.');
       else {
         if (b.missing) parts.push(`The products are short of ${sub(b.missing)}${b.missingName ? ` (${b.missingName}?)` : ''}.`);
         if (b.extra) parts.push(`The products have ${sub(b.extra)} more than the left side${b.extraName ? ` (${b.extraName}?)` : ''}.`);
         if (!b.missing && !b.extra) parts.push('The atoms balance but the charges do not.');
       }
       verdict.textContent = parts.join(' ');
-      verdict.classList.toggle('ok', b.balanced);
+      verdict.classList.toggle('ok', b.balanced && whole);
       note.textContent = input.unread.length ? `Not counted (not read as a compound): ${input.unread.join(', ')}.` : '';
       note.hidden = !note.textContent;
     };
