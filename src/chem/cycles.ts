@@ -233,9 +233,11 @@ export function joinsOf(spec: CycleSpec): CycleLink[] {
 
 /**
  * Draw the cycle with its middle at `at`. Selected structures (or captions) in `stations`
- * stand for the first loop's species, in order, instead of new text. One undoable step.
+ * stand for the first loop's species, in order, instead of new text. `picked`: the captions
+ * selected with them, each structure's number among them going with it even where an arrow
+ * elsewhere reads it as its text. One undoable step.
  */
-export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLook, at: Vec, stations: { atoms: number[]; caption?: number }[] = []): BuiltCycle {
+export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLook, at: Vec, stations: { atoms: number[]; caption?: number }[] = [], picked: ReadonlySet<number> = new Set()): BuiltCycle {
   const L = doc.style.bondLength;
   const made: BuiltCycle = { captions: [], arrows: [], box: null };
   doc.edit('Catalytic Cycle', () => {
@@ -345,7 +347,8 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     if (scope.atoms.size) {
       for (const [s, ls] of labelsOf(schemeItems(doc, m), new Set(), doc, L)) {
         if (!s.atoms.some((a) => scope.atoms.has(a))) continue;
-        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption) && !away.has(l.ref)) numbers.add(l.caption);
+        // (one the person selected with the structure goes with it, whatever an arrow reads it as)
+        for (const l of ls) if (l.caption !== undefined && !scope.captions.has(l.caption) && (!away.has(l.ref) || picked.has(l.caption))) numbers.add(l.caption);
       }
     }
     const plan = planArrange(doc, m, scope, { kind: 'cycle', anticlockwise: !!look.anticlockwise, reagentArrows: look.reagentArrows, start: refs[0][0], startAngle, meshes });

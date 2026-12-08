@@ -255,7 +255,7 @@ import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNot
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
 import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -4944,7 +4944,7 @@ async function checkLabels(): Promise<void> {
   const version = doc.version;
   refreshChemMarks();
   const items = schemeItems(doc, editor.measure());
-  const labels = labelsOf(items, new Set(), doc, doc.style.bondLength);
+  const labels = compoundLabels(items, doc, doc.style.bondLength);
   let found = new Map<number, string>();
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)

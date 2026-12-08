@@ -6,6 +6,8 @@ import { templateById, placeTemplate, freePlacement } from '../src/chem/template
 import { fusions3d } from '../src/chem/fuse3d';
 import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
 import { stepMembers } from '../src/chem/species';
+import { planNumbers, nextNumber, pastedLabelClashes } from '../src/chem/compound-numbers';
+import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 
 const L = 14.4;
 
@@ -51,5 +53,73 @@ describe('a Results line among the step members', () => {
     const roles = rolesOf([...doc.arrows.values()][0], items, L);
     const got = stepMembers(doc, roles, items, m).filter((w) => w.cap?.id === res);
     expect(got).toEqual([{ role: 'Conditions', atoms: [], cap: doc.captions.get(res), species: [] }]);
+  });
+});
+
+// Hydrogenation: an alkene and H2 over a metal catalyst give the alkane (Chemistry LibreTexts,
+// Organic Chemistry (OpenStax), 8.6 "Reduction of Alkenes - Hydrogenation"). Hex-1-ene is drawn
+// at the top, an arrow runs down from it to hexane, and the arrow's condition, H2, is written
+// beside the shaft just under hex-1-ene, where a compound number would sit.
+function hydrogenation(): { doc: Doc; h2: number } {
+  const doc = new Doc();
+  const L = doc.style.bondLength;
+  let h2 = 0;
+  doc.edit('setup', () => {
+    const chain = (y: number, double: boolean) => {
+      const ids: number[] = [];
+      for (let i = 0; i < 6; i++) ids.push(doc.addAtom(i * 0.866 * L, y + (i % 2 ? 0.5 * L : 0), 6).id);
+      for (let i = 1; i < 6; i++) doc.addBond(ids[i - 1], ids[i], double && i === 1 ? 2 : 1);
+    };
+    chain(0, true);
+    chain(6 * L, false);
+    const cx = (5 * 0.866 * L) / 2;
+    doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5, tail: { x: cx, y: 1.2 * L }, head: { x: cx, y: 5 * L } });
+    h2 = doc.addCaption({ x: cx + 0.4 * L, y: 1.6 * L, runs: [{ text: 'H2' }], justify: 'left' }).id;
+  });
+  return { doc, h2 };
+}
+
+describe("an arrow's condition written just under a structure", () => {
+  it('is not renumbered by Number Compounds', () => {
+    const { doc, h2 } = hydrogenation();
+    const plan = planNumbers(doc, plainMeasure(doc), new Set(), { start: 1 });
+    expect(plan.labels).toHaveLength(2);
+    expect(plan.labels.map((l) => l.caption)).not.toContain(h2);
+  });
+
+  it('does not count towards the next free compound number', () => {
+    const { doc } = hydrogenation();
+    expect(nextNumber(doc, plainMeasure(doc))).toBe(1);
+  });
+
+  it('is not reported as a compound label already used when pasting another such scheme', async () => {
+    const { doc } = hydrogenation();
+    const src = hydrogenation();
+    // the pasted hex-1-ene loses its double bond, so the two top structures are different compounds
+    src.doc.edit('change', () => { for (const b of src.doc.bonds.values()) if (b.order === 2) src.doc.updateBond(b.id, { order: 1 }); });
+    // (each structure's own key: its molfile, which differs between hex-1-ene and hexane)
+    const analyze = async (mols: { molblock: string }[]) => ({ results: mols.map((x) => ({ smiles: x.molblock.split('\n').slice(1).join('\n') })) });
+    expect(await pastedLabelClashes(doc, src.doc, plainMeasure(doc), plainMeasure(src.doc), analyze)).toEqual([]);
+  });
+});
+
+describe('Insert Catalytic Cycle round a structure selected with its caption', () => {
+  it('takes a caption the person selected with the structure along, though an arrow elsewhere holds it', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const L = doc.style.bondLength;
+    let atoms: number[] = [], held = 0;
+    doc.edit('setup', () => {
+      // a structure (ethane) with a short caption just under it that a reaction arrow elsewhere
+      // also holds as its text
+      const a = doc.addAtom(0, 0, 6), b = doc.addAtom(L, 0, 6);
+      doc.addBond(a.id, b.id, 1);
+      atoms = [a.id, b.id];
+      held = doc.addCaption({ x: 0.5 * L, y: 1.2 * L, runs: [{ text: '1' }], justify: 'center' }).id;
+      doc.addArrow({ headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
+        tail: { x: 20 * L, y: 20 * L }, head: { x: 23 * L, y: 20 * L }, step: { reactants: [], products: [], above: [], below: ['c' + held] } });
+    });
+    const made = buildCycle(doc, m, CYCLE_PRESETS[0].spec, { names: 'short', reagentArrows: true }, { x: 400, y: 400 }, [{ atoms }], new Set([held]));
+    expect(made.captions).toContain(held);
   });
 });
