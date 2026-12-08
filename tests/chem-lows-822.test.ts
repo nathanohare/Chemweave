@@ -4,7 +4,7 @@
 // attachments and bare O labels; stereo with labels; isotopes in labels, the elemental analysis and
 // HRMS; Circle Aromatic Rings; axial CIP Rule 2.
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { countElectrons } from '../src/chem/electrons';
 import { mayHaveStereo, mirrorRule, possibleStereocentres } from '../src/chem/stereo';
@@ -13,7 +13,8 @@ import { GROUP_TAG, readCdxml } from '../src/io/cdxml';
 import { circleRings } from '../src/chem/aromatic';
 import { analysisPercents, analysisRuns } from '../src/ui/analysis-panel';
 import type { FragmentResult } from '../src/worker/chem-worker';
-import { infoFromCounts, ionMz, labeledFormula, parseFormula } from '../src/si/chem';
+import { infoFromCounts, ionMz, labeledFormula, molFacts, parseFormula } from '../src/si/chem';
+import { createRequire } from 'node:module';
 import { addNicknames, labelSpec, layoutLabel, removeNickname, styleLabel } from '../src/chem/labels';
 
 describe('electron counting', () => {
@@ -209,5 +210,18 @@ describe('SI HRMS ions', () => {
     const methane = infoFromCounts(parseFormula('CH4'));
     expect(() => ionMz(methane, '[M+¹³C-C2+H]+')).toThrow(/removes atoms/);
     expect(() => ionMz(methane, '[M-C2+¹³C+H]+')).toThrow(/removes atoms/);
+  });
+});
+
+describe('SI 13C signal count', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+  it('leaves out a carbon labeled 12C, which has no 13C to give a signal', () => {
+    // ethanol has two carbon signals; ¹²C has nuclear spin 0 and no NMR signal, ¹³C spin 1/2
+    // (Harris et al., NMR nomenclature, Pure Appl. Chem. 2001, 73, 1795, Table 1 lists ¹³C, not ¹²C)
+    expect(molFacts(RDKit, RDKit.get_mol('CCO').get_molblock())!.uniqueCarbons).toBe(2);
+    expect(molFacts(RDKit, RDKit.get_mol('[12CH3]CO').get_molblock())!.uniqueCarbons).toBe(1);
+    expect(molFacts(RDKit, RDKit.get_mol('[13CH3]CO').get_molblock())!.uniqueCarbons).toBe(2);
   });
 });

@@ -837,7 +837,9 @@ export function molFacts(RDKit: any, molblock: string): MolFacts | null {
         if (nos(a.z)) hExch += a.impHs;
       }
     });
-    const carbons = (cls: number[]): number => new Set(atoms.flatMap((a, i) => (a.z === 6 ? [cls[i]] : []))).size;
+    // (a carbon labeled as another nuclide, [12C] or [14C], is all that nuclide at that place, with
+    // no ¹³C to give a ¹³C NMR signal; unlabeled and [13C] carbons give one)
+    const carbons = (cls: number[]): number => new Set(atoms.flatMap((a, i) => (a.z === 6 && (!a.isotope || a.isotope === 13) ? [cls[i]] : []))).size;
     const uniqueCarbons = carbons(symmetryClasses(atoms, bonds, cip, false));
     const uniqueCarbonsMax = carbons(symmetryClasses(atoms, bonds, cip));
     if (generic.length || atoms.some((a) => a.z === 0)) return { info: null, generic: generic.length ? generic : ['R'], pieces: [], uniqueCarbons, uniqueCarbonsMax, hTotal, hExch };
