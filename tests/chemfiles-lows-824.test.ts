@@ -379,6 +379,16 @@ describe('Expanding a label whose atoms have hydrogens its text does not write',
   it('keeps the first atom of the label as it is, where it joins the drawing', () => {
     expect(labelSmiles({ label: 'SiMe3' } as never, 1)).toBe('[Si](C)(C)C');
   });
+
+  it('gives no hydrogens the text does not imply: a charged carbon, a chain\'s last atom, a heavy atom, an atom bonded to a metal', () => {
+    // (OpenSMILES specification, bracket atoms: a bracket atom has exactly the hydrogens written in it, so each of
+    // these keeps the count its label writes, none: C+ is a carbocation as written, and tin and lithium's bonds are
+    // not counted by the organic valence rule)
+    for (const [label, not] of [['CH2C+', '[CH2+]'], ['CH2N+', '[NH3+]'], ['CH2N2+', '[NH3+]'], ['CH2Sn', '[SnH'], ['CH2SnMe2', '[SnH'], ['LiSiMe3', '[SiH']]) {
+      const smiles = labelSmiles({ label } as never, 1) ?? '';
+      expect(smiles, label).not.toContain(not);
+    }
+  });
 });
 
 describe('The repeat label of a bracket pair drawn from the bottom up', () => {
