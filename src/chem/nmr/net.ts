@@ -4,7 +4,7 @@
 
 import type { EnvGraph } from './env';
 import { atomBlockSizes, atomDim, type FeatureSet, graphFeatures, NET_SOLVENTS, solventIndex } from './features';
-import type { AtomShifts, Nucleus, ShiftHit } from './lookup';
+import { hasC13Signal, type AtomShifts, type Nucleus, type ShiftHit } from './lookup';
 
 interface TensorInfo { name: string; shape: number[]; offset: number }
 /** How the lookup and the networks are weighed (scripts/nmr/blend_tune.py), and the error bar. */
@@ -168,7 +168,7 @@ export function blendNet(blend: NetBlend, g: EnvGraph, shifts: AtomShifts[], net
   shifts.forEach((s, i) => {
     const n = net[i];
     if (!n) return;
-    if (s.c13 !== undefined && g.atoms[i].el === 'C') s.c13 = blendOne(blend, '13C', s.c13, n.c13, n.c13sd);
+    if (s.c13 !== undefined && hasC13Signal(g.atoms[i])) s.c13 = blendOne(blend, '13C', s.c13, n.c13, n.c13sd);
     if (g.atoms[i].h > 0) s.h1 = blendOne(blend, '1H', s.h1, n.h1, n.h1sd);
     if (g.atoms[i].el === 'C' && g.atoms[i].h === 2 && Number.isFinite(n.h1gap)) s.h1gap = n.h1gap;
   });

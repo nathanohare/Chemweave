@@ -180,7 +180,8 @@ export function carbonCharge(doc: Doc, a: Atom): { text: string; size: number; a
   let sx = 0, sy = 0;
   for (const n of doc.neighbors(a.id)) { const d = norm(sub(n, a)); sx += d.x; sy += d.y; }
   const away = len({ x: sx, y: sy }) > 0.1 ? norm({ x: -sx, y: -sy }) : { x: 0.7, y: -0.7 };
-  const size = doc.style.labelSize * 0.8;
+  // (at the atom's own size, as its label and radical dots are, for a resized structure)
+  const size = doc.style.labelSize * 0.8 * (a.s ?? 1);
   const text = (Math.abs(a.charge) > 1 ? String(Math.abs(a.charge)) : '') + (a.charge > 0 ? '+' : '−');
   return { text, size, at: { x: a.x + away.x * size * 0.8, y: a.y + away.y * size * 0.8 } };
 }
@@ -1713,6 +1714,31 @@ export class Renderer {
       }
       return;
     }
+    // One line of a centered wedged or hashed double or aromatic bond (a perspective ring's bond), from
+    // a (at a1) to c, drawn as the single bond would be: a wedge narrow at a1, hashes widening
+    // toward a2, or even hashes. False when the bond is neither.
+    const centredStereoLine = (a: Vec, c: Vec): boolean => {
+      const dv = sub(c, a), lv = len(dv);
+      if (lv < 1e-6 || (b.display !== 'wedge' && b.display !== 'hashWedge' && b.display !== 'hash')) return false;
+      const lw = st.lineWidth, wide = wedgeWidth(st) / 2;
+      if (b.display === 'wedge') {
+        fills.moveTo(a.x + nrm.x * lw / 2, a.y + nrm.y * lw / 2);
+        fills.lineTo(c.x + nrm.x * wide, c.y + nrm.y * wide);
+        fills.lineTo(c.x - nrm.x * wide, c.y - nrm.y * wide);
+        fills.lineTo(a.x - nrm.x * lw / 2, a.y - nrm.y * lw / 2);
+        fills.closePath();
+        return true;
+      }
+      const run = Math.max(0, lv - lw);
+      const n = Math.min(MAX_HASHES, Math.max(2, Math.floor(run / st.hashSpacing) + 1));
+      for (let i = 0; i < n; i++) {
+        const t = (lw / 2 + (run * i) / (n - 1)) / lv;
+        const m = add(a, mul(dv, t));
+        const hw = b.display === 'hash' ? st.boldWidth / 2 : lw / 2 + (wide - lw / 2) * t;
+        line(thin, add(m, mul(nrm, hw)), sub(m, mul(nrm, hw)));
+      }
+      return true;
+    };
     if (info.side === 0) {
       // Each line is carried in to meet the bond beside it at a bare atom (an exocyclic C=O on a
       // ring), so it joins that bond with no gap; that end is then covered by the bond, not capped.
@@ -1720,6 +1746,8 @@ export class Renderer {
       for (const sg of [1, -1]) {
         const a = add(s, mul(nrm, h * sg)), c = add(e, mul(nrm, h * sg));
         const a2 = this.meetNeighbour(doc, p, q, a, dir), c2 = this.meetNeighbour(doc, q, p, c, mul(dir, -1));
+        // (a wedged or hashed bond keeps its perspective cue when centered too: the first line drawn so)
+        if (sg > 0 && centredStereoLine(a2 ?? a, c2 ?? c)) continue;
         if (sg > 0) offLine(main, a2 ?? a, c2 ?? c, !a2, !c2);
         else secondLine(a2 ?? a, c2 ?? c, !a2, !c2);
       }

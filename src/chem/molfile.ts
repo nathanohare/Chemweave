@@ -40,6 +40,8 @@ export interface MolExport {
   multicentreLeft?: number;
   /** Quadruple bonds written as single bonds: neither V2000 nor V3000 has a quadruple bond type. */
   quadrupleAsSingle?: number;
+  /** Ionic and partial bonds left out of a file (only with `files`): a molfile has no bond type for them. */
+  ionicPartialLeft?: number;
 }
 
 export interface MolfileOptions {
@@ -703,7 +705,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // (BIOVIA CTfile Formats, V3000 bond block: ENDPTS= with ATTACH=ALL or ANY), so ferrocene stays
   // one structure in the file. The chemistry engine leaves them out, as before.
   const star = new Map<number, number>();
-  let multicentreLeft = 0, quadruple = 0;
+  let multicentreLeft = 0, quadruple = 0, ionicPartial = 0;
   if (files) for (const cid of [...centres].sort((p, r) => p - r)) {
     const c = doc.atoms.get(cid);
     if (!c?.multi || c.multi.length < 2 || !c.multi.every((m) => attach.has(m))) continue;
@@ -737,6 +739,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
       if (outsideValence(b)) {
         if (files && (b.display === 'dative' || b.display === 'hydrogen')) bonds.push({ a: attach.get(b.a1)!, b: attach.get(b.a2)!, order: b.display === 'dative' ? 9 : 10, stereo: 0 });
+        // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say so)
+        else if (files) ionicPartial++;
         continue;
       }
       if (dative.has(b.id)) {
@@ -900,7 +904,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   }
   const chiral = hasAbs && (v3 || !racRel) && !(v3 && mixedAbs);
   const extra = files ? { sgroups, chiral } : {};
-  const out = { map, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}) };
+  const out = { map, unknownLabels: unknown, inLabel, generic: genericAt, sgroups, ...(because ? { v3000Because: because } : {}), ...(multicentreLeft ? { multicentreLeft } : {}), ...(quadruple ? { quadrupleAsSingle: quadruple } : {}), ...(ionicPartial ? { ionicPartialLeft: ionicPartial } : {}) };
   if (opts.v3000 || because) return { molblock: v3000Molfile(head, atoms, bonds, extra), ...out };
   return { molblock: v2000Molfile(head, atoms, bonds, extra), ...out };
 }

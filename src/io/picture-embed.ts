@@ -37,6 +37,13 @@ export function snapshotOf(doc: Doc): Doc {
   return out;
 }
 
+/** `part`, a copy of some of `doc`, with `doc`'s stereo labels and highlights-only setting, as snapshotOf keeps them. */
+function withLabels(part: Doc, doc: Doc): Doc {
+  part.onlyHighlights = doc.onlyHighlights;
+  part.stereo = doc.stereo;
+  return part;
+}
+
 /**
  * A drawing of the things a picture of `sel` (the whole drawing when null) shows, a copy that is
  * the caller's to keep: less any that are hidden, and less what a frame drawn from data (an energy
@@ -49,9 +56,9 @@ export function embedDrawingOf(doc: Doc, sel: Selection | null = null): Doc {
   const hiddenShapes = new Set([...doc.shapes.values()].filter(isHidden).map((s) => s.id));
   const hiddenOle = [...doc.atoms.values()].some(isHidden) || [...doc.arrows.values()].some(isHidden);
   // (nothing hidden, the usual case: no look through the whole drawing for it)
-  if (!hiddenCaptions.length && !hiddenShapes.size && !hiddenOle) return sel ? extractDrawing(doc, sel) : snapshotOf(doc);
+  if (!hiddenCaptions.length && !hiddenShapes.size && !hiddenOle) return sel ? withLabels(extractDrawing(doc, sel), doc) : snapshotOf(doc);
   const shown = withoutHidden(doc);
-  const part = sel ? extractDrawing(shown, sel) : shown;
+  const part = sel ? withLabels(extractDrawing(shown, sel), doc) : shown;
   const gone = new Set<string>([...hiddenCaptions.map((c) => `c${c.id}`), ...[...hiddenShapes].map((id) => `s${id}`)]);
   const words = new Set(hiddenCaptions.map((c) => plainText(c.runs)).filter((t) => t));
   // (a kept ChemDraw object that names a hidden thing is only meaningful with it)
