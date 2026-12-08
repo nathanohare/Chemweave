@@ -9993,9 +9993,15 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
     }
   } else if (tab.deck) {
     const deck = tab.deck;
-    for (const i of slides ?? deck.slides.map((_s, k) => k)) add(deck.docOf(i).shapes.values());
+    // (with the slides', master's and title slides' background pictures and the master's logo, which
+    // are drawn too: coordinators #866)
+    const bg = (b: { kind: string; src?: string } | undefined) => { if (b?.kind === 'picture' && b.src) out.push({ src: b.src }); };
+    for (const i of slides ?? deck.slides.map((_s, k) => k)) { add(deck.docOf(i).shapes.values()); bg(deck.slides[i]?.background); }
     add(deck.master.items?.shapes);
     for (const l of deck.master.layouts ?? []) add(l.items?.shapes);
+    bg(deck.master.fill);
+    bg(deck.master.titleSlide?.fill);
+    if (deck.master.logo?.src) out.push({ src: deck.master.logo.src });
   } else add(ws.docOf(tab).shapes.values());
   return out;
 }
