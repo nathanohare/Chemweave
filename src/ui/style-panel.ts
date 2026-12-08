@@ -40,6 +40,7 @@ import { lookPatch } from '../editor/tied-look';
 import { labelAlignment, labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize } from '../editor/label-font';
 import { ringsThroughBond } from '../chem/aromatic';
+import { implicitHydrogens } from '../chem/elements';
 import { clearFocal, focalKind } from '../chem/focal';
 import { canMerge, deleteColumn, deleteRow, fitColumns, insertColumn, insertRow, mergeDown, mergeRight, rowSpanOf, setColumnAlign, setColumnWidth, setRowSpan, setSpan, spanOf, splitCell, type TablePart } from '../table';
 import { SLIDE_TABLE_STYLES, lookOf, slideCellLook, slideTableStyle } from '../deck/table-styles';
@@ -1511,8 +1512,10 @@ export class StylePanel {
     if (a.label || a.z !== 6 || a.showCarbon) this.labelFontControls([a]);
     if (a.label || a.z !== 6 || a.showCarbon) {
       this.select('Label alignment', LABEL_ALIGNS, labelAlignment(a), (v) => this.edit('Label alignment', () => this.doc.updateAtom(a.id, labelAlignPatch(this.doc, a, v))));
-    } else if (a.z === 6 && this.doc.degree(a.id) === 3 && (this.doc.adj.get(a.id) ?? []).every((bid) => ringsThroughBond(this.doc, bid).length > 0)) {
-      // a ring-fusion carbon: its H shown as a dot (toward the viewer) or a hashed dot (away)
+    } else if (a.z === 6 && this.doc.degree(a.id) === 3 && (this.doc.adj.get(a.id) ?? []).every((bid) => ringsThroughBond(this.doc, bid).length > 0)
+      && (a.hDot || implicitHydrogens(a.z, this.doc.valenceSum(a.id), a.charge) > 0)) {
+      // a ring-fusion carbon with a hydrogen (not one with a double bond, as naphthalene's C4a): its H shown as a
+      // dot (toward the viewer) or a hashed dot (away); one already shown can still be set back to None
       this.select<'' | 'dot' | 'dash'>('Ring-fusion H', [['', 'None'], ['dot', 'H-Dot (toward viewer)'], ['dash', 'H-Dash (away from viewer)']], a.hDot ?? '',
         (v) => set(v ? 'Ring-fusion H' : 'No ring-fusion H', { hDot: v || undefined }));
     }
