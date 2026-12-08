@@ -11,6 +11,8 @@ import { Renderer } from '../src/render/renderer';
 import { qmBonds } from '../src/chem/qm-bonds';
 import { openTurn3d } from '../src/ui/turn3d-dialog';
 import { Toolboxes } from '../src/ui/toolboxes';
+import { makePin } from '../src/chem/pins';
+import { snapshot, transform } from '../src/editor/arrange';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -201,5 +203,35 @@ describe('side panel edge (batch #818)', () => {
     edge.dispatchEvent(ev('pointerdown', 500));
     edge.dispatchEvent(ev('pointerup', 450));
     expect(saved.stripHeight).toBe(350);
+  });
+});
+
+describe('flipping a curved arrow stuck to a structure (batch #818)', () => {
+  it('bends it the other way once when its stuck end is on the mirror line', () => {
+    const doc = new Doc();
+    const { r } = doc.edit('Build', () => {
+      const a = doc.addAtom(-14.4, 0).id, b = doc.addAtom(0, 8).id, c = doc.addAtom(14.4, 0).id;
+      doc.addBond(a, b); doc.addBond(b, c);
+      const tail = { x: 0, y: 8 };
+      const r = doc.addArrow({
+        tail, head: { x: -20, y: 20 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
+        noGo: false, equilibrium: false, sweep: 60, headLength: 6, headWidth: 1.5,
+      }).id;
+      doc.updateArrow(r, { pin: { tail: makePin(doc, 'atom', [b], tail)! } });
+      return { r };
+    });
+    const ids = (m: Map<number, unknown>) => new Set(m.keys());
+    const snap = snapshot(doc, { atoms: ids(doc.atoms), bonds: ids(doc.bonds), captions: new Set(), arrows: new Set([r]), shapes: new Set() }, { captionBox: () => ({ x1: 0, y1: 0, x2: 0, y2: 0 }) } as never);
+    // turned over left to right about x = 0, where the stuck end is
+    doc.edit('Flip Horizontal', () => transform(doc, snap, (p) => ({ x: -p.x, y: p.y }), true));
+    const now = doc.arrows.get(r)!;
+    expect(now.sweep).toBe(-60);
+    expect(now.head.x).toBeCloseTo(20, 9);
+    expect(now.tail.x).toBeCloseTo(0, 9);
+    expect(now.tail.y).toBeCloseTo(8, 9);
+    expect(now.pin?.tail).toBeDefined();
+    // and it stays stuck: moving the structure takes the end along
+    doc.edit('Move', () => doc.moveAtoms(new Set(doc.atoms.keys()), 10, 0));
+    expect(doc.arrows.get(r)!.tail.x).toBeCloseTo(10, 6);
   });
 });
