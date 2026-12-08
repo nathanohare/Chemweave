@@ -149,12 +149,16 @@ function bmpOfDib(dib: Uint8Array): Uint8Array | null {
  * A tracked change's date and time from RTF's DTTM (RTF 1.9.1, Character Formatting Properties: \revdttmN; the DTTM
  * structure, [MS-DOC] 2.9.75): minutes in bits 0 to 5, the hour in 6 to 10, the day of the month in
  * 11 to 15, the month in 16 to 19 and the year less 1900 in 20 to 28; '' when not given or not a date.
+ * It is the writer's local clock time, kept as docx-read.ts keeps Word's w:date, which is that time
+ * too though it ends in Z (docx-base.ts, toWordDate): the same change has the same date from either file.
  */
 function dttmDate(n: number | undefined): string {
   if (n === undefined || !Number.isFinite(n) || n === 0) return '';
   const v = n >>> 0;
   const min = v & 0x3f, hr = (v >>> 6) & 0x1f, day = (v >>> 11) & 0x1f, mon = (v >>> 16) & 0xf, yr = 1900 + ((v >>> 20) & 0x1ff);
   if (!day || !mon || mon > 12 || hr > 23 || min > 59) return '';
+  // (a day the month doesn't have, February 31, is no date)
+  if (new Date(Date.UTC(yr, mon - 1, day)).getUTCDate() !== day) return '';
   const two = (k: number) => String(k).padStart(2, '0');
   return `${yr}-${two(mon)}-${two(day)}T${two(hr)}:${two(min)}:00Z`;
 }

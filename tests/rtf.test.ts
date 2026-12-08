@@ -122,6 +122,11 @@ describe('Tracked changes in RTF (#763)', () => {
     expect(doc.runs.find((r) => r.text.startsWith('at room'))?.rev).toBeUndefined();
   });
 
+  it('reads a DTTM with a day its month doesn\'t have as no date', () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir{\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 2, 31, 10, 30)}  well}.\\par}`;
+    expect(readRtf(bytes(src)).doc.runs.find((r) => r.text === ' well')?.rev).toBe('del|Researcher|');
+  });
+
   it('saves tracked deletions and insertions as RTF revision marks, which open again as they were', async () => {
     const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir {\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 12, 4, 10, 30)} for 2 h }{\\revised\\revauth1\\revdttm${dttm(2026, 12, 4, 10, 31)} overnight }at room temperature.\\par}`;
     const warned: string[] = [];
