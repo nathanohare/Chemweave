@@ -3,7 +3,7 @@
 // charge symbols). Anything not understood yet is counted and skipped, never fatal.
 
 import { MOST_UNPACKED_IN_ALL, inflateCapped, unpackBudget, type UnpackBudget } from './inflate-capped';
-import { labelHydrogens, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, radicalElectrons, statedHLabel } from '../chem/hydrogen-count';
 import { rNumberDigits } from '../chem/r-numbers';
 import { tint } from '../colours';
 import { pathId, freeformId } from '../design/geo';
@@ -22,7 +22,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -121,6 +121,22 @@ export function readableStart(text: string, reads?: (candidate: string) => boole
     if (reads(at(mid))) lo = mid; else hi = mid;
   }
   return at(lo);
+}
+
+/** Bond displays that say a bond points toward or away from the viewer (CDXML Bond_Display). */
+const STEREO_DISPLAYS = new Set(['WedgeBegin', 'WedgeEnd', 'WedgedHashBegin', 'WedgedHashEnd', 'HollowWedgeBegin', 'HollowWedgeEnd']);
+
+/**
+ * Whether a label's inner fragment (a ChemDraw Nickname or Fragment node's group) has
+ * stereochemistry: a wedged or hashed bond (Display), or an atom or bond with an R/S or E/Z
+ * descriptor (AS, BS: CDX SDK, Atom_CIPStereochemistry and Bond_CIPStereochemistry).
+ */
+function innerHasStereo(inner: Element): boolean {
+  for (const k of Array.from(inner.getElementsByTagName('*'))) {
+    if (k.nodeName === 'b' && (STEREO_DISPLAYS.has(k.getAttribute('Display') ?? '') || ['E', 'Z'].includes(k.getAttribute('BS') ?? ''))) return true;
+    if (k.nodeName === 'n' && ['R', 'S', 'r', 's'].includes(k.getAttribute('AS') ?? '')) return true;
+  }
+  return false;
 }
 
 /**
@@ -369,7 +385,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     return l;
   };
 
-  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string }
+  interface PendingLabel { atom: Atom; text: string; hShown: number | null; groupName?: string; innerStereo?: boolean }
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
@@ -576,7 +592,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         else if (la === 'Left') atom.just = 'right';
         const nh = n.getAttribute('NumHydrogens');
         const isPlain = !type || type === 'Element';
-        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}) });
+        pendingLabels.push({ atom, text: txt, hShown: isPlain && nh !== null ? Number(nh) : isPlain ? null : -1, ...(groupName !== undefined ? { groupName } : {}), ...(innerEl && innerHasStereo(innerEl) ? { innerStereo: true } : {}) });
       } else if ((!type || type === 'Element') && n.hasAttribute('NumHydrogens')) {
         // CDX SDK, Atom_NumHydrogens: the number of implicit hydrogens on the atom; it is read on
         // every node, with or without a text (a carbene carbon is a bare node with NumHydrogens="2")
@@ -674,6 +690,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // a bond with a line width of its own keeps the drawing's other widths (they would scale with it)
         else if (extra.s !== undefined && Math.abs(extra.s - 1) > 1e-3) extra[key] = own(attr) !== null && v > 0 ? v : st[key];
       }
+      // the double bond's spacing (a percentage of the bond length), where the bond's own isn't the drawing's
+      const spacing = Number(own('BondSpacing'));
+      if (own('BondSpacing') !== null && spacing > 0 && Math.abs(spacing - st.bondSpacing) > 1e-3) extra.bondSpacing = spacing;
       const c = color(b);
       if (c) extra.color = c;
       const hlB = kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HIGHLIGHT_TAG)?.getAttribute('Value');
@@ -1625,7 +1644,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // when the structure changes); anything else is kept exactly as written.
     /** Abbreviations of the person's own that the file's groups of the same name differ from. */
     const keptNicknames = new Set<string>();
-    for (const { atom, text, hShown, groupName } of pendingLabels) {
+    const stereoNicknames = new Set<string>();
+    for (const { atom, text, hShown, groupName, innerStereo } of pendingLabels) {
       const auto = hShown !== null && hShown >= 0 && isAutoLabel(atom.z, text, hShown);
       const bos = doc.valenceSum(atom.id);
       const implicitOk = auto && (!hasImplicitH(atom.z) || implicitHydrogens(atom.z, bos, atom.charge) === hShown);
@@ -1641,7 +1661,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // the valence requirements for the atom." Carbon too, as the SDK makes no exception: a "CH"
         // from a writer that leaves NumHydrogens out is CH3 on one bond, as ChemDraw reads it;
         // ChemDraw itself always writes NumHydrogens on such labels.)
-        if (hShown === null && labelHydrogens(text, atom.z) !== null) atom.hByRule = true;
+        // (a charge written in the label, N+ or NH2+, is read off first: the label is still the element
+        // with its hydrogens, NH2 with a plus)
+        if (hShown === null && labelHydrogens(labelWithoutCharge(text, atom.z), atom.z) !== null) atom.hByRule = true;
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         if (atom.fixedDir && atom.just === 'left' && !atom.labelMarks) {
@@ -1655,6 +1677,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // (never in place of an abbreviation the person defined: then the file's group stays on its
         // own atoms only, with a note when the two differ)
         if (atom.group) for (const k of addFileNicknames({ [groupName ?? atom.label ?? text]: atom.group }).kept) keptNicknames.add(k);
+        // (a group's stereo marks aren't kept: its label is read as the group without R/S or E/Z)
+        // (a ChemDraw abbreviation, a Nickname or Fragment node, holds its group as an inner fragment;
+        // its wedges and R/S are lost the same way, as the label is read by its name)
+        if ((atom.group && smilesHasStereo(atom.group)) || (!atom.group && innerStereo)) stereoNicknames.add(groupName ?? atom.label ?? text);
         if (hShown === null && atom.z === 6 && /^[A-Z][a-z]?$/.test(text) && elementNumber(text) !== undefined) {
           atom.z = elementNumber(text)!;
           atom.label = null;
@@ -1674,6 +1700,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
     }
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
+    for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)

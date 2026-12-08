@@ -2,13 +2,25 @@
 // `circle`, so they draw as single lines round a circle; turning the circle off puts alternating
 // single and double bonds back (a Kekulé structure).
 
-import { isMetalAtom, outsideValence, type Bond, type Doc } from '../model';
+import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { labelOverValent } from './labels';
 import { AROMATIC_CHALCOGENS, aromaticCarbonIon, implicitHydrogens, lowestValence, maxValence, SYMBOLS } from './elements';
 import { atomCharge } from '../label-charge';
 import type { Vec } from '../geom';
 
 const key = (ring: number[]) => [...ring].sort((a, b) => a - b).join(',');
+
+/**
+ * Whether an atom can have this many bonds (its own, counted with each one's order, and the one
+ * being made): by its element and charge, or, for a labeled atom, by its label ("O", NH and NMe
+ * are what they say, not an atom open to any number of bonds; a metal's label takes any number). An
+ * atom whose element has no top valence listed takes any number.
+ */
+export function takesBonds(a: Atom, bonds: number): boolean {
+  if (a.label) return !!a.group || isMetalAtom(a) || labelOverValent(a.label, bonds, a.charge).length === 0;
+  const max = maxValence(a.z, a.charge);
+  return max === undefined || bonds <= max;
+}
 
 /** The smallest rings through a bond, one on each side, using only accepted bonds if specified. */
 export function ringsThroughBond(doc: Doc, bondId: number, maxSize = 8, accept?: (b: Bond) => boolean): number[][] {
@@ -165,8 +177,14 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   const a = doc.atoms.get(free[0])!;
   // (the atom gives the ring a lone pair: an N⁺R₂ or an SO₂ has none to give)
   const donor = a.z === 7 || a.z === 15 || AROMATIC_CHALCOGENS.has(a.z);
-  if (n === 5) return a.charge < 0 || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
-  return a.charge > 0;
+  // (an anion's lone pair is in a p orbital only when the atom has three σ bonds at most, its H
+  // counted: a four-coordinate B⁻ or Al⁻, as in 1,1-dimethylborol-1-uide, is sp³ and breaks the
+  // ring of p orbitals Hückel's rule needs; IUPAC Gold Book, "Hückel (4n + 2) rule")
+  const sigma = (doc.adj.get(free[0]) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length + (a.label ? 0 : implicitHydrogens(a.z, doc.valenceSum(free[0]), a.charge));
+  if (n === 5) return (a.charge < 0 && sigma <= 3) || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
+  // (a carbocation, tropylium: its empty p orbital makes six π electrons; a quaternary N⁺ has no
+  // p orbital free, so its ring has no closed π system; Hückel's 4n + 2 rule, IUPAC Gold Book)
+  return a.z === 6 && a.charge === 1 && doc.valenceSum(free[0]) <= 3;
 }
 
 /** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */
@@ -261,9 +279,7 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
       if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) continue;
       used += b.order === 1.5 ? 1 : b.order;
     }
-    if (a.label) return !!a.group || labelOverValent(a.label, used + 1, a.charge).length === 0;
-    const max = maxValence(a.z, a.charge);
-    return max === undefined || used + 1 <= max;
+    return takesBonds(a, used + 1);
   };
   const paired = new Map<number, number>();
   const chosen = new Set<number>();

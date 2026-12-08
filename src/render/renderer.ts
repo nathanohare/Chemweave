@@ -36,7 +36,7 @@ import { fxCanvas, fxSideFor, fxSrc, shapeDef, traceShape } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
-import { paintChartBox } from './chart-box-paint';
+import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
 
@@ -437,7 +437,7 @@ export class Renderer {
     if (o.order === 2 || (o.order === 1.5 && !o.circle)) {
       const info = this.bondInfo(doc, o);
       if (!info.pi) {
-        const n = perp(norm(sub(q, p))), gap = doubleBondGap({ ...ds, bondLength: w.bondLength }) + extra;
+        const n = perp(norm(sub(q, p))), gap = doubleBondGap({ ...ds, bondLength: w.bondLength, bondSpacing: w.bondSpacing }) + extra;
         const shifted = (by: number): FrontLine => ({ a: add(p, mul(n, by)), b: add(q, mul(n, by)), extra });
         return info.side ? [shifted(0), shifted(info.side * gap)] : [shifted(gap / 2), shifted(-gap / 2)];
       }
@@ -472,7 +472,7 @@ export class Renderer {
     if ((b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid') {
       const looks = piLooksOf(doc, b);
       if (looks.length) {
-        const gap = doubleBondGap({ ...doc.style, bondLength: bondWidths(doc.style, b).bondLength });
+        const gap = doubleBondGap({ ...doc.style, ...bondWidths(doc.style, b) });
         c.pi = looks.flatMap((lk) => {
           if (lk.kind === 'ring') return [{ circle: ringCircle(doc, lk.ring) }];
           const pieces = chainArc(lk.chain.map((id) => doc.atoms.get(id)!), gap);
@@ -963,7 +963,7 @@ export class Renderer {
   private sortedShapes(doc: Doc): Shape[] {
     // (a version number alone can match another drawing's: an animation's copies of a scheme)
     if (this.shapeVersion !== doc.version || this.shapeDoc !== doc || !this.shapeList) {
-      this.shapeList = shapeOrder([...doc.shapes.values()].filter((s) => !s.hidden));
+      this.shapeList = shapeOrder([...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden));
       this.shapeVersion = doc.version;
       this.shapeDoc = doc;
       this.ringShadows = ringShadowGroups(this.shapeList, doc.style.bondLength);
@@ -991,7 +991,7 @@ export class Renderer {
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
       this.drawShapeList(ctx, doc, shapes, vis);
-      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis), warns, checks)) return;
+      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden), warns, checks)) return;
       this.drawArrowList(ctx, doc, doc.arrows.values(), vis);
       this.drawCaptionList(ctx, doc, doc.captions.values(), vis, warns, checks);
     } else {
@@ -1000,7 +1000,7 @@ export class Renderer {
         if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
-        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id)), warns, checks);
+        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks, run.atoms);
       }
     }
     if (warns.length) this.drawWarnMarks(ctx, warns);
@@ -1043,15 +1043,19 @@ export class Renderer {
     }
   }
 
-  /** Structures (the given atoms and their bonds): highlights, bonds, labels. False when only highlights are drawn. */
-  private drawStructures(ctx: CanvasRenderingContext2D, doc: Doc, vis: Rect, atoms: Atom[], warns: Rect[], checks: Renderer['checks'] | null): boolean {
+  /**
+   * Structures (the given atoms and their bonds): highlights, bonds, labels. False when only
+   * highlights are drawn. `layer`: the atoms of the structures in this layer, when objects are
+   * put in order (Format > Order), so highlights with effects are only theirs.
+   */
+  private drawStructures(ctx: CanvasRenderingContext2D, doc: Doc, vis: Rect, atoms: Atom[], warns: Rect[], checks: Renderer['checks'] | null, layer?: ReadonlySet<number>): boolean {
     const st = doc.style;
     // Only atoms near this area, and their bonds (found through the spatial index).
     const bondSet = new Set<Bond>();
     for (const a of atoms) for (const bid of doc.adj.get(a.id) ?? []) bondSet.add(doc.bonds.get(bid)!);
 
     // Highlights behind the structures: broad bands under bonds and discs under atoms
-    this.drawHighlights(ctx, doc, atoms, bondSet);
+    this.drawHighlights(ctx, doc, atoms, bondSet, layer);
     if (doc.onlyHighlights) return false;
 
     // Bonds, batched by how they are stroked (and by size, for resized structures).
@@ -1139,6 +1143,7 @@ export class Renderer {
   private drawArrowList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Arrow>, vis: Rect): void {
     const st = doc.style;
     for (const r of list) {
+      if (r.ole?.hidden) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
       const top = Math.min(r.tail.y, r.head.y), bot = Math.max(r.tail.y, r.head.y);
       if (r.sweep && !r.bez?.length && Math.abs(r.sweep) > Math.PI) {
@@ -1156,7 +1161,7 @@ export class Renderer {
 
   private drawCaptionList(ctx: CanvasRenderingContext2D, _doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
     for (const c of list) {
-      if (c.id === this.hiddenCaption || c.hidden) continue;
+      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden) continue;
       const r = this.captionBox(c);
       if (r.x1 > vis.x2 || r.x2 < vis.x1 || r.y1 > vis.y2 || r.y2 < vis.y1) continue;
       if (c.ph && isEmptyText(c)) { if (this.screen) this.drawPrompt(ctx, c); continue; }
@@ -1425,7 +1430,7 @@ export class Renderer {
     const k = b.s ?? 1;
     const ds = doc.style;
     const w = bondWidths(ds, b);
-    const st = { ...ds, lineWidth: w.lineWidth, boldWidth: w.boldWidth, hashSpacing: w.hashSpacing, bondLength: w.bondLength };
+    const st = { ...ds, lineWidth: w.lineWidth, boldWidth: w.boldWidth, hashSpacing: w.hashSpacing, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
     const [s, e] = this.bondEnds(doc, p, q);
     const d = sub(e, s);
     const l = len(d);
@@ -2055,7 +2060,7 @@ export class Renderer {
       }
       if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
       else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else (ctx as unknown as PictureSink).picture({ ...s, src: fxSrc(s) }, r);
+      else (ctx as unknown as PictureSink).picture({ ...s, src: s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrc(s) }, r);
       edge();
       return;
     }
@@ -2417,7 +2422,7 @@ export class Renderer {
    * shadow, soft edges, a gradient, a texture, an outline or a glow when asked (highlight-fx.ts).
    * Each colour and look is filled at once, so overlaps don't show darker.
    */
-  private drawHighlights(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Iterable<Atom>, bonds: Iterable<Bond>): void {
+  private drawHighlights(ctx: CanvasRenderingContext2D, doc: Doc, atoms: Iterable<Atom>, bonds: Iterable<Bond>, layer?: ReadonlySet<number>): void {
     const near = this.highlightGroups(doc, atoms, bonds);
     if (!near.size) return;
     const L = doc.style.bondLength;
@@ -2425,7 +2430,7 @@ export class Renderer {
     let whole: Map<string, HighlightGroup> | null = null;
     const groups = [...near].map(([k, g]) => {
       if (!needsFx(g.style)) return g;
-      whole ??= this.wholeHighlights(doc);
+      whole ??= this.wholeHighlights(doc, layer);
       return whole.get(k) ?? g;
     });
     const fill = (ps: Piece[], colour: string) => {
@@ -2612,15 +2617,24 @@ export class Renderer {
     return groups;
   }
 
-  /** Every highlight in the drawing (worked out once for each change to it). */
-  private wholeHighlights(doc: Doc): Map<string, HighlightGroup> {
-    const got = this.wholeCache.get(doc);
-    if (got && got.version === doc.version) return got.groups;
-    const groups = this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
-    this.wholeCache.set(doc, { version: doc.version, groups });
+  /**
+   * Every highlight in the drawing, or only those on the structures of one layer (`layer`, when
+   * objects are put in order: another layer's are painted with it), worked out once for each
+   * change to the drawing.
+   */
+  private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
+    const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
+    if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    const groups = layer
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => doc.atoms.get(id) ?? []), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2)))
+      : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+    const e = { doc, version: doc.version, groups };
+    if (layer) this.layerCache.set(layer, e);
+    else this.wholeCache.set(doc, e);
     return groups;
   }
-  private wholeCache = new WeakMap<Doc, { version: number; groups: Map<string, HighlightGroup> }>();
+  private wholeCache = new WeakMap<Doc, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
+  private layerCache = new WeakMap<ReadonlySet<number>, { doc: Doc; version: number; groups: Map<string, HighlightGroup> }>();
 
   /** A highlight's pieces at `t` times their size, widened by `grow`. */
   private highlightPieces(doc: Doc, g: HighlightGroup, t: number, grow: number): Piece[] {

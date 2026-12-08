@@ -19,9 +19,9 @@
 // Excel's theme are kept the same way: as the file had them, brought up to date where saving
 // changes them, as Office does.
 
-import { REL, kids, xml, type Package, type PackageReader } from './ooxml';
+import { REL, partKey, kids, xml, type Package, type PackageReader } from './ooxml';
 import { dataUrl, fromDataUrl } from '../render/images';
-import { CUSTOM_PROPS_FMTID } from './docx-base';
+import { CUSTOM_PROPS_FMTID, W_NS } from './docx-base';
 import { reviewAuthor } from '../document/revisions';
 import type { KeptSettings } from './docx-settings';
 
@@ -47,6 +47,22 @@ export interface ContentControl {
   head: string;
   rest: string;
   end?: string;
+}
+
+/**
+ * A content control's tag (w:tag's w:val, ECMA-376 part 1, 17.5.2.42), read from its kept
+ * properties as XML (whatever the order or spacing of the attributes), or null.
+ */
+export function controlTag(c: ContentControl | undefined): string | null {
+  if (!c?.head.includes('tag')) return null;
+  try {
+    const doc = new DOMParser().parseFromString(`<x xmlns:w="${W_NS}">${c.head}</x>`, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) return null;
+    const tag = doc.getElementsByTagNameNS(W_NS, 'tag')[0];
+    return tag?.getAttributeNS(W_NS, 'val') ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** A custom XML part: its XML, and its properties part (the item's id, which data bindings point at, and its schemas). */
@@ -277,8 +293,8 @@ export function readTree(pkg: PackageReader, start: string): Pick<KeptTree, 'par
   const rels: KeptTree['rels'] = [];
   const seen = new Set<string>();
   const visit = (path: string) => {
-    if (seen.has(path)) return;
-    seen.add(path);
+    if (seen.has(partKey(path))) return;
+    seen.add(partKey(path));
     const bytes = pkg.bytes(path);
     if (!bytes) return;
     const type = pkg.contentType(path);
@@ -310,12 +326,16 @@ export interface KeptWriteOptions {
   ownProps?: [string, string][];
   /** Custom XML parts to write in place of the kept ones (by index), such as Chem4Word's CML redrawn here. */
   replaceXml?: Map<number, string>;
+  /** Kept custom XML parts to leave out (by index), such as the CML of a Chem4Word structure deleted here: with their properties and relationships. */
+  dropXml?: Set<number>;
 }
 
 /** Write kept parts back into a package being saved. */
 export function writeKeptParts(pkg: Package, kept: KeptParts | undefined, opts: KeptWriteOptions): void {
+  let n = opts.firstItem - 1;
   kept?.xml?.forEach((x, i) => {
-    const n = opts.firstItem + i;
+    if (opts.dropXml?.has(i)) return;
+    n++;
     const path = `customXml/item${n}.xml`;
     pkg.add(path, opts.replaceXml?.get(i) ?? x.xml);
     pkg.relate(opts.main, KEPT_REL.customXml, relativeTarget(opts.main, path));
@@ -342,17 +362,22 @@ export function writeTree(pkg: Package, tree: KeptTree, main: string): string | 
   if (pkg.has(tree.path)) return null;
   // a part whose name the saved file already uses (a picture in word/media) goes under a name of its own
   const at = new Map<string, string>();
+  const taken = new Set<string>();
+  // (a relationship may spell a part in another case than the part is listed by)
+  const placed = (path: string) => at.get(path) ?? at.get(byKey.get(partKey(path)) ?? '');
+  const byKey = new Map(tree.parts.map((p) => [partKey(p.path), p.path]));
   for (const p of tree.parts) {
     let path = p.path;
-    for (let n = 1; pkg.has(path) || [...at.values()].includes(path); n++) path = p.path.replace(/(\.[^./]*)?$/, (ext) => `_kept${n}${ext}`);
+    for (let n = 1; pkg.has(path) || taken.has(partKey(path)); n++) path = p.path.replace(/(\.[^./]*)?$/, (ext) => `_kept${n}${ext}`);
     at.set(p.path, path);
+    taken.add(partKey(path));
   }
   for (const p of tree.parts) pkg.add(at.get(p.path)!, p.xml ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   // (with the ids the parts' XML refers to them by)
   for (const r of tree.rels) {
-    const from = at.get(r.from) ?? r.from;
+    const from = placed(r.from) ?? r.from;
     if (r.external) pkg.relate(from, r.type, r.target, true, r.id);
-    else if (at.has(r.target)) pkg.relate(from, r.type, relativeTarget(from, at.get(r.target)!), false, r.id);
+    else if (placed(r.target)) pkg.relate(from, r.type, relativeTarget(from, placed(r.target)!), false, r.id);
   }
   const from = tree.from === 'main' ? main : '';
   return pkg.relate(from, tree.type, from ? relativeTarget(from, tree.path) : tree.path);

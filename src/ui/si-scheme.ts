@@ -15,6 +15,8 @@ import { parseMarkup, MENTION, STRUCT } from '../si/markup';
 import { partText } from '../si/fields';
 import { newId } from '../si/ids';
 import { siDrawingStyle } from '../si/drawing-style';
+import { textWidthOf } from '../si/page-setup';
+import { sectionLandscape } from '../si/compile-doc';
 import { drawScheme, SCHEME_DEFAULTS, type DrawBox, type DrawStep, type SchemeLayout } from '../si/scheme-draw';
 import * as E from '../si/scheme-edit';
 import { journalOf } from '../si/journal';
@@ -52,8 +54,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''):
   return e;
 };
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-/** The text width the scheme is laid out in (points), as the compiled SI's. */
-const TEXT_W = 6.5 * 72;
 const PX = 96 / 72;
 
 /** A drawing's SVG markup, sized `scale` times its own size in points, as screen pixels. */
@@ -118,6 +118,13 @@ export class SiSchemePage {
   private get p(): SiProject { return this.host.project; }
   private get k(): SiScheme { return this.host.scheme; }
   get layout(): SchemeLayout { return E.layoutOf(this.p, this.k); }
+  /** The text width the scheme is laid out in (points), as the compiled SI's: Project Settings ▸ Page's paper less its margins, turned with its section's pages. */
+  get textW(): number {
+    const p = this.p;
+    const find = (id: string | null | undefined) => { try { return id ? p.section(id) : null; } catch { return null; } };
+    const s = find(this.k.sectionId);
+    return textWidthOf(p.settings, !!s && sectionLandscape(s, (x) => find(x.parentId)));
+  }
 
   private build(): void {
     const head = el('div', 'si-card');
@@ -318,12 +325,12 @@ export class SiSchemePage {
         topStructures: await structures(st.top), bottomStructures: await structures(st.bottom),
       });
     }
-    const got = drawScheme(starting, steps, lay, TEXT_W, siDrawingStyle(this.p.settings));
+    const got = drawScheme(starting, steps, lay, this.textW, siDrawingStyle(this.p.settings));
     const svg = got ? this.host.drawingSvg(got.contents) : null;
     into.replaceChildren();
     if (!svg || !got) { into.append(el('p', 'muted si-note', 'Nothing to print yet: draw the structures below.')); return; }
     const page = el('div', 'si-scheme-paper');
-    page.style.width = `${Math.round(TEXT_W * PX)}px`;
+    page.style.width = `${Math.round(this.textW * PX)}px`;
     page.innerHTML = sized(svg, got.scale);
     into.append(page);
     const notes: string[] = [];

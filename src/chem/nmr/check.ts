@@ -88,6 +88,10 @@ const NUM = String.raw`-?\d+(?:\.\d+)?`;
 const DASH = String.raw`\s*[-–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
+// A peak's brackets, with one level of brackets inside them (a coupling written J(C,F) = 245 Hz or
+// ¹J(C,P)), so the coupling's value isn't read as a shift of its own. When the brackets inside don't
+// pair up, as in "(d, J(H,H = 8.5 Hz, 2H)", the peak's brackets end at the first close, as before.
+const PAREN = String.raw`\(((?:[^()]|\([^()]*\))*|[^)]*)\)`;
 
 /** Whether the number at `at` belongs to a label or another number (C1, H₁₂), so is not a shift. A δ
  *  (or δH, δC) right before it starts a shift, as in "δ7.30 (d, 2H), δ6.85 (d, 2H)". */
@@ -157,7 +161,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   if (delta >= 0) body = body.slice(delta + 1).replace(/^[HC](?=-?\d)/, '');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
-    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*\\(([^)]*)\\)`, 'g');
+    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*${PAREN}`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
@@ -167,7 +171,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       out.peaks.push(p);
     }
   } else {
-    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*\\(([^)]*)\\))?`, 'g');
+    const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?(?:\\s*${PAREN})?`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
@@ -236,8 +240,10 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const nuc = list.nuc, tol = TOL[nuc];
   const peaks = list.peaks;
   const hasN = nuc === '1H' ? peaks.some((p) => p.n !== undefined) : false;
-  // capacity of each peak, in units (H for 1H; atom sets for 13C, one per listed peak unless "(2C)")
-  const cap = peaks.map((p) => (nuc === '1H' ? (hasN ? Math.round(p.n ?? 0) : 1e6) : Math.max(1, p.n ?? 1)));
+  // capacity of each peak, in units (H for 1H; atom sets for 13C, one per listed peak unless "(2C)");
+  // a 1H peak listed without an integral, where others have one, takes what fits, as in a list with none
+  const counted = (p: MeasuredPeak) => hasN && p.n !== undefined;
+  const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : 1e6) : Math.max(1, p.n ?? 1)));
   const units = rows.map((r) => (nuc === '1H' ? Math.max(1, Math.round(r.n)) : 1));
   const sig = (r: PredictedRow) => Math.max(r.spread, tol.shift / 2);
   // peaks on the solvent's own residual or water shift: a compound peak can hide there, but
@@ -275,8 +281,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const used = peaks.map((_, pi) => rows.reduce((t, _r, k) => t + flow[k][pi], 0));
   const extras: ExtraPeak[] = [];
   peaks.forEach((p, pi) => {
-    const left = nuc === '1H' ? (hasN ? (p.n ?? 0) - used[pi] : used[pi] ? 0 : 1) : used[pi] ? 0 : p.n ?? 1;
-    if (left < (nuc === '1H' ? 0.3 : 1) && !(nuc === '1H' && hasN && used[pi] === 0 && (p.n ?? 0) >= 0.1)) return;
+    const left = nuc === '1H' ? (counted(p) ? p.n! - used[pi] : used[pi] ? 0 : 1) : used[pi] ? 0 : p.n ?? 1;
+    if (left < (nuc === '1H' ? 0.3 : 1) && !(nuc === '1H' && counted(p) && used[pi] === 0 && p.n! >= 0.1)) return;
     if (used[pi] > 0 && nuc === '1H' && left < 0.6) return;
     const near = known.map((q) => ({ q, d: Math.abs(q.shift - p.value) })).filter((x) => x.d <= (nuc === '1H' ? 0.03 : 0.3)).sort((a, b) => a.d - b.d)[0];
     extras.push({ peak: pi, n: Math.round(left * 100) / 100, maybe: near?.q.name });
@@ -284,7 +290,10 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // totals
   const structureTotal = rows.reduce((t, r) => t + r.n, 0);
   const extraUnits = extras.reduce((t, e) => t + e.n, 0);
-  const listTotal = nuc === '1H' ? (hasN ? peaks.reduce((t, p) => t + (p.n ?? 0), 0) - extraUnits : null) : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
+  // (a 1H peak without an integral adds the H matched to it; left over, it is an extra of its own)
+  const listTotal = nuc === '1H'
+    ? (hasN ? peaks.reduce((t, p, pi) => t + (counted(p) ? p.n! : used[pi]), 0) - extras.reduce((t, e) => t + (counted(peaks[e.peak]) ? e.n : 0), 0) : null)
+    : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
   const visible = rows.map((_, k) => k).filter((k) => !rows[k].exchangeable);
   const found = visible.filter((k) => out[k].peak !== null).length;
   return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal };

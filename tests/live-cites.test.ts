@@ -50,10 +50,9 @@ const zoteroCite = (items: object[], shown: string, id = 'abc123') => ` ADDIN ZO
 const PREFS = '<data data-version="3" zotero-version="6.0.30"><session id="Q1w2E3r4"/><style id="http://www.zotero.org/styles/royal-society-of-chemistry" hasBibliography="1" bibliographyStyleHasBeenSet="1"/><prefs><pref name="fieldType" value="Field"/></prefs></data>';
 const customXml = (prefs: string) => `<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">${[prefs.slice(0, 255), prefs.slice(255)].filter(Boolean).map((v, i) => `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="${i + 2}" name="ZOTERO_PREF_${i + 1}"><vt:lpwstr>${esc(v)}</vt:lpwstr></property>`).join('')}</Properties>`;
 
-function zoteroDoc(): Uint8Array {
+function zoteroDoc(bib = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY '): Uint8Array {
   const c1 = zoteroCite([{ id: 1234, uris: ['http://zotero.org/users/1/items/ABCD1234'], itemData: FULMER }], '1');
   const c2 = zoteroCite([{ id: 77, uris: ['http://zotero.org/users/1/items/EFGH5678'], itemData: SMITH, locator: '5', label: 'page' }, { id: 1234, uris: ['http://zotero.org/users/1/items/ABCD1234'], itemData: FULMER }], '1,2', 'def456');
-  const bib = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY ';
   return wordFile(
     para(text('Impurities were assigned'), field(c1, '1'), text(' as before'), field(c2, '1,2'), text('.')) +
     para(text('References')) +
@@ -155,6 +154,31 @@ describe('writing citations back for the reference manager', () => {
     expect(again.zoteroPrefs).toBe(PREFS);
     expect([...citationTexts(again).values()]).toEqual([...citationTexts(doc).values()]);
     expect(Object.values(again.objects).filter((o) => o.kind === 'bib').length).toBe(1);
+  });
+
+  it('escapes a Zotero bibliography\'s code that holds & or <, so the saved document is well formed (#756)', async () => {
+    const bib = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[["http://zotero.org/users/1/items/ABCD1234","Fulmer & Miller <i>Organometallics</i>"]]} CSL_BIBLIOGRAPHY ';
+    const { doc } = await readDocx(zoteroDoc(bib));
+    const body = parts(await writeDocx(doc, deps))['word/document.xml'];
+    const x = new DOMParser().parseFromString(body, 'application/xml');
+    expect(x.getElementsByTagName('parsererror')).toHaveLength(0);
+    const instr = Array.from(x.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'instrText')).map((e) => e.textContent).join('');
+    expect(instr).toContain('Fulmer & Miller <i>Organometallics</i>');
+  });
+
+  it('splits a long field code into pieces between letters, never inside one written as two UTF-16 units', async () => {
+    // a code past Word's 255 a piece, with letters outside the Basic Multilingual Plane (two units
+    // each) where a piece ends: once after an even count of units, once after an odd one
+    for (const pad of ['', 'a']) {
+      const bib = ` ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[["http://zotero.org/users/1/items/ABCD1234","${pad}${'\u{1D49C}'.repeat(300)}"]]} CSL_BIBLIOGRAPHY `;
+      const { doc } = await readDocx(zoteroDoc(bib));
+      const body = parts(await writeDocx(doc, deps))['word/document.xml'];
+      const x = new DOMParser().parseFromString(body, 'application/xml');
+      const pieces = Array.from(x.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main', 'instrText')).map((e) => e.textContent ?? '');
+      expect(pieces.length).toBeGreaterThan(2);
+      expect(pieces.join('')).toContain(`${pad}${'\u{1D49C}'.repeat(300)}"]]}`);
+      expect(pieces.join('')).not.toContain('\uFFFD');
+    }
   });
 
   it('puts changes made here over Zotero\'s item, and writes new references as embedded items', () => {

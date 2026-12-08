@@ -39,6 +39,7 @@ import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
 import { ask } from './ask';
 import { bindSizeInputs } from './size-units';
+import { isCellBlock } from './paste-cells';
 
 /** How the last diagram was styled, so a new one starts the same way. */
 let lastLook: Pick<EnergyData, 'style' | 'values' | 'digits' | 'axis' | 'yLabel' | 'xLabel' | 'barrier' | 'overall' | 'quantity' | 'unit'> = { ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol' };
@@ -971,8 +972,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       $<HTMLInputElement>('input[name=w]'),
       $<HTMLInputElement>('input[name=h]'),
       $<HTMLSelectElement>('select[name=size-unit]'),
-      Math.round(editing?.w ?? size.w),
-      Math.round(editing?.h ?? size.h),
+      editing?.w ?? size.w,
+      editing?.h ?? size.h,
       { w: 60, h: 40 },
       () => { renderOverlay(); redraw(); },
     );
@@ -1735,7 +1736,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     table.addEventListener('paste', (e) => {
       const text = e.clipboardData?.getData('text/plain') ?? '';
-      if (!text.includes('\n') && !text.includes('\t')) return;
+      // (cells, as the other grids tell them: one cell with a line break after it is a plain paste)
+      if (!isCellBlock(text)) return;
       const target = (e.target as Element | null)?.closest?.<HTMLElement>('[data-l], [data-g]');
       if (!target) return;
       const tr = target.closest('tr');

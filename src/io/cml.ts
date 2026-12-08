@@ -28,7 +28,7 @@
 import type { Atom, Bond, Contents } from '../model';
 import { isMetalAtom, outsideValence, PARTIAL } from '../model';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
-import { labelHydrogens, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
+import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, withoutDoctype } from './xml';
 
@@ -279,7 +279,7 @@ function enhIn(v: string | null): Atom['enhStereo'] | undefined {
 function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   if (a.z === 1 || !hasImplicitH(a.z) || cmlElementType(a) !== SYMBOLS[a.z]) return null;
   const { sum, drawn, aromatic } = stats.get(a.id) ?? NO_BONDS;
-  const label = a.label && withoutCharge(a.label, a.z);
+  const label = a.label && labelWithoutCharge(a.label, a.z);
   // (an aromatic atom's count depends on its ring, except a singlet carbene's, which has none beside its bonds)
   const rule = aromatic && a.radical !== 'singlet' ? null : ruleHydrogens(a.z, sum, a.charge, a.radical);
   // a label's count, as it shows: a bonded label that shows another number than the rule (a methyl N
@@ -320,13 +320,6 @@ const DISPLAYS = ['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy',
 const SPIN_OUT: Record<NonNullable<Atom['radical']>, string> = { singlet: '1', doublet: '2', triplet: '3' };
 const SPIN_IN: Record<string, Atom['radical']> = { '2': 'doublet', '3': 'triplet' };
 
-/** A label without a charge written at its end (NH3+, O−). */
-const withoutCharge = (label: string, z: number) => {
-  // a digit before the sign is the element's hydrogens where the label is the element with them
-  // (NH3+ is N with three), else the charge number (Fe3+)
-  const t = label.trim(), sign = t.replace(/[+\-−]+\d*$/, '');
-  return labelHydrogens(sign, z) !== null ? sign : t.replace(/\d*[+\-−]+\d*$/, '');
-};
 
 /**
  * An atom's CML elementType: its element, unless its label names a group (Ph, OMe, C6H5, N3; a
@@ -339,7 +332,7 @@ function cmlElementType(a: Atom): string {
   const own = SYMBOLS[a.z];
   if (!own) return label || 'R';
   if (!label) return own;
-  return labelHydrogens(withoutCharge(label, a.z), a.z) !== null ? own : label;
+  return labelHydrogens(labelWithoutCharge(label, a.z), a.z) !== null ? own : label;
 }
 
 /**

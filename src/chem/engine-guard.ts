@@ -129,6 +129,13 @@ function bridgesOf(adj: number[][]): Set<number> {
   return bridge;
 }
 
+/** Whether each bond (atoms counted from 0) is in a ring, of any size: not a bridge of the graph. Linear in the bonds. */
+export function inRing(n: number, edges: readonly [number, number][]): boolean[] {
+  const { adj } = simpleGraph({ n, edges: edges as [number, number][] });
+  const bridge = bridgesOf(adj);
+  return edges.map(([a, b]) => a !== b && a >= 0 && b >= 0 && a < n && b < n && !bridge.has(pairKey(a, b, n)));
+}
+
 /** A molfile or SMILES string's graph (null when it can't be read). */
 export function graphOf(input: string): Graph | null {
   const molfile = /[\r\n]/.test(input) && /M {2}END|V[23]000/.test(input);

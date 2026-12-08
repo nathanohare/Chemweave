@@ -9,7 +9,7 @@ import { addInfo } from './info-tip';
 import type { Caption, Doc, Placeholder } from '../model';
 import { type Deck, type Master, type Corner, type Image, type PlaceholderFmt, DECORS, type Decor, frameFields, masterFmt, placeholderRect } from '../deck/deck';
 import { MASTER_PAGE, captionLook, withLayout } from '../deck/master-view';
-import { scaleStyle } from '../drawing-styles';
+import { scaleStyleTo, STYLE_LIMITS, withinRange } from '../drawing-styles';
 
 export interface MasterPanelHooks {
   deck(): Deck | null;
@@ -340,8 +340,10 @@ export class MasterPanel {
     const bond = this.input('number', 'mp-num', (v) => {
       const n = parseFloat(v);
       const d = m().drawing;
-      if (n > 0 && Math.abs(n - d.bondLength) > 1e-6) set({ drawing: scaleStyle(d, n / d.bondLength) });
-    }, { min: '2', max: '200', step: '0.1', 'aria-label': 'Bond length' });
+      const to = n > 0 ? withinRange(STYLE_LIMITS.bondLength, n) : d.bondLength;
+      if (Math.abs(to - d.bondLength) > 1e-6) set({ drawing: scaleStyleTo(d, to) });
+      else bond.value = String(+d.bondLength.toFixed(2));
+    }, { min: String(STYLE_LIMITS.bondLength[0]), max: String(STYLE_LIMITS.bondLength[1]), step: '0.1', 'aria-label': 'Bond length' });
     this.fills.push(() => { bond.value = String(+m().drawing.bondLength.toFixed(2)); });
     this.row('Bond length', [bond, this.unit('pt')]);
   }

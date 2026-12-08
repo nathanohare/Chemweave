@@ -117,6 +117,20 @@ export function pageOf(settings: Json, base: PageSetup): PageSetup {
   return { ...base, w: size.w, h: size.h, top: v.margins.top * inch, bottom: v.margins.bottom * inch, left: v.margins.left * inch, right: v.margins.right * inch };
 }
 
+/** The width text is set in on the compiled SI's pages (points): the paper less its side margins, or on pages turned on their side, its height less them (as compile-doc.ts sets it). */
+export function textWidthOf(settings: Json, landscape = false): number {
+  const v = pageSettings(settings);
+  const size = v.paper === 'a4' ? A4 : LETTER;
+  return Math.max(2 * 72, (landscape ? size.h : size.w) - (v.margins.left + v.margins.right) * 72);
+}
+
+/** The height text is set in on the compiled SI's pages (points): the paper less its top and bottom margins, or on pages turned on their side, its width less them (as compile-doc.ts sets it). */
+export function textHeightOf(settings: Json, landscape = false): number {
+  const v = pageSettings(settings);
+  const size = v.paper === 'a4' ? A4 : LETTER;
+  return Math.max(2 * 72, (landscape ? size.w : size.h) - (v.margins.top + v.margins.bottom) * 72);
+}
+
 /** Keep page settings as SI Assistant keeps them (a footer equal to the journal style's isn't stored, so it follows the style). */
 export function storePageSettings(settings: Json, v: Omit<PageSettings, 'footerIsStyle' | 'paper' | 'margins' | 'watermark' | 'hyphenation'> & Partial<Pick<PageSettings, 'paper' | 'margins'>>): void {
   const was = pageSettings(settings);

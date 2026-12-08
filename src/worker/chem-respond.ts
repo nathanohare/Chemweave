@@ -6,7 +6,7 @@
 import { formulaFromJson } from '../chem/formula';
 import { smilesMolblock } from '../chem/smiles-molfile';
 import { groupsAsInMolblock } from '../chem/reaction-io';
-import { stereoTags } from '../chem/stereo';
+import { readCtab, stereoTags } from '../chem/stereo';
 import { molProps, substructureMatches, structureLibrary, libraryMatches, panelProps, massFragments, type PanelProps, type StructureLibrary } from '../chem/props';
 import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
@@ -160,9 +160,9 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
         try {
           // (a layout the engine says failed left the file's own coordinates: not a layout)
           if (mol.set_new_coords(coordGen) === false) continue;
-          const lines = mol.get_molblock().split(/\r?\n/);
-          const n = parseInt(lines[3].slice(0, 3), 10);
-          coords.push(Array.from({ length: n }, (_, i) => [parseFloat(lines[4 + i].slice(0, 10)), -parseFloat(lines[4 + i].slice(10, 20))] as [number, number]));
+          // (V2000 or, past 999 atoms, the V3000 the engine writes then)
+          const table = readCtab(mol.get_molblock());
+          if (table) coords.push(table.atoms.map((a) => [a.x, -a.y] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
     } finally {

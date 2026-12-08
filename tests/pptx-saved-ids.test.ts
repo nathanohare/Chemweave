@@ -112,7 +112,10 @@ describe('a slide saved here reads back with the ids it was saved with', () => {
     const files = unzipSync(powerPointDeck());
     files['ppt/slides/slide1.xml'] = strToU8(strFromU8(files['ppt/slides/slide1.xml']).replace('<p:cNvPr id="4" name="Object 3"/>', '<p:cNvPr id="4" name="Object 3" hidden="true"/>'));
     const first = readPptx(zipSync(files));
-    expect([...(first.oleKept?.values() ?? [])][0]?.hidden).toBe(true);
+    // (hidden is the object's own, on every part of it: OleMark, coordinators #952)
+    expect(first.oleKept?.size).toBe(1);
+    expect(first.slides[0].contents.atoms.length).toBeGreaterThan(0);
+    expect(first.slides[0].contents.atoms.every((a) => a.ole?.hidden === true)).toBe(true);
     const slide = strFromU8(unzipSync(await resave(first))['ppt/slides/slide1.xml']);
     expect(slide).toMatch(/<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="\d+" name="Object 3" hidden="1"/);
   });

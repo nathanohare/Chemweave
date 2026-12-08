@@ -36,8 +36,6 @@ export interface KeptOle {
   objectName: string;
   name: string;
   descr: string;
-  /** Hidden in PowerPoint's Selection Pane. */
-  hidden?: boolean;
   /** The drawing kept with an object saved here before (the CDXML and box tags). */
   cdxmlTag?: string;
   boxTag?: string;

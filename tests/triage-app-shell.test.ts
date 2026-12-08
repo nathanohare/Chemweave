@@ -82,10 +82,19 @@ describe('Contract Label compares only the nicknames with the same heavy atoms',
     const boc = plain.filter(([, smi]) => atomSignature(smi) === atomSignature('C(=O)OC(C)(C)C')).map(([n]) => n);
     expect(boc).toContain('Boc');
   });
-  it('builtInNamesFor lays out only those', () => {
-    const b = body('builtInNamesFor', 'async function builtInNamesFor(');
-    expect(b).toContain('atomSignature(smi) !== sig');
-    expect(main).not.toContain('let nicknameKeys: Promise');
+  it('the finder of names lays out only those', async () => {
+    // (the logic moved from main.ts into nicknameFinder, which is tested through its engine calls)
+    const { nicknameFinder } = await import('../src/chem/nickname-names');
+    const asked: string[] = [];
+    const find = nicknameFinder({
+      ready: () => true,
+      signature: atomSignature,
+      nicknames: () => [['Ph', 'c1ccccc1'], ['Me', 'C'], ['Et', 'CC'], ['Boc', 'C(=O)OC(C)(C)C']],
+      key: async (smiles) => { asked.push(smiles); return smiles; },
+    });
+    expect(await find('c1ccccc1')).toEqual(['Ph']);
+    // only the nickname with the same heavy atoms was laid out, besides the group itself
+    expect(asked).toEqual(['c1ccccc1', 'c1ccccc1']);
   });
 });
 

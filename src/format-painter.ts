@@ -237,12 +237,6 @@ export function cellPaintTarget(block: { rows: number; cols: number; colStyles?:
   return target;
 }
 
-/** The first n columns of whole columns copied. */
-function columnsOf(block: CellBlock, n: number): CellBlock {
-  const blocks = block.blocks?.filter((b) => b.range.c1 < n).map((b) => ({ ...b, range: { ...b.range, c2: Math.min(b.range.c2, n - 1) } }));
-  return { rows: block.rows, cols: n, cells: block.cells.map((line) => line.slice(0, n)), origin: null, colStyles: block.colStyles?.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
-}
-
 /** Cells painted one by one at most (the sheet's SMALL_BLOCK, not imported: the sheet's code loads only with Spreadsheet mode). */
 const SMALL_BLOCK = 50_000;
 /** Cells a block of several looks is painted over in full at most; past it, only as far as the cells in use. */
@@ -274,6 +268,32 @@ function oneLook(block: CellBlock): { style: CellStyle | undefined } | null {
   return { style };
 }
 
+/**
+ * Whole rows copied, repeated down to `n` rows as one block: the copied lines and rows' own
+ * formatting shared, not copied, and its blocks repeated, each joined with the one above it when
+ * they meet with the same look (a block the height of the copied rows is one block all the way down).
+ */
+function rowsRepeated(block: CellBlock, n: number): CellBlock {
+  const rows = block.rows;
+  const cells = Array.from({ length: n }, (_, i) => block.cells[i % rows] ?? []);
+  const rowStyles = Array.from({ length: n }, (_, i) => block.rowStyles?.[i % rows]);
+  const blocks: NonNullable<CellBlock['blocks']> = [];
+  // (the last block laid for each copied block, to join the next repeat onto)
+  const lastOf = new Map<number, NonNullable<CellBlock['blocks']>[number]>();
+  for (let top = 0; top < n; top += rows) {
+    (block.blocks ?? []).forEach((b, k) => {
+      if (top + b.range.r1 >= n) return;
+      const r1 = top + b.range.r1, r2 = Math.min(top + b.range.r2, n - 1);
+      const prev = lastOf.get(k);
+      if (prev && prev.range.r2 + 1 === r1) { prev.range = { ...prev.range, r2 }; return; }
+      const laid = { ...b, range: { ...b.range, r1, r2 } };
+      blocks.push(laid);
+      lastOf.set(k, laid);
+    });
+  }
+  return { rows: n, cols: block.cols, cells, origin: null, rowStyles, ...(blocks.length ? { blocks } : {}) };
+}
+
 /** Give a range the formats of a copied block, repeating the block across it (call inside an undo step). */
 export function paintCells(sheet: Sheet, block: CellBlock, target: Range): Range {
   const to = cellPaintTarget(block, target);
@@ -293,13 +313,16 @@ function paintOver(sheet: Sheet, block: CellBlock, to: Range): Range {
   // same row, to the end of the sheet; the rows above stay as they were (only the rows in use are
   // visited)
   if (block.colStyles && to.r1 > 0) {
-    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.pasteColumnsFrom(to.r1, c, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)));
+    // (one batch over every column of the target, the block repeated across it)
+    sheet.pasteColumnsFrom(to.r1, to.c1, block, to.c2);
     return to;
   }
   // whole columns over more columns: the block once for each group of its columns, so each column
   // takes the picked column's own formatting and only the rows in use are visited
   if (block.colStyles && to.r1 === 0 && rows === block.rows) {
-    for (let c = to.c1; c <= to.c2; c += block.cols) sheet.paste({ row: 0, col: c }, columnsOf(block, Math.min(block.cols, to.c2 - c + 1)), 'formats');
+    // (one batch over every column of the target, the block repeated across it: a paste for each
+    // group searched the sheet's cells once per column, which grew as the square of the columns)
+    sheet.pasteColumnsFrom(0, to.c1, block, to.c2);
     return to;
   }
   // whole rows over more rows: the block once for each group of its rows, each row taking the picked row's own formatting
@@ -319,12 +342,9 @@ function paintOver(sheet: Sheet, block: CellBlock, to: Range): Range {
       const one = oneRowLook(block);
       if (one && end < to.r2) sheet.setRangeStyle({ r1: end + 1, c1: 0, r2: to.r2, c2: MAX_COLS - 1 }, one.style);
     }
-    for (let r = to.r1; r <= end; r += block.rows) {
-      const n = Math.min(block.rows, end - r + 1);
-      const blocks = block.blocks?.filter((b) => b.range.r1 < n).map((b) => ({ ...b, range: { ...b.range, r2: Math.min(b.range.r2, n - 1) } }));
-      const part: CellBlock = { rows: n, cols: block.cols, cells: block.cells.slice(0, n), origin: null, rowStyles: block.rowStyles.slice(0, n), ...(blocks?.length ? { blocks } : {}) };
-      sheet.paste({ row: r, col: 0 }, part, 'formats');
-    }
+    // (one paste of the block repeated down to there, not one for each group of its rows: each
+    // paste searched the sheet's cells and its kept blocks again)
+    if (end >= to.r1) sheet.paste({ row: to.r1, col: 0 }, rowsRepeated(block, end - to.r1 + 1), 'formats');
     return to;
   }
   // a large target (whole columns, whole rows, the whole sheet, or a great many cells): only the

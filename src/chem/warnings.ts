@@ -118,8 +118,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;
         out.push(tooManyText(`${SYMBOLS[o.z] ?? '?'} in “${a.label}”`, o.z, charge, o.used, o.max));
-      } else if (!a.asTyped && !a.group) {
-        // (typed on its own, N or NH2 is that atom or radical as written)
+      } else if (!a.asTyped && !a.group && !(a.fileLabel && a.hByRule)) {
+        // (typed on its own, N or NH2 is that atom or radical as written; and a ChemDraw file's label
+        // with no hydrogen count of its own has the valence rule's hydrogens, as molfile.ts shownValence
+        // and the electron count read it, so a bare N on one bond is an amine, not an N short of bonds)
         const few = tooFewBonds(a, orders);
         if (few) out.push(few);
       }
@@ -166,11 +168,16 @@ export function isotopeOk(z: number, mass: number): boolean {
   return Number.isInteger(mass) && mass >= z && mass <= 3 * z + 16;
 }
 
-/** A single bond on its own between two plain carbons, which reads as ethane. */
+/**
+ * A single bond on its own between two plain carbons, which reads as ethane. Not one drawn to be
+ * something else (a dative, ionic or hydrogen bond), nor one whose ends already show what they are:
+ * a radical (the ethyl radical), an isotope or a shown carbon (H3C–CH3).
+ */
 export function isLoneBond(doc: Doc, b: Bond): boolean {
-  if (b.order !== 1 || b.display === 'dative') return false;
+  if (b.order !== 1 || b.display === 'dative' || b.display === 'ionic' || b.display === 'hydrogen') return false;
   const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
   if (!p || !q || p.label || q.label || p.z !== 6 || q.z !== 6 || p.charge || q.charge) return false;
+  if (p.radical || q.radical || p.isotope || q.isotope || p.showCarbon || q.showCarbon) return false;
   return doc.degree(p.id) === 1 && doc.degree(q.id) === 1;
 }
 
@@ -184,6 +191,9 @@ function segDist(p: { x: number; y: number }, a: { x: number; y: number }, b: { 
   const t = l2 ? ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2 : 0;
   return { d: Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy), t };
 }
+
+/** The most atoms of a structure looked at again after an edit beyond those one bond from it (nearest the edit first). */
+const FRAGMENT_LIMIT = 250;
 
 /** All warnings in a drawing, kept up to date as it changes. */
 export class StructureChecks {
@@ -247,6 +257,33 @@ export class StructureChecks {
         const mid = { x: (a.x + n.x) / 2, y: (a.y + n.y) / 2 };
         for (const o of doc.atomsNear(mid, Math.hypot(a.x - n.x, a.y - n.y) / 2 + r)) add(o.id);
       }
+    }
+    // What a warning depends on can be bonds away (a ring that was opened, an onium next door that
+    // is no longer saturated, a metal a carbonyl hangs on, a Cp ring's metal through its multicenter
+    // point), so the structure the edit is in is looked at again, nearest atoms first: every atom one
+    // bond away, however many were edited, then on up to FRAGMENT_LIMIT more, so a drag in a huge
+    // drawing stays quick.
+    const linked = (id: number): number[] => {
+      const out = doc.neighbors(id).map((n) => n.id);
+      // (a multicenter point and the atoms it stands for are joined too, both ways)
+      for (const c of doc.centresOf.get(id) ?? []) out.push(c);
+      for (const m of doc.atoms.get(id)?.multi ?? []) out.push(m);
+      return out;
+    };
+    const seen = new Set<number>();
+    let front: number[] = [];
+    for (let k = 0; k < dirty; k++) if (doc.atoms.has(queue[k]) && !seen.has(queue[k])) { seen.add(queue[k]); front.push(queue[k]); }
+    let budget = FRAGMENT_LIMIT;
+    for (let depth = 0; front.length && (depth === 0 || budget > 0); depth++) {
+      const next: number[] = [];
+      for (const id of front) for (const n of linked(id)) {
+        if (seen.has(n) || !doc.atoms.has(n) || (depth > 0 && budget <= 0)) continue;
+        seen.add(n);
+        add(n);
+        next.push(n);
+        if (depth > 0) budget--;
+      }
+      front = next;
     }
     // A distant bond or donor can change the valence at a ring atom. Follow 1½ bonds
     // from the edited atoms and their neighbors even if an edit has opened the ring.

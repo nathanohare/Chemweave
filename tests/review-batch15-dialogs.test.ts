@@ -39,6 +39,20 @@ describe('Check Balance (F674)', () => {
     void showBalance({ starting: [{ formula: 'C2H6O' }], reagents: [], products: [{ formula: 'C2H6O' }], unread: ['Ph3P'] });
     expect(lines(document.querySelector('.balance-dialog')!)).toEqual(['Not counted (not read as a compound): Ph3P.']);
   });
+  it('does not show Balanced in green while a species was not read (batch #818)', () => {
+    document.body.replaceChildren();
+    void showBalance({ starting: [{ formula: 'C2H6O' }], reagents: [], products: [{ formula: 'C2H6O' }], unread: ['Ph3P'] });
+    const v = document.querySelector<HTMLElement>('.balance-verdict')!;
+    expect(v.classList.contains('ok')).toBe(false);
+    expect(v.textContent).not.toMatch(/^Balanced/);
+    expect(v.textContent).toContain('not every species could be counted');
+    // with everything read, it says Balanced in green
+    document.body.replaceChildren();
+    void showBalance({ starting: [{ formula: 'C2H6O' }], reagents: [], products: [{ formula: 'C2H6O' }], unread: [] });
+    const w = document.querySelector<HTMLElement>('.balance-verdict')!;
+    expect(w.classList.contains('ok')).toBe(true);
+    expect(w.textContent).toMatch(/^Balanced/);
+  });
 });
 
 describe('Geometry View (F708, F709)', () => {
