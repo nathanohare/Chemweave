@@ -758,8 +758,22 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (justify === 'center') x = px - wrap / 2;
       else if (justify === 'right') x = px - wrap;
     } else if (justify !== 'left' && bb.length === 4) {
-      x = Math.min(bb[0], bb[2]);
-      width = Math.abs(bb[2] - bb[0]);
+      const turned = ((Number(t.getAttribute('RotationAngle') ?? 0) / 65536) % 360) || 0;
+      if (!turned) {
+        x = Math.min(bb[0], bb[2]);
+        width = Math.abs(bb[2] - bb[0]);
+      } else {
+        // A turned text's box is the turned text's bounds: its width W and height H, turned by θ,
+        // span W|cos θ| + H|sin θ| across and W|sin θ| + H|cos θ| down, which give W back (not
+        // near 45°, where the two say the same); the text then runs from p as its justification says.
+        const a = (turned * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+        const bw = Math.abs(bb[2] - bb[0]), bh = Math.abs(bb[3] - bb[1]), det = c * c - s * s;
+        const w = Math.abs(det) > 0.2 ? (c * bw - s * bh) / det : NaN;
+        if (Number.isFinite(w) && w > 0) {
+          width = w;
+          x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px;
+        } else { x = Math.min(bb[0], bb[2]); width = bw; }
+      }
     }
     for (const r of runs) if (r.size === undefined) r.size = st.captionSize;
     // ChemDraw stores where each line starts (as UTF-8 byte offsets). Without a wrap width those

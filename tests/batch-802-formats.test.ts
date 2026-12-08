@@ -91,3 +91,17 @@ describe('CDXML tables: gridOf on a tall table (#793)', () => {
     expect(performance.now() - t).toBeLessThan(1500);
   });
 });
+
+describe('CDXML: a turned centered or right-aligned caption (#782)', () => {
+  it('comes back at its own place and width, not its turned box\'s', async () => {
+    const { Doc } = await import('../src/model');
+    for (const justify of ['center', 'right'] as const) for (const rot of [90, 30]) {
+      const d = new Doc();
+      d.bulk(() => d.addCaption({ x: 100, y: 100, runs: [{ text: 'Example caption' }], justify, rot }));
+      const back = [...readCdxml(writeCdxml(d)).doc.captions.values()][0];
+      const w = back.width!;
+      expect(back.x, `${justify} ${rot}`).toBeCloseTo(100, 0);
+      expect(w, `${justify} ${rot}`).toBeGreaterThan(40);
+    }
+  });
+});
