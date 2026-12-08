@@ -751,14 +751,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // a stereo bond is written from the atom it describes
       const flat = stand?.bonds.get(b.id);
       const drawn = flat ? { ...b, ...flat } : b;
-      // (a wedge on a 1½ bond read as single describes its atom as on any single bond)
-      const sb = order === 1 && drawn.order === 1.5 ? { ...drawn, order: 1 } : drawn;
-      const sense = stereoSense(sb);
-      const from = sense ? stereoAnchor(doc, sb)! : sb.a1;
+      // (a wedge on a 1½ bond read as single describes its atom as on any single bond; one written
+      // double or aromatic says nothing)
+      const sense = order === 1 ? stereoSense(drawn) : null;
+      const from = sense ? stereoAnchor(doc, drawn)! : drawn.a1;
       // (a crossed double bond, E or Z not known, is "cis or trans", 3: BIOVIA CTfile Formats, V2000
       // bond block; V3000 CFG=2. With 0 the coordinates would give it a geometry it hasn't got.)
       const stereo = sense === 'up' ? 1 : sense === 'down' ? 6 : sense === 'either' ? 4 : order === 2 && b.order === 2 && b.display === 'wavy' ? 3 : 0;
-      const to = from === sb.a1 ? sb.a2 : sb.a1;
+      const to = from === drawn.a1 ? drawn.a2 : drawn.a1;
       bonds.push({ a: attach.get(from)!, b: attach.get(to)!, order, stereo });
     }
   }
