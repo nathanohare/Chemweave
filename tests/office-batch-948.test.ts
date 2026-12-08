@@ -129,8 +129,10 @@ describe('rechart', () => {
     sh.setInput(0, 0, 'X'); sh.setInput(0, 1, 'Rate'); sh.setInput(1, 0, '1'); sh.setInput(1, 1, '2');
     const c = { kind: 'line', series: [{ y: '=Data!$B$2:$B$2', name: '=literal', nameText: true }] } as unknown as Chart;
     const out = rechart(c, sh, { r1: 0, c1: 0, r2: 1, c2: 1 });
-    expect(out.series[0]).toMatchObject({ name: '=literal', nameText: true });
-    expect(nameIsRef(out.series[0])).toBe(false);
+    // (the typed name stays with its data, column B: the second series now, as column A charts as a series of its own)
+    expect(out.series[1]).toMatchObject({ y: '=Data!$B$2', name: '=literal', nameText: true });
+    expect(nameIsRef(out.series[1])).toBe(false);
+    expect(out.series[0]).toMatchObject({ y: '=Data!$A$2', name: '=Data!$A$1' });
   });
   it('takes a cell-reference name afresh, with no text mark', () => {
     const book = new Workbook(['Data']);

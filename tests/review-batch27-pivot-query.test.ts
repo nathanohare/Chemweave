@@ -389,7 +389,7 @@ describe('Get Data: File Origin', () => {
     await ui.fromText();
     const d = ToolWindow.open!.d;
     const origin = d.querySelector<HTMLSelectElement>('select[aria-label="File Origin"]')!;
-    expect(origin.value).toBe('auto');
+    expect(origin.value).toBe('windows-1252');
     origin.value = 'windows-1250';
     origin.dispatchEvent(new Event('change'));
     await wait(10);

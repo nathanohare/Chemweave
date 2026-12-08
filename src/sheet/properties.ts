@@ -16,7 +16,7 @@
 import { CellError, ERR, isError, Value } from './values';
 import { ionMz, parseAdduct, type Adduct } from '../chem/hrms';
 import { formulaCounts, labeledIon } from '../chem/analysis';
-import { withoutCharge } from '../chem/formula';
+import { hasWildcard, withoutCharge } from '../chem/formula';
 
 /** Everything worked out for one molecule. */
 export interface MolProps {
@@ -80,7 +80,7 @@ export const PROPERTIES: Record<string, PropertyDef> = {
 /** One property of a molecule (extra arguments as given in the formula). */
 export function propertyValue(name: string, m: MolProps, extra: Value[] = []): Value | CellError {
   for (const x of extra) if (isError(x)) return x;
-  const unknown = m.unknownAtoms || m.smiles?.includes('*');
+  const unknown = hasWildcard(m);
   switch (name) {
     case 'FORMULA': return unknown ? ERR.value('This structure has a wildcard or unknown atom (*), so it has no formula') : m.formula;
     case 'MW': return unknown ? ERR.value('This structure has a wildcard or unknown atom (*), so it has no molecular weight') : m.mw;
