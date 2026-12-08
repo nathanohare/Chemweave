@@ -16,7 +16,7 @@
 // xlsx-relocate.ts).
 
 import { MAX_CELL_TEXT } from './sheet-sniff';
-import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, asciiLower } from './ooxml';
+import { Package, PackageReader, xml, xmlAttr, hex6, REL, kids, kid, rAttr, PackageError, bytesHash, partKey } from './ooxml';
 import { appPropsXml, corePropsXml, readKeptParts, writeKeptParts, readTree, writeTree, relativeTarget, type KeptTree } from './kept-parts';
 import { printOf } from './native-print';
 import { fromDataUrl } from '../render/images';
@@ -2784,13 +2784,16 @@ function cacheValues(book: Workbook, home: Sheet, ref: string, text: boolean, sa
 function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: string, n: number, valuesOf: (ref: string, text: boolean) => (number | string | null)[] | null): void {
   const dir = path.slice(0, path.lastIndexOf('/') + 1);
   const at = new Map<string, string>([[file.path, path]]);
+  const byKey = new Map(file.parts.map((p) => [partKey(p.path), p.path]));
+  // (a relationship may spell a part in another case than the part is listed by)
+  const placed = (p: string) => at.get(p) ?? at.get(byKey.get(partKey(p)) ?? '');
   for (const p of file.parts) {
     if (at.has(p.path)) continue;
     const home = p.path.slice(0, p.path.lastIndexOf('/') + 1);
     const [, stem, digits, ext] = /^(.*?)(\d*)(\.[^.]*)?$/.exec(p.path.slice(home.length))!;
     const want = home === dir ? `${home}${stem}${n}${ext ?? ''}` : `${home}${stem}${digits}_c${n}${ext ?? ''}`;
     let to = want;
-    for (let k = 2; pkg.has(to) || [...at.values()].some((v) => asciiLower(v) === asciiLower(to)); k++) to = want.replace(/(\.[^./]*)?$/, (e) => `_${k}${e}`);
+    for (let k = 2; pkg.has(to) || [...at.values()].some((v) => partKey(v) === partKey(to)); k++) to = want.replace(/(\.[^./]*)?$/, (e) => `_${k}${e}`);
     at.set(p.path, to);
   }
   for (const p of file.parts) {
@@ -2798,10 +2801,10 @@ function writeKeptChart(pkg: Package, file: NonNullable<Chart['file']>, path: st
     pkg.add(at.get(p.path)!, text ?? fromDataUrl(p.data ?? 'data:application/octet-stream,').bytes, p.type);
   }
   for (const r of file.rels) {
-    const from = at.get(r.from);
+    const from = placed(r.from);
     if (!from) continue;
     if (r.external) pkg.relate(from, r.type, r.target, true, r.id);
-    else if (at.has(r.target)) pkg.relate(from, r.type, relativeTarget(from, at.get(r.target)!), false, r.id);
+    else if (placed(r.target)) pkg.relate(from, r.type, relativeTarget(from, placed(r.target)!), false, r.id);
   }
 }
 

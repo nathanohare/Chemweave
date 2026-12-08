@@ -5,7 +5,7 @@
 // kept-parts.ts), and each cell's pointer while the cell is unchanged, so Excel shows the
 // picture again in a file saved here.
 
-import { kid, kids, type Package, type PackageReader } from './ooxml';
+import { kid, kids, partKey, type Package, type PackageReader } from './ooxml';
 import { elementXml, readTree, relativeTarget, type KeptTree } from './kept-parts';
 import { fromDataUrl } from '../render/images';
 import { mainXml } from './xlsx-view';
@@ -108,7 +108,9 @@ const RD_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2017/richdata';
  */
 export function writeRichParts(pkg: Package, trees: KeptTree[], main: string): void {
   const moved = new Map<string, string>();
-  const at = (path: string) => moved.get(path) ?? path;
+  // (a relationship may spell a part in another case than the part is listed by)
+  const listed = new Map(trees.flatMap((t) => t.parts).map((p) => [partKey(p.path), p.path]));
+  const at = (path: string) => moved.get(listed.get(partKey(path)) ?? path) ?? listed.get(partKey(path)) ?? path;
   for (const tree of trees) for (const p of tree.parts) {
     let path = p.path;
     const dot = path.lastIndexOf('.') > path.lastIndexOf('/') ? path.lastIndexOf('.') : path.length;
@@ -120,7 +122,7 @@ export function writeRichParts(pkg: Package, trees: KeptTree[], main: string): v
     // (with the ids the parts' XML refers to them by: richValueRel.xml's rel r:id, ECMA-376 part 2, 9.3)
     for (const r of tree.rels) {
       if (r.external) pkg.relate(at(r.from), r.type, r.target, true, r.id);
-      else if (tree.parts.some((p) => p.path === r.target)) pkg.relate(at(r.from), r.type, relativeTarget(at(r.from), at(r.target)), false, r.id);
+      else if (listed.has(partKey(r.target))) pkg.relate(at(r.from), r.type, relativeTarget(at(r.from), at(r.target)), false, r.id);
     }
     pkg.relate(main, tree.type, relativeTarget(main, at(tree.path)));
   }
@@ -152,6 +154,8 @@ const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationship
  */
 export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: RichValues; map: Map<number, number> } | null {
   const total = rich.metadata.blocks.length;
+  // (a record of a kind with no entry in the metadata's list is not one to follow)
+  if (rich.metadata.blocks.some((b) => b.some(([name]) => !rich.metadata.types.some((t) => t.name === name)))) return null;
   const vms = [...used].filter((vm) => Number.isInteger(vm) && vm >= 1 && vm <= total).sort((a, b) => a - b);
   if (vms.length === total) return null;
   const known = /\/(?:rdRichValue|rdRichValueStructure|richValueRel|rdRichValueTypes|richStyles)$/;
@@ -171,29 +175,41 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
   const blocks = vms.map((vm) => rich.metadata.blocks[vm - 1]);
 
   // each kind's list: the entries still used, renumbered
-  const keptV = new Map<string, number[]>();
+  const usedV = new Map<string, Set<number>>();
   for (const [name, v] of blocks.flat()) {
-    const list = keptV.get(name) ?? [];
-    if (!list.includes(v)) list.push(v);
-    keptV.set(name, list.sort((a, b) => a - b));
+    const set = usedV.get(name) ?? new Set<number>();
+    set.add(v);
+    usedV.set(name, set);
   }
+  // (a kind the list of can't be followed leaves its values' use unknown: everything is kept)
+  if (rich.metadata.types.some((t) => !t.future)) return null;
+  const keptV = new Map<string, Map<number, number>>();
+  for (const [name, set] of usedV) keptV.set(name, new Map([...set].sort((a, b) => a - b).map((v, i) => [v, i])));
   const futures = new Map<string, Document>();
   const keptRv = new Set<number>();
   for (const t of rich.metadata.types) {
-    if (!t.future) continue;
+    const list = keptV.get(t.name);
+    // (a kind no block uses any more is left out, with its list)
+    if (!list) continue;
     const doc = parse(t.future);
     if (!doc) return null;
-    const list = keptV.get(t.name) ?? [];
+    let bad = false;
     kids(doc.documentElement, 'bk').forEach((bk, i) => {
-      if (!list.includes(i)) { bk.parentNode?.removeChild(bk); return; }
-      for (const rvb of Array.from(bk.getElementsByTagNameNS(RD_NS, 'rvb'))) keptRv.add(Number(rvb.getAttribute('i')));
+      if (!list.has(i)) { bk.parentNode?.removeChild(bk); return; }
+      for (const rvb of Array.from(bk.getElementsByTagNameNS(RD_NS, 'rvb'))) {
+        const at = rvb.getAttribute('i');
+        // (a missing index would read as the first value)
+        if (at === null || at.trim() === '') bad = true; else keptRv.add(Number(at));
+      }
     });
+    if (bad) return null;
     futures.set(t.name, doc);
   }
   if ([...keptRv].some((i) => !Number.isInteger(i) || i < 0)) return null;
   const rvOrder = [...keptRv].sort((a, b) => a - b);
+  const rvNew = new Map(rvOrder.map((i, n) => [i, n]));
   for (const doc of futures.values()) {
-    for (const rvb of Array.from(doc.getElementsByTagNameNS(RD_NS, 'rvb'))) rvb.setAttribute('i', String(rvOrder.indexOf(Number(rvb.getAttribute('i')))));
+    for (const rvb of Array.from(doc.getElementsByTagNameNS(RD_NS, 'rvb'))) rvb.setAttribute('i', String(rvNew.get(Number(rvb.getAttribute('i')))));
     doc.documentElement.setAttribute('count', String(kids(doc.documentElement, 'bk').length));
   }
 
@@ -203,20 +219,21 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
   const keptRel = new Set<number>();
   for (const i of rvOrder) {
     const rv = values[i];
-    const keys = rv ? structures[Number(rv.getAttribute('s'))] : undefined;
+    const sAt = rv?.getAttribute('s');
+    const keys = rv && sAt !== null && sAt !== undefined && sAt.trim() !== '' ? structures[Number(sAt)] : undefined;
     if (!keys) return null;
     if (keys.some(([, t]) => t === 'r')) return null;
     const vs = kids(rv, 'v');
     keys.forEach(([n], j) => { if (n.startsWith('_rvRel:') && vs[j]) keptRel.add(Number(vs[j].textContent)); });
   }
   if ([...keptRel].some((i) => !Number.isInteger(i) || i < 0)) return null;
-  const relOrder = [...keptRel].sort((a, b) => a - b);
+  const relNew = new Map([...keptRel].sort((a, b) => a - b).map((i, n) => [i, n]));
   values.forEach((rv, i) => { if (!keptRv.has(i)) rv.parentNode?.removeChild(rv); });
   for (const i of rvOrder) {
     const rv = values[i];
     const keys = structures[Number(rv.getAttribute('s'))];
     const vs = kids(rv, 'v');
-    keys.forEach(([n], j) => { if (n.startsWith('_rvRel:') && vs[j]) vs[j].textContent = String(relOrder.indexOf(Number(vs[j].textContent))); });
+    keys.forEach(([n], j) => { if (n.startsWith('_rvRel:') && vs[j]) vs[j].textContent = String(relNew.get(Number(vs[j].textContent))); });
   }
   rvDoc.documentElement.setAttribute('count', String(rvOrder.length));
   const keptIds = new Set<string>();
@@ -241,10 +258,7 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
     }
     return { ...tree, parts: parts.filter((p) => reach.has(p.path)), rels: rels.filter((r) => reach.has(r.from)) };
   });
-  const types = rich.metadata.types.map((t) => {
-    const doc = futures.get(t.name);
-    return doc ? { ...t, future: elementXml(doc.documentElement) } : t;
-  });
-  const remapped = blocks.map((b) => b.map(([name, v]): [string, number] => [name, keptV.has(name) && futures.has(name) ? keptV.get(name)!.indexOf(v) : v]));
+  const types = rich.metadata.types.filter((t) => futures.has(t.name)).map((t) => ({ ...t, future: elementXml(futures.get(t.name)!.documentElement) }));
+  const remapped = blocks.map((b) => b.map(([name, v]): [string, number] => [name, keptV.get(name)!.get(v)!]));
   return { rich: { trees, metadata: { types, blocks: remapped } }, map };
 }

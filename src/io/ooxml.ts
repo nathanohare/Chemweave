@@ -102,7 +102,7 @@ export class Package {
   /** Add a part. `type` is its content type (left out for pictures, which go by extension). */
   add(path: string, data: string | Uint8Array, type?: string): void {
     // (a name that differs only in case is the same part: it is replaced, not added twice)
-    const key = asciiLower(path);
+    const key = partKey(path);
     path = this.byKey.get(key) ?? this.relFrom.get(key) ?? path;
     this.byKey.set(key, path);
     this.parts.set(path, typeof data === 'string' ? strToU8(data) : data);
@@ -120,8 +120,8 @@ export class Package {
    */
   relate(from: string, type: string, target: string, external = false, keepId?: string): string {
     // (one relationships part for a part however its name's case is written)
-    from = this.byKey.get(asciiLower(from)) ?? this.relFrom.get(asciiLower(from)) ?? from;
-    this.relFrom.set(asciiLower(from), from);
+    from = this.byKey.get(partKey(from)) ?? this.relFrom.get(partKey(from)) ?? from;
+    this.relFrom.set(partKey(from), from);
     const list = this.rels.get(from) ?? [];
     this.rels.set(from, list);
     // the same target and type share one relationship
@@ -134,7 +134,7 @@ export class Package {
   }
 
   has(path: string): boolean {
-    return this.byKey.has(asciiLower(path));
+    return this.byKey.has(partKey(path));
   }
 
   /** The XML parts' text (for finding which fonts they use). */
@@ -285,14 +285,14 @@ export function unzipPackage(bytes: Uint8Array): Record<string, Uint8Array> {
   }
 }
 
-/** A part name as compared with another: ECMA-376 Part 2 §6.2.2.3 makes part names equal when they
- * differ only in ASCII case, and a target may be written as an IRI (é) or a URI (%C3%A9). */
-/** A part name as OPC compares names: ASCII letters without case (ECMA-376 part 2, 6.3.5). */
+/** A part name as OPC compares names: ASCII letters without case (ECMA-376 Part 2 §6.3.5). */
 export const asciiLower = (p: string): string => p.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-function partKey(path: string): string {
+/** A part name as compared with another: ECMA-376 Part 2 §6.2.2.3 makes part names equal when they
+ * differ only in ASCII case, and a target may be written as an IRI (é) or a URI (%C3%A9). */
+export function partKey(path: string): string {
   try { path = decodeURIComponent(path); } catch { /* a stray % */ }
-  return path.toLowerCase();
+  return asciiLower(path);
 }
 
 /** A part's text: UTF-8, or UTF-16 when it starts with a byte order mark (Office reads both,

@@ -9,6 +9,10 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { writeXlsx, readXlsx, XlsxPictures } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
+import { pruneRichValues, type RichValues } from '../src/io/xlsx-rich';
+import { adjustChart, renameInChart } from '../src/sheet/chart';
+import { rechart } from '../src/ui/chart-editor';
+import { Workbook } from '../src/sheet/workbook';
 import { writeTree, type KeptTree } from '../src/io/kept-parts';
 import { chartXml, readChartXml } from '../src/io/xlsx-chart';
 import { nameIsRef, type Chart } from '../src/sheet/chart';
@@ -104,7 +108,67 @@ describe('a chart series name', () => {
   });
 });
 
+describe('a text series name', () => {
+  const chart: Chart = { kind: 'bar', series: [{ y: '=Data!$B$2:$B$3', name: '=B2', nameText: true }, { y: '=Data!$C$2:$C$3', name: '=Data!$C$1' }] } as unknown as Chart;
+
+  it('is not changed by a row insert or a sheet rename, a cell reference name is', () => {
+    const renamed = renameInChart(chart, 'Data', 'Runs');
+    expect(renamed.series[0].name).toBe('=B2');
+    expect(renamed.series[1].name).toBe('=Runs!$C$1');
+    const moved = adjustChart(chart, 'Data', { sheet: 'Data', axis: 'row', at: 0, count: 2 });
+    expect(moved.series[0].name).toBe('=B2');
+  });
+});
+
+describe('rechart', () => {
+  it('drops a kept text-name mark when the name comes from a cell', () => {
+    const book = new Workbook(['Data']);
+    const sh = book.sheets[0];
+    sh.setInput(0, 0, 'X'); sh.setInput(0, 1, 'Rate'); sh.setInput(1, 0, '1'); sh.setInput(1, 1, '2');
+    const c = { kind: 'line', series: [{ y: '=Data!$B$2:$B$2', name: '=literal', nameText: true }] } as unknown as Chart;
+    const out = rechart(c, sh, { r1: 0, c1: 0, r2: 1, c2: 1 });
+    expect(out.series[0].nameText).toBeUndefined();
+    expect(nameIsRef(out.series[0])).toBe(true);
+  });
+});
+
+describe('pruneRichValues that cannot follow the rich values', () => {
+  const future = (n: number) => `<futureMetadata name="XLRICHVALUE" count="${n}" xmlns:xlrd="${RD}">${Array.from({ length: n }, (_, i) => rvb(i)).join('')}</futureMetadata>`;
+  const rich = (over: { future?: string | undefined; rv?: string } = {}): RichValues => ({
+    trees: [
+      { from: 'main', type: `${RD_REL}/rdRichValue`, path: 'xl/richData/rdrichvalue.xml', rels: [], parts: [{ path: 'xl/richData/rdrichvalue.xml', xml: over.rv ?? `<rvData xmlns="${RD}" count="2"><rv s="0"><v>5</v></rv><rv s="0"><v>6</v></rv></rvData>` }] },
+      { from: 'main', type: `${RD_REL}/rdRichValueStructure`, path: 'xl/richData/rdrichvaluestructure.xml', rels: [], parts: [{ path: 'xl/richData/rdrichvaluestructure.xml', xml: `<rvStructures xmlns="${RD}" count="1"><s t="x"><k n="CalcOrigin" t="i"/></s></rvStructures>` }] },
+    ],
+    metadata: { types: [{ name: 'XLRICHVALUE', type: '<metadataType name="XLRICHVALUE"/>', ...('future' in over ? (over.future ? { future: over.future } : {}) : { future: future(2) }) }], blocks: [[['XLRICHVALUE', 0]], [['XLRICHVALUE', 1]]] },
+  });
+
+  it('prunes a followable one (control)', () => {
+    const out = pruneRichValues(rich(), new Set([2]))!;
+    expect(out.map.get(2)).toBe(1);
+    expect(out.rich.metadata.types).toHaveLength(1);
+  });
+  it('keeps everything when a kind has no futureMetadata', () => {
+    expect(pruneRichValues(rich({ future: undefined }), new Set([2]))).toBeNull();
+  });
+  it('keeps everything when an rvb has no i', () => {
+    expect(pruneRichValues(rich({ future: future(2).replace('rvb i="1"', 'rvb') }), new Set([2]))).toBeNull();
+  });
+  it('keeps everything when an rv has no s', () => {
+    expect(pruneRichValues(rich({ rv: `<rvData xmlns="${RD}" count="2"><rv s="0"><v>5</v></rv><rv><v>6</v></rv></rvData>` }), new Set([2]))).toBeNull();
+  });
+});
+
 describe('kept parts named in another case', () => {
+  it('keep a relationship that spells a part in another case', () => {
+    const pkg = new Package();
+    const t: KeptTree = { from: 'main', type: 'http://example.test/rel', path: 'a/x.xml', parts: [{ path: 'a/x.xml', xml: '<x/>' }, { path: 'a/Y.xml', xml: '<y/>' }],
+      rels: [{ from: 'a/x.xml', type: 'http://example.test/y', target: 'a/y.xml', id: 'rId7' }] };
+    writeTree(pkg, t, 'a/main.xml');
+    const z = unzipSync(pkg.build());
+    expect(strFromU8(z['a/_rels/x.xml.rels'])).toContain('Id="rId7"');
+  });
+
+
   const tree = (path: string, parts: string[]): KeptTree => ({
     from: 'main', type: 'http://example.test/rel', path,
     parts: parts.map((p) => ({ path: p, xml: `<x n="${p}"/>` })), rels: [],

@@ -521,7 +521,7 @@ export function mapChartRefs(c: Chart, fn: (formula: string) => string): Chart {
     ...c,
     series: c.series.map((s) => ({
       ...s,
-      name: m(s.name),
+      ...(s.name !== undefined ? { name: s.nameText ? s.name : m(s.name) } : {}),
       x: m(s.x),
       y: m(s.y)!,
       ...(s.size ? { size: m(s.size) } : {}),

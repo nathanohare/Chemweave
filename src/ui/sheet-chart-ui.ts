@@ -12,7 +12,7 @@ import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, parseCellRef, type Range } fr
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -290,10 +290,15 @@ export class SheetCharts {
     ], { ok: 'Add', note: 'Type ranges such as C2:C10, or Sheet2!C2:C10 for another sheet.' });
     if (!got || !got.y.trim()) return;
     const y = this.asRef(got.y)!;
-    const isCell = seriesNameIsCell(got.name, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase()));
-    // (a name typed with a leading = that is no cell stays text)
-    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), name: isCell ? this.asRef(got.name) : got.name.trim() || undefined, nameText: !isCell && got.name.trim().startsWith('=') ? true : undefined });
+    const s: Series = clean({ y, x: this.asRef(got.x), size: this.asRef(got.size), ...this.seriesName(got.name) });
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add series');
+  }
+
+  /** A series name typed (Add Series, the panel's Name): a cell as a reference, anything else as text (a leading = that is no cell stays text). */
+  private seriesName(typed: string): Pick<Series, 'name' | 'nameText'> {
+    const isCell = seriesNameIsCell(typed, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase()));
+    const t = typed.trim();
+    return { name: isCell ? this.asRef(typed) : t || undefined, nameText: !isCell && t.startsWith('=') ? true : undefined };
   }
 
   toggleLabels(): void {
@@ -519,7 +524,7 @@ export class SheetCharts {
     const fits = chartFits(c, data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
-      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, { name: v || undefined }, 'Series name'), `Series ${i + 1}`)));
+      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series name'), `Series ${i + 1}`)));
       out.push(row(levels ? 'Weights' : 'Values', text(s.y, (v) => v && this.patchSeries(i, { y: this.asRef(v)! }, 'Series values'), '', true)));
       if ((c.kind !== 'pie' || i === 0) && c.kind !== 'histogram') out.push(row(isXY(c.kind) ? 'X values' : levels ? 'Categories' : 'Labels', text(s.x ?? '', (v) => this.patchSeries(i, { x: this.asRef(v) }, 'Series x values'), c.kind === 'box' ? 'one box' : '1, 2, 3…', true)));
       if (levels) {
@@ -615,7 +620,7 @@ const HINTS: Partial<Record<ChartKind, string>> = {
   radar: 'One spoke for each row label; each column of numbers is a shape around them.',
 };
 
-const seriesLabel = (c: Chart, i: number) => c.series[i].name && !c.series[i].name!.startsWith('=') ? c.series[i].name! : `Series ${i + 1}`;
+const seriesLabel = (c: Chart, i: number) => c.series[i].name && !nameIsRef(c.series[i]) ? c.series[i].name! : `Series ${i + 1}`;
 
 /** Drop unset fields, so saved charts stay small and "unset" means automatic. */
 function clean<T extends object>(o: T): T {
