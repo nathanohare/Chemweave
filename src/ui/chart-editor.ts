@@ -12,10 +12,11 @@ import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
-import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef } from '../sheet/chart';
+import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef, mapChartRefs } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted } from '../sheet/csv';
-import type { Range } from '../sheet/refs';
+import { parseRange, type Range } from '../sheet/refs';
+import { adjustFormula } from '../sheet/formula';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
 const KIND_ICONS: Record<ChartKind, string> = {
@@ -55,12 +56,35 @@ const withoutNameText = (s: Chart['series'][number] | undefined): Partial<Chart[
 const typedName = (s: Chart['series'][number] | undefined): Pick<Chart['series'][number], 'name' | 'nameText'> | null =>
   s && s.name !== undefined && !nameIsRef(s) ? { name: s.name, ...(s.nameText ? { nameText: true } : {}) } : null;
 
-/** The chart charting a block again, keeping its look and each series' own settings (a name typed in included). */
+/** The block a series' values reference ("=Sheet1!$B$2:$B$9" → B2:B9), or null. */
+const refBlock = (ref: string | undefined): Range | null => (ref ? parseRange(ref.replace(/^=/, '').replace(/^.*!/, '')) : null);
+
+/**
+ * Do two series' values come from the same column (or, charted by rows, the same row)? A name
+ * typed in goes with its data: a row added below changes the range, not its column, but a column
+ * inserted or deleted to the left puts another series at the same place in the list.
+ */
+const sameLine = (a: string | undefined, b: string | undefined): boolean => {
+  const p = refBlock(a), q = refBlock(b);
+  if (!p || !q) return false;
+  if (p.c1 === p.c2 && q.c1 === q.c2) return p.c1 === q.c1;
+  if (p.r1 === p.r2 && q.r1 === q.r2) return p.r1 === q.r1;
+  return false;
+};
+
+/**
+ * The chart charting a block again, keeping its look and each series' own settings, and a name
+ * typed in on the series whose values come from the same column as before (the pane's chart
+ * follows rows and columns inserted or deleted, ChartPane.load, so that column is where it is now).
+ */
 export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   const fresh = chartFromRange(s, r, c.kind);
   return {
     ...c,
-    series: fresh.series.map((f, i) => ({ ...withoutNameText(c.series[i]), ...(typedName(c.series[i]) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
+    series: fresh.series.map((f, i) => {
+      const was = c.series.find((o) => typedName(o) && sameLine(o.y, f.y));
+      return { ...withoutNameText(c.series[i]), ...(typedName(was) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) };
+    }),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
 }
@@ -360,6 +384,14 @@ class ChartPane {
     if (this.wb) this.wb.onChange = () => {};
     const wb = new Workbook([boxSheetName(start)]);
     const sheet = wb.sheet;
+    // (the pane's chart isn't on its sheet, so the sheet doesn't move its references: it follows
+    // rows and columns inserted or deleted here as a chart on a sheet does, so a name typed in stays
+    // with its column, rechart)
+    const adjust = wb.adjustAllFormulas.bind(wb);
+    wb.adjustAllFormulas = (ch) => {
+      adjust(ch);
+      if (this.wb === wb && this.chart) this.chart = mapChartRefs(this.chart, (f) => adjustFormula(f, sheet.name, ch));
+    };
     wb.build(() => start.cells.forEach((row, r) => row.forEach((t, c) => { if (t !== '') sheet.setInput(r, c, t); })));
     this.wb = wb;
     this.sheet = sheet;
@@ -468,13 +500,29 @@ class ChartPane {
     if (!now) { if (!this.timer) this.hide(); return; }
     if (boxPrint(now) === this.committed) return;
     // (the page changed since the pane's last change went on it: the page wins, and a change of the
-    // pane's still waiting is dropped rather than put back over it later)
+    // pane's still waiting is not put back over it later; the user is told it was not made)
+    const mine = this.box();
+    const dropped = !!mine && boxPrint(mine) !== this.committed;
     clearTimeout(this.timer);
     this.timer = 0;
+    // a cell being typed in keeps what is typed in it: it is opened again on the page's data, at
+    // the same cell, and goes in when its typing ends
+    const ed = this.view?.editing;
+    const typing = ed ? { r: ed.r, c: ed.c, mode: ed.mode, text: this.view!.input.value } : null;
     const had = this.el.contains(document.activeElement);
     this.load(now);
+    const view = this.view;
+    if (typing && view?.sheet) {
+      view.select({ r1: typing.r, c1: typing.c, r2: typing.r, c2: typing.c });
+      if (typing.mode === 'enter') view.editCell(typing.text);
+      else {
+        view.editCell();
+        if (view.editing) { view.input.setText(typing.text); view.input.setSelectionRange(typing.text.length, typing.text.length); }
+      }
+    }
     // (the reload took away what had the keys: the grid has them, not the app underneath)
     if (had && !this.el.contains(document.activeElement)) this.view?.focus();
+    if (dropped) this.flash('The chart was changed on the page (by Undo, say), so the pane shows it as it is there now; its own last change was not made.', 6000);
   }
 
   private setKind(k: ChartKind): void {

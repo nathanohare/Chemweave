@@ -420,6 +420,24 @@ describe('the chart pane', () => {
     expect(p.now!.chart.kind).toBe('pie');
   });
 
+  it('keeps what is being typed in a cell when the page\'s chart changes (Undo there), and puts it on the page\'s chart', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    typeCell('987');
+    // (Undo on the page, say: the page's chart is another one now)
+    p.set(newChartBox('pie'));
+    pane().dispatchEvent(new Event('pointerenter'));
+    run();
+    expect(kind('pie').getAttribute('aria-checked')).toBe('true');
+    const ed = pane().querySelector<HTMLElement>('.sh-input')!;
+    expect(ed.hidden).toBe(false);
+    expect(ed.textContent).toBe('987');
+    closeChartPane();
+    expect(p.commits.at(-1)!.chart.kind).toBe('pie');
+    expect(p.commits.at(-1)!.cells.flat()).toContain('987');
+  });
+
   it('puts a waiting change on the chart it belongs to when opened on another chart', () => {
     const a = page(newChartBox('column'));
     const b = page(newChartBox('pie'));
