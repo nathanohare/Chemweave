@@ -663,6 +663,7 @@ describe('Batch Convert writes nothing when every input failed', () => {
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
       smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', uniqueName: () => 'x',
       writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m),
+      sdProgress: () => {}, endSdProgress: () => {},
     });
     await batchConvert();
     expect(written).toHaveLength(0);
