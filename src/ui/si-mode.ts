@@ -4159,7 +4159,7 @@ export class SiMode {
     const k = this.kept(p);
     let got = k.thumbs.get(path);
     if (!got) {
-      got = (async () => {
+      const made = (async () => {
         const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
         const mime = PICTURE_MIME[ext];
         if (ext !== 'pdf' && !mime) return null;
@@ -4174,6 +4174,8 @@ export class SiMode {
         const { pdfFirstPage } = await import('../render/pdf-page');
         return (await pdfFirstPage(bytes))?.src ?? null;
       })();
+      // (one that failed, a PDF page that couldn't be made or its code that didn't load, is not kept: it is tried again next time)
+      got = made.catch(() => { if (k.thumbs.get(path) === got) k.thumbs.delete(path); return null; });
       k.thumbs.set(path, got);
     }
     return got;

@@ -98,7 +98,7 @@ export const GLOSSARY: GlossaryEntry[] = [
   { term: 'Ph3PO', full: 'Triphenylphosphine oxide', meaning: 'The by-product of Wittig, Mitsunobu and Appel reactions.', kind: 'Reagent' },
   { term: 'DIAD', full: 'Diisopropyl azodicarboxylate', meaning: '', kind: 'Reagent' },
   { term: 'DEAD', full: 'Diethyl azodicarboxylate', meaning: '', kind: 'Reagent' },
-  { term: 'DIBAL', full: 'Diisobutylaluminium hydride', meaning: '', kind: 'Reagent' },
+  { term: 'DIBAL', full: 'Diisobutylaluminum hydride', meaning: '', kind: 'Reagent' },
   // solvents
   { term: 'THF', full: 'Tetrahydrofuran', meaning: '', kind: 'Solvent' },
   { term: 'DCM', full: 'Dichloromethane', meaning: '', kind: 'Solvent' },

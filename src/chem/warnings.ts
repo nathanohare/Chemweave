@@ -118,8 +118,10 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;
         out.push(tooManyText(`${SYMBOLS[o.z] ?? '?'} in “${a.label}”`, o.z, charge, o.used, o.max));
-      } else if (!a.asTyped && !a.group) {
-        // (typed on its own, N or NH2 is that atom or radical as written)
+      } else if (!a.asTyped && !a.group && !(a.fileLabel && a.hByRule)) {
+        // (typed on its own, N or NH2 is that atom or radical as written; and a ChemDraw file's label
+        // with no hydrogen count of its own has the valence rule's hydrogens, as molfile.ts shownValence
+        // and the electron count read it, so a bare N on one bond is an amine, not an N short of bonds)
         const few = tooFewBonds(a, orders);
         if (few) out.push(few);
       }
@@ -166,11 +168,16 @@ export function isotopeOk(z: number, mass: number): boolean {
   return Number.isInteger(mass) && mass >= z && mass <= 3 * z + 16;
 }
 
-/** A single bond on its own between two plain carbons, which reads as ethane. */
+/**
+ * A single bond on its own between two plain carbons, which reads as ethane. Not one drawn to be
+ * something else (a dative, ionic or hydrogen bond), nor one whose ends already show what they are:
+ * a radical (the ethyl radical), an isotope or a shown carbon (H3C–CH3).
+ */
 export function isLoneBond(doc: Doc, b: Bond): boolean {
-  if (b.order !== 1 || b.display === 'dative') return false;
+  if (b.order !== 1 || b.display === 'dative' || b.display === 'ionic' || b.display === 'hydrogen') return false;
   const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
   if (!p || !q || p.label || q.label || p.z !== 6 || q.z !== 6 || p.charge || q.charge) return false;
+  if (p.radical || q.radical || p.isotope || q.isotope || p.showCarbon || q.showCarbon) return false;
   return doc.degree(p.id) === 1 && doc.degree(q.id) === 1;
 }
 

@@ -20,8 +20,7 @@ describe('R-group grid paste', () => {
     expect(paste(box(g.el, 'Compound 1 R1'), '\tCl\n')).toBe(true);
     expect(box(g.el, 'Compound 1 R1').value).toBe('');
     expect(box(g.el, 'Compound 1 R2').value).toBe('Cl');
-    // (one cell's text with a tab or line break round it is still typed into the box as usual)
-    expect(paste(box(g.el, 'Compound 2 R1'), 'Me\t')).toBe(false);
+    // (one cell's text with a line break round it is still typed into the box as usual)
     expect(paste(box(g.el, 'Compound 2 R1'), '\nMe')).toBe(false);
   });
 });

@@ -17,6 +17,12 @@ import type { BorderLine, TableData } from '../model';
 import { PaintDrag, cellMargins, resolveTable, strokeOf, type CellBlock, type Edge, type ResolvedTable } from '../document/table-styles';
 import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
+import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
+
+/** Pasted rows as the cells to write: a single row's empty cells at its end are left out (see withoutTrailingBlanks). */
+function pastedBlock(rows: Parameters<typeof pastedCells>[0]): ReturnType<typeof pastedCells> {
+  return withoutTrailingBlanks(pastedCells(rows), (c) => !!c && !(c as { text?: unknown }).text);
+}
 
 export interface SiTableHost extends SiPictureHost {
   label(ref: string): string;
@@ -570,7 +576,7 @@ export class SiTableEditor {
   private async pasteButton(): Promise<void> {
     const at = { ...this.sel };
     const p = await this.host.readClipboard().catch(() => null);
-    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedCells(p.rows))); return; }
+    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
     await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard());
   }
 
@@ -580,15 +586,15 @@ export class SiTableEditor {
     const text = d.getData('text/plain');
     const files = [...d.files].some((f) => f.type.startsWith('image/'));
     // (plain text, one cell's worth, is typed into the cell as usual)
-    // (a tab it starts with is an empty first cell, so it isn't trimmed off)
-    const cells = /<table[\s>]/i.test(d.getData('text/html')) || /\t|\n.*\S/.test(text.replace(/^[^\S\t]+/, '').replace(/\s+$/, ''));
+    // (a tab it starts or ends with is an empty first or last cell, so it isn't trimmed off)
+    const cells = /<table[\s>]/i.test(d.getData('text/html')) || isCellBlock(text);
     const drawing = /<CDXML|^\s*<\?xml/i.test(text);
     if (!files && !cells && !drawing) return;
     e.preventDefault();
     e.stopPropagation();
     const at = { ...this.sel };
     void this.host.readClipboard(e).then(async (p) => {
-      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedCells(p.rows))); return; }
+      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, rel);
       else if (text) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));

@@ -1,0 +1,19 @@
+Fixed: Canvas: a label from a ChemDraw file with no hydrogen count of its own (a bare N on one bond, or N+ or NH2+ with the charge in its text) is no longer flagged by Check Structure as having too few bonds.
+Fixed: Canvas: Save as Template on a group bonded by a variable attachment keeps it a variable attachment when the template is placed, instead of turning it into a hapto (η) bond, and the template's picture shows the attachment.
+Fixed: Canvas: Expand Label on a label with an atom-atom map number or atom number keeps the number on the atom that takes the label's place, for a ligand on a metal (PPh3, dppe, acac, Cp, COD) or a ligand's name on its own too.
+Fixed: Canvas: an atom typed with a charge in its label (N+, NH+, NH2+) is saved with the hydrogens its label shows, as the bare N is, instead of getting extra hydrogens from the valence rule, and is saved to a file as that element, as N is, not as an abbreviation.
+Fixed: Canvas: the R/S, E/Z and Ra/Sa labels of a structure with R groups are worked out in full when its atoms or bonds, with the atoms added to try other groups in the R groups' places, come to more than 999, instead of some of those tries being skipped.
+Fixed: Canvas: a label typed backwards with its hydrogens first (H5C2, H7C3, H5C6, H5C6O, H5C6CH2, or H6C2 and H4N2 on their own) reads as ethyl, propyl, phenyl, phenoxy, benzyl, ethane or hydrazine instead of putting all its hydrogens on the first atom.
+Fixed: Canvas: a ring drawn, or a ring template such as Pyridine fused, onto a typed NMe, NH or O label no longer puts a double bond on that atom when it already has all the bonds it can take.
+Fixed: Canvas: the charge at the end of a bracketed label on the left of a structure, as in B(OH)4−, stays at the end of the label, and a charge with several minus signs, as in SO₃²⁻ typed SO3--, shows every minus.
+Fixed: Canvas: a ring with two double bonds that go out to other six-membered rings (a quinoid ring) is no longer treated as aromatic when the Ra/Sa labels of an axis are worked out.
+Fixed: Canvas: Check Structure no longer says a single bond between two carbons "reads as ethane" when an end is a radical, an isotope-labeled carbon or a shown carbon (H3C–CH3), or when the bond is ionic or a hydrogen bond.
+Fixed: Knowledge Base: the glossary and the reagent names spell diisobutylaluminum hydride, lithium aluminum hydride and aluminum oxide the American way.
+Fixed: Canvas: Clean Up Structure offers the engine's layouts for a structure of more than 999 atoms instead of none.
+Fixed: Spreadsheet: Hammett constants for a core of more than 999 atoms find the reaction center marked :1.
+Fixed: SI Project: a number raised after an orbital set in brackets, as in (t₂g)⁶, [t₂g]⁶ or (e_g*)², is no longer linked as a citation, while one after another bracketed subscript, as in (k_obs)¹², still is.
+Fixed: SI Project: a formula typed with a space in its bracketed ion reads its whole charge: [ Fe(CN)6]3- is 3−, and a lone digit before one sign, [Fe(C5H5)2]2 +, is the charge 2+; a number that can't be the charge, as in [Fe(C5H5)2]2 ++ or [Fe(C5H5)2]12 +, still counts the units.
+Fixed: Canvas: an Energy Diagram import of a Gaussian log no longer reports a missing energy because a job title, or the archive block that repeats it, names a double hybrid method.
+Fixed: Canvas: an Energy Diagram import of a Gaussian log with a broken "E2(" record no longer reports a missing energy or runs slowly, even on one very long line.
+Fixed: Canvas: the Analysis panel raises every sign of an adduct's charge written with several, as in [M−2H]−−.
+Fixed: Knowledge Base: searching for a name with a stereodescriptor or a group in brackets, such as (S)-proline, L-(+)-tartaric acid or 4-(dimethylamino)pyridine, is no longer taken for a SMILES string, and neither is such a name typed in a spreadsheet cell.

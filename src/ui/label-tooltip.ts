@@ -12,6 +12,8 @@ export interface TipTarget {
   label: string;
   /** Order of each bond from the label to the structure. */
   ext: number[];
+  /** The group a contracted label keeps, when it has one. */
+  group?: string;
   /** Where the mouse is, in window coordinates. */
   x: number;
   y: number;
@@ -36,13 +38,13 @@ export class LabelTooltip {
   /** The mouse is over this label (or over nothing that has one). */
   over(t: TipTarget | null): void {
     if (!this.enabled || !t) { this.hide(); return; }
-    const key = `${t.label}|${t.ext.join(',')}`;
+    const key = `${t.label}|${t.ext.join(',')}|${t.group ?? ''}`;
     if (key === this.key) {
       if (this.el.hidden) return;
       return; // stays where it first showed, so it doesn't chase the mouse
     }
     this.hide();
-    const tip = labelTip(t.label, t.ext);
+    const tip = labelTip(t.label, t.ext, t.group);
     if (!tip) return;
     this.key = key;
     this.timer = window.setTimeout(() => void this.show(tip, t, key), DELAY);

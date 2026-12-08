@@ -19,7 +19,7 @@
 // so a chair fused onto a chair gives the textbook trans-decalin.
 
 import { outsideValence, radicalElectrons, type Doc } from '../model';
-import { maxValence } from './elements';
+import { takesBonds } from './aromatic';
 import { Vec, dist } from '../geom';
 import type { Template } from './templates';
 
@@ -580,8 +580,7 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
     for (const { o, k } of pairs) if (!placed.has(o) && !used.has(k)) { used.set(k, o); placed.add(o); }
     // a free bond left open takes the new ring's bond: only where the atom has room for one more
     // (not a ring O, nor a ring carbon with a C=O on it)
-    const max = at.label ? undefined : maxValence(at.z, at.charge);
-    const room = max === undefined || Math.ceil(bonded - 1e-6) + radicalElectrons(at) + 1 <= max;
+    const room = takesBonds(at, Math.ceil(bonded - 1e-6) + radicalElectrons(at) + 1);
     return dirs.map((d, i) => ({ dir: d, atom: used.get(i), full: !used.has(i) && !room }));
   };
   const sp = slots(p, q), sq = slots(q, p);
