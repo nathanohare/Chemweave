@@ -467,11 +467,21 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (got) setRowStructure(i, got);
     };
 
+    // Item i as it is now, to tell after a wait (the clipboard, a name looked up) whether it is still
+    // the item the structure was asked for: one taken away, moved or renamed meanwhile is not.
+    const itemAt = (i: number): string => `${rows.length}\u0000${rows[i]?.label ?? ''}`;
+    const stale = (i: number, was: string): boolean => {
+      if (itemAt(i) === was) return false;
+      setStructError('The structure was not added: the items changed while it was being read.');
+      return true;
+    };
+
     const pasteRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
+      const was = itemAt(i);
       const got = await o.structureHooks.paste();
       if ('error' in got) setStructError(got.error);
-      else setRowStructure(i, got);
+      else if (!stale(i, was)) setRowStructure(i, got);
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
@@ -484,9 +494,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       );
       const text = typed?.text.trim();
       if (!text) return;
+      const was = itemAt(i);
       const got = await o.structureHooks.fromText(text);
       if ('error' in got) setStructError(got.error);
-      else setRowStructure(i, got);
+      else if (!stale(i, was)) setRowStructure(i, got);
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
