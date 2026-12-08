@@ -20,7 +20,7 @@
 
 import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, labelDonates, nameStandsForGroup } from './labels';
+import { NICKNAMES, atomLabelGraph, labelDonates, nameStandsForGroup, sameDonorAtoms } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -567,24 +567,33 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
 
     if (a.label) {
       const others = all.filter((b) => !outsideValence(b) && !toMetal.includes(b)).reduce((s, b) => s + b.order, 0);
-      // (a contracted label is read by the group it keeps first: its name stands for a library
-      // ligand only when the group is that ligand)
-      const named = nameStandsForGroup(a);
-      const lib = !named || LABEL_CLASS[a.label] ? undefined : ligandByAbbr(a.label);
-      const known = named ? LABEL_CLASS[a.label] ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) }) : undefined;
+      // (a contracted label is read by the group it keeps first: its name stands for a class only
+      // when the group is that ligand, or, for a chelate, has the same donor atoms: an iPr pincer
+      // under the label PNP is still the three-site pincer; Ind over a propyl group is a σ-alkyl)
+      const asClass = LABEL_CLASS[a.label];
+      const lib = asClass ? undefined : ligandByAbbr(a.label);
+      const cls = asClass ?? (lib && { l: lib.l, x: lib.x, ...(lib.hapto ? { hapto: lib.hapto } : {}) });
+      const known = cls && (nameStandsForGroup(a) || (!cls.hapto && cls.l + cls.x > 1 && sameDonorAtoms(a))) ? cls : undefined;
       if (known) {
-        // a chelate drawn to several metals (μ-dppm) gives its donors once across its bonds, not all of
-        // them to every metal: one L to each of two metals, not L₂ to both
-        const units = known.hapto || known.l + known.x < 2 || plain.length < 2 ? undefined : [...Array(known.l).fill('l'), ...Array(known.x).fill('x')] as ('l' | 'x')[];
-        const byMetal = [...plain].sort((p, q) => metalOf(p) - metalOf(q));
-        byMetal.forEach((b, i) => {
-          const mine = units ? units.filter((_, j) => j % byMetal.length === i) : undefined;
-          const share = mine ? { l: mine.filter((u) => u === 'l').length, x: mine.filter((u) => u === 'x').length } : known;
-          add(metalOf(b), { name: a.label!, ...known, l: share.l, x: share.x, z: 0 });
-          xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + share.x);
-          credit(id, share.x);
-          if (share.x) ownCounted.add(id);
-        });
+        // A chelate of donors only (dppm, dppe) drawn to several metals gives its donors across them,
+        // not all of them to each: L₂ over two metals is one L each (μ-dppm), over three one each as
+        // well, as no bond drawn is left counting nothing. Which metal gets the extra donor of an odd
+        // split goes by where the metals are drawn (left, then top), never by atom number. A label
+        // with an X (acac, hfac, salen) can't be split without saying which metal gets the X, which
+        // the drawing doesn't say, so each metal keeps the whole label, as before (to be confirmed by
+        // the maintainer). The classes are the covalent bond classification's, J. Organomet. Chem.
+        // 1995, 500, 127.
+        const metals = [...new Set(plain.map(metalOf))];
+        if (!known.hapto && !known.x && known.l >= 2 && metals.length >= 2) {
+          const at = (m: number) => doc.atoms.get(m)!;
+          metals.sort((p, q) => at(p).x - at(q).x || at(p).y - at(q).y || p - q);
+          metals.forEach((m, i) => {
+            const l = Math.max(1, Math.floor(known.l / metals.length) + (i < known.l % metals.length ? 1 : 0));
+            add(m, { name: a.label!, ...known, l, z: 0 });
+          });
+          continue;
+        }
+        for (const b of plain) { add(metalOf(b), { name: a.label, ...known, z: 0 }); xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + known.x); credit(id, known.x); if (known.x) ownCounted.add(id); }
         continue;
       }
       // (a contracted label is read by the group it keeps, not its text)

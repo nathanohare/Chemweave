@@ -67,7 +67,9 @@ export interface CompoundLibraryHost {
   openFile(path: string, c: LibCompound): Promise<void>;
   /** Search a folder for files with this compound in (File > Find Structure in Files), desktop app only. */
   findInFiles?(c: LibCompound): void;
+  /** Asks for an SD file; null when none is picked. Rejects when it can't be read. */
   pickSdf(): Promise<{ name: string; text: string } | null>;
+  /** Saves an SD file after asking where. Rejects, with the reason, when it can't be written (the window says so). */
   saveSdf(name: string, text: string): Promise<void>;
   /** The file showing's path or name (to say which file a structure was added from). */
   fileName(): string;
@@ -136,16 +138,26 @@ export function compoundSdf(c: LibCompound): string {
 /** A path's file name. */
 const fileOf = (p: string) => splitPath(p).name;
 
+/** What an SD record gives a compound besides its structure. */
+export interface SdDetails { cas: string; notes: string; synonyms: string[]; tags: string[] }
+
+/** The details of two records for one compound: the first CAS number and note that isn't empty, every other name and tag (once). */
+export function mergeDetails(a: SdDetails, b: SdDetails): SdDetails {
+  const once = (x: string[], y: string[]) => [...new Set([...x, ...y])];
+  return { cas: a.cas.trim() ? a.cas : b.cas, notes: a.notes.trim() ? a.notes : b.notes, synonyms: once(a.synonyms, b.synonyms), tags: once(a.tags, b.tags) };
+}
+
 /**
  * A compound with what an SD record gives it that it doesn't have yet: each of the CAS number,
  * notes, other names and tags is filled when it is empty, whatever the others hold (a note already
  * there doesn't keep out a CAS number). What is already written is never replaced. The same
  * compound object when nothing is filled.
  */
-export function fillDetails<C extends { cas: string; notes: string; synonyms: string[]; tags: string[]; modified?: number }>(c: C, x: { cas: string; notes: string; synonyms: string[]; tags: string[] }, now: number): C {
+export function fillDetails<C extends { cas: string; notes: string; synonyms: string[]; tags: string[]; modified?: number }>(c: C, x: SdDetails, now: number): C {
+  // (a note or CAS number of spaces alone is empty)
   const fill = {
-    ...(!c.cas && x.cas ? { cas: x.cas } : {}),
-    ...(!c.notes && x.notes ? { notes: x.notes } : {}),
+    ...(!c.cas.trim() && x.cas.trim() ? { cas: x.cas.trim() } : {}),
+    ...(!c.notes.trim() && x.notes.trim() ? { notes: x.notes.trim() } : {}),
     ...(!c.synonyms.length && x.synonyms.length ? { synonyms: x.synonyms } : {}),
     ...(!c.tags.length && x.tags.length ? { tags: x.tags } : {}),
   };
@@ -456,6 +468,16 @@ export class CompoundLibraryWindow {
   }
 
   private async importSdf(): Promise<void> {
+    // (a file that can't be read or a structure the engine refuses is said, not left as a failed promise that nothing
+    // waits for, with "Reading…" still showing)
+    try {
+      await this.readSdf();
+    } catch (e) {
+      this.host.flash(`Could not import the SD file: ${e instanceof Error ? e.message : String(e)}`, 8000);
+    }
+  }
+
+  private async readSdf(): Promise<void> {
     const f = await this.host.pickSdf();
     if (!f) return;
     const { readSdRecords, truncatedNote } = await import('../io/sheet-files');
@@ -466,14 +488,17 @@ export class CompoundLibraryWindow {
     const made = await this.host.fromMolfiles(recs.map((r) => r.molblock), flatNotes);
     const item = (r: (typeof recs)[number], ...keys: string[]) => r.data.find(([k]) => keys.includes(k.toLowerCase()))?.[1].trim() ?? '';
     const list: StructureIn[] = [];
-    const extra = new Map<string, { cas: string; notes: string; synonyms: string[]; tags: string[] }>();
+    const extra = new Map<string, SdDetails>();
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
       const label = item(r, 'id', 'compound', 'compound id', 'number', 'no') || (r.title.length <= 12 ? r.title : '');
       const name = item(r, 'name', 'iupac name', 'common name') || (r.title.length > 12 ? r.title : '');
       list.push({ ...s, label: label || undefined, name: name || undefined });
-      extra.set(s.smiles, { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) });
+      // (the same compound in two records: what each gives is kept, not only the last record's)
+      const here = { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) };
+      const before = extra.get(s.smiles);
+      extra.set(s.smiles, before ? mergeDetails(before, here) : here);
     });
     const bad = made.filter((m) => !m).length;
     const notes = [

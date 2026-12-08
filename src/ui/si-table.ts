@@ -17,7 +17,12 @@ import type { BorderLine, TableData } from '../model';
 import { PaintDrag, cellMargins, resolveTable, strokeOf, type CellBlock, type Edge, type ResolvedTable } from '../document/table-styles';
 import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
-import { isCellBlock } from './paste-cells';
+import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
+
+/** Pasted rows as the cells to write: a single row's empty cells at its end are left out (see withoutTrailingBlanks). */
+function pastedBlock(rows: Parameters<typeof pastedCells>[0]): ReturnType<typeof pastedCells> {
+  return withoutTrailingBlanks(pastedCells(rows), (c) => !!c && !(c as { text?: unknown }).text);
+}
 
 export interface SiTableHost extends SiPictureHost {
   label(ref: string): string;
@@ -571,7 +576,7 @@ export class SiTableEditor {
   private async pasteButton(): Promise<void> {
     const at = { ...this.sel };
     const p = await this.host.readClipboard().catch(() => null);
-    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedCells(p.rows))); return; }
+    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
     await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard());
   }
 
@@ -589,7 +594,7 @@ export class SiTableEditor {
     e.stopPropagation();
     const at = { ...this.sel };
     void this.host.readClipboard(e).then(async (p) => {
-      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedCells(p.rows))); return; }
+      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, rel);
       else if (text) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));

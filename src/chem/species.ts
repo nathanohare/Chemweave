@@ -241,7 +241,9 @@ function readFormula(body: string, written: number): Species | null {
     // a neutral ligand's lone pair given to a metal (the N of MeCN or py, the O of THF or DME, the S
     // or O of DMSO) is no bond that over-fills it: the atoms are over-valent only until the pairs
     // are given, as the metal's bonds to them are
-    const given = givenPairs(g, body);
+    // (only for a ligand written in brackets after the metal salt, PdCl2(MeCN)2: PdMeCN may as well be
+    // methylpalladium cyanide, so it is left unread)
+    const given = bareDonor(body) ? null : givenPairs(g, body);
     if (given && !stillOverValent(g, given, over)) { g = given; dative = given; }
     else {
       // a nitro group inside a formula (CH3NO2, PhNO2) is N⁺(=O)O⁻
@@ -262,6 +264,17 @@ function readFormula(body: string, written: number): Species | null {
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body, written, charge: netCharge(g), graph: g, kind: 'formula' };
+}
+
+/** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
+function bareDonor(body: string): boolean {
+  let depth = 0;
+  for (const t of tokenize(body)) {
+    if (t.kind === 'other' && t.text === '(') depth++;
+    else if (t.kind === 'other' && t.text === ')') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && t.kind === 'nick' && L_LIGAND_NAMES.has(t.text)) return true;
+  }
+  return false;
 }
 
 /** Whether any of the over-valent atoms (as read from the label) still has too many bonds once the bonds to the metals given lone pairs are left out. */

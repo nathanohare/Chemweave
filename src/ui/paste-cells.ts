@@ -11,3 +11,17 @@
 export function isCellBlock(text: string): boolean {
   return /[\t\n]/.test(text.replace(/^[^\S\t]+/, '').replace(/[ \r\n]+$/, ''));
 }
+
+/**
+ * A pasted block as rows of cells, with a single row's empty cells at its end left out: a row that
+ * ends in a tab (Me, then nothing) from somewhere that isn't a spreadsheet, or a lone tab, must not
+ * write an empty cell over the one after it. Empty cells inside a row, and at the end of one of
+ * several rows, are kept (a block copied from a table keeps its blanks, as Excel's own paste does).
+ * `blank` says whether a cell is empty; the rows are not changed.
+ */
+export function withoutTrailingBlanks<T>(rows: readonly (readonly T[])[], blank: (cell: T) => boolean): T[][] {
+  if (rows.length !== 1) return rows.map((r) => [...r]);
+  const row = [...rows[0]];
+  while (row.length && blank(row[row.length - 1])) row.pop();
+  return row.length ? [row] : [];
+}

@@ -3,7 +3,7 @@
 // lines. Cells pasted from Excel (tabs and new lines) fill the grid from the cell pasted into.
 
 import { addInfo } from './info-tip';
-import { isCellBlock } from './paste-cells';
+import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
 
 export interface RGroupRow { number?: string; values: string[] }
 
@@ -80,7 +80,8 @@ export function rGroupGrid(labels: readonly string[], start: readonly RGroupRow[
     e.preventDefault();
     const td = t.closest('td')!, tr = td.parentElement as HTMLTableRowElement;
     const col0 = td.cellIndex, row0 = tr.sectionRowIndex;
-    let lines = text.replace(/\r/g, '').split('\n').filter((l, i, a) => l.trim() || i < a.length - 1).map((l) => l.split('\t').map((c) => c.trim()));
+    // (one row's empty cells at its end are not written: Me then a tab leaves the next box as it was)
+    let lines = withoutTrailingBlanks(text.replace(/\r/g, '').split('\n').filter((l, i, a) => l.trim() || i < a.length - 1).map((l) => l.split('\t').map((c) => c.trim())), (c) => c === '');
     // a first line that repeats the R labels is their header, not a compound
     if (lines.length > 1 && lines[0].length === labels.length && lines[0].every((c, k) => c === labels[k])) lines = lines.slice(1);
     lines.forEach((cells, i) => {

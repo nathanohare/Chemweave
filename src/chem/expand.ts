@@ -7,7 +7,7 @@ import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, implicitHydrogens, negativeChargeSite, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto } from './templates';
 import { ligandByAbbr } from './ligands';
 import { v2000Lines } from './engine-guard';
@@ -32,7 +32,8 @@ function metalOf(doc: Doc, a: Atom): Atom | null {
 
 /** The template a ligand label on a metal expands to, if there is one. */
 export function ligandTemplateFor(doc: Doc, a: Atom): string | null {
-  return a.label && metalOf(doc, a) ? LIGAND_TEMPLATE[a.label] ?? ligandByAbbr(a.label)?.tpl ?? null : null;
+  // (a contracted label over a group that isn't the one its name stands for expands to its own group)
+  return a.label && metalOf(doc, a) && nameStandsForGroup(a) ? LIGAND_TEMPLATE[a.label] ?? ligandByAbbr(a.label)?.tpl ?? null : null;
 }
 
 /**
@@ -172,7 +173,7 @@ export function miniSmiles(g: MiniGraph): string {
 export function expandLigand(doc: Doc, labelId: number, full = false): number[] | null {
   const a = doc.atoms.get(labelId);
   // a ligand's name on its own (BINAP as a reagent): the free ligand, drawn where the name was
-  const free = a && !doc.degree(a.id) ? freeLigandFor(a.label, full) : null;
+  const free = a && !doc.degree(a.id) && nameStandsForGroup(a) ? freeLigandFor(a.label, full) : null;
   if (a && free) {
     const at = { x: a.x, y: a.y };
     doc.removeAtom(a.id);

@@ -550,8 +550,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let keep = doc.valenceSum(id) - own - radicalElectrons(a);
     for (const b of mb) { if (keep >= b.order) keep -= b.order; else dative.add(b.id); }
   }
-  // Boron, aluminium, gallium and indium take no dative bond past their three bonds in the
-  // engine: a pair given to one (the chloride bridging to the aluminium of the Tebbe reagent) is
+  // Boron, aluminum, gallium and indium take no dative bond past their three bonds in the
+  // engine: a pair given to one (the chloride bridging to the aluminum of the Tebbe reagent) is
   // written as an ordinary bond with the charges of an ate complex, Cl⁺–Al⁻
   for (const bid of [...dative]) {
     const b = doc.bonds.get(bid)!;
@@ -960,7 +960,7 @@ export function layOutGroup(g: MiniGraph, x0: number, y0: number, away: { x: num
  * from the molfile, and a Newman projection or 3-D pose read back through `map` would put one
  * atom's label on another (an H written as CH3). With them already last, its numbering is the
  * molfile's. A simple hydrogen is OpenChemLib's: plain H (no charge or isotope) with at most one
- * single bond, not to a metal other than aluminium; any other H keeps its place.
+ * single bond, not to a metal other than aluminum; any other H keeps its place.
  */
 function hydrogensLast(atoms: MAtom[], bonds: MBond[], map: number[], inLabel: number[], generic: [number, string][], sgroups: MSgroup[] = []): void {
   const n = atoms.length;
