@@ -3,15 +3,14 @@
 // it stands for, each drawn in full. Ideas from ReShiki's generic-structure expansion
 // (reshiki.com/developer/generic-structures); no code from it.
 
-import { Doc, type Atom, type Bond } from '../model';
+import { Doc, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
-import { elementNumber } from './elements';
-import { ruleHydrogens } from './hydrogen-count';
+import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
 import { addChiralFlag, isChiralFlag, structureFlag, type ChiralFlag } from './chiral-flag';
-import { makePin, shapeAxis } from './pins';
+import { makePin, pointShape, repinned, shapeAxis } from './pins';
 
 /** A variable part of a generic structure, and what it can be. */
 export type GenericSite =
@@ -82,17 +81,22 @@ export function freeValence(doc: Doc, id: number): boolean {
   return freeHydrogens(doc, id) > 0;
 }
 
-/** How many hydrogens an unlabelled atom has that groups could take the place of (0 for a labelled atom or a multicentre point). */
+/**
+ * How many hydrogens an unlabeled atom has that groups could take the place of (0 for a labeled
+ * atom or a multicenter point): the hydrogens the drawing gives it, worked out as the drawing does
+ * (Doc.valenceSum: a ring NH between aromatic bonds, as pyrrole's, keeps its H), less no bond to a
+ * multicenter point.
+ */
 export function freeHydrogens(doc: Doc, id: number): number {
   const a = doc.atoms.get(id);
   if (!a || a.label || a.multi) return 0;
-  let sum = 0;
+  let toPoints = 0;
   for (const bid of doc.adj.get(id) ?? []) {
     const b = doc.bonds.get(bid)!;
-    if (doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi) continue;
-    sum += b.order;
+    if (!outsideValence(b) && doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.multi) toPoints += b.order;
   }
-  return ruleHydrogens(a.z, sum, a.charge, a.radical);
+  // (valenceSum has the radical's electrons in it already)
+  return hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id) - toPoints, a.charge) : 0;
 }
 
 /** Fields that tie an atom to one place (its group, alt text, map number…): left off copies. */
@@ -210,7 +214,16 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
     }
     const L = ownBondLength(src, ids);
     // typed as an atom label is read (Cl, Me, Ac, Ts…), as the R-Group Table reads it: Ac is acetyl, not actinium
-    const relabel = (id: number, t: string) => tmp.updateAtom(id, { z: 6, isotope: 0, label: t, cdxInner: undefined });
+    // (none of the file's reading of the label it replaces: its stated-H mark, its group, its inner
+    // atoms, its letter marks or raised digits)
+    const fresh = { fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
+    const relabel = (id: number, t: string) => tmp.updateAtom(id, { z: 6, isotope: 0, label: t, ...fresh });
+    // how many groups go on each ring atom, and how many of them are placed so far, so that two on
+    // one ring CH2 are drawn side by side, not on top of each other
+    const onAtom = new Map<number, number>(), placedOn = new Map<number, number[]>();
+    sites.forEach((s, i) => {
+      if (s.kind === 'position' && pick[i] !== undefined && pick[i] !== '') onAtom.set(Number(pick[i]), (onAtom.get(Number(pick[i])) ?? 0) + 1);
+    });
     const points = new Set<number>();
     // positions first: the group moves to its ring atom while its bond to the point is still there
     sites.forEach((s, i) => {
@@ -280,18 +293,38 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
           stack.push(o);
         }
       }
-      // turn the group about `sub` so its bond points away from the chosen atom's other bonds
+      // turn the group about `sub` so its bond points away from the chosen atom's other bonds (not
+      // counting the groups placed on it here, which share the open side with this one)
+      const earlier = placedOn.get(ring) ?? [];
       let ux = 0, uy = 0;
+      const others: number[] = [];
       for (const bid of tmp.adj.get(ring) ?? []) {
         const bb = tmp.bonds.get(bid)!;
         const o = tmp.atoms.get(bb.a1 === ring ? bb.a2 : bb.a1);
-        if (!o || o.multi || side.has(o.id)) continue;
+        if (!o || o.multi || side.has(o.id) || earlier.includes(o.id)) continue;
         const d = Math.hypot(o.x - R.x, o.y - R.y) || 1;
         ux -= (o.x - R.x) / d; uy -= (o.y - R.y) / d;
+        others.push(Math.atan2(o.y - R.y, o.x - R.x));
       }
       if (Math.hypot(ux, uy) < 1e-6) { ux = R.x - P.x; uy = R.y - P.y; }
       const ul = Math.hypot(ux, uy) || 1;
       ux /= ul; uy /= ul;
+      // two or more groups on one ring atom share out the open side evenly (the gap between the
+      // ring's two bonds, outside the ring), the first one placed turned one way, the next the other
+      const many = onAtom.get(ring) ?? 1;
+      if (many > 1) {
+        let open = (2 * Math.PI) / 3;
+        if (others.length === 2) {
+          let inner = Math.abs(others[0] - others[1]);
+          if (inner > Math.PI) inner = 2 * Math.PI - inner;
+          open = 2 * Math.PI - inner;
+        }
+        const gap = open / (many + 1);
+        const turn = (earlier.length - (many - 1) / 2) * gap;
+        const r = rot(ux, uy, turn);
+        ux = r.x; uy = r.y;
+      }
+      placedOn.set(ring, [...earlier, s.sub]);
       const t = Math.atan2(uy, ux) - Math.atan2(S.y - P.y, S.x - P.x);
       const nx = R.x + ux * L, ny = R.y + uy * L;
       const old = new Map([...side].map((id) => [id, { x: tmp.atoms.get(id)!.x, y: tmp.atoms.get(id)!.y }]));
@@ -310,8 +343,9 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
         else tmp.addBond(ring, s.sub, o, display, rest);
       } else if (!tmp.bondBetween(ring, s.sub)) tmp.addBond(ring, s.sub);
     });
-    // the points are gone once all their groups are placed
-    for (const p of points) if (tmp.atoms.has(p)) tmp.removeAtom(p);
+    // the points are gone once all their groups are placed (one still holding a group left as drawn,
+    // its choice empty, stays with it)
+    for (const p of points) if (tmp.atoms.has(p) && !tmp.degree(p)) tmp.removeAtom(p);
     sites.forEach((s, i) => {
       const v = pick[i];
       if (v === undefined || v === '' || s.kind === 'position') return;
@@ -326,11 +360,11 @@ export function buildVariant(src: Doc, atomIds: Iterable<number>, sites: readonl
             const pt = [...(tmp.centresOf.get(id) ?? [])];
             tmp.removeAtom(id);
             for (const c of pt) if (tmp.atoms.get(c)?.variable && !tmp.degree(c)) tmp.removeAtom(c);
-          } else tmp.updateAtom(id, { z: 1, isotope: 0, label: null, cdxInner: undefined });
+          } else tmp.updateAtom(id, { z: 1, isotope: 0, label: null, ...fresh });
         }
       } else if (tmp.atoms.has(s.atom)) {
         const e = elementAtom(String(v));
-        if (e) tmp.updateAtom(s.atom, { z: e.z, isotope: e.isotope, label: null, cdxInner: undefined });
+        if (e) tmp.updateAtom(s.atom, { z: e.z, isotope: e.isotope, label: null, ...fresh });
       }
     });
     // a variable attachment whose group was left out (R = H) has nothing to place
@@ -396,6 +430,7 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
     const ids = maps[k];
     for (const s of stuck) {
       const { id: _id, ...rest } = structuredClone(s);
+      let moved: { x: number; y: number; turn: number } | null = null;
       if (rest.pin) {
         const ref = rest.pin.ref.map((a) => ids.get(a));
         // a lone pair or charge whose atom is in the copy keeps its place against it, even when the atoms that gave it a direction aren't there
@@ -403,7 +438,35 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
         const was = { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy };
         // (when only the atoms that turned it are missing, it is stuck again to its atom in the
         // copy, at the same place, so it still follows that atom)
-        rest.pin = ref.every((a) => a !== undefined) ? { ...rest.pin, ref: ref as number[], was } : makePin(doc, 'atom', [ref[0]], was, shapeAxis(s)) ?? undefined;
+        if (ref.every((a) => a !== undefined)) rest.pin = { ...rest.pin, ref: ref as number[], was };
+        else {
+          // (and it keeps its place against the atom as the group was moved and turned onto its ring atom: the bond
+          // the atom had to the point that is gone points the way the bond it has now does)
+          const [from, now] = [doc.atoms.get(rest.pin.ref[0]), doc.atoms.get(ref[0])];
+          if (from && now) {
+            // (the turn is read off one bond in both: a neighbour that has a copy bonded to the atom's
+            // copy (the N–CH3 of an N-methyl group), else the bond to the point that is gone, which
+            // is the bond to the ring atom in the copy: the one neighbour that is no copy of another)
+            const srcNbs = doc.neighbors(from.id).sort((p, q) => p.id - q.id);
+            let pair: [{ x: number; y: number }, { x: number; y: number }] | null = null;
+            for (const o of srcNbs) {
+              const c = ids.get(o.id), cc = c === undefined ? undefined : doc.atoms.get(c);
+              if (cc && doc.bondBetween(now.id, cc.id)) { pair = [o, cc]; break; }
+            }
+            if (!pair) {
+              const images = new Set(srcNbs.map((o) => ids.get(o.id)));
+              const old = doc.atoms.get(rest.pin.ref[1]), nb = doc.neighbors(now.id).filter((a) => !images.has(a.id)).sort((p, q) => p.id - q.id)[0];
+              if (old && nb) pair = [old, nb];
+            }
+            const turn = pair ? Math.atan2(pair[1].y - now.y, pair[1].x - now.x) - Math.atan2(pair[0].y - from.y, pair[0].x - from.x) : 0;
+            const off = rot(s.x1 / 2 + s.x2 / 2 - from.x, s.y1 / 2 + s.y2 / 2 - from.y, turn);
+            const at = { x: now.x + off.x, y: now.y + off.y }, ax = shapeAxis(s);
+            const c = { x: (s.x1 + s.x2) / 2 + dx, y: (s.y1 + s.y2) / 2 + dy };
+            // (the shape itself is moved below, from where its box is now)
+            moved = { x: at.x - c.x, y: at.y - c.y, turn };
+            rest.pin = makePin(doc, 'atom', [ref[0]], at, ax ? rot(ax.x, ax.y, turn) : null) ?? undefined;
+          } else rest.pin = undefined;
+        }
       } else if (rest.ring) {
         const ring = rest.ring.map((a) => ids.get(a));
         if (ring.some((a) => a === undefined)) continue;
@@ -412,7 +475,11 @@ export function drawCopies(doc: Doc, srcAtoms: Iterable<number>, variants: reado
       }
       // (the copy's group is its own: not the source's)
       for (const f of ['grp', 'grpPath', 'grpName', 'piece', 'ole', 'stack'] as const) delete (rest as Record<string, unknown>)[f];
-      doc.addShape({ ...rest, x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      const m = moved ?? { x: 0, y: 0, turn: 0 };
+      const copy = doc.addShape({ ...rest, x1: s.x1 + dx + m.x, y1: s.y1 + dy + m.y, x2: s.x2 + dx + m.x, y2: s.y2 + dy + m.y });
+      if (moved && moved.turn) { const ax = shapeAxis(s); if (ax) doc.updateShape(copy.id, pointShape(copy, rot(ax.x, ax.y, moved.turn))); }
+      // (stuck to atoms the variant moved, as a group turned onto another ring atom: it goes where they are)
+      if (copy.pin) doc.updateShape(copy.id, repinned(doc, copy));
     }
     if (flag && flag.symbol) addChiralFlag(doc, atoms, flag.symbol as ChiralFlag, flagWidth);
   });

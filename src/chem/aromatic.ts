@@ -165,8 +165,14 @@ function kekuleAromatic(doc: Doc, ring: number[]): boolean {
   const a = doc.atoms.get(free[0])!;
   // (the atom gives the ring a lone pair: an N⁺R₂ or an SO₂ has none to give)
   const donor = a.z === 7 || a.z === 15 || AROMATIC_CHALCOGENS.has(a.z);
-  if (n === 5) return a.charge < 0 || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
-  return a.charge > 0;
+  // (an anion's lone pair is in a p orbital only when the atom has three σ bonds at most, its H
+  // counted: a four-coordinate B⁻ or Al⁻, as in 1,1-dimethylborol-1-uide, is sp³ and breaks the
+  // ring of p orbitals Hückel's rule needs; IUPAC Gold Book, "Hückel (4n + 2) rule")
+  const sigma = (doc.adj.get(free[0]) ?? []).filter((bid) => !outsideValence(doc.bonds.get(bid)!)).length + (a.label ? 0 : implicitHydrogens(a.z, doc.valenceSum(free[0]), a.charge));
+  if (n === 5) return (a.charge < 0 && sigma <= 3) || (donor && a.charge === 0 && doc.valenceSum(free[0]) <= (lowestValence(a.z) ?? 0));
+  // (a carbocation, tropylium: its empty p orbital makes six π electrons; a quaternary N⁺ has no
+  // p orbital free, so its ring has no closed π system; Hückel's 4n + 2 rule, IUPAC Gold Book)
+  return a.z === 6 && a.charge === 1 && doc.valenceSum(free[0]) <= 3;
 }
 
 /** Rings that use these bonds (every ring in the drawing when `bonds` is empty), up to `maxSize` atoms. */

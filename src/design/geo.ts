@@ -593,6 +593,9 @@ GEOS.push({
 });
 
 export const GEO_BY_ID = new Map(GEOS.map((g) => [g.id, g]));
+/** The library's shapes by PowerPoint's preset name (prst), where it differs from the id ('flowChartTerminator' for fcTerminator). */
+export const GEO_BY_PRST = new Map<string, GeoDef>();
+for (const g of GEOS) if (g.prst && (!GEO_BY_PRST.has(g.prst) || g.id === g.prst)) GEO_BY_PRST.set(g.prst, g);
 
 // ---------------------------------------------------------------- action buttons
 

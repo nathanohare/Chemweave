@@ -17,13 +17,29 @@ export const MERGE_FRACTION = 0.25;
  */
 export const matchStructure = { on: true };
 
+/**
+ * The shortest bond length, in points, a new bond matches its structure to (half a point, under
+ * a fifth of a millimeter: no structure drawn to be read has bonds that short). A structure drawn
+ * small on purpose, at a fifth of the style's size say, is matched as it is.
+ */
+const MIN_MATCH = 0.5;
+
+/**
+ * The most bonds one chain drawn by dragging has: far more than any chain drawn by hand, so it
+ * only stops a drag from a structure with bonds just over MIN_MATCH long running to thousands.
+ */
+const MAX_CHAIN = 1000;
+
 /** How many bonds near an atom are measured for its structure's bond length. */
 const NEAR_BONDS = 24;
 
 /** The length of a new bond from `near`: its structure's own bond length (see matchStructure), else the style's. */
 export function bondLength(doc: Doc, near?: Atom): number {
   const own = doc.style.bondLength * (near?.s ?? 1);
-  return near && matchStructure.on ? structureBondLength(doc, near) ?? own : own;
+  // (a structure imported with bonds a hundredth of a point long is not matched: its bonds are
+  // no guide, and chains drawn from it would run to thousands of bonds; the style's length is used)
+  const matched = near && matchStructure.on ? structureBondLength(doc, near) : null;
+  return matched === null || matched < MIN_MATCH ? own : matched;
 }
 
 /**
@@ -406,7 +422,9 @@ export function placeRing(doc: Doc, pts: Vec[], opts: PlaceOptions = {}): number
     const a1 = ids[i], a2 = ids[(i + 1) % n];
     const ex = doc.bondBetween(a1, a2);
     if (ex) {
-      if (dbl[i] && ex.order === 1 && ex.display === 'solid') doc.updateBond(ex.id, { order: 2, dpos: 'auto' });
+      // (a bond the ring gives a double bond becomes a plain double bond, whatever it was drawn as
+      // (bold, hashed, a wedge, wavy, dative, partial), as the preview draws it and ringDoubles counts it)
+      if (dbl[i] && ex.order < 2) doc.updateBond(ex.id, { order: 2, display: 'solid', dpos: 'auto', circle: undefined, plain: undefined });
       continue;
     }
     doc.addBond(a1, a2, dbl[i] ? 2 : 1, 'solid', look.bond);
@@ -557,7 +575,7 @@ export function chainPoints(start: Vec, end: Vec, L: number, chainAngle = 120, f
   const ang = Math.round(angleOf(axis) / (15 * DEG)) * 15 * DEG;
   const half = (180 - chainAngleIn(chainAngle)) / 2 * DEG;
   const stepLen = L * Math.cos(half);
-  const n = Math.max(1, Math.round(l / stepLen));
+  const n = Math.min(MAX_CHAIN, Math.max(1, Math.round(l / stepLen)));
   const up = firstUp ?? true;
   const pts: Vec[] = [start];
   let cur = start;

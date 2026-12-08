@@ -20,10 +20,13 @@ export const sprm = (code: number, ...op: number[]) => [code & 0xff, code >> 8, 
  * A .doc of paragraphs (each its text, character runs and paragraph sprms). Text is stored as
  * cp1252 from offset 0x400 of WordDocument; the CHPX and PAPX pages follow.
  */
-/** A style for the stylesheet: its built-in id (sti), kind (1 paragraph, 2 character), the style it is based on, and its character sprms. */
-export interface TestStyle { sti: number; stk?: 1 | 2; base?: number; chpx?: number[] }
+/** A style for the stylesheet: its built-in id (sti), kind (1 paragraph, 2 character), the style it is based on, its character sprms and (a paragraph style's) paragraph sprms. */
+export interface TestStyle { sti: number; stk?: 1 | 2; base?: number; chpx?: number[]; papx?: number[] }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number } = {}): Uint8Array {
+/** A list for the list tables: one level ([MS-DOC] 2.9.147 LSTF with fSimpleList), its number format (nfc: 0 1, 2, 3; 0x17 a bullet) and start; list override n (ilfo n) is list n. */
+export interface TestList { nfc: number; start?: number }
+
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = []): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
   const all = main + ftn + (ftn ? '\r' : '');
@@ -54,6 +57,8 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
   const put = (off: number, v: number) => { wd.b[off] = v & 0xff; wd.b[off + 1] = (v >> 8) & 0xff; wd.b[off + 2] = (v >> 16) & 0xff; wd.b[off + 3] = (v >>> 24) & 0xff; };
   put(lw + 12, damage.ccpText ?? main.length);
   put(lw + 16, ftn ? ftn.length + 1 : 0);
+  if (damage.ccpAtn) put(lw + 28, damage.ccpAtn);
+  if (damage.ccpEdn) put(lw + 32, damage.ccpEdn);
   wd.at(TEXT);
   for (const ch of all) wd.u8(ch.charCodeAt(0));
   // CHPX page
@@ -121,13 +126,36 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
       // no name: its length (0) and the 0 after it
       std.u16(0).u16(0);
       const chpx = sty.chpx ?? [];
-      if (stk === 1) std.u16(2).u16(0);
+      // (a paragraph style's UpxPapx: its istd, then its paragraph sprms, padded to an even length)
+      const papx = sty.papx ?? [];
+      if (stk === 1) { std.u16(2 + papx.length).u16(0).bytes(papx); if (papx.length % 2) std.u8(0); }
       std.u16(chpx.length).bytes(chpx);
       if (chpx.length % 2) std.u8(0);
       tb.u16(std.length).bytes(std.b);
     }
   }
   pair(1, st, tb.length - st);
+  if (lists.length) {
+    // PlfLst: the count, an LSTF (28 bytes: lsid, tplc, rgistdPara, flags with fSimpleList) for each, then each one's LVL:
+    // an LVLF (28 bytes: iStartAt, nfc, ..., no sprms) and its number text (a level's number is the character 0)
+    const lst = tb.length;
+    tb.u16(lists.length);
+    lists.forEach((_, i) => { const at = tb.length; tb.u32(i + 1).u32(0).at(at + 26).u8(1).u8(0); });
+    for (const l of lists) {
+      const at = tb.length;
+      tb.u32(l.start ?? 1).u8(l.nfc).at(at + 28);
+      const text = l.nfc === 0x17 ? [0x2022] : [0, 0x2e];
+      tb.u16(text.length);
+      for (const c of text) tb.u16(c);
+    }
+    pair(73, lst, tb.length - lst);
+    // PlfLfo: the count, an LFO (16 bytes: lsid, unused, clfolvl 0) for each, then each one's LFOData (its cp)
+    const lfo = tb.length;
+    tb.u32(lists.length);
+    lists.forEach((_, i) => { const at = tb.length; tb.u32(i + 1).at(at + 16); });
+    for (let i = 0; i < lists.length; i++) tb.u32(0xffffffff);
+    pair(74, lfo, tb.length - lfo);
+  }
   // fonts: Times New Roman, Arial
   const ff = tb.length;
   tb.u16(2).u16(0);

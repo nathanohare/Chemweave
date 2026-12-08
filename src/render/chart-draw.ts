@@ -466,20 +466,31 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const grow = (v: number, side: 'l' | 'r' = 'l') => { const L = lim[side]; if (Number.isFinite(v) && (v > 0 || !logSide[side])) { if (v < L[0]) L[0] = v; if (v > L[1]) L[1] = v; } };
   const growY = (v: number) => grow(v);
   const growX = (v: number) => { if (Number.isFinite(v) && (v > 0 || !chart.x.log)) { if (v < xlo) xlo = v; if (v > xhi) xhi = v; } };
+  // a bar whose end is an exact power of ten would sit on the log axis's lowest tick and have no height: when the axis
+  // minimum is automatic (not set by hand) it starts a power of ten lower, as Excel's does, so the bar shows
+  const startBelowPower = () => {
+    const lowest = lim.l[0], set = (horizontal ? chart.x : chart.y).min;
+    if (logSide.l && !(set && set > 0) && Number.isFinite(lowest) && lowest > 0 && Math.abs(Math.log10(lowest) - Math.round(Math.log10(lowest))) < 1e-9) growY(lowest / 10);
+  };
   const stackable = chart.stacked && (kind === 'column' || kind === 'bar' || kind === 'area');
   if (stackable) {
     for (let j = 0; j < ncat; j++) {
       let pos = 0, neg = 0;
-      for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; } }
+      // (on a log axis each piece's end too: the axis can't start at 0, so it must reach down to the first piece's top)
+      for (const d of data) { const v = d.ys[j]; if (Number.isFinite(v)) { if (v >= 0) pos += v; else neg += v; if (logSide.l) growY(pos); } }
       growY(pos); growY(neg);
     }
+    // (a first piece that is an exact power of ten would sit on the axis's lowest tick and have no height: the axis
+    // starts a power of ten lower, as Excel's does for a bar that starts at the minimum, so the piece shows)
+    startBelowPower();
   } else if (boxes) {
     for (const row of boxes.stats) for (const b of row) if (b) { growY(b.lo); growY(b.hi); b.outliers.forEach(growY); growY(b.mean); }
   } else {
     data.forEach((d, i) => {
       const side = onRight(i) ? 'r' : 'l';
       d.ys.forEach((v, j) => { grow(v, side); if (d.plus) grow(v + (d.plus[j] || 0), side); if (d.minus) grow(v - (d.minus[j] || 0), side); });
-    });
+    });    // (columns and bars side by side stand on the axis's lowest tick as well: the same rule)
+    if (kind === 'column' || kind === 'bar') startBelowPower();
   }
   if (xy) data.forEach((d) => d.xs.forEach((x, j) => { if (Number.isFinite(d.ys[j])) growX(x); }));
   // sticks stand on zero, and keep clear of the plot's sides
@@ -597,7 +608,11 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
       d.ys.forEach((v, j) => {
         if (!Number.isFinite(v)) return;
         let a: number, b: number;
-        if (stackable) { const from = v >= 0 ? pos[j] : neg[j]; a = valAt(from); b = valAt(from + v); if (v >= 0) pos[j] += v; else neg[j] += v; }
+        if (stackable) {
+          const from = v >= 0 ? pos[j] : neg[j];
+          // (the first piece starts at the axis: on a log axis 0 is at minus infinity, coordinators #874)
+          a = from === 0 && vAxis.log ? base : valAt(from);
+          b = valAt(from + v); if (v >= 0) pos[j] += v; else neg[j] += v; }
         else { a = baseOf(axisOf(i)); b = valAt(v, i); }
         const c = barMid(i, j) - each / 2;
         const span = (p: number, q: number) => {

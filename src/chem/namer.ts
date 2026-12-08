@@ -7,6 +7,7 @@ import type { NamerRequest, NamerResponse } from '../worker/namer-worker';
 import type { NamerGraph } from './namer-graph';
 import type { TextRun } from '../model';
 import { guardedAt, notAfter } from '../regex-behind';
+import { descriptorLetters } from './stereo-descriptors';
 
 export class StructureNamer {
   private worker: Worker | null = null;
@@ -131,11 +132,8 @@ export function nameRuns(name: string): TextRun[] {
   const sets = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs](?:,(?:\d+[a-z]?[′″']*)?[RSEZrs])*)\)/g;
   while ((m = sets.exec(name))) {
     const start = m.index + 1;
-    for (let i = 0; i < m[1].length; i++) if (/[RSEZrs]/.test(m[1][i]) && !/[a-z\d]/.test(m[1][i + 1] ?? '')) {
-      // a lower-case letter right after digits is a locant (3a), not a descriptor
-      if (/[rs]/.test(m[1][i]) && /\d/.test(m[1][i - 1] ?? '')) continue;
-      mark(start + i, start + i + 1);
-    }
+    // (the last letter of each item, r and s too: descriptorLetters)
+    for (const i of descriptorLetters(m[1], true)) mark(start + i, start + i + 1);
   }
   const words = notAfter(/(cis|trans|rel|tert|sec)(?=-)/g, /[A-Za-z]/);
   while ((m = words.exec(name))) mark(m.index, m.index + m[1].length);

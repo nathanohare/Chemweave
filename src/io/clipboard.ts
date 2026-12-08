@@ -32,12 +32,14 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
+import { fxPicturesReady, hasFx } from '../render/picture-fx';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
 import { drawingInPng, drawingInSvg } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
+import { isHidden } from '../live/visible';
 import { extractDrawing } from './extract-drawing';
 export { extractDrawing };
 import { croppedPixels, turnTrig, turnedPixels, imageSize, fromDataUrl } from '../render/images';
@@ -541,7 +543,7 @@ export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Arr
 }
 
 /** Whether anything in a drawing is hidden from its picture (Selection Pane, Layers panel). */
-const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some((s) => s.hidden) || [...doc.captions.values()].some((c) => c.hidden);
+const holdsHidden = (doc: Doc): boolean => [...doc.shapes.values()].some(isHidden) || [...doc.captions.values()].some(isHidden) || [...doc.atoms.values()].some(isHidden) || [...doc.arrows.values()].some(isHidden);
 
 /**
  * A drawing edited for Word, as the two things sent back to it: its CDXML (`cdxml`, as saved, the whole drawing: it is the
@@ -758,6 +760,11 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
 export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
   const part = extractDrawing(doc, sel);
   if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  // (a picture cut to a shape or with its background removed reaches the SVG through its effects picture, which is the
+  // whole original until its image has decoded: wait for it, so a drawing never shown on screen is cut down too)
+  // (only pictures with effects are drawn from a decoded copy; a plain crop is cut from the data itself)
+  const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  if (withFx.length) await fxPicturesReady(withFx);
   const pic = recordPicture(part);
   return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
 }

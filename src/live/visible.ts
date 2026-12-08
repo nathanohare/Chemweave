@@ -4,24 +4,30 @@
 
 import { Doc } from '../model';
 
+/** Hidden in the Selection Pane or Layers panel: its own Hide, or the ChemDraw object from PowerPoint it is part of (OleMark). */
+export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): boolean => !!x.hidden || !!x.ole?.hidden;
+
 /**
- * The drawing without its hidden text boxes and shapes: `d` itself when nothing is hidden, else a
- * copy (the drawing in the window is not touched). An arrow glued to a hidden shape is let go of it.
+ * The drawing without its hidden text boxes, shapes and ChemDraw objects: `d` itself when nothing is
+ * hidden, else a copy (the drawing in the window is not touched). An arrow glued to a hidden shape is
+ * let go of it.
  */
 export function withoutHidden(d: Doc): Doc {
   const c = d.contents();
-  if (!c.captions.some((x) => x.hidden) && !c.shapes.some((x) => x.hidden)) return d;
-  const gone = new Set(c.shapes.filter((s) => s.hidden).map((s) => s.id));
+  if (!c.captions.some(isHidden) && !c.shapes.some(isHidden) && !c.atoms.some(isHidden) && !c.arrows.some(isHidden)) return d;
+  const gone = new Set(c.shapes.filter(isHidden).map((s) => s.id));
+  const atoms = c.atoms.filter((a) => !isHidden(a));
+  const kept = new Set(atoms.map((a) => a.id));
   const out = new Doc();
   out.loadFrom(d);
   out.textStyles = d.textStyles;
   out.restoreContents({
-    atoms: c.atoms,
-    bonds: c.bonds,
-    captions: c.captions.filter((x) => !x.hidden),
-    arrows: c.arrows.map((r) => (gone.has(r.from?.shape ?? -1) || gone.has(r.to?.shape ?? -1)
+    atoms,
+    bonds: c.bonds.filter((b) => kept.has(b.a1) && kept.has(b.a2)),
+    captions: c.captions.filter((x) => !isHidden(x)),
+    arrows: c.arrows.filter((r) => !isHidden(r)).map((r) => (gone.has(r.from?.shape ?? -1) || gone.has(r.to?.shape ?? -1)
       ? { ...r, ...(gone.has(r.from?.shape ?? -1) ? { from: undefined } : {}), ...(gone.has(r.to?.shape ?? -1) ? { to: undefined } : {}) } : r)),
-    shapes: c.shapes.filter((s) => !s.hidden),
+    shapes: c.shapes.filter((s) => !isHidden(s)),
   });
   return out;
 }
