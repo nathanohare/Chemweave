@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readRtf, writeRtf, rtfText, isRtf, RTF_CHANGES_NOTE, RTF_TABLES_NOTE } from '../src/io/rtf';
+import { readRtf, writeRtf, rtfText, isRtf, dttmOf, RTF_CHANGES_NOTE, RTF_TABLES_NOTE } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -125,6 +125,11 @@ describe('Tracked changes in RTF (#763)', () => {
   it('reads a DTTM with a day its month doesn\'t have as no date', () => {
     const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir{\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 2, 31, 10, 30)}  well}.\\par}`;
     expect(readRtf(bytes(src)).doc.runs.find((r) => r.text === ' well')?.rev).toBe('del|Researcher|');
+  });
+
+  it('writes no DTTM for a stored date whose day its month doesn\'t have', () => {
+    expect(dttmOf('2026-02-31T10:30:00Z')).toBeNull();
+    expect(dttmOf('2024-02-29T10:30:00Z')).not.toBeNull();
   });
 
   it('saves tracked deletions and insertions as RTF revision marks, which open again as they were', async () => {

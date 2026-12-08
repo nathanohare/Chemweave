@@ -669,8 +669,8 @@ class RtfReader {
       case 'emfblip': case 'wmetafile': case 'macpict': case 'wbitmap': if (this.pict) this.pict.type = 'other'; return;
       // (a size that is 0 or less is none, and a scale that is 0 or less is 100%: a damaged file can give any; a
       // size past 22 inches is 22 inches, the most [MS-DOC] 2.9.193 PICMID allows, and a scale past 1000% is 1000%)
-      case 'picw': if (this.pict) this.pict.w = n !== null && n > 0 ? n : undefined; return;
-      case 'pich': if (this.pict) this.pict.h = n !== null && n > 0 ? n : undefined; return;
+      case 'picw': if (this.pict) this.pict.w = n !== null && n > 0 ? Math.min(n, 31680) : undefined; return;
+      case 'pich': if (this.pict) this.pict.h = n !== null && n > 0 ? Math.min(n, 31680) : undefined; return;
       case 'picwgoal': if (this.pict) this.pict.goalW = n !== null && n > 0 ? Math.min(n, 31680) / TWIP : undefined; return;
       case 'pichgoal': if (this.pict) this.pict.goalH = n !== null && n > 0 ? Math.min(n, 31680) / TWIP : undefined; return;
       case 'picscalex': if (this.pict) this.pict.scaleX = n !== null && n > 0 ? Math.min(n, 1000) / 100 : undefined; return;
@@ -1163,6 +1163,8 @@ export function dttmOf(date: string): number | null {
   if (!m) return null;
   const [y, mo, d, h, mi] = m.slice(1).map(Number);
   if (y < 1900 || y > 2411 || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59) return null;
+  // (a day its month doesn't have, such as 31 February, is no date, as dttmDate reads one)
+  if (new Date(Date.UTC(y, mo - 1, d)).getUTCDate() !== d) return null;
   return mi + (h << 6) + (d << 11) + (mo << 16) + (y - 1900) * (1 << 20);
 }
 

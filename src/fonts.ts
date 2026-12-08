@@ -109,8 +109,6 @@ export function registerEmbeddedFonts(family: string, faces: EmbeddedFace[]): vo
   if (same) { useEmbeddedFont(name, same.alias); return; }
   if (copies.length >= MAX_EMBEDDED_COPIES) return;
   const copy: LoadedCopy = { alias: copies.length ? `${name} (embedded ${copies.length + 1})` : `${name} (embedded)`, faces: own };
-  copies.push(copy);
-  embeddedCopies.set(name.toLowerCase(), copies);
   let added = false;
   for (const [k, f] of own) {
     const [bold, italic] = k.split('|').map((v) => v === 'true');
@@ -121,7 +119,11 @@ export function registerEmbeddedFonts(family: string, faces: EmbeddedFace[]): vo
       void face.load().then(() => fontsChanged?.(), () => { /* a font the browser can't read is left out */ });
     } catch { /* left out */ }
   }
-  if (added) useEmbeddedFont(name, copy.alias);
+  // (a copy none of whose faces could be added takes no place among the copies, so no later document is sent to it)
+  if (!added) return;
+  copies.push(copy);
+  embeddedCopies.set(name.toLowerCase(), copies);
+  useEmbeddedFont(name, copy.alias);
 }
 
 /** The bundled Latin file of a font (WOFF, which can be turned into the TrueType that Word and PowerPoint embed). */

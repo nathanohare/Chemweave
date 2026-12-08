@@ -344,7 +344,7 @@ class OdtReader {
         case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
         // a frame anchored to the page, which LibreOffice writes outside any paragraph (ODF 1.3 Part 3, 10.4.2, and
         // 19.874 text:anchor-type): put in the next paragraph, which is on its page, or one of its own at the end
-        case 'frame': if (!into) this.pageFrames.push(el); break;
+        case 'frame': if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
         case 'table': {
           if (into) { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
           // (the paragraphs in the notes style just below it are its notes)
@@ -594,7 +594,9 @@ class OdtReader {
     const img = kid(c, 'image');
     const href = attr(img, 'xlink', 'href');
     const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
-    const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
+    // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
+    const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
+    const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
     const mime = href ? pictureMime(href, bytes) : null;
     if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }

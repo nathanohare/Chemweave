@@ -350,6 +350,11 @@ describe('ODT text boxes inside text boxes', () => {
     const { warnings } = readOdt(odtOf('<text:p><draw:frame text:anchor-type="paragraph" svg:width="2in"><draw:text-box><table:table><table:table-column/><table:table-row><table:table-cell><text:p>1</text:p></table:table-cell></table:table-row></table:table></draw:text-box></draw:frame></text:p>'));
     expect(warnings).toEqual(['Tables inside text boxes were left out.']);
   });
+
+  it('says a frame anchored to the page inside a text box was left out', () => {
+    const { warnings } = readOdt(odtOf('<text:p><draw:frame text:anchor-type="paragraph" svg:width="2in"><draw:text-box><draw:frame text:anchor-type="page" svg:width="1in"><draw:text-box><text:p>Inner</text:p></draw:text-box></draw:frame><text:p>Outer</text:p></draw:text-box></draw:frame></text:p>'));
+    expect(warnings).toEqual(['Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.']);
+  });
 });
 
 describe('Where ODT text boxes are anchored', () => {

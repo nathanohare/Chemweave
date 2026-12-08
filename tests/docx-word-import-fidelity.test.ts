@@ -586,6 +586,21 @@ describe('fonts embedded in a Word file', () => {
     });
   });
 
+  it('gives no place among the copies to one none of whose faces could be loaded', () => {
+    withFakeFonts((added) => {
+      const Fake = (globalThis as unknown as { FontFace: new (...a: unknown[]) => unknown }).FontFace;
+      // the browser refuses the first document's faces
+      vi.stubGlobal('FontFace', class { constructor() { throw new Error('bad font'); } });
+      registerEmbeddedFonts('Refused Font', [regular([9, 9])]);
+      vi.stubGlobal('FontFace', Fake);
+      expect(fallbackFonts('Refused Font').some((f) => f.includes('(embedded'))).toBe(false);
+      // the same bytes opened again, once the browser can read them, are loaded under the first name
+      registerEmbeddedFonts('Refused Font', [regular([9, 9])]);
+      expect(added.map((a) => a.family)).toEqual(['Refused Font (embedded)']);
+      expect(fallbackFonts('Refused Font')[0]).toBe('Refused Font (embedded)');
+    });
+  });
+
   it('loads at most a few copies of one font, however many documents are opened', () => {
     withFakeFonts((added) => {
       for (let n = 0; n < MAX_EMBEDDED_COPIES + 3; n++) registerEmbeddedFonts('Many Font', [regular([n])]);
