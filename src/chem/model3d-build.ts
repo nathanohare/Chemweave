@@ -44,7 +44,8 @@ export function absoluteMolfile(molblock: string): string {
 
 /** A molecule's atoms and bonds (the drawn atoms first, in molfile order) and its conformers, lowest energy first. */
 export interface Model3d {
-  atoms: { z: number; charge: number }[];
+  /** Each atom: element, charge, and its mass number when it is labeled with an isotope (¹³C, D). */
+  atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
@@ -264,7 +265,11 @@ function sameProfile(p: number[][], q: number[][], tol: number): boolean {
 function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
   shape.ensureHelperArrays(Molecule.cHelperAll);
   const atoms = [];
-  for (let i = 0; i < shape.getAllAtoms(); i++) atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i) });
+  for (let i = 0; i < shape.getAllAtoms(); i++) {
+    // (an isotope label kept, so a QM input asks for that nuclide's mass: 0 is the natural mixture)
+    const mass = shape.getAtomMass(i);
+    atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}) });
+  }
   const bonds = [];
   for (let b = 0; b < shape.getAllBonds(); b++) {
     bonds.push({ a: shape.getBondAtom(0, b), b: shape.getBondAtom(1, b), order: shape.getBondOrder(b), aromatic: shape.isAromaticBond(b) });

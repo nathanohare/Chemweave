@@ -93,7 +93,7 @@ export class NameReader {
   private worker: Worker | null = null;
   private started: Promise<void> | null = null;
   private nextId = 1;
-  private pending = new Map<number, (json: string) => void>();
+  private pending = new Map<number, (r: NameResult) => void>();
   /** How long starting took (download, unpack and set-up), once ready. */
   loadMs = 0;
 
@@ -117,15 +117,24 @@ export class NameReader {
         else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'parse') {
           const cb = this.pending.get(m.id);
-          if (cb) { this.pending.delete(m.id); cb(m.json); }
+          if (cb) { this.pending.delete(m.id); cb(parseReply(m.json)); }
         }
       };
-      this.worker.onerror = (e) => reject(new Error('The name reader failed: ' + (e.message || 'unknown error')));
+      // (after it has started too: names waiting on it come back failed with the reason, and the next
+      // one starts it afresh)
+      this.worker.onerror = (e) => {
+        const message = 'The name reader failed: ' + (e.message || 'unknown error');
+        reject(new Error(message));
+        for (const [, cb] of this.pending) cb({ ok: false, smiles: '', warnings: [], message });
+        this.pending.clear();
+        if (this.started === started) { this.worker?.terminate(); this.worker = null; this.started = null; }
+      };
       this.send({ type: 'init', data: this.dataUrl });
     });
+    const started = this.started;
     // let a later call try again after a failure
-    this.started.catch(() => { this.worker?.terminate(); this.worker = null; this.started = null; });
-    return this.started;
+    started.catch(() => { if (this.started !== started) return; this.worker?.terminate(); this.worker = null; this.started = null; });
+    return started;
   }
 
   private send(m: NameRequest): void {
@@ -142,10 +151,9 @@ export class NameReader {
       return { ok: false, smiles: '', warnings: [], message: (e as Error).message };
     }
     const id = this.nextId++;
-    const json = await new Promise<string>((resolve) => {
+    return new Promise<NameResult>((resolve) => {
       this.pending.set(id, resolve);
       this.send({ type: 'parse', id, name: clean });
     });
-    return parseReply(json);
   }
 }

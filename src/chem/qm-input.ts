@@ -5,6 +5,7 @@
 // written from each program's published input description.
 
 import { SYMBOLS } from './elements';
+import { nuclideMass } from './analysis';
 import type { Model3d } from './model3d-build';
 
 export type QmProgram = 'gaussian' | 'orca';
@@ -57,11 +58,23 @@ export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicit
   return { charge, multiplicity: electrons % 2 ? 2 : 1 };
 }
 
-/** The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z turned back). */
-export function cartesianLines(m: Model3d, conf: number): string[] {
+/**
+ * The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z
+ * turned back). An atom labeled with an isotope is written the way each program takes it: Gaussian's
+ * "C(Iso=13)" (Gaussian 16 manual, Molecule Specification, Iso), ORCA's "M = 13.0033548" after the
+ * coordinates, the nuclide's mass in u (ORCA manual, Isotopes in the coordinate block); a plain XYZ
+ * file has no way to say it, so its lines are plain.
+ */
+export function cartesianLines(m: Model3d, conf: number, program: 'gaussian' | 'orca' | 'xyz' = 'xyz'): string[] {
   const xyz = m.conformers[conf].xyz;
   const f = (v: number) => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).padStart(12);
-  return m.atoms.map((a, i) => `${(SYMBOLS[a.z] || 'X').padEnd(2)} ${f(xyz[3 * i])} ${f(-xyz[3 * i + 1])} ${f(-xyz[3 * i + 2])}`);
+  return m.atoms.map((a, i) => {
+    const el = SYMBOLS[a.z] || 'X';
+    const u = a.mass ? nuclideMass(`[${a.mass}${el}]`) : undefined;
+    const name = program === 'gaussian' && a.mass ? `${el}(Iso=${a.mass})` : el;
+    const line = `${name.padEnd(2)} ${f(xyz[3 * i])} ${f(-xyz[3 * i + 1])} ${f(-xyz[3 * i + 2])}`;
+    return program === 'orca' && u !== undefined ? `${line} M = ${u}` : line;
+  });
 }
 
 /** An XYZ file of the conformer (atom count, a comment line, then the atoms). */
@@ -83,7 +96,7 @@ export function gaussianInput(m: Model3d, conf: number, o: QmOptions, chk = 'con
     title,
     '',
     `${o.charge} ${o.multiplicity}`,
-    ...cartesianLines(m, conf),
+    ...cartesianLines(m, conf, 'gaussian'),
     '',
     '',
   ].join('\n');
@@ -105,7 +118,7 @@ export function orcaInput(m: Model3d, conf: number, o: QmOptions): string {
     `%maxcore ${perCore}`,
     '',
     `* xyz ${o.charge} ${o.multiplicity}`,
-    ...cartesianLines(m, conf),
+    ...cartesianLines(m, conf, 'orca'),
     '*',
     '',
   ];
