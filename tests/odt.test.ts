@@ -5,7 +5,8 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles } from '../src/io/odt';
+import { readOdt, writeOdt, isOdt, points, zipFiles, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
+import { blankRef } from '../src/document/references';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -101,5 +102,171 @@ describe('ODT', () => {
     expect(doc.runs.find((r) => r.text === 'ee')).toMatchObject({ italic: true, font: 'Liberation Serif', size: 12 });
     expect(doc.runs.find((r) => r.text === 'a')?.sup).toBe(true);
     expect(doc.page.left).toBeCloseTo(56.69, 1);
+  });
+});
+
+describe('Saving bibliographies, text boxes and contents (#761)', () => {
+  const refsOf = () => [
+    { ...blankRef('article'), id: 'r-a', authors: ['Researcher, Example'], title: 'First Example', journal: 'J. Example Lab', year: '2020', volume: '1', pages: '1–2' },
+    { ...blankRef('article'), id: 'r-b', authors: ['Lab, Example'], title: 'Second Example', journal: 'J. Example Lab', year: '2021', volume: '2', pages: '3–4' },
+  ];
+
+  it('writes each bibliography entry as a paragraph of its own', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d, references: refsOf(),
+      runs: [{ ...N, obj: 1, text: '￼' }, { ...N, obj: 2, text: '￼' }, { ...N, text: '\n' }, { ...N, obj: 3, text: '￼' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'cite', refs: ['r-a'] }, 2: { kind: 'cite', refs: ['r-b'] }, 3: { kind: 'bib' } },
+    };
+    const warned: string[] = [];
+    const { doc } = readOdt(await writeOdt(t, { warn: (n) => warned.push(n) }));
+    const lines = rt.plainText(doc.runs).split('\n');
+    expect(lines.length).toBe(3);
+    expect(lines[1]).toContain('First Example');
+    expect(lines[1]).not.toContain('Second Example');
+    expect(lines[2]).toContain('Second Example');
+    expect(warned).toEqual([]);
+  });
+
+  it('writes a text box as a frame and opens it again with its text and place', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Before ' }, { ...N, obj: 1, text: '￼' }, { ...N, text: ' after.' }],
+      paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'textbox', runs: [{ ...N, bold: true, text: 'Boxed' }, { ...N, text: '\nSecond line' }], paras: [{ align: 'center' }, {}], w: 144, h: 50, fill: '#ffff00', float: { wrap: 'square', x: 72, y: 36, xFrom: 'page', yFrom: 'page' } } },
+    };
+    const bytes = await writeOdt(t);
+    const content = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(content).toContain('<draw:text-box fo:min-height="50pt">');
+    const warnings: string[] = [];
+    const { doc, warnings: read } = readOdt(bytes);
+    warnings.push(...read);
+    expect(warnings).toEqual([]);
+    expect(rt.plainText(doc.runs).replace(/￼/g, '')).toBe('Before  after.');
+    const box = Object.values(doc.objects).find((o) => o.kind === 'textbox');
+    expect(box).toMatchObject({ kind: 'textbox', w: 144, h: 50, fill: '#ffff00', float: { wrap: 'square', x: 72, y: 36, xFrom: 'page', yFrom: 'page' } });
+    expect(box?.kind === 'textbox' && rt.plainText(box.runs)).toBe('Boxed\nSecond line');
+    expect(box?.kind === 'textbox' && box.runs[0]).toMatchObject({ bold: true, text: 'Boxed' });
+    expect(box?.kind === 'textbox' && box.paras?.[0].align).toBe('center');
+  });
+
+  it('says so when a table of contents or another object is left out', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 } } };
+    const warned: string[] = [];
+    await writeOdt(t, { warn: (n) => warned.push(n) });
+    expect(warned).toEqual([ODT_TABLES_NOTE]);
+  });
+});
+
+describe('Tracked changes in ODT (#763)', () => {
+  it('says so when tracked deletions are left out', () => {
+    const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"';
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${ns}><office:body><office:text><text:tracked-changes><text:changed-region text:id="ct1"><text:deletion><office:change-info><dc:creator>Researcher</dc:creator><dc:date>2026-12-04T10:30:00</dc:date></office:change-info><text:p>for 2 h </text:p></text:deletion></text:changed-region></text:tracked-changes><text:p>Stir <text:change text:change-id="ct1"/>overnight.</text:p></office:text></office:body></office:document-content>`;
+    const { doc, warnings } = readOdt(zipFiles([['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false], ['content.xml', strToU8(content), true]]));
+    expect(rt.plainText(doc.runs)).toBe('Stir overnight.');
+    expect(warnings).toContain(TRACKED_DELETIONS_NOTE);
+  });
+});
+
+describe('Cropped pictures in ODT (#764)', () => {
+  /** A PNG's signature, header (w × h pixels) and, when given, its resolution (pHYs, pixels a meter: PNG 1.2, 4.2.4.2); CRCs left 0 (only the header is read). */
+  function pngOf(w: number, h: number, perMeter?: number): Uint8Array {
+    const be = (v: number) => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+    const chunk = (type: string, data: number[]) => [...be(data.length), ...[...type].map((c) => c.charCodeAt(0)), ...data, 0, 0, 0, 0];
+    return Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, ...chunk('IHDR', [...be(w), ...be(h), 8, 6, 0, 0, 0]), ...(perMeter ? chunk('pHYs', [...be(perMeter), ...be(perMeter), 1]) : []), ...chunk('IEND', [])]);
+  }
+  const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"';
+  const odtWith = (png: Uint8Array, clip: string, w: string, h: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSD}><office:automatic-styles><style:style style:name="fr1" style:family="graphic"><style:graphic-properties fo:clip="${clip}"/></style:style></office:automatic-styles><office:body><office:text><text:p><draw:frame draw:style-name="fr1" text:anchor-type="as-char" svg:width="${w}" svg:height="${h}"><draw:image xlink:href="Pictures/a.png"/></draw:frame></text:p></office:text></office:body></office:document-content>`), true],
+    ['Pictures/a.png', png, false],
+  ]);
+
+  it('opens a picture cropped with fo:clip as cropped, the clip measured on its own size at 96 dpi', () => {
+    // 200 × 100 pixels at 96 dpi is 150 × 75 pt; rect(top, right, bottom, left) cuts 15 pt, 30 pt, 0, 15 pt
+    const { doc } = readOdt(odtWith(pngOf(200, 100), 'rect(15pt, 30pt, 0pt, 15pt)', '105pt', '60pt'));
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 105, h: 60, px: { w: 200, h: 100 } });
+    expect(pic?.kind === 'picture' && pic.crop).toEqual({ t: 0.2, r: 0.2, b: 0, l: 0.1 });
+  });
+
+  it('measures the clip at the resolution the PNG gives', () => {
+    // 3937 pixels a meter is 100 dpi (3937 × 0.0254 = 99.9998): 200 × 100 pixels are 144 × 72 pt
+    const { doc } = readOdt(odtWith(pngOf(200, 100, 3937), 'rect(18pt, 36pt, 0pt, 0pt)', '108pt', '54pt'));
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic?.kind === 'picture' && pic.crop).toEqual({ t: 0.25, r: 0.25, b: 0, l: 0 });
+  });
+
+  it('saves the cropped picture as the part shown, which opens again uncropped at the same size', async () => {
+    const { doc } = readOdt(odtWith(pngOf(200, 100), 'rect(15pt, 30pt, 0pt, 15pt)', '105pt', '60pt'));
+    const part = pngOf(140, 80);
+    const bytes = await writeOdt(doc, { cropPicture: async () => part });
+    const pic = Object.values(readOdt(bytes).doc.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 105, h: 60 });
+    expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
+  });
+});
+
+describe('Line breaks (Shift+Enter) in ODT (#765)', () => {
+  function softDoc(): DocText {
+    const d = newDocument();
+    const H = runStyleOf(d.styles.Heading1), N = runStyleOf(d.styles.Normal);
+    return {
+      ...d,
+      runs: [{ ...H, text: 'Synthesis of\nbenzoic acid\n' }, { ...N, text: 'First line\nsecond line\nOxidize toluene\nwith permanganate' }],
+      paras: [
+        paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), { ...paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), soft: true },
+        paraFromStyle(d.styles.Normal, {}), { ...paraFromStyle(d.styles.Normal, {}), soft: true },
+        paraFromStyle(d.styles.Normal, { list: 'number' }), { ...paraFromStyle(d.styles.Normal, { list: 'number' }), soft: true, cont: true },
+      ],
+    };
+  }
+
+  it('writes a line break as text:line-break in its paragraph, not as a new paragraph', async () => {
+    const content = strFromU8(unzipSync(await writeOdt(softDoc()))['content.xml']);
+    const plain = content.replace(/<\/?text:span[^>]*>/g, '');
+    expect(plain).toContain('Synthesis of<text:line-break/>benzoic acid</text:h>');
+    expect(content.match(/<text:h /g)).toHaveLength(1);
+    expect(plain).toContain('First line<text:line-break/>second line</text:p>');
+    expect(plain).toContain('Oxidize toluene<text:line-break/>with permanganate</text:p>');
+  });
+
+  it('opens what it saves with the lines as lines of their paragraphs', async () => {
+    const { doc } = readOdt(await writeOdt(softDoc()));
+    expect(rt.plainText(doc.runs).split('\n')).toEqual(['Synthesis of', 'benzoic acid', 'First line', 'second line', 'Oxidize toluene', 'with permanganate']);
+    expect(doc.paras.map((p) => [p.style ?? '', !!p.soft])).toEqual([['Heading1', false], ['Heading1', true], ['', false], ['', true], ['', false], ['', true]]);
+    expect(doc.paras[5]).toMatchObject({ list: 'number', cont: true });
+  });
+});
+
+describe('ODT lists: each level\'s kind, and numbered paragraphs', () => {
+  const NSL = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+  // a list style numbered at level 1 and bulleted at level 2 (ODF 1.3 Part 3, 16.31: each level has its own style)
+  const LIST = '<text:list-style style:name="L1"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-bullet text:level="2" text:bullet-char="•"/></text:list-style>';
+  const odtOf = (body: string) => zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSL}><office:automatic-styles>${LIST}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`), true],
+  ]);
+
+  it('takes a nested list\'s kind from its own level of the list style', () => {
+    const { doc } = readOdt(odtOf('<text:list text:style-name="L1"><text:list-item><text:p>Step</text:p><text:list><text:list-item><text:p>Detail</text:p></text:list-item></text:list></text:list-item></text:list>'));
+    expect(doc.paras.map((p) => [p.list, p.level ?? 0])).toEqual([['number', 0], ['bullet', 1]]);
+  });
+
+  it('opens numbered paragraphs (text:numbered-paragraph) as list items, numbered on by their list id', () => {
+    const { doc } = readOdt(odtOf('<text:numbered-paragraph text:list-id="a" text:style-name="L1" text:level="1"><text:number>1.</text:number><text:p>First</text:p></text:numbered-paragraph>'
+      + '<text:p>Between</text:p>'
+      + '<text:numbered-paragraph text:list-id="a" text:style-name="L1" text:level="1"><text:number>2.</text:number><text:p>Second</text:p></text:numbered-paragraph>'
+      + '<text:numbered-paragraph text:list-id="a" text:style-name="L1" text:level="2"><text:p>Point</text:p></text:numbered-paragraph>'));
+    expect(rt.plainText(doc.runs)).toBe('First\nBetween\nSecond\nPoint');
+    expect(doc.paras.map((p) => [p.list ?? '', p.level ?? 0])).toEqual([['number', 0], ['', 0], ['number', 0], ['bullet', 1]]);
+    // the second goes on from the first, as its list id says, past the paragraph between them
+    expect(doc.paras[2].startAt).toBe(2);
   });
 });

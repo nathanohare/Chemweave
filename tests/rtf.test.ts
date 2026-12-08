@@ -4,7 +4,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readRtf, writeRtf, rtfText, isRtf } from '../src/io/rtf';
+import { readRtf, writeRtf, rtfText, isRtf, RTF_TABLES_NOTE } from '../src/io/rtf';
 import * as rt from '../src/richtext';
 import type { TextRun } from '../src/model';
 
@@ -95,5 +95,114 @@ describe('RTF', () => {
     expect(doc.runs[0]).toMatchObject({ font: 'Arial', size: 16, bold: true });
     expect(doc.runs.find((r) => r.text === 'SI')?.color).toBe('#0000ff');
     expect(Object.values(doc.objects).filter((o) => o.kind === 'picture')).toHaveLength(1);
+  });
+});
+
+describe('Objects left out of a saved RTF file (#761)', () => {
+  it('says so when a table of contents or index is left out', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: '￼' }, { ...N, text: '\n' }, { ...N, obj: 2, text: '￼' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 }, 2: { kind: 'index' } } };
+    const warned: string[] = [];
+    await writeRtf(t, { warn: (n) => warned.push(n) });
+    expect([...new Set(warned)]).toEqual([RTF_TABLES_NOTE]);
+  });
+});
+
+describe('Tracked changes in RTF (#763)', () => {
+  // a DTTM as RTF 1.9.1 and [MS-DOC] 2.9.75 lay it out: minutes in bits 0-5, hour 6-10, day 11-15, month 16-19, year less 1900 20-28
+  const dttm = (y: number, mo: number, d: number, h: number, mi: number) => mi | (h << 6) | (d << 11) | (mo << 16) | ((y - 1900) << 20);
+
+  it('opens deleted text as a tracked deletion, not as plain text', () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir {\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 12, 4, 10, 30)} for 2 h }{\\revised\\revauth1\\revdttm${dttm(2026, 12, 4, 10, 31)} overnight }at room temperature.\\par}`;
+    const { doc } = readRtf(bytes(src));
+    expect(rt.plainText(doc.runs)).toBe('Stir for 2 h overnight at room temperature.');
+    expect(doc.runs.find((r) => r.text === 'for 2 h ')?.rev).toBe('del|Researcher|2026-12-04T10:30:00Z');
+    expect(doc.runs.find((r) => r.text === 'overnight ')?.rev).toBe('ins|Researcher|2026-12-04T10:31:00Z');
+    expect(doc.runs.find((r) => r.text.startsWith('at room'))?.rev).toBeUndefined();
+  });
+
+  it('saves the text as it will read, the deletion accepted', async () => {
+    const src = '{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard Stir{\\deleted  for 2 h} overnight.\\par}';
+    const { doc } = readRtf(bytes(src));
+    const again = readRtf(await writeRtf(doc)).doc;
+    expect(rt.plainText(again.runs)).toBe('Stir overnight.');
+  });
+});
+
+describe('Cropped pictures in RTF (#764)', () => {
+  const HEX = Array.from(Uint8Array.from(atob(PNG.split(',')[1]), (c) => c.charCodeAt(0)), (b) => b.toString(16).padStart(2, '0')).join('');
+  // \picwgoal2880 \pichgoal1440: 144 × 72 pt; \piccropl720 (36 pt), \piccropr360 (18 pt), \piccropt360 (18 pt) cut off its sides
+  const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard {\\pict\\pngblip\\picw1\\pich1\\picwgoal2880\\pichgoal1440\\piccropl720\\piccropr360\\piccropt360\\piccropb0\n${HEX}}\\par}`;
+
+  it('opens a picture cropped with \\piccrop as cropped, the part left its size', () => {
+    const { doc } = readRtf(bytes(src));
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    // 144 − 36 − 18 = 90 pt wide, 72 − 18 = 54 pt high
+    expect(pic).toMatchObject({ w: 90, h: 54, crop: { l: 0.25, r: 0.125, t: 0.25, b: 0 } });
+  });
+
+  it('saves it as the part shown, which opens again uncropped at the same size', async () => {
+    const { doc } = readRtf(bytes(src));
+    const again = readRtf(await writeRtf(doc, { cropPicture: async () => Uint8Array.from(atob(PNG.split(',')[1]), (c) => c.charCodeAt(0)) })).doc;
+    const pic = Object.values(again.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 90, h: 54 });
+    expect(pic?.kind === 'picture' && pic.crop).toBeUndefined();
+  });
+});
+
+describe('Line breaks (Shift+Enter) in RTF (#765)', () => {
+  function softDoc(): DocText {
+    const d = newDocument();
+    const H = runStyleOf(d.styles.Heading1), N = runStyleOf(d.styles.Normal);
+    return {
+      ...d,
+      runs: [{ ...H, text: 'Synthesis of\nbenzoic acid\n' }, { ...N, text: 'First line\nsecond line\nOxidize toluene\nwith permanganate\n' }, { ...N, obj: 1, text: '￼' }],
+      paras: [
+        paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), { ...paraFromStyle(d.styles.Heading1, { style: 'Heading1' }), soft: true },
+        paraFromStyle(d.styles.Normal, {}), { ...paraFromStyle(d.styles.Normal, {}), soft: true },
+        paraFromStyle(d.styles.Normal, { list: 'number' }), { ...paraFromStyle(d.styles.Normal, { list: 'number' }), soft: true, cont: true },
+        paraFromStyle(d.styles.Normal, {}),
+      ],
+      objects: { 1: { kind: 'note', runs: [{ ...N, text: 'Note line\nnext line' }], paras: [{}, { soft: true }] } },
+    };
+  }
+
+  it('writes a line break as \\line in its paragraph, not as a new paragraph', async () => {
+    const s = new TextDecoder().decode(await writeRtf(softDoc()));
+    expect(s).toContain('Synthesis of}\\line {');
+    expect(s).toContain('First line}\\line {');
+    expect(s).toContain('Oxidize toluene}\\line {');
+    expect(s).toContain('Note line}\\line {');
+    // one heading paragraph, not two
+    expect(s.match(/\\pard\\plain\\s1\\outlinelevel0/g)).toHaveLength(1);
+  });
+
+  it('opens what it saves with the lines as lines of their paragraphs', async () => {
+    const { doc } = readRtf(await writeRtf(softDoc()));
+    expect(rt.plainText(doc.runs).split('\n').slice(0, 6)).toEqual(['Synthesis of', 'benzoic acid', 'First line', 'second line', 'Oxidize toluene', 'with permanganate']);
+    expect(doc.paras.slice(0, 6).map((p) => [p.style ?? '', !!p.soft])).toEqual([['Heading1', false], ['Heading1', true], ['', false], ['', true], ['', false], ['', true]]);
+    expect(doc.paras[5]).toMatchObject({ list: 'number', cont: true });
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && note.paras?.[1]?.soft).toBe(true);
+  });
+});
+
+describe('Bitmaps in RTF (\\dibitmap)', () => {
+  it('opens a device-independent bitmap as a BMP picture', () => {
+    // a packed DIB ([MS-WMF] 2.2.2.9): a 40-byte BITMAPINFOHEADER for 2 × 1 pixels at 24 bits, then one row of
+    // pixels (blue, green, red each) padded to 4 bytes
+    const le = (v: number, n: number) => Array.from({ length: n }, (_, i) => (v >>> (8 * i)) & 255);
+    const dib = [...le(40, 4), ...le(2, 4), ...le(1, 4), ...le(1, 2), ...le(24, 2), ...le(0, 4), ...le(8, 4), ...le(0, 16), 0, 0, 255, 0, 255, 0, 0, 0];
+    const hex = dib.map((b) => b.toString(16).padStart(2, '0')).join('');
+    const { doc, warnings } = readRtf(bytes(`{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\pard {\\pict\\dibitmap0\\picw2\\pich1\\picwgoal30\\pichgoal15\n${hex}}\\par}`));
+    expect(warnings).toEqual([]);
+    const pic = Object.values(doc.objects).find((o) => o.kind === 'picture');
+    expect(pic).toMatchObject({ w: 1.5, h: 0.75 });
+    const got = pic?.kind === 'picture' ? Uint8Array.from(atob(pic.src.split(',')[1]), (c) => c.charCodeAt(0)) : new Uint8Array();
+    expect(pic?.kind === 'picture' && pic.src.startsWith('data:image/bmp;')).toBe(true);
+    // the BMP file header: "BM", the file's size (14 + 48), and its pixels 14 + 40 bytes in
+    expect([...got.subarray(0, 14)]).toEqual([0x42, 0x4d, 62, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0]);
+    expect([...got.subarray(14)]).toEqual(dib);
   });
 });

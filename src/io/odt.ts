@@ -9,13 +9,15 @@ import { strFromU8, strToU8, zipSync } from 'fflate';
 import * as rt from '../richtext';
 import { decideEverywhere } from '../document/revisions';
 import { CROP_PICTURE_NOTE, NO_CROP, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
-import { fromDataUrl, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { cropKeeps } from '../render/crop';
 import { turnOf } from '../document/arrange';
 import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
-import { fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
-import { fitParas, formatNumber, laidParas, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { bibliography } from '../document/references';
+import { BOX_PAD, fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
+import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
@@ -55,11 +57,13 @@ interface ListRun { n: (number | undefined)[] }
 /** Where a list paragraph is: its kind and level, the number the standard gives its item (`want`, for a numbered one), the list it counts in and its list style. */
 interface ListCtx { kind: 'bullet' | 'number'; level: number; cont?: boolean; want?: number; run: ListRun; style?: string }
 /** The text a block's paragraphs go into (a table cell, a note, a table's title), with a count of its own numbered items. */
-interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean }
+interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Its numbered paragraphs' lists, by text:list-id. */ numbered?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean }
 
 /** The largest number a list is started at (Word's own limit): a damaged file can give any, and a number past it is not written in digits. */
 const MAX_START = 32767;
 
+/** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
+export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
 /** Said when something in a table's title or notes can't be kept (only text and page numbers are). */
 export const ODT_CAPTION_NOTE = 'Pictures, notes and other objects in table titles and notes were left out.';
 
@@ -71,7 +75,7 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
 
-interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string }
+interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element }
 
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
@@ -142,6 +146,8 @@ class OdtReader {
   private fonts = new Map<string, string>();
   /** List styles: whether each is numbered (by its first level). */
   private listKinds = new Map<string, 'bullet' | 'number'>();
+  /** List styles: whether each level is numbered (by text:level, from 1), as each level has a style of its own (ODF 1.3 Part 3, 16.31). */
+  private levelKinds = new Map<string, Map<number, 'bullet' | 'number'>>();
   /** The number each numbered level of a list style starts at (text:start-value on its level style), by style and level (1 is the first). */
   private listStarts = new Map<string, Map<number, number>>();
   /** Lists by their xml:id, for text:continue-list; and the last list of each list style, for text:continue-numbering. */
@@ -208,12 +214,21 @@ class OdtReader {
       this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
         text: textProps(kid(s, 'text-properties'), this.fonts), para: paraProps(kid(s, 'paragraph-properties')), listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
+        ...(family === 'graphic' && kid(s, 'graphic-properties') ? { graphic: kid(s, 'graphic-properties')! } : {}),
       });
     }
     for (const l of Array.from(d.getElementsByTagNameNS(NS.text, 'list-style'))) {
       const name = attr(l, 'style', 'name');
       const first = kids(l).find((k) => /^list-level-style-/.test(k.localName));
       if (name && first) this.listKinds.set(name, first.localName === 'list-level-style-number' ? 'number' : 'bullet');
+      if (name) {
+        const byLevel = new Map<number, 'bullet' | 'number'>();
+        for (const lv of kids(l)) {
+          const at = Number(attr(lv, 'text', 'level'));
+          if (/^list-level-style-/.test(lv.localName) && at >= 1 && at <= 10) byLevel.set(at, lv.localName === 'list-level-style-number' ? 'number' : 'bullet');
+        }
+        this.levelKinds.set(name, byLevel);
+      }
       if (name) {
         // (text:start-value on a level's style, ODF 1.3 Part 3: the number its first item shows; 1 when not given)
         const starts = new Map<number, number>();
@@ -285,8 +300,9 @@ class OdtReader {
           // (a list with no list style of its own takes its surrounding list's, else the one its
           // paragraphs' style names, style:list-style-name: ODF 1.3 Part 3 §19.880 text:style-name, §19.509)
           const named = style ?? ctx.list?.style ?? this.paraListStyle(el);
-          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? (named ? this.listKinds.get(named) : undefined) ?? 'bullet';
           const level = ctx.list ? ctx.list.level + 1 : 0;
+          // (numbered or bulleted as the list style's own level says: a list style's levels can differ)
+          const kind: 'bullet' | 'number' = (named ? this.kindAt(named, level) : undefined) ?? ctx.list?.kind ?? 'bullet';
           const run = this.listRun(el, ctx.list, level, named, into ? (into.last ??= new Map()) : this.lastList);
           const first = this.listStarts.get(named ?? '')?.get(level + 1) ?? 1;
           for (const item of kids(el)) {
@@ -311,6 +327,7 @@ class OdtReader {
           }
           break;
         }
+        case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
         case 'table': {
           if (into) { this.warnings.add('Tables inside table cells were left out.'); break; }
           // (the paragraphs in the notes style just below it are its notes)
@@ -323,11 +340,51 @@ class OdtReader {
         }
         case 'section': case 'index-body': case 'table-of-content': case 'alphabetical-index': case 'illustration-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
         case 'index-title': this.blocks(kids(el), ctx, into); break;
-        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'tracked-changes': case 'forms': break;
+        // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
+        // text:deletion here, is left out, and said so, as .doc files' are)
+        case 'tracked-changes': if (el.getElementsByTagNameNS(NS.text, 'deletion').length) this.warnings.add(TRACKED_DELETIONS_NOTE); break;
+        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
         default: break;
       }
     }
   }
+
+  /** Whether a list style's level (0 the first) is numbered or bulleted: its own level's style, else its first level's. */
+  private kindAt(style: string, level: number): 'bullet' | 'number' | undefined {
+    return this.levelKinds.get(style)?.get(level + 1) ?? this.listKinds.get(style);
+  }
+
+  /**
+   * A numbered paragraph (text:numbered-paragraph, ODF 1.3 Part 3, 5.3.6): a list item of its own, at
+   * its text:level (from 1), in its list style (text:style-name, else its paragraph's style's), numbered
+   * on from the numbered paragraphs with the same text:list-id, unless it has its own text:start-value.
+   * It is read as a list paragraph. Its text:number is the number it showed, which is worked out here again.
+   */
+  private numberedParagraph(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
+    const p = kids(el).find(isPara);
+    if (!p) return;
+    const level = Math.max(0, Math.min(9, Math.round(Number(attr(el, 'text', 'level') ?? '1')) - 1 || 0));
+    const own = attr(el, 'text', 'style-name');
+    const fromPara = this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list;
+    const named = own ?? (fromPara && this.listKinds.has(fromPara) ? fromPara : undefined) ?? ctx.list?.style;
+    const kind = (named ? this.kindAt(named, level) : undefined) ?? 'bullet';
+    // the numbered paragraphs of one list (text:list-id) count together; one without an id counts on its own
+    const id = attr(el, 'text', 'list-id');
+    const runs = into ? (into.numbered ??= new Map()) : this.numbered;
+    let run = id ? runs.get(id) : undefined;
+    if (!run) { run = { n: [] }; if (id) runs.set(id, run); }
+    run.n.length = Math.min(run.n.length, level + 1);
+    let want: number | undefined;
+    if (kind === 'number') {
+      const given = attr(el, 'text', 'start-value'), sv = Math.round(Number(given));
+      const first = this.listStarts.get(named ?? '')?.get(level + 1) ?? 1;
+      want = given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : run.n[level] === undefined ? first : run.n[level]! + 1;
+      run.n[level] = want;
+    }
+    this.blocks([p], { list: { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}) } }, into);
+  }
+  /** Numbered paragraphs' lists in the body, by text:list-id. */
+  private numbered = new Map<string, ListRun>();
 
   /**
    * The count a list numbers in. A list inside another goes on counting in it (its level starts
@@ -488,9 +545,12 @@ class OdtReader {
           const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
           const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
           const mime = href ? pictureMime(href, bytes) : null;
-          if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); else if (kid(c, 'text-box')) this.warnings.add('Text boxes were left out.'); break; }
+          if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); break; }
+          if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); break; }
           const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
-          this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}) }, out, look, cell);
+          const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
+          const px = crop ? imageSize(bytes, mime) : null;
+          this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell);
           break;
         }
         case 'page-number': case 'page-count': {
@@ -513,6 +573,72 @@ class OdtReader {
           this.inline(c, look, out, link, cell);
       }
     }
+  }
+
+  /**
+   * A text box (draw:frame holding draw:text-box, ODF 1.3 Part 3, 10.4.2 and 10.4.3): its paragraphs,
+   * its width, its height (fo:min-height on the text box, else the frame's svg:height) and its place
+   * (svg:x and svg:y from the page, the margins or the paragraph, by its style's style:horizontal-rel
+   * and style:vertical-rel, 20.290 and 20.387), its wrap (style:wrap and style:run-through, 20.393 and
+   * 20.352) and its fill. One in the line of text (as-char) is placed at its paragraph.
+   */
+  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+    const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
+    this.blocks(kids(box), { list: null }, inner);
+    const g = this.graphicProps(attr(frame, 'draw', 'style-name'));
+    const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
+    const inLine = attr(frame, 'text', 'anchor-type') === 'as-char';
+    const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
+    const wrapAttr = get('style', 'wrap'), through = get('style', 'run-through');
+    const wrap = wrapAttr === 'none' ? 'topBottom' : wrapAttr === 'run-through' ? (through === 'background' ? 'behind' : 'front') : 'square';
+    const fill = get('draw', 'fill') === 'none' ? null : get('draw', 'fill-color') ?? get('fo', 'background-color');
+    const w = points(attr(frame, 'svg', 'width')) ?? points(attr(box, 'fo', 'min-width')) ?? 144;
+    const h = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
+    const float = inLine
+      ? { wrap: 'topBottom' as const, x: 0, y: 0, yFrom: 'para' as const }
+      : {
+        wrap: wrap as 'square' | 'topBottom' | 'behind' | 'front', x: points(attr(frame, 'svg', 'x')) ?? 0, y: points(attr(frame, 'svg', 'y')) ?? 0,
+        xFrom: hRel === 'page' || hRel === 'page-start-margin' ? 'page' as const : 'margin' as const,
+        yFrom: vRel === 'page' ? 'page' as const : vRel === 'page-content' ? 'margin' as const : 'para' as const,
+      };
+    const name = attr(frame, 'draw', 'name');
+    const o: DocObject = {
+      kind: 'textbox', runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], w: Math.max(1, w), ...(h && h > 0 ? { h } : {}),
+      float: { ...float, ...(name && !/^Text Box \d+$/.test(name) ? { name } : {}) },
+      ...(fill && /^#[0-9a-f]{6}$/i.test(fill) ? { fill: fill.toLowerCase() } : {}),
+      ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
+    };
+    this.holdObject(o, out, look, cell);
+  }
+
+  /**
+   * A picture's cropping from its frame's style (fo:clip="rect(top, right, bottom, left)", ODF 1.3 Part 3,
+   * 20.180: lengths cut off each side of the picture at its own size), as fractions of that size, which
+   * is its pixels at the resolution the picture file gives (96 per inch when it gives none, as
+   * LibreOffice takes it). The frame's size is the part left. Null when it isn't cropped, or when it
+   * keeps next to nothing (as docx-read.ts reads such a crop); a negative side (a border) is read as 0.
+   */
+  private clipOf(style: string | null, bytes: Uint8Array, mime: string): { l: number; t: number; r: number; b: number } | null {
+    let clip: string | null = null;
+    for (const g of this.graphicProps(style)) { clip = attr(g, 'fo', 'clip'); if (clip !== null) break; }
+    const m = /^\s*rect\(([^)]*)\)\s*$/.exec(clip ?? '');
+    if (!m) return null;
+    const sides = m[1].split(/\s*,\s*|\s+/).filter(Boolean);
+    if (sides.length !== 4) return null;
+    const [t, r, b, l] = sides.map((v) => (v === 'auto' ? 0 : Math.max(0, points(v) ?? 0)));
+    const size = pictureSizePt(bytes, mime);
+    if (!size) return null;
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    const crop = { l: r4(l / size.w), t: r4(t / size.h), r: r4(r / size.w), b: r4(b / size.h) };
+    return cuts(crop) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? crop : null;
+  }
+
+  /** A frame style's graphic properties, its own first, then its parents'. */
+  private graphicProps(name: string | null): Element[] {
+    const out: Element[] = [];
+    let cur = name ? this.styles.get(styleKey('graphic', name)) : undefined;
+    for (let n = 0; cur && n < 20; n++) { if (cur.graphic) out.push(cur.graphic); cur = cur.parent ? this.styles.get(styleKey('graphic', cur.parent)) : undefined; }
+    return out;
   }
 
   private table(el: Element, title?: TextRun[], notes?: TextRun[]): void {
@@ -635,6 +761,35 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
 
+/**
+ * A picture's own size in points: its pixels at the resolution its file gives (a PNG's pHYs chunk in
+ * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter),
+ * else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch).
+ */
+function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  const px = imageSize(b, mime);
+  if (!px || px.w <= 0 || px.h <= 0) return null;
+  let dx = 96, dy = 96;
+  const u32 = (at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+  if (mime === 'image/png') {
+    // chunks from byte 8: length, type, data, CRC; pHYs comes before the image data
+    for (let at = 8; at + 8 <= b.length && at < 1 << 20;) {
+      const len = u32(at), type = String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7]);
+      if (type === 'IDAT' || type === 'IEND') break;
+      if (type === 'pHYs' && len === 9 && at + 17 <= b.length && b[at + 16] === 1) {
+        const x = u32(at + 8), y = u32(at + 12);
+        if (x > 0 && y > 0) { dx = x * 0.0254; dy = y * 0.0254; }
+        break;
+      }
+      at += 12 + len;
+    }
+  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
+    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
+    if (x > 0 && y > 0 && (unit === 1 || unit === 2)) { dx = unit === 1 ? x : x * 2.54; dy = unit === 1 ? y : y * 2.54; }
+  }
+  return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
+}
+
 /** Open an OpenDocument text as a document. */
 export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] } {
   let files: Record<string, Uint8Array>;
@@ -656,6 +811,10 @@ const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 
 /** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
+/** Said when a table of contents, table of figures, index or table of authorities is left out of a saved OpenDocument file (they aren't written as ODF's own indexes yet). */
+export const ODT_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
+/** Said when anything else can't be put in a saved OpenDocument file (a drawing that couldn't be made a picture, a table inside a table cell...). */
+export const ODT_LEFT_OUT_NOTE = 'Some objects could not be saved in the OpenDocument file and were left out: save as .docx to keep them.';
 
 export interface OdtDeps {
   /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
@@ -733,8 +892,12 @@ class OdtWriter {
   private autoPara = new Map<string, string>();
   private fonts = new Set<string>();
   private pictures: Record<string, Uint8Array> = {};
+  /** The text boxes' frame styles (family graphic), by what they set. */
+  private autoGraphic = new Map<string, string>();
   private fields: Map<number, string>;
   private frame = 0;
+  /** Text boxes written with no name of their own. */
+  private boxes = 0;
 
   constructor(private t: DocText, private deps: OdtDeps) {
     this.fields = fieldTexts(t);
@@ -818,11 +981,7 @@ class OdtWriter {
     }
     if (o.kind === 'note') {
       const paras = splitParagraphs(o.runs);
-      const ps = fitParas(o.paras, paras.length);
-      const lists = new ListState(listInfo(ps));
-      let body = '';
-      for (let i = 0; i < paras.length; i++) body += `${lists.enter(ps[i], i)}<text:p text:style-name="${o.end ? 'Endnote' : 'Footnote'}">${await this.runs(paras[i])}</text:p>`;
-      body += lists.close();
+      const body = await this.paragraphs(paras, fitParas(o.paras, paras.length), () => `text:style-name="${o.end ? 'Endnote' : 'Footnote'}"`);
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation/><text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
@@ -865,7 +1024,50 @@ class OdtWriter {
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt);
     }
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
+    // a bibliography in a line with other text, a table cell or a note: its entries on lines of their own (a paragraph of its own is written by body(), an entry to a paragraph)
+    if (o.kind === 'bib') return (await this.bibEntries(r)).join('<text:line-break/>');
+    if (o.kind === 'textbox') return await this.textBox(o);
+    // (nothing above was written: said so, rather than left out without a word)
+    this.deps.warn?.(o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? ODT_TABLES_NOTE : ODT_LEFT_OUT_NOTE);
     return '';
+  }
+
+  /** The bibliography's entries, each its number or label, a tab and its text as the citation style prints it (as rtf.ts writes them). */
+  private async bibEntries(r: TextRun): Promise<string[]> {
+    const base: TextRun = { ...r, obj: undefined, link: undefined };
+    const out: string[] = [];
+    for (const e of bibliography(this.t)) {
+      out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
+    }
+    return out;
+  }
+
+  /**
+   * A text box as a frame holding its paragraphs (draw:frame with draw:text-box, ODF 1.3 Part 3,
+   * 10.4.2 and 10.4.3), anchored to its paragraph and placed from the page, the margins or the
+   * paragraph as it floats (style:horizontal-rel, style:vertical-rel, 20.290 and 20.387), with
+   * its wrap (style:wrap, 20.393): at least `h` tall (fo:min-height, 19.236), growing with its text.
+   */
+  private async textBox(o: Extract<DocObject, { kind: 'textbox' }>): Promise<string> {
+    const paras = splitParagraphs(o.runs);
+    // (its paragraphs start from a text box's own look: left, with no space round them, as rtf.ts's BOX_STYLE)
+    const body = await this.paragraphs(paras, fitParas(o.paras ?? [], paras.length), (ps) => `text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps }, 'Standard')}"`);
+    const f = o.float;
+    const g: string[] = [
+      `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
+      ...(f.wrap === 'behind' ? ['style:run-through="background"'] : f.wrap === 'front' ? ['style:run-through="foreground"'] : []),
+      'style:horizontal-pos="from-left"', `style:horizontal-rel="${f.xFrom === 'page' ? 'page' : 'page-content'}"`,
+      'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
+      o.fill ? `draw:fill="solid" draw:fill-color="${esc(o.fill)}" fo:background-color="${esc(o.fill)}"` : 'draw:fill="none"',
+      'draw:stroke="none" fo:border="none"',
+      `fo:padding-left="${pt(BOX_PAD.x)}" fo:padding-right="${pt(BOX_PAD.x)}" fo:padding-top="${pt(BOX_PAD.y)}" fo:padding-bottom="${pt(BOX_PAD.y)}"`,
+    ];
+    const key = g.join(' ');
+    let style = this.autoGraphic.get(key);
+    if (!style) { style = `fr${this.autoGraphic.size + 1}`; this.autoGraphic.set(key, style); }
+    const n = ++this.frame;
+    const name = f.name ? esc(f.name) : `Text Box ${++this.boxes}`;
+    return `<draw:frame draw:style-name="${style}" draw:name="${name}" text:anchor-type="paragraph" svg:x="${pt(f.x)}" svg:y="${pt(f.y)}" svg:width="${pt(o.w)}" draw:z-index="${n}"><draw:text-box${o.h ? ` fo:min-height="${pt(o.h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
   }
 
   private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string): string {
@@ -907,11 +1109,7 @@ class OdtWriter {
         if (isCovered(tb, r, k)) { out += '<table:covered-table-cell/>'; continue; }
         const c = tb.rows[r][k] ?? { runs: [{ text: '' }] };
         const paras = splitParagraphs(c.runs);
-        const ps = fitParas(c.paras, paras.length);
-        let inner = '';
-        const lists = new ListState(listInfo(ps));
-        for (let i = 0; i < paras.length; i++) inner += `${lists.enter(ps[i], i)}<text:p text:style-name="${this.paraStyle(ps[i], 'Table_20_Contents')}">${await this.runs(paras[i])}</text:p>`;
-        inner += lists.close();
+        const inner = await this.paragraphs(paras, fitParas(c.paras, paras.length), (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
         out += `<table:table-cell table:style-name="Cell" office:value-type="string"${c.span && c.span > 1 ? ` table:number-columns-spanned="${c.span}"` : ''}${c.rowSpan && c.rowSpan > 1 ? ` table:number-rows-spanned="${c.rowSpan}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
@@ -925,25 +1123,54 @@ class OdtWriter {
   async body(): Promise<string> {
     const t = this.t;
     const runsOf = splitParagraphs(t.runs);
-    // a line after a line break (Shift+Enter) is a paragraph of its own here, with no space above it
-    const paras = laidParas(fitParas(t.paras, paraCount(rt.plainText(t.runs))));
+    const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+    // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
+    const paras = laidParas(own);
     let out = '';
     let tables = 0;
     const lists = new ListState(listInfo(paras));
-    for (let p = 0; p < paras.length; p++) {
+    const blockAt = (p: number) => {
+      const only = (runsOf[p] ?? []).filter((r) => r.text);
+      const o = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      return o?.kind === 'table' || o?.kind === 'bib' ? o : undefined;
+    };
+    for (const g of lineGroups(own, (p) => !!blockAt(p))) {
+      const p = g[0];
       const rs = runsOf[p] ?? [];
-      const ps = paras[p];
       const only = rs.filter((r) => r.text);
-      const tb = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      const tb = blockAt(p);
       if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables); continue; }
+      // (a paragraph with lines after line breaks keeps the space below its last one)
+      const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += lists.enter(ps, p);
+      // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
+      if (tb?.kind === 'bib') {
+        const name = this.paraStyle(ps, 'Standard');
+        for (const e of await this.bibEntries(only[0])) out += `<text:p text:style-name="${name}">${e}</text:p>`;
+        continue;
+      }
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = await this.runs(rs);
+      const inner = await this.lines(g, runsOf);
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
+    return out + lists.close();
+  }
+
+  /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5). */
+  private async lines(g: number[], runsOf: TextRun[][]): Promise<string> {
+    let out = '';
+    for (let k = 0; k < g.length; k++) out += (k ? '<text:line-break/>' : '') + await this.runs(runsOf[g[k]] ?? []);
+    return out;
+  }
+
+  /** Paragraphs of a note, table cell or text box, each with its lines, in their lists: `tag(ps)` opens each one. */
+  private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
+    const lists = new ListState(listInfo(ps));
+    let out = '';
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${await this.lines(g, paras)}</text:p>`;
     return out + lists.close();
   }
 
@@ -954,6 +1181,7 @@ class OdtWriter {
       out += `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties ${props}/></style:style>`;
     }
     for (const [props, name] of this.autoText) out += `<style:style style:name="${name}" style:family="text"><style:text-properties ${props}/></style:style>`;
+    for (const [props, name] of this.autoGraphic) out += `<style:style style:name="${name}" style:family="graphic"><style:graphic-properties ${props}/></style:style>`;
     for (const [name, w] of this.colWidths) out += `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${pt(w)}"/></style:style>`;
     out += '<style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000"/></style:style>';
     return out;
