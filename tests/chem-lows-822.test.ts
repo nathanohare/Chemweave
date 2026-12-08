@@ -1,0 +1,78 @@
+// @vitest-environment jsdom
+//
+// Structure chemistry fixes, low-severity batch: electron counting of metal labels, variable
+// attachments and bare O labels; stereo with labels; isotopes in labels, the elemental analysis and
+// HRMS; Circle Aromatic Rings; axial CIP Rule 2.
+
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { countElectrons } from '../src/chem/electrons';
+
+describe('electron counting', () => {
+  // The counts follow Green's covalent bond classification (J. Organomet. Chem. 1995, 500, 127):
+  // electrons = m + 2L + X − q and oxidation state = X + q, with m the metal's group number. A methyl,
+  // an acetate (κ¹), an ethyl and a hydroxide are each one X ligand, NH₃ one L (Crabtree, The
+  // Organometallic Chemistry of the Transition Metals, 6th ed., 2014, Table 2.4 and section 3.1).
+  const lone = (label: string, z = 46) => {
+    const doc = new Doc();
+    const id = doc.edit('p', () => doc.addAtom(0, 0, z, { label }).id);
+    return countElectrons(doc, id)[0];
+  };
+
+  it('a metal label with an unbracketed group (PdCH3, PdOAc, PdC2H5) counts the group as one ligand', () => {
+    // Pd is group 10: one X gives Pd(I) and 10 + 1 = 11 electrons
+    for (const label of ['PdCH3', 'PdOAc', 'PdC2H5']) {
+      const c = lone(label);
+      expect([label, c.x, c.l, c.oxidation, c.electrons]).toEqual([label, 1, 0, 1, 11]);
+    }
+    // PdCH3Cl: two X, Pd(II), 12 electrons; NH3 in PtCl2NH3 is not split into N and three H (L, not 4X)
+    expect([lone('PdCH3Cl').oxidation, lone('PdCH3Cl').electrons]).toEqual([2, 12]);
+    // Pt (group 10) with 2 Cl (X) and one NH3 (L): Pt(II), 10 + 2 + 2 = 14
+    const pt = lone('PtCl2NH3', 78);
+    expect([pt.x, pt.l, pt.oxidation, pt.electrons]).toEqual([2, 1, 2, 14]);
+  });
+
+  it('a variable attachment to a metal is a σ-aryl, X, not an η⁶-arene', () => {
+    // PhPdCl drawn with the phenyl on a variable attachment: aryl X + Cl X, Pd(II), 10 + 2 = 12
+    const doc = new Doc();
+    const pd = doc.edit('m', () => {
+      const ids = Array.from({ length: 6 }, (_, k) => doc.addAtom(40 + 14 * Math.cos((k * Math.PI) / 3), 14 * Math.sin((k * Math.PI) / 3)).id);
+      ids.forEach((id, k) => doc.addBond(id, ids[(k + 1) % 6], k % 2 ? 1 : 2));
+      const p = doc.addAtom(40, 0, 0, { multi: ids.slice(), variable: true, ringOf: ids.slice() });
+      const m = doc.addAtom(0, 0, 46);
+      doc.addBond(m.id, p.id, 1);
+      const cl = doc.addAtom(-20, 0, 17);
+      doc.addBond(m.id, cl.id, 1);
+      return m.id;
+    });
+    const c = countElectrons(doc, pd)[0];
+    expect([c.l, c.x, c.oxidation, c.electrons]).toEqual([0, 2, 2, 12]);
+    expect(c.ligands.some((r) => r.hapto)).toBe(false);
+  });
+
+  it('a bare O typed as a text label on a single bond is an oxide, X2', () => {
+    // TiOCl2 with the oxo drawn Ti–O and labelled O: oxo X2 (Green 1995) + 2 Cl X: Ti(IV), 4 + 4 = 8
+    for (const z of [8, 6]) {
+      const doc = new Doc();
+      const ti = doc.edit('m', () => {
+        const m = doc.addAtom(0, 0, 22);
+        const o = doc.addAtom(20, 0, z, { label: 'O' });
+        doc.addBond(m.id, o.id, 1);
+        for (let k = 0; k < 2; k++) { const cl = doc.addAtom(-20, k * 20, 17); doc.addBond(m.id, cl.id, 1); }
+        return m.id;
+      });
+      const c = countElectrons(doc, ti)[0];
+      expect([c.x, c.oxidation, c.electrons]).toEqual([4, 4, 8]);
+    }
+    // an OH label stays a hydroxide, X: Ti(III), 7
+    const doc = new Doc();
+    const ti = doc.edit('m', () => {
+      const m = doc.addAtom(0, 0, 22);
+      const o = doc.addAtom(20, 0, 8, { label: 'OH' });
+      doc.addBond(m.id, o.id, 1);
+      for (let k = 0; k < 2; k++) { const cl = doc.addAtom(-20, k * 20, 17); doc.addBond(m.id, cl.id, 1); }
+      return m.id;
+    });
+    expect(countElectrons(doc, ti)[0].oxidation).toBe(3);
+  });
+});

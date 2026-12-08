@@ -20,7 +20,7 @@
 
 import { Doc, isMetalAtom, type ElectronCountSettings, outsideValence, radicalElectrons, type Atom, type Bond } from '../model';
 import { SYMBOLS, elementNumber, implicitHydrogens, leadingMetal, lowestValence, tablePosition, valenceOfBonds } from './elements';
-import { atomLabelGraph, labelDonates } from './labels';
+import { NICKNAMES, atomLabelGraph, labelDonates } from './labels';
 import { metalCarbonyl } from './hapto';
 import { ligandByAbbr } from './ligands';
 import { parseType, sanitizeEcount, typeKey } from './ecount-settings';
@@ -188,12 +188,39 @@ function metalLabelParts(label: string): { z: number; ligands: string[] } | null
     re.lastIndex = 0;
     const t = re.exec(rest);
     if (!t) return null;
-    const name = t[1] ?? t[3];
-    const n = Number(t[2] || t[4] || 1);
+    let name = t[1] ?? t[3];
+    let n = Number(t[2] || t[4] || 1);
+    let used = t[0].length;
+    if (t[3] !== undefined) {
+      // a group written without brackets is one ligand, not its atoms one by one: a known
+      // abbreviation (PdOAc, PdOTf, PtMe2), or an atom with its hydrogens (PdCH3, PdC2H5, NiOH)
+      const known = knownGroupAt(rest);
+      if (known && known.length > t[3].length) {
+        const d = /^\d*/.exec(rest.slice(known.length))![0];
+        [name, n, used] = [known, Number(d || 1), known.length + d.length];
+      } else if (HYDRIDE_HEADS.has(t[3])) {
+        const h = /^H(?![a-z])\d*/.exec(rest.slice(t[0].length));
+        if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
+      }
+    }
     for (let k = 0; k < n; k++) ligands.push(name);
-    rest = rest.slice(t[0].length);
+    rest = rest.slice(used);
   }
   return { z, ligands };
+}
+
+/** Atoms that, written with their hydrogens after a metal (CH3, C2H5, NH3, OH, SiH3), make one group. */
+const HYDRIDE_HEADS = new Set(['B', 'C', 'N', 'O', 'Si', 'P', 'S', 'Ge', 'As', 'Se']);
+
+/** The longest abbreviation (OAc, OTf, Me, CF3) that `text` starts with, by exact lookup, or null. */
+function knownGroupAt(text: string): string | null {
+  for (let len = Math.min(text.length, 12); len >= 2; len--) {
+    const head = text.slice(0, len);
+    // (a group ends where the next one or a count starts, not inside a word: Ph, not Pho…)
+    if (/^[a-z]/.test(text.slice(len))) continue;
+    if (NICKNAMES[head] !== undefined || LABEL_CLASS[head] || ligandByAbbr(head)) return head;
+  }
+  return null;
 }
 
 /** The class of a ligand written as a label, bonded to the metal by one bond of `order`. */
@@ -214,6 +241,17 @@ function electronsOf(l: number, x: number): { neutral: number; ionic: number } {
 
 /** The ions a bare atom bonded only to metals is read as (IUPAC ionic approximation). */
 const BARE_ION: Record<number, string> = { 7: 'a nitride (N³⁻)', 8: 'an oxide (O²⁻)', 15: 'a phosphide (P³⁻)', 16: 'a sulfide (S²⁻)', 34: 'a selenide (Se²⁻)', 52: 'a telluride (Te²⁻)' };
+
+/**
+ * The element of a label that is one bare atom with no hydrogens and no charge of its own (O, S, N
+ * typed as text), or null for any other label.
+ */
+function bareLabelElement(a: Atom): number | null {
+  const g = atomLabelGraph(a, 0);
+  const head = g?.atoms[0];
+  if (!g || g.atoms.length !== 1 || !head || head.dummy || head.hCount || head.charge) return null;
+  return head.z;
+}
 
 /** Halogens, as a halide written in a metal label. */
 const HALOGENS = new Set([9, 17, 35, 53, 85]);
@@ -341,6 +379,18 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     if (!toMetal.length) continue;
     const metalOf = (b: Bond) => (b.a1 === id ? b.a2 : b.a1);
 
+    // a variable attachment (a ring bonded to the metal by one of its atoms, which one not shown) is
+    // an ordinary σ bond to that atom, an X ligand (an aryl), not a ring held by its middle
+    if (a.multi && a.variable) {
+      const ringAtoms = new Set(a.ringOf ?? a.multi);
+      const unsaturated = [...ringAtoms].some((r) => (doc.adj.get(r) ?? []).some((bid) => { const rb = doc.bonds.get(bid)!; return rb.order > 1 && ringAtoms.has(rb.a1 === r ? rb.a2 : rb.a1); }));
+      for (const b of toMetal) {
+        if (outsideValence(b)) continue;
+        add(metalOf(b), { name: unsaturated ? 'σ-aryl' : 'σ-alkyl', l: 0, x: b.order, z: 0 });
+        xSoFar.set(metalOf(b), xSoFar.get(metalOf(b))! + b.order);
+      }
+      continue;
+    }
     // a ring or π-bond bonded through its middle: ηⁿ, X for an odd number of atoms, then L for each pair
     if (a.multi) {
       const n = a.multi.length;
@@ -432,11 +482,13 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
   for (const id of frag) {
     const a = doc.atoms.get(id)!;
     // (not a radical, as Ti–O•: its odd electron is its own)
-    if (isMetalId.has(id) || a.label || a.multi || chargeAt(id) > 0 || radicalElectrons(a) || doc.centresOf.get(id)?.length) continue;
-    const v = lowestValence(a.z);
+    // (a label that is just the element, O or S typed as text, is a bare atom too: it says it has no H)
+    const ez = a.label ? bareLabelElement(a) : a.z;
+    if (ez === null || isMetalId.has(id) || a.multi || chargeAt(id) > 0 || radicalElectrons(a) || doc.centresOf.get(id)?.length) continue;
+    const v = lowestValence(ez);
     const nb = neighbours(doc, id);
     if (v === undefined || !nb.length || nb.some((n) => !isMetalId.has(n))) continue;
-    if (implicitHydrogens(a.z, doc.valenceSum(id), a.charge, radicalElectrons(a)) > 0) continue;
+    if (!a.label && implicitHydrogens(a.z, doc.valenceSum(id), a.charge, radicalElectrons(a)) > 0) continue;
     const xs = xRows.get(id) ?? [];
     // (the metal its charge is counted against first, as for a bridging Cl⁻ below)
     const ls = (pairsOf.get(id) ?? []).sort((p, q) => (p.metal === near.get(id) ? 0 : 1) - (q.metal === near.get(id) ? 0 : 1));
@@ -445,7 +497,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
     ownCounted.delete(id);
     // (only where the drawn charge is less than the ion's, as O⁻ for O²⁻: a bridging Cl⁻ is read as drawn)
     let missing = v - xs.reduce((s, r) => s + r.x, 0);
-    if (BARE_ION[a.z] && chargeAt(id) < 0 && -chargeAt(id) < v) for (const n of nb) if (chargeAt(n) > 0) bareOnPlus.set(n, [...(bareOnPlus.get(n) ?? []), { z: a.z, rows: xs }]);
+    if (BARE_ION[ez] && chargeAt(id) < 0 && -chargeAt(id) < v) for (const n of nb) if (chargeAt(n) > 0) bareOnPlus.set(n, [...(bareOnPlus.get(n) ?? []), { z: ez, rows: xs }]);
     const setX = (row: LigandCount, x: number) => {
       const e = electronsOf(0, x), t = typeCode(0, x, 0);
       Object.assign(row, { l: 0, x, neutral: e.neutral, ionic: e.ionic, type: t, auto: t });
