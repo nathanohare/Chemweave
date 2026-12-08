@@ -163,9 +163,11 @@ export class SettingsWindow {
     d.dataset.outsideClick = 'cancel';
     // Esc closes the whole window, wherever the focus is: a page would otherwise take it as its
     // own Cancel and simply be shown again
-    // typing straight after opening (the window itself has the focus) goes into Find a setting
+    // typing a letter with no text box in hand (the window itself, a page name, an "i") goes into Find a setting
     d.addEventListener('keydown', (e) => {
-      if (e.target !== d || e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.key === ' ') return;
+      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.key === ' ' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement;
+      if (t.closest('input, textarea, select, [contenteditable="true"], .kb-remap-search, .recording, .sw-unapplied')) return;
       this.search.focus({ preventScroll: true });
     });
     d.addEventListener('keydown', (e) => {

@@ -57,6 +57,12 @@ describe('SettingsWindow footer, search icon, wide pages and initial focus', () 
     win.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', bubbles: true }));
     expect(document.activeElement).toBe(win.querySelector('.sw-search'));
     win.focus();
+    // (and from a page name too, not only the window itself)
+    const pageBtn = win.querySelector<HTMLButtonElement>('.sw-list button[data-page="general"]')!;
+    pageBtn.focus();
+    pageBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'g', bubbles: true }));
+    expect(document.activeElement).toBe(win.querySelector('.sw-search'));
+    win.focus();
 
     win.querySelector<HTMLButtonElement>('.sw-list button[data-page="hotkeys"]')!.click();
     await flushFrames();
