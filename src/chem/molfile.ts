@@ -695,6 +695,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const fixed = new Map<number, { val: number; rad: number }>();
     if (g.atoms.length > 1 && (a.group || NICKNAMES[a.label!])) {
       const used = g.atoms.map((_, k) => (k === 0 ? own : 0));
+      // (a bond that meets another atom of the label, by its BeginAttach or EndAttach, counts on
+      // that atom, not the first: F–CH2SiH2–Cl keeps both of the SiH2's hydrogens)
+      for (const bid of doc.adj.get(id) ?? []) {
+        const xb = doc.bonds.get(bid)!;
+        if (outsideValence(xb) || dative.has(xb.id)) continue;
+        const k = endOf(id, xb) - base;
+        if (k > 0 && k < g.atoms.length) { const v = valenceOfBonds([kekule.get(xb.id) ?? xb.order]); used[0] -= v; used[k] += v; }
+      }
       for (const kb of kekulize(g)) { used[kb.a] += kb.order; used[kb.b] += kb.order; }
       g.atoms.forEach((ga, k) => {
         if (ga.hCount === undefined || ga.dummy || !hasImplicitH(ga.z)) return;
@@ -753,6 +761,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const subs = adjG[k].map((i) => g!.bonds[i]).filter((o) => o.a !== other && o.b !== other).map((o) => (o.a === k ? o.b : o.a));
       if (subs.length !== 2) return false;
       const [p, r] = subs.map((n) => g!.atoms[n]);
+      // (R groups and other generic atoms aren't the same group unless both are the same name)
+      if ((p.dummy || r.dummy) && !(p.dummy && r.dummy && p.generic !== undefined && p.generic === r.generic)) return false;
       return deg[subs[0]] === 1 && deg[subs[1]] === 1 && p.z === r.z && (p.hCount ?? 0) === (r.hCount ?? 0) && (p.charge ?? 0) === (r.charge ?? 0) && (p.iso ?? 0) === (r.iso ?? 0);
     };
     for (const gb of g.bonds) {

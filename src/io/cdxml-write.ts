@@ -41,7 +41,7 @@ import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
-import { TABLE_TAG, TABLE_PART_TAG, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
@@ -2381,7 +2381,10 @@ class CdxmlWriter {
     if (!a || !b) return;
     // (each matched by its place in the grid, as the table was read: a file may list its cells in
     // any order)
-    const pa = pagesInGridOrder(kids(a).filter((k) => k.nodeName === 'page')), pb = pagesInGridOrder(kids(b).filter((k) => k.nodeName === 'page'));
+    // (both in grid order; where either can't be, both as listed, as before: never one of each)
+    const la = kids(a).filter((k) => k.nodeName === 'page'), lb = kids(b).filter((k) => k.nodeName === 'page');
+    const ga = pagesInGridOrder(la), gb = ga && pagesInGridOrder(lb);
+    const [pa, pb] = ga && gb ? [ga, gb] : [la, lb];
     if (pa.length !== pb.length) return;
     pb.forEach((page, i) => {
       const old = pa[i];
@@ -2396,7 +2399,7 @@ class CdxmlWriter {
       // as such things stay where they are elsewhere in a file saved in place
       const made = new Set(kids(page).map((k) => k.nodeName));
       // (moved with its cell, where the table or its rows and columns have moved)
-      const [ox, oy] = nums(old.getAttribute('BoundingBox')), [nx, ny] = nums(page.getAttribute('BoundingBox'));
+      const [ox, oy] = cellPageBox(old) ?? [NaN, NaN], [nx, ny] = cellPageBox(page) ?? [NaN, NaN];
       const dx = Number.isFinite(nx - ox) ? nx - ox : 0, dy = Number.isFinite(ny - oy) ? ny - oy : 0;
       for (const k of kids(old)) {
         if (CELL_OWN.has(k.nodeName) || made.has(k.nodeName)) continue;
@@ -3477,18 +3480,20 @@ function faceOf(r: TextRun): number | null {
 
 /**
  * A ChemDraw table's cell pages in the order of their places, row by row, as gridOf puts them when
- * the table is read; as they were when two share a place or they don't make a grid.
+ * the table is read (each cell's box read as the reader reads it, cellPageBox); null when a cell
+ * has no box, two share a place or they don't make a grid.
  */
-function pagesInGridOrder(pages: Element[]): Element[] {
+function pagesInGridOrder(pages: Element[]): Element[] | null {
   const of = new Map<ReadCell, Element>();
   for (const p of pages) {
-    const [x1, y1, x2, y2] = nums(p.getAttribute('BoundingBox'));
-    if (![x1, y1, x2, y2].every(Number.isFinite)) return pages;
+    const bb = cellPageBox(p);
+    if (!bb) return null;
+    const [x1, y1, x2, y2] = bb;
     of.set({ x1, y1, x2, y2, cell: { runs: [] }, borders: { left: 0, top: 0, bottom: 0, right: 0 } }, p);
   }
   const grid = gridOf([...of.keys()]);
   const out = grid ? grid.rows.flat().map((c) => of.get(c)).filter((p): p is Element => !!p) : [];
-  return out.length === pages.length ? out : pages;
+  return out.length === pages.length ? out : null;
 }
 
 function nums(v: string | null): number[] {

@@ -36,7 +36,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -848,10 +848,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (pg.nodeName !== 'page') continue;
       // (a damaged cell box, with a number that isn't one, gives way to the cell's other box, and a
       // cell with neither is skipped rather than failing the file)
-      const box = (name: string) => { const b = pts(pg.getAttribute(name) ?? ''); return b.length >= 4 && b.slice(0, 4).every(Number.isFinite) ? b : null; };
-      const bb = box('BoundingBox') ?? box('BoundsInParent');
+      const bb = cellPageBox(pg);
       if (!bb) { skip('table cell'); continue; }
-      const [x1, y1, x2, y2] = [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])];
+      const [x1, y1, x2, y2] = bb;
       // ChemDraw leaves out a border as wide as the drawing's lines (and keeps the ones it hides, at 0)
       const borders = { left: st.lineWidth, top: st.lineWidth, bottom: st.lineWidth, right: st.lineWidth };
       const cell: ReadCell['cell'] = { runs: [] };
