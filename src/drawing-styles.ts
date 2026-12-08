@@ -114,6 +114,8 @@ export function cleanScheme(raw: unknown): StyleScheme | undefined {
   const out: StyleScheme = {};
   for (const k of SCHEME_DISTANCES) { const raw = r[k]; const v = typeof raw === 'number' && raw >= 0 ? clampSchemeDistance(k, raw) : undefined; if (v !== undefined) out[k] = v; }
   for (const k of ['textAlign', 'textAlignBelow', 'textAlignResults'] as const) { const v = r[k]; if (v === 'left' || v === 'center' || v === 'right') out[k] = v; }
+  // ("Same as above" or "Same as below" chosen over an alignment Settings sets)
+  for (const k of ['textAlignBelow', 'textAlignResults'] as const) if (r[k] === null) out[k] = null;
   if (typeof r.listLeft === 'boolean') out.listLeft = r.listLeft;
   if (typeof r.fit === 'boolean') out.fit = r.fit;
   return Object.keys(out).length ? out : undefined;

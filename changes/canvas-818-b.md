@@ -5,3 +5,4 @@ Fixed: Canvas: opening a TLC plate or gel to edit it no longer rounds its width 
 Fixed: Canvas: the Style panel offers Ring-fusion H only on a ring-fusion carbon that has a hydrogen, not on one with a double bond (such as naphthalene's).
 Fixed: Canvas: choosing Double, Triple, Aromatic or Quadruple under Order in the Style panel for a dative, hydrogen or ionic bond makes it an ordinary bond of that order, as the bond tools do, instead of leaving the arrow or dots unchanged.
 Fixed: Drawing Style: changing the bond length with proportional scaling on keeps every scaled line width, spacing and font size within its box's range, so the boxes show what Apply keeps.
+Fixed: Drawing Style: "Same as above" for text below arrows and "Same as below" for Results lines are kept when Settings ▸ Schemes sets its own alignment for them.

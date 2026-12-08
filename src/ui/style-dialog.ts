@@ -494,8 +494,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       const sc = st.scheme ?? {};
       if (Object.keys(sc).length > 0 || st.resultsTextFont !== undefined || st.resultsTextSize !== undefined) schemeDetails.open = true;
       align.value = sc.textAlign ?? schemePrefs.textAlign;
-      alignBelow.value = sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
-      alignResults.value = sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
+      // (null: "Same as above" or "Same as below" chosen over the alignment Settings sets)
+      alignBelow.value = sc.textAlignBelow === null ? '' : sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
+      alignResults.value = sc.textAlignResults === null ? '' : sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
       resultsGap.value = pt(sc.resultsGap);
       resultsMin.value = pt(sc.resultsMin);
       listLeft.checked = sc.listLeft ?? schemePrefs.listLeft ?? true;
@@ -560,9 +561,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       }
       if (align.value !== schemePrefs.textAlign && (align.value === 'left' || align.value === 'center' || align.value === 'right')) sc.textAlign = align.value;
       const below = alignBelow.value;
-      if (below !== (schemePrefs.textAlignBelow ?? '') && (below === 'left' || below === 'center' || below === 'right')) sc.textAlignBelow = below;
+      if (below !== (schemePrefs.textAlignBelow ?? '')) { if (below === 'left' || below === 'center' || below === 'right') sc.textAlignBelow = below; else if (below === '') sc.textAlignBelow = null; }
       const res = alignResults.value;
-      if (res !== (schemePrefs.textAlignResults ?? '') && (res === 'left' || res === 'center' || res === 'right')) sc.textAlignResults = res;
+      if (res !== (schemePrefs.textAlignResults ?? '')) { if (res === 'left' || res === 'center' || res === 'right') sc.textAlignResults = res; else if (res === '') sc.textAlignResults = null; }
       if (listLeft.checked !== (schemePrefs.listLeft ?? true)) sc.listLeft = listLeft.checked;
       if (fit.checked !== schemePrefs.fit) sc.fit = fit.checked;
       if (Object.keys(sc).length) st.scheme = sc; else delete st.scheme;
