@@ -39,6 +39,7 @@ import { repeatLabelPlace } from '../chem/polymer';
 import { paintChartBox, chartPictureNow } from './chart-box-paint';
 import { paintShapeMath } from '../deck/equation';
 import { stackItems, usesStacking } from '../editor/stacking';
+import { figureHeld } from '../editor/frames';
 
 /** A run of objects of one kind in the drawing order (see editor/stacking.ts). */
 type StackRun = { kind: 'shape'; shapes: Shape[] } | { kind: 'arrow'; arrows: Arrow[] } | { kind: 'caption'; captions: Caption[] } | { kind: 'structure'; atoms: Set<number> };
@@ -356,10 +357,36 @@ export class Renderer {
         if (a) rects.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y });
       }
       for (const id of doc.dirtyBonds) this.bondCache.delete(id);
+      // a highlight with effects (a gradient, a glow, soft edges) is painted whole: a change to part
+      // of it changes how all of it looks, so every tile it covers is painted again, not only those near the change
+      for (const id of doc.dirtyBonds) { const b = doc.bonds.get(id); if (b) { seen.add(b.a1); seen.add(b.a2); } }
+      this.wholeFxRects(doc, seen, rects);
       doc.dirtyAtoms.clear();
       doc.dirtyBonds.clear();
     }
     if (rects.length) this.dropTiles(doc, rects);
+  }
+
+  /** The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`. */
+  private wholeFxRects(doc: Doc, touched: ReadonlySet<number>, rects: Rect[]): void {
+    const fx = (hl: HighlightStyle | undefined) => needsFx(fullStyle(hl));
+    let any = false;
+    for (const id of touched) {
+      const a = doc.atoms.get(id);
+      if (a?.highlight && fx(a.hl)) { any = true; break; }
+      for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid); if (b?.highlight && fx(b.hl)) { any = true; break; } }
+      if (any) break;
+    }
+    if (!any) return;
+    for (const g of this.wholeHighlights(doc).values()) {
+      if (!needsFx(g.style)) continue;
+      if (!g.atoms.some((a) => touched.has(a.id)) && !g.lit.some((b) => touched.has(b.a1) || touched.has(b.a2))) continue;
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      const take = (p: Vec) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); };
+      for (const a of g.atoms) take(a);
+      for (const [p, q] of g.bonds) { take(p); take(q); }
+      if (x1 <= x2) rects.push({ x1, y1, x2, y2 });
+    }
   }
 
   /** The font list atom labels are set in (after useStyle). */
@@ -1125,7 +1152,8 @@ export class Renderer {
           // underlined by hand (Ctrl+U on part of the label)
           if (r.underline) ctx.fillRect(a.x + r.dx, a.y + r.dy + r.size * 0.12, ctx.measureText(r.text).width, Math.max(0.5, r.size * 0.06));
         }
-      } else if (a.charge && a.z === 6 && !a.hideCharge) {
+      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge) {
+        // (a labelled carbon whose label is being typed shows its charge in the label, not beside a bare carbon)
         curFont = this.drawCarbonCharge(ctx, doc, a);
       }
       if (a.hDot && !info.layout) this.drawHDot(ctx, doc, a);
@@ -1143,8 +1171,10 @@ export class Renderer {
 
   private drawArrowList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Arrow>, vis: Rect): void {
     const st = doc.style;
+    // (an arrow of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
+    const held = figureHeld(doc).hidden.arrows;
     for (const r of list) {
-      if (r.ole?.hidden) continue;
+      if (r.ole?.hidden || held.has(r.id)) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
       const top = Math.min(r.tail.y, r.head.y), bot = Math.max(r.tail.y, r.head.y);
       if (r.sweep && !r.bez?.length && Math.abs(r.sweep) > Math.PI) {
@@ -1160,9 +1190,11 @@ export class Renderer {
     }
   }
 
-  private drawCaptionList(ctx: CanvasRenderingContext2D, _doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
+  private drawCaptionList(ctx: CanvasRenderingContext2D, doc: Doc, list: Iterable<Caption>, vis: Rect, warns: Rect[], checks: Renderer['checks'] | null): void {
+    // (the text of a hidden energy diagram, Newman projection or torsional energy chart goes with it)
+    const held = figureHeld(doc).hidden.captions;
     for (const c of list) {
-      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden) continue;
+      if (c.id === this.hiddenCaption || c.hidden || c.ole?.hidden || held.has(c.id)) continue;
       const r = this.captionBox(c);
       if (r.x1 > vis.x2 || r.x2 < vis.x1 || r.y1 > vis.y2 || r.y2 < vis.y1) continue;
       if (c.ph && isEmptyText(c)) { if (this.screen) this.drawPrompt(ctx, c); continue; }

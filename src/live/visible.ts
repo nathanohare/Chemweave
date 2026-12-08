@@ -3,6 +3,7 @@
 // it is not sent either; the file keeps it, but the person hid it.
 
 import { Doc, frozenStereo } from '../model';
+import { figureHeld } from '../editor/frames';
 
 /** Hidden in the Selection Pane or Layers panel: its own Hide, or the ChemDraw object from PowerPoint it is part of (OleMark). */
 export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): boolean => !!x.hidden || !!x.ole?.hidden;
@@ -11,11 +12,13 @@ export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): b
  * The drawing without its hidden text boxes, shapes and ChemDraw objects: `d` itself when nothing is
  * hidden, else a copy (the drawing in the window is not touched) with its stereo labels and
  * highlights-only setting. An arrow glued to a hidden shape is
- * let go of it.
+ * let go of it. The text and arrows of a hidden figure (an energy diagram, a Newman projection, a
+ * torsional energy chart: figureHeld) go with it.
  */
 export function withoutHidden(d: Doc): Doc {
   const c = d.contents();
   if (!c.captions.some(isHidden) && !c.shapes.some(isHidden) && !c.atoms.some(isHidden) && !c.arrows.some(isHidden)) return d;
+  const held = figureHeld(d).hidden;
   const gone = new Set(c.shapes.filter(isHidden).map((s) => s.id));
   const atoms = c.atoms.filter((a) => !isHidden(a));
   const kept = new Set(atoms.map((a) => a.id));
@@ -25,8 +28,8 @@ export function withoutHidden(d: Doc): Doc {
   out.restoreContents({
     atoms,
     bonds: c.bonds.filter((b) => kept.has(b.a1) && kept.has(b.a2)),
-    captions: c.captions.filter((x) => !isHidden(x)),
-    arrows: c.arrows.filter((r) => !isHidden(r)).map((r) => (gone.has(r.from?.shape ?? -1) || gone.has(r.to?.shape ?? -1)
+    captions: c.captions.filter((x) => !isHidden(x) && !held.captions.has(x.id)),
+    arrows: c.arrows.filter((r) => !isHidden(r) && !held.arrows.has(r.id)).map((r) => (gone.has(r.from?.shape ?? -1) || gone.has(r.to?.shape ?? -1)
       ? { ...r, ...(gone.has(r.from?.shape ?? -1) ? { from: undefined } : {}), ...(gone.has(r.to?.shape ?? -1) ? { to: undefined } : {}) } : r)),
     shapes: c.shapes.filter((s) => !isHidden(s)),
   });

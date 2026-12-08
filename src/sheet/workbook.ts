@@ -2803,7 +2803,7 @@ export class Workbook {
    */
   setDrawingStyle(next: DocStyle, restyle: (c: Contents, old: DocStyle) => Contents): void {
     const old = this.drawingStyle;
-    this.edit(`Drawing style: ${next.name}`, () => {
+    this.edit(`Drawing Style: ${next.name}`, () => {
       for (const sh of this.sheets) {
         for (const [k, c] of [...sh.cells]) {
           if (c.structure) sh.setCell(rowOf(k), colOf(k), { ...c, structure: makeStructure(restyle(c.structure.contents, old)) });

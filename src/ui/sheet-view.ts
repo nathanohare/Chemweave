@@ -1071,7 +1071,7 @@ export class SheetView {
   }
 
   /** Put a changed chart in the sheet (one undo step). */
-  replaceChart(c: Chart, label = 'Change chart'): void {
+  replaceChart(c: Chart, label = 'Change Chart'): void {
     const s = this.sheet!;
     this.wb!.edit(label, () => s.setCharts(s.charts.map((x) => (x.id === c.id ? c : x))), this.place());
     this.render();
@@ -1080,7 +1080,7 @@ export class SheetView {
   deleteChart(id = this.chartSel): void {
     const s = this.sheet;
     if (id === null || !s) return;
-    this.wb!.edit('Delete chart', () => s.setCharts(s.charts.filter((c) => c.id !== id)), this.place());
+    this.wb!.edit('Delete Chart', () => s.setCharts(s.charts.filter((c) => c.id !== id)), this.place());
     if (this.chartSel === id) this.chartSel = null;
     this.render();
     this.host.changed();
@@ -1101,7 +1101,7 @@ export class SheetView {
       const { fr, fc, FX, FY, x0, y0 } = this.frozen();
       const sx = FX + (c.at.col < fc ? b.x - this.HW : b.x - x0 + this.scroller.scrollLeft) + arrows[k][0] * step * this.zoom;
       const sy = FY + (c.at.row < fr ? b.y - this.HH : b.y - y0 + this.scroller.scrollTop) + arrows[k][1] * step * this.zoom;
-      this.replaceChart({ ...c, at: this.anchorAt(sx, sy) }, 'Move chart');
+      this.replaceChart({ ...c, at: this.anchorAt(sx, sy) }, 'Move Chart');
       return true;
     }
     if (k === 'Enter' && this.host.editChart) { e.preventDefault(); this.host.editChart(c.id); return true; }
@@ -1329,7 +1329,7 @@ export class SheetView {
   }
 
   /** Put a changed object in the sheet (one undo step). */
-  replaceObject(o: SheetObject, label = 'Change shape'): void {
+  replaceObject(o: SheetObject, label = 'Change Shape'): void {
     const s = this.sheet!;
     this.wb!.edit(label, () => s.setObjects(s.objects.map((x) => (x.id === o.id ? o : x))), this.place());
     this.render();
@@ -1340,7 +1340,7 @@ export class SheetView {
     const s = this.sheet;
     if (id === null || !s) return;
     const o = s.objects.find((x) => x.id === id);
-    this.wb!.edit(`Delete ${o?.kind === 'picture' ? 'picture' : o?.kind === 'text' ? 'text box' : 'shape'}`, () => s.setObjects(s.objects.filter((x) => x.id !== id)), this.place());
+    this.wb!.edit(`Delete ${o?.kind === 'picture' ? 'Picture' : o?.kind === 'text' ? 'Text Box' : 'Shape'}`, () => s.setObjects(s.objects.filter((x) => x.id !== id)), this.place());
     if (this.objSel === id) this.objSel = null;
     this.render();
     this.host.changed();
@@ -2531,7 +2531,7 @@ export class SheetView {
     if (!wb) return;
     this.commitEdit();
     if (this.editing) return;
-    const s = wb.edit('New sheet', () => wb.addSheet(undefined, wb.active + 1), this.place());
+    const s = wb.edit('New Sheet', () => wb.addSheet(undefined, wb.active + 1), this.place());
     this.goSheet(wb.sheets.indexOf(s));
   }
 
@@ -2543,7 +2543,7 @@ export class SheetView {
     if (this.editing) return;
     let n = 1;
     while (wb.sheetNamed(`Dashboard${n === 1 ? '' : n}`)) n++;
-    const s = wb.edit('New dashboard', () => {
+    const s = wb.edit('New Dashboard', () => {
       const sh = wb.addSheet(`Dashboard${n === 1 ? '' : n}`, wb.active + 1);
       sh.setDashboard(newDashboard());
       return sh;
@@ -2572,7 +2572,7 @@ export class SheetView {
       if (keep && name && name !== s.name) {
         const problem = sheetNameProblem(name, wb.sheets.filter((x) => x !== s).map((x) => x.name));
         if (problem) this.host.flash(problem);
-        else wb.edit('Rename sheet', () => s.rename(name), this.place());
+        else wb.edit('Rename Sheet', () => s.rename(name), this.place());
       }
       this.renderTabs();
       this.focus();
@@ -2608,7 +2608,7 @@ export class SheetView {
     this.cancelEdit();
     this.chartSel = null;
     this.objSel = null;
-    wb.edit('Delete sheet', () => wb.removeSheet(s), this.place());
+    wb.edit('Delete Sheet', () => wb.removeSheet(s), this.place());
     this.metricsKey = '';
     this.renderTabs();
     this.restoreScroll();
@@ -2622,7 +2622,7 @@ export class SheetView {
     if (j < 0 || j >= wb.sheets.length) return;
     const list = wb.sheets.slice();
     [list[i], list[j]] = [list[j], list[i]];
-    wb.edit('Move sheet', () => wb.setSheets(list), this.place());
+    wb.edit('Move Sheet', () => wb.setSheets(list), this.place());
     wb.active = j;
     this.renderTabs();
   }
@@ -3571,7 +3571,7 @@ export class SheetView {
         if (i > 0 && i !== d.from) {
           const key = d.axis === 'row' ? 'rowBreaks' : 'colBreaks';
           // fitting to pages ignores breaks put in by hand, so dragging one turns fitting off (as Excel does)
-          wb.edit('Move page break', () => s.setPageSetup(withSetup(ps, { [key]: toggleBreak(toggleBreak(ps?.[key], d.from, false), i, true), fit: undefined })), this.place());
+          wb.edit('Move Page Break', () => s.setPageSetup(withSetup(ps, { [key]: toggleBreak(toggleBreak(ps?.[key], d.from, false), i, true), fit: undefined })), this.place());
           this.host.changed();
         }
       }
@@ -3588,7 +3588,7 @@ export class SheetView {
     if (d.kind === 'chart') {
       const p = this.chartPreview;
       this.chartPreview = null;
-      if (p && d.moved) this.replaceChart(p, d.how === 'move' ? 'Move chart' : d.how === 'label' ? 'Move equation' : 'Resize chart');
+      if (p && d.moved) this.replaceChart(p, d.how === 'move' ? 'Move Chart' : d.how === 'label' ? 'Move Equation' : 'Resize Chart');
       else if (!d.moved && d.wasSelected && d.how === 'move' && ['treemap', 'decomp'].includes(d.orig.kind)) this.openChartPart(d.orig, d.x0, d.y0);
       this.render();
       return;
@@ -3817,7 +3817,7 @@ export class SheetView {
     if (axis === 'row' && at > this.scroller.clientHeight - 40) n = 0;
     if (axis === 'col' && at > this.scroller.clientWidth - 40) n = 0;
     const next = axis === 'row' ? { rows: n, cols: cur.cols } : { rows: cur.rows, cols: n };
-    wb.edit(next.rows || next.cols ? 'Move split' : 'Remove split', () => s.setSplit(next), this.place());
+    wb.edit(next.rows || next.cols ? 'Move Split' : 'Remove Split', () => s.setSplit(next), this.place());
     this.metricsKey = '';
   }
 
@@ -3830,7 +3830,7 @@ export class SheetView {
     const f = this.frozen();
     const keepTop = this.scroller.scrollTop + f.FY, keepLeft = this.scroller.scrollLeft + f.FX;
     // (frozen panes and a split don't go together: freezing is undone in the same step)
-    wb.edit(rows || cols ? 'Split' : 'Remove split', () => { if (rows || cols) s.setFrozen(0, 0); s.setSplit(rows || cols ? { rows, cols } : null); }, this.place());
+    wb.edit(rows || cols ? 'Split' : 'Remove Split', () => { if (rows || cols) s.setFrozen(0, 0); s.setSplit(rows || cols ? { rows, cols } : null); }, this.place());
     this.metricsKey = '';
     this.layout();
     // the upper and left panes show what showed there; the others go on from them

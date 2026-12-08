@@ -55,7 +55,7 @@ export class SheetOutline {
     const run = (axis: Axis) => {
       const [a, b] = this.span(R, axis);
       let ok = true;
-      this.host.edit(`Group ${axis === 'row' ? 'rows' : 'columns'}`, (s) => { ok = group(s, axis, a, b); });
+      this.host.edit(`Group ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { ok = group(s, axis, a, b); });
       if (!ok) this.host.flash('An outline goes seven levels deep at most.');
     };
     this.pickAxis(R, 'Group', run, x, y);
@@ -67,7 +67,7 @@ export class SheetOutline {
     const run = (axis: Axis) => {
       const [a, b] = this.span(R, axis);
       let any = true;
-      this.host.edit(`Ungroup ${axis === 'row' ? 'rows' : 'columns'}`, (s) => { any = ungroup(s, axis, a, b); });
+      this.host.edit(`Ungroup ${axis === 'row' ? 'Rows' : 'Columns'}`, (s) => { any = ungroup(s, axis, a, b); });
       if (!any) this.host.flash(`The selected ${axis === 'row' ? 'rows aren\'t' : 'columns aren\'t'} in a group.`);
     };
     this.pickAxis(R, 'Ungroup', run, x, y);
@@ -188,7 +188,7 @@ export class SheetOutline {
       const away = stillHere();
       if (away) { w.error(away); return; }
       let out = R;
-      this.host.edit('Remove subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
+      this.host.edit('Remove Subtotals', (sh) => { out = removeSubtotals(sh, R); }, () => out);
       w.close();
     }]]);
     w.show();

@@ -3,18 +3,17 @@
 
 import type { Bond, Doc, ParaStyle, Pin, TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
-import type { Vec } from '../geom';
+import { TINY_BOND, typicalLength, type Vec } from '../geom';
 
-/** The usual bond length in a drawing (the median), or null when it has no bonds. */
+/** The usual bond length in a drawing (the median), or null when it has no bonds of any length. */
 export function typicalBondLength(doc: Doc): number | null {
   const ls: number[] = [];
   for (const b of doc.bonds.values()) {
     const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
     if (p && q) ls.push(Math.hypot(p.x - q.x, p.y - q.y));
   }
-  if (!ls.length) return null;
-  ls.sort((a, b) => a - b);
-  return ls[ls.length >> 1];
+  // (a bond between atoms drawn on top of each other, or all but, has no length to go by)
+  return typicalLength(ls, TINY_BOND * doc.style.bondLength);
 }
 
 /**

@@ -1469,7 +1469,7 @@ export interface Shape {
   energy?: EnergyData;
   /** A Newman or sawhorse projection's groups, look and the bond it shows, kept on the invisible frame round it (design/newman.ts). */
   newman?: NewmanData;
-  /** A torsional energy diagram's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
+  /** A torsional energy chart's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
   torsion?: TorsionData;
   /** A TLC plate's or gel's lanes and look, kept on the invisible frame round its drawing (design/plates.ts). */
   plate?: PlateData;
@@ -1855,7 +1855,7 @@ export function keepOnPage(doc: Doc): boolean {
   if (b.x2 - b.x1 > W || b.y2 - b.y1 > H) return false;
   const dx = b.x1 < 0 ? -b.x1 : b.x2 > W ? W - b.x2 : 0, dy = b.y1 < 0 ? -b.y1 : b.y2 > H ? H - b.y2 : 0;
   if (!dx && !dy) return true;
-  doc.edit('Keep on page', () => shiftDrawing(doc, dx, dy));
+  doc.edit('Keep on Page', () => shiftDrawing(doc, dx, dy));
   return true;
 }
 
@@ -1940,6 +1940,11 @@ interface UndoEntry {
 }
 
 const CELL = 12; // spatial grid cell size in points
+/**
+ * Bonds longer than this are found by a list of their own rather than around their atoms
+ * (Doc.bondsNear, Doc.longBonds): a search round a point looks only this far for a bond's atoms.
+ */
+export const LONG_BOND = 200;
 
 function cellKey(cx: number, cy: number): number {
   return cx * 100003 + cy; // cx, cy stay well inside ±1e5 for any real drawing
@@ -2120,6 +2125,7 @@ export class Doc {
     this.version = version;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.longMemo = null;
     forgetAromaticRings(this);
   }
 
@@ -2577,7 +2583,8 @@ export class Doc {
 
   /** Bonds that could lie within `r` of p (candidates; caller checks distance). */
   bondsNear(p: Vec, r: number): Bond[] {
-    const reach = Math.min(this.maxBondLength, 200) / 2 + r;
+    const longest = this.maxBondLength;
+    const reach = Math.min(longest, LONG_BOND) / 2 + r;
     const seen = new Set<number>();
     const out: Bond[] = [];
     for (const a of this.atomsNear(p, reach)) {
@@ -2587,7 +2594,34 @@ export class Doc {
         out.push(this.bonds.get(bid)!);
       }
     }
+    // the middle of a bond longer than the search reaches is far from both its atoms: such bonds
+    // (few, and only in drawings that have one) are kept in a list of their own, checked by their box
+    if (longest > LONG_BOND) {
+      for (const b of this.longBonds()) {
+        if (seen.has(b.id)) continue;
+        const u = this.atoms.get(b.a1)!, v = this.atoms.get(b.a2)!;
+        if (p.x < Math.min(u.x, v.x) - r || p.x > Math.max(u.x, v.x) + r || p.y < Math.min(u.y, v.y) - r || p.y > Math.max(u.y, v.y) + r) continue;
+        seen.add(b.id);
+        out.push(b);
+      }
+    }
     return out;
+  }
+
+  private longMemo: { version: number; bonds: Bond[] } | null = null;
+  /**
+   * Bonds longer than LONG_BOND (worked out again only when the drawing has changed): a search that
+   * looks round a point for bonds' atoms only as far as LONG_BOND checks these too.
+   */
+  longBonds(): readonly Bond[] {
+    if (this.longMemo?.version === this.version) return this.longMemo.bonds;
+    const bonds: Bond[] = [];
+    for (const b of this.bonds.values()) {
+      const u = this.atoms.get(b.a1), v = this.atoms.get(b.a2);
+      if (u && v && Math.hypot(u.x - v.x, u.y - v.y) > LONG_BOND) bonds.push(b);
+    }
+    this.longMemo = { version: this.version, bonds };
+    return bonds;
   }
 
   // ---------------------------------------------------------------- mutators
