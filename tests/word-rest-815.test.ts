@@ -2,10 +2,10 @@
 //
 // Word files (coordinators #815, the rest of the Word batch): a structure pasted into Word as a
 // picture comes back turned and flipped as Word shows it; tracked changes inside an equation keep
-// a structure with no text (an empty fraction), each run's own author and time, and the runs
-// deleted inside an inserted equation; a table inside a table cell takes its percent widths from
-// the cell, not the page. Word files are built here in code, the way Word writes them (simulated,
-// not made in Word).
+// a structure with no text (an empty fraction) and each run's own author and time, take a marked
+// structure away whole, and drop what was deleted inside an inserted equation as Word does; a
+// table inside a table cell takes its percent widths from the cell, not the page. Word files are
+// built here in code, the way Word writes them (simulated, not made in Word).
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Doc } from '../src/model';
@@ -16,7 +16,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, OBJECT_CHAR, type DocText, type DocObject } from '../src/document/document';
-import { parseRev, revText } from '../src/document/revisions';
+import { decideEverywhere, parseRev, revText } from '../src/document/revisions';
 import type { ParaStyle, TableData } from '../src/model';
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 2, 0, 0, 0, 1]);
@@ -37,7 +37,7 @@ const docXml = (bytes: Uint8Array) => strFromU8(unzipSync(bytes)['word/document.
 
 // ---------------------------------------------------------------- 1. a structure pasted as a picture
 
-/** Ethanol (textbook), as CDXML. */
+/** Ethanol, C2H6O (PubChem CID 702): its three heavy atoms, C, C and O, as CDXML. */
 function ethanol(): string {
   const doc = new Doc();
   doc.bulk(() => {
@@ -69,6 +69,7 @@ describe('a structure pasted into Word as a picture', () => {
     const o = Object.values(doc.objects)[0];
     expect(o.kind).toBe('drawing');
     if (o.kind !== 'drawing') return;
+    // (ethanol's heavy atoms, two carbons and an oxygen: PubChem CID 702, C2H6O)
     expect(o.contents.atoms.length).toBe(3);
     expect([o.rot, o.flipH ?? false, o.flipV ?? false]).toEqual([90, true, false]);
   });
@@ -122,25 +123,52 @@ describe('tracked changes inside an equation', () => {
     expect(again).toContain(runOf(B, 'b'));
   });
 
-  it('inside an inserted stretch, keep the runs deleted in it as a deletion', async () => {
+  it('inside an inserted stretch, drop what was deleted in it, so Reject All leaves nothing and Accept All the accepted equation, as in Word', async () => {
+    // (text inserted and then deleted is in neither view, ECMA-376 Part 1, 17.13.5)
     const insWrap = `<w:ins w:id="9" w:author="Researcher" w:date="${A.date}">`;
     const eq = `<w:p>${insWrap}<m:oMath><m:r><m:t>x=</m:t></m:r><m:r><w:rPr>${mark('del', B, 3)}</w:rPr><m:t>1</m:t></m:r><m:r><m:t>2</m:t></m:r></m:oMath></w:ins></w:p>`;
     const { doc } = await readDocx(wordFile(eq));
-    // the equation with the 1, deleted by Reviewer; the one without it, inserted by Researcher
-    expect(mathsOf(doc)).toEqual([['x=12', 'del', 'Reviewer'], ['x=2', 'ins', 'Researcher']]);
-    const { doc: back } = await readDocx(await writeDocx(doc, deps));
-    expect(mathsOf(back)).toEqual(mathsOf(doc));
+    expect(mathsOf(doc)).toEqual([['x=2', 'ins', 'Researcher']]);
+    expect(mathsOf(decideEverywhere(doc, false))).toEqual([]);
+    expect(mathsOf(decideEverywhere(doc, true)).map((m) => m[0])).toEqual(['x=2']);
   });
+
+  it('take a structure marked in its m:ctrlPr away with all it holds in the view it is not in', async () => {
+    // a fraction inserted round text not marked itself: Reject All gives "x=", not "x=ab"
+    const f = (ctrl: string) => `<m:f><m:fPr><m:ctrlPr>${ctrl}</m:ctrlPr></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>`;
+    const eq = (ctrl: string) => wordFile(`<w:p><m:oMath><m:r><m:t>x=</m:t></m:r>${f(ctrl)}</m:oMath></w:p>`);
+    const ins = `<w:ins w:id="1" w:author="Researcher" w:date="${A.date}"><w:rPr/></w:ins>`;
+    const { doc } = await readDocx(eq(ins));
+    expect(mathsOf(doc)).toEqual([['x=', 'del', 'Researcher'], ['x=\\frac{a}{b}', 'ins', 'Researcher']]);
+    expect(mathsOf(decideEverywhere(doc, false)).map((m) => m[0])).toEqual(['x=']);
+    expect(mathsOf(decideEverywhere(doc, true)).map((m) => m[0])).toEqual(['x=\\frac{a}{b}']);
+    // and one inserted and then deleted (w:del inside the w:ins) is in neither view
+    const both = `<w:ins w:id="1" w:author="Researcher" w:date="${A.date}"><w:del w:id="2" w:author="Reviewer" w:date="${B.date}"><w:rPr/></w:del></w:ins>`;
+    const { doc: gone } = await readDocx(eq(both));
+    expect(mathsOf(gone)).toEqual([['x=', undefined, undefined]]);
+  });
+
+  it('read many structures marked in their m:ctrlPr without slowing down', async () => {
+    // (each marked structure found in the copy once, not by a search of the whole equation)
+    const f = `<m:f><m:fPr><m:ctrlPr><w:ins w:id="1" w:author="Researcher" w:date="${A.date}"><w:rPr/></w:ins></m:ctrlPr></m:fPr><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>`;
+    const file = wordFile(`<w:p><m:oMath><m:r><m:t>x=</m:t></m:r>${f.repeat(1500)}</m:oMath></w:p>`);
+    const start = performance.now();
+    const { doc } = await readDocx(file);
+    expect(performance.now() - start).toBeLessThan(4000);
+    expect(mathsOf(doc).map((m) => m[0].length > 2)).toEqual([false, true]);
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------- 3. a table inside a table cell
+
+const cell = (body: string, w = '<w:tcW w:w="2000" w:type="dxa"/>') => `<w:tc><w:tcPr>${w}</w:tcPr>${body}</w:tc>`;
+const p = (s: string) => `<w:p><w:r><w:t>${s}</w:t></w:r></w:p>`;
+const tablesOf = (d: DocText) => Object.values(d.objects).filter((o): o is { kind: 'table'; table: TableData } => o.kind === 'table').map((o) => o.table.cols);
 
 describe('a table inside a table cell', () => {
   it('takes its percent widths from the cell, not the page', async () => {
     // an outer table of two 100 pt columns; in its first cell a table with no grid whose two
     // cells are 50% each (w:tcW in fiftieths of a percent, ECMA-376 Part 1, 17.18.107)
-    const cell = (body: string, w = '<w:tcW w:w="2000" w:type="dxa"/>') => `<w:tc><w:tcPr>${w}</w:tcPr>${body}</w:tc>`;
-    const p = (s: string) => `<w:p><w:r><w:t>${s}</w:t></w:r></w:p>`;
     const inner = `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tr>${cell(p('a'), '<w:tcW w:w="2500" w:type="pct"/>')}${cell(p('b'), '<w:tcW w:w="2500" w:type="pct"/>')}</w:tr></w:tbl>`;
     const outer = `<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid><w:tr>${cell(inner + '<w:p/>')}${cell(p('c'))}</w:tr></w:tbl>`;
     const { doc } = await readDocx(wordFile(`${outer}<w:p/>`));
@@ -148,5 +176,13 @@ describe('a table inside a table cell', () => {
     expect(tables).toContainEqual([100, 100]);
     // half of the 100 pt cell each, not half of the page's 468 pt
     expect(tables).toContainEqual([50, 50]);
+  });
+
+  it('takes them from the cell\'s own width when its grid columns have none', async () => {
+    const inner = `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/></w:tblPr><w:tr>${cell(p('a'), '<w:tcW w:w="2500" w:type="pct"/>')}${cell(p('b'), '<w:tcW w:w="2500" w:type="pct"/>')}</w:tr></w:tbl>`;
+    const outer = `<w:tbl><w:tblPr><w:tblW w:w="4000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="0"/><w:gridCol w:w="0"/></w:tblGrid><w:tr>${cell(inner + '<w:p/>')}${cell(p('c'))}</w:tr></w:tbl>`;
+    const { doc } = await readDocx(wordFile(`${outer}<w:p/>`));
+    // half of the cell's 100 pt (w:tcW 2000 twentieths), not of the page's 468 pt
+    expect(tablesOf(doc)).toContainEqual([50, 50]);
   });
 });
