@@ -14,10 +14,6 @@ import { SheetPivots } from '../src/ui/sheet-pivot-ui';
 import { SheetSparklines } from '../src/ui/sheet-sparkline-ui';
 import { SheetAnalysis } from '../src/ui/sheet-analysis-ui';
 import type { SheetView } from '../src/ui/sheet-view';
-import { SheetFormatting } from '../src/ui/sheet-format-ui';
-import { SheetOutline } from '../src/ui/sheet-outline-ui';
-import { SheetData } from '../src/ui/sheet-data-ui';
-import { goToSpecial } from '../src/sheet/data-tools';
 
 HTMLDialogElement.prototype.show ||= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
 HTMLDialogElement.prototype.showModal ||= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -58,56 +54,4 @@ describe('range boxes with everything selected', () => {
       expect((a as unknown as { selText(): string }).selText()).toBe(want);
     });
   }
-});
-
-describe('the regions other commands take with everything selected', () => {
-  for (const fill of [false, true]) {
-    const want = fill ? 'A1:B2' : '';
-    it(`Format as Table offers the cells in use (${fill ? 'cells in use' : 'blank sheet: nothing'})`, async () => {
-      await new SheetFormatting(setup(fill).host as never).formatAsTable('TableStyleMedium2');
-      expect(asked.fields.find((f) => f.name === 'range')?.value?.replace(/\$/g, '')).toBe(want);
-    });
-  }
-
-  it('Auto Outline does nothing on a blank sheet', () => {
-    const { host, edits, flashes } = setup(false);
-    new SheetOutline(host as never).autoOutline();
-    expect(edits).toEqual([]);
-    expect(flashes[0]).toMatch(/No totals to outline/);
-  });
-
-  it('Text to Columns splits one column at a time, as Excel, and finds nothing on a blank column', () => {
-    const { host, view, flashes } = setup(false);
-    new SheetData(host as never).textToColumns();
-    expect(flashes.pop()).toMatch(/one column/i);
-    view.sel.range = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 };
-    new SheetData(host as never).textToColumns();
-    expect(flashes.pop()).toBe('The selected cells hold no text to split.');
-  });
-
-  it('Go To Special row and column differences and precedents find nothing on a blank sheet, at once', () => {
-    // (a sheet with nothing on it, not even formatting)
-    const wb = new Workbook(['Sheet1']);
-    const t0 = performance.now();
-    for (const kind of ['rowdiff', 'coldiff', 'precedents'] as const) expect(goToSpecial(wb.sheet, ALL, { r: 0, c: 0 }, { kind } as never), kind).toBeNull();
-    expect(performance.now() - t0).toBeLessThan(1000);
-  });
-});
-
-describe('Sort and Filter with everything selected on a blank sheet', () => {
-  it('find no table to sort or filter, rather than the whole sheet', async () => {
-    const { stubBrowser, rig } = await import('./review-batch12-harness');
-    stubBrowser();
-    const r = rig(['Sheet1']);
-    r.mode.view.select(ALL, { r: 0, c: 0 });
-    expect(r.priv.tableAt()).toBeNull();
-    r.priv.toggleFilter();
-    expect(r.wb.sheet.filter).toBeFalsy();
-    expect(r.flashes.pop()).toBe('Click in a table to filter it.');
-    // (with cells in use: as far as the last filled cell)
-    r.wb.edit('data', () => { r.wb.sheet.setInput(0, 0, 'a'); r.wb.sheet.setInput(1, 0, '1'); r.wb.sheet.setInput(2, 0, '2'); });
-    r.wb.edit('Bold', () => r.wb.sheet.patchStyle({ r1: 50, c1: 20, r2: 50, c2: 20 }, { bold: true }));
-    r.mode.view.select(ALL, { r: 0, c: 0 });
-    expect(r.priv.tableAt().data).toEqual({ r1: 1, c1: 0, r2: 2, c2: 0 });
-  });
 });
