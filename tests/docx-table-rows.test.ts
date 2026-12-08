@@ -150,4 +150,24 @@ describe('drawn tables with cells merged down (#755)', () => {
     expect(spans(drawnTableOf(back.doc))).toEqual(want);
     expect(back.warnings.join(' ')).not.toMatch(/merged down/);
   });
+
+  it('ends a merge at a continuing cell that isn\'t as wide as the merged one, and says so', async () => {
+    const files = unzipSync(await writeDocx(drawnDoc(), deps));
+    // in Word: the cell under the two-column merged one made one column wide, with a cell beside it
+    // (and a cell's text changed, so the table is read from Word's cells)
+    const x = strFromU8(files['word/document.xml']).replace('<w:t>C</w:t>', '<w:t>X</w:t>').replace('<w:t xml:space="preserve">C</w:t>', '<w:t xml:space="preserve">X</w:t>');
+    const trs = [...x.matchAll(/<w:tr>.*?<\/w:tr>/g)].map((m) => m[0]);
+    const under = [...trs[1].matchAll(/<w:tc>.*?<\/w:tc>/g)].map((m) => m[0]);
+    const narrow = under[1].replace('<w:gridSpan w:val="2"/>', '');
+    const beside = '<w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Z</w:t></w:r></w:p></w:tc>';
+    files['word/document.xml'] = strToU8(x.replace(trs[1], trs[1].replace(under[1], narrow + beside)));
+    const back = await readDocx(zipSync(files));
+    const t = drawnTableOf(back.doc);
+    // the cell above isn't carried down into a cell of another width: it stays one row tall, and Z keeps its place
+    expect(t.rows[0][1].rowSpan ?? 1).toBe(1);
+    expect(rt.plainText(t.rows[1][2].runs)).toBe('Z');
+    // (the first column's merge, as wide as its cell, still carries on)
+    expect(t.rows[0][0].rowSpan).toBe(2);
+    expect(back.warnings.join(' ')).toMatch(/merged down/);
+  });
 });

@@ -3383,7 +3383,9 @@ class DocxReader {
     const shades: (string | undefined)[][] = [];
     // cells merged down a column (w:vMerge, as the writer puts them, #755): the cell each grid
     // column's merge started at, while it carries on, as textTable reads them
-    const open = new Map<number, TableCell>();
+    // (a merge carries on only in a cell starting in its column and as wide as its first cell:
+    // another is no part of it, and the merge ends there)
+    const open = new Map<number, { cell: TableCell; span: number }>();
     for (const row of grid) {
       const out: TableCell[] = [];
       const shade: (string | undefined)[] = [];
@@ -3392,15 +3394,16 @@ class DocxReader {
         if (out.length >= cols.length) break;
         const at = out.length;
         shade[at] = c.fill;
-        const top = c.vmerge ? open.get(at) : undefined;
+        const was = c.vmerge ? open.get(at) : undefined;
+        const top = was && was.span === c.span ? was.cell : undefined;
         if (top) top.rowSpan = (top.rowSpan ?? 1) + 1;
         else {
           if (c.vmerge) this.warn('vmerge');
-          for (let k = 0; k < c.span; k++) open.delete(at + k);
+          for (const [k, o] of [...open]) if (k < at + c.span && k + o.span > at) open.delete(k);
         }
         const cell = top ? { runs: [] } : c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - at) } : c.cell;
         out.push(cell);
-        if (c.restart) open.set(at, cell);
+        if (c.restart) open.set(at, { cell, span: c.span });
         for (let k = 1; k < c.span && out.length < cols.length; k++) out.push({ runs: [] });
       }
       for (const k of [...open.keys()]) if (k >= out.length) open.delete(k);
