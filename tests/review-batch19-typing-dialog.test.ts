@@ -59,3 +59,20 @@ describe('F818: Use the Standard List asks before replacing custom replacements'
     expect(prefs.replacements).toEqual(DEFAULT_REPLACEMENTS);
   });
 });
+
+describe('Typing settings info tips', () => {
+  it('leaves out examples that would read the same before and after', () => {
+    make([]);
+    const infos = [...document.querySelectorAll<HTMLElement>('[data-info]')].map((el) => el.dataset.info ?? '');
+    const examples = infos.flatMap((t) => (t.match(/Example: (.*)$/)?.[1] ?? '').split(' · ').filter((p) => p.includes('→')));
+    expect(examples.length).toBeGreaterThan(0);
+    for (const pair of examples) {
+      const [before, after] = pair.split('→').map((x) => x.trim());
+      expect(after).not.toBe(before);
+    }
+    const stereo = document.querySelector<HTMLElement>('input[data-opt=stereo] + span')!;
+    expect(stereo.dataset.info).toContain('italic');
+    expect(stereo.dataset.info).not.toContain('Example');
+  });
+});
+

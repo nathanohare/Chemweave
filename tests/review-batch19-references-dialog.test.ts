@@ -9,6 +9,7 @@
 //   F776: dragging a row that was not picked made the list again inside dragstart.
 //   F778: Add by DOI could add the reference to another file than the one named.
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/ui/ask', () => ({ ask: vi.fn(async () => ({ doi: '10.1000/xyz123' })) }));
@@ -203,5 +204,15 @@ describe('F773: Insert Citation after Manage References', () => {
     box().dispatchEvent(new Event('change', { bubbles: true }));
     d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     expect(await got).toEqual(['b']);
+  });
+});
+
+describe('References window buttons', () => {
+  it('shows a disabled button as dimmed with no pointer', () => {
+    const css = readFileSync('src/app.css', 'utf8');
+    const rule = css.match(/dialog\.refs-dialog button:disabled \{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toMatch(/opacity:\s*\.5/);
+    expect(rule![1]).toMatch(/cursor:\s*default/);
   });
 });

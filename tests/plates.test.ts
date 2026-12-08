@@ -65,6 +65,27 @@ describe('TLC plates and gels', () => {
     });
   });
 
+  it('moves a spot value off a close spot and off the solvent front', () => {
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    // two close spots in one lane, and one spot right under the solvent front
+    const d = { ...newPlate('tlc', doc.style.bondLength), lanes: [{ label: 'A', marks: '0.50, 0.55' }, { label: 'B', marks: '0.98' }] };
+    let id = 0;
+    doc.edit('TLC', () => { id = putPlate(doc, POINTS, d, { x: 0, y: 0 }); });
+    const frame = doc.shapes.get(id)!.frame!;
+    const spots = frame.shapes.map((s) => doc.shapes.get(s)!).filter((s) => s.kind === 'oval');
+    const values = frame.captions.map((c) => doc.captions.get(c)!).filter((c) => c.runs.map((r) => r.text).join('').match(/^0\.\d\d$/));
+    expect(values).toHaveLength(3);
+    const boxes = values.map((v) => POINTS.captionBox(v));
+    const overlaps = (a: { x1: number; y1: number; x2: number; y2: number }, b: { x1: number; y1: number; x2: number; y2: number }) =>
+      a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+    for (const box of boxes) for (const spot of spots) expect(overlaps(box, spot)).toBe(false);
+    expect(overlaps(boxes[0], boxes[1])).toBe(false);
+    const { front } = tlcGeometry(d, { x: 0, y: 0 }, doc.style.bondLength);
+    for (const box of boxes) expect(box.y1 < front && box.y2 > front).toBe(false);
+    for (const box of boxes) expect(box.y1).toBeGreaterThanOrEqual(0);
+  });
+
   it('draws a gel with its marker sizes', () => {
     const doc = new Doc();
     doc.style = { ...ACS_1996 };

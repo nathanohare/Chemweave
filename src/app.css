@@ -1057,7 +1057,7 @@ dialog.ask-compact .ask-form { grid-template-columns: max-content minmax(0, 1fr)
 .para-border-edge { position: absolute; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .para-border-edge::after { content: ''; position: absolute; border-color: currentColor; border-style: dashed; border-width: 0; }
 .para-border-edge[aria-pressed='true'] { color: var(--accent); }
-.para-border-edge[aria-pressed='true']::after { border-style: solid; border-width: 0; }
+.para-border-edge[aria-pressed='true']::after { border-style: solid; }
 .para-border-top, .para-border-bottom, .para-border-between { left: 12px; right: 12px; height: 16px; }
 .para-border-top { top: 0; }
 .para-border-bottom { bottom: 0; }
@@ -2418,6 +2418,7 @@ dialog.periodic-table { position: fixed; inset: max(64px, var(--dlg-top, 0px)) 1
 dialog.refs-dialog { width: min(94vw, 860px); display: flex; flex-direction: column; }
 dialog.refs-dialog:not([open]) { display: none; }
 dialog.refs-dialog > p { margin: 4px 0; max-width: 80ch; }
+dialog.refs-dialog button:disabled { opacity: .5; cursor: default; }
 .refs-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
 .refs-head h2 { margin: 0; }
 .refs-head input { flex: 1 1 200px; max-width: 320px; font: inherit; padding: 4px 8px; }
@@ -3315,7 +3316,9 @@ dialog.animate-dialog .animate-credit { margin: 0 0 8px; font-size: 0.85em; }
 .keep-notices { position: fixed; left: 16px; bottom: 16px; z-index: 61; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 32px)); }
 .keep-notices .keep-notice { position: static; width: auto; }
 dialog.keep-recover, dialog.keep-versions { width: min(92vw, 520px); }
-dialog.keep-choose { width: min(92vw, 360px); }
+dialog.keep-choose { width: min(92vw, 460px); }
+/* Version History's short message for a file not saved yet */
+dialog.keep-choose.keep-choose-narrow { width: min(92vw, 360px); }
 .keep-choose form > p.muted { margin: 4px 0; }
 .keep-list { max-height: 50vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--r-control); padding: 4px; margin: 8px 0; }
 .keep-list-head { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); padding: 6px 6px 2px; }

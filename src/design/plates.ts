@@ -301,9 +301,16 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
     const small = { size: Math.round(doc.style.captionSize * 0.8 * 10) / 10 };
     d.lanes.forEach((lane, k) => {
       const cx = x(k);
-      for (const s of parseMarks(lane.marks)) {
+      const marks = parseMarks(lane.marks);
+      // every spot's box in this lane, so a value is not put on another spot
+      const boxes: Rect[] = marks.map((s) => {
         const rx = r0 * s.size, ry = rx * 0.72;
-        const top = yOf(s.at) - ry, bottom = yOf(Math.max(0, s.at - s.tail)) + ry;
+        return { x1: cx - rx, y1: yOf(s.at) - ry, x2: cx + rx, y2: yOf(Math.max(0, s.at - s.tail)) + ry };
+      });
+      const placed: Rect[] = [];
+      marks.forEach((s, i) => {
+        const rx = r0 * s.size;
+        const { y1: top, y2: bottom } = boxes[i];
         const ink = s.color ?? look.spot;
         if (look.outline) {
           shape({ kind: 'oval', x1: cx - rx, y1: top, x2: cx + rx, y2: bottom, color: ink, dashed: s.strength < 0.6, lineWidth: lw });
@@ -311,10 +318,25 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
           shape({ kind: 'oval', x1: cx - rx, y1: top, x2: cx + rx, y2: bottom, filled: true, fillColor: mix(look.plate, ink, s.strength), color: mix(look.plate, ink, s.strength), lineWidth: 0 });
         }
         if (d.rf) {
-          // Center the value over its spot so it does not run into the next lane.
-          caption(rfText(s.at), { x: cx, y: top - gap * 0.4 }, 'above', { runs: [{ text: rfText(s.at), ...small }] });
+          // Center the value over its spot so it does not run into the next lane; when that would put it
+          // on another spot of the lane, an earlier value, or across the solvent front or the plate's
+          // edge, put it below the spot, or else beside it.
+          const r = caption(rfText(s.at), { x: cx, y: top - gap * 0.4 }, 'above', { runs: [{ text: rfText(s.at), ...small }] });
+          const w = r.x2 - r.x1, h = r.y2 - r.y1;
+          const lines = d.lines ? [front, origin] : [];
+          const clear = (b: Rect) => b.y1 >= at.y && b.y2 <= at.y + d.h
+            && !lines.some((y) => b.y1 < y && b.y2 > y)
+            && ![...boxes.filter((_, j) => j !== i), ...placed].some((o) => b.x1 < o.x2 && b.x2 > o.x1 && b.y1 < o.y2 && b.y2 > o.y1);
+          const below: Rect = { x1: r.x1, y1: bottom + gap * 0.4, x2: r.x2, y2: bottom + gap * 0.4 + h };
+          const beside: Rect = { x1: cx + rx + gap * 0.4, y1: yOf(s.at) - h / 2, x2: cx + rx + gap * 0.4 + w, y2: yOf(s.at) + h / 2 };
+          const best = [r, below].find(clear) ?? beside;
+          if (best !== r) {
+            const id = out.captions[out.captions.length - 1], c = doc.captions.get(id)!;
+            doc.updateCaption(id, { x: c.x + best.x1 - r.x1, y: c.y + best.y1 - r.y1 });
+          }
+          placed.push(best);
         }
-      }
+      });
     });
     let bottom = at.y + d.h + gap * 0.6;
     if (d.labels) {

@@ -122,7 +122,13 @@ export class TypingDialog {
         part.textContent = [...(part.textContent ?? '')].map((c) => digits[c] ?? c).join('');
       }
       const label = example.previousElementSibling as HTMLElement;
-      const text = `Example: ${example.textContent?.trim() ?? ''}`;
+      // A tip is plain text, so an example that only turns bold or italic would read the same on
+      // both sides of the arrow: leave it out (the label's tip already says what changes).
+      const shown = (example.textContent ?? '').trim().split(' · ').filter((pair) => {
+        const [before, after] = pair.split('→');
+        return after === undefined || before.trim() !== after.trim();
+      });
+      const text = shown.length ? `Example: ${shown.join(' · ')}` : '';
       label.dataset.info = [label.dataset.info, text].filter(Boolean).join(' ');
       example.remove();
     }

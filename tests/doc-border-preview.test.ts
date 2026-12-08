@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { DocParagraphUI } from '../src/ui/doc-paragraph-ui';
 
@@ -41,5 +42,13 @@ describe('Borders and Shading preview', () => {
     dialog.querySelector('form')!.requestSubmit();
     await result;
     expect(setSelectedParas).toHaveBeenCalledWith({ border: { between: { style: 'single', w: 0.5, color: '#000000' } }, shade: '#aabbcc' }, 'Borders and Shading');
+  });
+
+  it('draws a selected edge solid without zeroing its width', () => {
+    const css = readFileSync('src/app.css', 'utf8');
+    const rule = css.match(/\.para-border-edge\[aria-pressed='true'\]::after \{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toContain('border-style: solid');
+    expect(rule![1]).not.toMatch(/border-width/);
   });
 });
