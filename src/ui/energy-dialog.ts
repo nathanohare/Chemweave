@@ -209,7 +209,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         <label class="ask-row ask-check" title="Show X-axis label"><input name="xLabel" type="checkbox" /><span>X-axis label</span></label>
         <label class="ask-row ask-check" title="Mark the largest activation barrier on each pathway"><input name="barrier" type="checkbox" /><span data-q="barrier">Max ΔG‡</span></label>
         <label class="ask-row ask-check" title="Mark the overall change from first state to last"><input name="overall" type="checkbox" /><span data-q="overall">Overall ΔG</span></label>
-        <button type="button" class="energy-tool-btn" data-act="span-mode" aria-pressed="false" title="Click two states on the diagram to add an energy span arrow between them">📏 + ΔG Span</button>
+        <button type="button" class="energy-tool-btn" data-act="span-mode" aria-pressed="false" title="Add an arrow for the energy change between two states, chosen on the diagram">📏 + ΔG Span</button>
         <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="60" step="any" aria-label="Width" /> × <input name="h" type="number" min="40" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
         <button type="button" class="energy-drawer-btn" data-act="toggle-style" aria-expanded="false" title="Decimals, molecular geometries, level of theory, fonts, colors and line widths">⚙ Style</button>
       </div>

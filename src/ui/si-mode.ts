@@ -306,7 +306,7 @@ const RIBBON = `
   <div class="rb-panel" data-si-panel="insert" hidden>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, author notes and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
-      <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (click again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
+      <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (choose it again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
     </div><div class="rb-label">Pages</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="import-si" data-ic="get-data" title="Import SI: read a Supporting Information (Word or PDF) and import its general procedures, compounds, sections, figures, tables and references, after checking them in a review window. One step of Undo"><span class="rb-icon">⇩</span>Import SI…</button>
@@ -617,12 +617,12 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="live-preview" data-ic="print-preview" aria-pressed="true" title="Live Preview (Ctrl+Shift+L): the whole SI as it prints, beside the page, with the selected page in view; type in it to change the fields"><span class="rb-icon">◧</span>Live Preview</button>
       <div class="rb-col">
-        <button data-si="view-multiple" aria-pressed="false" title="Multiple Pages: the Live Preview's pages two side by side in each row (click again for one)">Multiple Pages</button>
+        <button data-si="view-multiple" aria-pressed="false" title="Multiple Pages: the Live Preview's pages two side by side in each row (choose it again for one)">Multiple Pages</button>
         <button data-si="show-marks" aria-pressed="false" title="Show/Hide ¶: paragraph marks, spaces and tabs in the Live Preview. They show on screen only, never in print">Show/Hide ¶</button>
         <button data-si="nav-pane" data-ic="nav-pane" aria-pressed="true" title="Navigation Pane: the list of sections and compounds at the left (hide it for more room)">Navigation Pane</button>
       </div>
       <div class="rb-col">
-        <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (click again, or the arrow on the divider, to show the page)">Hide SI Page</button>
+        <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (choose it again, or the arrow on the divider, to show the page)">Hide SI Page</button>
         <label class="rb-check" title="Ruler: the indents and tab stops of the paragraph the cursor is in, above the Live Preview, to drag and click"><input type="checkbox" data-si="view-ruler" /> <span>Ruler</span></label>
       </div>
     </div><div class="rb-label">Show</div></div>
@@ -769,11 +769,11 @@ const RIBBON = `
         </div>
         <div class="rb-pair">
           <span class="rb-split">
-            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; click again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
+            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; choose it again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
             <select class="rb-mini rb-drop" data-si-para="bulletlib" data-list-picker="bullets" title="Bullet Library: the bullet for the selected list items" aria-label="Bullet Library"></select>
           </span>
           <span class="rb-split">
-            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; click again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
+            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; choose it again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
             <select class="rb-mini rb-drop" data-si-para="multilevel" data-list-picker="multilevel" title="Multilevel List: how each level of the selected numbered list is numbered (Increase and Decrease Indent change the level)" aria-label="Multilevel List"></select>
           </span>
           <button class="rb-sq rb-iconbtn" data-si-para="outdent" title="Decrease Indent (a list item: one level out)" aria-label="Decrease Indent">${RIBBON_ICONS['doc-outdent']}</button>

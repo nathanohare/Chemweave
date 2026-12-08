@@ -15,6 +15,8 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { checkDrawing } from '../src/accessibility';
 import { restack } from '../src/editor/stacking';
+import { commandDef } from '../src/commands/registry';
+import { readFileSync } from 'node:fs';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 
 beforeAll(() => {
@@ -136,5 +138,18 @@ describe('Check Accessibility on a slide whose title overlaps a picture', () => 
     expect(rules()).not.toContain('reading-order');
     const xml = await save();
     expect(xml.indexOf('<a:t>Results</a:t>')).toBeLessThan(xml.indexOf('<p:pic>'));
+  });
+});
+
+describe('tooltips of commands that are chosen again to turn them off', () => {
+  it('Mark as Detour says how to put the keyframe back without "click again to undo"', () => {
+    const t = commandDef('keyframe-detour')!.title!;
+    expect(t).not.toMatch(/click/i);
+    expect(t).toMatch(/Restore to Route/);
+  });
+  it('no button tooltip in the ribbons says "click again" (S28: the tooltip describes the command)', () => {
+    for (const f of ['src/ui/font-group.ts', 'src/ui/si-mode.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/title="[^"]*click again/i);
+    expect(readFileSync('src/main.ts', 'utf8')).not.toMatch(/compareBtn\.title = '[^']*click again/i);
+    expect(readFileSync('src/ui/energy-dialog.ts', 'utf8')).not.toMatch(/title="Click two states/);
   });
 });
