@@ -1741,9 +1741,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
   const orig = new Map<string, Entity>();
-  // (a shallow copy, as an undo step keeps: edits replace an entity's parts rather than change them)
+  // (a deep copy, as document-file.ts keeps: an edit that changes an entity's nested parts in place still shows)
   const loaded = new WeakSet<Entity>();
-  const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, { ...e }); loaded.add(e); } } };
+  const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, structuredClone(e)); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
   doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]) };
   doc.allDirty = true;

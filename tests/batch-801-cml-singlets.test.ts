@@ -54,3 +54,15 @@ describe('a carbene that another program saved again', () => {
     expect(readCml(every)!.atoms.map((a) => a.radical)).toEqual([undefined, undefined]);
   });
 });
+
+describe('a CDXML file\'s kept originals (from the #1003 reviews)', () => {
+  it('are copies of their own: an edit made in place to a caption\'s text is still saved', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const file = '<?xml version="1.0"?><CDXML><page id="1"><t id="5" p="10 20"><s font="3" size="10" face="0">Aspirin</s></t></page></CDXML>';
+    const { doc } = readCdxml(file);
+    const cap = [...doc.captions.values()][0];
+    cap.runs[0].text = 'Salicylic acid';
+    expect(writeCdxml(doc)).toContain('Salicylic acid');
+  });
+});
