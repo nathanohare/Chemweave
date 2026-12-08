@@ -14,7 +14,7 @@ import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGr
  * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
  * P(OMe)3 or dppf, the S of SMe2).
  */
-export function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -25,12 +25,37 @@ export function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
   const d: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
   let changed = false;
   const given = new Set<number>();
+  // carbon monoxide, Fe(CO)5: M←C⁻≡O⁺, as a lone CO label on a metal is to the engine (a file gets
+  // the same, with a coordination bond, which any reader takes: M–C≡O with a neutral O is refused)
+  const carbonyl = new Set<number>();
   g.atoms.forEach((a, i) => {
-    if (a.hCount !== undefined || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
+    if (a.z !== 6 || a.dummy || a.charge || a.hCount !== undefined) return;
+    const mine = bonds.filter((b) => b.a === i || b.b === i);
+    const off = mine.filter((b) => !metal(other(b, i)));
+    if (off.length !== 1 || off[0].order !== 2 || off.length === mine.length) return;
+    const o = other(off[0], i);
+    if (g.atoms[o].z !== 8 || g.atoms[o].charge || bonds.some((b) => (b.a === o || b.b === o) && b !== off[0])) return;
+    carbonyl.add(i);
+    d.atoms[i].hCount = 0;
+    d.atoms[i].charge = -1;
+    d.atoms[o].charge = 1;
+    for (const b of d.bonds) if ((b.a === i && b.b === o) || (b.a === o && b.b === i)) b.order = 3;
+    given.add(i);
+    changed = true;
+  });
+  g.atoms.forEach((a, i) => {
+    if (carbonyl.has(i) || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
     const mine = bonds.filter((b) => b.a === i || b.b === i);
     if (!mine.some((b) => metal(other(b, i)))) return;
     const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
     const all = mine.reduce((s, b) => s + b.order, 0);
+    // (NH3, H2O written with their hydrogens: whole molecules already, so the bond to the metal is
+    // their lone pair)
+    if (a.hCount !== undefined) {
+      if (a.hCount > 0 && implicitHydrogens(a.z, own + a.hCount, a.charge) === 0 && implicitHydrogens(a.z, all + a.hCount, a.charge) === 0
+        && implicitHydrogens(a.z, own, a.charge) === a.hCount) { given.add(i); changed = true; }
+      return;
+    }
     if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {
       d.atoms[i].hCount = 0;
       given.add(i);
@@ -56,10 +81,13 @@ export function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
     given.add(i);
     changed = true;
   });
-  // the lone pair's bond to the metal is dative, which has no valence of its own and isn't
-  // written in a SMILES (as a drawn dative bond isn't): kept, it would give the en's N four
-  // bonds and the COD's carbon five, which the chemistry engine refuses
-  d.bonds = d.bonds.filter((b) => !((given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a))));
+  // the lone pair's bond to the metal is dative, which has no valence of its own: the engine gets
+  // none (as for a drawn dative bond; kept, it would give the en's N four bonds and the COD's
+  // carbon five, which the engine refuses), and a file a coordination bond from the atom giving it
+  // (BIOVIA CTfile Formats, V3000 bond type 9), as a drawn dative bond is written
+  const dative = (b: { a: number; b: number }) => (given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a));
+  if (opts.files) d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
+  else d.bonds = d.bonds.filter((b) => !dative(b));
   return changed ? d : null;
 }
 

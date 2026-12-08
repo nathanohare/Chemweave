@@ -8,8 +8,9 @@ import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, type MiniGrap
 import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { graphSmiles } from './group-smiles';
 
-export { groupFormula };
 import { ligandByAbbr } from './ligands';
+
+export { groupFormula };
 
 /** Full names of the common abbreviations (IUPAC substituent names where there is one). */
 export const GROUP_NAMES: Record<string, string> = {

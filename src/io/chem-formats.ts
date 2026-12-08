@@ -571,14 +571,21 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[]): MiniGraph
 }
 
 /**
- * Whether a group in a file is the label read as `g`: as written there with a bond from each
- * neutral ligand to its metal (older files, other programs), or as the molfile writer writes it
- * now, with those bonds dative and left out (PdCl2(dppe), PtCl2(en)).
+ * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
+ * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
+ * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
  */
 function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
   if (sameGroupAsLabel(g, mol, ids, ext, head, near)) return true;
-  const given = givenPairs(g, label);
-  return !!given && sameGroupAsLabel(given, mol, ids, ext, head, near);
+  const given = givenPairs(g, label, { files: true });
+  if (!given) return false;
+  // (the coordination bonds matched as bonds, then set aside on both sides: they take no valence)
+  const inGroup = new Set(ids);
+  const fileDative = near.filter((b) => b.dative && inGroup.has(b.a) && inGroup.has(b.b));
+  const metalAt = (k: number) => isMetal(elementNumber(mol.atoms[k]?.sym ?? '') ?? 0);
+  if (fileDative.length !== given.bonds.filter((b) => b.order === 9).length || fileDative.some((b) => metalAt(b.a) === metalAt(b.b))) return false;
+  const bare: MiniGraph = { atoms: given.atoms, bonds: given.bonds.filter((b) => b.order !== 9) };
+  return sameGroupAsLabel(bare, mol, ids, ext, head, near.filter((b) => !fileDative.includes(b)));
 }
 
 /**

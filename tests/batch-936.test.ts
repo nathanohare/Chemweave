@@ -8,7 +8,8 @@ import { Doc } from '../src/model';
 import { labelTip } from '../src/chem/label-tip';
 import { readSpecies } from '../src/chem/species';
 import { groupFormula } from '../src/chem/label-tip';
-import { stereoSig } from '../src/editor/attached';
+import { descriptorSig, descriptorSigNow, stereoSig } from '../src/editor/attached';
+import { POINTS } from '../src/editor/arrange';
 
 // Formulas of the free ligands, from PubChem: 1,2-bis(diphenylphosphino)ethane C26H24P2,
 // ethylenediamine C2H8N2, triphenylphosphine C18H15P, 1,5-cyclooctadiene C8H12. Each complex is
@@ -25,23 +26,29 @@ describe('a drawn metal label with neutral ligands keeps the ligands\' hydrogens
     expect(labelTip('Pd(PPh3)Cl', [1])?.formula).toBe('C18H15ClPPd');
   });
   it('gives the chemistry engine and files the free ligands\' hydrogens', async () => {
+    // (each label bonded to a methyl, whose three H are counted too; ammonia NH3 and carbon
+    // monoxide CO, PubChem CIDs 222 and 281; the (CH2)n chains as in ethyl butanoate C6H12O2,
+    // CID 7762, and ethylbenzene C8H10, CID 7500, less the H the metal takes)
     const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
-    const want: [string, number][] = [['PtCl2(en)', 8], ['PdCl2(PPh3)2', 30], ['PdCl2(dppe)', 24], ['Ni(COD)2', 24]];
+    const want: [string, number][] = [['PtCl2(en)', 8], ['PdCl2(PPh3)2', 30], ['PdCl2(dppe)', 24], ['Ni(COD)2', 24],
+      ['PtCl(NH3)2', 6], ['Fe(CO)4', 0], ['Zn(CH2)3CO2Et', 11], ['Mg(CH2)2Ph', 9]];
     for (const [label, h] of want) {
       for (const files of [false, true]) {
         const d = new Doc();
-        d.bulk(() => { const a = d.addAtom(0, 0, 6); d.updateAtom(a.id, { label }); });
+        d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label }); d.addBond(me.id, x.id, 1); });
         const m = RD.get_mol(toMolfile(d, new Set(d.atoms.keys()), '', { files }).molblock);
-        expect(m, label).toBeTruthy();
+        const why = `${label}${files ? ' in a file' : ''}`;
+        expect(m, why).toBeTruthy();
         try {
-          // (a V2000 atom line has its symbol in columns 32-34)
-          expect((m.add_hs().match(/^.{31}H /gm) ?? []).length, `${label}${files ? ' in a file' : ''}`).toBe(h);
+          // (an H atom line: V2000 has its symbol in columns 32-34, V3000 after the atom's number)
+          const all = m.add_hs();
+          expect((all.match(/^.{31}H /gm) ?? []).length + (all.match(/^M {2}V30 \d+ H /gm) ?? []).length, why).toBe(h + 3);
         } finally { m.delete(); }
       }
     }
   }, 30000);
   it('reads such a label back from a file as the label (round trip)', () => {
-    for (const label of ['PtCl2(en)', 'PdCl2(PPh3)2', 'CH2PdCl2(dppe)']) {
+    for (const label of ['PtCl2(en)', 'PdCl2(PPh3)2', 'CH2PdCl2(dppe)', 'Fe(CO)4', 'PtCl(NH3)2', 'Zn(CH2)3CO2Et']) {
       const d = new Doc();
       d.bulk(() => { const a = d.addAtom(0, 0, 6), b = d.addAtom(30, 0, 6); d.updateAtom(b.id, { label }); d.addBond(a.id, b.id, 1); });
       const back = readMolfile(toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock);
@@ -59,25 +66,54 @@ describe('RhCl(COD) in capitals read as a formula (from #928)', () => {
 });
 
 describe('a stereo signature tells like centres apart by where they sit (from #928)', () => {
-  /** 1,2,3,4,5,6-hexachlorocyclohexane with each Cl wedged (1) or hashed (−1), in ring order. */
-  const hch = (faces: number[]): Doc => {
-    const d = new Doc();
+  /** A 1,2,…,n-polychlorocycloalkane with each Cl wedged (1) or hashed (−1), in ring order; `turned`: drawn as on the back of the page. */
+  const ring = (faces: number[], turned = false): Doc => {
+    const d = new Doc(), n = faces.length, sx = turned ? -1 : 1;
     d.bulk(() => {
-      const ring = faces.map((_, i) => d.addAtom(30 * Math.cos((i * Math.PI) / 3), 30 * Math.sin((i * Math.PI) / 3)).id);
-      ring.forEach((id, i) => d.addBond(id, ring[(i + 1) % 6], 1));
+      const at = faces.map((_, i) => d.addAtom(sx * 30 * Math.cos((i * 2 * Math.PI) / n), 30 * Math.sin((i * 2 * Math.PI) / n)).id);
+      at.forEach((id, i) => d.addBond(id, at[(i + 1) % n], 1));
       faces.forEach((f, i) => {
-        const cl = d.addAtom(60 * Math.cos((i * Math.PI) / 3), 60 * Math.sin((i * Math.PI) / 3), 17).id;
-        d.addBond(ring[i], cl, 1, f > 0 ? 'wedge' : 'hashWedge');
+        const cl = d.addAtom(sx * 60 * Math.cos((i * 2 * Math.PI) / n), 60 * Math.sin((i * 2 * Math.PI) / n), 17).id;
+        d.addBond(at[i], cl, 1, f > 0 ? 'wedge' : 'hashWedge');
       });
     });
     return d;
   };
+  const sig = (d: Doc) => stereoSig(d, new Set(d.atoms.keys()));
   it('three up then three down is not the alternating isomer', () => {
-    const a = hch([1, 1, 1, -1, -1, -1]), b = hch([1, -1, 1, -1, 1, -1]);
-    expect(stereoSig(a, new Set(a.atoms.keys()))).not.toBe(stereoSig(b, new Set(b.atoms.keys())));
+    expect(sig(ring([1, 1, 1, -1, -1, -1]))).not.toBe(sig(ring([1, -1, 1, -1, 1, -1])));
   });
   it('the same drawing turned round the ring keeps its signature', () => {
-    const a = hch([1, 1, 1, -1, -1, -1]), b = hch([-1, 1, 1, 1, -1, -1]);
-    expect(stereoSig(a, new Set(a.atoms.keys()))).toBe(stereoSig(b, new Set(b.atoms.keys())));
+    expect(sig(ring([1, 1, 1, -1, -1, -1]))).toBe(sig(ring([-1, 1, 1, 1, -1, -1])));
+  });
+  it('the α isomer is not its mirror image, and the page turned over with every wedge flipped is the same', () => {
+    // α-1,2,3,4,5,6-hexachlorocyclohexane, the chiral one (PubChem CID 727): two up, one down,
+    // one up, two down round the ring
+    const alpha = [1, 1, -1, 1, -1, -1];
+    expect(sig(ring(alpha))).not.toBe(sig(ring(alpha.map((f) => -f))));
+    expect(sig(ring(alpha))).toBe(sig(ring(alpha.map((f) => -f), true)));
+  });
+  it('no two stereoisomers of a polychlorocycloalkane share a signature, rings of 4 to 7', async () => {
+    // the isomers told apart by the chemistry engine (RDKit), each drawing as written
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    for (let n = 4; n <= 7; n++) {
+      const isomerOf = new Map<string, string>();
+      for (let m = 0; m < 1 << n; m++) for (const turned of [false, true]) {
+        const d = ring(Array.from({ length: n }, (_, i) => ((m >> i) & 1 ? 1 : -1)), turned);
+        const mol = RD.get_mol(toMolfile(d, new Set(d.atoms.keys())).molblock);
+        const smiles = mol.get_smiles();
+        mol.delete();
+        const s = sig(d);
+        expect(isomerOf.get(s) ?? smiles, `ring of ${n}`).toBe(smiles);
+        isomerOf.set(s, smiles);
+      }
+    }
+  }, 60000);
+  it('takes up a name saved before like centres were told apart, while the drawing is as it was', () => {
+    const d = ring([1, 1, 1, -1, -1, -1]);
+    const ids = new Set(d.atoms.keys());
+    const a = { role: 'descriptors' as const, atoms: [...ids], side: 'below' as const, gap: 4, shift: 0, show: ['name' as const], sig: descriptorSig(d, ids, POINTS, [], true, false, 'v2') };
+    expect(descriptorSigNow(d, a, ids, POINTS, []).current).toBe(true);
+    expect(a.sig).toBe(descriptorSig(d, ids, POINTS, [], true));
   });
 });

@@ -242,7 +242,9 @@ export function drawnGraphSig(doc: Doc, atoms: Set<number>): string {
  * `olderStereo` works it out as it was before it held a wedge's sense at a centre with like
  * neighbours and the H-dots, to check a signature saved then (descriptorSigNow).
  */
-export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): string {
+export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = false): string {
+  // ('v2': as it was before like centres were told apart by where they sit, coordinators #936)
+  const olderStereo = older === true;
   const ids = [...atoms].filter((id) => doc.atoms.has(id));
   // a ring drawn as a chair or boat shows its configuration by its shape and depths: read as the
   // chemistry engine is shown it, flat with wedges (flatStandIn), so mirroring the chair counts
@@ -266,7 +268,7 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
   }
   const parts: string[] = [];
   // (each centre's own part, with the face its wedge or hash gives, for telling apart like centres below)
-  const centres: { id: number; part: string; sense: 'up' | 'down' }[] = [];
+  const centres: { id: number; far: number; part: string; sense: 'up' | 'down' }[] = [];
   for (const drawn of doc.bonds.values()) {
     if (!atoms.has(drawn.a1) || !atoms.has(drawn.a2)) continue;
     const b = shown(drawn);
@@ -287,7 +289,7 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
       const even = !olderStereo && order.every((r, i) => r === order[order.length - 1 - i]);
       const part = `s:${rank.get(ca.id)}:${rank.get(far)}:${order.join(',')}${even ? `:${sense}` : ''}`;
       parts.push(part);
-      centres.push({ id: ca.id, part, sense });
+      centres.push({ id: ca.id, far, part, sense });
     } else if (b.order === 2 && b.display !== 'wavy') {
       // (a crossed double bond, drawn wavy, has no geometry to keep)
       const p = { id: b.a1, ...at(b.a1) }, q = { id: b.a2, ...at(b.a2) };
@@ -312,24 +314,39 @@ export function stereoSig(doc: Doc, atoms: Set<number>, olderStereo = false): st
     parts.push(`h:${rank.get(id)}:${h}:${turns[0] ?? ''}`);
   }
   // Like centres with like parts (the six of a hexachlorocyclohexane) are told apart only by where
-  // they sit: for each two of them one or two bonds apart, whether their wedges give the same
-  // face, so three up then three down is not alternating. Only where parts repeat, so other
-  // structures keep the signatures saved before (coordinators #936)
-  if (!olderStereo) {
+  // they sit, so three up then three down is not alternating, and the α isomer is not its mirror
+  // image. Only where parts repeat (coordinators #936)
+  if (older === false) {
     const count = new Map<string, number>();
     for (const c of centres) count.set(c.part, (count.get(c.part) ?? 0) + 1);
-    const like = centres.filter((c) => count.get(c.part)! > 1);
-    const near = (p: number, q: number) => nbrs(p).some((x) => x.n === q || nbrs(x.n).some((y) => y.n === q));
-    for (let i = 0; i < like.length; i++) for (let j = i + 1; j < like.length; j++) {
-      const [p, q] = [like[i], like[j]];
-      if (p.id === q.id || !near(p.id, q.id)) continue;
-      const steps = nbrs(p.id).some((x) => x.n === q.id) ? 1 : 2;
-      parts.push(`n${steps}:${[rank.get(p.id), rank.get(q.id)].sort().join(',')}:${p.sense === q.sense ? 'same' : 'other'}`);
+    // (one centre with two stereo bonds has no one wedge to measure from: left out)
+    const seen = new Map<number, number>();
+    for (const c of centres) seen.set(c.id, (seen.get(c.id) ?? 0) + 1);
+    const like = new Map(centres.filter((c) => count.get(c.part)! > 1 && seen.get(c.id) === 1).map((c) => [c.id, c]));
+    const side = (p: typeof centres[number], q: number): number => {
+      const o = at(p.id), f = at(p.far), t = at(q);
+      const turn = Math.sign((f.x - o.x) * (t.y - o.y) - (f.y - o.y) * (t.x - o.x));
+      return turn * (p.sense === 'up' ? 1 : -1);
+    };
+    // each centre's like centres a bond or two away, by the side of its wedge they are on (turned
+    // by the wedge's sense, so the page turned over with every wedge flipped reads the same) and
+    // whether their wedges give the same face: one part for the centre, as the whole of it
+    for (const p of like.values()) {
+      const seenAt: string[] = [];
+      for (const x of nbrs(p.id)) {
+        const s = side(p, x.n);
+        const q1 = like.get(x.n);
+        if (q1) seenAt.push(`${s}:1:${p.sense === q1.sense ? 'same' : 'other'}`);
+        for (const y of nbrs(x.n)) {
+          const q2 = y.n !== p.id ? like.get(y.n) : undefined;
+          if (q2) seenAt.push(`${s}:2:${p.sense === q2.sense ? 'same' : 'other'}`);
+        }
+      }
+      if (seenAt.length) parts.push(`n:${rank.get(p.id)}:${seenAt.sort().join(',')}`);
     }
   }
-  // (worked out this way it is marked so, so a signature saved now never matches the older way's
-  // for a structure edited since, as one given its first H-dot: descriptorSigNow)
-  if (!olderStereo) parts.push('v:2');
+  if (older === false) parts.push('v:3');
+  else if (older === 'v2') parts.push('v:2');
   return hashText(parts.sort().join('|'));
 }
 
@@ -358,7 +375,7 @@ export function showsName(a: Pick<Attachment, 'show'>): boolean {
  * works the stereochemistry out as it was before it held a wedge's sense at a centre with like
  * neighbours and the H-dots (stereoSig).
  */
-export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo = false): string {
+export function descriptorSig(doc: Doc, atoms: Set<number>, m?: Measure, groups?: RepeatGroup[], withStereo = false, legacy = false, olderStereo: boolean | 'v2' = false): string {
   const w = weighInputs(doc, atoms, m, groups);
   const more: string[] = [];
   const ionAtoms = [...w.atoms].filter((id) => !atoms.has(id));
@@ -406,6 +423,12 @@ export function descriptorSigNow(doc: Doc, a: Attachment, atoms: Set<number>, m?
   // matches). A trade-off: a name saved then for the other isomer (cis kept after a wedge was
   // flipped) matches that older signature too, so it is taken up as current and stays until the
   // structure is next changed; the other way, every name saved before would be marked out of date at once
+  // (one saved before like centres were told apart by where they sit, coordinators #936: the same
+  // trade-off, for a name saved then for another isomer of a structure with like centres)
+  if (named && a.sig !== undefined && a.sig === descriptorSig(doc, atoms, m, groups, true, false, 'v2')) {
+    a.sig = sig;
+    return { sig, current: true };
+  }
   if (named && a.sig !== undefined) {
     for (const legacy of [false, true]) {
       if (a.sig === descriptorSig(doc, atoms, m, groups, true, legacy, true)) {

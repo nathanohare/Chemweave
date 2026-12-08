@@ -1626,9 +1626,18 @@ class LabelBuilder {
     // goes on from its first; one that starts the label is joined to the structure as written)
     const [join, end] = it.rev && b >= 0 && head >= 0 ? [tail, head] : [0, tail];
     // (CH2)3 links a chain; (OH)2, (CH3)2, (Ph)3 and (Cl)2 branch from the atom before.
-    // (after a metal, a group in brackets is one of its ligands, each copy on the metal:
-    // PdCl2(PPh3)2, Pd(PPh3)Cl, not a P–P chain)
-    const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy;
+    // (after a metal, a group in brackets that is a whole molecule, giving the metal a lone pair,
+    // is one of its ligands, each copy on the metal: PdCl2(PPh3)2, Pd(PPh3)Cl, not a P–P chain; so
+    // is carbon monoxide, Fe(CO)5. A group with free valence of its own, (CH2)3 in Zn(CH2)3CO2Et,
+    // still links a chain)
+    const whole = () => sub.g.atoms.every((a, i) => {
+      if (sub.body.has(i) || a.dummy) return true;
+      const low = lowestValence(a.z, a.charge);
+      return low !== undefined && sub.used(i) >= low;
+    });
+    const co = n === 2 && sub.g.bonds.length === 1 && sub.g.bonds[0].order === 2 && !it.charge
+      && sub.g.atoms[0].z === 6 && sub.g.atoms[1].z === 8 && sub.g.atoms[0].hCount === undefined && !sub.g.atoms[0].charge;
+    const onMetal = b >= 0 && isMetal(this.g.atoms[b].z) && !this.g.atoms[b].dummy && (co || whole());
     const chain = !it.hang && !onMetal && (b < 0 || (open >= 2 && !(n === 1 && oneBond(only.z))));
     if (this.g.atoms.length + n * it.count > MAX_LABEL_ATOMS) throw new TooBig();
     for (let r = 0; r < it.count; r++) {
