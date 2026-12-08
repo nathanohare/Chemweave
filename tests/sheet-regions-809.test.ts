@@ -62,9 +62,17 @@ describe('the regions other commands take with everything selected', () => {
   it('Go To Special row and column differences and precedents find nothing on a blank sheet, at once', () => {
     // (a sheet with nothing on it, not even formatting)
     const wb = new Workbook(['Sheet1']);
+    // (looking at a sheet's cells one by one, as the code before the fix did, would take hours: stop it
+    // after a million looks, so the test fails at once there rather than never ending)
+    let looks = 0;
+    const tooMany = () => { if (++looks > 1_000_000) throw new Error('looked at every cell of the sheet'); };
+    const cell = wb.sheet.cell.bind(wb.sheet), get = wb.sheet.values.get.bind(wb.sheet.values);
+    vi.spyOn(wb.sheet, 'cell').mockImplementation((r, c) => { tooMany(); return cell(r, c); });
+    vi.spyOn(wb.sheet.values, 'get').mockImplementation((k) => { tooMany(); return get(k); });
     const t0 = performance.now();
     for (const kind of ['rowdiff', 'coldiff', 'precedents'] as const) expect(goToSpecial(wb.sheet, ALL, { r: 0, c: 0 }, { kind } as never), kind).toBeNull();
     expect(performance.now() - t0).toBeLessThan(1000);
+    vi.restoreAllMocks();
   });
 });
 

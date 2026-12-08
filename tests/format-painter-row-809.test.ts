@@ -76,6 +76,14 @@ describe('Format Painter with cells formatted on their own, or columns that alte
       const s = wb.sheet;
       wb.edit('Borders', () => { for (let i = 0; i < 300; i++) s.patchStyle({ r1: i, c1: 0, r2: i, c2: 0 }, border); });
       const block = s.copy({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 });
+      // (a cell made for each bordered cell in every column, as the code before the fix did, takes
+      // minutes here: stop it after 100,000 cells, so the test fails at once there)
+      let made = 0;
+      const setCell = s.setCell.bind(s);
+      const spy = vi.spyOn(s, 'setCell').mockImplementation((...a: Parameters<typeof s.setCell>) => {
+        if (++made > 100_000) throw new Error('made a cell for every bordered cell in every column');
+        return setCell(...a);
+      });
       const t0 = performance.now();
       // (row 0: whole columns, every column; row 4: the whole row 5 clicked)
       wb.edit('Format Painter', () => paintCells(s, block, { r1: row, c1: 0, r2: row ? row : MAX_ROWS - 1, c2: MAX_COLS - 1 }));
@@ -90,6 +98,7 @@ describe('Format Painter with cells formatted on their own, or columns that alte
       }
       // (row 5 down: the rows above keep their look)
       if (row) expect(s.styleAt(2, 9000)?.borders).toBeUndefined();
+      spy.mockRestore();
       const t1 = performance.now();
       wb.undo();
       expect(performance.now() - t1).toBeLessThan(500);
