@@ -1620,7 +1620,11 @@ class CdxmlWriter {
     if (renamed.size) this.renameRefs(renamed);
   }
 
-  /** What names an element by id (a reaction step's lists, a represent, a calculated property, a bracketed group) follows elements whose ids were changed (old id → new). */
+  /**
+   * What names an element by id (a reaction step's lists, a represent, a calculated property, a
+   * bracketed group, any object's SupersededBy) follows elements whose ids were changed (old id →
+   * new). This program's own tags that hold ids in their JSON are not changed here.
+   */
   private renameRefs(renamed: Map<string, string>): void {
     const swap = (e: Element, name: string) => {
       const v = e.getAttribute(name);
@@ -1629,6 +1633,7 @@ class CdxmlWriter {
       if (list.some((x) => renamed.has(x))) e.setAttribute(name, list.map((x) => renamed.get(x) ?? x).join(' '));
     };
     for (const e of descendants(this.root)) {
+      swap(e, 'SupersededBy');
       if (e.nodeName === 'step') for (const at of Array.from(e.attributes)) { if (at.name.startsWith('ReactionStep')) swap(e, at.name); }
       else if (e.nodeName === 'represent') swap(e, 'object');
       else if (e.nodeName === 'chemicalproperty') { swap(e, 'BasisObjects'); swap(e, 'ChemicalPropertyDisplayID'); }
