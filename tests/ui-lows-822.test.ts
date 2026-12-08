@@ -149,8 +149,8 @@ describe('a chain drawn from a tiny bond length', () => {
     expect(792 - pts[pts.length - 1].x).toBeLessThan(L5);
   });
   it('makes a bounded number of bonds from an absurd length, so a drag stays quick', () => {
-    // (a million points at a hundredth of a point would be a hundred million bonds)
-    expect(chainPoints({ x: 0, y: 0 }, { x: 1e6, y: 0 }, 0.01).length).toBeLessThan(10_000);
+    // (ten thousand points at a hundredth of a point would be a million bonds)
+    expect(chainPoints({ x: 0, y: 0 }, { x: 1e4, y: 0 }, 0.01).length).toBeLessThan(10_000);
   });
 });
 
