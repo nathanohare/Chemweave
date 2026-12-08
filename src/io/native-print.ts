@@ -12,6 +12,7 @@
 // checker, end-of-paragraph marks and extension lists. (PowerPoint's and Word's saves of the files
 // in the test bench give the same prints as the files written here.)
 
+import { parseNoDoctype } from './xml';
 import { NS, kid, kids } from './ooxml';
 import { readChartXml } from './xlsx-chart';
 import type { Chart } from '../sheet/chart';
@@ -267,7 +268,7 @@ export function chartPrintMatches(stored: string, got: { print: string; legacyPr
 /** chartPrint of a chart part written here (its XML), or '' when it doesn't read. */
 export function chartPrintXml(xml: string, w: number, h: number): string {
   try {
-    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const doc = parseNoDoctype(xml);
     if (doc.getElementsByTagName('parsererror').length) return '';
     const got = readChartXml(doc, { row: 0, col: 0, dx: 0, dy: 0 }, w, h, 0);
     return got ? chartPrint(got.chart) : '';

@@ -433,6 +433,8 @@ export function molfileProblems(text: string): string[] {
   if (!lines.some((l) => l.startsWith('M  END'))) return ['Structure: the molfile has no "M  END" line.'];
   // (a V2000 bond count that isn't a whole number, 3x or 2e1, is read differently by each program:
   // said, rather than guessed at)
+  // (the atom count first, so the person is pointed at the field that's damaged; review of PR #1085)
+  if (!v30 && !/^ *\d+$/.test(counts.slice(0, 3))) return ['Structure: the molfile\'s counts line (line 4) has an atom count that isn\'t a whole number.'];
   const c = v30 ? null : v2000Counts(counts);
   if (!v30 && (!c || c.bonds === null)) return ['Structure: the molfile\'s counts line (line 4) has a bond count that isn\'t a whole number.'];
   const n = v30 ? Number(v30[1]) : Number(counts.slice(0, 3));

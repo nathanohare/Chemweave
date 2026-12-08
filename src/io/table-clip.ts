@@ -99,8 +99,16 @@ export function parseHtmlTable(html: string): PastedRows | null {
  */
 function withinCells(rows: PastedRows): PastedRows {
   const cut = rows.map((r) => (r.length > MAX_PASTE_COLS ? r.slice(0, MAX_PASTE_COLS) : r));
-  const widest = cut.reduce((n, r) => Math.max(n, r.length), 1);
-  return cut.slice(0, Math.max(1, Math.floor(MAX_PASTE_CELLS / widest)));
+  // (the rows from the top while they fit, counted as wide as the widest of those kept: one wide row
+  // late in the table ends it there, rather than cutting the narrow rows before it; review of PR #1085)
+  let widest = 1, n = 0;
+  for (const r of cut) {
+    const w = Math.max(widest, r.length);
+    if (n > 0 && (n + 1) * w > MAX_PASTE_CELLS) break;
+    widest = w;
+    n++;
+  }
+  return cut.slice(0, Math.max(1, n));
 }
 
 /** Tab-separated text (as Excel copies cells) as rows of cells, or null for text without tabs. */
@@ -210,7 +218,8 @@ export function hasMolfile(text: string, cell = false): boolean {
   if (!(cell ? /^M +END\b/m : /^M {2}END\b/m).test(text)) return false;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   for (let i = cell ? 0 : 3; i < lines.length - 1; i++) {
-    if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i])) continue;
+    // (a counts line with a damaged bond count, " 3 2x", is still one, as the molfile reader takes it; review of PR #1085)
+    if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i]) && !/^[ \d]{3}.{3}[\d ]*V2000 *$/.test(lines[i])) continue;
     const next = lines[i + 1];
     if (!/^ *-?\d+\.\d+ +-?\d+\.\d+ +-?\d+\.\d+ +\S/.test(next) && !(cell ? /^M +(?:V30|END)\b/ : /^M {2}(?:V30|END)\b/).test(next)) continue;
     for (let k = i + 1; k < lines.length; k++) if (end.test(lines[k])) return true;

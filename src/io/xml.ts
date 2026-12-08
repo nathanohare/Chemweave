@@ -39,13 +39,17 @@ export function withoutDoctype(text: string): string {
   // the app before it was refused (review F626).
   // (found in the text itself, never in a lower-cased copy, whose length can differ: İ becomes two
   // characters; review of batch 03)
-  const find = /<!doctype/gi;
+  // (comments and CDATA sections are stepped over whole: "<!DOCTYPE x>" or "<!ENTITY" written as text
+  // in one is text, kept as it is; review of PR #1085)
   const parts: string[] = [];
-  let from = 0;
-  for (let m = find.exec(text); m; find.lastIndex = from, m = find.exec(text)) {
-    const at = m.index;
-    parts.push(text.slice(from, at));
-    let i = at + 9, inSubset = false, end = -1;
+  let from = 0, at = 0;
+  for (let lt = text.indexOf('<!', at); lt >= 0; lt = text.indexOf('<!', at)) {
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) break; at = e + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) break; at = e + 3; continue; }
+    if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
+    if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
+    parts.push(text.slice(from, lt));
+    let i = lt + 9, inSubset = false, end = -1;
     while (i < text.length) {
       const c = text[i];
       if (inSubset) {
@@ -56,13 +60,11 @@ export function withoutDoctype(text: string): string {
       i++;
     }
     if (end < 0) throw refuse();
-    from = end + 1;
+    from = at = end + 1;
   }
-  if (!from) { if (/<!ENTITY/i.test(text)) throw refuse(); return text; }
+  if (!from) return text;
   parts.push(text.slice(from));
-  const out = parts.join('');
-  if (/<!(?:DOCTYPE|ENTITY)/i.test(out)) throw refuse();
-  return out;
+  return parts.join('');
 }
 
 /**

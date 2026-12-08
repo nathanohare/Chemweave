@@ -228,7 +228,12 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   const na = parseInt(counts.slice(0, 3), 10);
   const c = v2000Counts(counts);
   if (!c || !Number.isFinite(na) || na < 0) return null;
-  const nb = c.bonds ?? v2000Lines(lines, start)?.bonds.length ?? 0;
+  // (with a damaged bond count, an atom count that isn't a plain whole number, 2.5 or 1e2, is read
+  // differently by each reader: not read at all; review of PR #1085)
+  if (c.bonds === null && !/^ *\d+$/.test(counts.slice(0, 3))) return null;
+  const guess = c.bonds === null ? v2000Lines(lines, start) : null;
+  // (the bond lines there are, those skipped for naming an atom past the count among them)
+  const nb = c.bonds ?? (guess ? guess.bonds.length + guess.skipped : 0);
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
   for (let i = 0; i < na; i++) {

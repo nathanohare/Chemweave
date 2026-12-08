@@ -2135,6 +2135,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const at = row.hasAttribute('r') ? Number(row.getAttribute('r')) - 1 : rowNo + 1;
         // (a row number past the sheet's last row, 1,048,576, or not a whole number is a damaged
         // row, left out: hiding every row up to a 1e400th would never end)
+        // (the cursor still moves past it, so a following row with no number isn't put back up the sheet; review of PR #1085)
+        if (Number.isInteger(at) && at >= MAX_ROWS) rowNo = at;
         if (!Number.isInteger(at) || at < 0 || at >= MAX_ROWS) { notKept.add(Number.isInteger(at) && at >= MAX_ROWS ? 'rows numbered past the end of the sheet' : 'rows with a damaged row number'); continue; }
         rowNo = at;
         const r = rowNo;
@@ -2635,7 +2637,10 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         r2 = R.r1 + rows - 1;
         c2 = R.c1 + width - 1;
         linksLeft -= rows * width;
-        for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) s.setLink(r, c, link);
+        // (a cell an earlier link already reached is given back: overlapping links count each cell once; review of PR #1085)
+        let again = 0;
+        for (let r = R.r1; r <= r2; r++) for (let c = R.c1; c <= c2; c++) { if (s.cell(r, c)?.link !== undefined) again++; s.setLink(r, c, link); }
+        linksLeft += again;
       }
     });
     // defined names (Excel's own, for print areas and filters, are its business)

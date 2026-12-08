@@ -263,11 +263,16 @@ export function dotCentres(polys: Vec[][], gap: number): Vec[] {
   const count = (g: number) => ((b.x2 - b.x1) / g + 1) * ((b.y2 - b.y1) / (g * 0.866) + 1);
   if (count(gap) > 200000) gap *= Math.sqrt(count(gap) / 200000);
   while (count(gap) > 200000) gap *= 1.05;
+  if (![b.x1, b.x2, b.y1, b.y2, gap].every(Number.isFinite)) return [];
   const rowGap = gap * 0.866;
-  for (let row = Math.ceil(b.y1 / rowGap); row * rowGap <= b.y2; row++) {
-    const y = row * rowGap;
+  // (counted by whole steps, not by adding the gap: far out, past 2⁵³, x + gap is x again and the walk
+  // would never end; review of PR #1085)
+  const r0 = Math.ceil(b.y1 / rowGap), rows = Math.floor(b.y2 / rowGap) - r0;
+  for (let i = 0; i <= rows; i++) {
+    const row = r0 + i, y = row * rowGap;
     const shift = (row & 1) * gap / 2;
-    for (let x = Math.ceil((b.x1 - shift) / gap) * gap + shift; x <= b.x2; x += gap) if (inside(polys, { x, y })) out.push({ x, y });
+    const c0 = Math.ceil((b.x1 - shift) / gap), cols = Math.floor((b.x2 - shift) / gap) - c0;
+    for (let j = 0; j <= cols; j++) { const x = (c0 + j) * gap + shift; if (inside(polys, { x, y })) out.push({ x, y }); }
   }
   return out;
 }

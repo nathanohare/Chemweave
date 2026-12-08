@@ -8,7 +8,8 @@ import { readCmlFile, readMolfile, readMrv } from '../src/io/chem-formats';
 import { zipSync, strToU8 } from 'fflate';
 import { readOds } from '../src/io/ods';
 import { readOdt } from '../src/io/odt';
-import { parseHtmlTable, parseTextTable } from '../src/io/table-clip';
+import { hasMolfile, parseHtmlTable, parseTextTable } from '../src/io/table-clip';
+import { withoutDoctype } from '../src/io/xml';
 import { readXlsx } from '../src/io/xlsx';
 import { Package, REL } from '../src/io/ooxml';
 import { Doc } from '../src/model';
@@ -302,5 +303,105 @@ describe('a damaged .doc table (#854)', () => {
     const got = readDoc(makeDoc([{ text: 'a\x07', pap: inTable }, { text: 'b\x07', pap: inTable }, { text: '\x07', pap: rowEnd }]));
     const tb = Object.values(got.doc.objects).find((o) => o.kind === 'table');
     expect(tb?.kind === 'table' && tb.table.cols.length).toBe(2);
+  });
+});
+
+// Findings of the outside review of PR #1085.
+describe('outside review of batch #805: OpenDocument spreadsheets', () => {
+  // laid out as the OpenDocument 1.3 standard (OASIS, Part 3) describes (9.1.3, 9.1.12; text:s, 6.1.3)
+  const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"';
+  const ods = (rows: string, auto = ''): Uint8Array => zipSync({
+    mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'),
+    'content.xml': strToU8(`<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:automatic-styles>${auto}</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Sheet1"><table:table-column/>${rows}</table:table></office:spreadsheet></office:body></office:document-content>`),
+  });
+  const num = (v: number, cn = 1) => `<table:table-cell office:value-type="float" office:value="${v}" table:number-columns-repeated="${cn}"/>`;
+  it('a negative column repeat counts as one cell, and can\'t cancel another in the repeat budget', () => {
+    const row = `<table:table-row table:number-rows-repeated="200">${num(1, 16384)}${num(2, -16384)}</table:table-row>`;
+    const got = readOds(ods(row));
+    const s = got.book.sheets[0];
+    expect(s.cell(0, 16383)?.input).toBe('1');
+    expect(s.cell(199, 0)).toBeUndefined();
+    expect(got.warnings.join(' ')).toMatch(/2,000,000 cells in all/);
+  }, 60000);
+  it('empty text cells repeated across the columns use none of the budget', () => {
+    const blank = '<table:table-row><table:table-cell office:value-type="string" table:number-columns-repeated="16384"><text:p></text:p></table:table-cell></table:table-row>';
+    const s = readOds(ods(blank.repeat(130) + `<table:table-row>${num(7, 3)}</table:table-row>`)).book.sheets[0];
+    expect(s.cell(130, 2)?.input).toBe('7');
+  }, 60000);
+  it('says when a run of spaces was shortened to fit a cell', () => {
+    const got = readOds(ods('<table:table-row><table:table-cell office:value-type="string"><text:p>a<text:s text:c="99999"/>b</text:p></table:table-cell></table:table-row>'));
+    expect(got.warnings.join(' ')).toMatch(/run of spaces was shortened/);
+  });
+  it('says cells with formatting only were left out in those words, and says nothing of a hidden tail kept as the sheet\'s setting', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    const looks = `<table:table-row>${'<table:table-cell table:style-name="ce1" table:number-columns-repeated="256"/>'.repeat(16)}</table:table-row>`.repeat(600);
+    const tail = '<table:table-row table:visibility="collapse" table:number-rows-repeated="1000000"><table:table-cell/></table:table-row>';
+    const w = readOds(ods(looks + tail, auto)).warnings.join(' ');
+    expect(w).toMatch(/cells with formatting only were left out/);
+    expect(w).not.toMatch(/of values/);
+    expect(w).not.toMatch(/Heights or hiding/);
+  }, 60000);
+});
+
+describe('outside review of batch #805: molfiles, tables, Excel and XML', () => {
+  /** Three carbons (propane, PubChem CID 6334) with `counts` and `bonds` as written. */
+  const propane = (counts: string, bonds: string[]) => [
+    '', '  test', '', `${counts}  0  0  0  0  0  0  0  0999 V2000`,
+    ...[0, 1, 2].map((i) => `${(i * 1.3).toFixed(4).padStart(10)}${(i % 2 ? 0.75 : 0).toFixed(4).padStart(10)}    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0`),
+    ...bonds, 'M  END',
+  ].join('\n');
+  it('a damaged bond count reads the bonds after one naming an atom past the count', () => {
+    const m = readMolfile(propane('  32x', ['  1  4  1  0', '  1  2  1  0', '  2  3  1  0']));
+    expect(m?.bonds.length).toBe(2);
+  });
+  it('with a damaged bond count, an atom count that isn\'t a whole number isn\'t read, and the SI check names the atom count', () => {
+    expect(readMolfile(propane('2.52x', ['  1  2  1  0', '  2  3  1  0']))).toBeNull();
+    expect(molfileProblems(propane(' 2x2x', ['  1  2  1  0']))[0]).toMatch(/atom count/);
+  });
+  it('a damaged record in an SD file is read without scanning the records after it', () => {
+    const rec = propane('  3??', ['  1  2  1  0', '  2  3  1  0']) + '\n$$$$\n';
+    const lines = rec.repeat(3000).split('\n');
+    const t = performance.now();
+    let at = 0, n = 0;
+    const step = rec.split('\n').length - 1;
+    for (; at < lines.length - 1; at += step) { if (v2000Lines(lines, at)) n++; }
+    expect(n).toBe(3000);
+    expect(performance.now() - t).toBeLessThan(2000);
+  }, 60000);
+  it('is pasted as a molfile with a damaged bond count', () => {
+    expect(hasMolfile(propane('  32x', ['  1  2  1  0', '  2  3  1  0']))).toBe(true);
+  });
+  it('a pasted table with one wide row late in it keeps the narrow rows before it', () => {
+    const text = `${'a\tb\n'.repeat(99)}${Array(2000).fill('w').join('\t')}\n`;
+    expect(parseTextTable(text)!.length).toBe(99);
+  });
+  const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const RNS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const excelFile = (sheet: string): Uint8Array => {
+    const pkg = new Package();
+    pkg.relate('', REL.officeDocument, 'xl/workbook.xml');
+    pkg.add('xl/workbook.xml', `<workbook xmlns="${MAIN}" xmlns:r="${RNS}"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml');
+    pkg.relate('xl/workbook.xml', 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet', 'worksheets/sheet1.xml');
+    pkg.add('xl/worksheets/sheet1.xml', `<worksheet xmlns="${MAIN}" xmlns:r="${RNS}">${sheet}</worksheet>`);
+    return pkg.build();
+  };
+  it('overlapping Excel links count each cell once against the link budget', async () => {
+    const s = (await readXlsx(excelFile('<sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1:A125000" location="Data!A1"/><hyperlink ref="A1:A125000" location="Data!A1"/><hyperlink ref="B1" location="Data!A1"/></hyperlinks>'))).book.sheets[0];
+    expect(s.cell(0, 1)?.link).toBe('#Data!A1');
+  }, 60000);
+  it('an Excel row with no number after one past the end of the sheet doesn\'t go back up the sheet', async () => {
+    const s = (await readXlsx(excelFile('<sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="1048577"><c><v>2</v></c></row><row><c><v>3</v></c></row></sheetData>'))).book.sheets[0];
+    expect(s.cell(1, 0)).toBeUndefined();
+  });
+  it('a DOCTYPE or ENTITY written inside a comment or CDATA section is text, kept as it is', () => {
+    const t = '<a><![CDATA[write <!DOCTYPE demo> and <!ENTITY here]]><!-- <!DOCTYPE x> --></a>';
+    expect(withoutDoctype(t)).toBe(t);
+    expect(withoutDoctype('<!DOCTYPE a [<!ENTITY e "x">]><a/>')).toBe('<a/>');
+  });
+  it('a dotted fill far from the origin, where adding the gap no longer moves a coordinate, ends', () => {
+    const far = 2 ** 54;
+    const dots = dotCentres([[{ x: far, y: 0 }, { x: far + 64, y: 0 }, { x: far + 64, y: 64 }, { x: far, y: 64 }]], 1);
+    expect(dots.length).toBeLessThan(200001);
   });
 });

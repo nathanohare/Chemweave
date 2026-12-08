@@ -145,6 +145,18 @@ function cellText(cell: Element): string {
   return kids(cell, 'p').map((p) => paraText(p, left)).join('\n');
 }
 
+/**
+ * A repeat count (table:number-rows-repeated or number-columns-repeated): a whole number of at least
+ * 1, so a damaged negative or fractional one can't cancel another in the repeat budget (review of PR #1085).
+ */
+function repeats(v: string | null | undefined): number {
+  const n = Math.floor(Number(v ?? 1));
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+
+/** Runs of spaces shortened to fit their cell, in the file being read (reset by readOds). */
+let spacesCut = 0;
+
 function paraText(el: Element, left: { n: number }): string {
   let s = '';
   for (let n = el.firstChild; n; n = n.nextSibling) {
@@ -158,6 +170,8 @@ function paraText(el: Element, left: { n: number }): string {
         const k = Math.max(0, Math.min(Math.max(1, c), left.n));
         s += ' '.repeat(k);
         left.n -= k;
+        // (a run shortened to fit is said: review of PR #1085)
+        if (k < Math.max(1, c)) spacesCut++;
       }
       else if (e.localName === 'tab') s += '\t';
       else if (e.localName === 'line-break') s += '\n';
@@ -266,6 +280,7 @@ export const REPEATED_CELLS = 2_000_000;
 
 /** Open an OpenDocument spreadsheet. */
 export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[] } {
+  spacesCut = 0;
   let files: Record<string, Uint8Array>;
   try {
     files = unzipPackage(bytes);
@@ -293,7 +308,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // another program's text is shown as it wrote it (Q1 stays Q1, not Q₁)
   book.autoChem = false;
   const warnings: string[] = [];
-  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, repeatBudget = REPEATED_CELLS;
+  let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, repeatBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -329,15 +344,17 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       let r = 0;
       const rowEls = rowsOf(t);
       for (const row of rowEls) {
-        const rn = Math.min(Number(tAttr(row, 'number-rows-repeated') ?? 1) || 1, MAX_ROWS - r);
+        const rn = Math.min(repeats(tAttr(row, 'number-rows-repeated')), MAX_ROWS - r);
         const cells = kids(row).filter((k) => k.localName === 'table-cell' || k.localName === 'covered-table-cell');
         // each cell read once for all the row's copies: its columns, what it holds and its look
         let col = 0;
         const read = cells.map((cell) => {
           const at = col;
-          const cn = Math.min(Number(tAttr(cell, 'number-columns-repeated') ?? 1) || 1, MAX_COLS - col);
+          const cn = Math.min(repeats(tAttr(cell, 'number-columns-repeated')), MAX_COLS - col);
           col += cn;
-          const input = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
+          // (an empty string holds nothing: it neither uses the repeat budget nor counts as a value)
+          const got = cell.localName === 'covered-table-cell' ? undefined : cellInput(cell, renamed);
+          const input = got && got.text === '' && !got.numFmt ? undefined : got;
           const style = styles.cells.get(tAttr(cell, 'style-name') ?? colStyleAt(at) ?? '');
           const shown = style && Object.keys(style).length ? style : undefined;
           if (input !== undefined || (shown && cn <= 256)) lastUsed = Math.max(lastUsed, at + cn - 1);
@@ -360,7 +377,7 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
             if (x.cn <= 1 || !made(x)) continue;
             const keep = Math.min(x.cn, 1 + repeatBudget);
             repeatBudget -= keep - 1;
-            if (keep < x.cn) { cutCols += x.cn - keep; x.cn = keep; }
+            if (keep < x.cn) { if (x.input !== undefined) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }
           }
         }
         const perRow = read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0);
@@ -380,6 +397,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           // (empty rows' heights and hiding count against the budget too, a row each: run after
           // run of them in a small file would each set a million rows)
           let n = holds ? copies : tail ? Math.min(rn, 1000) : rn;
+          // (a hidden tail with no height is the sheet's own setting above: nothing set row by row)
+          if (tail && hidden && h === undefined) n = 0;
           if (!holds && n > 1) {
             const want = n;
             n = Math.min(n, Math.max(1, repeatBudget));
@@ -432,8 +451,10 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
   if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
-  if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} in all.`);
-  if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} in all.`);
+  if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  if (spacesCut) warnings.push(`${spacesCut.toLocaleString('en-US')} run${spacesCut > 1 ? 's' : ''} of spaces ${spacesCut > 1 ? 'were' : 'was'} shortened to fit a cell's 32,767 characters.`);
   warnings.push('.ods files open here but save as .xlsx.');
   return { book, warnings };
 }

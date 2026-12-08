@@ -190,23 +190,24 @@ export function v2000Lines(lines: readonly string[], start = 0): { atoms: string
   if (/V3000/.test(counts)) return null;
   const c = v2000Counts(counts);
   if (!c) return null;
-  const stated = c.atoms;
+  // (no more than the 999 atoms three columns can state; review of PR #1085)
+  const stated = Math.min(c.atoms, 999);
   const whole = c.bonds !== null;
   const m = c.bonds ?? 999;
   const first = start + 4;
   let n = 0;
-  while (n < stated && first + n < lines.length && !lines[first + n].startsWith('M  END')) n++;
+  // (and never past the record's end: an SD file's next record isn't this one's atoms, so a damaged
+  // record doesn't rescan the rest of the file; review of PR #1085)
+  while (n < stated && first + n < lines.length && !lines[first + n].startsWith('M  END') && !lines[first + n].startsWith('$$$$')) n++;
   const bonds: string[] = [];
   let skipped = 0, k = 0;
   for (; k < m && first + n + k < lines.length; k++) {
     const l = lines[first + n + k];
     const ends = v2000BondEnds(l);
     if (!ends) break;
-    if (ends[0] > n || ends[1] > n) {
-      skipped++;
-      if (!whole) break;
-      continue;
-    }
+    // (a bond to an atom past the count is skipped, and reading goes on to the first line that isn't
+    // a bond, whether the count is whole or damaged; review of PR #1085)
+    if (ends[0] > n || ends[1] > n) { skipped++; continue; }
     bonds.push(l);
   }
   return { atoms: lines.slice(first, first + n), bonds, skipped, short: whole && k < m };
