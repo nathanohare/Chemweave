@@ -1691,13 +1691,14 @@ class CdxmlWriter {
     this.set(e, 'LineWidth', b.s && b.s !== 1 ? f2(b.s * this.doc.style.lineWidth) : null);
     // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
     // its Drawing Settings match the structure
-    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined;
+    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
     const w = bondWidths(this.doc.style, b);
     if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
     this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
     this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
     this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);
     this.set(e, 'BondLength', own ? f2(w.bondLength) : null);
+    this.set(e, 'BondSpacing', own ? String(+w.bondSpacing.toFixed(2)) : null);
     this.set(e, 'IgnoreWarnings', b.ignoreWarnings ? 'yes' : null);
     e.removeAttribute('BondCircularOrdering');
     // a hapto bond drawn to each atom (ChemDraw draws it to the middle)

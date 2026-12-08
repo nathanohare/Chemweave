@@ -690,6 +690,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // a bond with a line width of its own keeps the drawing's other widths (they would scale with it)
         else if (extra.s !== undefined && Math.abs(extra.s - 1) > 1e-3) extra[key] = own(attr) !== null && v > 0 ? v : st[key];
       }
+      // the double bond's spacing (a percentage of the bond length), where the bond's own isn't the drawing's
+      const spacing = Number(own('BondSpacing'));
+      if (own('BondSpacing') !== null && spacing > 0 && Math.abs(spacing - st.bondSpacing) > 1e-3) extra.bondSpacing = spacing;
       const c = color(b);
       if (c) extra.color = c;
       const hlB = kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HIGHLIGHT_TAG)?.getAttribute('Value');

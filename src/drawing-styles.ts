@@ -8,6 +8,7 @@
 import { Doc, type Atom, type Bond, type Contents } from './model';
 import { ACS_1996, bondWidths, clampSchemeDistance, DocStyle, SCHEME_LIMITS, type SchemeDistance, type StyleScheme, type TiedLook } from './style';
 import { cleanTiedLook, restyleTied } from './editor/tied-look';
+import { labelSpec } from './chem/labels';
 
 export interface StylePreset {
   style: DocStyle;
@@ -172,6 +173,12 @@ export function cleanStyle(raw: unknown): DocStyle | null {
  */
 export type RestyleHow = 'restyle' | 'new-only';
 
+/** Whether an atom is drawn with a text label (as the renderer decides: not a plain carbon, an attachment point or a stray ChemDraw carbon). */
+function showsLabel(doc: Doc, a: Atom): boolean {
+  if (a.attach || a.multi || (a.bare && !a.label && doc.degree(a.id) === 0)) return false;
+  return labelSpec(a.z, a.label, a.charge, a.isotope, doc.valenceSum(a.id), doc.degree(a.id), !a.hideCharge, !!a.showCarbon) !== null;
+}
+
 /** Change `doc` to style `next`. Call inside an edit; one undo takes it all back. */
 export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
   const old = doc.style;
@@ -220,11 +227,16 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
     const kLabel = old.labelSize / next.labelSize, kLine = old.lineWidth / next.lineWidth;
     const differs = (x: number, y: number) => Math.abs(x - y) > 1e-6 * Math.max(1, Math.abs(x));
     const oldFont = old.labelFont || 'Arial', newFont = next.labelFont || 'Arial';
+    const fontDiffers = oldFont.trim().toLowerCase() !== newFont.trim().toLowerCase();
+    const boldDiffers = ((old.labelFace ?? 0) & 1) !== ((next.labelFace ?? 0) & 1);
     for (const a of [...doc.atoms.values()]) {
       const s = Math.abs(kLabel - 1) > 1e-6 ? (a.s ?? 1) * kLabel : a.s;
       const patch: Partial<Atom> = s !== a.s ? { s } : {};
-      // the label's font and its gap to the bonds, where they came from the old style and the new one's differ
-      if (!a.font?.trim() && oldFont.trim().toLowerCase() !== newFont.trim().toLowerCase()) patch.font = oldFont;
+      // the label's font, bold or not, and its gap to the bonds, where they came from the old style
+      // and the new one's differ (font and face only on atoms that show a label: a plain carbon has none)
+      const labelled = (fontDiffers || boldDiffers) && showsLabel(doc, a);
+      if (labelled && fontDiffers && !a.font?.trim()) patch.font = oldFont;
+      if (labelled && boldDiffers && a.face === undefined) patch.face = old.labelFace ?? 0;
       if (a.marginWidth === undefined && differs(old.marginWidth * (a.s ?? 1), next.marginWidth * (s ?? 1))) patch.marginWidth = old.marginWidth * (a.s ?? 1);
       if (Object.keys(patch).length) doc.updateAtom(a.id, patch);
     }
@@ -235,6 +247,8 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
       // where they came from the old style and the line width's scale doesn't keep them
       const was = bondWidths(old, b), now = bondWidths(next, { ...b, s });
       for (const k of ['boldWidth', 'hashSpacing', 'marginWidth', 'bondLength'] as const) if (b[k] === undefined && differs(was[k], now[k])) patch[k] = was[k];
+      // and the gap between a double bond's lines, a percentage of that length
+      if (b.bondSpacing === undefined && differs(was.bondSpacing, now.bondSpacing)) patch.bondSpacing = was.bondSpacing;
       if (Object.keys(patch).length) doc.updateBond(b.id, patch);
     }
     for (const c of [...doc.captions.values()]) {

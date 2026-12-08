@@ -437,7 +437,7 @@ export class Renderer {
     if (o.order === 2 || (o.order === 1.5 && !o.circle)) {
       const info = this.bondInfo(doc, o);
       if (!info.pi) {
-        const n = perp(norm(sub(q, p))), gap = doubleBondGap({ ...ds, bondLength: w.bondLength }) + extra;
+        const n = perp(norm(sub(q, p))), gap = doubleBondGap({ ...ds, bondLength: w.bondLength, bondSpacing: w.bondSpacing }) + extra;
         const shifted = (by: number): FrontLine => ({ a: add(p, mul(n, by)), b: add(q, mul(n, by)), extra });
         return info.side ? [shifted(0), shifted(info.side * gap)] : [shifted(gap / 2), shifted(-gap / 2)];
       }
@@ -472,7 +472,7 @@ export class Renderer {
     if ((b.order === 1 || b.order === 2 || (b.order === 1.5 && !b.circle)) && (b.display ?? 'solid') === 'solid') {
       const looks = piLooksOf(doc, b);
       if (looks.length) {
-        const gap = doubleBondGap({ ...doc.style, bondLength: bondWidths(doc.style, b).bondLength });
+        const gap = doubleBondGap({ ...doc.style, ...bondWidths(doc.style, b) });
         c.pi = looks.flatMap((lk) => {
           if (lk.kind === 'ring') return [{ circle: ringCircle(doc, lk.ring) }];
           const pieces = chainArc(lk.chain.map((id) => doc.atoms.get(id)!), gap);
@@ -1430,7 +1430,7 @@ export class Renderer {
     const k = b.s ?? 1;
     const ds = doc.style;
     const w = bondWidths(ds, b);
-    const st = { ...ds, lineWidth: w.lineWidth, boldWidth: w.boldWidth, hashSpacing: w.hashSpacing, bondLength: w.bondLength };
+    const st = { ...ds, lineWidth: w.lineWidth, boldWidth: w.boldWidth, hashSpacing: w.hashSpacing, bondLength: w.bondLength, bondSpacing: w.bondSpacing };
     const [s, e] = this.bondEnds(doc, p, q);
     const d = sub(e, s);
     const l = len(d);
