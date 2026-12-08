@@ -12,7 +12,7 @@ import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
-import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
+import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted, rememberTabCopy } from '../sheet/csv';
 import type { Range } from '../sheet/refs';
@@ -51,12 +51,16 @@ function usedBlock(s: Sheet): Range {
 /** A series without its note that its name is text: the name is taken afresh from the cells. */
 const withoutNameText = (s: Chart['series'][number] | undefined): Partial<Chart['series'][number]> => { if (!s) return {}; const { nameText: _t, ...rest } = s; return rest; };
 
-/** The chart charting a block again, keeping its look and each series' own settings. */
+/** A name typed in (text, not a cell reference): it stays when the chart takes in more cells. */
+const typedName = (s: Chart['series'][number] | undefined): Pick<Chart['series'][number], 'name' | 'nameText'> | null =>
+  s && s.name !== undefined && !nameIsRef(s) ? { name: s.name, ...(s.nameText ? { nameText: true } : {}) } : null;
+
+/** The chart charting a block again, keeping its look and each series' own settings (a name typed in included). */
 export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   const fresh = chartFromRange(s, r, c.kind);
   return {
     ...c,
-    series: fresh.series.map((f, i) => ({ ...withoutNameText(c.series[i]), name: f.name, x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
+    series: fresh.series.map((f, i) => ({ ...withoutNameText(c.series[i]), ...(typedName(c.series[i]) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
 }

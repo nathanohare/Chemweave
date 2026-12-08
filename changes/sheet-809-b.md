@@ -1,1 +1,2 @@
 Fixed: Charts: bubble charts and scatter charts with sticks on a logarithmic axis keep their points below 1 instead of cutting them off.
+Fixed: Chart Pane: a series name typed in stays when a row or column is added to the chart's data.
