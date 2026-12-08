@@ -58,7 +58,7 @@ import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
 import { mathText, ommlToTex } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
-import { diagramShapeNames, listIndent, ownStyleXml, tableText, usedControlIds } from './docx-write';
+import { diagramShapePrints, listIndent, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
@@ -3157,11 +3157,13 @@ class DocxReader {
   private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string, group: Element | null = null): boolean {
     if (m.png === undefined && m.alt === undefined && m.svg === undefined) return true;
     // a diagram written as a group of its shapes (Word reads that, not the picture): ours while the
-    // group holds the shapes written, by their names and in their order, whatever its alt text
-    // (the person's to change, #757); a shape added or taken out in Word leaves the alt text to tell
+    // group holds the shapes as they would be written now, in their order, by their names, places,
+    // sizes and text, whatever its alt text (the person's to change, #757). Names alone are
+    // generic (Rectangle 1): a shape added, taken out, moved or retyped in Word, or another
+    // document's diagram pasted in, leaves the alt text to tell
     if (!pic && group && m.contents) {
-      const want = diagramShapeNames(m.contents);
-      const have = kids(group).filter((k) => k.localName === 'wsp').map((sp) => kid(sp, 'cNvPr')?.getAttribute('name') ?? '');
+      const want = diagramShapePrints(m.contents, this.drawingStyle);
+      const have = kids(group).filter((k) => k.localName === 'wsp').map(wspPrint);
       if (want && want.length && want.length === have.length && want.every((n, i) => n === have[i])) return true;
     }
     const blip = kid(pic, 'blipFill', 'blip');

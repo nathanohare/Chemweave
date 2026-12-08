@@ -2943,14 +2943,34 @@ function diagramFrame(c: Contents): Contents['shapes'][number] | null {
 }
 
 /**
- * The names of the shapes diagramShapesXml writes for a diagram, in order (null for one it
- * doesn't write as a group): what the reader knows its group by, whatever its alt text (#757).
+ * What tells one of a group's shapes (wps:wsp) apart: its name, its place and size (a:off and
+ * a:ext, its turn and flips) and its text, as numbers and text Word keeps when it saves the file.
  */
-export function diagramShapeNames(c: Contents): string[] | null {
-  const frame = diagramFrame(c);
-  if (!frame) return null;
-  const shapes = shapeOrder(c.shapes.filter((x) => x !== frame)).map((s) => s.name ?? geoDef(s.geo).name);
-  return [...shapes, ...c.arrows.map((_, i) => `Connector ${shapes.length + i + 1}`)];
+export function wspPrint(sp: Element): string {
+  const name = Array.from(sp.getElementsByTagNameNS('*', 'cNvPr'))[0]?.getAttribute('name') ?? '';
+  const spPr = Array.from(sp.children).find((k) => k.localName === 'spPr');
+  const x = spPr ? Array.from(spPr.children).find((k) => k.localName === 'xfrm') : undefined;
+  const at = (el: Element | undefined, ...names: string[]) => names.map((n) => el?.getAttribute(n) ?? '').join(',');
+  const kid = (n: string) => (x ? Array.from(x.children).find((k) => k.localName === n) : undefined);
+  const text = Array.from(sp.getElementsByTagNameNS(W_NS, 't')).map((t) => t.textContent ?? '').join('');
+  return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text]);
+}
+
+/**
+ * The prints (wspPrint) of the shapes diagramShapesXml writes for a diagram, in order (null for
+ * one it doesn't write as a group): what the reader knows its group by, whatever its alt text,
+ * while no shape was moved, resized, renamed or retyped in Word (#757).
+ */
+export function diagramShapePrints(c: Contents, style: DocStyle): string[] | null {
+  const shapes = diagramShapesXml(c, style);
+  if (shapes === null) return null;
+  try {
+    const doc = new DOMParser().parseFromString(`<x ${PART_NS}>${shapes}</x>`, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) return null;
+    return Array.from(doc.documentElement.children).filter((k) => k.localName === 'wsp').map(wspPrint);
+  } catch {
+    return null;
+  }
 }
 
 /**
