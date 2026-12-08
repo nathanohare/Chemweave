@@ -361,7 +361,11 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
         const sideQ = out.fragmentOf(q);
         // the smaller structure moves to the larger one
         const [anchor, mover, moving] = sideQ.size <= sideP.size ? [p, q, sideQ] : [q, p, sideP];
-        const ang = bringAlongside(out, anchor, mover, moving, doc.atoms.get(mover)!);
+        // (several new bonds between the same two structures, as a cycloaddition's: it moves to
+        // keep them all short, not turned away from the first)
+        const links = formed.filter(([x, y]) => (moving.has(x) && !moving.has(y) && (sideP.has(y) || sideQ.has(y))) || (moving.has(y) && !moving.has(x) && (sideP.has(x) || sideQ.has(x))))
+          .map(([x, y]): [number, number] => (moving.has(x) ? [y, x] : [x, y]));
+        const ang = links.length > 1 ? fitAlongside(out, links, moving) : bringAlongside(out, anchor, mover, moving, doc.atoms.get(mover)!);
         for (const id of moving) turned.set(id, (turned.get(id) ?? 0) + ang);
       }
       out.addBond(p, q, order);
@@ -538,6 +542,37 @@ function bringAlongside(doc: Drawing, anchor: number, mover: number, moving: Set
     doc.updateAtom(p.id, { x: q.x, y: q.y });
   }
   return best.ang;
+}
+
+/**
+ * Move and turn a structure whole so that each of several new bonds to another one (`links`:
+ * the other structure's atom, then this one's) is about a bond long, from where it is drawn (a
+ * diene and a dienophile drawn facing each other). Gives the angle it was turned by.
+ */
+function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<number>): number {
+  const L = doc.style.bondLength;
+  const anchors = links.map(([a]) => doc.atoms.get(a)!);
+  // the moving atoms' places, turned by `ang` about the origin and then shifted by `t`
+  const start = new Map([...moving].map((id) => { const a = doc.atoms.get(id)!; return [id, { x: a.x, y: a.y }] as const; }));
+  let ang = 0, t = { x: 0, y: 0 };
+  const placed = (id: number) => add(turn(start.get(id)!, ang), t);
+  for (let it = 0; it < 40; it++) {
+    // where each moving end should be: a bond length from its partner, the way it lies now
+    const from = links.map(([, b]) => placed(b));
+    const to = from.map((f, i) => { const d = sub(f, anchors[i]), l = Math.hypot(d.x, d.y); return l < 1e-9 ? f : add(anchors[i], mul(d, L / l)); });
+    // the turn and shift that bring the ends there best (least squares)
+    const cf = mul(from.reduce((s, v) => add(s, v), { x: 0, y: 0 }), 1 / from.length);
+    const ct = mul(to.reduce((s, v) => add(s, v), { x: 0, y: 0 }), 1 / to.length);
+    let sin = 0, cos = 0;
+    from.forEach((f, i) => { const u = sub(f, cf), w = sub(to[i], ct); cos += u.x * w.x + u.y * w.y; sin += u.x * w.y - u.y * w.x; });
+    const da = Math.atan2(sin, cos);
+    // the step: turned by da about cf, then cf moved to ct
+    ang += da;
+    t = add(sub(ct, turn(cf, da)), turn(t, da));
+    if (Math.abs(da) < 1e-6 && Math.hypot(ct.x - cf.x, ct.y - cf.y) < 1e-4 * L) break;
+  }
+  for (const id of moving) { const q = placed(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+  return ang;
 }
 
 /** The box round some atoms and arrows (for placing what comes after them). */

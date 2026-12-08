@@ -10,7 +10,8 @@ import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
 import { captionReading, stepMembers } from '../src/chem/species';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { depthCentres, viewRingOf } from '../src/chem/ring-views';
-import { pushEndAt } from '../src/chem/mechanism';
+import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 
 const L = 14.4;
 
@@ -202,3 +203,42 @@ describe('a Results line under a reaction arrow', () => {
     expect(stepMembers(doc, roles, items, m).some((w) => w.cap?.id === res)).toBe(false);
   });
 });
+
+describe('Draw Next Intermediate for a concerted cycloaddition', () => {
+  it('brings the dienophile alongside with both new bonds about a bond long', () => {
+    // the Diels–Alder reaction of buta-1,3-diene (s-cis) and ethene, drawn with the usual three
+    // arrows (Clayden, Greeves and Warren, Organic Chemistry, 2nd edn, ch. 34): the diene on four
+    // corners of a hexagon, and the ethene apart from it, off the other two
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const corner = (k: number, out = 0) => ({ x: 200 + (L + out) * Math.cos(((90 + 60 * k) * Math.PI) / 180), y: 200 + (L + out) * Math.sin(((90 + 60 * k) * Math.PI) / 180) });
+    let c: number[] = [], e: number[] = [];
+    doc.edit('build', () => {
+      c = [0, 1, 2, 3].map((k) => { const p = corner(k); return doc.addAtom(p.x, p.y, 6).id; });
+      doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); doc.addBond(c[2], c[3], 2);
+      // the ethene drawn well apart, turned a little
+      e = [5, 4].map((k) => { const p = corner(k, 1.4 * L); return doc.addAtom(p.x + 0.3 * L, p.y, 6).id; });
+      doc.addBond(e[0], e[1], 2);
+    });
+    const bond = (a: number, b: number): PushEnd => ({ kind: 'bond', id: doc.bondBetween(a, b)!.id });
+    pushTo(doc, bond(c[0], c[1]), bond(c[1], c[2]));
+    pushTo(doc, bond(c[2], c[3]), { kind: 'gap', a1: c[3], a2: e[1] });
+    pushTo(doc, bond(e[0], e[1]), { kind: 'gap', a1: e[0], a2: c[0] });
+    const m = plainMeasure(doc);
+    const out = productDrawing(doc, readPushes(doc, m, pushArrowsOf(doc, doc.arrows.keys())))!;
+    expect(out).not.toBeNull();
+    const len = (a: number, b: number) => { expect(out.bondBetween(a, b)).toBeTruthy(); const p = out.atoms.get(a)!, q = out.atoms.get(b)!; return Math.hypot(p.x - q.x, p.y - q.y); };
+    for (const [a, b] of [[c[0], e[0]], [c[3], e[1]]]) {
+      expect(len(a, b)).toBeGreaterThan(0.75 * L);
+      expect(len(a, b)).toBeLessThan(1.25 * L);
+    }
+  });
+});
+
+function pushTo(doc: Doc, from: PushEnd, to: PushEnd): void {
+  const p = pushArrow(doc, plainMeasure(doc), from, to)!;
+  doc.edit('arrow', () => doc.addArrow({
+    tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p),
+    headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5,
+  }));
+}
