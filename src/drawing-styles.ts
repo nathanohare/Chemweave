@@ -190,12 +190,14 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
         const b = doc.bonds.get(bid)!;
         if (b.a1 !== id) continue;
         const p = doc.atoms.get(b.a1)!, q = doc.atoms.get(b.a2)!;
-        lengths.push(Math.hypot(p.x - q.x, p.y - q.y));
+        // (a bond between atoms drawn on top of each other has no length to go by)
+        const l = Math.hypot(p.x - q.x, p.y - q.y);
+        if (l > 1e-6) lengths.push(l);
       }
       if (lengths.length) {
         lengths.sort((x, y) => x - y);
         const f = next.bondLength / lengths[lengths.length >> 1];
-        if (Math.abs(f - 1) > 1e-3) {
+        if (Number.isFinite(f) && f > 0 && Math.abs(f - 1) > 1e-3) {
           let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
           for (const id of ids) { const a = doc.atoms.get(id)!; x1 = Math.min(x1, a.x); y1 = Math.min(y1, a.y); x2 = Math.max(x2, a.x); y2 = Math.max(y2, a.y); }
           const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;

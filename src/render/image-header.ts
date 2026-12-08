@@ -13,6 +13,10 @@ function headerSize(b: Uint8Array, mime: string): { w: number; h: number } | nul
   try {
     if (mime === 'image/png' && b.length >= 24) return { w: dv.getUint32(16), h: dv.getUint32(20) };
     if (mime === 'image/gif' && b.length > 10) return { w: dv.getUint16(6, true), h: dv.getUint16(8, true) };
+    // (an OS/2 BMP's BITMAPCOREHEADER, 12 bytes, holds its size as two 16-bit words at 18 and 20;
+    // the later headers, 40 bytes and up, as two 32-bit numbers at 18 and 22, the height negative
+    // for a picture stored top down: Microsoft, BITMAPCOREHEADER and BITMAPINFOHEADER structures)
+    if (mime === 'image/bmp' && b.length >= 22 && dv.getUint32(14, true) === 12) return { w: dv.getUint16(18, true), h: dv.getUint16(20, true) };
     if (mime === 'image/bmp' && b.length > 26) return { w: Math.abs(dv.getInt32(18, true)), h: Math.abs(dv.getInt32(22, true)) };
     if (mime === 'image/jpeg') {
       // segments to the first start-of-frame (ITU T.81, B.1.1.2: a marker may be preceded by any number of FF fill bytes)

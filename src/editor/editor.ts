@@ -761,9 +761,9 @@ export class Editor {
     // a drag the system takes away (a pen gesture, the window losing the pointer) ends where it
     // got to, as if let go; one that hadn't moved is forgotten
     const cancel = (e: PointerEvent) => {
-      if (!this.drag) return;
+      if (!this.drag) { this.relock(); return; }
       if (this.drag.moved) this.onUp(e);
-      else this.drag = null;
+      else { this.drag = null; this.relock(); }
     };
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('lostpointercapture', cancel);
@@ -1920,6 +1920,7 @@ export class Editor {
    * with nothing left to undo or redo.
    */
   abandonPress(): void {
+    this.relock();
     const d = this.drag;
     if (!d) return;
     this.drag = null;
@@ -1934,6 +1935,14 @@ export class Editor {
 
   /** The structures were unlocked for one Alt+click: lock them again when it ends. */
   private relockAfter = false;
+
+  /** A press unlocked for Alt+click that ends without being let go (taken away, or a pinch): lock again now. */
+  private relock(): void {
+    if (!this.relockAfter) return;
+    this.relockAfter = false;
+    this.structuresLocked = true;
+    this.lastHit = null;
+  }
 
   private onUp(e: PointerEvent): void {
     if (this.relockAfter) queueMicrotask(() => { this.relockAfter = false; this.structuresLocked = true; this.lastHit = null; });
@@ -7723,7 +7732,9 @@ export class Editor {
     const ls: number[] = [];
     for (const b of this.doc.bonds.values()) {
       if (!this.sel.atoms.has(b.a1) || !this.sel.atoms.has(b.a2)) continue;
-      ls.push(dist(this.doc.atoms.get(b.a1)!, this.doc.atoms.get(b.a2)!));
+      // (a bond between atoms drawn on top of each other has no length to go by)
+      const l = dist(this.doc.atoms.get(b.a1)!, this.doc.atoms.get(b.a2)!);
+      if (l > 1e-6) ls.push(l);
       if (ls.length > 2000) break;
     }
     if (!ls.length) return null;

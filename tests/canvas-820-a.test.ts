@@ -1,0 +1,139 @@
+// @vitest-environment jsdom
+//
+// Canvas fixes (batch #820, part A): each test fails on the code before its fix. Restyling a
+// drawing with atoms drawn on top of each other, hit tests in the middle of very long bonds, OS/2
+// bitmaps' sizes, Alt+click on locked structures that ends without the button being let go.
+
+import { describe, it, expect } from 'vitest';
+import { Doc } from '../src/model';
+import { Editor } from '../src/editor/editor';
+import { Renderer } from '../src/render/renderer';
+import { applyStyle } from '../src/drawing-styles';
+import { typicalBondLength } from '../src/io/fit-drawing';
+import { rasterSize } from '../src/render/image-header';
+
+window.requestAnimationFrame = () => 0;
+// (no canvas in the test page: text is measured as five points a character)
+const noop = () => undefined;
+const ctx: unknown = new Proxy({}, {
+  get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+    : k === 'getTransform' ? () => new DOMMatrix()
+    : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+    : noop),
+  set: () => true,
+});
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+(globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+
+function setup(doc = new Doc()) {
+  document.body.innerHTML = '';
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  const r = new Renderer(scene, overlay);
+  overlay.setPointerCapture = () => {};
+  const ed = new Editor(doc, r, host);
+  ed.setTool('select');
+  const ev = (type: string, p: { x: number; y: number }, o: PointerEventInit = {}) => {
+    const s = r.toScreen(p);
+    overlay.dispatchEvent(new PointerEvent(type, { clientX: s.x, clientY: s.y, bubbles: true, pointerType: 'mouse', ...o }));
+  };
+  return { doc, ed, r, overlay, ev };
+}
+
+describe('Restyle with atoms drawn on top of each other', () => {
+  it('keeps every coordinate a number when the only bond has no length', () => {
+    const doc = new Doc();
+    doc.edit('Atoms', () => {
+      const a = doc.addAtom(100, 100).id, b = doc.addAtom(100, 100).id;
+      doc.addBond(a, b, 1);
+    });
+    doc.edit('Style', () => applyStyle(doc, { ...doc.style, bondLength: 20 }, 'restyle'));
+    for (const a of doc.atoms.values()) {
+      expect(Number.isFinite(a.x)).toBe(true);
+      expect(Number.isFinite(a.y)).toBe(true);
+    }
+  });
+
+  it('goes by the bonds that have a length when some have none', () => {
+    // three zero-length bonds and two 10 pt ones: the median of all five is 0
+    const doc = new Doc();
+    doc.edit('Atoms', () => {
+      const c = doc.addAtom(0, 0).id;
+      for (let i = 0; i < 3; i++) doc.addBond(c, doc.addAtom(0, 0).id, 1);
+      doc.addBond(c, doc.addAtom(10, 0).id, 1);
+      doc.addBond(c, doc.addAtom(-10, 0).id, 1);
+    });
+    doc.edit('Style', () => applyStyle(doc, { ...doc.style, bondLength: 20 }, 'restyle'));
+    const xs = [...doc.atoms.values()].map((a) => a.x);
+    expect(xs.every(Number.isFinite)).toBe(true);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(40, 6);
+    expect(typicalBondLength(doc)).toBeCloseTo(20, 6);
+  });
+});
+
+describe('Hit tests on bonds longer than 200 pt', () => {
+  it('finds a 600 pt bond at its middle', () => {
+    const doc = new Doc();
+    let bond = 0;
+    doc.edit('Bond', () => { bond = doc.addBond(doc.addAtom(0, 0).id, doc.addAtom(600, 0).id, 1).id; });
+    expect(doc.bondsNear({ x: 300, y: 1 }, 3).map((b) => b.id)).toContain(bond);
+    // and not far from it
+    expect(doc.bondsNear({ x: 300, y: 100 }, 3).map((b) => b.id)).not.toContain(bond);
+  });
+
+  it('finds it again after it moved (the list of long bonds follows the drawing)', () => {
+    const doc = new Doc();
+    let bond = 0, a2 = 0;
+    doc.edit('Bond', () => { a2 = doc.addAtom(600, 0).id; bond = doc.addBond(doc.addAtom(0, 0).id, a2, 1).id; });
+    expect(doc.bondsNear({ x: 300, y: 0 }, 3).map((b) => b.id)).toContain(bond);
+    // (now straight down from the first atom)
+    doc.edit('Move', () => doc.updateAtom(a2, { x: 0, y: 600 }));
+    expect(doc.bondsNear({ x: 300, y: 0 }, 3).map((b) => b.id)).not.toContain(bond);
+    expect(doc.bondsNear({ x: 1, y: 300 }, 3).map((b) => b.id)).toContain(bond);
+  });
+});
+
+describe('Pictures: an OS/2 bitmap (BITMAPCOREHEADER) has its own size', () => {
+  it('reads the width and height as 16-bit words', () => {
+    // BITMAPFILEHEADER (14 bytes) then a 12-byte BITMAPCOREHEADER: size, width and height (WORDs),
+    // planes, bits per pixel (Microsoft, BITMAPCOREHEADER structure); 3 × 2 pixels at 24 bits
+    const b = new Uint8Array(26 + 2 * 12);
+    const dv = new DataView(b.buffer);
+    b[0] = 0x42; b[1] = 0x4d;
+    dv.setUint32(2, b.length, true);
+    dv.setUint32(10, 26, true);
+    dv.setUint32(14, 12, true);
+    dv.setUint16(18, 3, true);
+    dv.setUint16(20, 2, true);
+    dv.setUint16(22, 1, true);
+    dv.setUint16(24, 24, true);
+    expect(rasterSize(b, 'image/bmp')).toEqual({ w: 3, h: 2 });
+  });
+});
+
+describe('Alt+click on a locked structure', () => {
+  const chain = (doc: Doc) => doc.edit('Chain', () => { doc.addBond(doc.addAtom(100, 100).id, doc.addAtom(114.4, 100).id, 1); });
+
+  it('locks again when the press is taken away before the button is let go', () => {
+    const doc = new Doc();
+    chain(doc);
+    const { ed, ev } = setup(doc);
+    ed.structuresLocked = true;
+    ev('pointermove', { x: 100, y: 100 }, { altKey: true });
+    ev('pointerdown', { x: 100, y: 100 }, { altKey: true, button: 0, buttons: 1 });
+    ev('pointercancel', { x: 100, y: 100 }, { altKey: true });
+    expect(ed.structuresLocked).toBe(true);
+  });
+
+  it('locks again when the press turns into a pinch', () => {
+    const doc = new Doc();
+    chain(doc);
+    const { ed, ev } = setup(doc);
+    ed.structuresLocked = true;
+    ev('pointermove', { x: 100, y: 100 }, { altKey: true });
+    ev('pointerdown', { x: 100, y: 100 }, { altKey: true, button: 0, buttons: 1 });
+    ed.abandonPress();
+    expect(ed.structuresLocked).toBe(true);
+  });
+});
