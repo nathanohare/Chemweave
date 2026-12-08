@@ -207,8 +207,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         <label class="ask-row ask-check" title="Show vertical axis and reaction coordinate"><input name="axis" type="checkbox" /><span>Axes</span></label>
         <label class="ask-row ask-check" title="Show Y-axis label"><input name="yLabel" type="checkbox" /><span>Y-axis label</span></label>
         <label class="ask-row ask-check" title="Show X-axis label"><input name="xLabel" type="checkbox" /><span>X-axis label</span></label>
-        <label class="ask-row ask-check" title="Mark the largest activation barrier on each pathway"><input name="barrier" type="checkbox" /><span>Max ΔG‡</span></label>
-        <label class="ask-row ask-check" title="Mark the overall change from first state to last"><input name="overall" type="checkbox" /><span>Overall ΔG</span></label>
+        <label class="ask-row ask-check" title="Mark the largest activation barrier on each pathway"><input name="barrier" type="checkbox" /><span data-q="barrier">Max ΔG‡</span></label>
+        <label class="ask-row ask-check" title="Mark the overall change from first state to last"><input name="overall" type="checkbox" /><span data-q="overall">Overall ΔG</span></label>
         <button type="button" class="energy-tool-btn" data-act="span-mode" aria-pressed="false" title="Click two states on the diagram to add an energy span arrow between them">📏 + ΔG Span</button>
         <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="60" step="any" aria-label="Width" /> × <input name="h" type="number" min="40" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
         <button type="button" class="energy-drawer-btn" data-act="toggle-style" aria-expanded="false" title="Decimals, molecular geometries, level of theory, fonts, colors and line widths">⚙ Style</button>
@@ -293,6 +293,16 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const stylePop = $<HTMLElement>('.energy-style-pop');
     const toggleStyleBtn = $<HTMLButtonElement>('[data-act=toggle-style]');
     const spanModeBtn = $<HTMLButtonElement>('[data-act=span-mode]');
+    /** The axis quantity as chosen (ΔG, ΔH, E ...), for the window's own words about barriers and spans. */
+    const qName = () => $<HTMLSelectElement>('select[name=quantity]').value.replace(/‡$/, '');
+    /** The Max, Overall and Span controls name the quantity on the axis, not always ΔG. */
+    const syncQuantityText = () => {
+      const q = qName();
+      $<HTMLElement>('[data-q=barrier]').textContent = `Max ${q}‡`;
+      $<HTMLElement>('[data-q=overall]').textContent = `Overall ${q}`;
+      spanModeBtn.textContent = `📏 + ${q} Span`;
+      $<HTMLInputElement>('[name=f-yTitle]').placeholder = `as the axis says (${q}, ${$<HTMLSelectElement>('select[name=unit]').value})`;
+    };
     const stageWrap = $<HTMLElement>('.energy-canvas-wrap');
     const canvas = $<HTMLCanvasElement>('.energy-preview');
     const svgOverlay = $<SVGSVGElement>('.energy-stage-overlay');
@@ -489,6 +499,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       lastJ = lastJ === j ? 0 : lastJ > j ? lastJ - 1 : lastJ;
       if (lastName) lastName = lastName.j === j ? null : { ...lastName, j: lastName.j > j ? lastName.j - 1 : lastName.j };
       brackets = brackets.filter((b) => b.path !== j).map((b) => (b.path > j ? { ...b, path: b.path - 1 } : b));
+      markDialogChanged(d);
       draw();
       redraw();
     };
@@ -661,6 +672,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       else if (activeCol > i) activeCol--;
       if (spanFrom !== null) spanFrom = spanFrom === i ? null : spanFrom > i ? spanFrom - 1 : spanFrom;
       brackets = brackets.filter((b) => b.from !== i && b.to !== i).map((b) => ({ ...b, from: b.from > i ? b.from - 1 : b.from, to: b.to > i ? b.to - 1 : b.to }));
+      markDialogChanged(d);
       draw();
       redraw();
     };
@@ -702,6 +714,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         th.append(name, col, dash);
         if (paths.length > 1) {
           const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: 'Remove this pathway' });
+          del.setAttribute('aria-label', `Remove pathway ${j + 1}`);
           del.addEventListener('click', () => removePathway(j));
           th.append(del);
         }
@@ -767,6 +780,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         });
         const del = Object.assign(document.createElement('button'), { type: 'button', textContent: '×', title: rows.length <= 2 ? 'A diagram needs at least two species' : 'Remove this species' });
         del.disabled = rows.length <= 2;
+        del.setAttribute('aria-label', `Remove species ${i + 1}`);
         del.addEventListener('click', () => removeSpeciesAt(i));
         tr.insertCell().append(del);
       });
@@ -791,6 +805,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
 
     renderSpanChips = () => {
+      syncQuantityText();
       spanChips.innerHTML = '';
       spanChips.hidden = brackets.length === 0;
       if (!brackets.length) return;
@@ -917,7 +932,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       stageWrap.classList.toggle('is-span-mode', spanMode);
       if (spanMode) {
         stageBanner.hidden = false;
-        stageBanner.textContent = 'Click starting state on the plot to measure ΔG span (Esc to cancel)';
+        stageBanner.textContent = `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`;
       } else {
         stageBanner.hidden = true;
         stageBanner.textContent = '';
@@ -1473,7 +1488,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         });
         const tip = svgEl('title');
         tip.textContent = spanMode
-          ? (spanFrom === null ? `Start ΔG span at ${pt.label || `State ${pt.col + 1}`}` : `Measure ΔG span to ${pt.label || `State ${pt.col + 1}`}`)
+          ? (spanFrom === null ? `Start ${qName()} span at ${pt.label || `State ${pt.col + 1}`}` : `Measure ${qName()} span to ${pt.label || `State ${pt.col + 1}`}`)
           : `${pt.label || `State ${pt.col + 1}`}: ${pt.g} ${cur.unit} — drag vertically to adjust (Shift for 0.1)`;
         handle.append(
           tip,
@@ -1515,13 +1530,13 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           activeCol = hitCol;
           spanFrom = hitCol;
           stageBanner.hidden = false;
-          stageBanner.textContent = 'Click target state to add ΔG span (Esc to cancel)';
+          stageBanner.textContent = `Click target state to add ${qName()} span (Esc to cancel)`;
           syncPathBar();
           syncInspector();
           renderOverlay();
         } else if (hitCol === spanFrom) {
           spanFrom = null;
-          stageBanner.textContent = 'Click starting state on the plot to measure ΔG span (Esc to cancel)';
+          stageBanner.textContent = `Click starting state on the plot to measure ${qName()} span (Esc to cancel)`;
           renderOverlay();
         } else {
           if (!brackets.some((b) => b.path === lastJ && b.from === spanFrom && b.to === hitCol)) {
@@ -1931,15 +1946,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const plain = curParts.map((p) => p.text).join('');
 
       let nextParts: LabelPart[];
-      if (plain.endsWith('‡')) {
-        nextParts = [];
-        for (const p of curParts) nextParts.push({ ...p });
-        while (nextParts.length && !nextParts[nextParts.length - 1].text) nextParts.pop();
-        if (nextParts.length) {
-          const last = nextParts[nextParts.length - 1];
-          last.text = last.text.replace(/‡+$/, '');
-          if (!last.text) nextParts.pop();
-        }
+      // the same test the button's pressed state uses: a ‡ anywhere (TS‡ (syn)) is taken out
+      if (/‡/.test(plain)) {
+        nextParts = curParts.map((p) => ({ ...p, text: p.text.replace(/‡/g, '') })).filter((p) => p.text);
       } else if (!plain.trim()) {
         nextParts = [{ text: 'TS‡' }];
       } else {
