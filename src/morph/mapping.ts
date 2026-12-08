@@ -63,12 +63,12 @@ export function bestPairing(A: MScene, B: MScene, cands: NodeMap[]): NodeMap {
  * equivalency sign), so they pair by connectivity first.
  */
 export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): Mapping {
-  const name = (sc: MScene, k: string) => sc.nodes.get(k)?.num ?? k;
+  const name = (sc: MScene, k: string) => sc.nameOf(k);
   const forced: NodeMap = new Map();
   const claimed = new Map<string, string>();
   for (const [a, b] of cfg.pairs ?? []) {
-    if (!A.nodes.has(a)) throw new MappingError(`The starting structure has no atom ${a}.`);
-    if (!B.nodes.has(b)) throw new MappingError(`The product has no atom ${b}.`);
+    if (!A.nodes.has(a)) throw new MappingError(`The starting structure has no atom ${name(A, a)}.`);
+    if (!B.nodes.has(b)) throw new MappingError(`The product has no atom ${name(B, b)}.`);
     if (claimed.has(b)) throw new MappingError(`Product atom ${name(B, b)} is paired with both ${name(A, claimed.get(b)!)} and ${name(A, a)}; each atom can have one partner.`);
     claimed.set(b, a);
     forced.set(a, b);
@@ -128,7 +128,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
 
   const shifts = new Map<string, Shift>();
   for (const [u, v, dest] of cfg.shifts ?? []) {
-    for (const k of [u, v, dest]) if (!A.nodes.has(k)) throw new MappingError(`Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}: the starting structure has no atom ${k}.`);
+    for (const k of [u, v, dest]) if (!A.nodes.has(k)) throw new MappingError(`Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}: the starting structure has no atom ${name(A, k)}.`);
     const ab = A.bondBetween(u, v);
     const label = `Shift ${name(A, u)}–${name(A, v)} → ${name(A, dest)}`;
     if (ab === undefined) throw new MappingError(`${label}: ${name(A, u)}–${name(A, v)} is not a bond.`);
@@ -148,7 +148,7 @@ export function resolve(cfg: StepConfig, A: MScene, B: MScene, equiv = false): M
   const slides: Slide[] = [];
   for (const [[s1, s2], [t1, t2]] of cfg.slides ?? []) {
     const label = `Slide ${name(A, s1)}–${name(A, s2)} → ${name(A, t1)}–${name(A, t2)}`;
-    for (const k of [s1, s2, t1, t2]) if (!A.nodes.has(k)) throw new MappingError(`${label}: the starting structure has no atom ${k}.`);
+    for (const k of [s1, s2, t1, t2]) if (!A.nodes.has(k)) throw new MappingError(`${label}: the starting structure has no atom ${name(A, k)}.`);
     const src = A.bondBetween(s1, s2);
     if (src === undefined) throw new MappingError(`${label}: that is not a bond.`);
     if (A.bonds.get(src)!.order !== 2) throw new MappingError(`${label}: only a double bond has a second line to move.`);

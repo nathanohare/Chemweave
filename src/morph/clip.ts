@@ -326,6 +326,33 @@ export function configOf(m: MorphStep | undefined, A: MScene, B: MScene): StepCo
   return cfg;
 }
 
+/**
+ * What configOf leaves out of a saved pairing because it names an atom of the drawing in the wrong
+ * structure (a shift or slide naming an atom of the product, as a mapping file can), in words;
+ * undefined when nothing is. Atoms not in the drawing at all (deleted since) are not counted.
+ */
+export function leftOut(m: MorphStep | undefined, A: MScene, B: MScene, inDrawing: (id: number) => boolean): string | undefined {
+  if (!m) return undefined;
+  const n = (sc: MScene, id: number) => sc.nameOf(String(id));
+  const stray = (ids: number[], sc: MScene) => ids.find((id) => !sc.nodes.has(String(id)) && inDrawing(id));
+  for (const [a, b] of m.pairs ?? []) {
+    if (!inDrawing(a) || !inDrawing(b)) continue;
+    const x = stray([a], A);
+    if (x !== undefined) return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(A, x)} is not in the starting structure, so the pair is left out.`;
+    const y = stray([b], B);
+    if (y !== undefined) return `Pair ${n(A, a)}–${n(B, b)}: atom ${n(B, y)} is not in the product, so the pair is left out.`;
+  }
+  for (const s of m.shifts ?? []) {
+    const x = stray(s, A);
+    if (x !== undefined) return `Shift ${n(A, s[0])}–${n(A, s[1])} → ${n(A, s[2])}: atom ${n(A, x)} is not in the starting structure, so the shift is left out.`;
+  }
+  for (const [s, t] of m.slides ?? []) {
+    const x = stray([...s, ...t], A);
+    if (x !== undefined) return `Slide ${n(A, s[0])}–${n(A, s[1])} → ${n(A, t[0])}–${n(A, t[1])}: atom ${n(A, x)} is not in the starting structure, so the slide is left out.`;
+  }
+  return undefined;
+}
+
 export interface Timing {
   /** Seconds of movement over the whole clip (shared between the steps). */
   duration: number;
@@ -455,8 +482,10 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
     const A = prev, Bdrawn = scenes[i + 1];
     const arrow = plan.arrows[i];
     const kind = plan.kinds[i] ?? 'morph';
-    const cfg = configOf(morphs ? morphs[i] : savedMorph(doc, plan, i), A, Bdrawn);
-    let error: string | undefined;
+    const morph = morphs ? morphs[i] : savedMorph(doc, plan, i);
+    const cfg = configOf(morph, A, Bdrawn);
+    // (an atom deleted since is left out quietly; one of the drawing in the wrong structure is said)
+    let error = leftOut(morph, A, Bdrawn, (id) => doc.atoms.has(id));
     if (kind === 'turn') {
       // the same molecule redrawn: turned in 3-D when poses say how (or the drawings carry their own
       // coordinates), else carried atom for atom from one drawing to the other
@@ -466,7 +495,7 @@ export function buildSteps(doc: Doc, plan: Plan, r: Renderer, morphs?: (MorphSte
         try {
           const from: SolidFrom = { Bdrawn, SA, SB };
           const { B, map, opt, turn } = solidTurn(A, from, cfg);
-          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from });
+          out.push({ A, B, map, opt, swaps: planSwaps(A, B, map, ts, opt), arrow, kind, turn, solid: from, ...(error ? { error } : {}) });
           prev = B;
           continue;
         } catch (e) {

@@ -12,6 +12,7 @@ import { frame } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
 import { resolve, MappingError } from '../morph/mapping';
+import { TurnError } from '../morph/rotate';
 import { configOf, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
@@ -536,16 +537,27 @@ export class AnimateDialog {
     };
     let map = base.map;
     const forced = () => new Map((m.pairs ?? []).map(([a, b]) => [String(a), String(b)]));
+    /**
+     * The step with this pairing, as the animation will make it: on a turn measured in 3-D,
+     * measured again. Throws MappingError (the pairing doesn't fit) or TurnError (the turn can't be
+     * measured with it); anything else is a fault, not the pairing's, and is not caught here.
+     */
+    const measure = (mm: MorphStep) => {
+      if (base.solid) return solidTurn(A, base.solid, configOf(mm, A, base.solid.Bdrawn));
+      return { B, map: resolve(configOf(mm, A, B), A, B, base.kind === 'turn'), opt };
+    };
+    /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
+    const problem = (e: unknown): string | null =>
+      e instanceof MappingError ? e.message : e instanceof TurnError ? `This rotation could not be measured in 3-D with these pairs (${e.message}).` : null;
     const refresh = () => {
       err.textContent = '';
       try {
-        if (base.solid) {
-          const got = solidTurn(A, base.solid, configOf(current(), A, base.solid.Bdrawn));
-          B = got.B; map = got.map; opt = got.opt;
-        } else map = resolve(configOf(current(), A, B), A, B, base.kind === 'turn');
+        const got = measure(current());
+        B = got.B; map = got.map; opt = got.opt;
       } catch (e) {
-        if (!(e instanceof MappingError) && !(base.solid && e instanceof Error)) throw e;
-        err.textContent = e instanceof MappingError ? e.message : `This rotation could not be measured in 3-D with these pairs (${e.message}).`;
+        const say = problem(e);
+        if (say === null) throw e;
+        err.textContent = say;
       }
       const sm = stepSummary({ ...base, B, map, opt });
       const n = (k: string) => nn(Number(k));
@@ -664,9 +676,11 @@ export class AnimateDialog {
       let mm: MorphStep;
       try {
         mm = current();
-        resolve(configOf(mm, A, B), A, B, base.kind === 'turn');
+        measure(mm);
       } catch (e) {
-        err.textContent = e instanceof Error ? e.message : String(e);
+        const say = problem(e);
+        if (say === null) throw e;
+        err.textContent = say;
         return;
       }
       const empty = !mm.pairs?.length && !mm.shifts?.length && !mm.slides?.length;
