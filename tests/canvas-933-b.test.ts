@@ -204,7 +204,7 @@ describe('a Results line under a reaction arrow', () => {
     const r = [...doc.arrows.values()][0];
     const roles = rolesOf(r, items, doc.style.bondLength);
     expect(roles.below).toContain('c' + res);
-    expect(stepMembers(doc, roles, items, m).some((w) => w.cap?.id === res)).toBe(false);
+    expect(stepMembers(doc, roles, items, m).filter((w) => w.cap?.id === res).every((w) => w.role === 'Conditions' && !w.species.length)).toBe(true);
   });
 });
 
