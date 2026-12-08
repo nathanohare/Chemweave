@@ -246,8 +246,7 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   if (!Number.isFinite(na) || !Number.isFinite(nb) || na < 0) return null;
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
-  // (the atoms given a mass by the atom block's mass difference: the only masses M  ISO replaces,
-  // never a D or T given by a symbol or an A line; review of PR #1074)
+  // (the atoms given a mass by the atom block's mass difference)
   const massDiff: FAtom[] = [];
   for (let i = 0; i < na; i++) {
     const l = lines[start + 4 + i];
@@ -304,7 +303,11 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     if (l.startsWith('A  ')) {
       const n = parseInt(l.slice(3), 10) - 1;
       const alias = (lines[i + 1] ?? '').trim();
-      if (atoms[n] && alias) { aliasAtom(atoms[n], alias); if (alias === 'D' || alias === 'T') { const k = massDiff.indexOf(atoms[n]); if (k >= 0) massDiff.splice(k, 1); } }
+      if (atoms[n] && alias) {
+        aliasAtom(atoms[n], alias);
+        // (a D or T given by an alias is kept when M  ISO lines clear the mass differences; review of PR #1074)
+        if (alias === 'D' || alias === 'T') { const k = massDiff.indexOf(atoms[n]); if (k >= 0) massDiff.splice(k, 1); }
+      }
       i++;
       continue;
     }
