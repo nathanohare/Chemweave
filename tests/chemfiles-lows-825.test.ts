@@ -630,6 +630,27 @@ describe('HTML Format clipboard data', () => {
   });
 });
 
+describe('A ChemDraw file whose picture settings hold a color that is not text', () => {
+  it('opens with those settings left out, so saving it as Word or PowerPoint has only colors to write', () => {
+    // a 1 by 1 PNG (the PNG specification's smallest image: signature, IHDR, IDAT, IEND)
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const doc = new Doc();
+    doc.edit('Picture', () => { doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 20, y2: 20, src: png, fx: { clear: '#ffffff' } }); });
+    const text = writeCdxml(doc, { name: 'a.cdxml' });
+    const tag = 'Chem Illustrator picture format';
+    expect(text).toContain(tag);
+    const bad = JSON.stringify({ clear: 5, recolor: { kind: 'tint', dark: 5, light: '#ffffff' }, bg: { tol: 'wide' } }).replace(/"/g, '&quot;');
+    const damaged = text.replace(/(Name="Chem Illustrator picture format" Value=")[^"]*(")/, `$1${bad}$2`);
+    expect(damaged).not.toBe(text);
+    const shape = [...readCdxml(damaged).doc.shapes.values()].find((x) => x.kind === 'picture')!;
+    expect(shape).toBeDefined();
+    const fx = (shape.fx ?? {}) as Record<string, unknown>;
+    expect(fx.clear).toBeUndefined();
+    expect(fx.recolor).toBeUndefined();
+    expect(typeof (fx.bg as { tol?: unknown } | undefined)?.tol).not.toBe('string');
+  });
+});
+
 // ---------------------------------------------------------------- pasted drawings
 
 describe('A pasted drawing with an empty table or a picture setting of the wrong type', () => {
