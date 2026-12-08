@@ -6,7 +6,8 @@
 // kept by the energy, diagram, d-orbital and MO windows, and the SI live preview's page turned
 // with its section. (Plumbing tests except where a chemistry value is cited.)
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+vi.mock('../src/deck/media', async (orig) => ({ ...(await orig<typeof import('../src/deck/media')>()), playableUrl: () => ({ url: '', done: () => undefined }) }));
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { Doc } from '../src/model';
@@ -31,6 +32,8 @@ import { newDSplitPlate, newPlate, type PlateData } from '../src/design/plates';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
 import { compileSi } from '../src/si/compile-doc';
+import { Deck } from '../src/deck/deck';
+import { MasterPanel } from '../src/ui/master-panel';
 
 const dlgProto = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
 dlgProto.showModal = function (this: HTMLDialogElement) { this.open = true; };
@@ -61,6 +64,29 @@ describe('Drawing Style: a bond length typed past its range, with proportional s
     const st = (await got)!.style;
     expect(st.bondLength).toBe(36);
     expect(st.lineWidth).toBeCloseTo(1.25, 6);
+  });
+});
+
+describe('Slide Master: a bond length typed past its range', () => {
+  it('keeps the slides’ bond length within 4 to 72 pt and scales the style by the length kept', () => {
+    document.body.replaceChildren();
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.addSlide('title-content');
+    d.openMasterView();
+    const el = document.createElement('div');
+    document.body.append(el);
+    const panel = new MasterPanel(el, { deck: () => d, doc: () => d.host, picked: () => [], finishTyping: () => undefined, pickPicture: async () => null });
+    d.go(0);
+    panel.refresh();
+    const was = d.master.drawing;
+    const bond = el.querySelector<HTMLInputElement>('input[aria-label="Bond length"]')!;
+    bond.value = '150';
+    bond.dispatchEvent(new Event('change'));
+    const now = d.master.drawing;
+    expect(now.bondLength).toBe(72);
+    expect(now.lineWidth).toBeCloseTo(Math.min(5, was.lineWidth * (72 / was.bondLength)), 2);
+    for (const k of ['labelSize', 'captionSize'] as const) expect(now[k]).toBeLessThanOrEqual(72);
   });
 });
 
