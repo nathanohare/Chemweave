@@ -3,6 +3,7 @@
 // axes and legend, and reading charts made in Excel back in. Each series keeps its cell
 // references and a copy of its numbers (for programs that don't work them out).
 
+import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
@@ -557,7 +558,11 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   const xy = kind === 'scatter' || kind === 'bubble';
   const xEl = kid(ser, xy ? 'xVal' : 'cat');
   const yEl = kid(ser, xy ? 'yVal' : 'val');
-  s.x = withEq(kid(xEl, 'numRef', 'f')?.textContent ?? kid(xEl, 'strRef', 'f')?.textContent);
+  // (labels in several levels: the innermost level's column or row, the labels the chart shows on its axis)
+  const multi = kid(xEl, 'multiLvlStrRef');
+  const multiCache = kid(multi, 'multiLvlStrCache');
+  const inner = multi ? levelBlock(kid(multi, 'f')?.textContent ?? '', Math.max(1, kids(multiCache, 'lvl').length), Number(kid(multiCache, 'ptCount')?.getAttribute('val') ?? 0) || 0)?.ref(0) : undefined;
+  s.x = withEq(kid(xEl, 'numRef', 'f')?.textContent ?? kid(xEl, 'strRef', 'f')?.textContent ?? inner);
   s.y = withEq(kid(yEl, 'numRef', 'f')?.textContent) ?? '';
   if (kind === 'bubble') s.size = withEq(kid(ser, 'bubbleSize', 'numRef', 'f')?.textContent);
   const sp = kid(ser, 'spPr');
@@ -632,6 +637,30 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   }
   for (const k of Object.keys(s) as (keyof Series)[]) if (s[k] === undefined) delete s[k];
   return s;
+}
+
+/**
+ * The block a several-level label reference (c:multiLvlStrRef, ECMA-376 part 1, 21.2.2.115) covers,
+ * with the reference of each level's own column or row: the first level is the innermost, the last
+ * column (points down the rows) or the last row (points across the columns). Null for a reference
+ * that isn't one block on one sheet within the sheet's size.
+ */
+export function levelBlock(f: string, levels: number, points: number): { levels: number; ref: (level: number) => string } | null {
+  const m = /^((?:'(?:[^']|'')+'|[^!]+)!)\$?([A-Z]{1,3})\$?(\d{1,7}):\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(f.trim().replace(/^=/, ''));
+  if (!m) return null;
+  const colOf = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const c1 = Math.min(colOf(m[2]), colOf(m[4])), c2 = Math.max(colOf(m[2]), colOf(m[4]));
+  const r1 = Math.min(Number(m[3]), Number(m[5])), r2 = Math.max(Number(m[3]), Number(m[5]));
+  if (r1 < 1 || r2 > MAX_ROWS || c2 >= MAX_COLS) return null;
+  const rows = r2 - r1 + 1, cols = c2 - c1 + 1;
+  // (the points run down the rows when the rows hold them and the columns the levels, or the block
+  // can't tell; across the columns when only that way fits)
+  const down = !(cols === points && rows === levels && rows !== cols) && !(rows < points && cols >= points);
+  const name = (c: number) => { let t = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t; return t; };
+  return {
+    levels: Math.min(levels, down ? cols : rows),
+    ref: (li) => (down ? `${m[1]}$${name(c2 - li)}$${r1}:$${name(c2 - li)}$${r2}` : `${m[1]}$${name(c1)}$${r2 - li}:$${name(c2)}$${r2 - li}`),
+  };
 }
 
 /** A chart made in Excel (or saved here), as this program's chart; null when it has nothing it can show. */

@@ -15,7 +15,7 @@ import type { DataTable } from '../sheet/what-if';
 import { newDataTableId } from '../sheet/what-if';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
-  fieldItems, itemText, newPivotId, valueCaption,
+  fieldItems, itemText, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
 import { reportOf, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
@@ -331,20 +331,4 @@ export function pivotCacheItems(cache: Document | null): Record<string, string[]
     if (name) out[name] = [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem).filter((v): v is string => typeof v === 'string');
   }
   return out;
-}
-
-/**
- * The names a PivotTable's values are written with: each its caption ("Sum of Yield"), made its
- * own with a number after it ("Sum of Yield2") where an earlier value or a source column already has
- * it, as Excel names them (it won't take two the same, case aside).
- */
-export function valueNames(values: PivotValueField[], fields: string[]): string[] {
-  const used = new Set(fields.map((f) => f.toLowerCase()));
-  return values.map((v) => {
-    const base = valueCaption(v);
-    let name = base;
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
-    used.add(name.toLowerCase());
-    return name;
-  });
 }

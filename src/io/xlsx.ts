@@ -92,7 +92,7 @@ export interface XlsxPictures {
   /** Structures saved as ChemDraw objects (Settings ▸ General), not pictures. */
   chemdrawObjects?: boolean;
   /** A structure as ChemDraw's data (CDX) and its picture as an EMF, with its size in points, for a ChemDraw object. */
-  chemdraw?(s: Structure, style: DocStyle): { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null;
+  chemdraw?(s: Structure, style: DocStyle): Promise<{ cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null> | { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null;
   /** ChemDraw's data (CDX) as a structure, for one changed in ChemDraw from Excel. */
   readChemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
 }
@@ -1133,7 +1133,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         // the structure as a ChemDraw object over the cell (Settings ▸ General ▸ Save structures in
         // Excel files as), unless one Excel had there is kept (changed in ChemDraw from Excel)
         const asObject = cell?.structure && deps.chemdrawObjects && deps.chemdraw && cell.structure.contents.atoms.length && !s.ole?.some((o) => keptHere(o, false))
-          ? (() => { try { return deps.chemdraw!(cell.structure!, book.drawingStyle); } catch { return null; } })() : null;
+          ? await (async () => { try { return await deps.chemdraw!(cell.structure!, book.drawingStyle); } catch { return null; } })() : null;
         if (asObject && cell?.structure) {
           const m = s.mergeAt(r, c);
           const r2 = m?.r2 ?? r, c2 = m?.c2 ?? c;
