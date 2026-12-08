@@ -5051,7 +5051,10 @@ async function expandLabel(full = false): Promise<void> {
     const mbs = new Map<number, string>();
     for (const x of list) {
       if (x.template) continue;
-      const mb = x.smiles ? await chem.smilesToMol((doc.degree(x.id) === 1 ? '*' : '') + x.smiles) : null;
+      // (the join a '*' at the front: not for a dative join, a pyridine's N→M, which takes none of
+      // the group's valence, as Contract Label wrote it; review of PR #1074)
+      const join = doc.degree(x.id) === 1 ? doc.bonds.get((doc.adj.get(x.id) ?? [])[0]) : undefined;
+      const mb = x.smiles ? await chem.smilesToMol((join && !outsideValence(join) ? '*' : '') + x.smiles) : null;
       if (here.left()) return;
       if (mb) mbs.set(x.id, mb);
       else failed.push(doc.atoms.get(x.id)?.label ?? '');

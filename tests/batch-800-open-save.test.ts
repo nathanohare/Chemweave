@@ -135,4 +135,62 @@ describe('Import Structures: a SMILES typed without Enter', () => {
     expect(placed).toEqual([]);
     expect(box.isConnected).toBe(true);
   });
+  it('keeps the window open when a correction that can\'t be read was checked on leaving the box, before Place (review of PR #1074)', async () => {
+    const checked = (smiles: string | null): Checked => {
+      const doc = new Doc();
+      if (smiles) doc.edit('b', () => doc.addAtom(0, 0));
+      return { doc, smiles, problems: [], molblock: null } as Checked;
+    };
+    const placed: string[] = [];
+    openReview({
+      title: 'Import Structures', note: '', tickDoubtful: true,
+      found: [{ where: 'r.png', pixels: { width: 1, height: 1, data: new Uint8ClampedArray(4) } as never }],
+      read: async () => ({ kind: 'smiles', smiles: 'C', note: '', ms: 0 }),
+      check: async (r: ReadResult) => { if (r.kind === 'smiles' && r.smiles === 'bad') throw new Error('Not a SMILES'); return checked(r.kind === 'smiles' ? r.smiles : null); },
+      typed: (smiles) => ({ kind: 'smiles', smiles, note: '', ms: 0 }),
+      place: (chosen) => { placed.push(...chosen.map((c) => c.checked.smiles ?? '')); },
+    });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    const box = [...document.querySelectorAll<HTMLInputElement>('.import-smiles')].at(-1)!;
+    // typed, then the box left (its change event), the check done, and only then Place
+    box.value = 'bad';
+    box.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    const place = [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => /^Place/.test(b.textContent ?? '')).at(-1)!;
+    place.click();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(placed).toEqual([]);
+    expect(box.isConnected).toBe(true);
+  });
+  it('places the reading put back while a correction was still being checked, not the correction (review of PR #1074)', async () => {
+    const checked = (smiles: string): Checked => {
+      const doc = new Doc();
+      doc.edit('b', () => doc.addAtom(0, 0));
+      return { doc, smiles, problems: [], molblock: null } as Checked;
+    };
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>((r) => { release = r; });
+    const placed: string[] = [];
+    openReview({
+      title: 'Import Structures', note: '', tickDoubtful: true,
+      found: [{ where: 's.png', pixels: { width: 1, height: 1, data: new Uint8ClampedArray(4) } as never }],
+      read: async () => ({ kind: 'smiles', smiles: 'C', note: '', ms: 0 }),
+      check: async (r: ReadResult) => { const t = r.kind === 'smiles' ? r.smiles : ''; if (t === 'CCO') await slow; return checked(t); },
+      typed: (smiles) => ({ kind: 'smiles', smiles, note: '', ms: 0 }),
+      place: (chosen) => { placed.push(...chosen.map((c) => c.checked.smiles ?? '')); },
+    });
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    const box = [...document.querySelectorAll<HTMLInputElement>('.import-smiles')].at(-1)!;
+    box.value = 'CCO';
+    box.dispatchEvent(new Event('change'));
+    // put back before ethanol's check ends
+    box.value = 'C';
+    box.dispatchEvent(new Event('change'));
+    release();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    const place = [...document.querySelectorAll<HTMLButtonElement>('button')].filter((b) => /^Place/.test(b.textContent ?? '')).at(-1)!;
+    place.click();
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(placed).toEqual(['C']);
+  });
 });

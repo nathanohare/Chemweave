@@ -326,8 +326,9 @@ function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string;
   for (const b of bonds) {
     const p = at.get(b.a), q = at.get(b.b);
     if (!p || !q) continue;
-    near.get(b.a)!.push(`${b.order}${b.stereo}>${own(q)}`);
-    near.get(b.b)!.push(`${b.order}${b.stereo}<${own(p)}`);
+    // (a direction only for a wedge or hash, as in refinedTypes; both sides are worked out here)
+    near.get(b.a)!.push(`${b.order}${b.stereo}${b.stereo ? '>' : ''}${own(q)}`);
+    near.get(b.b)!.push(`${b.order}${b.stereo}${b.stereo ? '<' : ''}${own(p)}`);
     ring.get(b.a)!.push({ to: q, mark: b.stereo ? `${b.stereo}>` : '' });
     ring.get(b.b)!.push({ to: p, mark: b.stereo ? `${b.stereo}<` : '' });
   }
@@ -383,8 +384,11 @@ function refinedTypes(atoms: SigAtom[], bonds: { a: string; b: string; order: st
   const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
   for (const b of bonds) {
     if (!type.has(b.a) || !type.has(b.b)) continue;
-    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}>` });
-    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}<` });
+    // (a direction only for a bond that has one, a wedge or hash: a plain bond drawn the other way
+    // round is the same bond; review of PR #1074)
+    const way = b.stereo ? ['>', '<'] : ['', ''];
+    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}${way[0]}` });
+    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}${way[1]}` });
   }
   const classes = (m: Map<string, string>) => new Set(m.values()).size;
   let count = classes(type);

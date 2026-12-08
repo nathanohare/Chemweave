@@ -136,6 +136,9 @@ export function scrollBox(p: PageSetup, e: Extent, content: Rect | null): Rect {
   return out;
 }
 
+/** The most pages printed at once. */
+export const MAX_PRINT_PAGES = 10000;
+
 /** The key of a page in the set of pages in use. */
 export const pageKey = (c: number, r: number) => `${c},${r}`;
 
@@ -157,6 +160,19 @@ export function usedPages(p: PageSetup, boxes: Iterable<Rect>): Set<string> {
  */
 export function pagesToPrint(e: Extent, used: Set<string>, skipEmpty: boolean): { c: number; r: number }[] {
   const out: { c: number; r: number }[] = [];
+  // (a grid past 10,000 pages, from a damaged size somewhere: the pages in use in reading order, or
+  // the first 10,000, never a walk over millions of empty ones; review of PR #1074)
+  if ((e.r1 - e.r0 + 1) * (e.c1 - e.c0 + 1) > MAX_PRINT_PAGES) {
+    if (!skipEmpty) {
+      for (let r = e.r0; r <= e.r1 && out.length < MAX_PRINT_PAGES; r++) for (let c = e.c0; c <= e.c1 && out.length < MAX_PRINT_PAGES; c++) out.push({ c, r });
+      return out;
+    }
+    for (const k of used) {
+      const [c, r] = k.split(',').map(Number);
+      if (r >= e.r0 && r <= e.r1 && c >= e.c0 && c <= e.c1) out.push({ c, r });
+    }
+    return out.sort((a, b) => a.r - b.r || a.c - b.c).slice(0, MAX_PRINT_PAGES);
+  }
   for (let r = e.r0; r <= e.r1; r++) for (let c = e.c0; c <= e.c1; c++) if (!skipEmpty || used.has(pageKey(c, r))) out.push({ c, r });
   return out;
 }
