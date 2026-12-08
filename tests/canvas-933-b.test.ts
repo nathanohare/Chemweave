@@ -6,10 +6,13 @@ import { fusions3d, template3d } from '../src/chem/fuse3d';
 import { elementNumber } from '../src/chem/elements';
 import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
 import type { Vec } from '../src/geom';
-import { plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
+import { arrowFrame, plainMeasure, schemeItems, rolesOf } from '../src/chem/reaction';
 import { captionReading, stepMembers } from '../src/chem/species';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
 import { applyArrange, planArrange } from '../src/chem/scheme-arrange';
+import { arrangeSmart, makeSmart, readSmart, smartMarks } from '../src/chem/smart-scheme';
+import { chemRuns } from '../src/text/chemtext';
+import { arrowMid } from '../src/objects';
 import { depthCentres, viewRingOf } from '../src/chem/ring-views';
 import { pushArrow, pushEndAt, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
@@ -265,5 +268,70 @@ describe('Arrange Scheme in a line with a cycle step name under an arrow', () =>
     const r = [...doc.arrows.values()][0];
     const w = m.captionBox(doc.captions.get(name)!);
     expect(Math.abs(r.head.x - r.tail.x)).toBeGreaterThan(w.x2 - w.x1);
+  });
+});
+
+describe('Smart Scheme + buttons on each step', () => {
+  const sel = () => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+  /** Three species joined by two arrows, the first with a condition above it, as a Smart Scheme. */
+  function line(cond = 'Pd(PPh3)4') {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const s = sel();
+    let id = 0;
+    doc.edit('make', () => {
+      const caps = ['ArBr', 'ArAr′', 'ArCHO'].map((t, i) => doc.addCaption({ x: i * 120, y: 0, runs: [{ text: t }], justify: 'center' }));
+      for (const c of caps) s.captions.add(c.id);
+      const c0 = doc.addCaption({ x: 60, y: -10, runs: chemRuns(cond), justify: 'center' });
+      s.captions.add(c0.id);
+      for (let i = 0; i < 2; i++) {
+        const r = doc.addArrow({
+          headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
+          tail: { x: i * 120 + 35, y: 0 }, head: { x: i * 120 + 85, y: 0 },
+          step: { reactants: ['c' + caps[i].id], products: ['c' + caps[i + 1].id], above: i === 0 ? ['c' + c0.id] : [], below: [], manual: true },
+        });
+        s.arrows.add(r.id);
+      }
+      id = makeSmart(doc, m, s)!;
+    });
+    return { doc, m, id };
+  }
+  it('puts a step\'s + beside its arrow in a scheme laid out down the page, not on the arrow', () => {
+    const { doc, m, id } = line();
+    doc.edit('down', () => arrangeSmart(doc, m, id, { layout: 'down' }));
+    const read = readSmart(doc, m, id)!;
+    expect(read.chain).toBe(true);
+    const marks = smartMarks(doc, m, id)!;
+    read.links.forEach((l, k) => {
+      const f = arrowFrame(l.arrow);
+      expect(Math.abs(f.u.y)).toBeGreaterThan(0.9);
+      const add = marks.adds.find((a) => a.after === k && !a.lead)!;
+      const p = arrowMid(l.arrow);
+      // off to the side of the arrow, level with its middle
+      expect(Math.abs(add.at.x - p.x)).toBeGreaterThan(0.5 * doc.style.bondLength);
+      expect(Math.abs(add.at.y - p.y)).toBeLessThan(0.1 * doc.style.bondLength);
+    });
+  });
+  it('keeps a cycle step\'s + clear of the step\'s conditions', () => {
+    const { doc, m, id } = line();
+    doc.edit('c', () => arrangeSmart(doc, m, id, { layout: 'cycle' }));
+    let read = readSmart(doc, m, id)!;
+    expect(read.chain).toBe(true);
+    // the first step's condition moved by hand to straight out from the cycle, past the arrow
+    const l0 = read.links[0], cond = l0.above[0].caption!;
+    const p = arrowMid(l0.arrow), centre = { x: 0, y: 0 };
+    const all = read.slots.map((sl) => sl.box);
+    centre.x = all.reduce((t, b) => t + (b.x1 + b.x2) / 2, 0) / all.length;
+    centre.y = all.reduce((t, b) => t + (b.y1 + b.y2) / 2, 0) / all.length;
+    const d = Math.hypot(p.x - centre.x, p.y - centre.y);
+    const u = { x: (p.x - centre.x) / d, y: (p.y - centre.y) / d };
+    const L = doc.style.bondLength;
+    const box = l0.above[0].box, c = doc.captions.get(cond)!;
+    const want = { x: p.x + u.x * 1.3 * L, y: p.y + u.y * 1.3 * L };
+    doc.edit('move', () => doc.updateCaption(cond, { x: c.x + want.x - (box.x1 + box.x2) / 2, y: c.y + want.y - (box.y1 + box.y2) / 2 }));
+    read = readSmart(doc, m, id)!;
+    const b = read.links[0].above[0].box;
+    const add = smartMarks(doc, m, id)!.adds.find((a) => a.after === 0)!;
+    expect(add.at.x > b.x1 - 0.1 * L && add.at.x < b.x2 + 0.1 * L && add.at.y > b.y1 - 0.1 * L && add.at.y < b.y2 + 0.1 * L).toBe(false);
   });
 });
