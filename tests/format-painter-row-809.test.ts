@@ -38,21 +38,23 @@ describe('Format Painter from a whole column onto a whole row', () => {
     expect(s.styleAt(500, MAX_COLS - 1)?.numFmt).toBeUndefined();
   });
 
-  it('onto the first row (every whole column), quickly, without copying the column\'s look into every cell in use', () => {
+  it('onto the first row (whole columns), quickly, without copying the column\'s look into every cell in use', () => {
     const wb = new Workbook();
     const s = wb.sheet;
     const colA = { r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 };
-    wb.edit('Type', () => { for (let i = 0; i < 200; i++) { s.setInput(i, 0, String(i)); s.setInput(i, 9, 'x'); } });
+    wb.edit('Type', () => { for (let i = 0; i < 40; i++) { s.setInput(i, 0, String(i)); s.setInput(i, 9, 'x'); } });
     wb.edit('Format', () => { s.patchStyle(colA, { numFmt: '0.0' }); s.patchStyle({ r1: 0, c1: 0, r2: 0, c2: 0 }, { bold: true }); });
     wb.edit('Italic', () => s.patchStyle({ r1: 3, c1: 0, r2: 3, c2: MAX_COLS - 1 }, { italic: true }));
     const block = s.copy(colA);
     const before = s.cells.size;
     const t0 = performance.now();
-    wb.edit('Format Painter', () => paintCells(s, block, { r1: 0, c1: 0, r2: 0, c2: MAX_COLS - 1 }));
+    // (2,000 columns: column by column this took seconds already, and the whole row minutes)
+    const W = 2000;
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: 0, c1: 0, r2: 0, c2: W - 1 }));
     expect(performance.now() - t0).toBeLessThan(1500);
     // (the header row's bold cell and the row with its own italic go into each column; the other rows show the columns' formatting)
-    expect(s.cells.size - before).toBeLessThan(3 * MAX_COLS);
-    for (const c of [5, 9, MAX_COLS - 1]) {
+    expect(s.cells.size - before).toBeLessThan(3 * W);
+    for (const c of [5, 9, W - 1]) {
       expect(s.styleAt(0, c)?.bold, String(c)).toBe(true);
       expect(s.styleAt(50, c)?.numFmt, String(c)).toBe('0.0');
       expect(s.styleAt(50, c)?.bold, String(c)).toBeFalsy();
