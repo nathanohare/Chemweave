@@ -79,7 +79,7 @@ describe('a structure pasted for a Diagram item while the items change', () => {
 });
 
 describe('energy text typed or pasted in the Energy Diagram window', () => {
-  it('(sibling) commas that are not thousands in threes make no number', () => {
+  it('commas that are not thousands in threes make no number', () => {
     for (const t of ['1,5,3', '12,34,5', '1,5,3.2', '1.23.4,5']) expect(energyNumber(t)).toBeNull();
     expect(energyNumber('1,234,567')).toBe(1234567);
     expect(energyNumber('1,234.5')).toBe(1234.5);
@@ -175,7 +175,7 @@ describe('a lock file that is there but cannot be read (desktop)', () => {
     const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP }), setPrefs: () => {}, flash: () => {}, refresh: () => {} } as never, memoryStore());
     return { keeper, holderText };
   };
-  it('(sibling) is someone\'s lock, of someone unknown, not no lock', async () => {
+  it('is someone\'s lock, of someone unknown, not no lock', async () => {
     const { keeper, holderText } = await keeperWith();
     const h = await keeper.heldBy('/w/a.cdxml');
     expect(h).not.toBeNull();

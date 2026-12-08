@@ -20,7 +20,7 @@ describe('13C NMR of carbons labeled with a mass number other than 13', () => {
   // Chem. 2016, 88, 293); a carbon labeled [14C] or [12C] is that nuclide alone at that place, with
   // no 13C to give a 13C signal. Its hydrogens still give a 1H signal.
   const hit = { value: 7, spread: 1, radius: 2, n: 5 };
-  it('(sibling) the lookup gives a [14C] or [11C] carbon no 13C shift, and a [13C] one keeps it', async () => {
+  it('the lookup gives a [14C] or [11C] carbon no 13C shift, and a [13C] one keeps it', async () => {
     const { ShiftTable } = await import('../src/chem/nmr/lookup');
     const fake = { predict: () => hit };
     const g = {
@@ -83,7 +83,7 @@ describe('copies of a drawing keep its stereo labels, as they were when copied',
     return { d, c, b, labels };
   };
   const sel = (c: number) => ({ atoms: new Set([c]), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
-  it('(sibling) a copy of a selection or of the whole drawing (Copy, Copy as SVG) keeps the labels and highlights-only setting', () => {
+  it('a copy of a selection or of the whole drawing (Copy, Copy as SVG) keeps the labels and highlights-only setting', () => {
     const { d, c, b } = drawing();
     const part = extractDrawing(d, sel(c));
     expect(part.stereo?.atom(c)).toBe('R');
@@ -92,7 +92,7 @@ describe('copies of a drawing keep its stereo labels, as they were when copied',
     expect(all.stereo?.atom(c)).toBe('R');
     expect(all.stereo?.bond(b)).toBe('E');
   });
-  it('(sibling) a copy does not change when the drawing\'s labels do', () => {
+  it('a copy does not change when the drawing\'s labels do', () => {
     const { d, c, labels } = drawing();
     const part = extractDrawing(d, sel(c));
     const snap = snapshotOf(d);
@@ -151,7 +151,7 @@ describe('centered wedged or hashed double bonds, drawn as the single bond is', 
     const free = paths('hash'), joined = paths('hash', { more: 2 });
     expect(joined.firstX).toBeGreaterThan(free.firstX + 1);
   });
-  it('(sibling) a centered hollow wedged double bond keeps its outline', () => {
+  it('a centered hollow wedged double bond keeps its outline', () => {
     expect(paths('hollowWedge').thin).toBeGreaterThan(paths('solid').thin + 2);
   });
 });
@@ -183,7 +183,7 @@ describe('an atom or bond size of no size in a CDXML file', () => {
   // (typed here in ChemDraw's CDXML layout; never a file ChemDraw made: CONTRIBUTING)
   const file = (ls: string, lw: string) => '<?xml version="1.0" encoding="UTF-8" ?><CDXML LabelFont="3" LabelSize="10" LineWidth="0.6"><fonttable><font id="3" name="Arial"/></fonttable><page id="1"><fragment id="2">'
     + `<n id="3" p="50 50" Charge="1" LabelSize="${ls}"/><n id="5" p="62 57"/><b id="6" B="3" E="5" LineWidth="${lw}"/></fragment></page></CDXML>`;
-  it('(sibling) a LabelSize or LineWidth of 0, negative or not a number is the document\'s size', () => {
+  it('a LabelSize or LineWidth of 0, negative or not a number is the document\'s size', () => {
     for (const [ls, lw] of [['0', '0'], ['-10', '-0.6'], ['x', 'x']]) {
       const d = readCdxml(file(ls, lw)).doc;
       const a = [...d.atoms.values()].find((x) => x.charge === 1)!;
