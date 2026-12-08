@@ -142,7 +142,7 @@ describe('KET alias D and T', () => {
   // Deuterium is hydrogen of mass number 2 and tritium of 3 (IUPAC Red Book 2005, IR-3.3.2: the names D and T for 2H and 3H).
   const ket = (alias: string) => JSON.stringify({ root: { nodes: [{ $ref: 'mol0' }] }, mol0: { type: 'molecule', atoms: [{ label: 'C', alias, location: [0, 0, 0] }, { label: 'C', location: [1, 0, 0] }], bonds: [{ type: 1, atoms: [0, 1] }] } });
 
-  it.each([['D', 2], ['T', 3]])('reads the alias %s as hydrogen of mass %i, not as a carbon labelled H', (alias, mass) => {
+  it.each([['D', 2], ['T', 3]])('reads the alias %s as hydrogen of mass %i, not as a carbon labeled H', (alias, mass) => {
     const scene = readKet(ket(alias))!;
     const a = scene.mols[0].atoms[0];
     expect([a.sym, a.iso, a.label]).toEqual(['H', mass, undefined]);
