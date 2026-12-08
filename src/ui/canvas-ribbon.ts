@@ -18,6 +18,7 @@
 
 import { DIAGRAM_THUMBS } from './diagram-thumbs';
 import { closeRibbonFlyout } from './ribbon-flyout';
+import { DIALOG_LAUNCHER_ICON } from './font-group';
 
 /** A command button (data-cmd, run as the menus run it). */
 export interface RibbonCmd {
@@ -319,8 +320,8 @@ export class CanvasRibbon {
         launch.className = 'rb-launch';
         launch.dataset.cmd = 'toolbox-text';
         launch.title = 'Font settings: the Text Formatting toolbox, with character and line spacing, symbols and every text setting';
-        launch.setAttribute('aria-label', 'Font Settings');
-        launch.textContent = '⬊';
+        launch.setAttribute('aria-label', 'Font settings');
+        launch.innerHTML = DIALOG_LAUNCHER_ICON;
         group.append(launch);
       }
       p.append(group);

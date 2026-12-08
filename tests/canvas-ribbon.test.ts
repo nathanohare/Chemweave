@@ -128,6 +128,29 @@ describe('Canvas ribbon', () => {
       host.remove();
     }
   });
+
+  it("gives the Font group's settings button the same picture and name as every other mode's", () => {
+    const host = document.createElement('div');
+    const anchor = document.createElement('div');
+    host.append(anchor);
+    document.body.append(host);
+    try {
+      const rib = new CanvasRibbon({
+        command: () => {},
+        pickTool: () => {},
+        hasTool: () => true,
+        icon: () => '<svg></svg>',
+        textGroups: () => {},
+        pasteMenu: () => {},
+      }, anchor);
+      const launch = rib.el.querySelector<HTMLButtonElement>('[data-cr-panel="home"] .rb-launch[data-cmd="toolbox-text"]')!;
+      expect(launch.getAttribute('aria-label')).toBe('Font settings');
+      expect(launch.textContent?.trim()).toBe('');
+      expect(launch.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+    } finally {
+      host.remove();
+    }
+  });
 });
 
 describe('context toolboxes', () => {

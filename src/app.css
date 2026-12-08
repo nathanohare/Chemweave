@@ -806,7 +806,7 @@ body.slides-mode #go-buttons { display: none; }
 .cb-btn:hover { background: var(--accent-soft); border-color: transparent; }
 .cb-btn.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .cb-btn sub, .cb-btn sup { font-size: 0.75em; }
-.cb-font { width: 120px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
+.cb-font { width: 134px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .cb-size { width: 58px; padding: 2px 4px; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-control); }
 .cb-color { width: 30px; height: 22px; padding: 0 2px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); }
 .caption-symbols { flex-basis: 100%; display: flex; flex-direction: column; gap: 2px; padding-top: 4px; border-top: 1px solid var(--line); }
@@ -2064,7 +2064,8 @@ body.slides-mode #canvas-ribbon, body.design-mode #canvas-ribbon, body.sheet-mod
 .canvas-ribbon .cr-font .cb-group { gap: 1px; }
 .canvas-ribbon .cr-font .cb-group + .cb-group { margin-left: 4px; padding-left: 0; border-left: 0; }
 .canvas-ribbon .cr-font .cb-btn { min-width: 24px; height: 23px; padding: 0 4px; font-size: var(--fs-md); }
-.canvas-ribbon .cr-font .cb-font { width: 132px; height: 23px; }
+/* (14 px wider than before the dropdown arrow took its room, so Times New Roman still fits) */
+.canvas-ribbon .cr-font .cb-font { width: 146px; height: 23px; }
 .canvas-ribbon .cr-font .cb-size { width: 56px; height: 23px; }
 /* Text Color in the Canvas Font group and the Text Formatting toolbox: the A over a color bar of every mode (G5-26) */
 label.cb-colour { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 5px; border: 1px solid transparent; border-radius: var(--r-control); cursor: pointer; font-size: var(--fs-sm); line-height: 1; }
@@ -7232,6 +7233,7 @@ input.combo:hover:not(:disabled) { border-color: var(--accent); }
 .ribbon select:not(.rb-drop):not(.rb-mini):hover:not(:disabled) { border-color: var(--accent); }
 @media (forced-colors: active) {
   .ribbon select:not(.rb-drop):not(.rb-mini) { -webkit-appearance: auto; appearance: auto; background-image: none; padding-right: 4px; }
+  input.combo, .ribbon input.rb-text.combo { background-image: none; padding-right: 4px; }
 }
 @media (max-width: 760px) {
   .ty-bottom-cols,
