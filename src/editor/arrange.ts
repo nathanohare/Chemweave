@@ -5,7 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
-import { makePin, pointShape, shapeAxis } from '../chem/pins';
+import { makePin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault } from '../chem/focal';
@@ -62,14 +62,29 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
   const seen = new Set<number>();
   // a frame that follows its contents is one object with them (as when dragged)
   const carried = { atoms: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() };
+  const keys = ['atoms', 'captions', 'arrows', 'shapes'] as const;
+  let framed: Unit[] = [];
   for (const id of sel.shapes) {
     const s = doc.shapes.get(id);
     if (!s?.frame?.fit || carried.shapes.has(id)) continue;
     const mem = frameMembers(doc, s.frame);
-    for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of mem[k]) carried[k].add(x);
-    carried.shapes.add(id);
-    out.push({ atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s) });
+    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s) };
+    // a frame round some of another's contents (one nested in another by hand) is one object with
+    // it, so what they share moves once
+    const shares = (v: Unit) => keys.some((k) => { const mine = new Set(u[k]); return v[k].some((x) => mine.has(x)); });
+    for (const v of framed.filter(shares)) {
+      const has = { atoms: new Set(u.atoms), captions: new Set(u.captions), arrows: new Set(u.arrows), shapes: new Set(u.shapes) };
+      u = {
+        atoms: [...u.atoms, ...v.atoms.filter((x) => !has.atoms.has(x))], captions: [...u.captions, ...v.captions.filter((x) => !has.captions.has(x))],
+        arrows: [...u.arrows, ...v.arrows.filter((x) => !has.arrows.has(x))], shapes: [...u.shapes, ...v.shapes.filter((x) => !has.shapes.has(x))],
+        box: unionRect(u.box, v.box),
+      };
+      framed = framed.filter((x) => x !== v);
+    }
+    framed.push(u);
+    for (const k of keys) for (const x of u[k]) carried[k].add(x);
   }
+  out.push(...framed);
   for (const id of carried.atoms) seen.add(id);
   for (const id of sel.atoms) {
     if (seen.has(id) || !doc.atoms.has(id)) continue;
@@ -245,9 +260,11 @@ export function joinLoose(us: Unit[]): Unit[] {
 export function moveUnit(doc: Doc, u: Unit, d: Vec): void {
   if (!d.x && !d.y) return;
   doc.moveAtoms(u.atoms, d.x, d.y);
+  // (what is stuck to the unit's atoms and moves with them keeps where it was put in step: see shiftPin)
+  const moved = new Set(u.atoms);
   for (const id of u.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
-  for (const id of u.arrows) { const r = doc.arrows.get(id)!; doc.updateArrow(id, { tail: add(r.tail, d), head: add(r.head, d) }); }
-  for (const id of u.shapes) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y }); }
+  for (const id of u.arrows) { const r = doc.arrows.get(id)!; doc.updateArrow(id, { tail: add(r.tail, d), head: add(r.head, d), ...(r.pin ? { pin: shiftArrowPins(r.pin, d, moved) } : {}) }); }
+  for (const id of u.shapes) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) }); }
 }
 
 // ------------------------------------------------------------------ flip and rotate
@@ -302,7 +319,13 @@ export function snapshot(doc: Doc, sel: Selection, m: Measure): Snapshot {
  * facing in. Call inside an edit.
  */
 export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: boolean, turn?: TurnText): void {
-  for (const a of snap.atoms) { const p = f(a); doc.updateAtom(a.id, { x: p.x, y: p.y }); }
+  for (const a of snap.atoms) {
+    const p = f(a);
+    // a 3-D place kept from a file or a 3-D turn is turned (or mirrored) in the page's plane with
+    // it, its depth kept, so it doesn't stay where the atom was
+    const q = a.xyz && f({ x: a.xyz[0], y: a.xyz[1] });
+    doc.updateAtom(a.id, { x: p.x, y: p.y, ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2]] as [number, number, number] } : {}) });
+  }
   if (mirror) {
     const side: Record<Bond['dpos'], Bond['dpos']> = { auto: 'auto', center: 'center', left: 'right', right: 'left' };
     for (const b of snap.bonds) if (b.dpos === 'left' || b.dpos === 'right') doc.updateBond(b.id, { dpos: side[b.dpos] });

@@ -71,7 +71,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mirrorBend, symbolOwner } from '../chem/pins';
+import { followPins, hasPins, makePin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -2176,7 +2176,10 @@ export class Editor {
     } else {
       const k = e.deltaMode === 1 ? 16 : 1;
       const from = { ox: this.r.view.ox, oy: this.r.view.oy };
-      this.r.view.ox -= (e.shiftKey ? e.deltaY : e.deltaX) * k;
+      // Shift+wheel pans sideways: with the wheel's own amount, or the sideways amount on systems
+      // that already report it so (once, not both)
+      const across = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
+      this.r.view.ox -= across * k;
       this.r.view.oy -= (e.shiftKey ? 0 : e.deltaY) * k;
       const area = this.scrollArea?.() ?? null;
       if (area) stopAtEdge(this.r, area, from);
@@ -5355,8 +5358,16 @@ export class Editor {
 
   private toggleSel(h: NonNullable<Hit>): void {
     const s = this.selSet(h.kind);
-    if (s.has(h.id)) s.delete(h.id);
-    else this.addToSel(h);
+    if (!s.has(h.id)) { this.addToSel(h); return; }
+    s.delete(h.id);
+    // an atom taken out takes its bonds out with it (a bond selected keeps both its atoms, so
+    // Delete would still take the atom); a bond taken out takes out the atoms it brought, where
+    // no other selected bond still holds them
+    if (h.kind === 'atom') for (const bid of this.doc.adj.get(h.id) ?? []) this.sel.bonds.delete(bid);
+    else if (h.kind === 'bond') {
+      const b = this.doc.bonds.get(h.id);
+      if (b) for (const a of [b.a1, b.a2]) if (![...(this.doc.adj.get(a) ?? [])].some((x) => this.sel.bonds.has(x))) this.sel.atoms.delete(a);
+    }
   }
 
   selectAll(): void {
@@ -5900,11 +5911,13 @@ export class Editor {
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
     doc.moveAtoms(sel.atoms, dx, dy);
+    // (what is stuck to atoms moved with it keeps where it was put in step, so it stays stuck however far off them it is)
+    const d = { x: dx, y: dy };
     for (const id of sel.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
     for (const id of sel.arrows) {
       const r = doc.arrows.get(id);
       if (!r) continue;
-      const patch: Partial<Arrow> = { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy } };
+      const patch: Partial<Arrow> = { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy }, ...(r.pin ? { pin: shiftArrowPins(r.pin, d, sel.atoms) } : {}) };
       // a connector moved away from a shape that stays comes loose from it
       if (r.from && !sel.shapes.has(r.from.shape)) patch.from = undefined;
       if (r.to && !sel.shapes.has(r.to.shape)) patch.to = undefined;
@@ -5912,7 +5925,7 @@ export class Editor {
     }
     for (const id of sel.shapes) {
       const s = doc.shapes.get(id);
-      if (s) doc.updateShape(id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
+      if (s) doc.updateShape(id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, sel.atoms) } : {}) });
     }
   }
 
@@ -7623,7 +7636,10 @@ export class Editor {
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
-        if (a) doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}) });
+        if (!a) continue;
+        // (a 3-D place kept with it grows or shrinks with it too)
+        const q = a.xyz && at({ x: a.xyz[0], y: a.xyz[1] });
+        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}) });
       }
       for (const bd of doc.bonds.values()) {
         if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f) });

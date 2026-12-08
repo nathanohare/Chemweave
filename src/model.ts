@@ -6,7 +6,7 @@ import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
-import { followPins } from './chem/pins';
+import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -1126,6 +1126,12 @@ export interface Pin {
    * it turns with its atoms as well as going with them. Not set for things that point no way.
    */
   dir?: Vec;
+  /**
+   * With `dir`: which way the line from the first atom to the second ran on the page when it was
+   * last put in place, so a turn of its atoms about it (a dz² ring's neighbours turning round its
+   * middle, where it stays put) is told from a turn of the thing itself by hand.
+   */
+  turn?: Vec;
 }
 
 /**
@@ -1809,9 +1815,11 @@ export function keepOnPage(doc: Doc): boolean {
 /** Move the whole drawing. Call inside an edit. */
 export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
   doc.moveAtoms(new Set(doc.atoms.keys()), dx, dy);
+  // (what is stuck to a structure moves with it, where it was put too, so it isn't taken as moved by hand)
+  const d = { x: dx, y: dy };
   for (const c of [...doc.captions.values()]) doc.updateCaption(c.id, { x: c.x + dx, y: c.y + dy });
-  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy } });
-  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });
+  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy }, ...(r.pin ? { pin: shiftArrowPins(r.pin, d) } : {}) });
+  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
 }
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
