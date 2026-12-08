@@ -482,7 +482,7 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
  * can be cis or trans) would turn the other way round.
  */
-function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
+export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
   // (a dative, hydrogen or partial bond is no part of the valence a centre's wedges are read in)
   const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));

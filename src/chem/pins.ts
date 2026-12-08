@@ -189,7 +189,14 @@ export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
   const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
   let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  for (const a of doc.atomsNear(c, bestD)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach) { bestD = d; best = a.id; } }
+  // a radical ion's dot and sign belong to the radical atom whose charge it shows, though a neighbour is nearer
+  const sign = s.symbol === 'RadicalCation' ? 1 : s.symbol === 'RadicalAnion' ? -1 : 0;
+  const shows = (a: { hideCharge?: boolean; radical?: unknown; charge: number }) => !!sign && !!a.hideCharge && !!a.radical && Math.sign(a.charge) === sign;
+  for (const own of sign ? [true, false] : [false]) {
+    for (const a of doc.atomsNear(c, bestD)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach && (!own || shows(a))) { bestD = d; best = a.id; } }
+    if (best !== null) break;
+    bestD = 0.7 * doc.style.bondLength;
+  }
   return best === null ? undefined : makePin(doc, 'atom', [best], c, shapeAxis(s)) ?? undefined;
 }
 

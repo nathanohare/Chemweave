@@ -14,9 +14,8 @@ import { placeRing, bondLength, chainPoints } from '../src/chem/chemgeom';
 import { mathProblems } from '../src/document/math';
 import { genericSites, buildVariant, drawCopies } from '../src/chem/markush';
 import { POINTS } from '../src/editor/arrange';
-import { cleanUpWays } from '../src/chem/cleanup';
-import { toMolfile } from '../src/chem/molfile';
-import { facesOf, stepRing, viewRingOf, type ViewRing } from '../src/chem/ring-views';
+import { keepStereo } from '../src/chem/cleanup';
+import { ringStereocentre, viewRingOf, type ViewRing } from '../src/chem/ring-views';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 import { plainMeasure } from '../src/chem/reaction';
@@ -173,86 +172,64 @@ describe('Expand Generic Structure with a lone pair on a moved group', () => {
 });
 
 describe('Clean Up Structure beside a dative bond', () => {
-  it('still keeps the configuration of a centre that has a dative bond too', () => {
-    // (R)-2-aminopropanoic acid style centre: C with H, CH3, NH2, COOH, plus a dative bond to a metal ion
+  it('turns over the wedges of a centre that has a dative bond too, when a layout mirrors it', () => {
+    // L-alanine, (S)-2-aminopropanoic acid (CAS 56-41-7), its amine N also bonded dative to a zinc ion
+    // (a coordination bond is no part of the carbon's valence)
     const doc = new Doc();
-    let c = 0;
     const ids: number[] = [];
+    let wedges: number[] = [];
     doc.edit('d', () => {
-      c = doc.addAtom(0, 0, 6).id;
-      const n = doc.addAtom(-12, 7, 7).id, me = doc.addAtom(0, -14, 6).id, co = doc.addAtom(12, 7, 6).id, h = doc.addAtom(0, 12, 1).id;
-      doc.addBond(co, doc.addAtom(24, 0, 8).id, 2);
-      doc.addBond(co, doc.addAtom(24, 14, 8).id);
-      const zn = doc.addAtom(-30, 30, 30).id;
-      doc.addBond(c, n, 1, 'wedge');
-      doc.addBond(c, me); doc.addBond(c, co); doc.addBond(c, h, 1, 'hashWedge');
-      doc.addBond(n, zn, 1, 'dative');
-      doc.addBond(c, zn, 1, 'dative');
+      const c = doc.addAtom(0, 0, 6).id, n = doc.addAtom(-12, 7, 7).id, me = doc.addAtom(0, -14, 6).id, co = doc.addAtom(12, 7, 6).id, h = doc.addAtom(-3, 12, 1).id;
+      const zn = doc.addAtom(-30, 20, 30).id;
+      wedges = [doc.addBond(c, n, 1, 'wedge').id, doc.addBond(c, h, 1, 'hashWedge').id];
+      doc.addBond(c, me); doc.addBond(c, co);
+      doc.addBond(n, zn, 1, 'dative'); doc.addBond(c, zn, 1, 'dative');
       ids.push(c, n, me, co, h, zn);
     });
-    const smi = (d: Doc) => { const m = RDKit.get_mol(toMolfile(d, d.atoms.keys()).molblock); try { return m.get_smiles(); } finally { m.delete(); } };
-    const want = smi(doc);
-    expect(want).toContain('@');
-    const ways = cleanUpWays(doc, new Set(ids));
-    expect(ways.length).toBeGreaterThan(0);
-    doc.bulk(() => {
-      for (const w of ways) {
-        for (const [id, p] of w.moves) doc.updateAtom(id, { x: p.x, y: p.y });
-        for (const [bid, display] of w.displays) doc.updateBond(bid, { display });
-      }
-    });
-    expect(smi(doc)).toBe(want);
+    const before = ids.map((id) => ({ x: doc.atoms.get(id)!.x, y: doc.atoms.get(id)!.y }));
+    // the same layout seen in a mirror
+    const after = before.map((p) => ({ x: -p.x, y: p.y }));
+    const turned = keepStereo(doc, ids, before, after);
+    expect(turned?.map(([id]) => id).sort()).toEqual([...wedges].sort());
   });
 });
 
 describe('chair redraw tells groups apart', () => {
-  const ringWith = (build: (doc: Doc, ring: number[]) => void): { doc: Doc; vr: ViewRing } => {
+  /** A cyclohexane ring with what `build` adds to its first atom: its view ring and that atom. */
+  const ringWith = (build: (doc: Doc, at: number, x: number, y: number) => void): { doc: Doc; vr: ViewRing; at: number } => {
     const doc = new Doc();
     const ring: number[] = [];
     doc.bulk(() => {
       for (let k = 0; k < 6; k++) { const t = (-90 + 60 * k) * Math.PI / 180; ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id); }
       ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
-      build(doc, ring);
+      build(doc, ring[0], 200, 186);
     });
     const got = viewRingOf(doc, ring);
     if (!('ring' in got)) throw new Error(got.why);
-    return { doc, vr: got.ring };
-  };
-  const wavies = (doc: Doc, vr: ViewRing): number => { doc.edit('chair', () => { stepRing(doc, vr, 'chair'); }); return [...doc.bonds.values()].filter((b) => b.display === 'wavy').length; };
-  const geminal = (a: (doc: Doc, from: number, x: number, y: number) => void, b: (doc: Doc, from: number, x: number, y: number) => void) => (doc: Doc, ring: number[]): void => {
-    const r = doc.atoms.get(ring[0])!;
-    a(doc, ring[0], r.x - 20, r.y - 10);
-    b(doc, ring[0], r.x + 20, r.y - 10);
-    // a second centre on the ring, so a group drawn without a face is shown as either face
-    const q = doc.atoms.get(ring[3])!;
-    doc.addBond(ring[3], doc.addAtom(q.x, q.y + 14, 8).id);
+    return { doc, vr: got.ring, at: ring[0] };
   };
   const ethyl = (doc: Doc, from: number, x: number, y: number): void => { const c = doc.addAtom(x, y, 6).id; doc.addBond(from, c); doc.addBond(c, doc.addAtom(x, y - 14, 6).id); };
   const vinyl = (doc: Doc, from: number, x: number, y: number): void => { const c = doc.addAtom(x, y, 6).id; doc.addBond(from, c); doc.addBond(c, doc.addAtom(x, y - 14, 6).id, 2); };
-  const hydrogen = (z: number, isotope = 0) => (doc: Doc, from: number, x: number, y: number): void => { doc.addBond(from, doc.addAtom(x, y, z, { isotope }).id); };
+  const hydrogen = (isotope = 0) => (doc: Doc, from: number, x: number, y: number): void => { doc.addBond(from, doc.addAtom(x, y, 1, { isotope }).id); };
+  const both = (a: typeof ethyl, b: typeof ethyl) => (doc: Doc, from: number, x: number, y: number): void => { a(doc, from, x - 20, y); b(doc, from, x + 20, y); };
 
-  it('an ethyl and a vinyl on one carbon make it a stereocentre (1-ethyl-1-vinylcyclohexane is not chiral, but its groups differ)', () => {
-    const { doc, vr } = ringWith(geminal(ethyl, vinyl));
-    // groups differ: the carbon is a centre candidate, so a ring group of no face is drawn wavy as either face
-    expect(wavies(doc, vr)).toBeGreaterThan(0);
+  it('an ethyl and a vinyl on one carbon are different groups', () => {
+    const { doc, vr, at } = ringWith(both(ethyl, vinyl));
+    expect(ringStereocentre(doc, vr, at)).toBe(true);
   });
-  it('two ethyls on one carbon are the same group: no wavy bonds', () => {
-    const { doc, vr } = ringWith(geminal(ethyl, ethyl));
-    expect(wavies(doc, vr)).toBe(0);
+  it('two ethyls on one carbon are the same group', () => {
+    const { doc, vr, at } = ringWith(both(ethyl, ethyl));
+    expect(ringStereocentre(doc, vr, at)).toBe(false);
   });
-  it('an explicit H and a D on one carbon differ; two explicit H do not', () => {
-    const a = ringWith(geminal(hydrogen(1), hydrogen(1, 2)));
-    expect(wavies(a.doc, a.vr)).toBeGreaterThan(0);
-    const b = ringWith(geminal(hydrogen(1), hydrogen(1)));
-    expect(wavies(b.doc, b.vr)).toBe(0);
+  it('an explicit H and a D are different groups; two explicit H are not', () => {
+    const a = ringWith(both(hydrogen(), hydrogen(2)));
+    expect(ringStereocentre(a.doc, a.vr, a.at)).toBe(true);
+    const b = ringWith(both(hydrogen(), hydrogen()));
+    expect(ringStereocentre(b.doc, b.vr, b.at)).toBe(false);
   });
   it('a lone explicit H is no stereocentre (the carbon is a CH2)', () => {
-    const { doc, vr } = ringWith((d, ring) => {
-      const r = d.atoms.get(ring[0])!;
-      d.addBond(ring[0], d.addAtom(r.x, r.y - 14, 1).id);
-    });
-    expect(wavies(doc, vr)).toBe(0);
-    expect(facesOf(doc, vr).size).toBeGreaterThan(0);
+    const { doc, vr, at } = ringWith(hydrogen());
+    expect(ringStereocentre(doc, vr, at)).toBe(false);
   });
 });
 

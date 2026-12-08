@@ -571,7 +571,7 @@ function groupKey(doc: Doc, x: ViewRing['subs'][number]): string {
  * (and a hydrogen) or two different ones: not a nitrogen or other heteroatom (which inverts, or
  * has no group), not a carbon with an exocyclic double bond (C=O), not two of the same group.
  */
-function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
+export function ringStereocentre(doc: Doc, vr: ViewRing, id: number): boolean {
   const a = doc.atoms.get(id);
   if (!a || a.z !== 6) return false;
   const here = vr.subs.filter((x) => x.at === id);
