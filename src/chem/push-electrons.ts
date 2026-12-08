@@ -97,6 +97,11 @@ function valenceElectrons(z: number): number | null {
   return g <= 2 ? g : g >= 13 ? g - 10 : null;
 }
 
+/** Si and Ge: in an aromatic ring, held to four neighbors as B to F are (productDrawing). */
+const HEAVY_GROUP_14 = new Set([14, 32]);
+/** The message of an atom that would go past its octet (readPushes). */
+const PAST_OCTET = /: more than an octet\./;
+
 /** B, C, N, O and F: atoms that can't go past an octet. */
 const OCTET = new Set([5, 6, 7, 8, 9]);
 
@@ -454,16 +459,18 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
   });
 
   // Four sigma bonds fill the valence shell of an octet-limited atom, leaving no orbital for the ring.
-  // Silicon is held to this too: silabenzene's Si has three σ bonds, and a nucleophile adding to it
-  // gives a four-coordinate Si outside the aromatic ring (Tokitoh, Acc. Chem. Res. 2004, 37, 86–94).
-  // Phosphorus and sulfur are not: a λ⁵-phosphinine's P has four σ bonds in a ring still drawn as
-  // aromatic (Mathey, ed., Phosphorus–Carbon Heterocyclic Chemistry, 2001, on phosphinines), as a
-  // thiabenzene's S has three; they may expand their octet.
+  // Silicon and germanium are held to this too: silabenzene's Si and germabenzene's Ge have three σ
+  // bonds, and a nucleophile adding to one gives a four-coordinate atom outside the aromatic ring
+  // (Tokitoh, Acc. Chem. Res. 2004, 37, 86–94, on stable sila- and germaaromatics). Tin is not
+  // listed: it counts as a metal here, so 1½ bonds to it make no ring aromaticBondInRing finds.
+  // Phosphorus and sulfur are not held to it: a λ⁵-phosphinine's P has four σ bonds in a ring
+  // still drawn as aromatic (Mathey, ed., Phosphorus–Carbon Heterocyclic Chemistry, 2001, on
+  // phosphinines), as a thiabenzene's S has three; they may expand their octet.
   const aromaticError = 'An atom in this aromatic ring would be bonded to four or more atoms, counting its hydrogens. Draw the starting ring with single and double bonds.';
   let blockedRing = false;
   for (const id of new Set(formed.flat())) {
     const a = doc.atoms.get(id)!;
-    if (!OCTET.has(a.z) && a.z !== 14) continue;
+    if (!OCTET.has(a.z) && !HEAVY_GROUP_14.has(a.z)) continue;
     const bonds = (doc.adj.get(id) ?? []).filter((bid) => aromaticBondInRing(doc, bid));
     if (!bonds.length) continue;
     // (a σ bond to a metal counts; a dative, ionic or hydrogen bond doesn't)
@@ -475,8 +482,9 @@ export function productDrawing(doc: Doc, reading: PushReading): Drawing | null {
     const fixed = a.label ? fromLabel : hasImplicitH(a.z) ? implicitHydrogens(a.z, doc.valenceSum(id), a.charge) : 0;
     if (attached(doc) + fixed >= 4 || attached(out) + fixed < 4) continue;
     blockedRing = true;
-    // (an atom already said to go past its octet has its one message: the ring is part of that problem)
-    if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id))) continue;
+    // (an atom already said to go past its octet has its one message: the ring is part of that
+    // problem; another error about the atom, such as an arrow starting where it has no pair, is not)
+    if (reading.issues.some((i) => i.level === 'error' && i.atoms.includes(id) && PAST_OCTET.test(i.text))) continue;
     const arrows = reading.steps.filter((s) => endAtoms(doc, s.from).includes(id) || endAtoms(doc, s.to).includes(id)).map((s) => s.arrow);
     reading.issues.push({ level: 'error', text: aromaticError, arrows, atoms: [id], bonds });
   }

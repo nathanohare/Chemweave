@@ -20,6 +20,7 @@ import type { MScene } from '../src/morph/scene';
 import { plainMeasure } from '../src/chem/reaction';
 import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { arrowPoints } from '../src/objects';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -255,5 +256,41 @@ describe('Reverse Arrow on a curved arrow stuck to atoms', () => {
     doc.edit('Move', () => { doc.addAtom(mid.x, mid.y, 11, { charge: 1 }); doc.updateAtom(ids.c, { x: 100 + 2 * BL + 1 }); });
     ed.changed();
     expect(doc.arrows.get(arrow.id)!.sweep).toBe(reversed.sweep);
+  });
+});
+
+const reading = (doc: Doc) => readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys()));
+
+/** A six-membered ring drawn with aromatic (1.5) bonds, `z` at its first atom, and hydroxide beside it. */
+function ringAndHydroxide(z: number) {
+  const doc = new Doc();
+  const ids = doc.edit('Build', () => {
+    const ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(100 + BL * Math.cos((Math.PI * k) / 3), 100 + BL * Math.sin((Math.PI * k) / 3), k ? 6 : z).id);
+    ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1.5));
+    return { at: ring[0], o: doc.addAtom(100 + 3 * BL, 100, 8, { charge: -1 }).id };
+  });
+  push(doc, { kind: 'atom', id: ids.o }, { kind: 'atom', id: ids.at });
+  return { doc, ...ids };
+}
+
+describe('Curved arrows onto the heavier group 14 atom of an aromatic ring', () => {
+  it('stops at the germanium of germabenzene that would be bonded to four atoms', () => {
+    // germabenzene's Ge, as silabenzene's Si, has two ring neighbors and an H, and a fourth σ bond
+    // takes it out of the aromatic ring (Tokitoh, Acc. Chem. Res. 2004, 37, 86–94, on germabenzene)
+    const { doc, at } = ringAndHydroxide(32);
+    const r = reading(doc);
+    expect(productDrawing(doc, r)).toBeNull();
+    expect(r.issues).toEqual([expect.objectContaining({ level: 'error', atoms: [at], text: expect.stringContaining('counting its hydrogens') })]);
+  });
+
+  it('says so about the ring as well when another error names the atom', () => {
+    const { doc, at } = ringAndHydroxide(14);
+    // (a second arrow from the silicon itself, which has no lone pair, onto a bromine atom)
+    const br = doc.edit('Br', () => doc.addAtom(100, 100 - 3 * BL, 35).id);
+    push(doc, { kind: 'atom', id: at }, { kind: 'atom', id: br });
+    const r = reading(doc);
+    productDrawing(doc, r);
+    const about = r.issues.filter((i) => i.level === 'error' && i.atoms.includes(at)).map((i) => i.text);
+    expect(about).toEqual([expect.stringMatching(/no lone pair/), expect.stringContaining('counting its hydrogens')]);
   });
 });
