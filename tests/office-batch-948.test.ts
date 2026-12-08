@@ -121,13 +121,25 @@ describe('a text series name', () => {
 });
 
 describe('rechart', () => {
-  it('drops a kept text-name mark when the name comes from a cell', () => {
+  // (a name typed in stays as it was, with its text mark, when the chart takes in more cells: batch #809, Chart Pane
+  // series names; a name that is a cell reference comes afresh from the cells, with no stale mark)
+  it('keeps a typed text name with its text mark', () => {
     const book = new Workbook(['Data']);
     const sh = book.sheets[0];
     sh.setInput(0, 0, 'X'); sh.setInput(0, 1, 'Rate'); sh.setInput(1, 0, '1'); sh.setInput(1, 1, '2');
     const c = { kind: 'line', series: [{ y: '=Data!$B$2:$B$2', name: '=literal', nameText: true }] } as unknown as Chart;
     const out = rechart(c, sh, { r1: 0, c1: 0, r2: 1, c2: 1 });
+    expect(out.series[0]).toMatchObject({ name: '=literal', nameText: true });
+    expect(nameIsRef(out.series[0])).toBe(false);
+  });
+  it('takes a cell-reference name afresh, with no text mark', () => {
+    const book = new Workbook(['Data']);
+    const sh = book.sheets[0];
+    sh.setInput(0, 0, 'X'); sh.setInput(0, 1, 'Rate'); sh.setInput(1, 0, '1'); sh.setInput(1, 1, '2');
+    const c = { kind: 'line', series: [{ y: '=Data!$B$2:$B$2', name: '=Data!$Z$9' }] } as unknown as Chart;
+    const out = rechart(c, sh, { r1: 0, c1: 0, r2: 1, c2: 1 });
     expect(out.series[0].nameText).toBeUndefined();
+    expect(out.series[0].name).not.toBe('=Data!$Z$9');
     expect(nameIsRef(out.series[0])).toBe(true);
   });
 });

@@ -201,6 +201,19 @@ function cellIsFormula(op: CfOp, first: string, formulas: string[]): string | nu
 export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Element | null) => string | undefined): { rules: CondFormat[]; skipped: number } {
   const found: { priority: number; cf: CondFormat }[] = [];
   let skipped = 0;
+  // data bars Excel 2010 and later fill solid: its x14 copy of the rule, in the worksheet's extLst
+  // (MS-XLSX 2.6.21 x14:dataBar gradient="0"), named by the id in the rule's own extLst
+  const solidBars = new Set<string>();
+  for (const ext of kids(kid(ws, 'extLst'), 'ext')) {
+    for (const cfs of kids(ext, 'conditionalFormattings')) for (const x of kids(cfs, 'conditionalFormatting')) for (const r of kids(x, 'cfRule')) {
+      const id = r.getAttribute('id');
+      if (id && r.getAttribute('type') === 'dataBar' && kid(r, 'dataBar')?.getAttribute('gradient') === '0') solidBars.add(id.toUpperCase());
+    }
+  }
+  const x14Id = (c: Element): string | undefined => {
+    for (const ext of kids(kid(c, 'extLst'), 'ext')) { const t = kid(ext, 'id')?.textContent?.trim(); if (t) return t.toUpperCase(); }
+    return undefined;
+  };
   for (const el of kids(ws, 'conditionalFormatting')) {
     const ranges = (el.getAttribute('sqref') ?? '').split(/\s+/).map((s) => parseRange(s)).filter((r): r is Range => !!r);
     if (!ranges.length) continue;
@@ -221,7 +234,8 @@ export function readCondFormats(ws: Element, dxfs: CfLook[], colour: (el: Elemen
           const db = kid(c, 'dataBar');
           const vos = kids(db, 'cfvo');
           const min = vos[0] ? readCfvo(vos[0]) : undefined, max = vos[1] ? readCfvo(vos[1]) : undefined;
-          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: true,
+          const id = x14Id(c);
+          rule = { kind: 'bar', color: colour(kid(db, 'color')) ?? '#638ec6', gradient: !(id && solidBars.has(id)),
             ...(min && min.type !== 'min' ? { min } : {}), ...(max && max.type !== 'max' ? { max } : {}), ...(db?.getAttribute('showValue') === '0' ? { barOnly: true } : {}) };
           break;
         }

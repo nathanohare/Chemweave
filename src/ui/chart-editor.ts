@@ -12,9 +12,9 @@ import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
 import { setChartPaneHandle } from './chart-pane-hub';
 import { Workbook, copyRange, type Sheet, type CellBlock, type Cell } from '../sheet/workbook';
-import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '../sheet/chart';
+import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData, nameIsRef } from '../sheet/chart';
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
-import { parsePasted, rememberTabCopy } from '../sheet/csv';
+import { parsePasted } from '../sheet/csv';
 import type { Range } from '../sheet/refs';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
@@ -51,12 +51,16 @@ function usedBlock(s: Sheet): Range {
 /** A series without its note that its name is text: the name is taken afresh from the cells. */
 const withoutNameText = (s: Chart['series'][number] | undefined): Partial<Chart['series'][number]> => { if (!s) return {}; const { nameText: _t, ...rest } = s; return rest; };
 
-/** The chart charting a block again, keeping its look and each series' own settings. */
+/** A name typed in (text, not a cell reference): it stays when the chart takes in more cells. */
+const typedName = (s: Chart['series'][number] | undefined): Pick<Chart['series'][number], 'name' | 'nameText'> | null =>
+  s && s.name !== undefined && !nameIsRef(s) ? { name: s.name, ...(s.nameText ? { nameText: true } : {}) } : null;
+
+/** The chart charting a block again, keeping its look and each series' own settings (a name typed in included). */
 export function rechart(c: Chart, s: Sheet, r: Range): Chart {
   const fresh = chartFromRange(s, r, c.kind);
   return {
     ...c,
-    series: fresh.series.map((f, i) => ({ ...withoutNameText(c.series[i]), name: f.name, x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
+    series: fresh.series.map((f, i) => ({ ...withoutNameText(c.series[i]), ...(typedName(c.series[i]) ?? { name: f.name }), x: f.x, y: f.y, ...(f.size ? { size: f.size } : {}) })),
     legend: c.legend === 'none' && fresh.series.length > 1 && c.series.length <= 1 ? 'right' : c.legend,
   };
 }
@@ -420,21 +424,25 @@ class ChartPane {
   }
 
   /**
-   * The moment after a change: the page's chart follows, unless a cell is being typed in now (the
-   * next one, say), whose typing is not ended for it; then a moment after that.
+   * The moment after a change: the page's chart follows, even while a cell is being typed in now
+   * (the next one, say): that cell's typing is not ended for it, and goes on the page with the next
+   * change. A change made on the page since (Undo there) wins: the pane takes it in instead.
    */
   private tick = (): void => {
-    if (this.view?.editing && this.bind) { this.timer = window.setTimeout(this.tick, COMMIT_MS); return; }
-    this.flush();
+    this.timer = 0;
+    const now = this.bind?.current();
+    if (now && boxPrint(now) !== this.committed) { this.checkPage(); return; }
+    this.flush(false, true);
   };
 
   /**
-   * Put the pane's chart on the page now (if it changed), the cell being typed in too. `final`:
-   * the pane is letting go of it or the file is being saved (its picture is made at full quality).
+   * Put the pane's chart on the page now (if it changed), the cell being typed in too (unless
+   * `typingStays`). `final`: the pane is letting go of it or the file is being saved (its picture
+   * is made at full quality).
    */
-  flush(final = false): void {
+  flush(final = false, typingStays = false): void {
     // (a cell still being typed in counts: Enter was not needed)
-    if (this.view?.editing && this.bind) this.view.commitEdit();
+    if (this.view?.editing && this.bind && !typingStays) this.view.commitEdit();
     clearTimeout(this.timer);
     this.timer = 0;
     const b = this.bind, box = this.box();
@@ -455,10 +463,14 @@ class ChartPane {
   /** Coming back to the pane: a change made on the page since (Undo, a paste over it) is taken in. */
   private checkPage(): void {
     const b = this.bind;
-    if (!b || this.timer) return;
+    if (!b) return;
     const now = b.current();
-    if (!now) { this.hide(); return; }
+    if (!now) { if (!this.timer) this.hide(); return; }
     if (boxPrint(now) === this.committed) return;
+    // (the page changed since the pane's last change went on it: the page wins, and a change of the
+    // pane's still waiting is dropped rather than put back over it later)
+    clearTimeout(this.timer);
+    this.timer = 0;
     const had = this.el.contains(document.activeElement);
     this.load(now);
     // (the reload took away what had the keys: the grid has them, not the app underneath)
@@ -569,7 +581,6 @@ class ChartPane {
       }
       // (each row ends in a line break, as Excel's copy does, so blank cells at the foot of one column paste back too)
       const text = rows.length ? rows.join('\n') + '\n' : '';
-      rememberTabCopy(text);
       void navigator.clipboard?.writeText(text).catch(() => {});
       if (k === 'x') wb.edit('Cut', () => { for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) sheet.setInput(r, c, ''); });
       return true;
@@ -581,8 +592,7 @@ class ChartPane {
   private pasteText(text: string): void {
     const wb = this.wb, sheet = this.sheet, view = this.view;
     if (!wb || !sheet || !view) return;
-    // (text with no tab may be split at commas or semicolons, pasted from a CSV file say; but text
-    // a Copy here wrote is split at tabs only, so a cell with a comma pastes back as one)
+    // (split at tabs only, as Excel's Paste does: a cell with a comma pastes as one)
     const rows = parsePasted(text);
     if (!rows.length) return;
     let width = 0;
