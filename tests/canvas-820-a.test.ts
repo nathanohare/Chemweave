@@ -190,3 +190,25 @@ describe('Typing in the label of a charged labelled carbon', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+describe('Editing part of a long structure with a gradient highlight', () => {
+  it('paints again every tile the whole highlight covers', () => {
+    // a 41-atom chain, 576 pt long, every atom and bond highlighted with a gradient
+    const doc = new Doc();
+    const ids: number[] = [];
+    doc.edit('Chain', () => {
+      for (let i = 0; i <= 40; i++) ids.push(doc.addAtom(i * 14.4, 0, 6, { highlight: '#ffcc00', hl: { fill: 'linear' } }).id);
+      for (let i = 0; i < 40; i++) doc.addBond(ids[i], ids[i + 1], 1, 'solid', { highlight: '#ffcc00', hl: { fill: 'linear' } });
+    });
+    const { r } = setup(doc);
+    r.invalidate(doc);
+    const priv = r as unknown as { dropTiles(d: Doc, rects: { x1: number; x2: number }[]): void };
+    let reach = -Infinity;
+    const spy = vi.spyOn(priv, 'dropTiles').mockImplementation((_d, rects) => { for (const b of rects) reach = Math.max(reach, b.x2); });
+    // the first atom moves a little: the gradient runs across the whole chain, so its far end is repainted too
+    doc.edit('Move', () => doc.updateAtom(ids[0], { y: 2 }));
+    r.invalidate(doc);
+    expect(spy).toHaveBeenCalled();
+    expect(reach).toBeGreaterThanOrEqual(40 * 14.4);
+  });
+});

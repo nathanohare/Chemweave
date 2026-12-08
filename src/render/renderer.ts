@@ -356,10 +356,36 @@ export class Renderer {
         if (a) rects.push({ x1: a.x, y1: a.y, x2: a.x, y2: a.y });
       }
       for (const id of doc.dirtyBonds) this.bondCache.delete(id);
+      // a highlight with effects (a gradient, a glow, soft edges) is painted whole: a change to part
+      // of it changes how all of it looks, so every tile it covers is painted again, not only those near the change
+      for (const id of doc.dirtyBonds) { const b = doc.bonds.get(id); if (b) { seen.add(b.a1); seen.add(b.a2); } }
+      this.wholeFxRects(doc, seen, rects);
       doc.dirtyAtoms.clear();
       doc.dirtyBonds.clear();
     }
     if (rects.length) this.dropTiles(doc, rects);
+  }
+
+  /** The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`. */
+  private wholeFxRects(doc: Doc, touched: ReadonlySet<number>, rects: Rect[]): void {
+    const fx = (hl: HighlightStyle | undefined) => needsFx(fullStyle(hl));
+    let any = false;
+    for (const id of touched) {
+      const a = doc.atoms.get(id);
+      if (a?.highlight && fx(a.hl)) { any = true; break; }
+      for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid); if (b?.highlight && fx(b.hl)) { any = true; break; } }
+      if (any) break;
+    }
+    if (!any) return;
+    for (const g of this.wholeHighlights(doc).values()) {
+      if (!needsFx(g.style)) continue;
+      if (!g.atoms.some((a) => touched.has(a.id)) && !g.lit.some((b) => touched.has(b.a1) || touched.has(b.a2))) continue;
+      let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      const take = (p: Vec) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); };
+      for (const a of g.atoms) take(a);
+      for (const [p, q] of g.bonds) { take(p); take(q); }
+      if (x1 <= x2) rects.push({ x1, y1, x2, y2 });
+    }
   }
 
   /** The font list atom labels are set in (after useStyle). */
