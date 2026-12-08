@@ -107,9 +107,11 @@ function style(): DocStyle {
 }
 
 /** A molfile, RXN, Marvin, Ketcher, CML or ChemDoodle file's text as a drawing, or null when it holds no structure. */
-function sceneDoc(format: ChemFormat, text: string): Doc | null {
+function sceneDoc(format: ChemFormat, text: string, lost?: { atoms: number }): Doc | null {
   const scene = readScene(format, text);
   if (!scene) return null;
+  // (said also when every atom had no place, so the file reads as holding no structure)
+  if (lost) lost.atoms = scene.leftOut ?? 0;
   // (a file's text: opened, or an SD file's record)
   const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
@@ -336,11 +338,12 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
-    const d = sceneDoc(fmt, fmt === 'mol' ? await flatten3D(t) : t);
+    const placeless = { atoms: 0 };
+    const d = sceneDoc(fmt, fmt === 'mol' ? await flatten3D(t) : t, placeless);
+    const lost = d ? leftOutOf.get(d) : placeless.atoms;
+    if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
-      const lost = leftOutOf.get(d);
-      if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
       partial.push(...(narrowedOf.get(d) ?? []));
     } else which.push('its structure');
   }
@@ -649,7 +652,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
-    case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
+    case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
