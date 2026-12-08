@@ -162,7 +162,7 @@ describe('the engine\'s stereo labels past 999 atoms', () => {
     expect(back!.atoms.slice(0, 6).map((a) => a.sym)).toEqual(['C', 'F', 'Cl', 'C', 'C', 'Og']);
   });
 
-  it('labels a stereocentre in a drawing of 998 atoms as it does in a small one', () => {
+  it('labels a stereocenter in a drawing of 998 atoms as it does in a small one', () => {
     const small = stereoTags(RDKit, padded(6), [], 'undecided', []);
     const big = stereoTags(RDKit, padded(998), [], 'undecided', []);
     expect(big.ok).toBe(true);
