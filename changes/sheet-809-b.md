@@ -4,3 +4,4 @@ Fixed: Spreadsheet: the Format Painter with whole columns picked up no longer fr
 Fixed: Spreadsheet: with everything selected, Create PivotTable, Create Sparklines and the Data Analysis tools offer only the cells with something in them as their range, and nothing on a blank sheet.
 Fixed: Spreadsheet: a workbook saved with two data tables or two PivotTables sharing one internal id opens with each kept apart.
 Fixed: Spreadsheet and Chart Pane: text pasted from another program is split into cells at tabs only, as Excel does, so a column copied from Excel with commas in its cells ("Run 1, repeat") stays one column. Use Text to Columns to split text at commas.
+Fixed: Chart Pane: a change goes onto the page a moment later even while a cell is being typed in, and an Undo made on the page meanwhile is taken in rather than undone again by the pane.
