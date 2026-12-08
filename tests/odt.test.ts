@@ -4,8 +4,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8, strToU8 } from 'fflate';
-import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
-import { readOdt, writeOdt, isOdt, points, zipFiles, NESTED_NOTE, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
+import { newDocument, paraFromStyle, runStyleOf, type DocObject, type DocText } from '../src/document/document';
+import { readOdt, writeOdt, isOdt, points, zipFiles, NESTED_NOTE, ODT_BOX_NOTE, ODT_CHANGES_NOTE, ODT_TABLES_NOTE, TRACKED_DELETIONS_NOTE } from '../src/io/odt';
 import { blankRef } from '../src/document/references';
 import { writeRtf } from '../src/io/rtf';
 import * as rt from '../src/richtext';
@@ -383,5 +383,37 @@ describe('Where ODT text boxes are anchored', () => {
     const { doc } = readOdt(odtOf('<text:p>Only</text:p><draw:frame text:anchor-type="page" svg:width="2in"><draw:text-box><text:p>Late</text:p></draw:text-box></draw:frame>'));
     expect(rt.plainText(doc.runs)).toBe('Only\n￼');
     expect(boxOf(doc)).toBeDefined();
+  });
+});
+
+describe('How ODT text boxes look when saved', () => {
+  const boxDoc = (boxes: Record<number, Extract<DocObject, { kind: 'textbox' }>>): DocText => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const ids = Object.keys(boxes).map(Number);
+    return { ...d, runs: ids.map((id) => ({ ...N, obj: id, text: '￼' })), paras: [paraFromStyle(d.styles.Normal, {})], objects: boxes };
+  };
+  const box = (extra: Partial<Extract<DocObject, { kind: 'textbox' }>> = {}): Extract<DocObject, { kind: 'textbox' }> => ({ kind: 'textbox', runs: [{ text: 'Boxed' }], w: 144, float: { wrap: 'square', x: 0, y: 0 }, ...extra });
+
+  it('saves a text box\'s line as the frame\'s border, which opens again', async () => {
+    const bytes = await writeOdt(boxDoc({ 1: box({ look: { frame: 2, frameColor: '#c00000' } }) }));
+    const content = strFromU8(unzipSync(bytes)['content.xml']);
+    expect(content).toContain('fo:border="2pt solid #c00000"');
+    const again = Object.values(readOdt(bytes).doc.objects).find((o) => o.kind === 'textbox');
+    expect(again).toMatchObject({ look: { frame: 2, frameColor: '#c00000' } });
+  });
+
+  it('says so when a shape or a gradient fill is saved as a plain box', async () => {
+    const warned: string[] = [];
+    await writeOdt(boxDoc({ 1: box({ geo: 'ellipse' }), 2: box({ fill: '#ffff00', wfill: '<a:gradFill/>' }) }), { warn: (n) => warned.push(n) });
+    expect([...new Set(warned)]).toEqual([ODT_BOX_NOTE]);
+  });
+
+  it('gives each frame a name of its own', async () => {
+    const named = (name: string) => box({ float: { wrap: 'square', x: 0, y: 0, name } });
+    const content = strFromU8(unzipSync(await writeOdt(boxDoc({ 1: named('Notes'), 2: named('Notes'), 3: named('Text Box 1'), 4: box() })))['content.xml']);
+    const names = [...content.matchAll(/draw:name="([^"]*)"/g)].map((m) => m[1]);
+    expect(names).toHaveLength(4);
+    expect(new Set(names).size).toBe(4);
   });
 });

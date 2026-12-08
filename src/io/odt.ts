@@ -16,7 +16,7 @@ import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, Tex
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
-import { BOX_PAD, fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
+import { BOX_PAD, SHADOWS, fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
@@ -625,6 +625,11 @@ class OdtReader {
     const wrapAttr = get('style', 'wrap'), through = get('style', 'run-through');
     const wrap = wrapAttr === 'none' ? 'topBottom' : wrapAttr === 'run-through' ? (through === 'background' ? 'behind' : 'front') : 'square';
     const fill = get('draw', 'fill') === 'none' ? null : get('draw', 'fill-color') ?? get('fo', 'background-color');
+    // its line: a solid border, "width solid color" (ODF 1.3 Part 3, 20.183 fo:border, as XSL's)
+    const border = (get('fo', 'border') ?? '').trim().split(/\s+/);
+    const lineW = border.includes('solid') ? border.map((v) => points(v)).find((v) => v !== null) ?? null : null;
+    const lineColor = border.find((v) => /^#[0-9a-f]{6}$/i.test(v));
+    const lineLook = lineW !== null && lineW > 0 ? { frame: Math.min(lineW, 72), ...(lineColor && lineColor.toLowerCase() !== '#000000' ? { frameColor: lineColor.toLowerCase() } : {}) } : null;
     // (its size within a page's, and its place within a page's size either way of where it is measured from: a damaged file can give any)
     const w = boxLen(points(attr(frame, 'svg', 'width')) ?? points(attr(box, 'fo', 'min-width')), 1, 144);
     const h0 = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
@@ -641,6 +646,7 @@ class OdtReader {
       kind: 'textbox', runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], w, ...(h ? { h } : {}),
       float: { ...float, ...(name && !/^Text Box \d+$/.test(name) ? { name } : {}) },
       ...(fill && /^#[0-9a-f]{6}$/i.test(fill) ? { fill: fill.toLowerCase() } : {}),
+      ...(lineLook ? { look: lineLook } : {}),
       ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
     };
     this.holdObject(o, out, look, cell);
@@ -848,6 +854,8 @@ const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jp
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
 /** Said when a document's tracked changes (in its text, notes, text boxes, table cells, headers or footers) are accepted in a saved OpenDocument file. */
 export const ODT_CHANGES_NOTE = 'Tracked changes were accepted in the OpenDocument file (the text is as it will read): save as .docx to keep them.';
+/** Said when a text box's shape (Insert > Shapes) or gradient fill is saved as a plain box with one fill color in an OpenDocument file. */
+export const ODT_BOX_NOTE = 'Shapes and gradient fills of text boxes were saved as plain boxes with one fill color: save as .docx to keep them.';
 /** Said when a table of contents, table of figures, index or table of authorities is left out of a saved OpenDocument file (they aren't written as ODF's own indexes yet). */
 export const ODT_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
 /** Said when anything else can't be put in a saved OpenDocument file (a drawing that couldn't be made a picture, a table inside a table cell...). */
@@ -935,6 +943,8 @@ class OdtWriter {
   private frame = 0;
   /** Text boxes written with no name of their own. */
   private boxes = 0;
+  /** The frames' names so far (draw:name), each its own. */
+  private names = new Set<string>();
 
   constructor(private t: DocText, private deps: OdtDeps) {
     this.fields = fieldTexts(t);
@@ -1090,6 +1100,10 @@ class OdtWriter {
     // (its paragraphs start from a text box's own look: left, with no space round them, as rtf.ts's BOX_STYLE)
     const body = await this.paragraphs(paras, fitParas(o.paras ?? [], paras.length), (ps) => `text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps }, 'Standard')}"`);
     const f = o.float;
+    const lw = o.look?.frame;
+    const line = lw !== undefined && Number.isFinite(lw) && lw > 0 ? { w: Math.min(lw, 72), color: /^#[0-9a-f]{6}$/i.test(o.look?.frameColor ?? '') ? o.look!.frameColor!.toLowerCase() : '#000000' } : null;
+    // (a shape's outline and a gradient fill have no place here: the box is saved as a box, in the gradient's first color, and said so)
+    if (o.geo || o.wfill) this.deps.warn?.(ODT_BOX_NOTE);
     // (one read in the line of text and still where it was: in the line again, text:anchor-type as-char, its top on the line's baseline)
     const inLine = !!f.inline && f.wrap === 'topBottom' && !f.x && !f.y && !f.xFrom && !f.yFrom && !f.align;
     const g: string[] = [
@@ -1100,23 +1114,35 @@ class OdtWriter {
         'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
       ]),
       o.fill ? `draw:fill="solid" draw:fill-color="${esc(o.fill)}" fo:background-color="${esc(o.fill)}"` : 'draw:fill="none"',
-      'draw:stroke="none" fo:border="none"',
+      // its line (Format > Line) as the frame's border and stroke (ODF 1.3 Part 3, 20.183 fo:border, 20.155 draw:stroke), and its shadow (20.349 style:shadow)
+      ...(line ? [`draw:stroke="solid" svg:stroke-width="${pt(line.w)}" svg:stroke-color="${esc(line.color)}" fo:border="${pt(line.w)} solid ${esc(line.color)}"`] : ['draw:stroke="none" fo:border="none"']),
+      ...(o.look?.shadow ? [`style:shadow="#808080 ${pt(SHADOWS[o.look.shadow].off)} ${pt(SHADOWS[o.look.shadow].off)}"`] : []),
       `fo:padding-left="${pt(BOX_PAD.x)}" fo:padding-right="${pt(BOX_PAD.x)}" fo:padding-top="${pt(BOX_PAD.y)}" fo:padding-bottom="${pt(BOX_PAD.y)}"`,
     ];
     const key = g.join(' ');
     let style = this.autoGraphic.get(key);
     if (!style) { style = `fr${this.autoGraphic.size + 1}`; this.autoGraphic.set(key, style); }
     const n = ++this.frame;
-    const name = f.name ? esc(f.name) : `Text Box ${++this.boxes}`;
+    // (each frame's name its own, ODF 1.3 Part 3, 19.197 draw:name: a second box of the same name is numbered)
+    const name = esc(this.ownName(f.name || `Text Box ${++this.boxes}`));
     const h = o.h ? boxLen(o.h, 1, 0) : 0;
     return `<draw:frame draw:style-name="${style}" draw:name="${name}" ${inLine ? 'text:anchor-type="as-char"' : `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}"`} svg:width="${pt(boxLen(o.w, 1, 144))}" draw:z-index="${n}"><draw:text-box${h ? ` fo:min-height="${pt(h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
+  }
+
+  /** A frame's name not yet used (draw:name, each its own: ODF 1.3 Part 3, 19.197): the name wanted, else it with a number after it. */
+  private ownName(want: string): string {
+    let name = want;
+    for (let k = 2; this.names.has(name); k++) name = `${want} ${k}`;
+    this.names.add(name);
+    return name;
   }
 
   private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string): string {
     const n = ++this.frame;
     const path = `Pictures/image${n}.${ext}`;
     this.pictures[path] = bytes;
-    return `<draw:frame draw:name="Image${n}" text:anchor-type="as-char" svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
+    const name = esc(this.ownName(`Image${n}`));
+    return `<draw:frame draw:name="${name}" text:anchor-type="as-char" svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
   }
 
   /** A table's title and notes as paragraphs just above and below it, in styles that say which they are (read back as its title and notes). */
