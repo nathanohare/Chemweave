@@ -13,6 +13,7 @@ import { openTurn3d } from '../src/ui/turn3d-dialog';
 import { Toolboxes } from '../src/ui/toolboxes';
 import { makePin } from '../src/chem/pins';
 import { snapshot, transform } from '../src/editor/arrange';
+import { ArrangeDialog } from '../src/ui/arrange-dialog';
 
 window.requestAnimationFrame = () => 0;
 // (no canvas in the test page: text is measured as five points a character)
@@ -233,5 +234,42 @@ describe('flipping a curved arrow stuck to a structure (batch #818)', () => {
     // and it stays stuck: moving the structure takes the end along
     doc.edit('Move', () => doc.moveAtoms(new Set(doc.atoms.keys()), 10, 0));
     expect(doc.arrows.get(r)!.tail.x).toBeCloseTo(10, 6);
+  });
+});
+
+describe('Arrange Scheme (batch #818)', () => {
+  it('takes back nothing on Cancel or the next layout after a layout that changed nothing', () => {
+    (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal ??= function (this: HTMLDialogElement) { this.open = true; };
+    (HTMLDialogElement.prototype as unknown as { close: () => void }).close = function (this: HTMLDialogElement) { this.open = false; this.dispatchEvent(new Event('close')); };
+    let undos = 0;
+    const got: (boolean | 'unchanged')[] = ['unchanged', true, 'unchanged'];
+    new ArrangeDialog({ apply: () => got.shift()!, undo: () => { undos++; } }).open();
+    const d = document.querySelector<HTMLDialogElement>('dialog')!;
+    const tiles = [...d.querySelectorAll<HTMLButtonElement>('.arrange-tile')];
+    tiles[0].click(); // laid out that way already: no step
+    expect(d.querySelector('.error')).toBeNull();
+    tiles[1].click(); // the next layout: nothing to take back first
+    expect(undos).toBe(0);
+    tiles[2].click(); // this one takes back the step the last one made
+    expect(undos).toBe(1);
+    [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Cancel')!.click();
+    expect(undos).toBe(1);
+  });
+
+  it('says a layout that changes nothing made no step', () => {
+    const doc = new Doc();
+    doc.edit('Build', () => {
+      const a = doc.addAtom(0, 0).id, b = doc.addAtom(14.4, 0).id;
+      doc.addBond(a, b);
+      const c = doc.addAtom(100, 0).id, e = doc.addAtom(114.4, 0).id;
+      doc.addBond(c, e);
+      doc.addArrow({ tail: { x: 30, y: 0 }, head: { x: 80, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 });
+    });
+    const { ed } = setup(doc);
+    ed.selectAll();
+    expect(ed.arrangeScheme({ kind: 'line', perRow: 3, anticlockwise: false, reagentArrows: false, forked: false })).toBe(true);
+    const top = doc.topStep;
+    expect(ed.arrangeScheme({ kind: 'line', perRow: 3, anticlockwise: false, reagentArrows: false, forked: false })).toBe('unchanged');
+    expect(doc.topStep).toBe(top);
   });
 });

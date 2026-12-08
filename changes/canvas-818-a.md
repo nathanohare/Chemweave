@@ -11,3 +11,4 @@ Fixed: Insert ▸ Symbol and the NMR Spectrum window: a right-click on the windo
 Fixed: Side panel: a drag of its edge that the system calls off (such as a touch gesture taken over) no longer saves a new height.
 Fixed: Canvas: flipping a curved arrow stuck to a structure at a point on the flip's center line now bends it the other way once, instead of leaving its bend unchanged.
 Fixed: Canvas: Check Balance no longer says "Balanced" in green when a species in the step could not be read; it says that what was read balances but not everything could be counted.
+Fixed: Canvas: in Arrange Scheme, a layout that changes nothing no longer makes Cancel or the next layout undo your previous edit.

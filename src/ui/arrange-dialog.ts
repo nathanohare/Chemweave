@@ -6,8 +6,11 @@ import { addInfo, foldIntoInfo } from './info-tip';
 import type { ArrangeKind, ArrangeOptions } from '../chem/scheme-arrange';
 
 export interface ArrangeHooks {
-  /** Lay the scheme out; false when it can't be (nothing to arrange, or a branch in a line). */
-  apply(opts: ArrangeOptions): boolean;
+  /**
+   * Lay the scheme out (true: one undo step made); false when it can't be (nothing to arrange, or
+   * a branch in a line); 'unchanged' when it is laid out that way already (no step made).
+   */
+  apply(opts: ArrangeOptions): boolean | 'unchanged';
   undo(): void;
 }
 
@@ -100,9 +103,11 @@ export class ArrangeDialog {
       if (!kind) return;
       if (applied) { this.hooks.undo(); applied = false; }
       const per = Math.max(1, Math.min(12, Math.round(Number(perRow.value)) || 3));
-      applied = this.hooks.apply({ kind, perRow: per, anticlockwise: anti.checked, reagentArrows: reagents.checked, forked: fork.checked });
-      status.classList.toggle('error', !applied);
-      status.textContent = applied ? ''
+      // (only a layout that changed something made a step for Cancel or the next layout to take back)
+      const got = this.hooks.apply({ kind, perRow: per, anticlockwise: anti.checked, reagentArrows: reagents.checked, forked: fork.checked });
+      applied = got === true;
+      status.classList.toggle('error', !got);
+      status.textContent = got ? ''
         : kind === 'tree' ? 'Nothing to arrange: select structures, or a scheme with arrows.'
         : 'This layout needs the steps to follow one after another. For steps that split or join, choose Branching.';
     };

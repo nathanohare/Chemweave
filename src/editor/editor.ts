@@ -6893,12 +6893,15 @@ export class Editor {
    * snake, down the page, round a catalytic cycle, or as a branching tree. Selected structures
    * that aren't in a step yet are joined on with new arrows. False when it can't be done.
    */
-  arrangeScheme(opts: ArrangeOptions): boolean {
+  arrangeScheme(opts: ArrangeOptions): boolean | 'unchanged' {
     const m = this.fullMeasure();
     const s = this.sel;
     const plan = planArrange(this.doc, m, { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows }, opts);
     if (!plan) return false;
+    const top = this.doc.topStep;
     const made = applyArrange(this.doc, m, plan);
+    // (laid out that way already: no undo step was made, so there is none to take back)
+    if (this.doc.topStep === top) return 'unchanged';
     for (const id of made) this.sel.arrows.add(id);
     this.changed();
     return true;
