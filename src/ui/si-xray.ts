@@ -274,11 +274,11 @@ export class SiXrayPage {
     const svg = crystalSvg(spec, w, h);
     if (cmd === 'copy-svg') {
       const { copySvg } = await import('../io/clipboard');
-      this.host.flash(await copySvg(svg).catch((e: unknown) => `Could not copy: ${String(e)}`));
+      this.host.flash(await copySvg(svg, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
     } else if (cmd === 'copy-picture') {
       const { copyPictureItems } = await import('../io/clipboard');
       const canvas = await svgCanvas(svg, w, h, 300);
-      this.host.flash(await copyPictureItems(crystalItems(spec, w, h), { x1: 0, y1: 0, x2: w, y2: h }, canvas, 300).catch((e: unknown) => `Could not copy: ${String(e)}`));
+      this.host.flash(await copyPictureItems(crystalItems(spec, w, h), { x1: 0, y1: 0, x2: w, y2: h }, canvas, 300, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
     } else if (cmd === 'save-picture') {
       const { saveFileDialog, writeFile, SVG, PICTURE } = await import('../io/files');
       const got = await saveFileDialog(`${this.s.name || 'crystal structure'}.svg`, [SVG, PICTURE]).catch(() => null);

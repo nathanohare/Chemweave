@@ -12690,7 +12690,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     const svg = d ? (await drawingSvgToShare(d, null))?.svg : pickedFigureSvg();
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
-    return copySvg(svg).then(flash);
+    // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
+    return copySvg(svg, null).then(flash);
   },
   'paste-smiles': async () => {
     let text = '';

@@ -653,4 +653,23 @@ describe('The failure message of Copy as SVG', () => {
     expect(await copySvg('<svg xmlns="http://www.w3.org/2000/svg"/>', 'Save as Picture')).toContain('Use Save as Picture instead.');
     expect(await copySvg('<svg xmlns="http://www.w3.org/2000/svg"/>', null)).toBe('This browser would not take the SVG.');
   });
+
+  it('names the command it is given when Copy as Picture is refused too, and nothing for none', async () => {
+    refuse();
+    const { copyPictureItems } = await import('../src/io/clipboard');
+    const pic = (cmd: string | null) => (copyPictureItems as (...a: unknown[]) => Promise<string>)([], { x1: 0, y1: 0, x2: 10, y2: 10 }, document.createElement('canvas'), 96, cmd);
+    expect(await pic('Save as Picture')).toBe('This browser would not take the picture. Use Save as Picture instead.');
+    expect(await pic(null)).toBe('This browser would not take the picture.');
+  });
+
+  it('names Save as Picture…, the SI crystal structure\'s own button, from its Copy As SVG and Copy As Picture', async () => {
+    // (the SI Crystal Structure tab's button that saves the picture, in the SI ribbon, and the names its copy commands pass)
+    const fs = await import('node:fs');
+    const html = fs.readFileSync('src/ui/si-mode.ts', 'utf8');
+    const button = /data-si-xray="save-picture"[^>]*>([^<]+)</.exec(html)?.[1].replace('…', '').trim();
+    expect(button).toBe('Save as Picture');
+    const page = fs.readFileSync('src/ui/si-xray.ts', 'utf8');
+    expect(page).toContain(`copySvg(svg, '${button}')`);
+    expect(page).toContain(`canvas, 300, '${button}')`);
+  });
 });

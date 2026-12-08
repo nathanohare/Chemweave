@@ -318,7 +318,7 @@ export class SheetCharts {
     const c = this.chart;
     if (!c) return;
     const p = this.pictureOf(c);
-    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, 300));
+    this.host.flash(await copyPictureItems(p.items, { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }, p.canvas, 300, 'Save as Picture'));
   }
 
   async copySvg(): Promise<void> {
