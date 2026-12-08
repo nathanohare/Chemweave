@@ -231,10 +231,10 @@ export function drawnGraphSig(doc: Doc, atoms: Set<number>): string {
 }
 
 /**
- * How many bonds away like stereocentres are told apart (stereoSig): far enough for a ring of 16
- * (a centre's opposite is 8 bonds away), not so far that a long wedged chain is slow.
+ * How many bonds away like stereocentres are told apart (stereoSig): far enough for a ring of 32
+ * (a centre's opposite is 16 bonds away), not so far that a long wedged chain is slow.
  */
-const FAR_CENTRES = 8;
+const FAR_CENTRES = 16;
 
 /**
  * A structure's drawn stereochemistry, for a descriptor that shows its name ((R) or (S), (E) or

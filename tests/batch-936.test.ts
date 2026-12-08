@@ -126,6 +126,14 @@ describe('a stereo signature tells like centres apart by where they sit (from #9
       isomerOf.set(s, smiles);
     }
   }, 30000);
+  it('tells apart like centres ten bonds apart: 1,2,11,12-tetrachlorocycloicosane (review)', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    const faces = (f: number[]) => Array.from({ length: 20 }, (_, i) => (i === 0 ? f[0] : i === 1 ? f[1] : i === 10 ? f[2] : i === 11 ? f[3] : 0));
+    const a = ring(faces([1, 1, 1, 1])), b = ring(faces([1, 1, -1, -1]));
+    const smi = (d: Doc) => { const m = RD.get_mol(toMolfile(d, new Set(d.atoms.keys())).molblock); try { return m.get_smiles(); } finally { m.delete(); } };
+    expect(smi(a)).not.toBe(smi(b));
+    expect(sig(a)).not.toBe(sig(b));
+  });
   it('tells apart two kinds of like centres: 1,2,3,6,7,8-hexachlorocyclodecane (review)', async () => {
     // (two drawings of different isomers, as RDKit tells them apart, that once shared a signature)
     const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
@@ -271,6 +279,18 @@ describe('chelating ligands and the label tooltip\'s picture: the outside review
       expect(readMolfile(block)?.atoms.map((a) => a.sym), label).toEqual(['C', label]);
     }
   }, 30000);
+  it('a file written with one coordination bond per chelate, as before, still reads back as the label', () => {
+    const d = new Doc();
+    d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label: 'PtCl2(en)' }); d.addBond(me.id, x.id, 1); });
+    const block = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
+    const lines = block.split('\n');
+    const last = lines.map((l, i) => (/^M {2}V30 \d+ 9 /.test(l) ? i : -1)).filter((i) => i >= 0).pop()!;
+    lines.splice(last, 1);
+    // (one bond fewer in the counts line, and the bonds numbered on)
+    const counts = lines.findIndex((l) => l.startsWith('M  V30 COUNTS'));
+    lines[counts] = lines[counts].replace(/^(M {2}V30 COUNTS \d+ )(\d+)/, (_, a, n) => `${a}${+n - 1}`);
+    expect(readMolfile(lines.join('\n'))?.atoms.map((a) => a.sym)).toEqual(['C', 'PtCl2(en)']);
+  });
   it('the tooltip\'s picture has the same hydrogens as its formula', async () => {
     const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
     // (Fe(CO)5: no H, C5FeO5; PtCl2(en): the en's 8; PtCl2(PH3)2: the 6 of two phosphines)

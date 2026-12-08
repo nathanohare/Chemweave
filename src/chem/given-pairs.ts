@@ -13,13 +13,15 @@ import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGr
  * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
  * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
  * P(OMe)3 or dppf, the S of SMe2).
+ * `chelates: false`: in a file, a chelating ligand's other donor atoms get no coordination bond (as
+ * files written before they did).
  * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
  * acyl's carbon has one, so it is not carbon monoxide).
  */
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -99,7 +101,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     // (any listed ligand with two or more atoms of the giving atom's element: en, dppe, bpy, dme,
     // Xantphos's two P, dtbbpy; the element as in the free molecule, from the ligand's SMILES)
     const chelates = new Set(names.filter((n) => { const z = new Map<number, number>(); for (const a of parseSmiles(NICKNAMES[n]).atoms) if (LONE_PAIR.has(a.z)) z.set(a.z, (z.get(a.z) ?? 0) + 1); return [...z.values()].some((k) => k > 1); }).map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
-    if (chelates.size) {
+    if (chelates.size && opts.chelates !== false) {
       for (const i of [...given]) {
         const m = bonds.map((b) => (b.a === i || b.b === i ? other(b, i) : -1)).find((n) => n >= 0 && metal(n));
         if (m === undefined) continue;
