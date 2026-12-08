@@ -118,6 +118,7 @@ import { DocIndexUI } from './doc-index-ui';
 import { lookOfTable } from '../document/table-styles';
 import type { TableLook } from '../model';
 import { BREAK_NAMES, changeSection, hasTitlePg, newBreak, pageNumText, sectionAt, sectionsOf, type Section, type SectionPatch } from '../document/sections';
+import { dragPress } from './drag-press';
 import {
   type HfKey, A4, COMPOUND, INCH, LETTER, OBJECT_CHAR, CAPTION_NAMES, END_FORMAT, FOOT_FORMAT, captionRuns, noteLabel, noteStyle, nextObjectId, pastedObjects, objectRun, equationRun, objectsInText, runStyleOf, setParaStyle, styleOf, fieldTexts, objectOffsets, usedObjects, inlineMove,
   floatOf, lookExtent, lookOf, cellHolding, innerObjects, emptyContents, traceOf, type TraceLook,
@@ -2606,6 +2607,8 @@ export class DocumentMode {
       this.wirePointer(v);
       this.split = { view: v, host, bar };
       bar.addEventListener('pointerdown', (e) => {
+        // (the main button only: a right-click, or Control-click on a Mac, doesn't move the split)
+        if (!dragPress(e)) return;
         e.preventDefault();
         bar.setPointerCapture(e.pointerId);
         const pane = bar.parentElement!.getBoundingClientRect();

@@ -12,7 +12,7 @@ import { schemePrefs, spacing } from '../chem/scheme-layout';
 import { SINGLE } from '../text/layout';
 import { keepInRange, stepButtons } from './num-range';
 import { FONT_GROUPS } from '../fonts';
-import { STYLE_PRESETS, presetLike, presetNamed, sameLook, scaleStyle, type RestyleHow } from '../drawing-styles';
+import { STYLE_ARROW_LIMITS, STYLE_LIMITS, STYLE_PRESETS, presetLike, presetNamed, sameLook, scaleStyle, withinFields, withinRange, type RestyleHow, type StyleNumKey } from '../drawing-styles';
 
 export interface StyleChoice {
   style: DocStyle;
@@ -51,16 +51,11 @@ export interface StyleDialogOptions {
 }
 
 
-type NumKey = 'bondLength' | 'lineWidth' | 'boldWidth' | 'marginWidth' | 'hashSpacing' | 'bondSpacing' | 'labelSize' | 'captionSize';
-/** The range each number may take (what is typed outside it is brought back to the nearest end). */
-const LIMITS: Record<NumKey, [number, number]> = {
-  bondLength: [4, 72], lineWidth: [0.1, 5], boldWidth: [0.5, 10], marginWidth: [0, 10], hashSpacing: [0.5, 10],
-  bondSpacing: [5, 50], labelSize: [4, 72], captionSize: [4, 72],
-};
-/** And the reaction arrows' own sizes. */
-const ARROW_LIMITS = { arrowWidth: [0.1, 5], arrowHeadLength: [0.5, 30], arrowHeadWidth: [0.25, 15] } as const;
+type NumKey = StyleNumKey;
+const LIMITS = STYLE_LIMITS;
+const ARROW_LIMITS = STYLE_ARROW_LIMITS;
 const RATIO_LIMITS = [0.2, 3] as const;
-const within = ([lo, hi]: readonly [number, number], v: number) => Math.min(hi, Math.max(lo, v));
+const within = withinRange;
 const fmtFont = (v: number) => String(+v.toFixed(1));
 
 const NUMS: [NumKey, string, string, number][] = [
@@ -474,8 +469,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       const sc = st.scheme ?? {};
       if (Object.keys(sc).length > 0 || st.resultsTextFont !== undefined || st.resultsTextSize !== undefined) schemeDetails.open = true;
       align.value = sc.textAlign ?? schemePrefs.textAlign;
-      alignBelow.value = sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
-      alignResults.value = sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
+      // (null: "Same as above" or "Same as below" chosen over the alignment Settings sets)
+      alignBelow.value = sc.textAlignBelow === null ? '' : sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
+      alignResults.value = sc.textAlignResults === null ? '' : sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
       resultsGap.value = pt(sc.resultsGap);
       resultsMin.value = pt(sc.resultsMin);
       listLeft.checked = sc.listLeft ?? schemePrefs.listLeft ?? true;
@@ -540,9 +536,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       }
       if (align.value !== schemePrefs.textAlign && (align.value === 'left' || align.value === 'center' || align.value === 'right')) sc.textAlign = align.value;
       const below = alignBelow.value;
-      if (below !== (schemePrefs.textAlignBelow ?? '') && (below === 'left' || below === 'center' || below === 'right')) sc.textAlignBelow = below;
+      if (below !== (schemePrefs.textAlignBelow ?? '')) { if (below === 'left' || below === 'center' || below === 'right') sc.textAlignBelow = below; else if (below === '') sc.textAlignBelow = null; }
       const res = alignResults.value;
-      if (res !== (schemePrefs.textAlignResults ?? '') && (res === 'left' || res === 'center' || res === 'right')) sc.textAlignResults = res;
+      if (res !== (schemePrefs.textAlignResults ?? '')) { if (res === 'left' || res === 'center' || res === 'right') sc.textAlignResults = res; else if (res === '') sc.textAlignResults = null; }
       if (listLeft.checked !== (schemePrefs.listLeft ?? true)) sc.listLeft = listLeft.checked;
       if (fit.checked !== schemePrefs.fit) sc.fit = fit.checked;
       if (Object.keys(sc).length) st.scheme = sc; else delete st.scheme;
@@ -595,14 +591,15 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     bondIn.addEventListener('change', () => {
       const v = parseFloat(bondIn.value);
       if (keepWhole.checked && Number.isFinite(v) && v > 0 && lastBond > 0 && Math.abs(v - lastBond) > 1e-9) {
-        const scaled = scaleStyle(read(), v / lastBond);
-        scaled.bondLength = v;
+        const to = within(LIMITS.bondLength, v);
+        const scaled = withinFields(scaleStyle(read(), to / lastBond));
+        scaled.bondLength = to;
         const keepName = name.value;
         fill(scaled);
         name.value = keepName;
       }
       // (a box left empty or not a number keeps the length to scale from)
-      if (Number.isFinite(v) && v > 0) lastBond = v;
+      if (Number.isFinite(v) && v > 0) lastBond = within(LIMITS.bondLength, v);
       showCm();
     });
     for (const i of inputs.values()) i.addEventListener('input', showCm);

@@ -5,7 +5,7 @@
 import { Doc, Atom, Caption, Bond, Arrow, Shape, flipsFreely, turnsFreely } from '../model';
 import { Vec, Rect, add, sub, normDegrees } from '../geom';
 import { isOrbitalPart } from '../chem/orbitals';
-import { pointShape, shapeAxis } from '../chem/pins';
+import { makePin, pointShape, shapeAxis } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
 import { alignPoint, focalDefault } from '../chem/focal';
@@ -329,12 +329,25 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
     doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
   }
   const half = (h: Arrow['headStyle']): Arrow['headStyle'] => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
+  const moved = new Set(snap.atoms.map((a) => a.id));
   for (const r of snap.arrows) {
     const patch: Partial<Arrow> = { tail: f(r.tail), head: f(r.head) };
     if (mirror) {
       patch.sweep = -r.sweep || 0;
       if (r.bez) patch.bez = r.bez.map((q) => ({ x: q.x, y: -q.y }));
       if (!r.equilibrium) { patch.headStyle = half(r.headStyle); patch.tailStyle = half(r.tailStyle); }
+      // an end stuck to atoms turned over with it is stuck again where it went, so the arrow's
+      // bend, mirrored here already, isn't mirrored a second time as the pins are put back (an
+      // end on the mirror line stays put, and its atoms' turning over would read as a flip)
+      if (r.pin) {
+        const pin = { ...r.pin };
+        for (const end of ['tail', 'head'] as const) {
+          const p = r.pin[end];
+          if (!p || !p.ref.every((id) => moved.has(id))) continue;
+          pin[end] = makePin(doc, p.on, p.on === 'atom' ? p.ref.slice(0, 1) : p.ref.slice(0, 2), patch[end]!) ?? undefined;
+        }
+        patch.pin = pin.tail || pin.head ? pin : undefined;
+      }
     }
     doc.updateArrow(r.id, patch);
   }

@@ -93,7 +93,7 @@ import { forgetMenuCommandModes, menuCommandModes, onlyForOtherModes } from './u
 import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
-import { SAFE_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
+import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
 import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -428,6 +428,7 @@ const pickSlideSize = later(() => import('./ui/slide-size-dialog'), 'pickSlideSi
 const pickTemplate = later(() => import('./ui/template-gallery'), 'pickTemplate');
 const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
+import { dragPress } from './ui/drag-press';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -4362,10 +4363,12 @@ async function checkStepBalance(): Promise<void> {
   const rows = await stepSpecies(got);
   const read = (r: StepSpecies) => ({ formula: withoutCharge(r.formula!, r.charge ?? 0), charge: r.charge ?? 0 });
   const of = (role: StoichRole) => rows.filter((r) => r.role === role && r.formula).map(read);
-  const unread = rows.filter((r) => r.role !== 'Conditions' && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.name || 'a structure'));
+  const unreadAs = (pick: (role: StoichRole) => boolean) => rows.filter((r) => pick(r.role) && !r.formula).map((r) => (r.wildcard ? `${r.name || 'a structure'} (it has a wildcard atom, *)` : r.name || 'a structure'));
+  const unread = unreadAs((role) => role !== 'Conditions' && role !== 'Reagent');
+  const unreadReagents = unreadAs((role) => role === 'Reagent');
   if (!of('Starting material').length && !of('Reagent').length) { flash('None of the starting materials could be read as a compound.', 6000); return; }
   if (!of('Product').length) { flash('None of the products could be read as a compound.', 6000); return; }
-  await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread });
+  await showBalance({ starting: of('Starting material'), reagents: of('Reagent'), products: of('Product'), unread, unreadReagents });
 }
 
 /** Edit > Copy As > Reaction SMILES or RXN: the step of the selected arrow (or the only one). */
@@ -5892,8 +5895,7 @@ const ws: Workspace = new Workspace(doc, {
     closeTemplateWindow();
     // the chart pane's last change goes into this tab's drawing (or document) before it is put away
     closeChartPaneNow();
-    // letters still being written with the pen go into this tab's drawing
-    editor.sketcher.flush();
+    // (letters still being written with the pen, and a freeform being drawn, go into this tab's drawing: finishTab)
     finishTab();
     // a split-screen tab: its side shows it as it is now while the other side is worked on
     if (ws.besideOf(tab)) keepSplitPicture(tab);
@@ -5909,6 +5911,8 @@ const ws: Workspace = new Workspace(doc, {
   besideKeys: () => setSplitSide(true),
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
   closing: () => finishTab(),
+  // (the drawing beside a document or sheet goes out of the editor: a freeform or pen letters still being drawn end in it)
+  paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); },
   changed: () => { renderTabs(); updateTitle(); layoutSplit(); tickAutoSave(); },
   flash,
   pptx: pptxOptions(),
@@ -6052,6 +6056,10 @@ function finishTyping(): void {
  * finishTyping: they work on the structure being drawn and leave it open.
  */
 function finishTab(): void {
+  // letters still being written with the pen, and a freeform being drawn, go into this drawing
+  // (closing it, New, Open, Save and Print all come here)
+  editor.sketcher.flush();
+  editor.finishUnfinished();
   // a comment still being typed in the comments pane is kept first: its box takes the text when it loses the focus
   const typing = document.activeElement;
   if (typing instanceof HTMLElement && typing.closest('#cmt-section')) typing.blur();
@@ -6143,7 +6151,9 @@ function enterTab(tab: Tab, opened: boolean): void {
     deck.onSwitch = () => slideSwitched(deck);
     // a structure being drawn in a box over the slide (Energy Diagram's Draw…) is kept, as with Done, before its slide is put away:
     // the app's document holds that structure, not the slide's drawing
-    deck.onLeave = () => { editor.sketcher.flush(); finishCellStructure(true); closeChartPaneNow(); };
+    // (a freeform half drawn when Undo or Redo goes to another slide is dropped, as Esc drops it: finished, it would be a
+    // new step in the middle of the Undo or Redo; otherwise it ends where it got to, on its own slide)
+    deck.onLeave = () => { editor.sketcher.flush(); if (deck.inHistory) editor.dropUnfinished(); else editor.finishUnfinished(); finishCellStructure(true); closeChartPaneNow(); };
     listKey = slideListKey(deck);
     masterSeen = deck.master;
     slideList.show(design ? null : deck);
@@ -8046,7 +8056,7 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     return `Could not open ${file.name}: ${String(e)}`;
   }
   const stamp = async () => { const s = await stampOf({ kind: 'path', path }); return s ? `${s.modified}:${s.size}` : ''; };
-  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab) }, await stamp());
+  watchObjectFile({ stamp, read: () => readRef({ kind: 'path', path }), changed, alive: () => ws.tabs.includes(tab), emptyOk: TEXT_OBJECT_FILE.test(file.name) }, await stamp());
   return null;
 }
 
@@ -10640,6 +10650,8 @@ function editCellStructure(contents: Contents | null, title: string, done: (c: C
   editor.clearSelection();
   // (no keyboard highlight left from the last structure: its atom ids mean nothing in this one)
   editor.setKeyHot(null);
+  // (a freeform still being drawn ends in the drawing it was drawn on)
+  editor.finishUnfinished();
   doc.swap(drawing);
   // the drawing beside (split view) waits in `drawing`, its zoom kept for after
   cellEdit = { done, saved: drawing, view: { ...renderer.view } };
@@ -10703,6 +10715,8 @@ function finishCellStructure(keep: boolean): void {
   const e = cellEdit;
   if (!e) return;
   editor.closeCaption();
+  // (a freeform still being drawn ends in this drawing, not in the one that comes back)
+  editor.finishUnfinished();
   cellEdit = null;
   // (the Draw window's drawing counts whether or not it changed: it may have opened with the one searched for last)
   const result = keep && (doc.canUndo() || !!kbArea) ? doc.contents() : null;
@@ -14834,21 +14848,26 @@ function setSplitShare(right: number): void {
   applySplitWidth();
 }
 splitHandle.addEventListener('pointerdown', (e) => {
+  // (the main button only: a right-click, or Control-click on a Mac, doesn't move the divider)
+  if (!dragPress(e)) return;
   const h = splitHandle;
   h.setPointerCapture(e.pointerId);
   h.classList.add('dragging');
   // the pane's far edge stays put; its width over the room the two sides share
   const pane = splitPane.getBoundingClientRect(), room = splitRoom() || 1, flip = document.body.classList.contains('split-flip');
+  const was = splitWidth;
   const move = (ev: PointerEvent) => {
     const w = flip ? ev.clientX - pane.left : pane.right - ev.clientX;
     setSplitShare(flip ? 1 - w / room : w / room);
   };
-  const up = () => {
+  const up = (ev: PointerEvent) => {
     h.classList.remove('dragging');
     h.removeEventListener('pointermove', move);
     h.removeEventListener('pointerup', up);
     h.removeEventListener('pointercancel', up);
-    storeSettings();
+    // (a drag the browser called off keeps the share it had: nothing is saved)
+    if (ev.type === 'pointercancel') { splitWidth = was; applySplitWidth(); }
+    else storeSettings();
     mainResized();
   };
   h.addEventListener('pointermove', move);
@@ -14937,15 +14956,26 @@ function applySlidePanes(): void {
 /** Drag a pane's edge: `at` turns the pointer's place into the new size; the size is kept in settings when you let go. */
 function dragEdge(h: HTMLElement, at: (ev: PointerEvent) => void, done: () => void): void {
   h.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+    if (!dragPress(e)) return;
     h.setPointerCapture(e.pointerId);
     h.classList.add('dragging');
+    const was = { width: slidePanes.width, notesH: slidePanes.notesH };
     const move = (ev: PointerEvent) => at(ev);
-    const up = () => {
+    const up = (ev: PointerEvent) => {
       h.classList.remove('dragging');
       h.removeEventListener('pointermove', move);
       h.removeEventListener('pointerup', up);
       h.removeEventListener('pointercancel', up);
+      // (a drag the browser called off keeps the size it had: nothing is saved)
+      if (ev.type === 'pointercancel') {
+        slidePanes.width = was.width;
+        slidePanes.notesH = was.notesH;
+        applySlidePanes();
+        done();
+        mainResized();
+        return;
+      }
       done();
       storeSettings();
       mainResized();

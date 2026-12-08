@@ -96,6 +96,12 @@ export interface WorkspaceHooks {
   besideKeys?(tab: Tab): void;
   /** Before another tab shows: finish any typing, remember the view. */
   leave(tab: Tab): void;
+  /**
+   * The split screen's drawing beside a document or sheet is about to go out of the app's
+   * document (the split closes or changes, or its tab is closed): what is half drawn in it ends
+   * there, as on leaving a tab.
+   */
+  paneLeave?(tab: Tab): void;
   /** After a tab shows. `opened` is true for a file just opened or a new tab. */
   enter(tab: Tab, opened: boolean): void;
   /** Tabs were added, closed, renamed, or their unsaved marks changed. */
@@ -348,6 +354,7 @@ export class Workspace {
   private paneOut(): void {
     const p = this.pane;
     if (!p) return;
+    this.hooks.paneLeave?.(p);
     this.pane = null;
     this.host.swap(p.stash);
   }

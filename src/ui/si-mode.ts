@@ -122,6 +122,7 @@ import { paintCanRun } from './can-run';
 import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
+import { dragPress } from './drag-press';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -4332,14 +4333,23 @@ export class SiMode {
     grip.setAttribute('aria-orientation', 'vertical');
     grip.setAttribute('aria-label', 'Width of the Live Preview');
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       // (the SI page hidden: the preview has all the width, nothing to drag)
       if (this.pageCollapsed) return;
       grip.setPointerCapture(e.pointerId);
       const right = this.pane.getBoundingClientRect().right;
+      const was = this.pane.style.getPropertyValue('--si-live-w');
       const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
+          this.live.view?.resize();
+          return;
+        }
         try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
         this.live.view?.resize();
       };
@@ -4622,14 +4632,23 @@ export class SiMode {
     const set = (w: number): void => { this.pane.style.setProperty('--si-tree-w', `${Math.round(Math.max(160, Math.min(640, w)))}px`); };
     const keep = (): void => { try { localStorage.setItem('si.treeWidth', this.pane.style.getPropertyValue('--si-tree-w')); } catch { /* (not kept) */ } this.live.view?.resize(); };
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       grip.classList.add('on');
       const left = this.pane.getBoundingClientRect().left;
+      const was = this.pane.style.getPropertyValue('--si-tree-w');
       const move = (ev: PointerEvent): void => set(ev.clientX - left);
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.classList.remove('on');
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-tree-w', was); else this.pane.style.removeProperty('--si-tree-w');
+          this.live.view?.resize();
+          return;
+        }
         keep();
       };
       grip.addEventListener('pointermove', move);
