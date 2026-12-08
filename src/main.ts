@@ -167,7 +167,7 @@ import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -221,7 +221,7 @@ import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
 import { BOX_DEFAULTS } from './ui/toolbox-defaults';
 import { StylePanel, tidyStyle } from './ui/style-panel';
 import { installCombos } from './ui/combo';
-import { installFontList, registerBundledFonts, registerEmbeddedFont, bundledFaces, pdfFonts, pdfFallbackFonts } from './fonts';
+import { installFontList, registerBundledFonts, registerEmbeddedFonts, bundledFaces, pdfFonts, pdfFallbackFonts } from './fonts';
 import { applyRibbonIcons } from './ui/ribbon-icons';
 import { iconSet, setIconSet } from './ui/icon-swap';
 import { applyIconSet } from './ui/icon-set';
@@ -356,7 +356,7 @@ import { objectPicture, type ObjectPicture } from './render/object-picture';
 import { ACS_1996, BOND_END_CHOICES, bondEndPrefs, DocStyle, docMapLook, MAP_LOOKS, mapLookPrefs, type MapBoxStyle, type MapLook } from './style';
 import { DEFAULT_DEPTH_SHADE, depthShadePrefs, type DepthShade } from './render/depth-shade';
 import { emptyTable, tableFromCells } from './table';
-import type { ArrowKind, TableData } from './model';
+import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
@@ -5832,7 +5832,7 @@ const PICTURE_DRAWING_HELP = 'Pictures (PNG, SVG, EMF) and PDFs exported from th
 const docRead: DocxReadDeps = {
   convertChemDraw: false,
   // fonts embedded in a Word file show it where they aren't installed
-  embeddedFont: registerEmbeddedFont,
+  embeddedFont: registerEmbeddedFonts,
   chemdraw: (cdx, style) => docRead.cdxml!(cdxToCdxml(cdx), style),
   cdxml: (text, style) => {
     const d = readCdxml(text).doc;
@@ -6664,7 +6664,8 @@ slideCmts = new SlideComments($('#cmt-section'), $('#canvas-host'), {
 layers = new LayersPanel($('#layers-section'), {
   select: (ids) => editor.selectShapes(ids),
   selected: () => editor.selectedShapes(),
-  edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.changed(); },
+  // (what it hides leaves the selection, so Delete can't take out something not drawn)
+  edit: (label, f) => { finishTyping(); doc.edit(label, f); editor.dropHiddenFromSelection(); editor.changed(); },
   pick: (w) => { finishTyping(); editor.selectThese({ atoms: new Set(w.atoms), bonds: new Set(), captions: new Set(w.captions), arrows: new Set(w.arrows), shapes: new Set(w.shapes) }); },
   picked: () => ({ shapes: [...editor.sel.shapes], captions: [...editor.sel.captions], atoms: [...editor.sel.atoms], arrows: [...editor.sel.arrows] }),
   dragging: () => editor.dragging,
@@ -11050,9 +11051,16 @@ function loadSiMode(): Promise<SiMode> {
       // a table cell's picture: the drawing as SVG, and as CDXML beside it to draw it again
       drawingFiles: (d, style) => {
         const drawing = d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow());
-        const svg = drawingSvg(drawing, null);
-        return svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        const files = (svg: string | null) => svg ? { svg, cdxml: writeCdxml(drawing, { name: 'picture.cdxml', textMeasure: measureText }) } : null;
+        // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
+        // CDXML kept beside it to edit the drawing again keeps the whole drawing)
+        if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => {
+          if (got?.missed) flash(`${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.`, 8000);
+          return files(got?.svg ?? null);
+        });
+        return files(drawingSvg(drawing, null));
       },
+      drawingSvgNow: (d, style) => drawingSvg(d instanceof Doc ? d : structureDoc(d, style ?? siStyleNow()), null),
       contentsOfCdxml: (text) => { try { const d = readCdxml(text).doc; return { contents: d.contents(), style: { ...d.style } }; } catch { return null; } },
       openSymbols: () => symbolWindow.open(),
       copyRich: (text, html) => crystalOptions().copy(text, html),
@@ -15719,7 +15727,7 @@ function deckChemdrawObjects(deck: Deck): Set<number> {
   // (the slides, not the layout pages Slide Master view shows in their place)
   deck.outOfView(() => deck.slides.forEach((_, i) => {
     const d = deck.docOf(i);
-    for (const x of [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()]) if (x.ole) ids.add(x.ole.id);
+    for (const x of [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()]) if (x.ole && !x.ole.plain) ids.add(x.ole.id);
   }));
   return ids;
 }
@@ -15731,13 +15739,15 @@ function convertDeckChemdraw(deck: Deck): void {
 function convertSlidesChemdraw(deck: Deck): void {
   deck.slides.forEach((_, i) => {
     const d = deck.docOf(i);
-    const marked = (x: { ole?: unknown }) => !!x.ole;
+    const marked = (x: { ole?: OleMark }) => !!x.ole && !x.ole.plain;
     if (![...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()].some(marked)) return;
+    // (one hidden or named in PowerPoint's Selection Pane keeps both, as a plain structure's mark: OleMark.plain)
+    const plain = (o: OleMark | undefined): OleMark | undefined => (o && (o.hidden || o.name) ? { ...o, plain: true } : undefined);
     d.edit('Convert ChemDraw Objects to Pictures', () => {
-      for (const a of [...d.atoms.values()]) if (a.ole) d.updateAtom(a.id, { ole: undefined });
-      for (const c of [...d.captions.values()]) if (c.ole) d.updateCaption(c.id, { ole: undefined });
-      for (const r of [...d.arrows.values()]) if (r.ole) d.updateArrow(r.id, { ole: undefined });
-      for (const sh of [...d.shapes.values()]) if (sh.ole) d.updateShape(sh.id, { ole: undefined });
+      for (const a of [...d.atoms.values()]) if (marked(a)) d.updateAtom(a.id, { ole: plain(a.ole) });
+      for (const c of [...d.captions.values()]) if (marked(c)) d.updateCaption(c.id, { ole: plain(c.ole) });
+      for (const r of [...d.arrows.values()]) if (marked(r)) d.updateArrow(r.id, { ole: plain(r.ole) });
+      for (const sh of [...d.shapes.values()]) if (marked(sh)) d.updateShape(sh.id, { ole: plain(sh.ole) });
     });
   });
   deck.edits++;

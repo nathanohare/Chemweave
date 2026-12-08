@@ -1,0 +1,6 @@
+Fixed: SI Project: a picture in a table cell no longer carries the part of a picture that was cropped away, cut to a shape or had its background removed; the drawing kept beside it for editing still has the whole picture.
+Fixed: Document and Slides: a chart that was changed outside its own dialog is saved to Word, OpenDocument, RTF, PowerPoint and ChemDraw files with a picture drawn from its data now, not the old picture kept with it.
+Fixed: Spreadsheet: a stacked column or bar chart on a log scale whose first piece is exactly 10, 100 or another power of ten now shows that piece, with the scale starting a power of ten lower.
+Fixed: Copy and paste: a picture cropped to a shape or with its background removed is cut down in Copy as SVG and in SI table-cell pictures even when it was never shown on screen, and a cropped picture that cannot be read is said so instead of vanishing.
+Fixed: Document and Slides: a rotated chart, a chart with rounded corners saved as a vector picture, and a chart copied as a picture show the chart as it is now, and charts written to files are drawn at the size they are placed at.
+Fixed: Spreadsheet: a column or bar chart on a log scale whose smallest value is exactly 10, 100 or another power of ten now shows that bar, with the scale starting a power of ten lower (unless you set the minimum yourself).

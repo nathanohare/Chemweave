@@ -827,6 +827,13 @@ const val = (e: Element | null, name: string): string | null => {
 /** An optional argument ([...]) of what may hold a ] of its own (a concentration, [O]): in braces then. */
 const optArg = (t: string): string => (t.includes(']') ? `{${t}}` : t);
 
+/**
+ * OMML's structures (ECMA-376 Part 1, 22.1.2): fraction, scripts, root, delimiter and the rest.
+ * Each has its own properties (its name and Pr, m:fPr) whose m:ctrlPr a tracked change marks it
+ * in; the reader and the writer of Word files both go by this one list.
+ */
+export const MATH_STRUCTURES: readonly string[] = ['acc', 'bar', 'borderBox', 'box', 'd', 'eqArr', 'f', 'func', 'groupChr', 'limLow', 'limUpp', 'm', 'nary', 'phant', 'rad', 'sPre', 'sSub', 'sSubSup', 'sSup'];
+
 /** A Word equation (m:oMath, or m:oMathPara holding them) as LaTeX. */
 export function ommlToTex(el: Element): string {
   return texOf(kidsOf(el)).replace(/\s+/g, ' ').trim();

@@ -6,6 +6,7 @@
 // deleted ones are removed and new ones are added. A new drawing is written from scratch in
 // the same form ChemDraw uses, so ChemDraw opens both.
 
+import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
 import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
@@ -2546,7 +2547,9 @@ class CdxmlWriter {
           return false;
         }
       };
-      exact = png = put(s.src);
+      // (a chart's picture is drawn from its data now: the one kept with it is old once the chart was changed another way)
+      const shownSrc = s.chart ? chartPictureNow(s.chart, Math.abs(s.x2 - s.x1), Math.abs(s.y2 - s.y1), s.src) : s.src;
+      exact = png = put(shownSrc);
       // a crystal structure: a vector picture too (ChemDraw and Office keep it sharp at any size)
       // beside its PNG, which ChemDraw shows where it doesn't read metafiles
       if (s.plate?.crystal) {

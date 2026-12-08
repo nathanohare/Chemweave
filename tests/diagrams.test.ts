@@ -275,6 +275,39 @@ describe('Word', () => {
     // drawn again with the new words
     expect(o!.kind === 'drawing' && o!.contents.shapes.some((x) => words(x) === 'Reflux')).toBe(true);
   });
+
+  it('opens it as the diagram again after its Alt Text was changed in Word (#757)', async () => {
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Two steps of the work-up"$3').replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>'));
+    const { doc } = await readDocx(file);
+    const o = Object.values(doc.objects).find((x) => x.kind === 'drawing');
+    expect(o?.kind).toBe('drawing');
+    expect(o!.kind === 'drawing' ? o!.contents.shapes.find((x) => x.diagram)?.diagram?.text : undefined).toBe('Mix\nHeat');
+    expect(o!.kind === 'drawing' ? o!.alt : undefined).toBe('Two steps of the work-up');
+  });
+
+  it('takes a group whose shapes have the names written but were moved in Word, and whose Alt Text was changed, as Word\'s', async () => {
+    // shape names are generic (Rectangle 1), so they alone don't make it this diagram
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Changed"$3').replace(/(<wps:wsp>.*?<a:off x=")(\d+)/, (_, a: string, n: string) => `${a}${Number(n) + 91440}`));
+    const { doc } = await readDocx(file);
+    expect(Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram))).toBe(false);
+  });
+
+  it('takes a group with the names and places written but other words, and other Alt Text, as Word\'s (another document\'s diagram)', async () => {
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Changed"$3').replace(/>Mix</, '>Stir<'));
+    const { doc } = await readDocx(file);
+    expect(Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram))).toBe(false);
+  });
+
+  it('still takes a group whose shapes were changed in Word, and whose Alt Text was too, as Word\'s (#757)', async () => {
+    // a shape taken out of the group in Word: not the diagram as written
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Changed"$3').replace(/<wps:wsp>.*?<\/wps:wsp>/, ''));
+    const { doc } = await readDocx(file);
+    expect(Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram))).toBe(false);
+  });
 });
 
 describe('text sized to fit where it is drawn', () => {
