@@ -690,9 +690,10 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
 
 /**
  * Copy a picture made of recorded shapes (a chart, say): on Windows as a metafile and a bitmap,
- * so Word and PowerPoint paste it sharp at any size; elsewhere as a PNG.
+ * so Word and PowerPoint paste it sharp at any size; elsewhere as a PNG. `saveCommand` as copySvg's:
+ * the command that saves the picture instead, named when the browser refuses (null for none).
  */
-export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLCanvasElement, dpi: number): Promise<string> {
+export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLCanvasElement, dpi: number, saveCommand: string | null): Promise<string> {
   forgetCopy();
   if (nativeClipboard) {
     await invoke('clipboard_write', packFormats([['CF_ENHMETAFILE', itemsToEmf(items, box)], ['CF_DIB', canvasDib(canvas, dpi)]]));
@@ -701,7 +702,7 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': canvasPng(canvas, '#ffffff') })]);
   } catch {
-    return 'This browser would not take the picture. Use Save as Picture instead.';
+    return `This browser would not take the picture.${saveCommand ? ` Use ${saveCommand} instead.` : ''}`;
   }
   return 'Copied as a picture.';
 }
@@ -710,8 +711,11 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
  * Put an SVG picture on the clipboard as SVG, which Word, PowerPoint, Inkscape and Illustrator
  * paste as a picture they can scale (and ungroup into shapes). Not also as text: ChemDraw, which
  * reads no SVG, would paste the markup. Browsers that can't hand other programs SVG get the text.
+ * `saveCommand`: the command that saves the picture instead, named in the message when the browser refuses
+ * (Export Picture on a drawing, slide or design; a chart in a sheet and an SI crystal structure say
+ * Save as Picture; null where there is none, as for a Document's figure or a sheet's cell).
  */
-export async function copySvg(svg: string): Promise<string> {
+export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture'): Promise<string> {
   forgetCopy();
   const bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
@@ -725,7 +729,7 @@ export async function copySvg(svg: string): Promise<string> {
     try {
       await navigator.clipboard.writeText(svg);
     } catch {
-      return 'This browser would not take the SVG. Use Save as Picture instead.';
+      return `This browser would not take the SVG.${saveCommand ? ` Use ${saveCommand} instead.` : ''}`;
     }
   }
   return formats['image/svg+xml'] ? 'Copied as SVG.' : 'Copied as SVG text. This browser can only hand other programs the text.';

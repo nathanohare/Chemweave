@@ -352,19 +352,40 @@ export interface EnhancedStereo {
  * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
  */
 export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
-  const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
+  const used = usedStereoGroups(existing);
   if (!used.and.size && !used.or.size) return (_t, g) => g;
+  return enhancedGroupsFrom(used, incoming);
+}
+
+/** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
+export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
+
+/** The AND and OR group numbers these atoms use, read once. */
+export function usedStereoGroups(existing: Doc | Iterable<Atom>): UsedStereoGroups {
+  const used: UsedStereoGroups = { and: new Set<number>(), or: new Set<number>() };
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  return used;
+}
+
+/**
+ * enhancedGroupsFor against numbers already known to be used (`used`), which is updated with each
+ * number handed out: adding many structures one after another, each looks at that running set
+ * instead of going through every atom drawn so far.
+ */
+export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
+  // (the numbers in use before this structure: the ones it hands out are added to `used` for the next one)
+  const before = { and: new Set(used.and), or: new Set(used.or) };
+  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   // (the drawing's own numbers are taken too, so two of its groups never become one)
-  const taken = { and: new Set(used.and), or: new Set(used.or) };
+  const taken = { and: new Set(before.and), or: new Set(before.or) };
   for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
   return (type, group) => {
     const m = map[type];
     if (!m.has(group)) {
       let n = group;
-      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
+      if (before[type].has(group)) for (n = 1; taken[type].has(n); n++);
       taken[type].add(n);
+      used[type].add(n);
       m.set(group, n);
     }
     return m.get(group)!;
