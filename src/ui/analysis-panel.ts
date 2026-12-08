@@ -6,7 +6,7 @@ import type { DescriptorKey, TextRun } from '../model';
 import { parseAdduct, ionMz, MAX_ADDUCT_LENGTH, type Adduct } from '../chem/hrms';
 import { elementalAnalysis, ionCounts, isotopePattern, labeledCounts, labeledElementalAnalysis, labeledHill, labeledIon, nuclideMass, type IsotopePeak, type JobackResult } from '../chem/analysis';
 import type { PkaSite } from '../chem/pka';
-import { chargeText, hillFormula, withoutCharge } from '../chem/formula';
+import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/formula';
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
@@ -49,7 +49,7 @@ const ions = new Map<string, IonInfo | null>();
 /** The ion of a structure for an adduct, or null when it can't be made (e.g. losing water from CH4). */
 export function ionInfo(r: FragmentResult, adductText: string): IonInfo | null {
   // a wildcard atom (*) stands for any atom: no one formula, so no ion or pattern
-  if (r.props?.unknownAtoms) return null;
+  if (hasWildcard(r)) return null;
   // (by the adduct as it is read, without its spaces; one too long to read, from an imported
   // drawing's tag say, is no ion and is not kept, so its text isn't held on to)
   const adductKey = adductText.replace(/\s+/g, '');
@@ -112,7 +112,7 @@ function labeledBase(r: FragmentResult): Map<string, number> | null {
  * known nuclide) the labeled atoms are weighed as their element, as the formula is written.
  */
 function analysisOf(r: FragmentResult): { ea: { el: string; pct: number }[]; formula: string } | null {
-  if (!r.props || r.props.unknownAtoms) return null;
+  if (!r.props || hasWildcard(r)) return null;
   const placed = labeledBase(r);
   const ea = placed ? labeledElementalAnalysis(placed, r.props.weights) : null;
   if (ea) return { ea, formula: labeledHill(placed!) };
@@ -446,7 +446,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
   const edit = !!extras.customize;
   // A generic structure supplies only the known core.
   const names = extras.rGroups ?? [];
-  const core = r.partial || names.length > 0;
+  // (a wildcard atom, *, or a label written as one, stands for any atom: no one formula or mass, as FORMULA and MW in a sheet)
+  const core = r.partial || names.length > 0 || hasWildcard(r);
   const ion = core ? null : ionInfo(r, adductText);
   const ea = core ? null : analysisPercents(r);
   const bench = extras.bench ?? benchValues(r);
@@ -695,7 +696,7 @@ export interface RepeatUnit {
  * times in all, so the result is an ordinary molecule. A polymer (n) can't be weighed whole: its
  * formula is written with the unit in brackets, (C2H4)n, and `polymer` describes the parts.
  */
-export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number }[]; endExact: number; endMw: number; partial?: boolean } } {
+export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: FragmentResult; polymer?: { ends: string; units: { text: string; formula: string; exact: number; mw: number }[]; endExact: number; endMw: number; partial?: boolean; wildEnds?: boolean } } {
   if (units.some((u) => u.partial)) r = { ...r, partial: true };
   if (!units.length || r.error || !r.props) return { r };
   let counts = { ...r.props.counts };
@@ -742,13 +743,21 @@ export async function withLeftUnits(
   fragments: Parameters<typeof weighLeftUnits>[3],
   stale: () => boolean = () => false,
 ): Promise<ReturnType<typeof withRepeats> | null> {
-  if (!ex.left.length || r.error) return { r };
+  // a wildcard atom (*, or a label written as one) stands for any atom, so the structure has only
+  // its core, as one with R groups (FORMULA, MW and ISOMZ in a sheet refuse it too): no masses for
+  // the whole, with numbered repeat groups or without. A polymer's units are known on their own (a
+  // * in one makes that unit partial), so they keep their masses; its end groups have none.
+  if (r.error) return { r };
+  const wild = hasWildcard(r);
+  if (!ex.left.length) return { r: wild ? { ...r, partial: true } : r };
   const problem = leftUnitsProblem(groups, ex.left, new Set(ex.map.filter((id) => id >= 0)), !!r.props);
   if (problem) return { r: { ...r, formula: '', smiles: '', error: problem } };
   const weighed = await weighLeftUnits(doc, ex, ex.left, fragments, stale);
   if (!weighed) return null;
   const w = withRepeats(r, weighed.filter((u): u is RepeatUnit => !!u));
-  return !w.polymer && ex.left.some((g) => g.count !== null && g.count > 1) ? { r: { ...w.r, smiles: '' } } : w;
+  if (w.polymer) return wild ? { r: { ...w.r, partial: true }, polymer: { ...w.polymer, wildEnds: true } } : w;
+  const numbered = ex.left.some((g) => g.count !== null && g.count > 1);
+  return numbered || wild ? { r: { ...w.r, ...(numbered ? { smiles: '' } : {}), ...(wild ? { partial: true } : {}) } } : w;
 }
 
 /** A polymer's formula as HTML: (C<sub>2</sub>H<sub>4</sub>)<i>n</i>. */
@@ -761,7 +770,9 @@ export function polymerHtml(p: NonNullable<ReturnType<typeof withRepeats>['polym
   const formula = polymerFormulaHtml(p.ends, p.units);
   if (p.partial || names.length) return `<div class="frag"><div class="formula"><b>${formula}</b> <span class="muted">(core only)</span></div>${genericNote(names)}</div>`;
   const rows = p.units.map((u) => `<tr><th>Unit (${formulaHtml(u.formula)})<sub><i>${esc(u.text)}</i></sub></th><td>${u.exact.toFixed(4)}<br>${u.mw.toFixed(2)} g/mol</td></tr>`);
-  if (p.ends) rows.push(`<tr><th>End groups ${formulaHtml(p.ends)}</th><td>${p.endExact.toFixed(4)}<br>${p.endMw.toFixed(2)} g/mol</td></tr>`);
+  // (end groups with a wildcard atom, *, stand for any atom: no mass)
+  if (p.wildEnds) rows.push(`<tr><th>End groups${p.ends ? ` ${formulaHtml(p.ends)}` : ''} and a wildcard atom (*)</th><td>—</td></tr>`);
+  else if (p.ends) rows.push(`<tr><th>End groups ${formulaHtml(p.ends)}</th><td>${p.endExact.toFixed(4)}<br>${p.endMw.toFixed(2)} g/mol</td></tr>`);
   const tip = `A polymer: exact mass and molecular weight per repeat unit (and of the end groups). Type a number in place of ${p.units[0].text} for a molecule of that length.`;
   return `<div class="frag">
     <div class="formula" data-info="${esc(tip)}"><b>${formula}</b></div>

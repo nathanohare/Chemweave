@@ -543,9 +543,11 @@ export class SheetFormatting {
     const already = s.tableAt(r, c);
     if (already) { this.setTable(already, { style }, 'Table style'); return; }
     const R = v.sel.range;
-    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
+    // (a selection running past the cells in use, everything selected say, as far as its last
+    // filled cell, as Excel shrinks one to the used range; nothing on a blank sheet, to type in)
+    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     const got = await ask('Format as Table', [
-      { name: 'range', label: 'Cells', value: rangeName(region) },
+      { name: 'range', label: 'Cells', value: region ? rangeName(region) : '' },
       { name: 'header', label: 'My table has headers', type: 'checkbox', value: 'true' },
     ]);
     if (!got) return;
