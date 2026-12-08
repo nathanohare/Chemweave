@@ -123,7 +123,7 @@ export interface ViewRing {
  */
 export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAttachment = false } = {}): { ring: ViewRing } | { why: string } {
   const sel = new Set(atoms);
-  if (!sel.size) return { why: 'Select a cyclohexane ring first.' };
+  if (!sel.size) return { why: 'Select a six-membered ring first.' };
   const sixRings = (bonds: Iterable<number>, into: Map<string, number[]>) => {
     for (const bid of bonds) for (const r of ringsThroughBond(doc, bid)) if (r.length === 6) into.set([...r].sort((a, b) => a - b).join(','), r);
   };
@@ -163,7 +163,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAtt
   const inPicked = new Set(picked);
   const over = picked.flatMap((id) => (doc.centresOf.get(id) ?? []).map((c) => doc.atoms.get(c)).filter((c) => !!c?.multi && c.multi.every((x) => inPicked.has(x))));
   if (over.some((c) => !c!.variable)) return { why: 'This ring is bonded to a metal through its middle.' };
-  if (!allowVariableAttachment && over.length) return { why: 'A ring with a variable attachment keeps its shape: only a ring on its own can be redrawn.' };
+  if (!allowVariableAttachment && over.length) return { why: 'A ring with a variable attachment keeps its shape and can\'t be redrawn as a chair or a boat.' };
   // the ring's own order: lowest id first, then towards its lower-id neighbour
   const start = picked.indexOf(Math.min(...picked));
   let ring = [...picked.slice(start), ...picked.slice(0, start)];
@@ -183,7 +183,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAtt
           const o = doc.bonds.get(nb)!;
           const n = o.a1 === branch[i] ? o.a2 : o.a1;
           // back at the ring (other than through the bond it came by): fused or bridged
-          if (inRing.has(n) && !(n === at && branch[i] === first)) return { why: 'A fused or bridged ring keeps its shape: only a ring on its own can be redrawn.' };
+          if (inRing.has(n) && !(n === at && branch[i] === first)) return { why: 'A fused or bridged ring keeps its shape and can\'t be redrawn as a chair or a boat.' };
           if (seen.has(n)) continue;
           seen.add(n);
           branch.push(n);
@@ -191,7 +191,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAtt
       }
       subs.push({ at, first, bond: bid, branch });
     }
-    if (subs.filter((s) => s.at === at).length > 2) return { why: 'A ring atom with more than two things on it can\'t be drawn as a chair.' };
+    if (subs.filter((s) => s.at === at).length > 2) return { why: 'A ring atom with more than two substituents can\'t be drawn as a chair or a boat.' };
   }
   return { ring: { ring, subs } };
 }

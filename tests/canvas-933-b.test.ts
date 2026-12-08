@@ -8,7 +8,7 @@ import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
 import type { Vec } from '../src/geom';
 import { plainMeasure } from '../src/chem/reaction';
 import { CYCLE_PRESETS, buildCycle } from '../src/chem/cycles';
-import { depthCentres } from '../src/chem/ring-views';
+import { depthCentres, viewRingOf } from '../src/chem/ring-views';
 
 const L = 14.4;
 
@@ -113,5 +113,30 @@ describe('flat stand-in of a chair bonded to a fused 3-D ring system', () => {
     for (const h of heads) expect(shown(alone).has(h), `atom ${h} alone`).toBe(true);
     const joined = build(true);
     for (const h of heads) expect(shown(joined).has(h), `atom ${h} with the chair`).toBe(true);
+  });
+});
+
+describe('chair and boat refusals name the real reason', () => {
+  const why = (doc: Doc, atoms: Iterable<number>) => { const got = viewRingOf(doc, atoms); return 'why' in got ? got.why : ''; };
+  it('asks for a six-membered ring (a heterocycle such as oxane is accepted too), not a cyclohexane', () => {
+    const doc = new Doc();
+    expect(why(doc, [])).toBe('Select a six-membered ring first.');
+    // oxane (tetrahydropyran): a six-membered ring with an O, which can be drawn as a chair
+    let ring: number[] = [];
+    doc.bulk(() => {
+      ring = Array.from({ length: 6 }, (_, k) => doc.addAtom(Math.cos((k * Math.PI) / 3) * L, Math.sin((k * Math.PI) / 3) * L, k === 0 ? 8 : 6).id);
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+    });
+    expect('ring' in viewRingOf(doc, ring)).toBe(true);
+  });
+  it('says a fused ring keeps its shape without saying a ring with substituents cannot be redrawn', () => {
+    const doc = new Doc();
+    doc.bulk(() => { placeTemplate(doc, templateById('trans-decalin')!, freePlacement({ x: 100, y: 100 }, L)); });
+    const b = [...doc.bonds.values()].find((x) => doc.degree(x.a1) === 2 && doc.degree(x.a2) === 2)!;
+    const ring = doc.ringThroughBond(b.id)!;
+    expect(ring).toHaveLength(6);
+    const w = why(doc, ring);
+    expect(w).toMatch(/fused or bridged/);
+    expect(w).not.toMatch(/on its own/);
   });
 });
