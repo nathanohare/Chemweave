@@ -104,6 +104,8 @@ export interface Structure {
   atoms: XAtomSite[];
   /** Fractional → Cartesian (Å). */
   orth: M3;
+  /** The space group the CIF names (not P 1) when it lists no symmetry operations for it: the structure is the asymmetric unit alone. */
+  noSymmetry?: string;
 }
 
 export interface GrownAtom {
@@ -196,6 +198,14 @@ export function structureFromCif(block: CifBlock): Structure {
   if (!opsText.length) { const one = block.get('_space_group_symop_operation_xyz', '_symmetry_equiv_pos_as_xyz'); if (one) opsText = [one]; }
   const symops: [M3, V3][] = [];
   for (const t of opsText.length ? opsText : ['x, y, z']) { try { symops.push(parseSymop(t)); } catch { /* skipped */ } }
+  // (no operations listed, or none that can be read, for a space group that is not P 1: only the asymmetric unit can be drawn, which is said)
+  let noSymmetry: string | undefined;
+  if (!opsText.length || !symops.length) {
+    const named = block.get('_space_group_name_h-m_alt', '_symmetry_space_group_name_h-m', '_space_group_name_hall', '_symmetry_space_group_name_hall');
+    const number = cifNumber(block.get('_space_group_it_number', '_symmetry_int_tables_number'));
+    const p1 = named !== null && cifPlain(named).replace(/[\s_'"]/g, '').toLowerCase() === 'p1';
+    if (named !== null ? !p1 : number !== null && number !== 1) noSymmetry = named !== null ? cifPlain(named).replace(/_/g, ' ').trim() : `No. ${number}`;
+  }
   if (!symops.length) symops.push([ident3(), [0, 0, 0]]);
   const rows = block.rows('_atom_site_label');
   if (!rows.length) throw new CrystalError('The CIF lists no atoms (no _atom_site_ table).');
@@ -230,7 +240,7 @@ export function structureFromCif(block: CifBlock): Structure {
     atoms.push({ label, element, frac: frac as V3, u, anisotropic, occupancy: occ ?? 1, part: part === '.' || part === '?' ? '' : part });
   }
   if (!atoms.length) throw new CrystalError("The CIF's atoms have no positions.");
-  return { name: block.name, cell: c6, symops, atoms, orth };
+  return { name: block.name, cell: c6, symops, atoms, orth, ...(noSymmetry ? { noSymmetry } : {}) };
 }
 
 const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
@@ -259,7 +269,8 @@ export function grow(s: Structure): Grown {
   const orthInv = inv3(s.orth);
   const add = (i: number, op: number, shift: V3): number | null => {
     const f = fracOf(i, op, shift);
-    const k = key(f);
+    // (a place is one atom only for the same element and disorder part: two disordered sites on one place, such as Cl and Br, are both kept)
+    const k = `${s.atoms[i].element}|${s.atoms[i].part}|${key(f)}`;
     const had = where.get(k);
     if (had !== undefined) return had;
     if (placed.length >= MAX_ATOMS) return null;
@@ -413,6 +424,17 @@ export function spaceGroupMarked(text: string): string {
   return parts.map((p) => p.replace(/-(\d)/g, '$1̅').replace(notAfter(/(\d)(\d)(?!\d)/g, /[\d_]/), '$1_{$2}').replace(/([A-Za-z])/g, '*$1*')).join('').replace(/\*\*/g, '');
 }
 
+/**
+ * The criterion for an observed reflection as the table prints it ("I>2\s(I)" → "*I* > 2σ(*I*)"), from
+ * the CIF's _reflns_threshold_expression; the usual "*I* ≥ 2σ(*I*)" when it names none or none that can be read.
+ */
+export function thresholdMarked(expression: string | null): string {
+  const m = expression === null ? null : /^\s*([IF])?\s*(>=|≥|>)\s*(\d+(?:\.\d+)?)\s*(?:σ|sigma|s)\s*\(\s*([IF])?\s*\)\s*$/i.exec(cifPlain(expression));
+  if (!m) return '*I* ≥ 2σ(*I*)';
+  const v = (m[1] ?? m[4] ?? 'I').toUpperCase();
+  return `*${v}* ${m[2] === '>' ? '>' : '≥'} ${m[3]}σ(*${v}*)`;
+}
+
 /** [key, label, value] rows of the crystal data and structure refinement table (see the module's text); `keepEmpty`: rows the CIF has no value for too, with ''. */
 export function crystalTable(block: CifBlock, keepEmpty = false): [string, string, string][] {
   const g = (...t: string[]) => block.get(...t);
@@ -461,7 +483,7 @@ export function crystalTable(block: CifBlock, keepEmpty = false): [string, strin
   rows.push(['data', 'Data/restraints/parameters', drp.every((v) => v !== null) ? drp.join('/') : null]);
   rows.push(['gof', 'Goodness-of-fit on *F*^{2}', val('_refine_ls_goodness_of_fit_ref')]);
   const r1 = g('_refine_ls_r_factor_gt'), wr2 = g('_refine_ls_wr_factor_gt');
-  rows.push(['r_gt', 'Final *R* indexes [*I* ≥ 2σ(*I*)]', join([r1 ? `*R*_{1} = ${r1}` : null, wr2 ? `w*R*_{2} = ${wr2}` : null])]);
+  rows.push(['r_gt', `Final *R* indexes [${thresholdMarked(g('_reflns_threshold_expression'))}]`, join([r1 ? `*R*_{1} = ${r1}` : null, wr2 ? `w*R*_{2} = ${wr2}` : null])]);
   const r1a = g('_refine_ls_r_factor_all'), wr2a = g('_refine_ls_wr_factor_ref');
   rows.push(['r_all', 'Final *R* indexes [all data]', join([r1a ? `*R*_{1} = ${r1a}` : null, wr2a ? `w*R*_{2} = ${wr2a}` : null])]);
   const peak = g('_refine_diff_density_max'), hole = g('_refine_diff_density_min');

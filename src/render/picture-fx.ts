@@ -52,7 +52,7 @@ export function bakedPart(fx: PictureFx | undefined): PictureFx | undefined {
 
 /** #rrggbb as [r, g, b] (black when it can't be read). */
 export function rgbOf(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  const m = typeof hex === 'string' ? /^#?([0-9a-f]{6})$/i.exec(hex.trim()) : null;
   if (!m) return [0, 0, 0];
   const v = parseInt(m[1], 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];

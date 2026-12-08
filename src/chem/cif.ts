@@ -121,7 +121,12 @@ export function readCif(text: string): CifBlock[] {
       while (k < t.length && t[k][0] === 'tag') tags.push(t[k++][1]);
       const values: string[] = [];
       while (k < t.length && t[k][0] === 'value') values.push(t[k++][1]);
-      if (block && !inSave && tags.length) block.loops.push(new Map(tags.map((tag, j) => [tag, values.filter((_, i) => i % tags.length === j)])));
+      if (block && !inSave && tags.length) {
+        // (each value goes to its column in one pass over the values, not one pass for each column)
+        const columns = tags.map(() => [] as string[]);
+        for (let i = 0; i < values.length; i++) columns[i % tags.length].push(values[i]);
+        block.loops.push(new Map(tags.map((tag, j) => [tag, columns[j]])));
+      }
     } else if (kind === 'tag') {
       if (k + 1 < t.length && t[k + 1][0] === 'value') {
         if (block && !inSave) block.items.set(value, t[k + 1][1]);

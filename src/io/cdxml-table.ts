@@ -51,7 +51,7 @@ function sameCell(t: TableData, above: number, below: number, c: number): boolea
 export function tableBorders(t: TableData, lw: number): Borders[][] {
   const n = t.rows.length, m = t.cols.length;
   const out: Borders[][] = t.rows.map(() => Array.from({ length: m }, () => ({ left: 0, top: 0, bottom: 0, right: 0 })));
-  if (t.lines === 'none') return out;
+  if (t.lines === 'none' || !n || !m) return out;
   // which column shows at each place (a joined cell covers the ones to its right)
   const owner = (r: number, c: number) => {
     let k = 0;
@@ -226,11 +226,22 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
   return out;
 }
 
+/** The lists of a tag with only their entries that are lists, and a field that isn't a list left out (a hand-damaged tag, whose entries would stop the table being read). */
+function soundTag(v: TableTag): TableTag {
+  const out: TableTag = { ...v };
+  for (const k of ['spans', 'cellAlign', 'figs', 'rowSpans', 'fills'] as const) {
+    if (v[k] === undefined) continue;
+    if (Array.isArray(v[k])) (out as unknown as Record<string, unknown>)[k] = (v[k] as unknown[]).filter((e) => Array.isArray(e) && e.length >= 3);
+    else delete out[k];
+  }
+  return out;
+}
+
 export function parseTableTag(value: string | null): TableTag | null {
   if (!value) return null;
   try {
     const v = JSON.parse(value) as TableTag;
-    return v && v.v === 1 && typeof v.head === 'number' && ['acs', 'grid', 'none'].includes(v.lines) ? v : null;
+    return v && v.v === 1 && typeof v.head === 'number' && ['acs', 'grid', 'none'].includes(v.lines) ? soundTag(v) : null;
   } catch {
     return null;
   }

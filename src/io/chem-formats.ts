@@ -1145,6 +1145,8 @@ export function readCmlFile(text: string): FScene | null {
     const mol = cmlMolecule(m, false);
     // a molecule made of molecules (Chem4Word's way): its parts
     if (!mol.atoms.length) {
+      // (atoms with no coordinates left out of a molecule that then holds none are still counted, for the whole file)
+      if (mol.leftOut) scene.leftOut = (scene.leftOut ?? 0) + mol.leftOut;
       for (const part of kids(m, 'molecule')) scene.mols.push(cmlMolecule(part, false));
       continue;
     }
@@ -1266,6 +1268,8 @@ export function readChemDoodleJson(text: string): FScene | null {
       const f: FBond = { a: p, b: q, order: o === 2 ? 2 : o === 3 ? 3 : o === 1.5 ? 1.5 : o === 0.5 ? 0.5 : 1 };
       if (o === 0) f.dative = true;
       if (f.order === 1) f.stereo = b.s === 'protruding' ? 'wedge' : b.s === 'recessed' ? 'hash' : b.s === 'ambiguous' ? 'wavy' : undefined;
+      // (a crossed double bond, as the writer below marks it: 'ambiguous' on an order of 2, the double bond with either stereo)
+      else if (f.order === 2 && b.s === 'ambiguous') f.stereo = 'wavy';
       if (!f.stereo) delete f.stereo;
       bonds.push(f);
     }
@@ -1299,7 +1303,7 @@ function readSceneOf(format: ChemFormat, text: string): FScene | null {
 
 /** A scene with the atoms its molecules left out (no place in the file) counted for the whole file. */
 function withLeftOut(s: FScene | null): FScene | null {
-  const n = s ? s.mols.reduce((t, m) => t + (m.leftOut ?? 0), 0) : 0;
+  const n = s ? s.mols.reduce((t, m) => t + (m.leftOut ?? 0), (s.leftOut ?? 0)) : 0;
   return s && n ? { ...s, leftOut: n } : s;
 }
 
@@ -2140,12 +2144,13 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
   const r = of('reactant'), p = of('product'), a = of('agent');
   const i3 = (n: number) => String(n).padStart(3);
   const because = o.v3000 ? null : [...new Set([...r, ...p, ...a].map((m) => needsV3000(...ctabOf([m]).slice(0, 2) as [MAtom[], MBond[]])).filter((b): b is string => !!b))].join('; ') || null;
-  if (o.v3000 || because || [...r, ...p, ...a].some((m) => m.atoms.length > 999 || m.bonds.length > 999)) {
+  // (the counts line has three columns for each number: V3000 for a step of 1000 species or more, as for a molecule of 1000 atoms or more)
+  if (o.v3000 || because || r.length > 999 || p.length > 999 || a.length > 999 || [...r, ...p, ...a].some((m) => m.atoms.length > 999 || m.bonds.length > 999)) {
     // $RXN V3000: the molecules' connection tables inside REACTANT, PRODUCT and AGENT blocks
     const block = (tag: string, ms: FMol[]) => ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap((m) => v3000Ctab(...ctabOf([m]))), `M  V30 END ${tag}`] : [];
     const text = [`$RXN V3000`, name, RXN_PROGRAM_LINE, '', `M  V30 COUNTS ${r.length} ${p.length}${a.length ? ` ${a.length}` : ''}`,
       ...block('REACTANT', r), ...block('PRODUCT', p), ...block('AGENT', a), 'M  END', ''].join('\n');
-    return { text, unknown, notes: [...v3000Note(because), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)] };
+    return { text, unknown, notes: [...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)] };
   }
   const text = `$RXN\n${name}\n${RXN_PROGRAM_LINE}\n\n${i3(r.length)}${i3(p.length)}${a.length ? i3(a.length) : ''}\n` + [...r, ...p, ...a].map((m) => '$MOL\n' + molblockOf([m], m.name ?? '').text).join('');
   const notes = [...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)];

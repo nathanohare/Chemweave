@@ -85,6 +85,11 @@ function moleculeOf(el: Element): Element | null {
 
 const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PARTIAL, partial12: 1.5, partial23: 2, hbond: PARTIAL, other: PARTIAL };
 
+/** A CML bond order as the number it is read as (S, D, T, A, partial01, hbond, or a number; 1 when it is none of them). */
+function orderValue(o: string): number {
+  return ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
+}
+
 /**
  * The atoms and bonds of a CML document, at its own coordinates (y down, as Chem4Word keeps
  * them); null when it has none. Atoms that are a group (Chem4Word's functional groups: OMe, Ph,
@@ -156,7 +161,7 @@ export function readCml(text: string): Contents | null {
     const a1 = look(r1), a2 = look(r2);
     if (a1 === undefined || a2 === undefined || a1 === a2) continue;
     const o = cmlOrder(b);
-    const order = ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
+    const order = orderValue(o);
     const stereo = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
     let display: Bond['display'] = stereo === 'W' ? 'wedge' : stereo === 'H' ? 'hashWedge' : stereo === 'S' ? 'wavy' : stereo === 'Thick' ? 'bold' : order === PARTIAL ? 'dash' : 'solid';
     // our own look for it, while its stereo mark is still the one written beside it
@@ -382,20 +387,30 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
   for (const m of all(root, 'molecule')) {
     const arr = kids(m).find((k) => k.localName === 'atomArray');
     if (!arr) continue;
-    const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => ({
-      key: a.getAttribute('id') ?? '', type: a.getAttribute('elementType') ?? 'C',
-      charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
-      x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
-    }));
+    // (each atom's type and isotope as this program reads it and writes it again, as writeCml's are: D is hydrogen of mass 2, and a group's name is its label)
+    const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => {
+      const type = a.getAttribute('elementType') ?? 'C';
+      const z = elementNumber(type);
+      return {
+        key: a.getAttribute('id') ?? '', type: cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom),
+        charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
+        iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
+        x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
+      };
+    });
     const bondArr = kids(m).find((k) => k.localName === 'bondArray');
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
-      const o = cmlOrder(b);
-      return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '' };
+      // (the order as this program reads it and writes it again: a hydrogen bond is partial01, partial12 is A)
+      const mark = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
+      return { a, b: z, order: orderOut(orderValue(cmlOrder(b))), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '' };
     }) : [];
     const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
     // (each molecule's own: two of the same chemistry keep theirs, in order)
-    if (names.length) { const sig = chemSig(atoms, bonds); const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
+    // (an entry for every molecule, named or not: a later copy's names must not land on an earlier copy of the same chemistry)
+    const sig = chemSig(atoms, bonds);
+    const list = out.get(sig);
+    if (list) list.push(names); else out.set(sig, [names]);
   }
   return out;
 }

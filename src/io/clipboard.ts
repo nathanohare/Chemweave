@@ -1004,21 +1004,31 @@ export function looksLikeChemistry(text: string): boolean {
   return t.includes('M  END') || isReactionSmiles(t) || !!cxSmiles(t) || (!!t && !/\s/.test(t) && smilesShaped(t));
 }
 
-/** A Windows bitmap from the clipboard (no file header) as a .bmp file a web page can show. */
+/**
+ * A Windows bitmap from the clipboard (no file header) as a .bmp file a web page can show. A
+ * bitmap too short for its header throws an Error. After a plain 40-byte header come the color
+ * masks (12 bytes for BI_BITFIELDS, 3; 16 for BI_ALPHABITFIELDS, 6) and the palette (3 bytes an
+ * entry after the 12-byte core header, 4 after the others); Microsoft's BITMAPINFOHEADER and
+ * BITMAPCOREHEADER documentation.
+ */
 export function dibToBmp(dib: Uint8Array): Uint8Array {
   const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength);
+  const short = () => new Error('The bitmap on the clipboard is cut short.');
+  if (dib.length < 12) throw short();
   const headerSize = v.getUint32(0, true);
-  const bits = v.getUint16(14, true);
-  const compression = v.getUint32(16, true);
-  let colors = v.getUint32(32, true);
+  const core = headerSize === 12;
+  if (!core && (headerSize < 40 || dib.length < headerSize)) throw short();
+  const bits = v.getUint16(core ? 10 : 14, true);
+  const compression = core ? 0 : v.getUint32(16, true);
+  let colors = core ? 0 : v.getUint32(32, true);
   if (!colors && bits <= 8) colors = 1 << bits;
-  // three colour masks follow a plain header when the bits are packed by masks
-  const masks = headerSize === 40 && compression === 3 ? 12 : 0;
+  // two or three color masks follow a plain header when the bits are packed by masks
+  const masks = headerSize === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
   const out = new Uint8Array(14 + dib.length);
   const o = new DataView(out.buffer);
   out[0] = 0x42; out[1] = 0x4d; // "BM"
   o.setUint32(2, out.length, true);
-  o.setUint32(10, 14 + headerSize + masks + colors * 4, true);
+  o.setUint32(10, 14 + headerSize + masks + colors * (core ? 3 : 4), true);
   out.set(dib, 14);
   return out;
 }
@@ -1029,7 +1039,8 @@ export function looksLikeCdxml(text: string): boolean {
 
 /** Text from the clipboard (with its HTML, for its bold, italics and so on, when it came with some). */
 function fromText(text: string, html?: string | null): Pasted {
-  if (looksLikeCdxml(text)) return { kind: 'drawing', doc: ownDrawing(text) };
+  // (a damaged CDXML text is pasted as the text it is, not an error, as the other CDXML paths do)
+  if (looksLikeCdxml(text)) { try { return { kind: 'drawing', doc: ownDrawing(text) }; } catch { /* pasted as text */ } }
   // (a molfile keeps its blank title line: only its end is trimmed)
   const t = clipboardChemistryText(text);
   return html ? { kind: 'text', text: t, html } : { kind: 'text', text: t };
@@ -1084,7 +1095,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
     if (name === 'PNG') return picturePasted(data, 'image/png');
     if (name === 'image/svg+xml') return picturePasted(data, 'image/svg+xml');
     if (name === 'CF_ENHMETAFILE') return { kind: 'picture', mime: 'image/x-emf', bytes: data };
-    return { kind: 'picture', mime: 'image/bmp', bytes: dibToBmp(data) };
+    // (a bitmap too short to be one is left out, and the text, if any, is pasted)
+    try { return { kind: 'picture', mime: 'image/bmp', bytes: dibToBmp(data) }; } catch { /* no picture */ }
   }
   return text.trim() ? fromText(text, html ? fromCfHtml(html[1]) : null) : { kind: 'nothing' };
 }
@@ -1271,8 +1283,11 @@ export function cfHtml(fragment: string): Uint8Array {
 /** The HTML inside "HTML Format" clipboard data. */
 export function fromCfHtml(bytes: Uint8Array): string {
   const text = new TextDecoder().decode(bytes);
-  const m = /StartHTML:(\d+)/.exec(text);
-  const start = m ? Number(m[1]) : -1;
-  if (start > 0) return new TextDecoder().decode(bytes.subarray(start));
-  return text.slice(text.indexOf('<'));
+  const read = (m: RegExpExecArray | null) => (m ? Number(m[1]) : -1);
+  // (the HTML is what lies between StartHTML and EndHTML: nothing after it, the padding NULs some programs end with included)
+  const start = read(/StartHTML:(\d+)/.exec(text)), end = read(/EndHTML:(\d+)/.exec(text));
+  const noNuls = (t: string) => { let n = t.length; while (n > 0 && t.charCodeAt(n - 1) === 0) n--; return t.slice(0, n); };
+  if (start > 0 && start < bytes.length) return noNuls(new TextDecoder().decode(bytes.subarray(start, end > start && end <= bytes.length ? end : bytes.length)));
+  const from = text.indexOf('<');
+  return from < 0 ? '' : noNuls(text.slice(from));
 }

@@ -135,6 +135,8 @@ export interface CrystalSpec {
   partial?: boolean;
   /** The asymmetric unit's atoms, when there are more than are shown (MAX_ATOMS): only the first of them are drawn. */
   unitAtoms?: number;
+  /** The space group the CIF named when it listed no symmetry operations for it: only the asymmetric unit is drawn. */
+  noSymmetry?: string;
 }
 
 /**
@@ -142,9 +144,11 @@ export interface CrystalSpec {
  * for a whole one: an asymmetric unit with more atoms than can be shown has only its first MAX_ATOMS
  * drawn; otherwise growing stopped there, in a polymer or network.
  */
-export function crystalPartialNote(c: Pick<CrystalSpec, 'partial' | 'unitAtoms'>): string | null {
-  if (!c.partial) return null;
-  return c.unitAtoms ? `The asymmetric unit has ${c.unitAtoms} atoms; only the first ${MAX_ATOMS} are shown.` : `Stopped growing at ${MAX_ATOMS} atoms: a polymer or network.`;
+export function crystalPartialNote(c: Pick<CrystalSpec, 'partial' | 'unitAtoms' | 'noSymmetry'>): string | null {
+  const cut = !c.partial ? null : c.unitAtoms ? `The asymmetric unit has ${c.unitAtoms} atoms; only the first ${MAX_ATOMS} are shown.` : `Stopped growing at ${MAX_ATOMS} atoms: a polymer or network.`;
+  // (a CIF with no symmetry operations for its space group: its symmetry-related molecules are missing, not only cut short)
+  const sym = c.noSymmetry ? `The file lists no symmetry operations for its space group (${c.noSymmetry}), so only the asymmetric unit is shown.` : null;
+  return [cut, sym].filter(Boolean).join(' ') || null;
 }
 
 export const defaultView = (): XView => ({

@@ -526,7 +526,19 @@ export function hexBytes(v: string): Uint8Array {
 }
 
 const nums = (v: string) => v.trim().split(/[\s,]+/).filter(Boolean).map(Number);
-const fix = (x: number) => Math.round(x * 65536);
+/** How many numbers the CDX being written had to stop at the edge of what CDX can hold (see fix). */
+let clamped = 0;
+/**
+ * A number as CDX keeps a coordinate, in 65536ths of a point in a signed 32-bit whole number, so
+ * from -32768 to just under 32768 points. One further out stops at the edge (and is counted in
+ * `clamped`) rather than wrapping round to the other side of the page.
+ */
+const fix = (x: number) => {
+  const r = Math.round(x * 65536);
+  if (r > 2147483647) { clamped++; return 2147483647; }
+  if (r < -2147483648) { clamped++; return -2147483648; }
+  return r;
+};
 /** A number as CDXML writes it: up to two decimals, no trailing zeros. */
 const fmt = (x: number) => {
   const s = (Math.round(x * 100) / 100).toFixed(2).replace(/\.?0+$/, '');
@@ -758,9 +770,11 @@ function writeText(out: Bytes, t: Element): void {
   }
 }
 
-function writeObject(out: Bytes, e: Element): void {
+function writeObject(out: Bytes, e: Element, depth: number): void {
   const tag = OBJECTS[e.nodeName];
   if (tag === undefined) return; // not part of the drawing's objects (or unknown to CDX)
+  // (objects inside objects are written by calling this again: a drawing nested thousands deep would overflow the stack)
+  if (depth > MAX_CDX_DEPTH) throw new Error('The drawing has objects nested too deeply to save as a ChemDraw file.');
   out.u16(tag);
   out.u32(Number(e.getAttribute('id')) || 0);
   writeAttributes(out, e);
@@ -788,13 +802,17 @@ function writeObject(out: Bytes, e: Element): void {
       b.u32(id);
       b.u16(p.tag);
       writeProp(out, TAG_REPRESENT, b.done());
-    } else writeObject(out, c);
+    } else writeObject(out, c, depth + 1);
   }
   out.u16(0);
 }
 
-/** A CDXML document as CDX. */
-export function cdxmlToCdx(xml: string): Uint8Array {
+/** The most levels of objects inside objects a CDX file is read or written with (a group in a group in a group; a real drawing has a few). */
+export const MAX_CDX_DEPTH = 200;
+
+/** A CDXML document as CDX. With `notes`, what had to be changed to fit CDX is said in it. */
+export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
+  clamped = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
   const out = new Bytes(1 << 16);
@@ -828,8 +846,9 @@ export function cdxmlToCdx(xml: string): Uint8Array {
       writeProp(out, TAG_FONTTABLE, b.done());
     }
   }
-  for (const c of kids(root)) writeObject(out, c);
+  for (const c of kids(root)) writeObject(out, c, 1);
   out.u16(0);
+  if (clamped) notes?.push(`${clamped === 1 ? 'a position' : `${clamped} positions`} more than 32,767 points from the page's origin ${clamped === 1 ? 'was' : 'were'} stopped at that distance (a ChemDraw file cannot hold more): move the drawing nearer the origin`);
   return out.done();
 }
 
@@ -967,7 +986,9 @@ function decodeIn(bytes: Uint8Array, charset: number | undefined): string {
   return decode1252(bytes);
 }
 
-function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { charsets: new Map() }): Node {
+function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { charsets: new Map() }, depth = 0): Node {
+  // (an object inside an object is read by calling this again: about 10,000 nested group headers would overflow the stack)
+  if (depth > MAX_CDX_DEPTH) throw new Error('The ChemDraw data has objects nested too deeply to read.');
   const node: Node = { name, attrs: id ? [['id', String(id)]] : [], children: [] };
   // a property given twice is one attribute (the later one), as XML allows each name once
   const set = (k: string, v: string) => { const i = node.attrs.findIndex(([n]) => n === k); if (i >= 0) node.attrs[i] = [k, v]; else node.attrs.push([k, v]); };
@@ -980,7 +1001,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     if (tag === 0) break;
     if (tag & 0x8000) {
       const childId = r.u32();
-      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx);
+      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx, depth + 1);
       // an object of a kind not known here: what it holds is kept, in its place
       if (child.name) node.children.push(child);
       else node.children.push(...child.children.filter((c) => c.name !== 'represent'));
