@@ -328,19 +328,32 @@ export function stereoSig(doc: Doc, atoms: Set<number>, older: boolean | 'v2' = 
       const turn = Math.sign((f.x - o.x) * (t.y - o.y) - (f.y - o.y) * (t.x - o.x));
       return turn * (p.sense === 'up' ? 1 : -1);
     };
-    // each centre's like centres a bond or two away, by the side of its wedge they are on (turned
-    // by the wedge's sense, so the page turned over with every wedge flipped reads the same) and
-    // whether their wedges give the same face: one part for the centre, as the whole of it
+    // each centre's like centres, by how many bonds away they are, the side of its wedge the path
+    // to them leaves on (turned by the wedge's sense, so the page turned over with every wedge
+    // flipped reads the same) and whether their wedges give the same face: one part for the centre,
+    // as the whole of it. Every distance counts, so 1,4,7,10-tetrachlorocyclododecane's centres three
+    // bonds apart tell ++−− from +−+− (review of PR #1083); a breadth-first walk from each centre,
+    // linear in the structure for each
     for (const p of like.values()) {
       const seenAt: string[] = [];
-      for (const x of nbrs(p.id)) {
-        const s = side(p, x.n);
-        const q1 = like.get(x.n);
-        if (q1) seenAt.push(`${s}:1:${p.sense === q1.sense ? 'same' : 'other'}`);
-        for (const y of nbrs(x.n)) {
-          const q2 = y.n !== p.id ? like.get(y.n) : undefined;
-          if (q2) seenAt.push(`${s}:2:${p.sense === q2.sense ? 'same' : 'other'}`);
+      // (the sides of the first bonds the shortest paths to each atom leave by)
+      const via = new Map<number, Set<number>>([[p.id, new Set()]]);
+      const dist = new Map<number, number>([[p.id, 0]]);
+      let layer = [p.id];
+      for (let d = 1; layer.length; d++) {
+        const next: number[] = [];
+        for (const u of layer) {
+          for (const x of nbrs(u)) {
+            const sides = u === p.id ? new Set([side(p, x.n)]) : via.get(u)!;
+            if (!dist.has(x.n)) { dist.set(x.n, d); via.set(x.n, new Set(sides)); next.push(x.n); }
+            else if (dist.get(x.n) === d) for (const t of sides) via.get(x.n)!.add(t);
+          }
         }
+        layer = next;
+      }
+      for (const [q, d] of dist) {
+        const lq = q !== p.id ? like.get(q) : undefined;
+        if (lq) seenAt.push(`${[...via.get(q)!].sort().join('/')}:${d}:${p.sense === lq.sense ? 'same' : 'other'}`);
       }
       if (seenAt.length) parts.push(`n:${rank.get(p.id)}:${seenAt.sort().join(',')}`);
     }

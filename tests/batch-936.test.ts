@@ -66,13 +66,14 @@ describe('RhCl(COD) in capitals read as a formula (from #928)', () => {
 });
 
 describe('a stereo signature tells like centres apart by where they sit (from #928)', () => {
-  /** A 1,2,…,n-polychlorocycloalkane with each Cl wedged (1) or hashed (−1), in ring order; `turned`: drawn as on the back of the page. */
+  /** A 1,2,…,n-polychlorocycloalkane with each Cl wedged (1) or hashed (−1), in ring order (0: a CH2, no Cl); `turned`: drawn as on the back of the page. */
   const ring = (faces: number[], turned = false): Doc => {
     const d = new Doc(), n = faces.length, sx = turned ? -1 : 1;
     d.bulk(() => {
       const at = faces.map((_, i) => d.addAtom(sx * 30 * Math.cos((i * 2 * Math.PI) / n), 30 * Math.sin((i * 2 * Math.PI) / n)).id);
       at.forEach((id, i) => d.addBond(id, at[(i + 1) % n], 1));
       faces.forEach((f, i) => {
+        if (!f) return;
         const cl = d.addAtom(sx * 60 * Math.cos((i * 2 * Math.PI) / n), 60 * Math.sin((i * 2 * Math.PI) / n), 17).id;
         d.addBond(at[i], cl, 1, f > 0 ? 'wedge' : 'hashWedge');
       });
@@ -109,6 +110,22 @@ describe('a stereo signature tells like centres apart by where they sit (from #9
       }
     }
   }, 60000);
+  it('tells apart like centres three bonds apart: 1,4,7,10-tetrachlorocyclododecane (review of PR #1083)', async () => {
+    // every wedge pattern of the four centres, each drawing as written and turned over, against
+    // the isomers RDKit tells apart
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    const isomerOf = new Map<string, string>();
+    for (let m = 0; m < 16; m++) for (const turned of [false, true]) {
+      const faces = Array.from({ length: 12 }, (_, i) => (i % 3 ? 0 : (m >> (i / 3)) & 1 ? 1 : -1));
+      const d = ring(faces, turned);
+      const mol = RD.get_mol(toMolfile(d, new Set(d.atoms.keys())).molblock);
+      const smiles = mol.get_smiles();
+      mol.delete();
+      const s = sig(d);
+      expect(isomerOf.get(s) ?? smiles, faces.join(',')).toBe(smiles);
+      isomerOf.set(s, smiles);
+    }
+  }, 30000);
   it('takes up a name saved before like centres were told apart, while the drawing is as it was', () => {
     const d = ring([1, 1, 1, -1, -1, -1]);
     const ids = new Set(d.atoms.keys());
@@ -211,6 +228,39 @@ describe('neutral ligands on a metal label: the outside review of #1083', () => 
       try { expect(JSON.parse(m.get_substruct_matches(q)).length, label).toBe(2); } finally { q.delete(); m.delete(); }
       const file = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
       expect((file.match(/^M {2}V30 \d+ 9 /gm) ?? []).length, `${label} in a file`).toBe(2);
+    }
+  }, 30000);
+});
+
+describe('chelating ligands and the label tooltip\'s picture: the outside review of #1083', () => {
+  it('a chelating ligand gets a coordination bond from each donor atom in a file, and reads back as the label', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    // (ethylenediamine C2H8N2 and dppe C26H24P2, PubChem, keep all their hydrogens: 8 and 24, plus the methyl's 3)
+    for (const [label, coord, h] of [['PtCl2(en)', 2, 8], ['PdCl2(dppe)', 2, 24], ['Pt(en)2', 4, 16]] as const) {
+      const d = new Doc();
+      d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label }); d.addBond(me.id, x.id, 1); });
+      const block = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
+      expect((block.match(/^M {2}V30 \d+ 9 /gm) ?? []).length, label).toBe(coord);
+      const m = RD.get_mol(block);
+      expect(m, label).toBeTruthy();
+      try { expect((m.add_hs().match(/^M {2}V30 \d+ H /gm) ?? []).length, label).toBe(h + 3); } finally { m.delete(); }
+      expect(readMolfile(block)?.atoms.map((a) => a.sym), label).toEqual(['C', label]);
+    }
+  }, 30000);
+  it('the tooltip\'s picture has the same hydrogens as its formula', async () => {
+    const RD = await createRequire(import.meta.url)('@rdkit/rdkit')();
+    // (Fe(CO)5: no H, C5FeO5; PtCl2(en): the en's 8; PtCl2(PH3)2: the 6 of two phosphines)
+    for (const [label, h] of [['Fe(CO)5', 0], ['PtCl2(en)', 8], ['PtCl2(PH3)2', 6]] as const) {
+      const tip = labelTip(label, [1])!;
+      const m = RD.get_mol(tip.smiles);
+      expect(m, `${label}: ${tip.smiles}`).toBeTruthy();
+      try {
+        // (an H atom line: V2000 has its symbol in columns 32-34, V3000 after the atom's number)
+        const all = m.add_hs();
+        expect((all.match(/^.{31}H /gm) ?? []).length + (all.match(/^M {2}V30 \d+ H /gm) ?? []).length, `${label}: ${tip.smiles}`).toBe(h);
+        // (and the ligand stays joined to the metal: one piece with the * where the group joins)
+        expect(m.get_smiles(), `${label}: ${tip.smiles}`).not.toContain('.');
+      } finally { m.delete(); }
     }
   }, 30000);
 });

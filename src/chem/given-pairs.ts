@@ -98,10 +98,51 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   // carbon five, which the engine refuses), and a file a coordination bond from the atom giving it
   // (BIOVIA CTfile Formats, V3000 bond type 9), as a drawn dative bond is written
   const dative = (b: { a: number; b: number }) => (given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a));
-  if (opts.files) d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
-  else d.bonds = d.bonds.filter((b) => !dative(b));
+  if (opts.files) {
+    d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
+    // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
+    // label joins it once: the file gets a coordination bond from its other donor atom too (no
+    // hydrogens change: a lone pair given takes none); review of PR #1083
+    const chelates = new Set(names.filter((n) => CHELATES.has(n)).map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
+    if (chelates.size) {
+      for (const i of [...given]) {
+        const m = bonds.map((b) => (b.a === i || b.b === i ? other(b, i) : -1)).find((n) => n >= 0 && metal(n));
+        if (m === undefined) continue;
+        const part = ligandPart(i);
+        const at = new Map(part.map((x, k) => [x, k]));
+        const sub: MiniGraph = { atoms: part.map((x) => ({ ...d.atoms[x] })), bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
+        if (!chelates.has(groupFormula(sub, 0))) continue;
+        // (the other atoms of its element that keep a lone pair: the en's second N, the dppe's second P)
+        for (const j of part) {
+          if (j === i || given.has(j) || g.atoms[j].z !== g.atoms[i].z || bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)))) continue;
+          d.bonds.push({ a: j, b: m, order: 9 });
+          given.add(j);
+        }
+      }
+    }
+  } else d.bonds = d.bonds.filter((b) => !dative(b));
   return changed ? d : null;
+
+  /** A ligand's atoms off the metal, from atom `i`. */
+  function ligandPart(i: number): number[] {
+    const part = [i];
+    for (let k = 0; k < part.length; k++) {
+      for (const b of bonds) {
+        if (b.a !== part[k] && b.b !== part[k]) continue;
+        const n = other(b, part[k]);
+        if (!metal(n) && !part.includes(n)) part.push(n);
+      }
+    }
+    return part;
+  }
 }
+
+/**
+ * Neutral ligands that give their metal two lone pairs, one from each end (Crabtree, The
+ * Organometallic Chemistry of the Transition Metals: ethylenediamine, the bis(diphenylphosphino)-
+ * alkanes, bipyridine, phenanthroline, TMEDA, DME). COD gives π-bonds, not atoms' lone pairs: left out.
+ */
+const CHELATES = new Set(['en', 'dppe', 'dppp', 'dppb', 'BINAP', 'bpy', 'bipy', 'phen', 'tmeda', 'TMEDA', 'dme', 'DME']);
 
 /**
  * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when

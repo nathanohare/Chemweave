@@ -72,8 +72,11 @@ export function labelTip(label: string, ext: number[] = [1], group?: string): La
   if (heavy < 2) return null;
   // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
   const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
+  // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
+  // hydrogens as the formula; review of PR #1083)
+  const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
   // the bonds to the structure, as * atoms on the label's first atom
-  const withStar: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
+  const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
     withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
