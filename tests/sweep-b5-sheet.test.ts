@@ -174,6 +174,13 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
     expect(calc({ A1: 'a', B1: '-', C1: '+', D1: 'yyy' }, '=TEXTJOIN(B1:D1,FALSE,A1:A7)', 'E1')).toBe('a-+yyy-+yyy');
   });
 
+  it('TEXTSPLIT makes no pattern of delimiters it can\'t split at (review of #1078)', () => {
+    // 20,000 delimiters of 32,767 characters, all the same and longer than the text: the text as it is
+    const big = 'x'.repeat(32767);
+    expect(calc({ A1: big, B1: 'a,b' }, '=TEXTSPLIT(B1,IF(SEQUENCE(20000)>0,$A$1,""))', 'C1')).toBe('a,b');
+    expect(calc({ A1: big, B1: 'a,b' }, '=INDEX(TEXTSPLIT(B1,IF(SEQUENCE(20000)>0,",","")),1,2)', 'C2')).toBe('b');
+  });
+
   it('SUMPRODUCT matches whole columns on sheets in use to different rows', () => {
     const wb = book({ A1: '1', A2: '2', A3: '3' });
     wb.edit('Add', () => wb.addSheet('Sheet2'));

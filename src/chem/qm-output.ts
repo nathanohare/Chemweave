@@ -174,7 +174,8 @@ function excitedState(route: string): string | null {
 function excitedRootOf(route: string): { root: number; spin: 'singlets' | 'triplets' | '50-50' } {
   const w = excitedWords(route).find((x) => /^(?:tda?|[ru]?cis)(?:$|[=(])/i.test(x));
   const m = w ? /root\s*=\s*(\d+)/i.exec(w) : null;
-  const spin = w && /(?:^|[=(,\s])50-50(?:$|[),\s])/i.test(w) ? '50-50' : w && /(?:^|[=(,\s])triplets(?:$|[),\s])/i.test(w) ? 'triplets' : 'singlets';
+  // (an option may be shortened, as Gaussian reads options: Triplet, Trip)
+  const spin = w && /(?:^|[=(,\s])50-50(?:$|[),\s])/i.test(w) ? '50-50' : w && /(?:^|[=(,\s])trip[a-z]*(?:$|[),\s])/i.test(w) ? 'triplets' : 'singlets';
   return { root: m ? +m[1] : 1, spin };
 }
 

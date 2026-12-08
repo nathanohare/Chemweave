@@ -247,5 +247,7 @@ describe('Gaussian excited states across Link1 jobs (outside review of #976)', (
     // the same states (Singlets written out, or left to the default) still pair
     const same = log('#p opt freq td=(singlets,root=1) b3lyp/6-31g(d)', '#p td(root=1) b3lyp/def2tzvp geom=check guess=read');
     expect(same.free).toBeCloseTo(-114.345, 9);
+    // an option shortened (Triplet, Trip) is the same option
+    for (const t of ['td=(triplet,root=1)', 'td(trip)']) expect(log(`#p opt freq ${t} b3lyp/6-31g(d)`, '#p td(root=1) b3lyp/def2tzvp geom=check guess=read').free, t).toBeNull();
   });
 });

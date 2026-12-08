@@ -153,13 +153,16 @@ function smilesAtomCount(smiles: string): number {
  * species written one at a time keep the drawing's groups (a group spanning two species is one
  * group in their reaction; outside review of #1078). `withCoords` is the same CXSMILES with its
  * coordinates, (x,y,z;…), which say which of the molfile's atoms each SMILES atom is. The CXSMILES
- * as it was when an atom can't be matched.
+ * as it was when it has no and/or groups; null when a group's atom can't be matched (two atoms at one
+ * place), so the caller numbers the reaction's groups species by species instead, never mixing the
+ * two ways of naming them (review of #1078).
  */
-export function groupsAsInMolblock(cx: string, withCoords: string, molblock: string): string {
+export function groupsAsInMolblock(cx: string, withCoords: string, molblock: string): string | null {
   const plain = cxSmiles(cx), coords = cxSmiles(withCoords);
-  if (!plain || !coords || plain.smiles !== coords.smiles || !/(^|,)[&o]\d+:/.test(plain.extras)) return cx;
+  if (!plain || !/(^|,)[&o]\d+:/.test(plain.extras)) return cx;
+  if (!coords || plain.smiles !== coords.smiles) return null;
   const c = /^\(([^)]*)\)/.exec(coords.extras);
-  if (!c) return cx;
+  if (!c) return null;
   const at = c[1].split(';').map((t) => t.split(',').map((v) => parseFloat(v) || 0));
   // the molfile's V3000 atoms and its and/or collections (a line ending in "-" goes on to the next)
   const v30 = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7))
@@ -174,12 +177,18 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
     const g = /^MDLV30\/STE(RAC|REL)(\d+) ATOMS=\(\d+((?: \d+)*)\)/.exec(l);
     if (g) for (const k of g[3].trim().split(/\s+/)) name.set(+k - 1, (g[1] === 'RAC' ? '&' : 'o') + g[2]);
   }
-  // each SMILES atom's molfile atom: the one at its coordinates
+  // each SMILES atom's molfile atom: the nearest one, nearer than a quarter of the closest two of
+  // the molfile's atoms are to each other, so the match is the only one; the engine writes fewer
+  // decimals far from the origin (two at about 1,400), which this allows (review of #1078)
+  const pts = xy.filter(Boolean);
+  let gap = Infinity;
+  for (let k = 0; k < pts.length; k++) for (let j = k + 1; j < pts.length; j++) gap = Math.min(gap, Math.hypot(pts[k][0] - pts[j][0], pts[k][1] - pts[j][1]));
+  const within = gap === Infinity ? 0.5 : gap / 4;
   const molAtom = (i: number): number => {
     const p = at[i];
-    if (!p) return -1;
-    let best = -1, d = 1e-3;
-    xy.forEach((q, k) => { if (!q) return; const e = Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]); if (e < d) { d = e; best = k; } });
+    if (!p || !(within > 0)) return -1;
+    let best = -1, d = within;
+    xy.forEach((q, k) => { if (!q) return; const e = Math.hypot(q[0] - p[0], q[1] - p[1]); if (e < d) { d = e; best = k; } });
     return best;
   };
   const renamed = new Map<string, string>();
@@ -190,7 +199,7 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
     if (f) { field = f[1]; i = +f[2]; } else if (field && /^\d+$/.test(tok)) i = +tok; else { field = null; continue; }
     if (field === 'a' || renamed.has(field)) continue;
     const n = name.get(molAtom(i));
-    if (!n || n[0] !== field[0]) return cx;
+    if (!n || n[0] !== field[0]) return null;
     renamed.set(field, n);
   }
   return `${plain.smiles} |${plain.extras.replace(/(^|,)(&\d+|o\d+):/g, (_m, lead: string, g: string) => `${lead}${renamed.get(g) ?? g}:`)}|`;

@@ -457,17 +457,20 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   const lines: string[] = [];
   for (const step of steps) {
     const parts: Record<'reactants' | 'agents' | 'products', string[]> = { reactants: [], agents: [], products: [] };
+    let shared = true;
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length) return null;
       // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
-      const sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
+      let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
+      // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
+      if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) shared = false; }
       if (!sm) return null;
       parts[w.role === 'Starting material' ? 'reactants' : w.role === 'Reagent' ? 'agents' : 'products'].push(sm);
     }
     if (!parts.reactants.length && !parts.products.length) return null;
-    lines.push(reactionSmiles(parts, true));
+    lines.push(reactionSmiles(parts, shared));
   }
   return lines.join('\n');
 }

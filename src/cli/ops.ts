@@ -286,12 +286,13 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
       if (d && r.fields && hasDataFields(r.fields) && d.atoms.size > 0) {
         const count = molfileAtomCount(r.molblock);
         // (the drawing as read, for matching its atoms to the record's later: an edit made before
-        // the SD file is written doesn't change which atom is which)
-        // (one copy, taken once, for the stamps and for the 3-D numbering both; outside review of #1078)
-        const snap = { contents: d.contents(), style: { ...d.style } };
-        const asRead = { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(snap) };
-        if (!is3D(r.molblock)) { if (d.atoms.size === count) numbered = { doc: d, ...asRead, flat: true }; }
-        else {
+        // the SD file is written doesn't change which atom is which; one copy, taken once, for the stamps and for the 3-D numbering both, and none for a 2-D
+        // record whose atoms don't match, which is not numbered; outside review of #1078)
+        const flat = !is3D(r.molblock);
+        const snap = !flat || d.atoms.size === count ? { contents: d.contents(), style: { ...d.style } } : null;
+        const asRead = snap ? { readIds: [...d.atoms.keys()], bonds: d.bonds.size, version: d.version, ...readStamps(snap) } : null;
+        if (snap && asRead && flat) numbered = { doc: d, ...asRead, flat: true };
+        else if (snap && asRead) {
           // (a 3-D record's atoms with its hydrogens are flattened again only when an SD file is
           // written (withNumbering), not for every output; only a flatten that worked keeps the
           // hydrogens: one that failed leaves the 3-D record as it is, with no numbering to keep)

@@ -128,11 +128,38 @@ describe('marked atoms that are not singlets, and an aromatic carbene (outside r
   });
 
   it('reads an N-heterocyclic carbene drawn with aromatic bonds as a singlet with no hydrogenCount, where only it is marked', () => {
-    // imidazol-2-ylidene: C2 between the two nitrogens, the ring's bonds aromatic, no hydrogenCount anywhere
+    // imidazol-2-ylidene: C2 between the two nitrogens (the first stable crystalline N-heterocyclic
+    // carbene was one: A. J. Arduengo, R. L. Harlow, M. Kline, J. Am. Chem. Soc. 1991, 113, 361), the
+    // ring's bonds aromatic, no hydrogenCount anywhere
     const ring = mol([at('a1', 'C', 0, ' spinMultiplicity="1"'), at('a2', 'N', 20), at('a3', 'C', 30), at('a4', 'C', 10), at('a5', 'N', -10), at('a6', 'C', 50)],
       [bd('a1', 'a2', 'A'), bd('a2', 'a3', 'A'), bd('a3', 'a4', 'A'), bd('a4', 'a5', 'A'), bd('a5', 'a1', 'A'), bd('a3', 'a6')]);
     const r = both(ring);
     expect(r.c4w[0]).toBe(true);
     expect(r.cml[0]).toBe(true);
+  });
+});
+
+describe('marked atoms with no hydrogens stated (review of the #1078 fixes)', () => {
+  const both = (body: string) => {
+    const c4w = doc(body);
+    const plain = c4w.replace(/cml:/g, '').replace(/<\?xml[^>]*>/, '').replace(/ xmlns:c4w="[^"]*"/, '').replace('xmlns:cml=', 'xmlns=').replace(/<c4w:customXmlPartGuid>g1<\/c4w:customXmlPartGuid>/, '');
+    return { c4w: readCml(c4w)!.atoms.map((a) => a.radical === 'singlet'), cml: readScene('cml', plain)!.mols[0].atoms.map((a) => a.rad === 1) };
+  };
+  const at = (id: string, el: string, x: number, more = '') => `<cml:atom id="${id}" elementType="${el}" x2="${x}" y2="0"${more}/>`;
+  const bd = (a: string, b: string, o = 'S') => `<cml:bond atomRefs2="${a} ${b}" order="${o}"/>`;
+  const mol = (atoms: string[], bonds: string[]) => `<cml:molecule id="m1"><cml:atomArray>${atoms.join('')}</cml:atomArray><cml:bondArray>${bonds.join('')}</cml:bondArray></cml:molecule>`;
+
+  it('does not read propane\'s middle carbon, or an amine\'s nitrogen, as a singlet', () => {
+    // propane CH3–CH2–CH3 and ethane-1,2-diamine H2N–CH2–CH2–NH2 (textbook structures), one atom marked
+    expect(both(mol([at('a1', 'C', 0), at('a2', 'C', 20, ' spinMultiplicity="1"'), at('a3', 'C', 40)], [bd('a1', 'a2'), bd('a2', 'a3')]))).toEqual({ c4w: [false, false, false], cml: [false, false, false] });
+    expect(both(mol([at('a1', 'N', 0, ' spinMultiplicity="1"'), at('a2', 'C', 20), at('a3', 'C', 40), at('a4', 'N', 60)], [bd('a1', 'a2'), bd('a2', 'a3'), bd('a3', 'a4')]))).toEqual({ c4w: [false, false, false, false], cml: [false, false, false, false] });
+  });
+
+  it('does not read a marked benzene carbon as a carbene', () => {
+    // benzene drawn with aromatic bonds, one carbon marked
+    const ring = mol([0, 1, 2, 3, 4, 5].map((k) => at(`a${k}`, 'C', k * 10, k === 0 ? ' spinMultiplicity="1"' : '')), [0, 1, 2, 3, 4, 5].map((k) => bd(`a${k}`, `a${(k + 1) % 6}`, 'A')));
+    const r = both(ring);
+    expect(r.c4w[0]).toBe(false);
+    expect(r.cml[0]).toBe(false);
   });
 });

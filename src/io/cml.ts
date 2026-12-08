@@ -192,8 +192,10 @@ export function readCml(text: string): Contents | null {
     // state, as Chem4Word re-saves a carbene, are then worked out for the singlet, where its bonds
     // alone leave the singlet's valence; outside review of #1078)
     const some = spinless.has(keyOf(molOf.get(id) ?? null, a.z));
-    // (an N-heterocyclic carbene's aromatic carbon: no hydrogen left over, or none stated where the file marks only what it means)
-    const noH = n === drawn || (some && n === undefined);
+    // (an N-heterocyclic carbene's aromatic carbon: no hydrogen left over, or none stated where the
+    // file marks only what it means and the carbon sits between two N, O or S atoms, as an NHC's
+    // does, so a marked benzene CH is not one; review of the #1078 fixes)
+    const noH = n === drawn || (some && n === undefined && heteroBetween(id, bonds, byId));
     if ((some || n !== undefined) && (spinOneIsSinglet(a.z, used, some ? ownUsed : used, some, n !== undefined) || (a.z === 6 && aromatic && noH && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
   }
   for (const [id, n] of hTotal) {
@@ -203,6 +205,17 @@ export function readCml(text: string): Contents | null {
     if (label) a.label = label;
   }
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
+}
+
+/** Two of an atom's neighbours by aromatic bonds are N, O or S (an N-heterocyclic carbene's carbon). */
+function heteroBetween(id: number, bonds: Bond[], byId: Map<number, Atom>): boolean {
+  let n = 0;
+  for (const b of bonds) {
+    if (b.order !== 1.5 || (b.a1 !== id && b.a2 !== id)) continue;
+    const z = byId.get(b.a1 === id ? b.a2 : b.a1)?.z;
+    if (z === 7 || z === 8 || z === 16) n++;
+  }
+  return n >= 2;
 }
 
 interface BondStat { sum: number; drawn: number; aromatic: boolean; /** The bonds that count for a singlet: double bonds to metals (a Fischer carbene's) left out, single ones kept. */ own: number }

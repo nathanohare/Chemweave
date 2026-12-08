@@ -96,7 +96,7 @@ describe('a reaction SMILES with a racemic species', () => {
   it('copies a group spanning two species as one group, and two groups as two (outside review of #1078)', () => {
     // as Copy Reaction as SMILES does: each species' engine molfile with the drawing's groups, its
     // SMILES from the engine (which numbers each one's groups from 1), then the reaction SMILES
-    const copy = (text: string, viaClipboard = false) => {
+    const copy = (text: string, viaClipboard = false, far = false) => {
       const p = splitReactionSmiles(text);
       const species = [...p.reactants, ...p.agents, ...p.products];
       const mols = species.map((x) => smilesMolblock(RDKit, x)!);
@@ -105,6 +105,8 @@ describe('a reaction SMILES with a racemic species', () => {
       const shared = enhancedGroupsFor(doc, []);
       let ids: number[][] = [];
       doc.edit('Paste Reaction', () => { ids = mols.map((mb, k) => addMolfile(doc, mb, 0, 0, { groups: (t, g) => shared(t, local[k].get(t + g) ?? g) })); });
+      // (far from the page's corner the engine writes fewer decimals of each coordinate: review of #1078)
+      if (far) doc.edit('Move', () => doc.moveAtoms(ids.flat(), 20000, 18000));
       const engine = ids.map((list) => speciesMolfiles(doc, new Set(list), '', { smiles: true }).engine.molblock);
       const smiles = viaClipboard
         ? engine.map((mb) => (respond(RDKit, { type: 'molToSmiles', id: 1, molblock: mb, asDrawn: true }) as { smiles: string }).smiles)
@@ -116,6 +118,9 @@ describe('a reaction SMILES with a racemic species', () => {
       expect(copy('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|', clip)).toMatch(/ \|&1:\d+,\d+\|$/);
       // two groups (and the &2 given to the second): two fields
       expect(copy('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&2:1,&1:7|', clip)).toMatch(/ \|&1:\d+,&2:\d+\|$/);
+      // far from the corner: still one group and two groups, never two groups made one
+      expect(copy('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&1:1,7|', clip, true)).toMatch(/ \|&1:\d+,\d+\|$/);
+      expect(copy('C[C@H](N)C(=O)O.C[C@H](O)CC>> |&2:1,&1:7|', clip, true)).toMatch(/ \|&1:\d+,&2:\d+\|$/);
     }
   });
 

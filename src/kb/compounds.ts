@@ -86,17 +86,31 @@ const PRESSURE_AFTER = /^\s*(?:mm|torr|kpa|hpa|mbar|pa\b|atm|bar|psi)/i;
  * here would show a vacuum boiling point as a normal one. A gauge pressure (psig) is not read: it
  * isn't the pressure the liquid boiled at (outside review of #1078).
  */
-const PRESSURE = /^\s*\)?\s*(?:at|@|\/|\((?:\s*at\b)?)\s*(\d*\.?\d+)(?:\s*-\s*\d*\.?\d+)?\s*\[?\s*(mm\s*(?:of\s*)?(?:hg|mercury)\b|mmhg|mm(?![a-z]|\s+[a-z])|torr|mbar|hpa|kpa|pa\b|atm|bar|psia?(?![a-z]))\]?/i;
+const PRESSURE = /^\s*[)\]]?\s*(?:at|@|\/|\((?:\s*at\b)?)\s*(\d*\.?\d+)(?:\s*-\s*\d*\.?\d+)?\s*\[?\s*(mm\s*(?:of\s*)?(?:hg|mercury)\b|millimet(?:er|re)s?\s+(?:of\s+)?(?:hg|mercury)\b|mmhg|mm(?![a-z]|\s+[a-z])|torr|mbar|hpa|kpa|pa\b|atm|bar|psia?(?![a-z])(?!\s*\(?\s*(?:g\b|gauge|gage)))\]?/i;
 /**
  * A pressure the reading above can't take ("1X10-3 mm Hg", "l.0 mm Hg", "under 0.1 mbar", "in
  * vacuo"): the boiling point beside it is then not given as a value, only behind the "i", since it
  * isn't known to be at normal pressure. "3 mm capillary" is a length, not a pressure.
  */
-const PRESSURE_UNREAD = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*(?:mm\s*hg|mmhg|mm\s*(?:of\s*)?mercury|mm(?![a-z]|\s+[a-z])|torr|mtorr|m?bar\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi[ag]?\b|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|10\s*[⁻−-]?\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]|vacuum|vacuo|reduced pressure/i;
+const PRESSURE_UNREAD = /[\d⁰¹²³⁴⁵⁶⁷⁸⁹]\s*(?:mm\s*hg|mmhg|mm\s*(?:of\s*)?mercury|millimet(?:er|re)s?\s+(?:of\s+)?(?:hg|mercury)|mm(?![a-z]|\s+[a-z])|torr|mtorr|m?bar\b|millibar|[µu]bar|[kmhµ]?pa\b|atm\b|psi[ag]?\b|psi\s*\(?\s*(?:gauge|gage)|in\.?\s*hg)|[x×]\s*10\s*[-−]\s*\d|10\s*[⁻−-]?\s*[⁰¹²³⁴⁵⁶⁷⁸⁹]|vacuum|vacuo|reduced pressure/i;
 /** A vacuum said before a reading ("Sublimes in high vacuum between 140 and 170 °C"). */
 const VACUUM_BEFORE = /vacuum|vacuo|reduced pressure/i;
-/** A temperature with its unit, where the text after a reading stops being about it ("260 °C, 186 °C at 0.05 mm Hg"). */
-const NEXT_TEMP = /[-−]?\d+(?:\.\d+)?\s*(?:°\s*[CF]|deg(?:ree)?s?\s*[CF]|[CF])(?![A-Za-z])/;
+/**
+ * A temperature with its unit, where the text after a reading stops being about it ("260 °C, 186 °C
+ * at 0.05 mm Hg"), unless it is the same reading in another unit ("195 °C (383 °F) at 10 mm Hg").
+ */
+const NEXT_TEMP = /([-−]?\d+(?:\.\d+)?)\s*(°\s*[CF]|deg(?:ree)?s?\s*[CF]|[CF]|K)(?![A-Za-z])/g;
+
+/** Where the text after a reading in `unit` at `c` °C stops being about it: the next other reading, or its end. */
+function ownPart(text: string, unit: string, c: number): string {
+  for (const m of text.matchAll(NEXT_TEMP)) {
+    const u = /F$/.test(m[2]) ? 'F' : m[2] === 'K' ? 'K' : 'C';
+    // (the same value in another unit, with only brackets or punctuation before it: the same reading)
+    if (u !== unit && /^[\s()[\],;=/]*$/.test(text.slice(0, m.index)) && Math.abs(toCelsius(m[1], u) - c) <= 1.5) continue;
+    return text.slice(0, m.index);
+  }
+  return text;
+}
 /** A tolerance after a value ("± 2", "+/- 10", "+ or - 4"): part of that value, not a value of its own. */
 const TOLERANCE = /\s*(?:±|\+\s*\/?\s*[-−]|\+\s*or\s*[-−]|plus or minus)\s*\d+(?:\.\d+)?/gi;
 /** Any temperature, for telling whether another one in the text is the same value in another unit. */
@@ -108,7 +122,7 @@ function pressureAfter(rest: string): { mmHg: number; length: number } | null {
   if (!m) return null;
   const u = m[2].toLowerCase().replace(/\s/g, '');
   // (mmHg per unit: 1 kPa = 7.50062 mmHg, 1 mbar = 1 hPa = 100 Pa, 1 psi = 51.7149 mmHg; NIST SP 811, appendix B.8)
-  const f = u.startsWith('mm') || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062
+  const f = u.startsWith('mm') || u.startsWith('millim') || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062
     : u === 'mbar' || u === 'hpa' ? 0.750062 : u.startsWith('psi') ? 51.7149 : u === 'atm' ? 760 : 750.062;
   return { mmHg: Number(m[1]) * f, length: m[0].length };
 }
@@ -256,10 +270,9 @@ export function tempCell(text: string | undefined, kind: 'mp' | 'bp' | 'flash' =
     // (a pressure given but not read: before any vapor pressure the same text gives, and before the
     // next reading, whose pressure is its own; or a vacuum said before this reading, since the last
     // one or the last ";"; outside review of #1078)
-    const own = seg.split(/vapou?r/i)[0];
-    const nextT = NEXT_TEMP.exec(own);
-    const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, p.lastIndexOf(';', at) + 1), at);
-    const unread = boiling && pr === null && (PRESSURE_UNREAD.test(nextT ? own.slice(0, nextT.index) : own) || VACUUM_BEFORE.test(since));
+    const own = boiling ? ownPart(seg.split(/vapou?r/i)[0], unit || 'C', toCelsius(m[1], unit || 'C')) : '';
+    const since = p.slice(Math.max(hits.length ? hits[hits.length - 1].end : 0, p.lastIndexOf(';', at) + 1, p.lastIndexOf(',', at) + 1), at);
+    const unread = boiling && pr === null && (PRESSURE_UNREAD.test(own) || VACUUM_BEFORE.test(since));
     hits.push({ at, end: normal ? end + pr!.length : end, a: m[1], b: m[2], unit, mmHg: pr?.mmHg ?? null, closed: /closed|\bc\.?c\.?\b|\btag\b/i.test(seg), unread });
   }
   if (!hits.length) return { value: null, note: noteText(t) };

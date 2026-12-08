@@ -964,9 +964,12 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const own = sum - (final.get(i) ?? []).reduce((t, k) => { const b = bonds[k]; const o = atoms[b.a === i ? b.b : b.a]; return t + (o && !b.hbond && !b.dative && b.order >= 2 && isMetal(elementNumber(o.sym) ?? 0) ? b.order : 0); }, 0);
     const used = sum + (a.hCount ?? 0);
     const stated = hTotal.has(i);
+    // (with no hydrogens stated, an aromatic carbon is an N-heterocyclic carbene's only between two
+    // N, O or S atoms, so a marked benzene CH is not one; review of the #1078 fixes)
+    const heteroBetween = (final.get(i) ?? []).filter((k) => { const b = bonds[k]; return b.order === 1.5 && ['N', 'O', 'S'].includes(atoms[b.a === i ? b.b : b.a]?.sym ?? ''); }).length >= 2;
     if (spinOneIsSinglet(z, used, some ? own + (a.hCount ?? 0) : used, some, stated)
       // (an N-heterocyclic carbene's aromatic carbon, with no hydrogen stated or none left over)
-      || (a.sym === 'C' && (stated ? a.hCount === 0 : some) && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
+      || (a.sym === 'C' && (stated ? a.hCount === 0 : some && heteroBetween) && (final.get(i) ?? []).some((k) => bonds[k].order === 1.5) && Math.abs(sum - 3) < 1e-6)) a.rad = 1;
   }
   hFromValence(atoms, bonds, new Map([...vals].filter(([i]) => !hTotal.has(i))));
   const mol: FMol = { atoms, bonds, ...(m.getAttribute('title') ? { name: m.getAttribute('title')! } : {}), ...(placeless ? { leftOut: placeless } : {}) };

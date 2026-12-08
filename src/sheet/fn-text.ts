@@ -72,6 +72,10 @@ function delimiters(a: Arg): string[] | null | CellError {
 
 function splitOn(s: string, delims: string[] | null, caseless: boolean): string[] {
   if (!delims) return [s];
+  // (each delimiter once, and none longer than the text, which can't be in it: a block of many long
+  // delimiters doesn't make a pattern of them all; review of #1078)
+  delims = [...new Set(delims)].filter((d) => d.length <= s.length);
+  if (!delims.length) return [s];
   const re = new RegExp(delims.sort((a, b) => b.length - a.length).map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'), caseless ? 'gi' : 'g');
   return s.split(re);
 }

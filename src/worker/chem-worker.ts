@@ -55,6 +55,8 @@ export interface FragmentResult {
   smiles: string;
   /** A CXSMILES's and/or groups named as the drawing names them (&3), not from 1: for a reaction written a species at a time. */
   smilesAsDrawn?: string;
+  /** Its and/or groups couldn't be named as the drawing names them: a reaction numbers its species' groups one species at a time. */
+  asDrawnFailed?: boolean;
   /** Some atom has a mass number (other than 2H): the isotope pattern needs the SMILES to place it. */
   labeled?: boolean;
   /** No SMILES was written: the structure has a run of atoms too long for it (engine-guard.ts, tooDeep). */
