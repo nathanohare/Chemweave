@@ -5,6 +5,7 @@
 
 import { addInfo } from './info-tip';
 import { SYMBOL_GROUPS, codeOf, groupSymbols, searchSymbols, symbolInfo, type SymbolInfo } from '../text/symbols';
+import { dragPress } from './drag-press';
 
 export interface SymbolTarget {
   /** Type the character where the person is typing; false (with a message shown) when there is nowhere to type it. */
@@ -91,8 +92,8 @@ export class SymbolWindow {
     });
     // moved by its title, as the other tool windows are
     h.addEventListener('pointerdown', (e) => {
-      // (the main button only: a right-click on the title doesn't carry the window along)
-      if (e.button !== 0) return;
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't carry the window along)
+      if (!dragPress(e)) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };

@@ -16,6 +16,7 @@ import { Chart, ChartKind, CHART_NAMES, chartFromRange, sameChartData } from '..
 import { ChartBox, boxSheetName, sheetCells, PX_PER_PT, CHART_PRESETS, sizedBox } from '../sheet/chart-box';
 import { parsePasted, rememberTabCopy } from '../sheet/csv';
 import type { Range } from '../sheet/refs';
+import { dragPress } from './drag-press';
 
 const KINDS = Object.keys(CHART_NAMES) as ChartKind[];
 const KIND_ICONS: Record<ChartKind, string> = {
@@ -240,16 +241,20 @@ class ChartPane {
       if (el.style.getPropertyValue('--cpane-w') !== before) { this.view?.refresh(); moved(); }
     });
     grip.addEventListener('pointerdown', (e) => {
-      if (this.folded) return;
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (this.folded || !dragPress(e)) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       const right = el.getBoundingClientRect().right;
+      const was = this.wanted;
       // (a toolbox at a corner of the drawing follows the pane's edge as it is dragged, and where it ends)
       const tell = movedPerFrame();
       const move = (ev: PointerEvent) => { this.wanted = paneWidth(right - ev.clientX); set(); tell(); };
-      const up = () => {
+      const up = (ev: PointerEvent) => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
-        store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w'));
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') { this.wanted = was; set(); }
+        else store.set('chart.paneWidth', el.style.getPropertyValue('--cpane-w'));
         this.view?.refresh();
         tell();
       };

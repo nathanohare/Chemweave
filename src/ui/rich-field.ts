@@ -331,7 +331,12 @@ export class RichField {
     if (!redo && this.undo.length) { this.back(); return; }
     if (redo && this.redo.length) { this.forward(); return; }
     // (typed and not finished: the drawing's Undo or Redo would lose it)
-    if (!this.unfinished()) this.o.history?.(redo);
+    if (this.unfinished()) return;
+    // the drawing's history moves on: what the field took back is no longer there to put back,
+    // and what the bar set for the next characters was for the text as it was
+    this.redo = [];
+    this.forgetNext();
+    this.o.history?.(redo);
   }
 
   private back(): void {
@@ -412,7 +417,9 @@ export class RichField {
   /** Finished: the text goes to the drawing if it changed. */
   commit(): void {
     const k = this.key();
-    if (k === this.was) return;
+    // (unchanged, as it was finished: what Ctrl+Z took back and forth here is over with all the same,
+    // or a Ctrl+Y after the field is clicked in again would bring back text taken back before)
+    if (k === this.was) { this.undo = []; this.redo = []; return; }
     this.was = k;
     this.wasParts = this.parts();
     // finished: it is the drawing's now, and Ctrl+Z takes it back there

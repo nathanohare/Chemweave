@@ -425,6 +425,7 @@ const pickSlideSize = later(() => import('./ui/slide-size-dialog'), 'pickSlideSi
 const pickTemplate = later(() => import('./ui/template-gallery'), 'pickTemplate');
 const askEnergy = later(() => import('./ui/energy-dialog'), 'askEnergy');
 import type { EnergyStructureHooks } from './ui/energy-dialog';
+import { dragPress } from './ui/drag-press';
 
 /** The kind of tab last brought to the front (null: none yet): a new mode fades in (enterTab). */
 let enteredMode: Tab['mode'] | null = null;
@@ -14810,21 +14811,26 @@ function setSplitShare(right: number): void {
   applySplitWidth();
 }
 splitHandle.addEventListener('pointerdown', (e) => {
+  // (the main button only: a right-click, or Control-click on a Mac, doesn't move the divider)
+  if (!dragPress(e)) return;
   const h = splitHandle;
   h.setPointerCapture(e.pointerId);
   h.classList.add('dragging');
   // the pane's far edge stays put; its width over the room the two sides share
   const pane = splitPane.getBoundingClientRect(), room = splitRoom() || 1, flip = document.body.classList.contains('split-flip');
+  const was = splitWidth;
   const move = (ev: PointerEvent) => {
     const w = flip ? ev.clientX - pane.left : pane.right - ev.clientX;
     setSplitShare(flip ? 1 - w / room : w / room);
   };
-  const up = () => {
+  const up = (ev: PointerEvent) => {
     h.classList.remove('dragging');
     h.removeEventListener('pointermove', move);
     h.removeEventListener('pointerup', up);
     h.removeEventListener('pointercancel', up);
-    storeSettings();
+    // (a drag the browser called off keeps the share it had: nothing is saved)
+    if (ev.type === 'pointercancel') { splitWidth = was; applySplitWidth(); }
+    else storeSettings();
     mainResized();
   };
   h.addEventListener('pointermove', move);
@@ -14913,15 +14919,26 @@ function applySlidePanes(): void {
 /** Drag a pane's edge: `at` turns the pointer's place into the new size; the size is kept in settings when you let go. */
 function dragEdge(h: HTMLElement, at: (ev: PointerEvent) => void, done: () => void): void {
   h.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
+    // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+    if (!dragPress(e)) return;
     h.setPointerCapture(e.pointerId);
     h.classList.add('dragging');
+    const was = { width: slidePanes.width, notesH: slidePanes.notesH };
     const move = (ev: PointerEvent) => at(ev);
-    const up = () => {
+    const up = (ev: PointerEvent) => {
       h.classList.remove('dragging');
       h.removeEventListener('pointermove', move);
       h.removeEventListener('pointerup', up);
       h.removeEventListener('pointercancel', up);
+      // (a drag the browser called off keeps the size it had: nothing is saved)
+      if (ev.type === 'pointercancel') {
+        slidePanes.width = was.width;
+        slidePanes.notesH = was.notesH;
+        applySlidePanes();
+        done();
+        mainResized();
+        return;
+      }
       done();
       storeSettings();
       mainResized();

@@ -8,6 +8,7 @@ import { lorentzian } from '../chem/nmr/spin';
 import { clampRange, clampYZoom, CLICK_PX, dragZoom, fullHeight, panRange, ppmAt, rangeFromDrag, stepZoom, wheelZoom, type PpmRange } from './nmr-view';
 import { GEAR } from './ribbon-live';
 import { minusText } from './minus-text';
+import { dragPress } from './drag-press';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
@@ -441,8 +442,8 @@ export class SpectrumWindow {
     // drag by the title bar
     const hd = el.querySelector<HTMLElement>('.nmr-spec-hd')!;
     hd.addEventListener('pointerdown', (e) => {
-      // (the main button only, as for the other windows: a right-click doesn't carry it along)
-      if (e.button !== 0 || (e.target as HTMLElement).closest('select, button, .info-icon')) return;
+      // (the main button only, as for the other windows: a right-click, or Control-click on a Mac, doesn't carry it along)
+      if (!dragPress(e) || (e.target as HTMLElement).closest('select, button, .info-icon')) return;
       const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
       hd.setPointerCapture(e.pointerId);
       const move = (ev: PointerEvent) => {
