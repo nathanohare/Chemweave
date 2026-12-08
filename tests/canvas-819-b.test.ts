@@ -30,12 +30,12 @@ describe('MOL export of ionic and partial bonds', () => {
     return d;
   };
   it('a MOL file says ionic and partial bonds were left out', () => {
-    expect(writeMolFile(salt()).notes?.join(' ')).toMatch(/ionic and partial bonds left out/);
-    expect(writeMolFile(partial()).notes?.join(' ')).toMatch(/ionic and partial bonds left out/);
+    expect(writeMolFile(salt()).notes?.join(' ')).toMatch(/^ionic bonds left out/);
+    expect(writeMolFile(partial()).notes?.join(' ')).toMatch(/^partial bonds left out/);
   });
   it('SD and CML files say so too', () => {
-    expect(writeSdfFile(salt()).notes?.join(' ')).toMatch(/ionic and partial bonds left out/);
-    expect(writeCmlFile(partial()).notes?.join(' ')).toMatch(/ionic and partial bonds left out/);
+    expect(writeSdfFile(salt()).notes?.join(' ')).toMatch(/ionic bonds left out/);
+    expect(writeCmlFile(partial()).notes?.join(' ')).toMatch(/partial bonds left out/);
   });
   it('a dative bond, which a molfile keeps, gives no such note', () => {
     const d = new Doc();

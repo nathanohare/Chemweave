@@ -9,6 +9,7 @@ import { snapshotOf, embedDrawingOf } from '../src/io/picture-embed';
 import { withoutHidden } from '../src/live/visible';
 import { Renderer } from '../src/render/renderer';
 import { VecPath } from '../src/render/vector';
+import { writeMolFile, writeSdfFile, writeKetFile, writeChemDoodleJson } from '../src/io/chem-formats';
 
 describe('13C NMR of carbons labeled with a mass number other than 13', () => {
   // Natural carbon is about 1.1% 13C (IUPAC, Isotopic compositions of the elements 2013, Pure Appl.
@@ -148,5 +149,28 @@ describe('centered wedged or hashed double bonds, drawn as the single bond is', 
   });
   it('(sibling) a centered hollow wedged double bond keeps its outline', () => {
     expect(paths('hollowWedge').thin).toBeGreaterThan(paths('solid').thin + 2);
+  });
+});
+
+describe('the note for ionic and partial bonds left out of a file', () => {
+  // A molfile has bond types 1 to 10 only (BIOVIA CTfile Formats, bond block), none for an ionic or
+  // partial bond; the note names the kinds left out. Sodium chloride (Na⁺ Cl⁻) with an ionic bond and
+  // chloromethane with a partial C–Cl bond (an SN2 transition state), textbook drawings.
+  const draw = (ionic: boolean, partial: boolean) => {
+    const d = new Doc();
+    d.edit('build', () => {
+      if (ionic) d.addBond(d.addAtom(0, 0, 11, { charge: 1 }).id, d.addAtom(20, 0, 17, { charge: -1 }).id, 1, 'ionic');
+      if (partial) d.addBond(d.addAtom(0, 40, 6).id, d.addAtom(20, 40, 17).id, 0.5, 'dash');
+    });
+    return d;
+  };
+  it('names only the kind that was left out', () => {
+    expect(writeMolFile(draw(true, false)).notes).toContain('ionic bonds left out (the file has no ionic bond)');
+    expect(writeMolFile(draw(false, true)).notes).toContain('partial bonds left out (the file has no partial bond)');
+    expect(writeSdfFile(draw(true, true)).notes).toContain('ionic and partial bonds left out (the file has no ionic or partial bond)');
+  });
+  it('Ketcher and ChemDoodle JSON files say so too', () => {
+    expect(writeKetFile(draw(true, false)).notes?.join(' ')).toMatch(/ionic bonds left out/);
+    expect(writeChemDoodleJson(draw(false, true)).notes?.join(' ')).toMatch(/partial bonds left out/);
   });
 });
