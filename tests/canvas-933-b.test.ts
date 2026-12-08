@@ -4,6 +4,8 @@ import { Doc } from '../src/model';
 import { TEMPLATES, templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { fusions3d, template3d } from '../src/chem/fuse3d';
 import { elementNumber } from '../src/chem/elements';
+import { layoutNet, readNet, type NetLink } from '../src/chem/cycle-net';
+import type { Vec } from '../src/geom';
 
 const L = 14.4;
 
@@ -34,4 +36,22 @@ describe('3-D ring fusion keeps the template ring whole', () => {
     }
     expect(checked).toBeGreaterThan(50);
   });
+});
+
+describe('a loop fused across the middle of another', () => {
+  const sizes = (n: number, links: NetLink[]) => ({ boxes: Array.from({ length: n }, () => ({ w: 40, h: 14 })), need: links.map(() => 40) });
+  // a four-species loop and a second loop sharing the stretch 0 → 1 → 2 (from one side of it to the other)
+  const links: NetLink[] = [{ from: 0, to: 1 }, { from: 1, to: 2 }, { from: 2, to: 3 }, { from: 3, to: 0 }, { from: 2, to: 4 }, { from: 4, to: 0 }];
+  for (const anticlockwise of [false, true]) {
+    it(`puts the second loop on the side away from the first loop's own species (${anticlockwise ? 'anticlockwise' : 'clockwise'})`, () => {
+      const net = readNet(5, links)!;
+      expect(net.joins[0]).toMatchObject({ kind: 'fused', path: [0, 1, 2] });
+      const p = layoutNet(net, links, sizes(5, links), { bond: 14.4, gap: 5, anticlockwise });
+      const a = p.at[0], b = p.at[2];
+      const side = (c: Vec) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+      expect(side(p.at[4])).toBe(-side(p.at[3]));
+      expect(side(p.rings[1].c)).toBe(-side(p.at[3]));
+    });
+  }
+
 });

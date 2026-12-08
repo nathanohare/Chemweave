@@ -479,7 +479,9 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     const mid = { x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2 };
     const c = Math.hypot(pB.x - pA.x, pB.y - pA.y);
     let outward = sub(mid, P.c);
-    if (Math.hypot(outward.x, outward.y) < 1e-6) outward = { x: pB.y - pA.y, y: pA.x - pB.x };
+    // (a stretch from one side of the parent to the other: turned the way the parent runs, so it
+    // points to where the stretch was, away from the parent's own species, either way round)
+    if (Math.hypot(outward.x, outward.y) < 1e-6) outward = mul({ x: pB.y - pA.y, y: pA.x - pB.x }, P.sign);
     outward = norm(outward);
     const own = lp.nodes.slice(0, N - j.path.length);
     const m = own.length;
