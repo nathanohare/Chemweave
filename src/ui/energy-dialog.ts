@@ -1838,6 +1838,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         quantitySel.value = quantityWas;
         note.hidden = false;
         note.textContent = `${kind === 'G' ? 'No free energy' : kind === 'H' ? 'No enthalpy' : 'No electronic energy'} in the file for ${[...missing].join(', ')} (it needs a frequency job): the axis stays ${quantityWas} and the energies are unchanged, rather than show ${wanted} for some energies and not others.`;
+        // (the input event before this one wrote the refused quantity into Max, Overall, Span and
+        // the preview: they name the axis as it stays)
+        renderSpanChips();
+        renderOverlay();
+        redraw();
         return;
       }
       for (const c of cells) c.eh = c.ehs![kind];
