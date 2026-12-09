@@ -1,4 +1,4 @@
-// Edit > Settings > AI Model: an AI model of the person's own (Claude, ChatGPT, Gemini, or any
+// Edit ▸ Settings ▸ AI and Online: an AI model of the person's own (Claude, ChatGPT, Gemini, or any
 // service that speaks OpenAI's API, such as OpenRouter, Ollama or LM Studio), linked with their own
 // API key. Off until they link one: nothing is sent anywhere before that, and then only what a
 // command they chose sends (such as the picture of a structure to read). Later AI features ask

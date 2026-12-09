@@ -13,7 +13,7 @@ export interface UpdateHost {
   /** The version the user chose not to hear about again, if any. */
   skipped(): string | null;
   skip(version: string | null): void;
-  /** Stable or Latest (Edit > Settings > General). */
+  /** Stable or Latest (Edit ▸ Settings ▸ General). */
   channel(): UpdateChannel;
   /** Open a web page in the computer's browser. */
   openPage(url: string): void;

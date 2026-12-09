@@ -1,5 +1,5 @@
 // The MCP server's side of the live link (src/live/link.ts in the app, src-tauri/src/live.rs):
-// while Chemweave's desktop app has Edit > Settings > Live Link on, it listens on this computer
+// while Chemweave's desktop app has Edit ▸ Settings ▸ AI and Online ▸ Live Link on, it listens on this computer
 // only and writes where, with a secret key, to live-link.json in its settings folder, readable
 // only by this user. Each call here reads that file and sends one request with the key.
 

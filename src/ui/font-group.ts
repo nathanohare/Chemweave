@@ -4,7 +4,7 @@
 //   B  I  U  abc  x₂  x²  C₉H₈  Text Color
 // and then what only that mode has, at the end (Document: Small Caps and Highlight, Show/Hide ¶;
 // Presentation: character spacing; Spreadsheet: Borders and Fill Color; Canvas: (R) stereo
-// italics), and the ⬊ for the Font settings in the corner. Each mode keeps its own way of running
+// italics), and the dialog box launcher for the Font settings in the corner. Each mode keeps its own way of running
 // the controls (its data-* attributes and ids); only the controls, their order, pictures and tips
 // are shared. The Canvas ribbon builds its group in text-bar.ts from the same FONT_ROWS and FONT_LOOK.
 // The SI tab has the same group too (review of F5, R13), with Symbol (Ω) at the end; SI text keeps

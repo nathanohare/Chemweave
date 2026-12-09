@@ -973,6 +973,8 @@ body.sheet-mode .canvas-only, body.doc-mode:not(.split-live) .canvas-only, body.
 #flash.show { opacity: 1; transform: translate(-50%, 0); }
 #flash.has-action.show { pointer-events: auto; }
 #flash button { margin-left: 10px; font: inherit; font-weight: 600; color: var(--panel); background: transparent; border: 1px solid currentColor; border-radius: var(--r-control); padding: 1px 8px; cursor: pointer; }
+/* a message said inside the modal window on top, where #flash, under its backdrop, can't be seen (window-drop.ts, sayInTopWindow) */
+.window-note { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: var(--text); color: var(--panel); padding: 6px 12px; border-radius: var(--r-panel); max-width: 90%; pointer-events: none; z-index: 1; }
 
 dialog {
   border: 1px solid var(--line);

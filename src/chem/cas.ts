@@ -165,7 +165,7 @@ export interface CasDeps {
   /** Your Compound Library's compounds (read the first time it is needed). */
   library(): Promise<CasLibCompound[]>;
   memory: CasMemory;
-  /** Looking up on PubChem and NCI CACTUS is allowed (Edit > Settings > AI and Online). */
+  /** Looking up on PubChem and NCI CACTUS is allowed (Edit ▸ Settings ▸ AI and Online). */
   online: boolean;
   /** RDKit's SMILES for a SMILES from elsewhere, as a drawing of it would give (to match drawn structures later). */
   canonical(smiles: string): Promise<string | null>;
