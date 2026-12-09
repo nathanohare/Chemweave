@@ -1207,7 +1207,12 @@ export function readCmlFile(text: string): FScene | null {
     const mol = cmlMolecule(m, false);
     // a molecule made of molecules (Chem4Word's way): its parts
     if (!mol.atoms.length) {
-      for (const part of kids(m, 'molecule')) scene.mols.push(cmlMolecule(part, false));
+      const parts = kids(m, 'molecule').map((part) => cmlMolecule(part, false));
+      // (atoms with no coordinates left out of a molecule that then holds none are still counted, for the whole file: the molecule's
+      // count holds its parts' too, and each part carries its own, so only the rest, the molecule's own atoms, is added here)
+      const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
+      if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
+      scene.mols.push(...parts);
       continue;
     }
     scene.mols.push(mol);
@@ -1266,7 +1271,8 @@ export function readKet(text: string): FScene | null {
         // (an alias of D or T is the atom's mass: an isotope given for its label's element, 13 for a carbon, is not hydrogen's)
         if (typeof a.isotope === 'number' && a.isotope && a.alias !== 'D' && a.alias !== 'T') f.iso = a.isotope;
         if (typeof a.radical === 'number' && a.radical) f.rad = a.radical;
-        if (typeof a.mapping === 'number' && a.mapping) f.map = a.mapping;
+        // (a map number is a positive whole number, as the molfile readers take it: -1 or 1.5 would give no colour in tint mode)
+        if (typeof a.mapping === 'number' && Number.isInteger(a.mapping) && a.mapping > 0) f.map = a.mapping;
         if (typeof a.explicitValence === 'number' && a.explicitValence >= 0) vals.set(i, a.explicitValence);
         // Ketcher's enhanced stereo label: abs, &1 (and), or1
         const sl = /^(abs|&|and|or)(\d*)$/i.exec(typeof a.stereoLabel === 'string' ? a.stereoLabel : '');
@@ -1327,9 +1333,9 @@ export function readChemDoodleJson(text: string): FScene | null {
       const o = typeof b.o === 'number' ? b.o : 1;
       const f: FBond = { a: p, b: q, order: o === 2 ? 2 : o === 3 ? 3 : o === 1.5 ? 1.5 : o === 0.5 ? 0.5 : 1 };
       if (o === 0) f.dative = true;
-      if (f.order === 1) f.stereo = b.s === 'protruding' ? 'wedge' : b.s === 'recessed' ? 'hash' : b.s === 'ambiguous' ? 'wavy' : undefined;
-      // (an "ambiguous" double bond: cis or trans not known, drawn crossed, as the writer here puts it)
-      else if (f.order === 2 && b.s === 'ambiguous') f.stereo = 'wavy';
+      // (on any order, as the writer below marks it: 'ambiguous' on a double bond is a crossed one, the double bond with either stereo, and a
+      // wedge or hash kept on a double bond comes back as it went out)
+      f.stereo = b.s === 'protruding' ? 'wedge' : b.s === 'recessed' ? 'hash' : b.s === 'ambiguous' ? 'wavy' : undefined;
       if (!f.stereo) delete f.stereo;
       bonds.push(f);
     }
@@ -1363,7 +1369,7 @@ function readSceneOf(format: ChemFormat, text: string): FScene | null {
 
 /** A scene with the atoms its molecules left out (no place in the file) counted for the whole file. */
 function withLeftOut(s: FScene | null): FScene | null {
-  const n = s ? s.mols.reduce((t, m) => t + (m.leftOut ?? 0), 0) : 0;
+  const n = s ? s.mols.reduce((t, m) => t + (m.leftOut ?? 0), (s.leftOut ?? 0)) : 0;
   return s && n ? { ...s, leftOut: n } : s;
 }
 
@@ -2181,10 +2187,57 @@ export function molfileToSave(doc: Doc, ids: number[], name = '', o: CtabOptions
   return toMolfile(doc, ids, name, { species, v3000, maps: true, files: true, ...(o.keepOrder ? { keepOrder: true } : {}) });
 }
 
+/**
+ * What a molfile written from a drawing holds differently from it (written as V3000, quadruple bonds written single,
+ * ionic and partial bonds left out), in words: every path that gives molfile text (Save As, Copy as Molfile Text, Export
+ * Molfile, Batch Convert, the command line, a sheet's SD file) says these the same way.
+ */
+export function molExportNotes(ex: Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft'>): string[] {
+  return [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex)];
+}
+
+/** What molNoteSentences reads from each molfile written. */
+export type MolNoteSource = Pick<MolExport, 'v3000Because' | 'quadrupleAsSingle' | 'ionicLeft' | 'partialLeft'> & { unknownLabels?: string[] };
+
+/**
+ * The same as molExportNotes, with the labels kept as text, as whole sentences for the message after molfile text is
+ * copied or saved (Copy as Molfile Text, Export Molfile, Batch Convert, a sheet saved as an SD file): each said once,
+ * with how many of the structures it happened to when there were several. Worded for a file or the clipboard alike.
+ */
+export function molNoteSentences(exs: readonly MolNoteSource[]): string[] {
+  const all = exs.length;
+  const of = (n: number) => (all > 1 ? ` in ${n} structure${n === 1 ? '' : 's'}` : '');
+  const out: string[] = [];
+  const unknown = [...new Set(exs.flatMap((e) => e.unknownLabels ?? []))];
+  if (unknown.length) out.push(`Kept as text, not read as chemistry: ${unknown.join(', ')}.`);
+  const because = new Map<string, number>();
+  for (const e of exs) if (e.v3000Because) because.set(e.v3000Because, (because.get(e.v3000Because) ?? 0) + 1);
+  for (const [b, n] of because) out.push(all > 1 ? `${n} structure${n === 1 ? ' was' : 's were'} written as V3000, since V2000 can't hold ${b}.` : `Written as V3000, since V2000 can't hold ${b}.`);
+  const quad = exs.filter((e) => e.quadrupleAsSingle).length;
+  if (quad) out.push(`Quadruple bonds were written as single bonds${of(quad)}, since molfiles have no quadruple bond.`);
+  const ionic = exs.some((e) => e.ionicLeft), partial = exs.some((e) => e.partialLeft);
+  const left = exs.filter((e) => e.ionicLeft || e.partialLeft).length;
+  if (left) {
+    const kinds = [ionic ? 'ionic' : '', partial ? 'partial' : ''].filter(Boolean);
+    const what = kinds.join(' and ');
+    out.push(`${what[0].toUpperCase()}${what.slice(1)} bonds were left out${of(left)}, since molfiles have no ${kinds.join(' or ')} bond.`);
+  }
+  return out;
+}
+
+/**
+ * The message after molfile text is copied or saved (Copy as Molfile Text, Export Molfile): `done` ("Copied as molfile
+ * text", "Saved x.mol"), then what the molfile holds differently from the drawing, as sentences of their own.
+ */
+export function molfileNote(done: string, ex: MolNoteSource): string {
+  const said = molNoteSentences([ex]);
+  return said.length ? `${done}. ${said.join(' ')}` : `${done}.`;
+}
+
 /** A drawing as a molfile: all its structures (and text read as chemistry) in one. */
 export function writeMolFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenChem {
   const ex = molfileToSave(doc, [...doc.atoms.keys()], name, o);
-  return { text: ex.molblock, unknown: ex.unknownLabels, notes: [...v3000Note(ex.v3000Because), ...quadrupleNote(ex.quadrupleAsSingle), ...ionicPartialNote(ex)], map: ex.map };
+  return { text: ex.molblock, unknown: ex.unknownLabels, notes: molExportNotes(ex), map: ex.map };
 }
 
 /** A drawing as an SD file: each structure a record of its own (a record V2000 can't hold written as V3000). */
@@ -2209,12 +2262,13 @@ export function writeRxnFile(doc: Doc, name = '', o: CtabOptions = {}): WrittenC
   const r = of('reactant'), p = of('product'), a = of('agent');
   const i3 = (n: number) => String(n).padStart(3);
   const because = o.v3000 ? null : [...new Set([...r, ...p, ...a].map((m) => needsV3000(...ctabOf([m]).slice(0, 2) as [MAtom[], MBond[]])).filter((b): b is string => !!b))].join('; ') || null;
-  if (o.v3000 || because || [...r, ...p, ...a].some((m) => m.atoms.length > 999 || m.bonds.length > 999)) {
+  // (the counts line has three columns for each number: V3000 for a step of 1000 species or more, as for a molecule of 1000 atoms or more)
+  if (o.v3000 || because || r.length > 999 || p.length > 999 || a.length > 999 || [...r, ...p, ...a].some((m) => m.atoms.length > 999 || m.bonds.length > 999)) {
     // $RXN V3000: the molecules' connection tables inside REACTANT, PRODUCT and AGENT blocks
     const block = (tag: string, ms: FMol[]) => ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap((m) => v3000Ctab(...ctabOf([m]))), `M  V30 END ${tag}`] : [];
     const text = [`$RXN V3000`, name, RXN_PROGRAM_LINE, '', `M  V30 COUNTS ${r.length} ${p.length}${a.length ? ` ${a.length}` : ''}`,
       ...block('REACTANT', r), ...block('PRODUCT', p), ...block('AGENT', a), 'M  END', ''].join('\n');
-    return { text, unknown, notes: [...v3000Note(because), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)] };
+    return { text, unknown, notes: [...v3000Note(because ?? (r.length > 999 || p.length > 999 || a.length > 999 ? 'more than 999 molecules in one part of a reaction' : null)), ...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)] };
   }
   const text = `$RXN\n${name}\n${RXN_PROGRAM_LINE}\n\n${i3(r.length)}${i3(p.length)}${a.length ? i3(a.length) : ''}\n` + [...r, ...p, ...a].map((m) => '$MOL\n' + molblockOf([m], m.name ?? '').text).join('');
   const notes = [...quadrupleNote(quadrupleLeft), ...ionicPartialNote(left)];

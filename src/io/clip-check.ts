@@ -11,9 +11,10 @@
 // (insertDrawing), and a bond to an atom that isn't there is left out here. Whatever the check
 // lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
 
-import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
+import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
 import { fileOrderShown } from '../model';
 import { emptyTable } from '../table';
+import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
 import { newPlate } from '../design/plates';
 import { soundPlateDSplit } from '../design/dsplit';
@@ -42,11 +43,11 @@ const LONG = new Set(['trimStart', 'trimEnd', 'length']);
 /**
  * Object ids and the lists that name objects by id: read from a ChemDraw file they are the file's
  * own ids, which may be any 32-bit number (CDX format: each object's ID is a UINT32), so a whole
- * number up to 2^32 rather than a place within a million.
+ * number up to 2^32 - 1 (MAX_OBJECT_ID, as reading a CDXML file takes them) rather than a place within a million.
  */
 // (a reaction step's atom pairs, 1,2-shifts and slides (MorphStep), and a text's object (TextRun.obj), too)
 const ID_KEYS = new Set(['id', 'a1', 'a2', 'reagentFor', 'shape', 'grp', 'grpPath', 'atoms', 'captions', 'arrows', 'shapes', 'ref', 'crossing', 'multi', 'ringOf', 'ring', 'bracketPair', 'pairs', 'shifts', 'slides', 'obj']);
-const MAX_ID = 2 ** 32;
+const MAX_ID = MAX_OBJECT_ID;
 const own = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k);
 
 /** Any value whose numbers are finite (JSON's 1e400 reads as Infinity), nested no more than 40 deep. */
@@ -131,7 +132,10 @@ const textLook = { align: { above: '', below: '', results: '' }, guides: true } 
 const cell = { runs: [run], paras: [para], align: '', span: 0, rowSpan: 0, fill: '', valign: '', fig: { w: 0, h: 0 }, borders: null, pad: null } satisfies Record<keyof TableCell, Spec>;
 const table = { ...(specimenOf(emptyTable(2, 2, 10)) as { [k: string]: Spec }), rows: [[cell]], title: [run], notes: [run], size: length, lineW: length, edges: [[{ left: 0, top: 0, bottom: 0, right: 0 }]], edgesKey: '' } satisfies Partial<Record<keyof TableData, Spec>>;
 const look = { line: 0, lineColor: '', round: 0, shadow: '' } satisfies Record<keyof PictureLook, Spec>;
-const fx = { bright: 0, contrast: 0, sharpen: 0, recolor: null, alpha: 0, clear: '', bg: null, shape: '' } satisfies Record<keyof PictureFx, Spec>;
+// (recolor and bg are objects whose colors are text: a number there would stop the picture being drawn)
+const recolor = { kind: oneOf('grey', 'sepia', 'washout', 'bw', 'tint'), level: 0, dark: '', light: '' } satisfies Record<string, Spec>;
+const background = { tol: 0, keep: [[0]], drop: [[0]] } satisfies Record<keyof BackgroundRemoval, Spec>;
+const fx = { bright: 0, contrast: 0, sharpen: 0, recolor, alpha: 0, clear: '', bg: background, shape: '' } satisfies Record<keyof PictureFx, Spec>;
 const media = { src: '', once: true, audio: true, trimStart: 0, trimEnd: 0, fadeIn: 0, fadeOut: 0, start: '', vol: 0, mute: true, rewind: true,
   hide: true, across: true, narration: true, full: true, length: 0 } satisfies Record<keyof Media, Spec>;
 const orb = { kind: '', look: '', flip: true, colours: [''], part: 0 } satisfies Record<keyof OrbitalTag, Spec>;
@@ -212,6 +216,20 @@ const KINDS: Record<string, [Spec, string[]]> = {
 };
 const needs = (o: Obj, keys: string[]) => keys.every((k) => o[k] !== undefined);
 
+/**
+ * Whether a table's rows and columns make a table that can be drawn and saved: at least one row and
+ * one column, every row a list of one cell for each column, each cell with its runs, the heading
+ * rows from none to all of them, and each cell joined across or down no further than the table goes.
+ */
+function soundTableShape(t: Obj): boolean {
+  const { rows, cols } = t;
+  if (!Array.isArray(rows) || !Array.isArray(cols) || !rows.length || !cols.length) return false;
+  if (!rows.every((row) => Array.isArray(row) && row.length === cols.length && row.every((c) => obj(c) && Array.isArray(c.runs)))) return false;
+  if (!(typeof t.head === 'number' && Number.isInteger(t.head) && t.head >= 0 && t.head <= rows.length)) return false;
+  const within = (v: unknown, room: number) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= room);
+  return (rows as Obj[][]).every((row, r) => row.every((c, k) => within(c.span, cols.length - k) && within(c.rowSpan, rows.length - r)));
+}
+
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
 function inner(o: Obj): boolean {
   for (const r of (o.runs ?? []) as Obj[]) if (!obj(r) || typeof r.text !== 'string') return false;
@@ -223,8 +241,7 @@ function inner(o: Obj): boolean {
   if (obj(o.stereoLabel) && !needs(o.stereoLabel, ['text', 'dx', 'dy', 'size'])) return false;
   if (obj(o.numberLabel) && !needs(o.numberLabel, ['dx', 'dy', 'size'])) return false;
   if (obj(o.table) && !needs(o.table, ['cols', 'rows', 'head', 'lines'])) return false;
-  // (each cell its runs: a cell without them can't be drawn or saved)
-  if (obj(o.table) && Array.isArray(o.table.rows) && !o.table.rows.every((row) => !Array.isArray(row) || row.every((c) => !obj(c) || Array.isArray(c.runs)))) return false;
+  if (obj(o.table) && !soundTableShape(o.table)) return false;
   if (obj(o.step) && !needs(o.step, ['reactants', 'products', 'above', 'below'])) return false;
   if (obj(o.attach) && !needs(o.attach, ['atoms'])) return false;
   // (an energy diagram's pathways each their species: one without them can't be drawn)
@@ -300,6 +317,30 @@ export function soundContents(c: unknown): Contents | null {
   // (a bond to an atom that isn't there is left out)
   got.bonds = got.bonds.filter((b) => have.has(b.a1) && have.has(b.a2) && b.a1 !== b.a2);
   return got as unknown as Contents;
+}
+
+/** The parts of a shape's effect fields that must be there to draw it (a glow without its colour would stop the drawing painting); the others may be left out, as the drawing code takes a missing size or opacity as none. */
+const SHAPE_FX_NEEDS: Record<string, string[]> = { glow: ['color'], bevel: [], reflection: [], picFill: ['src'], math: ['tex'] };
+/** A shape's colours, and the fields holding a colour of their own (`color` inside them): each drawn from #rrggbb, as a fill tag's are (fillExtras). */
+const SHAPE_COLOURS = new Set(['color', 'fill2', 'fillColor', 'patternColor', 'shadowColor']);
+const HOLDS_COLOUR = new Set(['glow', 'math', 'repeatLook']);
+const hexColour = (v: unknown) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
+/**
+ * Whether one field of a shape read from a file's tag is sound: of the type and range a new shape's is (the specimen
+ * the clipboard check uses), each colour #rrggbb ("red" would be drawn black: the drawing code reads the digits), and
+ * an effect's needed parts there (a hand-edited file could leave a glow without its colour). A field the specimen
+ * doesn't know is kept, as on a paste. `pattern` is kept whatever its word: one this program has no fill for (a
+ * PowerPoint preset carried in a Format Favorite) draws as no pattern, and is saved back as it was read.
+ */
+export function soundShapeField(key: string, v: unknown): boolean {
+  if (!own(shape, key)) return true;
+  if (key === 'pattern') return typeof v === 'string';
+  if (SHAPE_COLOURS.has(key) && !hexColour(v)) return false;
+  if (!fits(v, (shape as Record<string, Spec>)[key], key, 0)) return false;
+  if (HOLDS_COLOUR.has(key) && obj(v) && v.color !== undefined && !hexColour(v.color)) return false;
+  const need = SHAPE_FX_NEEDS[key];
+  return !need || (obj(v) && needs(v, need));
 }
 
 /**

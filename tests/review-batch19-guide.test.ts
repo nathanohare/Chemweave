@@ -34,6 +34,35 @@ describe('F156: the search box keeps the cursor when it is emptied', () => {
   });
 });
 
+describe('guide navigation', () => {
+  it('marks the displayed page, clears the mark for search, and restores it', async () => {
+    const { el, search } = await opened();
+    const current = () => el.querySelector<HTMLButtonElement>('.gw-list button.on');
+    expect(current()?.textContent).toBe('Overview');
+    expect(current()?.getAttribute('aria-current')).toBe('page');
+    expect(el.querySelector<HTMLButtonElement>('[data-page="guide/sheets.md"]')?.textContent).toBe('Spreadsheet');
+    typeIn(search, 'bond');
+    expect(current()).toBeNull();
+    expect(el.querySelector('.gw-list [aria-current]')).toBeNull();
+    typeIn(search, '');
+    await tick(); await tick();
+    expect(current()?.textContent).toBe('Overview');
+    expect(current()?.getAttribute('aria-current')).toBe('page');
+  });
+});
+
+describe('guide search titles', () => {
+  it('keeps "Contents" as the README\'s title in search results while the list says Overview', async () => {
+    const { el, search, article } = await opened();
+    expect(el.querySelector<HTMLButtonElement>('[data-page="README.md"]')?.textContent).toBe('Overview');
+    typeIn(search, 'written for chemists');
+    const where = [...article.querySelectorAll('.gw-hits li .muted')].map((x) => x.textContent);
+    expect(where).toContain(' (Contents)');
+    expect(where).not.toContain(' (Chemweave user guide)');
+    expect(where).not.toContain(' (Overview)');
+  });
+});
+
 describe('F712: links above docs/ go to the right place on GitHub', () => {
   it('says where in the repository a link out of docs/ points', () => {
     expect(resolveLink('developers.md', '../TECH-DECISION.md')).toEqual({ page: 'TECH-DECISION.md', anchor: '', outside: 'TECH-DECISION.md' });

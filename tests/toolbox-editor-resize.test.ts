@@ -48,7 +48,7 @@ describe('Customize Toolboxes grid size', () => {
     expect([g.cols, g.rows]).toEqual([6, 3]);
     expect(gridItems(g).sort()).toEqual([...keys].sort());
     expect(state().places.custom?.shown).toBeFalsy();
-    expect(document.querySelector('.tbe-say, [class*=say]')?.textContent).toMatch(/hidden/);
+    expect(document.querySelector('[data-act=shown]')?.closest('label')?.querySelector('.info-icon')?.getAttribute('aria-label')).toMatch(/hidden/);
     document.querySelector<HTMLDialogElement>('dialog.tbe')!.close();
     document.querySelector('dialog.tbe')?.remove();
   });

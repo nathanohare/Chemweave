@@ -244,7 +244,7 @@ export function askDSplit(
       <div class="dlg-periph-bar">
         <label class="ask-row"><span class="ask-name dsplit-ion-head">Metal Ion</span><input name="ion" type="text" placeholder="Co³⁺, Fe²⁺, Ni(II)…" /></label>
         <label class="ask-row"><span class="ask-name dsplit-d-head">dⁿ</span><input name="d" type="number" min="0" max="10" step="1" aria-label="d Electrons" /></label>
-        <div class="ask-row"><span class="ask-name">Spin</span><span class="plate-seg" role="group" aria-label="Spin"><button type="button" data-spin="low" aria-pressed="false">Low Spin</button><button type="button" data-spin="high" aria-pressed="false">High Spin</button></span></div>
+        <div class="ask-row"><span class="ask-name">Spin</span><span class="plate-seg dsplit-spin" role="radiogroup" aria-label="Spin"><button type="button" role="radio" data-spin="low" aria-checked="false">Low Spin</button><button type="button" role="radio" data-spin="high" aria-checked="false">High Spin</button></span></div>
         <label class="ask-row"><span class="ask-name">Splitting</span><input name="delta" type="text" placeholder="Δₒ" /></label>
         <label class="ask-row"><span class="ask-name">Size</span><span class="energy-pair"><input name="w" type="number" min="40" step="any" aria-label="Width" /> × <input name="h" type="number" min="40" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
       </div>
@@ -310,7 +310,8 @@ export function askDSplit(
       for (const b of spinBtns) {
         const v = b.dataset.spin as 'low' | 'high';
         b.disabled = !matters;
-        b.setAttribute('aria-pressed', String(matters && drawn === v));
+        b.setAttribute('aria-checked', String(matters && drawn === v));
+        b.tabIndex = matters && (drawn === v || (!drawn && v === ds.spin)) ? 0 : -1;
       }
       const grp = spinBtns[0]?.parentElement;
       if (grp) grp.title = matters ? '' : `High and low spin fill these levels the same way for d${supText(`^{${ds.d}}`)}`;
@@ -443,6 +444,15 @@ export function askDSplit(
         syncSpin();
         syncWarn();
         redraw();
+      });
+      b.addEventListener('keydown', (e) => {
+        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        const next = spinBtns.find((other) => other !== b && !other.disabled);
+        if (next) {
+          next.click();
+          next.focus();
+        }
       });
     }
 

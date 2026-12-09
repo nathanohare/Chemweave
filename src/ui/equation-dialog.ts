@@ -24,10 +24,33 @@ const PIECES: { label: string; tex: string; title: string }[] = [
 ];
 const GREEK = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'eta', 'theta', 'kappa', 'lambda', 'mu', 'nu', 'pi', 'rho', 'sigma', 'tau', 'phi', 'chi', 'psi', 'omega', 'Gamma', 'Delta', 'Theta', 'Lambda', 'Sigma', 'Phi', 'Psi', 'Omega'];
 const GREEK_CH: Record<string, string> = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', epsilon: 'ϵ', eta: 'η', theta: 'θ', kappa: 'κ', lambda: 'λ', mu: 'μ', nu: 'ν', pi: 'π', rho: 'ρ', sigma: 'σ', tau: 'τ', phi: 'ϕ', chi: 'χ', psi: 'ψ', omega: 'ω', Gamma: 'Γ', Delta: 'Δ', Theta: 'Θ', Lambda: 'Λ', Sigma: 'Σ', Phi: 'Φ', Psi: 'Ψ', Omega: 'Ω' };
-const SIGNS: [string, string][] = [
-  ['times', '×'], ['cdot', '⋅'], ['pm', '±'], ['leq', '≤'], ['geq', '≥'], ['neq', '≠'], ['approx', '≈'], ['propto', '∝'],
-  ['rightarrow', '→'], ['rightleftharpoons', '⇌'], ['leftrightarrow', '↔'], ['infty', '∞'], ['partial', '∂'], ['degree', '°'], ['ddagger', '‡'], ['circ', '∘'],
+/** Signs, each with the group it is shown in and the name its tip gives (the sign itself when it has none). */
+const SIGNS: { tex: string; ch: string; group: 'operators' | 'arrows' | 'other'; name?: string }[] = [
+  { tex: 'times', ch: '×', group: 'operators', name: 'Multiplication' },
+  { tex: 'cdot', ch: '⋅', group: 'operators', name: 'Centered dot' },
+  { tex: 'pm', ch: '±', group: 'operators', name: 'Plus or minus' },
+  { tex: 'leq', ch: '≤', group: 'operators', name: 'Less than or equal to' },
+  { tex: 'geq', ch: '≥', group: 'operators', name: 'Greater than or equal to' },
+  { tex: 'neq', ch: '≠', group: 'operators', name: 'Not equal to' },
+  { tex: 'approx', ch: '≈', group: 'operators', name: 'Approximately equal to' },
+  { tex: 'propto', ch: '∝', group: 'operators', name: 'Proportional to' },
+  { tex: 'rightarrow', ch: '→', group: 'arrows', name: 'Right arrow' },
+  { tex: 'rightleftharpoons', ch: '⇌', group: 'arrows', name: 'Equilibrium arrows' },
+  { tex: 'leftrightarrow', ch: '↔', group: 'arrows', name: 'Left-right arrow' },
+  { tex: 'infty', ch: '∞', group: 'other', name: 'Infinity' },
+  { tex: 'partial', ch: '∂', group: 'other', name: 'Partial derivative' },
+  { tex: 'degree', ch: '°', group: 'other', name: 'Degree' },
+  { tex: 'ddagger', ch: '‡', group: 'other', name: 'Double dagger' },
+  { tex: 'circ', ch: '∘', group: 'other', name: 'Circle' },
 ];
+/** A sign's tip: its name (or the sign itself) and how it is typed. */
+export const signTip = (s: { tex: string; ch: string; name?: string }): string => `${s.name ?? s.ch} (\\${s.tex})`;
+/** A Greek letter's tip, in sentence case as the signs' are: "Alpha (\alpha)", "Capital gamma (\Gamma)". */
+export const greekTip = (g: string): string => {
+  const capital = g[0] !== g[0].toLowerCase();
+  const name = capital ? `Capital ${g.toLowerCase()}` : g;
+  return `${name[0].toUpperCase()}${name.slice(1)} (\\${g})`;
+};
 
 /** Equations chemists use often, to start from. */
 export const EXAMPLES: { name: string; tex: string }[] = [
@@ -59,10 +82,16 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
     const form = document.createElement('form');
     form.innerHTML = `<h2>Equation</h2>
       <p class="muted">Type LaTeX: <code>x^2</code>, <code>k_{obs}</code>, <code>\\frac{a}{b}</code>, <code>\\alpha</code>. Letters are italic; use <code>\\mathrm{…}</code> for element symbols and <code>\\text{…}</code> for text and units. ${opts.app ?? 'Word'} opens it as a native equation.</p>
-      <div class="eq-palette" role="toolbar" aria-label="Pieces"></div>
-      <div class="eq-palette eq-symbols" role="toolbar" aria-label="Greek letters and signs"></div>
-      <textarea name="tex" rows="3" spellcheck="false" aria-label="Equation (LaTeX)"></textarea>
-      <div class="eq-preview" aria-label="Equation preview"><canvas></canvas></div>
+      <div class="eq-group"><span>Structures</span><div class="eq-palette" role="group" aria-label="Structures"></div></div>
+      <div class="eq-group"><span>Greek letters</span><div class="eq-palette" role="group" aria-label="Greek letters"></div></div>
+      <div class="eq-group"><span>Operators</span><div class="eq-palette" role="group" aria-label="Operators"></div></div>
+      <div class="eq-group"><span>Arrows</span><div class="eq-palette" role="group" aria-label="Arrows"></div></div>
+      <div class="eq-group"><span>Other symbols</span><div class="eq-palette" role="group" aria-label="Other symbols"></div></div>
+      <label class="eq-label">Equation (LaTeX)
+        <textarea name="tex" rows="3" spellcheck="false"></textarea>
+      </label>
+      <div class="eq-label" id="eq-preview-label">Preview</div>
+      <div class="eq-preview" role="region" aria-labelledby="eq-preview-label"><canvas></canvas></div>
       <label class="ask-row"><span>Start from</span><select name="example"><option value="">An equation chemists use often…</option></select></label>
       <label class="ask-row ask-check" data-display><input type="checkbox" name="display"><span>On a line of its own, centered</span></label>
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary"></button></p>`;
@@ -119,14 +148,16 @@ export function askEquation(opts: { tex: string; display?: boolean; font: string
       btn.type = 'button';
       btn.textContent = label;
       btn.title = title;
+      btn.setAttribute('aria-label', title);
       btn.addEventListener('mousedown', (e) => e.preventDefault());
       btn.addEventListener('click', () => put(tex));
       parent.append(btn);
     };
-    const [pieces, symbols] = form.querySelectorAll('.eq-palette');
+    const [pieces, greek, operators, arrows, other] = form.querySelectorAll('.eq-palette');
     for (const p of PIECES) button(pieces, p.label, p.title, p.tex);
-    for (const g of GREEK) button(symbols, GREEK_CH[g], `\\${g}`, `\\${g} `);
-    for (const [name, ch] of SIGNS) button(symbols, ch, `\\${name}`, `\\${name} `);
+    for (const g of GREEK) button(greek, GREEK_CH[g], greekTip(g), `\\${g} `);
+    const groups = { operators, arrows, other };
+    for (const sg of SIGNS) button(groups[sg.group], sg.ch, signTip(sg), `\\${sg.tex} `);
 
     sel.addEventListener('change', () => {
       if (!sel.value) return;

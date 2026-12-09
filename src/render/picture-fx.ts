@@ -26,12 +26,41 @@ export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
   if (b !== undefined) out.bright = b;
   if (c !== undefined) out.contrast = c;
   if (s !== undefined) out.sharpen = s;
-  if (fx.recolor) out.recolor = fx.recolor;
-  if (fx.alpha && fx.alpha > 1e-4) out.alpha = Math.min(1, fx.alpha);
-  if (fx.clear) out.clear = fx.clear;
-  if (fx.bg) out.bg = fx.bg;
-  if (fx.shape && fx.shape !== 'rect') out.shape = fx.shape;
+  // (settings read from a file or a paste may be anything: each is kept only as the type it must be, a color as #rrggbb text)
+  const recolor = soundRecolor(fx.recolor);
+  if (recolor) out.recolor = recolor;
+  if (typeof fx.alpha === 'number' && Number.isFinite(fx.alpha) && fx.alpha > 1e-4) out.alpha = Math.min(1, fx.alpha);
+  if (isHex(fx.clear)) out.clear = fx.clear;
+  const bg = soundBg(fx.bg);
+  if (bg) out.bg = bg;
+  if (typeof fx.shape === 'string' && fx.shape && fx.shape !== 'rect') out.shape = fx.shape;
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Whether a value is a color as the settings keep one: #rrggbb (or rrggbb). */
+const isHex = (v: unknown): v is string => typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v.trim());
+
+/** A recolor that can be drawn and saved, or undefined: a known kind, with its level a number and its colors #rrggbb text. */
+function soundRecolor(r: unknown): Recolor | undefined {
+  if (!r || typeof r !== 'object') return undefined;
+  const o = r as Record<string, unknown>;
+  if (o.kind === 'grey' || o.kind === 'sepia' || o.kind === 'washout') return { kind: o.kind };
+  if (o.kind === 'bw') return typeof o.level === 'number' && Number.isFinite(o.level) ? { kind: 'bw', level: Math.max(0, Math.min(1, o.level)) } : { kind: 'bw' };
+  if (o.kind === 'tint' && isHex(o.dark) && isHex(o.light)) return { kind: 'tint', dark: o.dark, light: o.light };
+  return undefined;
+}
+
+/** A background removal that can be drawn, or undefined: its tolerance a number, its marks pairs of numbers. */
+function soundBg(b: unknown): BackgroundRemoval | undefined {
+  if (!b || typeof b !== 'object') return undefined;
+  const o = b as Record<string, unknown>;
+  const points = (v: unknown): [number, number][] | undefined => Array.isArray(v) && v.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === 'number' && Number.isFinite(n))) ? v as [number, number][] : undefined;
+  const out: BackgroundRemoval = {};
+  if (typeof o.tol === 'number' && Number.isFinite(o.tol)) out.tol = o.tol;
+  const keep = points(o.keep), drop = points(o.drop);
+  if (keep) out.keep = keep;
+  if (drop) out.drop = drop;
+  return out;
 }
 
 /** Whether a picture's settings hide part of it (cut to a shape, background removed, a color made see-through). */
@@ -52,7 +81,7 @@ export function bakedPart(fx: PictureFx | undefined): PictureFx | undefined {
 
 /** #rrggbb as [r, g, b] (black when it can't be read). */
 export function rgbOf(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  const m = typeof hex === 'string' ? /^#?([0-9a-f]{6})$/i.exec(hex.trim()) : null;
   if (!m) return [0, 0, 0];
   const v = parseInt(m[1], 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];

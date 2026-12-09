@@ -107,9 +107,11 @@ function style(): DocStyle {
 }
 
 /** A molfile, RXN, Marvin, Ketcher, CML or ChemDoodle file's text as a drawing, or null when it holds no structure. */
-function sceneDoc(format: ChemFormat, text: string): Doc | null {
+function sceneDoc(format: ChemFormat, text: string, lost?: { atoms: number }): Doc | null {
   const scene = readScene(format, text);
   if (!scene) return null;
+  // (said also when every atom had no place, so the file reads as holding no structure)
+  if (lost) lost.atoms = scene.leftOut ?? 0;
   // (a file's text: opened, or an SD file's record)
   const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
@@ -349,12 +351,13 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
     const f = fmt === 'mol' ? await flatten3D(t) : null;
-    const d = sceneDoc(fmt, f ? f.molblock : t);
+    const placeless = { atoms: 0 };
+    const d = sceneDoc(fmt, f ? f.molblock : t, placeless);
     if (d && f?.failed) notes.push(flatFailedNote(1, file));
+    const lost = d ? leftOutOf.get(d) : placeless.atoms;
+    if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
-      const lost = leftOutOf.get(d);
-      if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
       partial.push(...(narrowedOf.get(d) ?? []));
     } else which.push('its structure');
   }
@@ -414,7 +417,7 @@ function readStamps(snap: Snapshot): { stamp: () => string; bondStamp: () => str
  * matched by the atom it is bonded to and by what it holds (its map number, charge), not by being the next hydrogen, since
  * a dropped one can come before it on the same or another atom. Null where they don't line up, element by element and bond by bond.
  */
-function atomsIn(d: Doc, full: Doc): number[] | null {
+export function atomsIn(d: Doc, full: Doc): number[] | null {
   const have = [...full.atoms.values()];
   const plainH = (a: Atom) => a.z === 1 && !a.isotope;
   const sameH = (a: Atom, b: Atom) => (a.mapNo ?? 0) === (b.mapNo ?? 0) && a.charge === b.charge && (a.radical ?? null) === (b.radical ?? null);
@@ -433,20 +436,38 @@ function atomsIn(d: Doc, full: Doc): number[] | null {
   if (k < have.length) return null;
   const to = new Map<number, number>();
   for (const [i, a] of mine.entries()) if (at[i] !== undefined) to.set(a.id, at[i]!);
-  // (then each kept plain hydrogen: the first one not yet taken, between its neighbors in order, bonded as it is)
+  // (then each kept plain hydrogen: the first one not yet taken, between its neighbors in order, bonded as it is. Those
+  // bonded to atoms already placed go first; one whose neighbor is itself a kept plain hydrogen (H–H) waits for a second
+  // pass, and is then matched only to a hydrogen of the record bonded to an unplaced hydrogen, never to the dropped
+  // hydrogen of a CH3 that happens to come first, which an empty list of placed neighbors would also fit)
   const used = new Set<number>();
-  for (const [i, a] of mine.entries()) {
-    if (at[i] !== undefined) continue;
-    const lo = i > 0 ? place[i - 1]! : -1;
+  const taken = new Set<number>(at.filter((x): x is number => x !== undefined));
+  const later = (a: Atom) => d.neighbors(a.id).some((b) => !to.has(b.id));
+  const order = [...mine.keys()].filter((i) => at[i] === undefined);
+  for (const i of [...order.filter((i) => !later(mine[i])), ...order.filter((i) => later(mine[i]))]) {
+    const a = mine[i];
+    let lo = -1;
+    for (let j = i - 1; j >= 0; j--) if (place[j] !== undefined) { lo = place[j]!; break; }
     let hi = have.length;
-    for (let j = i + 1; j < mine.length; j++) if (place[j] !== undefined && !plainH(mine[j])) { hi = place[j]!; break; }
-    const near = d.neighbors(a.id).map((b) => to.get(b.id)).filter((x): x is number => x !== undefined);
+    for (let j = i + 1; j < mine.length; j++) if (place[j] !== undefined) { hi = place[j]!; break; }
+    const nb = d.neighbors(a.id);
+    const near = nb.map((b) => to.get(b.id)).filter((x): x is number => x !== undefined);
+    // (its neighbors not placed yet are kept plain hydrogens: the record's hydrogen must be bonded to as many hydrogens not yet taken)
+    const open = nb.length - near.length;
     const fits = [];
-    for (let j = lo + 1; j < hi; j++) if (plainH(have[j]) && !used.has(j) && near.every((n) => full.bondBetween(have[j].id, n))) fits.push(j);
+    // (a kept hydrogen bonded to nothing is a free one: it matches only a hydrogen of the record bonded to nothing)
+    const free = nb.length === 0;
+    for (let j = lo + 1; j < hi; j++) {
+      const h = have[j];
+      if (!plainH(h) || used.has(j) || !near.every((n) => full.bondBetween(h.id, n))) continue;
+      if (free && full.degree(h.id) !== 0) continue;
+      if (open && full.neighbors(h.id).filter((x) => plainH(x) && !taken.has(x.id)).length < open) continue;
+      fits.push(j);
+    }
     // (of those, the one that is the same hydrogen, its map number, charge and radical as read, which is why it was kept)
     const found = fits.find((j) => sameH(a, have[j])) ?? fits[0];
     if (found === undefined) return null;
-    used.add(found); place[i] = found; at[i] = have[found].id; to.set(a.id, have[found].id);
+    used.add(found); taken.add(have[found].id); place[i] = found; at[i] = have[found].id; to.set(a.id, have[found].id);
   }
   for (const b of d.bonds.values()) { const o = full.bondBetween(to.get(b.a1)!, to.get(b.a2)!); if (!o || o.order !== b.order) return null; }
   return at as number[];
@@ -663,7 +684,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
-    case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
+    case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));

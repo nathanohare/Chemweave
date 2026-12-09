@@ -1590,6 +1590,23 @@ export class Deck {
     });
   }
 
+  /**
+   * Take back `step`, the newest step and one of the deck's own, as if it had never been made, with
+   * nothing to redo (Cancel in the Add Section window). False, with nothing changed, when it is not
+   * the newest.
+   */
+  dropStep(step: object | undefined): boolean {
+    const e = this.undoList[this.undoList.length - 1];
+    if (!step || e !== step || e.kind !== 'deck') return false;
+    this.undoList.pop();
+    this.showSlide(e.slide);
+    e.undo();
+    this.edits--;
+    if (this.view) this.syncView();
+    this.onChange();
+    return true;
+  }
+
   canUndo(): boolean { return this.undoList.length > 0; }
   canRedo(): boolean { return this.redoList.length > 0; }
   /** Developer ▸ Command Log: the newest undo step, to count the steps a command makes (stepsSince). */
