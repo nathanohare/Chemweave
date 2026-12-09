@@ -246,7 +246,17 @@ function groupAt(RDKit: any, g: Graph, t: number, s: number, stop: Set<number>, 
   const fm = readMol(RDKit, subJson(g, frag, [{ atom: { z: 0, impHs: 0 }, bondTo: s, bo: bond?.bo ?? 1 }]));
   const smiles: string = fm ? fm.get_smiles() : '';
   fm?.delete();
-  return { row: table.get(smiles) ?? table.get(smiles.replace(/[/\\]/g, '')) ?? -1, smiles };
+  const row = table.get(smiles) ?? table.get(smiles.replace(/[/\\]/g, ''));
+  if (row !== undefined || !smiles.includes('@')) return { row: row ?? -1, smiles };
+  // the table's groups have no atom stereo: a drawn [C@H](C)O is CH(OH)Me, written again without it
+  return { row: table.get(withoutAtomStereo(RDKit, smiles)) ?? -1, smiles };
+}
+
+/** A SMILES written again without its @/@@ marks (and E/Z marks), canonical; '' when it can't be read. */
+function withoutAtomStereo(RDKit: any, smiles: string): string {
+  const m = readMol(RDKit, smiles.replace(/@+/g, '').replace(/[/\\]/g, ''));
+  if (!m) return '';
+  try { return m.get_smiles(); } finally { m.delete(); }
 }
 
 /** Isotope numbers of a molecule's atoms (from its molfile, or SMILES [2*]). */

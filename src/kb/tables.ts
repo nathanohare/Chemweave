@@ -331,7 +331,7 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 }
 
 /** The rows as tab-separated text with a header line: to paste into a sheet, a Word table or Excel. */
-export function tableTsv(t: KbTable, rows: RowMatch[]): string {
+export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
   // a number with a typographic minus pastes as text: in a numeric column it goes as a plain one
   // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number
@@ -342,12 +342,13 @@ export function tableTsv(t: KbTable, rows: RowMatch[]): string {
     const e = /^(−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
     return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
   };
-  const block = (columns: KbColumn[], rs: RowMatch[]) => {
-    const cols = columns.filter((c) => !c.hidden && !c.picture);
+  // (`order`: the columns in the order the window shows them, by table part)
+  const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
+    const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
     return [cols.map((c) => c.label).join('\t'), ...rs.map((m) => cols.map((c) => cell(c, m.row[c.key])).join('\t'))].join('\n');
   };
   // a table in parts: each part under its title, a blank line between
-  if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs)}`).join('\n\n');
+  if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs, p.key)}`).join('\n\n');
   return block(t.columns, rows);
 }
 
