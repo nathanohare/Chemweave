@@ -55,7 +55,7 @@ describe('Isotope pattern ▸ huge formulas', () => {
 
 describe('Predicted 1H NMR ▸ H-F couplings', () => {
   it('keeps the meta H-F coupling through an ortho carbon that carries no H (2-fluorotoluene H3)', () => {
-    // fluorobenzene: 4J(H,F) meta about 5.7 Hz ("Fluorine coupling constants", Progress in Nuclear
+    // fluorobenzene: 4J(H,F) meta about 5.5-5.7 Hz ("Fluorine coupling constants", Progress in Nuclear
     // Magnetic Resonance Spectroscopy 1976, 10, 83, doi:10.1016/0079-6565(76)80001-5)
     // F0, ring C1 (C-F) to C6, CH3 7 on C2
     const C = (h: number, arom = true) => ({ el: 'C', arom, h });
@@ -69,6 +69,32 @@ describe('Predicted 1H NMR ▸ H-F couplings', () => {
     expect(hf(3)?.j).toBeLessThan(7);
     // and H5 stays meta through C6
     expect(hf(5)?.j).toBeGreaterThan(4);
+  });
+});
+
+describe('Predicted 1H NMR ▸ H-F couplings across a ring fusion', () => {
+  const hfOf = (smiles: string) => {
+    const m = RDKit.get_mol(smiles);
+    try {
+      const g = namerGraph(m) as unknown as JGraph;
+      return (a: number) => predictCouplings(g).find((c) => c.kind.startsWith('HF') && ((c.a === a && c.b === 0) || (c.a === 0 && c.b === a)));
+    } finally { m.delete(); }
+  };
+
+  it('gives no meta H-F coupling to the peri H8 of 1-fluoronaphthalene', () => {
+    // F0, C1, C2, C3, C4, C4a, C5, C6, C7, C8 (9), C8a: H8 is three bonds from C1 by way of the
+    // fusion carbon C8a, in the other ring; H3 is meta in the F's own ring ("Fluorine coupling
+    // constants", Prog. Nucl. Magn. Reson. Spectrosc. 1976, 10, 83: about 5.5-5.7 Hz in fluorobenzene)
+    const hf = hfOf('Fc1cccc2ccccc12');
+    expect(hf(9)?.kind).not.toBe('HF-meta');
+    expect(hf(3)?.kind).toBe('HF-meta');
+  });
+
+  it('gives no meta H-F coupling to the N-H of 7-fluoroindole', () => {
+    // F0, C7, C6, C5, C4, C3a, C3, C2, N1 (8), C7a: the N-H is reached only across the fusion carbon C7a
+    const hf = hfOf('Fc1cccc2cc[nH]c12');
+    expect(hf(8)).toBeUndefined();
+    expect(hf(3)?.kind).toBe('HF-meta');
   });
 });
 
