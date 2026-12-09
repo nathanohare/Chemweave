@@ -15,6 +15,7 @@ import type { Selection } from '../editor/editor';
 import { units } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
+import { scaleOwnWidths } from '../style';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
@@ -123,7 +124,16 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[]): void {
     const s = d.style;
     d.style = { ...s, bondLength: s.bondLength * k, lineWidth: s.lineWidth * k, boldWidth: s.boldWidth * k, marginWidth: s.marginWidth * k, hashSpacing: s.hashSpacing * k, labelSize: s.labelSize * k, captionSize: s.captionSize * k };
   }
-  for (const a of [...d.atoms.values()]) d.updateAtom(a.id, at(a.x, a.y));
+  // (a structure's own widths, read from a file or set by hand, go with the window as the style's do)
+  // (and a 3-D place kept with an atom, and its depth, as Scale and a move take them)
+  for (const a of [...d.atoms.values()]) {
+    const q = a.xyz && at(a.xyz[0], a.xyz[1]);
+    d.updateAtom(a.id, {
+      ...at(a.x, a.y), ...(scaled && a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
+      ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(scaled && a.depth !== undefined ? { depth: a.depth * k } : {}),
+    });
+  }
+  if (scaled) for (const b of [...d.bonds.values()]) { const own = scaleOwnWidths(b, k); if (Object.keys(own).length) d.updateBond(b.id, own); }
   for (const c of [...d.captions.values()]) {
     const base = c.ph ? d.textStyles?.[c.ph]?.size : undefined;
     d.updateCaption(c.id, {

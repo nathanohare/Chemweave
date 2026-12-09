@@ -3197,6 +3197,7 @@ dialog.cf-manage button:disabled:hover { filter: none; }
   border-radius: var(--r-tab);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
 }
+.update-box[hidden] { display: none; }
 .update-box p { margin: 0; white-space: pre-line; }
 .update-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .whats-new-list { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; }

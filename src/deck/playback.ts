@@ -1018,11 +1018,13 @@ export class Player {
   set cover(f: (() => void) | null) {
     this.coverWith = f;
     this.hideMedia(!!f);
+    if (!f) this.dropBehind();
   }
 
   /** The show stops: everything moving, and every sound, stops with it. */
   stop(): void {
     this.halt(false);
+    this.dropBehind();
     for (const v of this.carried) this.drop(v);
     this.carried = [];
   }
@@ -1706,6 +1708,8 @@ export class Player {
 
   /** The first slide of the show. */
   get first(): number { return this.order ? this.order[0] ?? 0 : this.deck.firstShown(); }
+  /** The last place in a custom show's order (End goes there), or undefined with no order. */
+  get lastPos(): number | undefined { return this.order?.length ? this.order.length - 1 : undefined; }
   /** The last slide of the show. */
   get last(): number { return this.order ? this.order[this.order.length - 1] ?? 0 : Math.max(0, this.deck.shownBefore(this.deck.slides.length)); }
 
@@ -1884,10 +1888,38 @@ export class Player {
     this.raf = requestAnimationFrame(tick);
   }
 
+  /** Where the slide is painted while a black or white screen covers the show (it goes on behind it). */
+  private behind: HTMLCanvasElement | null = null;
+
+  /** Lets the canvas painted behind the screen go (its memory too) once nothing moves under it. */
+  private dropBehind(): void {
+    if (!this.behind) return;
+    this.behind.width = 0;
+    this.behind.height = 0;
+    this.behind = null;
+  }
+
   paint(): void {
-    if (this.coverWith) { this.coverWith(); return; }
+    const cover = this.coverWith;
+    if (cover) {
+      // the show goes on behind the screen: a transition or animation under way is played into a
+      // canvas of its own, so it ends (and the loop stops) as it would, and then the screen is painted
+      if (!this.moving) { this.dropBehind(); cover(); return; }
+      const b = (this.behind ??= document.createElement('canvas'));
+      if (b.width !== this.canvas.width || b.height !== this.canvas.height) { b.width = this.canvas.width; b.height = this.canvas.height; }
+      const bctx = b.getContext('2d');
+      if (bctx) this.paintOn(bctx);
+      // (the move ended there: its canvas goes)
+      if (!this.moving) this.dropBehind();
+      cover();
+      return;
+    }
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
+    this.paintOn(ctx);
+  }
+
+  private paintOn(ctx: CanvasRenderingContext2D): void {
     const now = performance.now();
     const m = this.moving;
     if (m?.kind === 'transition') {

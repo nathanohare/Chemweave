@@ -646,6 +646,45 @@ export class SlideList {
     return list.length ? list : [deck.index];
   }
 
+  /**
+   * The slide a row down (1) or up (-1) in the grid, as it shows: the slides showing, by the rows
+   * they are laid out on, or (not laid out, as in tests) `perRow` to a row with each section's
+   * heading on a row of its own (a folded section's slides are passed over). Null at the top or
+   * bottom row. From a slide in a folded section (not showing), the nearest slide showing that way.
+   */
+  private rowStep(perRow: number, d: 1 | -1): number | null {
+    const deck = this.deck!;
+    const rows: number[][] = [];
+    let row: number[] = [];
+    const laid = this.items.some((it) => !!it && it.offsetHeight > 0);
+    if (laid) {
+      // (grouped by where each slide is laid out, as the All Slides grid of the slide show is)
+      let top = NaN;
+      deck.slides.forEach((_, i) => {
+        const it = this.items[i];
+        if (!it) return;
+        if (row.length && Math.abs(it.offsetTop - top) > 1) { rows.push(row); row = []; }
+        if (!row.length) top = it.offsetTop;
+        row.push(i);
+      });
+    } else {
+      const starts = new Set(this.heads.map((h) => h.start));
+      deck.slides.forEach((_, i) => {
+        if ((starts.has(i) || row.length >= perRow) && row.length) { rows.push(row); row = []; }
+        if (this.items[i]) row.push(i);
+      });
+    }
+    if (row.length) rows.push(row);
+    const r = rows.findIndex((x) => x.includes(deck.index));
+    if (r < 0) {
+      // the slide showing is in a folded section: the nearest slide that shows, that way
+      for (let i = deck.index + d; i >= 0 && i < deck.slides.length; i += d) if (this.items[i]) return i;
+      return null;
+    }
+    const to = rows[r + d];
+    return to ? to[Math.min(rows[r].indexOf(deck.index), to.length - 1)] : null;
+  }
+
   private onKey(e: KeyboardEvent): void {
     const deck = this.deck;
     if (!deck) return;
@@ -670,8 +709,8 @@ export class SlideList {
     const ctrl = e.ctrlKey || e.metaKey;
     if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === 'ArrowDown' && perRow === 1)) step(1);
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp' || (e.key === 'ArrowUp' && perRow === 1)) step(-1);
-    else if (e.key === 'ArrowDown') go(deck.index + perRow);
-    else if (e.key === 'ArrowUp') go(deck.index - perRow);
+    else if (e.key === 'ArrowDown') { const to = this.rowStep(perRow, 1); if (to !== null) go(to); }
+    else if (e.key === 'ArrowUp') { const to = this.rowStep(perRow, -1); if (to !== null) go(to); }
     else if (e.key === 'Home') go(0);
     else if (e.key === 'End') go(deck.slides.length - 1);
     else if (e.key === 'Delete' || e.key === 'Backspace') this.hooks.remove(this.pickedList());
@@ -716,7 +755,7 @@ export class SlideList {
    * Where a drop at this point goes: before slide `at` (counted in the full list), or onto a
    * section's heading (its slides then go at the start of that section).
    */
-  private dropAt(x: number, y: number, end = false): { at: number; section?: number; mark: { x: number; y: number; vertical: boolean } } {
+  private dropAt(x: number, y: number, end = false): { at: number; section?: number; into?: number; mark: { x: number; y: number; vertical: boolean } } {
     const deck = this.deck!;
     const lr = this.list.getBoundingClientRect();
     const local = (px: number, py: number) => ({ x: px - lr.left + this.list.scrollLeft, y: py - lr.top + this.list.scrollTop });
@@ -742,12 +781,15 @@ export class SlideList {
     });
     if (!best) return { at: deck.slides.length, mark: { ...local(lr.left, lr.top), vertical: false } };
     const { i, r } = best as { i: number; r: DOMRect };
+    // (the slides go into the section of the slide they are dropped beside: dropped just above a
+    // section's first slide, into that section, not at the end of the one before)
+    const into = deck.slides[i]?.section;
     if (this.grid || across) {
       const after = x > r.left + r.width / 2;
-      return { at: after ? i + 1 : i, mark: { ...local(after ? r.right + 6 : r.left - 6, r.top), vertical: true } };
+      return { at: after ? i + 1 : i, into, mark: { ...local(after ? r.right + 6 : r.left - 6, r.top), vertical: true } };
     }
     const after = y > r.top + r.height / 2;
-    return { at: after ? i + 1 : i, mark: { ...local(r.left, after ? r.bottom + 4 : r.top - 4), vertical: false } };
+    return { at: after ? i + 1 : i, into, mark: { ...local(r.left, after ? r.bottom + 4 : r.top - 4), vertical: false } };
   }
 
   private onDragOver(e: DragEvent, end = false): void {
@@ -796,7 +838,7 @@ export class SlideList {
     // the position among the slides that stay put
     const to = d.at - from!.filter((i) => i < d.at).length;
     const slides = from!.map((i) => deck.slides[i]);
-    deck.move(from!, to, d.section);
+    deck.move(from!, to, d.section ?? d.into);
     // the moved slides stay picked, in their new places
     const moved = new Set(slides.map((s) => deck.slides.indexOf(s)));
     // (a Shift-click next ranges from where they are now, not from where they were)
