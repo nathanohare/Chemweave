@@ -232,9 +232,9 @@ describe('Hammett constants and Joback groups', () => {
   });
 
   // Hammett constants from Table I of "A survey of Hammett substituent constants and resonance and
-  // field parameters", Chem. Rev. 1991, 91, 165, doi:10.1021/cr00002a004: CONH2 σp 0.36, COMe σp
-  // 0.50, Me σm −0.07. σ is defined by the ionization of benzoic acids in water at 25 °C (ρ = 1,
-  // benzoic acid pKa 4.20), so a benzoic acid's pKa is 4.20 − Σσ.
+  // field parameters", Chem. Rev. 1991, 91, 165, doi:10.1021/cr00002a004: CONH2 σm 0.28 and
+  // σp 0.36, COMe σp 0.50, Me σm −0.07 and σp −0.17. σ is defined by the ionization of benzoic
+  // acids in water at 25 °C (ρ = 1, benzoic acid pKa 4.20), so a benzoic acid's pKa is 4.20 − Σσ.
   it('a pyridone ring NH is no pyridine-type N and its C=O counts as an amide group (vinylogous amide)', () => {
     const acid = (smiles: string) => estimatePka(jsonOf(smiles)).find((s) => s.group === 'carboxylic acid')!.pka;
     // 6-oxo-1,6-dihydropyridine-3-carboxylic acid: the C=O para to the acid (σp of CONH2), the NH
@@ -242,6 +242,11 @@ describe('Hammett constants and Joback groups', () => {
     expect(Math.abs(acid('OC(=O)c1ccc(=O)[nH]c1') - (4.2 - 0.36))).toBeLessThan(0.05);
     // the N-methyl pyridone: the same C=O, and a methyl meta on the ring N: 4.20 − 0.36 + 0.07 = 3.91
     expect(Math.abs(acid('OC(=O)c1ccc(=O)n(C)c1') - (4.2 - 0.36 + 0.07))).toBeLessThan(0.05);
+    // 2-oxo-1,2-dihydropyridine-4-carboxylic acid: the C=O meta to the acid (σm of CONH2 0.28), the
+    // NH para adds nothing: 4.20 − 0.28 = 3.92 (counted as an aza N and an ether O it was 3.2)
+    expect(Math.abs(acid('OC(=O)c1cc(=O)[nH]cc1') - (4.2 - 0.28))).toBeLessThan(0.05);
+    // its N-methyl: a methyl para on the ring N (σp of Me −0.17): 4.20 − 0.28 + 0.17 = 4.09
+    expect(Math.abs(acid('OC(=O)c1cc(=O)n(C)cc1') - (4.2 - 0.28 + 0.17))).toBeLessThan(0.05);
     // pyridine's ring N still counts: isonicotinic acid is no benzoic acid
     expect(acid('OC(=O)c1ccncc1')).not.toBe(acid('OC(=O)c1ccccc1'));
     expect(estimatePka(jsonOf('c1ccncc1')).find((s) => s.kind === 'base')?.group).toBe('pyridine N');
