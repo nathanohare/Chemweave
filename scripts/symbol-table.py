@@ -26,7 +26,7 @@ alias = {
  '↑':'gas evolved up arrow','↓':'precipitate down arrow','↻':'clockwise','↺':'counterclockwise','↯':'lightning electrolysis','⊥':'perpendicular','∥':'parallel',
  '∝':'proportional','≪':'much less','≫':'much greater','∠':'angle','ß':'sharp s eszett','ø':'o slash','æ':'ae ash','œ':'oe ligature','ϑ':'theta variant','ϕ':'phi variant','ς':'final sigma',
 }
-american = {'anticlockwise': 'counterclockwise', 'litre': 'liter', 'maths': 'math'}
+american = {'anticlockwise': 'counterclockwise', 'litre': 'liter', 'maths': 'math', 'lamda': 'lambda'}
 seen=set(); out=[]
 for key,title,chars in cats:
   for ch in chars:
@@ -35,12 +35,19 @@ for key,title,chars in cats:
     n = n.replace('greek small letter ','').replace('greek capital letter ','capital ') if key=='greek' else n
     a = alias.get(ch,'')
     words=[]
-    # (American spelling, as everything the app shows: Unicode's own names say anticlockwise)
-    for w in (n+' '+a).split():
+    # (American spelling, as everything the app shows: Unicode's own names say anticlockwise and lamda)
+    for w in n.split():
       w = american.get(w, w)
       if w not in words: words.append(w)
+    # the words chemists look for, and Unicode's own spelling, are found but not shown
+    keys=[]
+    # (British spellings are left out even here: the table stays in American spelling, as the app's text)
+    for w in a.split() + n.split():
+      if w in ('anticlockwise', 'litre', 'maths'): continue
+      if w not in words and w not in keys: keys.append(w)
     # (℃ and ℉ are listed as the degree sign and the letter, which ChemDraw files keep)
-    out.append([{'℃': '°C', '℉': '°F'}.get(ch, ch), ' '.join(words), key])
+    if not words: words, keys = keys, []
+    out.append([{'℃': '°C', '℉': '°F'}.get(ch, ch), ' '.join(words), key] + ([' '.join(keys)] if keys else []))
 
 lines=["// Characters for Insert > Symbol, by group, with their Unicode names (written out by scripts/symbol-table.py",
 "// from Python's unicodedata, plus the words chemists look for: degree, angstrom, equilibrium).",
@@ -48,8 +55,10 @@ lines=["// Characters for Insert > Symbol, by group, with their Unicode names (w
 "// the letter, as ChemDraw keeps them (its fonts have no ℃ or ℉).","",
 "/** The groups, in the order the window lists them. */",
 "export const SYMBOL_GROUPS: { id: string; title: string }[] = " + json.dumps([{'id':k,'title':t} for k,t,_ in cats], ensure_ascii=False).replace('"id"','id').replace('"title"','title').replace('"',"'") + ";",
-"","/** [character, name, group]. */","export const SYMBOL_TABLE: [string, string, string][] = ["]
-for ch,n,k in out:
-  lines.append("  [" + json.dumps(ch, ensure_ascii=False).replace("'", "\\'").replace('"',"'") + ", '" + n.replace("'","\\'") + "', '" + k + "'],")
+"","/** [character, name, group, words it is also found by (not shown)]. */","export const SYMBOL_TABLE: [string, string, string, string?][] = ["]
+for row in out:
+  ch,n,k = row[:3]
+  more = (", '" + row[3].replace("'","\\'") + "'") if len(row) > 3 else ''
+  lines.append("  [" + json.dumps(ch, ensure_ascii=False).replace("'", "\\'").replace('"',"'") + ", '" + n.replace("'","\\'") + "', '" + k + "'" + more + "],")
 lines.append("];")
 open(__import__('os').path.join(__import__('os').path.dirname(__file__), '..', 'src', 'text', 'symbol-table.ts'),'w').write('\n'.join(lines)+'\n')

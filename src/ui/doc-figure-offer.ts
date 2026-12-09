@@ -97,7 +97,12 @@ export async function makeFigures(f: DocFile, ps: Proposal[]): Promise<DocText> 
         const pl = lay.objects.find((x) => x.id === id);
         if (o?.kind !== 'drawing' || !pl) continue;
         const centre = { x: box.x1 + (pl.x + pl.w / 2 - placed.x) / k, y: box.y1 + (pl.y + pl.h / 2 - placed.y) / k };
-        insertDrawing(d, structureDoc(o.contents, style), centre, 'Convert Structure to Figure');
+        // (insertDrawing centres its atoms' bounds; the page placed the drawn picture, labels and
+        // all, so a label that reaches further on one side (CO2Et) moves the atoms by the difference)
+        const src = structureDoc(o.contents, style);
+        const own = figures.record(o.contents, style).pic?.box, b = src.bounds();
+        if (own && b) { centre.x += (b.x1 + b.x2 - own.x1 - own.x2) / 2; centre.y += (b.y1 + b.y2 - own.y1 - own.y2) / 2; }
+        insertDrawing(d, src, centre, 'Convert Structure to Figure');
         gone.push(id);
       }
       contents = d.contents();
@@ -139,6 +144,8 @@ export class FigureOffer {
 
   constructor(pane: HTMLElement, private hooks: {
     view(): DocView; apply(t: DocText, kind: string): void; redraw(): void; flash(msg: string): void;
+    /** Every pane showing the document (View ▸ Split: two), each of which shows the preview; the active one (view) when not given. */
+    views?(): DocView[];
     /** Settings ▸ Preferences: offer on opening a document at all (true unless turned off). */
     allowed?(): boolean;
   }) {
@@ -229,10 +236,10 @@ export class FigureOffer {
     this.bar.hidden = false;
   }
 
-  /** The preview on the pages (each view draws it over everything). */
+  /** The preview on the pages (each view draws it over everything): in every pane, so one clicked while it shows (View ▸ Split) shows it too, and closing it takes it off both. */
   private paint(): void {
-    const v = this.hooks.view();
-    v.proposals = this.proposals?.map((p, i) => ({ rect: p.rect, on: p.on, label: `Figure ${i + 1}${p.ids.length > 1 ? ` · ${p.ids.length} structures` : ''}` })) ?? null;
+    const shown = this.proposals?.map((p, i) => ({ rect: p.rect, on: p.on, label: `Figure ${i + 1}${p.ids.length > 1 ? ` · ${p.ids.length} structures` : ''}` })) ?? null;
+    for (const v of new Set([...(this.hooks.views?.() ?? []), this.hooks.view()])) v.proposals = shown;
     this.hooks.redraw();
   }
 
