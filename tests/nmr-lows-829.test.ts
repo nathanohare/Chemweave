@@ -249,6 +249,27 @@ describe('Analysis panel ▸ estimates and analysis', () => {
     // chlorobenzene C6H5Cl: Cl 35.45 / 112.56 = 31.50 % (IUPAC standard atomic weights, abridged)
     expect(text).toMatch(/Cl, 31\.5\d/);
   });
+
+  const eaText = async (smiles: string, formula: string) => {
+    const { analysisRuns } = await import('../src/ui/analysis-panel');
+    const m = RDKit.get_mol(smiles);
+    const props = panelProps(RDKit, m);
+    const d = JSON.parse(m.get_descriptors());
+    m.delete();
+    return analysisRuns('ea', { formula, exact: d.exactmw, mw: d.amw, charge: 0, smiles, props }, '[M+H]+')!.map((x) => x.text).join('');
+  };
+
+  it('reports phosphorus in an elemental analysis that has C and H too', async () => {
+    // triethylphosphine oxide C6H15OP, IUPAC standard atomic weights (abridged: C 12.011, H 1.008,
+    // O 15.999, P 30.974): M 134.159, P 30.974 / 134.159 = 23.09 %
+    expect(await eaText('CCP(=O)(CC)CC', 'C6H15OP')).toContain('Anal. Calcd for C6H15OP: C, 53.72; H, 11.27; P, 23.09.');
+  });
+
+  it('reports a 13C-labeled carbon under C at its nuclide mass', async () => {
+    // acetic acid-2-13C: 13C 13.00335 u (AME2020 atomic mass evaluation), with C 12.011, H 1.008,
+    // O 15.999: M 61.044, C 25.014 / 61.044 = 40.98 %, H 4.032 / 61.044 = 6.61 %
+    expect(await eaText('[13CH3]C(=O)O', 'C2H4O2')).toContain(': C, 40.98; H, 6.61.');
+  });
 });
 
 describe('NMR panel ▸ confidence marks and the Spectrum window', () => {
