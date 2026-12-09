@@ -2881,6 +2881,12 @@ export class Editor {
     });
     this.changed();
     const subs = vr.subs.length > 0;
+    // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)
+    if (this.tabPickedNow()) {
+      if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. ] goes on, [ goes back.`;
+      if (view === 'flat') return 'Drawn flat. \\: chair.';
+      return `${RING_VIEW_NAMES[view]}. ${subs ? '] walks the ring round, [ goes back, ' : ''}\\ draws it flat.`;
+    }
     if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. Tab goes on, [ goes back, Shift+Tab flips the chair.`;
     if (view === 'flat') return 'Drawn flat. Tab or \\: chair.';
     const name = RING_VIEW_NAMES[view];
@@ -2894,7 +2900,7 @@ export class Editor {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
     // a structure picked with Tab: Tab and Shift+Tab go on to the next or previous structure
     // (Select the Previous Structure); [, ] and \ still act on its ring
-    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPickedNow()) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;
@@ -2909,6 +2915,8 @@ export class Editor {
   }
   /** The structure Tab last picked (its atoms, sorted), so Tab again goes on to the next. */
   private tabPicked: string | null = null;
+  /** Is the selection still the structure Tab last picked? */
+  private tabPickedNow(): boolean { return this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(','); }
 
   /** The selected labels Expand Label can draw out: ligands on a metal (by template) and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {

@@ -336,3 +336,32 @@ describe('Aligning a hapto ligand', () => {
     expect(units(doc, all, m)).toHaveLength(1);
   });
 });
+
+describe('Ring keys on a ring picked with Tab', () => {
+  it('Ring keys on a ring picked with Tab ▸ the message does not offer Tab or Shift+Tab for the ring', async () => {
+    const { Editor } = await import('../src/editor/editor');
+    const { Renderer } = await import('../src/render/renderer');
+    window.requestAnimationFrame = () => 0;
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ring: number[] = [];
+    doc.edit('build', () => {
+      for (let k = 0; k < 6; k++) { const t = (-90 + 60 * k) * Math.PI / 180; ring.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id); }
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+    });
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay); document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.paused = true;
+    Object.assign(ed, { measure: () => plainMeasure(doc), fullMeasure: () => plainMeasure(doc) });
+    // picked with Tab (Select the Next Structure), then a ring key acts on it
+    expect(ed.selectNextStructure(1)).toBe(true);
+    const picked = ed.ringStep('chair');
+    expect(picked).not.toMatch(/Tab/);
+    expect(picked).toContain('draws it flat');
+    // chosen another way (the whole drawing selected by hand), Tab does go on with the ring
+    ed.sel.atoms = new Set([...doc.atoms.keys()].slice(0, 6));
+    (ed as unknown as { tabPicked: string | null }).tabPicked = null;
+    expect(ed.ringStep('chair')).toMatch(/Tab/);
+  });
+});
