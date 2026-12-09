@@ -18,7 +18,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -1857,6 +1857,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const things: Partial<Record<Kind, Map<number, { piece?: number }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
+  // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
+  renameOldTorsionCharts(doc.shapes.values());
   const orig = new Map<string, Entity>();
   // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
   const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };

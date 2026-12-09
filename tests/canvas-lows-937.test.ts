@@ -394,19 +394,51 @@ describe('Settings that change how labels are drawn', () => {
   });
 
   /**
-   * A function of main.ts run with the names it uses taken from `deps` and every other name of the app a harmless
-   * stand-in (anything read from it, called or assigned is accepted), so a settings function that touches
-   * the whole app can be run for the few things a test looks at.
+   * A function of main.ts run with the names it uses taken from `deps`, and the other names of the app
+   * listed in `standIns` each a harmless stand-in (anything read from it, called or assigned is accepted),
+   * so a settings function that touches the whole app can be run for the few things a test looks at.
+   * Any other name of the app it reaches is an error: a change to the function that makes it use
+   * something new shows here, rather than being quietly stood in for.
    */
-  function runWithStandIns<T>(src: string, name: string, deps: Record<string, unknown>): T {
+  function runWithStandIns<T>(src: string, name: string, deps: Record<string, unknown>, standIns: readonly string[]): T {
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     const stand: unknown = new Proxy(function () {}, { get: (_t, k) => (k === 'then' ? (done?: (v: unknown) => unknown) => Promise.resolve().then(() => done?.(undefined)) : k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? () => ({ next: () => ({ done: true, value: undefined }) }) : typeof k === 'symbol' ? undefined : stand), apply: () => stand, construct: () => stand as object, set: () => true });
+    const allowed = new Set(standIns);
     const scope = new Proxy({}, {
       has: (_t, k) => typeof k === 'string' && (k in deps || !(k in globalThis)),
-      get: (_t, k) => (typeof k === 'string' && k in deps ? deps[k] : k === Symbol.unscopables ? undefined : stand),
+      get: (_t, k) => {
+        if (k === Symbol.unscopables) return undefined;
+        if (typeof k !== 'string') return undefined;
+        if (k in deps) return deps[k];
+        if (allowed.has(k)) return stand;
+        throw new Error(`${name} uses ${k}, which the test neither passes in nor lists as a stand-in`);
+      },
     });
     return new Function('scope', `with (scope) { ${js}; return ${name}; }`)(scope) as T;
   }
+  /** The names of the app drawingPreferences and applySettings reach that the tests below need nothing from. */
+  const PREF_STAND_INS = [
+    'ALKYL_LOOK_CHOICES', 'ARROW_GAP_MAX', 'BOND_END_CHOICES', 'FOCAL_LOOKS', 'LENGTH_UNITS', 'alkylPrefs', 'arrowGap',
+    'arrowGaps', 'axialStyle', 'chiralPrefs', 'labelTips', 'linkLook', 'matchStructure', 'parseAlkylLook',
+    'refreshKeys', 'setFocalDefault', 'setWarnLook', 'showArrowProducts', 'showGroupTips', 'showHelicity',
+    'storeSettings', 'straightenLinear'
+  ];
+  const APPLY_STAND_INS = [
+    '$', 'addNicknames', 'alkylPrefs', 'applyModeColours', 'applyRibbons', 'applySlidePanes', 'applySplitWidth',
+    'arrowGaps', 'autoFoldRibbon', 'chemPanes', 'chemText', 'chiralPrefs', 'dark', 'docBoxPrefs', 'docMode',
+    'docPagePrefs', 'docRead', 'docRulerPrefs', 'electronPrefs', 'favoriteStrips', 'formulaBarPrefs', 'guidesOn',
+    'haptoLook', 'iPadApp', 'keymap', 'labelPrefs', 'liveLink', 'livePrefs', 'matchStructure', 'modeColours',
+    'modeStyles', 'ownNicknames', 'ownStyles', 'parseDocPins', 'placeSidePanel', 'placeTabs', 'placeTextBar',
+    'placeTitleBar', 'quickBar', 'refreshDistributeTips', 'refreshKeys', 'renderRecent', 'ribbonChosen', 'rulerPrefs',
+    'setAnalysisPrefs', 'setAppTheme', 'setDensity', 'setFocalDefault', 'setIconLook', 'setIconSet', 'setMenusInFile',
+    'setMotion', 'setNewDocDesign', 'setOneColumnTools', 'setOrient', 'setPageLook', 'setPalettes',
+    'setPreferredStyle', 'setReviewAuthor', 'setRibbonCollapsed', 'setRibbonLook', 'setSchemePrefs', 'setShadows',
+    'setShapesInk', 'setToolCells', 'setToolboxScale', 'setTouchMode', 'setTypingPrefs', 'setUiScale', 'setWarnLook',
+    'sheetMode', 'showAllRoles', 'showArrowProducts', 'showAssistantMenu', 'showChemPanes', 'showDark', 'showDevTools',
+    'showGroupTips', 'showGuides', 'showHelicity', 'showScrollBars', 'showToolTips', 'siPreviewPrefs', 'slideLook',
+    'slidePanes', 'smilesPrefs', 'straightenLinear', 'styleNamed', 'tickAutoSave', 'tickMethylStyle', 'tickToolboxes',
+    'toolboxes', 'unitPrefs', 'useOwnTemplates', 'withoutRetired', 'ws'
+  ];
   const stand: unknown = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? () => ({ next: () => ({ done: true }) }) : typeof k === 'symbol' ? undefined : stand), apply: () => stand, set: () => true });
   const looks = [{ value: 'plain' }, { value: 'boxed' }];
 
@@ -420,7 +452,7 @@ describe('Settings that change how labels are drawn', () => {
       doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
       renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
       parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, depthShadePrefs: { on: false }, chemText: {},
-    });
+    }, PREF_STAND_INS);
     // nothing changed: the tiles are left alone
     answer.haptoDeloc = 'false';
     answer.mapLook = 'plain';
@@ -448,12 +480,19 @@ describe('Settings that change how labels are drawn', () => {
     expect(doc.allDirty).toBe(false);
   });
 
+  it('Settings that change how labels are drawn ▸ the stand-ins refuse a name of the app that is not listed', () => {
+    const run = runWithStandIns<() => unknown>('function f() { listed.x = 1; return notListed(); }', 'f', {}, ['listed']);
+    expect(() => run()).toThrow('f uses notListed');
+    // (and names of the page, such as Math, are the page's own)
+    expect(runWithStandIns<() => number>('function g() { return Math.max(1, 2); }', 'g', {}, [])()).toBe(2);
+  });
+
   it('Settings that change how labels are drawn ▸ loaded settings drop the painted tiles', () => {
     const doc = new Doc();
     const mapLookPrefs = { look: 'plain', custom: {} };
     const run = runWithStandIns<(s: unknown) => void>(mainBody('function applySettings('), 'applySettings', {
       doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, depthShadePrefs: {}, focalPrefs: {},
-    });
+    }, APPLY_STAND_INS);
     doc.allDirty = false;
     // (every other setting is whatever the stand-in gives)
     const own: Record<string, unknown> = { mapLook: 'boxed', mapBox: { fill: '#fff' }, bondEnds: 2, depthShade: {}, focal: {} };

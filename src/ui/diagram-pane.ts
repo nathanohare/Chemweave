@@ -8,7 +8,7 @@
 import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
-import { labelParts, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
+import { isTsLabel, labelParts, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
 import { HARTREE } from '../chem/qm-output';
 import { GEL_LOOKS, TLC_LOOKS, type PlateData } from '../design/plates';
 import {
@@ -153,7 +153,7 @@ function nextEnergySpecies(d: EnergyData, pathIdx: number): { label: string; g: 
   const existing = new Set(pts.map((p) => p.label.trim()).filter(Boolean));
   const shown = pts.filter((p) => p.g !== null && isFinite(p.g));
   const last = shown[shown.length - 1];
-  const lastIsPeak = !!last && /‡/.test(last.label);
+  const lastIsPeak = !!last && isTsLabel(last.label);
   let label = `Species ${pts.length + 1}`;
   if (!lastIsPeak) {
     if (!existing.has('TS‡') && ![...existing].some((s) => /^TS\d*‡$/.test(s))) label = 'TS‡';
@@ -476,12 +476,19 @@ export class DiagramPane {
       return;
     }
 
+    // (a radio button in the pane, such as Spin, chosen with the arrow keys: the focus goes to the
+    // group's chosen button once the pane is drawn again, not to the page)
+    const radioGroup = inPaneOrFly && active!.getAttribute('role') === 'radio' ? active!.closest('[role=radiogroup]')?.getAttribute('aria-label') ?? null : null;
     if (this.shownId !== id || key !== this.drawnKey || nextStruct !== this.structKey) {
       const flyWasInActive = !!active && (this.settingsFly?.contains(active) ?? false);
       this.render(id, sh, key, nextStruct);
       if (focusedField) {
         const root = flyWasInActive && this.settingsFly ? this.settingsFly : this.el;
         root.querySelector<HTMLElement>(`[data-dp-field="${focusedField}"]`)?.focus();
+      } else if (radioGroup !== null && this.shownId === id) {
+        const root = flyWasInActive && this.settingsFly ? this.settingsFly : this.el;
+        const group = [...root.querySelectorAll<HTMLElement>('[role=radiogroup]')].find((g) => g.getAttribute('aria-label') === radioGroup);
+        [...(group?.querySelectorAll<HTMLButtonElement>('[role=radio]') ?? [])].find((b) => b.tabIndex === 0)?.focus();
       }
     }
     this.place();

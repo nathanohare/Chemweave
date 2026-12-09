@@ -21,11 +21,13 @@ import { fitArrowToText } from '../src/chem/arrow-text';
 import { makeSmart, readSmart, smartMarks } from '../src/chem/smart-scheme';
 import { chemRuns } from '../src/text/chemtext';
 import { arrowMid } from '../src/objects';
-import { askEnergy, convertTypedUnit, energyNumber } from '../src/ui/energy-dialog';
+import { askEnergy, convertTypedUnit } from '../src/ui/energy-dialog';
 import { askNewman } from '../src/ui/newman-dialog';
 import type { EnergyData } from '../src/design/energy';
 import { focalAtoms, setFocal, validFocalSpot } from '../src/chem/focal';
 import { toMolfile } from '../src/chem/molfile';
+import { writeCdxml } from '../src/io/cdxml-write';
+import { readCdxml } from '../src/io/cdxml';
 
 const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
 
@@ -136,7 +138,7 @@ describe('Join keeps what names the atom that goes', () => {
     expect(doc.shapes.get(other)!.ring).toEqual(was);
   });
 
-  it('a ring fill is left as it is when both joined atoms are on its ring', () => {
+  it('a ring fill with both joined atoms on its ring loses the one that goes', () => {
     const doc = new Doc();
     let ring: number[] = [], fill = 0;
     doc.edit('build', () => {
@@ -144,8 +146,11 @@ describe('Join keeps what names the atom that goes', () => {
       fill = doc.addShape({ kind: 'ring', ring, x1: -14, y1: -14, x2: 14, y2: 14, filled: true }).id;
     });
     doc.edit('Join', () => joinAtoms(doc, ring[0], ring[3]));
-    // (nothing is put in twice: the fill's ring keeps its list, which the refit drops once the ring is no longer one)
-    expect(doc.shapes.get(fill)!.ring!.filter((id) => id === ring[0]).length).toBe(1);
+    const gone = ring.find((id) => !doc.atoms.has(id))!;
+    expect(gone).toBeDefined();
+    const got = doc.shapes.get(fill)?.ring ?? [];
+    expect(got).not.toContain(gone);
+    expect(got.every((id) => doc.atoms.has(id))).toBe(true);
   });
 
   it('a frame round a lone atom still surrounds it, in the structure it was joined onto', () => {
@@ -176,12 +181,65 @@ describe('Join keeps what names the atom that goes', () => {
     });
     doc.edit('Join', () => joinAtoms(doc, lone, chain[4]));
     const st = doc.arrows.get(stepped)!.step!;
-    expect(st.reactants).toEqual(['a' + chain[4], 'a' + chain[0]]);
+    // (the two reactants are one structure now: it is named once)
+    expect(st.reactants).toEqual(['a' + chain[4]]);
     expect(st.below).toEqual(['a' + chain[4]]);
     // other things the step names, and an arrow with no roles, are left as they were
     expect(st.products.length).toBe(1);
     expect(st.products[0].startsWith('c')).toBe(true);
     expect(doc.arrows.get(plain)!.step).toBeUndefined();
+  });
+
+  it('a reaction step that named the two joined structures apart names the one they make once, and others as before', () => {
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [], other = 0, stepped = 0;
+    doc.edit('build', () => {
+      a = chainOf(doc, 5, 0, 0);
+      b = chainOf(doc, 3, 0, 60);
+      other = doc.addAtom(300, 0, 8).id;
+      const look = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+      // (each structure named by an atom that is not the one joined)
+      stepped = doc.addArrow({ ...look, tail: { x: 80, y: 0 }, head: { x: 140, y: 0 }, step: { reactants: ['a' + a[0], 'a' + other, 'a' + b[0]], products: [], above: ['a' + b[1]], below: [], manual: true } }).id;
+    });
+    doc.edit('Join', () => joinAtoms(doc, b[2], a[4]));
+    const st = doc.arrows.get(stepped)!.step!;
+    expect(st.reactants).toEqual(['a' + a[0], 'a' + other]);
+    // (another role list keeps its own reference)
+    expect(st.above).toEqual(['a' + b[1]]);
+  });
+
+  it('a caption attached to the structure that goes is attached to the one it joins', () => {
+    const doc = new Doc();
+    let lone = 0, chain: number[] = [], cap = 0;
+    doc.edit('build', () => {
+      lone = doc.addAtom(200, 0, 8).id;
+      chain = chainOf(doc, 5, 0, 0);
+      cap = doc.addCaption({ x: 200, y: 30, runs: [{ text: '1' }], justify: 'center', attach: { atoms: [lone], side: 'below', gap: 4, shift: 0 } }).id;
+    });
+    doc.edit('Join', () => joinAtoms(doc, lone, chain[4]));
+    expect(doc.captions.get(cap)!.attach!.atoms).toEqual([chain[4]]);
+  });
+
+  it('Animate Reaction pairs, shifts and slides chosen by hand name the atom kept', () => {
+    const doc = new Doc();
+    let lone = 0, chain: number[] = [], prod: number[] = [], arrow = 0, sign = 0;
+    doc.edit('build', () => {
+      lone = doc.addAtom(200, 0, 8).id;
+      chain = chainOf(doc, 5, 0, 0);
+      prod = chainOf(doc, 3, 400, 0);
+      const look = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+      arrow = doc.addArrow({ ...look, tail: { x: 250, y: 0 }, head: { x: 350, y: 0 },
+        morph: { pairs: [[lone, prod[0]], [chain[0], prod[1]]], shifts: [[chain[1], lone, prod[2]]], slides: [[[lone, chain[3]], [prod[0], prod[1]]]] } }).id;
+      sign = prod[2];
+      doc.updateAtom(sign, { turnMorph: { pairs: [[lone, prod[0]]] } });
+    });
+    doc.edit('Join', () => joinAtoms(doc, lone, chain[4]));
+    const m = doc.arrows.get(arrow)!.morph!;
+    const k = chain[4];
+    expect(m.pairs).toEqual([[k, prod[0]], [chain[0], prod[1]]]);
+    expect(m.shifts).toEqual([[chain[1], k, prod[2]]]);
+    expect(m.slides).toEqual([[[k, chain[3]], [prod[0], prod[1]]]]);
+    expect(doc.atoms.get(sign)!.turnMorph!.pairs).toEqual([[k, prod[0]]]);
   });
 
   it('Join is undone in one step with everything it moved', () => {
@@ -203,21 +261,34 @@ describe('Join keeps what names the atom that goes', () => {
 
 describe('Torsional energy chart names from older files', () => {
   const torsion = { a: 0, d: 0 } as never;
-  it('an old name is the chart name once the shape is on the drawing', () => {
+  /** A drawing with a chart called `name`, saved and opened again. */
+  const reopened = (name: string, extra: object = {}) => {
     const doc = new Doc();
-    const old = doc.edit('add', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion, name: 'Torsional energy diagram' }).id);
-    expect(doc.shapes.get(old)!.name).toBe('Torsional energy chart');
-    // and a name put back by an update (a file's own settings read after the shape was added)
-    const other = doc.edit('add', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion }).id);
-    doc.edit('name', () => doc.updateShape(other, { name: 'Torsional energy diagram' }));
-    expect(doc.shapes.get(other)!.name).toBe('Torsional energy chart');
+    doc.edit('add', () => {
+      doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion, name, ...extra });
+      doc.addShape({ kind: 'rect', x1: 20, y1: 0, x2: 30, y2: 10, name: 'Torsional energy diagram' });
+    });
+    return readCdxml(writeCdxml(doc)).doc;
+  };
+  const names = (d: Doc) => [...d.shapes.values()].map((s) => [!!s.torsion, s.name]);
+
+  it('a chart with the old name, read from a file, has the chart name', () => {
+    expect(names(reopened('Torsional energy diagram'))).toEqual([[true, 'Torsional energy chart'], [false, 'Torsional energy diagram']]);
   });
-  it('a name the person chose, and other shapes, keep their names', () => {
+
+  it('a name the person chose is kept when the file is read', () => {
+    expect(names(reopened('Butane scan'))[0]).toEqual([true, 'Butane scan']);
+  });
+
+  it('a chart renamed to the old name by hand keeps it while the drawing is edited', () => {
     const doc = new Doc();
-    const mine = doc.edit('add', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion, name: 'Butane scan' }).id);
-    const box = doc.edit('add', () => doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, name: 'Torsional energy diagram' }).id);
-    expect(doc.shapes.get(mine)!.name).toBe('Butane scan');
-    expect(doc.shapes.get(box)!.name).toBe('Torsional energy diagram');
+    const id = doc.edit('add', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion, name: 'Torsional energy chart' }).id);
+    doc.edit('Rename', () => doc.updateShape(id, { name: 'Torsional energy diagram' }));
+    expect(doc.shapes.get(id)!.name).toBe('Torsional energy diagram');
+    doc.edit('Move', () => doc.updateShape(id, { x1: 5, x2: 15 }));
+    expect(doc.shapes.get(id)!.name).toBe('Torsional energy diagram');
+    const added = doc.edit('add', () => doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion, name: 'Torsional energy diagram' }).id);
+    expect(doc.shapes.get(added)!.name).toBe('Torsional energy diagram');
   });
 });
 
@@ -276,6 +347,43 @@ describe('Scheme moves carry a shape\'s outline points', () => {
   });
 });
 
+describe('A moved shape stuck to atoms keeps where it was put', () => {
+  it('a scheme move of a shape stuck to an atom moves the place it was stuck at too, so it is not taken as moved by hand', async () => {
+    const { moveItemShape } = await import('../src/chem/reaction');
+    const { makePin } = await import('../src/chem/pins');
+    const doc = new Doc();
+    let id = 0, atom = 0;
+    doc.edit('build', () => {
+      atom = doc.addAtom(100, 100, 8).id;
+      const pin = makePin(doc, 'atom', [atom], { x: 110, y: 100 })!;
+      id = doc.addShape({ kind: 'rect', x1: 105, y1: 95, x2: 115, y2: 105, pin, poly: [{ x: 105, y: 95 }, { x: 115, y: 105 }] }).id;
+    });
+    doc.edit('Move', () => { doc.moveAtoms([atom], 30, 0); moveItemShape(doc, id, { x: 30, y: 0 }); });
+    const s = doc.shapes.get(id)!;
+    expect(s.pin!.was).toEqual({ x: 140, y: 100 });
+    expect(s.poly).toEqual([{ x: 135, y: 95 }, { x: 145, y: 105 }]);
+    // (one that is stuck to nothing gets no pin)
+    const free = doc.edit('add', () => doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 10, y2: 10 }).id);
+    doc.edit('Move', () => moveItemShape(doc, free, { x: 5, y: 5 }));
+    expect(doc.shapes.get(free)!.pin).toBeUndefined();
+  });
+
+  it('a shape with outline points that follows its atom brings the points with it', async () => {
+    const { makePin, followPins } = await import('../src/chem/pins');
+    const doc = new Doc();
+    let id = 0, atom = 0;
+    doc.edit('build', () => {
+      atom = doc.addAtom(100, 100, 8).id;
+      const pin = makePin(doc, 'atom', [atom], { x: 110, y: 100 })!;
+      id = doc.addShape({ kind: 'rect', x1: 105, y1: 95, x2: 115, y2: 105, pin, poly: [{ x: 105, y: 95 }, { x: 115, y: 105 }] }).id;
+    });
+    doc.edit('Move', () => { doc.updateAtom(atom, { x: 120, y: 110 }); followPins(doc); });
+    const s = doc.shapes.get(id)!;
+    expect([s.x1, s.y1, s.x2, s.y2]).toEqual([125, 105, 135, 115]);
+    expect(s.poly).toEqual([{ x: 125, y: 105 }, { x: 135, y: 115 }]);
+  });
+});
+
 describe('Smart Scheme + buttons beside a step', () => {
   const sel = () => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
   /** Three species in a line, the first step's condition above or below its arrow. */
@@ -327,22 +435,85 @@ describe('Smart Scheme + buttons beside a step', () => {
   });
 });
 
+describe('Smart Scheme + buttons in a tight snake turn', () => {
+  const sel = () => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set<number>() });
+  const look = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5 } as const;
+  /** Two rows, the second running back close under the first, its step's conditions above its arrow at `condY`. */
+  function snake(condY: number) {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const s = sel();
+    let id = 0;
+    doc.edit('make', () => {
+      const at = [[0, 0], [150, 0], [150, 40], [0, 40]];
+      const caps = ['A', 'B', 'C', 'D'].map((t, i) => doc.addCaption({ x: at[i][0], y: at[i][1], runs: [{ text: t }], justify: 'center' }));
+      for (const c of caps) s.captions.add(c.id);
+      const cond = doc.addCaption({ x: 75, y: condY, runs: [{ text: 'heat' }], justify: 'center' });
+      s.captions.add(cond.id);
+      const ends: [Vec2, Vec2][] = [[{ x: 35, y: 0 }, { x: 115, y: 0 }], [{ x: 150, y: 10 }, { x: 150, y: 30 }], [{ x: 115, y: 40 }, { x: 35, y: 40 }]];
+      ends.forEach(([tail, head], i) => {
+        const r = doc.addArrow({ ...look, tail, head, step: { reactants: ['c' + caps[i].id], products: ['c' + caps[i + 1].id], above: i === 2 ? ['c' + cond.id] : [], below: [], manual: true } });
+        s.arrows.add(r.id);
+      });
+      id = makeSmart(doc, m, s)!;
+    });
+    return { doc, m, id, L: doc.style.bondLength };
+  }
+  type Vec2 = { x: number; y: number };
+
+  it('a step\'s + leaves the next row\'s conditions clear, going to its arrow\'s other side', () => {
+    const { doc, m, id, L } = snake(18);
+    expect(id).toBeTruthy();
+    const read = readSmart(doc, m, id)!;
+    expect(read.links.length).toBe(3);
+    const marks = smartMarks(doc, m, id)!;
+    const add = marks.adds.find((a) => a.after === 0 && !a.lead)!;
+    const p = arrowMid(read.links[0].arrow);
+    // (the conditions of the row below sit just under the first arrow: the + goes above it, close by)
+    expect(add.at.y).toBeLessThan(p.y);
+    expect(Math.abs(add.at.y - p.y)).toBeLessThan(1.2 * L);
+    // and no + sits on another one, nor on the end and start + buttons
+    for (const a of marks.adds) for (const b of marks.adds) if (a !== b) expect(Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y)).toBeGreaterThan(0.5 * L);
+  });
+
+  it('keeps its usual side when the next row\'s conditions are out of the way', () => {
+    const { doc, m, id } = snake(30);
+    const read = readSmart(doc, m, id)!;
+    const add = smartMarks(doc, m, id)!.adds.find((a) => a.after === 0 && !a.lead)!;
+    expect(add.at.y).toBeGreaterThan(arrowMid(read.links[0].arrow).y);
+  });
+});
+
 describe('Whole-highlight repaint reaches the rest of a highlight that lost an atom', () => {
-  /** Two lone atoms far apart with the same highlight (one group); `hl` is its look. */
-  function pair(hl: object) {
+  const noop = () => undefined;
+  /** A drawing context that draws nothing (the test page has no canvas). */
+  const g = new Proxy({}, {
+    get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+      : k === 'getTransform' ? () => new DOMMatrix() : k === 'canvas' ? null : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop }) : noop),
+    set: () => true,
+  });
+  type Priv = {
+    wholeHighlights(d: Doc, layer?: ReadonlySet<number>): unknown;
+    drawHighlights(ctx: unknown, d: Doc, atoms: Iterable<unknown>, bonds: Iterable<unknown>, layer?: ReadonlySet<number>): void;
+    dropTiles(d: Doc, rects: { x1: number; x2: number }[]): void;
+    fxBoxes(...a: unknown[]): string[];
+  };
+  /** Two lone atoms far apart with the same highlight (one group), and a third plain one; `hl` is its look. Painted once, by layer when `layer`. */
+  function pair(hl: object, layer = false) {
     const doc = new Doc();
     const ids: number[] = [];
     doc.edit('build', () => {
       ids.push(doc.addAtom(0, 0, 6, { highlight: '#ffcc00', hl }).id, doc.addAtom(500, 0, 6, { highlight: '#ffcc00', hl }).id, doc.addAtom(250, 300, 6).id);
     });
     const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
-    const priv = r as unknown as { wholeHighlights(d: Doc): unknown; dropTiles(d: Doc, rects: { x1: number; x2: number }[]): void };
-    // (as painted once: the groups as they were)
-    priv.wholeHighlights(doc);
+    const priv = r as unknown as Priv;
+    // (as painted once: the near atom's tile only, which works the highlight out whole; by layer, as objects put in order are)
+    const lay = layer ? new Set(ids) : undefined;
+    priv.drawHighlights(g, doc, [doc.atoms.get(ids[0])!], [], lay);
     r.invalidate(doc);
     const spans: { x1: number; x2: number }[] = [];
     vi.spyOn(priv, 'dropTiles').mockImplementation((_d, rects) => { spans.push(...rects); });
-    return { doc, r, ids, spans };
+    return { doc, r, ids, spans, priv };
   }
   const covers = (spans: { x1: number; x2: number }[], x: number) => spans.some((s) => s.x1 <= x && x <= s.x2);
 
@@ -361,6 +532,21 @@ describe('Whole-highlight repaint reaches the rest of a highlight that lost an a
     expect(covers(spans, 500)).toBe(true);
   });
 
+  it('uses the highlight as it was painted for a layer of its own, though the whole drawing\'s was never worked out', () => {
+    const { doc, r, ids, spans } = pair({ fill: 'linear' }, true);
+    doc.edit('Clear', () => doc.updateAtom(ids[0], { highlight: undefined }));
+    r.invalidate(doc);
+    expect(covers(spans, 500)).toBe(true);
+  });
+
+  it('gives the old and the new area of one highlight as one box', () => {
+    const { doc, r, ids, spans } = pair({ fill: 'linear' });
+    doc.edit('Move', () => doc.updateAtom(ids[0], { x: -40 }));
+    r.invalidate(doc);
+    const whole = spans.filter((s) => s.x1 <= -40 && s.x2 >= 500);
+    expect(whole.length).toBe(1);
+  });
+
   it('paints only near the change for a plain highlight, and for a change elsewhere', () => {
     const plain = pair({});
     plain.doc.edit('Clear', () => plain.doc.updateAtom(plain.ids[0], { highlight: undefined }));
@@ -370,6 +556,19 @@ describe('Whole-highlight repaint reaches the rest of a highlight that lost an a
     fx.doc.edit('Move', () => fx.doc.updateAtom(fx.ids[2], { y: 310 }));
     fx.r.invalidate(fx.doc);
     expect(covers(fx.spans, 500)).toBe(false);
+  });
+
+  it('looks at no highlight for a change to an atom outside every highlight with effects', () => {
+    const { doc, r, ids, priv } = pair({ fill: 'linear' });
+    const whole = vi.spyOn(priv, 'wholeHighlights');
+    const scan = vi.spyOn(priv, 'fxBoxes');
+    // (a drag of the plain atom, frame after frame)
+    for (let i = 1; i <= 5; i++) {
+      doc.edit('Move', () => doc.updateAtom(ids[2], { y: 300 + i }));
+      r.invalidate(doc);
+    }
+    expect(whole).not.toHaveBeenCalled();
+    expect(scan).not.toHaveBeenCalled();
   });
 });
 
@@ -404,6 +603,71 @@ describe('A charged carbon whose label is being typed', () => {
     r.hiddenLabel = null;
     draw();
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('The marks beside an atom whose label is being typed', () => {
+  it('draws no H dot, radical dots, atom number or attachment mark for it, and draws them again once typing ends', () => {
+    const doc = new Doc();
+    let typed = 0, other = 0;
+    const marks = { hDot: 'dot', radical: 'doublet', atomNumber: '3', showNumber: true, attach: 'Diamond', attachNum: 1 } as const;
+    doc.edit('Atoms', () => {
+      typed = doc.addAtom(100, 100, 6, { ...marks }).id;
+      other = doc.addAtom(200, 100, 6, { ...marks }).id;
+      doc.addBond(typed, doc.addAtom(100, 114, 6).id, 1);
+      doc.addBond(other, doc.addAtom(200, 114, 6).id, 1);
+    });
+    const star = doc.edit('Star', () => doc.addAtom(300, 100, 6, { attach: 'Star' }).id);
+    doc.edit('Bond', () => doc.addBond(star, doc.addAtom(300, 114, 6).id, 1));
+    const r = new Renderer(document.createElement('canvas'), document.createElement('canvas'));
+    type P = Record<'drawStructures' | 'drawHDot' | 'drawRadicalDots' | 'drawAtomNumber' | 'drawAttachDiamond' | 'drawAttachStar', (...a: unknown[]) => unknown>;
+    const priv = r as unknown as P;
+    const names = ['drawHDot', 'drawRadicalDots', 'drawAtomNumber', 'drawAttachDiamond', 'drawAttachStar'] as const;
+    const spies = names.map((n) => vi.spyOn(priv, n).mockImplementation(() => ''));
+    const noop = () => undefined;
+    const g = new Proxy({}, {
+      get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+        : k === 'getTransform' ? () => new DOMMatrix() : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop }) : noop),
+      set: () => true,
+    });
+    const draw = () => priv.drawStructures(g, doc, { x1: 0, y1: 0, x2: 400, y2: 300 }, [...doc.atoms.values()], [], null);
+    const ids = () => Object.fromEntries(names.map((n, i) => [n, spies[i].mock.calls.map((c) => (c[2] as { id: number }).id)]));
+    r.hiddenLabel = typed;
+    draw();
+    // the atom not being typed keeps its marks
+    expect(ids()).toEqual({ drawHDot: [other], drawRadicalDots: [other], drawAtomNumber: [other], drawAttachDiamond: [other], drawAttachStar: [star] });
+    for (const sp of spies) sp.mockClear();
+    r.hiddenLabel = star;
+    draw();
+    expect(ids().drawAttachStar).toEqual([]);
+    for (const sp of spies) sp.mockClear();
+    r.hiddenLabel = null;
+    draw();
+    expect(ids()).toEqual({ drawHDot: [typed, other], drawRadicalDots: [typed, other], drawAtomNumber: [typed, other], drawAttachDiamond: [typed, other], drawAttachStar: [star] });
+  });
+});
+
+describe('The label box hides the atom only while it is open', () => {
+  it('shows the atom again when typing ends with Enter, Esc or a click away', async () => {
+    const { Editor } = await import('../src/editor/editor');
+    const doc = new Doc();
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas');
+    const host = document.createElement('div');
+    host.append(scene, overlay);
+    document.body.append(host);
+    const r = new Renderer(scene, overlay);
+    const ed = new Editor(doc, r, host);
+    ed.paused = true;
+    const ids = doc.edit('Chain', () => chainOf(doc, 3, 100, 100));
+    for (const end of ['Enter', 'Escape', 'blur']) {
+      ed.editLabel(ids[1]);
+      expect(r.hiddenLabel).toBe(ids[1]);
+      const box = document.querySelector<HTMLElement>('.label-input')!;
+      if (end === 'blur') box.dispatchEvent(new Event('blur'));
+      else box.dispatchEvent(new KeyboardEvent('keydown', { key: end, bubbles: true }));
+      expect(r.hiddenLabel, end).toBeNull();
+      expect(document.querySelector('.label-input')).toBeNull();
+    }
   });
 });
 
@@ -444,6 +708,50 @@ describe('The Newman window stops only its own work', () => {
   });
 });
 
+describe('The 3-D Model window stops only its own work', () => {
+  /** The window showing water, with conformer tools whose search answers when `search` does. */
+  const water = {
+    atoms: [{ z: 8, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }],
+    bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 0, b: 2, order: 1, aromatic: false }],
+    conformers: [{ xyz: [0, 0, 0, 0.96, 0, 0, -0.24, -0.93, 0], energy: 10 }],
+  };
+  async function viewer(search: () => Promise<unknown>) {
+    const { Viewer3d } = await import('../src/ui/viewer3d');
+    const v = new Viewer3d(() => {});
+    const stop = vi.fn();
+    const prefs = { xtb: { exe: 'xtb', solvent: '', opt: true, count: 10 }, qm: {}, save: () => {} };
+    v.tools = { search: vi.fn(search), stop, prefs, saveFiles: async () => {} } as never;
+    v.show(water as never, 'Water', () => {});
+    const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.viewer3d button')].find((b) => b.textContent === label)!;
+    const searchNow = async () => {
+      button('Full Search').click();
+      await tick(5);
+      document.querySelector<HTMLFormElement>('dialog.ask form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      await tick(5);
+    };
+    return { v, stop, searchNow };
+  }
+
+  it('leaves the shared worker and xtb alone when it closes or shows another structure with nothing of its own running', async () => {
+    const { v, stop, searchNow } = await viewer(async () => water);
+    v.close();
+    v.show(water as never, 'Water again', () => {});
+    v.showBusy('Another');
+    // (its own search, finished)
+    v.show(water as never, 'Water', () => {});
+    await searchNow();
+    v.close();
+    expect(stop).not.toHaveBeenCalled();
+  });
+
+  it('stops them when its own search is still running', async () => {
+    const { v, stop, searchNow } = await viewer(() => new Promise(() => {}));
+    await searchNow();
+    v.close();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Energy Diagram window values with their own units', () => {
   const diagram = (unit: string, labels: string[] = ['SM', 'TS', 'P']): EnergyData => ({
     quantity: 'ΔG', unit, style: 'levels', values: true, digits: 1, axis: true, barrier: false, w: 300, h: 180,
@@ -456,28 +764,60 @@ describe('Energy Diagram window values with their own units', () => {
     const got = askEnergy(diagram('kJ/mol'), { w: 300, h: 180 });
     await tick();
     const d = openDialog();
-    const cell = d.querySelector<HTMLInputElement>('input[data-g="0"][data-g]')!;
     const cells = [...d.querySelectorAll<HTMLInputElement>('.energy-table tbody input[data-g="0"]')];
     cells[1].value = '52 kJ/mol';
     cells[1].dispatchEvent(new Event('input', { bubbles: true }));
     const unit = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
     unit.value = 'kcal/mol';
     unit.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(cell).toBeTruthy();
     submit(d);
     const pts = (await got)!.paths[0].points;
-    // 52 kJ/mol = 52 / 4.184 = 12.428 kcal/mol (the thermochemical calorie is 4.184 J)
-    expect(pts[1].g).toBeCloseTo(12.428, 2);
+    // 52 kJ/mol = 52 / 4.184 = 12.4283 kcal/mol (the thermochemical calorie is 4.184 J)
+    expect(pts[1].g).toBeCloseTo(12.4283, 4);
     // values typed with no unit are kept as entered
     expect(pts[0].g).toBe(0);
     expect(pts[2].g).toBe(-2);
   });
 
-  it('converts between the three units', () => {
-    expect(convertTypedUnit('52 kJ/mol', 'kcal/mol')).toBe('12.428');
-    expect(convertTypedUnit('−4.184 kJ mol⁻¹', 'kcal/mol')).toBe('-1');
-    expect(convertTypedUnit('1 eV', 'kJ/mol')).toBe('96.485');
-    expect(convertTypedUnit('1 kcal/mol', 'kJ/mol')).toBe('4.184');
+  it('turns it back exactly when the unit is changed back', async () => {
+    const got = askEnergy(diagram('kJ/mol'), { w: 300, h: 180 });
+    await tick();
+    const d = openDialog();
+    const cellAt = (k: number) => [...d.querySelectorAll<HTMLInputElement>('.energy-table tbody input[data-g="0"]')][k];
+    const cell = () => cellAt(1);
+    cell().value = '52 kJ/mol';
+    cell().dispatchEvent(new Event('input', { bubbles: true }));
+    cellAt(2).value = '1 eV';
+    cellAt(2).dispatchEvent(new Event('input', { bubbles: true }));
+    const unit = d.querySelector<HTMLSelectElement>('select[name=unit]')!;
+    const shown: string[] = [];
+    for (const u of ['kcal/mol', 'eV', 'kJ/mol']) {
+      unit.value = u;
+      unit.dispatchEvent(new Event('change', { bubbles: true }));
+      shown.push(cell().value);
+    }
+    // 52 kJ/mol = 12.4283 kcal/mol = 0.538942 eV (52 / 96.48533, CODATA 2018)
+    expect(shown.slice(0, 2)).toEqual(['12.4283 kcal/mol', '0.538942 eV']);
+    // (the cell still says which unit it is in, so each change converted it again)
+    expect(cell().value).toBe('52 kJ/mol');
+    // and each conversion is from the value typed, not from the last one: 1 eV = 96.4853 kJ/mol, where going
+    // through 23.0605 kcal/mol and back to 0.999998 eV would give 96.4851
+    expect(cellAt(2).value).toBe('96.4853 kJ/mol');
+    submit(d);
+    expect((await got)!.paths[0].points[1].g).toBe(52);
+  });
+
+  it('converts between the three units to six significant figures, keeping the unit', () => {
+    expect(convertTypedUnit('52 kJ/mol', 'kcal/mol')).toBe('12.4283 kcal/mol');
+    expect(convertTypedUnit('12.4283 kcal/mol', 'kJ/mol')).toBe('52 kJ/mol');
+    expect(convertTypedUnit('−4.184 kJ mol⁻¹', 'kcal/mol')).toBe('-1 kcal/mol');
+    // 1 eV = 96.4853 kJ/mol (CODATA 2018: 96.48533212)
+    expect(convertTypedUnit('1 eV', 'kJ/mol')).toBe('96.4853 kJ/mol');
+    expect(convertTypedUnit('1 kcal/mol', 'kJ/mol')).toBe('4.184 kJ/mol');
+    // a small value keeps its figures: 0.0012 eV = 0.115782 kJ/mol (0.0012 × 96.48533), not 0.116
+    expect(convertTypedUnit('0.0012 eV', 'kJ/mol')).toBe('0.115782 kJ/mol');
+    // and 0.0001 kJ/mol = 1.03643 × 10⁻⁶ eV (1 / 96485.33)
+    expect(convertTypedUnit('0.0001 kJ/mol', 'eV')).toBe('0.00000103643 eV');
   });
 
   it('leaves alone a value with no unit, one in the unit already wanted, and what is no number', () => {
@@ -486,14 +826,6 @@ describe('Energy Diagram window values with their own units', () => {
     expect(convertTypedUnit('kJ/mol', 'kcal/mol')).toBeNull();
     expect(convertTypedUnit('abc kJ/mol', 'kcal/mol')).toBeNull();
     expect(convertTypedUnit('', 'kcal/mol')).toBeNull();
-  });
-
-  it('reads a value in brackets, as a table gives one, as its number', () => {
-    expect(energyNumber('(12.5)')).toBe(12.5);
-    expect(energyNumber('(−3.1)')).toBe(-3.1);
-    expect(energyNumber('(12.5 kcal/mol)')).toBe(12.5);
-    expect(energyNumber('(12.5 kJ/mol)', 'kcal/mol')).toBeNull();
-    for (const t of ['(12.5', '12.5)', '()', '((12.5))', '(a)']) expect(energyNumber(t)).toBeNull();
   });
 });
 
@@ -527,6 +859,41 @@ describe('The Transition State button in the Energy Diagram window', () => {
 
   it('adds a mark where there is none', async () => {
     expect((await press('Int')).label).toBe('Int‡');
+  });
+
+  it('gives a name, not an empty label, when the label was only marks', async () => {
+    expect(await press('‡')).toEqual({ label: 'TS', pressed: 'false' });
+    expect(await press('‡‡')).toEqual({ label: 'TS', pressed: 'false' });
+  });
+
+  it('takes a ‡ before a digit as a mark (TS‡2, the second transition state)', async () => {
+    expect(await press('TS‡2')).toEqual({ label: 'TS2', pressed: 'false' });
+  });
+});
+
+describe('One test for a transition-state label everywhere', () => {
+  it('tells a mark from a ‡ that is part of a name', async () => {
+    const { isTsLabel } = await import('../src/design/energy');
+    for (const t of ['TS‡', 'TS1‡', 'TS‡2', '‡', 'TS‡ (syn)', '[TS]‡', 'a‡1']) expect(isTsLabel(t), t).toBe(true);
+    for (const t of ['a‡b', 'Int', '', 'TS', 'x‡y‡z']) expect(isTsLabel(t), t).toBe(false);
+  });
+
+  it('a bracket climbing to a species with a ‡ inside its name is no barrier, and one climbing to TS‡2 is', async () => {
+    const { bracketText } = await import('../src/design/energy');
+    const fmt = (g: number) => String(g);
+    const lo = { label: 'SM', g: 0 }, named = { label: 'a‡b', g: 10 }, ts = { label: 'TS‡2', g: 10 };
+    expect(bracketText({ quantity: 'ΔG' }, lo, named, fmt)).toBe('ΔG = 10');
+    expect(bracketText({ quantity: 'ΔG' }, lo, ts, fmt)).toBe('ΔG^‡ = 10');
+  });
+
+  it('the plot takes a species named with a ‡ inside it for a level, not a peak, and TS‡2 for a peak', async () => {
+    const { energyPlotGeometry } = await import('../src/design/energy');
+    const d: EnergyData = {
+      quantity: 'ΔG', unit: 'kcal/mol', style: 'levels', values: true, digits: 1, axis: true, barrier: false, w: 300, h: 180,
+      paths: [{ name: 'R1', color: '#000000', points: [{ label: 'SM', g: 0 }, { label: 'a‡b', g: -2 }, { label: 'TS‡2', g: -1 }, { label: 'P', g: 5 }] }],
+    };
+    const pts = energyPlotGeometry(d, { x: 0, y: 0 }, 14.4).points;
+    expect(pts.map((p) => p.isPeak)).toEqual([false, false, true, false]);
   });
 });
 
@@ -571,6 +938,8 @@ describe('Spin buttons in the diagram pane have one tab stop and arrow keys', ()
     const now = buttons(pane).find((b) => b.getAttribute('aria-checked') === 'true')!;
     expect(now.dataset.spin).toBe(to);
     expect(stops()).toEqual([to]);
+    // the focus stays on the chosen button after the pane is brought up to date with the restyled diagram
+    expect(document.activeElement).toBe(now);
     // and back with the other arrow
     key(now, 'ArrowLeft');
     pane.refresh();

@@ -18,6 +18,8 @@ import {
   ENERGY_DEFAULTS,
   ENERGY_PRESETS,
   PATH_COLOURS,
+  isTsLabel,
+  withoutTsMarks,
   type EnergyBracket,
   type EnergyDash,
   type EnergyData,
@@ -102,9 +104,7 @@ const UNIT_TEXT: Record<string, RegExp> = {
  */
 export function numberText(t: string): { text: string; unit?: string } | null {
   const marks = /\s*[*‡†]+$/;
-  // (a value in brackets, "(12.5)", as a table gives a value that is not a main one: just the number)
-  const bracketed = /^\(([^()]*)\)$/.exec(t.trim());
-  const s = (bracketed ? bracketed[1] : t).trim().replace(marks, '');
+  const s = t.trim().replace(marks, '');
   const unit = Object.keys(UNIT_TEXT).find((u) => UNIT_TEXT[u].test(s));
   if (!unit) return { text: s };
   const text = s.replace(UNIT_TEXT[unit], '').replace(marks, '').trim();
@@ -112,25 +112,11 @@ export function numberText(t: string): { text: string; unit?: string } | null {
   return /\d$/.test(text) ? { text, unit } : null;
 }
 
-/** Where the ‡ that mark a transition state are in a label: not one between two letters or digits ("a‡b"), which is part of a name. */
-function tsMarks(text: string): number[] {
-  const at: number[] = [];
-  const word = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
-  const cs = [...text];
-  cs.forEach((c, i) => { if (c === '‡' && !(word(cs[i - 1]) && word(cs[i + 1]))) at.push(i); });
-  return at;
-}
-export const hasTsMark = (text: string): boolean => tsMarks(text).length > 0;
-/** A label's parts without its transition-state marks (the other ‡ stay). */
-export function withoutTsMarks<P extends { text: string }>(parts: P[]): P[] {
-  const gone = new Set(tsMarks(parts.map((p) => p.text).join('')));
-  let k = 0;
-  return parts.map((p) => ({ ...p, text: [...p.text].filter(() => !gone.has(k++)).join('') })).filter((p) => p.text);
-}
-
 /**
  * A value typed with a unit that is not `to` ("52 kJ/mol" when the diagram is in kcal/mol), as the
- * plain number in `to`; null when it names no other unit (nothing to convert) or is no number.
+ * number in `to` with that unit written after it ("12.4283 kcal/mol"), to six significant figures, so
+ * that a later change of unit converts it again (back to "52 kJ/mol"); null when it names no other
+ * unit (nothing to convert) or is no number.
  */
 export function convertTypedUnit(t: string, to: string): string | null {
   const bare = numberText(t);
@@ -138,7 +124,9 @@ export function convertTypedUnit(t: string, to: string): string | null {
   const v = energyNumber(t);
   const from = HARTREE[bare.unit], toK = HARTREE[to];
   if (v === null || !from || !toK) return null;
-  return String(Math.round(v * (toK / from) * 1000) / 1000);
+  // (Number drops the zeros toPrecision leaves, and writes 0.0000123 as 0.0000123, not 1.23e-5)
+  const n = Number((v * (toK / from)).toPrecision(6));
+  return `${Object.is(n, -0) ? 0 : n} ${to}`;
 }
 
 /**
@@ -189,7 +177,7 @@ export type LayoutFn = (molblock: string) => Promise<[number, number][] | null>;
 
 /** A geometry's 2-D layout, one entry per atom (null where an atom is left out of the drawing). */
 export async function flatFor(geom: QmAtom[], label: string, layout: LayoutFn): Promise<([number, number] | null)[] | null> {
-  const bonds = qmBonds(geom, /‡/.test(label));
+  const bonds = qmBonds(geom, isTsLabel(label));
   const { molblock, index } = skeletonMolfile(geom, bonds);
   const xy = await layout(molblock).catch(() => null);
   if (!xy || xy.length !== index.length) return null;
@@ -449,7 +437,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           rows[activeCol][lastJ].label = n.label;
           if (n.rich) rows[activeCol][lastJ].rich = n.rich; else delete rows[activeCol][lastJ].rich;
         }
-        const isTs = hasTsMark(n.label);
+        const isTs = isTsLabel(n.label);
         ddaggerBtn.setAttribute('aria-pressed', String(isTs));
         ddaggerBtn.classList.toggle('active', isTs);
         renderSpanChips();
@@ -648,7 +636,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         const look = (sv === '2d' ? '2d' : sv.startsWith('3d-') ? sv.slice(3) : 'ball') as GeomLook | '2d';
         const was = dialogChanged(d);
         d.close();
-        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, /‡/.test(cell.label)), cell.view ?? {}, look);
+        const got = await askGeomView(who, cell.geom, qmBonds(cell.geom, isTsLabel(cell.label)), cell.view ?? {}, look);
         d.showModal();
         if (was || got) markDialogChanged(d);
         if (!got) return;
@@ -790,7 +778,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             syncingMirror = true;
             try {
               if (document.activeElement !== selNameField.el) selNameField.setParts(f.parts());
-              const isTs = hasTsMark(f.text());
+              const isTs = isTsLabel(f.text());
               ddaggerBtn.setAttribute('aria-pressed', String(isTs));
               ddaggerBtn.classList.toggle('active', isTs);
             } finally {
@@ -942,7 +930,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         selXInput.value = xs[activeCol] ?? '';
       }
       selXInput.dataset.synced = xs[activeCol] ?? '';
-      const isTs = hasTsMark(cell?.label ?? '');
+      const isTs = isTsLabel(cell?.label ?? '');
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       if (structure) {
@@ -974,7 +962,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const unitNote = (show: boolean) => {
       const n = form.querySelector<HTMLParagraphElement>('.energy-unit-note')!;
       n.hidden = !show;
-      n.textContent = show ? `Manually entered energies are kept as entered and now treated as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; only energies imported from files are converted. Edit any values that were in another unit.` : '';
+      n.textContent = show ? `Energies typed as plain numbers are kept as entered and now read as ${form.querySelector<HTMLSelectElement>('select[name=unit]')!.value}; energies typed with a unit and energies imported from files are converted. Edit any plain numbers that were in another unit.` : '';
     };
 
     const load = (ps: EnergyPath[]) => {
@@ -982,7 +970,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       lastJ = 0;
       activeCol = 0;
       unitNote(false);
-      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, /‡/.test(q.label));
+      for (const p of ps) for (const q of p.points) if (q?.flat) flatTs.set(q.flat, isTsLabel(q.label));
       paths = ps.map((p) => ({ name: p.name, ...(p.nameRich ? { nameRich: p.nameRich } : {}), color: p.color, ...(p.dash ? { dash: p.dash } : {}) }));
       const n = Math.max(...ps.map((p) => p.points.length));
       rows = Array.from({ length: n }, (_, i) => ps.map((p): Cell => {
@@ -1983,8 +1971,10 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
       let nextParts: LabelPart[];
       // the same test the button's pressed state uses: a mark anywhere (TS‡ (syn)) is taken out, but not a ‡ inside a name (a‡b)
-      if (hasTsMark(plain)) {
+      if (isTsLabel(plain)) {
         nextParts = withoutTsMarks(curParts);
+        // (a label that was only marks, "‡", keeps a name rather than going blank)
+        if (!nextParts.some((p) => p.text.trim())) nextParts = [{ text: 'TS' }];
       } else if (!plain.trim()) {
         nextParts = [{ text: 'TS‡' }];
       } else {
@@ -2003,7 +1993,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } finally {
         syncingMirror = false;
       }
-      const isTs = hasTsMark(updated.label);
+      const isTs = isTsLabel(updated.label);
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       renderSpanChips();
@@ -2026,18 +2016,27 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       });
     };
 
+    /** The text a change of unit put in a cell, and the value typed with its unit that it was worked out from. */
+    const converted = new Map<string, string>();
     $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => {
       read();
       // a value typed with its own unit ("52 kJ/mol") is turned into the new unit, not blanked because it no longer reads
+      // (worked out from the value as typed, not from the last conversion, so going through other units and back gives it exactly)
       const to = $<HTMLSelectElement>('select[name=unit]').value;
       for (const c of rows.flat()) {
-        const v = c && convertTypedUnit(c.g, to);
-        if (c && v !== null && v !== undefined) { c.g = v; delete c.eh; }
+        if (!c) continue;
+        const from = converted.get(c.g) ?? c.g;
+        const v = convertTypedUnit(from, to) ?? (from !== c.g && numberText(from)?.unit === to ? from : null);
+        if (v === null) continue;
+        c.g = v;
+        delete c.eh;
+        if (v !== from) converted.set(v, from);
       }
       relative();
       draw();
       const cells = rows.flat();
-      unitNote(cells.some((c) => c && c.eh !== undefined) && cells.some((c) => c && c.eh === undefined && num(c.g) !== null));
+      // (the note is about plain numbers: one typed with its unit was converted above)
+      unitNote(cells.some((c) => c && c.eh !== undefined) && cells.some((c) => c && c.eh === undefined && num(c.g) !== null && !numberText(c.g)?.unit));
       redraw();
     });
 
@@ -2131,7 +2130,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     const layouts = new WeakMap<QmAtom[], Map<boolean, { run: Promise<void>; flat: NonNullable<Cell['flat']> | null }>>();
     const layoutOf = (c: Cell) => {
-      const geom = c.geom!, ts = /‡/.test(c.label);
+      const geom = c.geom!, ts = isTsLabel(c.label);
       const own = layouts.get(geom) ?? new Map();
       layouts.set(geom, own);
       let e = own.get(ts);
@@ -2146,12 +2145,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const ensureFlat = async () => {
       if (!layout) return;
       const all2d = $<HTMLSelectElement>('select[name=structures]').value === '2d';
-      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== /‡/.test(c.label));
+      const stale = (c: Cell) => !c.flat || (flatTs.has(c.flat) && flatTs.get(c.flat) !== isTsLabel(c.label));
       const wanted = (c: Cell) => c.geom?.length && stale(c) && (c.view?.style ? c.view.style === '2d' : all2d);
       read();
       for (const c of rows.flat().filter(wanted)) await layoutOf(c).run;
       read();
-      for (const c of rows.flat()) if (wanted(c)) { const ts = /‡/.test(c.label); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
+      for (const c of rows.flat()) if (wanted(c)) { const ts = isTsLabel(c.label); const f = layouts.get(c.geom!)?.get(ts)?.flat; if (f) { c.flat = f; flatTs.set(f, ts); } }
     };
     $<HTMLSelectElement>('select[name=structures]').addEventListener('change', () => { void ensureFlat().then(() => { syncInspector(); redraw(); }); });
 

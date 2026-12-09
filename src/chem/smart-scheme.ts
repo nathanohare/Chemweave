@@ -18,7 +18,7 @@ import { frameBox, frameMembers } from '../editor/frames';
 import type { Measure, Selection } from '../editor/arrange';
 import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type ArrangePlan, type Scope } from './scheme-arrange';
 import { crowdedLinks, type NetJoin } from './cycle-net';
-import { arrowFrame, schemeItems, type Item } from './reaction';
+import { arrowFrame, moveItemShape, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
 import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
@@ -553,7 +553,7 @@ function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   doc.moveAtoms([...mem.atoms], dx, dy);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
-  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
+  for (const id of mem.shapes) moveItemShape(doc, id, { x: dx, y: dy });
 }
 
 /** The scheme's text: species typed as text, and the conditions on its arrows. */
@@ -1690,10 +1690,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
     else if (it.caption !== undefined) {
       const c = doc.captions.get(it.caption);
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
-    } else if (it.shape !== undefined) {
-      const h = doc.shapes.get(it.shape);
-      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}) });
-    }
+    } else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
   }
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
 }
@@ -1729,10 +1726,7 @@ function shiftSlot(doc: Doc, slot: Slot, d: Vec): void {
   for (const it of [...slot.items, ...slot.labels]) {
     if (it.atoms.length) doc.moveAtoms(new Set(it.atoms), d.x, d.y);
     if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-    if (it.shape !== undefined) {
-      const h = doc.shapes.get(it.shape);
-      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}) });
-    }
+    if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
   }
   slot.box = { x1: slot.box.x1 + d.x, y1: slot.box.y1 + d.y, x2: slot.box.x2 + d.x, y2: slot.box.y2 + d.y };
 }
@@ -1954,6 +1948,21 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     return { x1: b.x1 - g, y1: b.y1 - g, x2: b.x2 + g, y2: b.y2 + g };
   });
   const adds: SmartMarks['adds'] = [];
+  // (a + is clear where no arrow passes close by, no species and no other step's conditions are under it,
+  // and no other + is beside it: in a tight snake turn the next row's arrow, species or conditions can be
+  // where the first choice falls)
+  const segs = read.links.map((l) => ({ a: l.arrow.tail, b: l.arrow.head }));
+  const near = (p: Vec, q: { a: Vec; b: Vec }) => {
+    const d = { x: q.b.x - q.a.x, y: q.b.y - q.a.y }, n2 = d.x * d.x + d.y * d.y || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - q.a.x) * d.x + (p.y - q.a.y) * d.y) / n2));
+    return Math.hypot(p.x - q.a.x - d.x * t, p.y - q.a.y - d.y * t);
+  };
+  const conds = read.links.map((l) => [...l.above, ...l.below, ...l.inside].map((it) => it.box));
+  const over = (p: Vec, b: Rect) => p.x > b.x1 - 0.3 * L && p.x < b.x2 + 0.3 * L && p.y > b.y1 - 0.3 * L && p.y < b.y2 + 0.3 * L;
+  /** `own`: the step whose + this is (its own conditions are cleared along the way, see clearOfConditions); `more`: + buttons still to be added. */
+  const clear = (p: Vec, own = -1, more: readonly { at: Vec }[] = []) => !segs.some((q) => near(p, q) < 0.7 * L - 1e-6)
+    && !boxes.some((b) => over(p, b)) && !conds.some((cs, k) => k !== own && cs.some((b) => over(p, b)))
+    && ![...adds, ...more].some((x) => Math.hypot(x.at.x - p.x, x.at.y - p.y) < 0.9 * L);
   if (read.net) {
     // a + on every step, just outside its own loop; where two loops face each other (or share the
     // step) there is no outside, so it sits on the arrow, nearer its start in one loop and its end in the other
@@ -1993,13 +2002,6 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
       adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: l.from, link: li });
     });
     // (an end's + goes on from the way its step leads; where an arrow or a species is in the way, across the page or down it instead)
-    const segs = read.links.map((l) => ({ a: l.arrow.tail, b: l.arrow.head }));
-    const near = (p: Vec, q: { a: Vec; b: Vec }) => {
-      const d = { x: q.b.x - q.a.x, y: q.b.y - q.a.y }, n2 = d.x * d.x + d.y * d.y || 1;
-      const t = Math.max(0, Math.min(1, ((p.x - q.a.x) * d.x + (p.y - q.a.y) * d.y) / n2));
-      return Math.hypot(p.x - q.a.x - d.x * t, p.y - q.a.y - d.y * t);
-    };
-    const clear = (p: Vec) => !segs.some((q) => near(p, q) < 0.7 * L) && !boxes.some((b) => p.x > b.x1 - 0.3 * L && p.x < b.x2 + 0.3 * L && p.y > b.y1 - 0.3 * L && p.y < b.y2 + 0.3 * L) && !adds.some((x) => Math.hypot(x.at.x - p.x, x.at.y - p.y) < 0.9 * L);
     const beyond = (k: number, first: Vec, back: boolean): Vec | null => {
       const f = back ? -1 : 1;
       for (const d of [first, { x: f, y: 0 }, { x: 0, y: f }, { x: 0, y: -f }]) { const p = edge(boxes[k], d); if (clear(p)) return p; }
@@ -2016,14 +2018,21 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
   const all = boxes.reduce((a, b) => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) }));
   const centre = mid(all);
   const cycle = s.smart?.layout === 'cycle';
-  // (a + is clear where no arrow passes close by, no species is under it and no other + is beside it:
-  // in a tight snake turn the next row's arrow or species can be where the first choice falls)
-  const segs = read.links.map((l) => ({ a: l.arrow.tail, b: l.arrow.head }));
-  const clear = (p: Vec) => !segs.some((q) => {
-    const d = { x: q.b.x - q.a.x, y: q.b.y - q.a.y }, n2 = d.x * d.x + d.y * d.y || 1;
-    const t = Math.max(0, Math.min(1, ((p.x - q.a.x) * d.x + (p.y - q.a.y) * d.y) / n2));
-    return Math.hypot(p.x - q.a.x - d.x * t, p.y - q.a.y - d.y * t) < 0.7 * L - 1e-6;
-  }) && !boxes.some((b) => p.x > b.x1 - 0.3 * L && p.x < b.x2 + 0.3 * L && p.y > b.y1 - 0.3 * L && p.y < b.y2 + 0.3 * L) && !adds.some((x) => Math.hypot(x.at.x - p.x, x.at.y - p.y) < 0.9 * L);
+  // a + after the last species, for the next step, and one before the first species, for a new start
+  // (worked out first, so that the steps' + buttons keep clear of them)
+  const ends: SmartMarks['adds'] = [];
+  if (!read.closed && read.slots.length) {
+    const last = boxes[boxes.length - 1], prev = boxes[boxes.length - 2];
+    const d = prev ? { x: mid(last).x - mid(prev).x, y: mid(last).y - mid(prev).y } : { x: 1, y: 0 };
+    const horiz = Math.abs(d.x) >= Math.abs(d.y);
+    ends.push({ at: horiz ? { x: (d.x >= 0 ? last.x2 : last.x1) + Math.sign(d.x || 1) * 0.9 * L, y: mid(last).y } : { x: mid(last).x, y: last.y2 + 0.9 * L }, after: read.slots.length - 1 });
+    const head = boxes[0], second = boxes[1];
+    if (second) {
+      const e = { x: mid(second).x - mid(head).x, y: mid(second).y - mid(head).y };
+      const across = Math.abs(e.x) >= Math.abs(e.y);
+      ends.push({ at: across ? { x: (e.x >= 0 ? head.x1 : head.x2) - Math.sign(e.x || 1) * 0.9 * L, y: mid(head).y } : { x: mid(head).x, y: (e.y >= 0 ? head.y1 : head.y2) - Math.sign(e.y || 1) * 0.9 * L }, after: -1 });
+    }
+  }
   read.links.forEach((l, k) => {
     const p = arrowMid(l.arrow);
     // past the step's conditions, away from the middle of a cycle, or beside the arrow (as the tree
@@ -2035,26 +2044,13 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     // (close to the arrow, unless its conditions are in the way: then past them, in a cycle too)
     const at = (d: Vec) => { const t = clearOfConditions(p, d, l, L, 0.7 * L); return { t, at: { x: p.x + d.x * t, y: p.y + d.y * t } }; };
     let pick = at(dir);
-    // the arrow's other side when this one is taken (a species or another arrow is there), or, off a cycle, when the
-    // conditions are only on this side and push the + far from its arrow
+    // the arrow's other side when this one is taken (a species, another step's arrow or conditions, or
+    // another +), or when the conditions are only on this side and push the + far from its arrow
     const other = at({ x: -dir.x, y: -dir.y });
-    const okOther = clear(other.at);
-    if (okOther && (!clear(pick.at) || (!cycle && other.t + 0.5 * L < pick.t))) pick = other;
+    if (clear(other.at, k, ends) && (!clear(pick.at, k, ends) || other.t + 0.5 * L < pick.t)) pick = other;
     adds.push({ at: pick.at, after: k });
   });
-  if (!read.closed && read.slots.length) {
-    const last = boxes[boxes.length - 1], prev = boxes[boxes.length - 2];
-    const d = prev ? { x: mid(last).x - mid(prev).x, y: mid(last).y - mid(prev).y } : { x: 1, y: 0 };
-    const horiz = Math.abs(d.x) >= Math.abs(d.y);
-    adds.push({ at: horiz ? { x: (d.x >= 0 ? last.x2 : last.x1) + Math.sign(d.x || 1) * 0.9 * L, y: mid(last).y } : { x: mid(last).x, y: last.y2 + 0.9 * L }, after: read.slots.length - 1 });
-    // ... and one before the first species, for a new start
-    const head = boxes[0], second = boxes[1];
-    if (second) {
-      const e = { x: mid(second).x - mid(head).x, y: mid(second).y - mid(head).y };
-      const across = Math.abs(e.x) >= Math.abs(e.y);
-      adds.push({ at: across ? { x: (e.x >= 0 ? head.x1 : head.x2) - Math.sign(e.x || 1) * 0.9 * L, y: mid(head).y } : { x: mid(head).x, y: (e.y >= 0 ? head.y1 : head.y2) - Math.sign(e.y || 1) * 0.9 * L }, after: -1 });
-    }
-  }
+  adds.push(...ends);
   return { boxes, adds };
 }
 

@@ -1919,8 +1919,17 @@ export interface AtomWatch { ids: Set<number>; all: boolean }
 /** Everything in a drawing, as plain lists (see Doc.contents). */
 export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
 
-/** What a torsional energy chart was called before it was a chart (see Doc.addShape). */
+/** What a torsional energy chart was called before it was a chart. */
 const OLD_TORSION_NAME = 'Torsional energy diagram';
+
+/**
+ * A torsional energy chart in a file saved before it was called a chart gets the chart's name in the
+ * Layers list. Run once on a drawing just read from a file (readCdxml): never on an edit, so a chart
+ * renamed to the old name by hand keeps it.
+ */
+export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
+  for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
+}
 
 export interface Frame {
   atoms: number[];
@@ -2778,8 +2787,6 @@ export class Doc {
     const id = s.id ?? this.newId();
     this.touch('s', id);
     const sh: Shape = { ...s, id };
-    // a torsional energy chart saved before it was called a chart keeps no old name (opening a file adds its shapes here)
-    if (sh.torsion && sh.name === OLD_TORSION_NAME) sh.name = 'Torsional energy chart';
     this.rawSet('s', id, sh);
     return sh;
   }
@@ -2788,9 +2795,7 @@ export class Doc {
     const s = this.shapes.get(id);
     if (!s) return;
     this.touch('s', id);
-    const next: Shape = { ...s, ...patch, id };
-    if (next.torsion && next.name === OLD_TORSION_NAME) next.name = 'Torsional energy chart';
-    this.rawSet('s', id, next);
+    this.rawSet('s', id, { ...s, ...patch, id });
     this.followGlue(id);
   }
 

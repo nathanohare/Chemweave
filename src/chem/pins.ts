@@ -315,7 +315,7 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
     const patch: Partial<Shape> = { pin: o.pin };
     if (o.at) {
       const dx = o.at.x - c.x, dy = o.at.y - c.y;
-      Object.assign(patch, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      Object.assign(patch, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });
     }
     // turned with its atoms: a lone pair's dots stay across its bond, a lobe keeps pointing along it
     if (o.axis) Object.assign(patch, pointShape({ ...s, ...patch }, o.axis));
