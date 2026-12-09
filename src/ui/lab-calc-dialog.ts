@@ -165,7 +165,7 @@ export class LabCalculatorPane {
     this.box.el.setAttribute('aria-label', 'Lab Calculator');
 
     const titleEl = this.box.el.querySelector<HTMLElement>('.fb-title')!;
-    addInfo(titleEl, 'Stays open over the canvas. Select a structure to fill in its molecular weight automatically, or click Freeze to hold the current values.');
+    addInfo(titleEl, 'Stays open over the canvas. Select a structure to fill in Mol. wt. automatically, or type it in the form. Click Freeze to hold the current values.');
 
     const pinEl = this.box.el.querySelector('.fb-pin');
     this.compactBtn = el('button', 'calc-compact');
@@ -354,6 +354,7 @@ export class LabCalculatorPane {
       ? 'Unfreeze: update molecular weight automatically when a structure is selected on the canvas'
       : 'Freeze: hold the current molecular weight and values while selecting other structures on the canvas';
     this.molBar.classList.toggle('is-frozen', this.frozen);
+    this.molBar.hidden = !this.frozen && !this.activeMol.label && !this.activeMol.mw;
     const label = this.activeMol.label;
     const mwText = this.activeMol.mw ? `${this.activeMol.mw.toFixed(2)} g/mol` : '';
     const hasPic = !!this.activeMol.picture;
@@ -374,7 +375,6 @@ export class LabCalculatorPane {
       if (label && mwText) this.molText.append(document.createTextNode(` (${mwText})`));
       this.molBar.classList.add('is-empty');
     } else {
-      this.molText.textContent = 'Select a structure for MW, or type below';
       this.molBar.classList.add('is-empty');
     }
     if (!hasPic) this.hideMolTip();
@@ -404,7 +404,8 @@ export class LabCalculatorPane {
       }
       this.renderMolBar();
     });
-    this.molBar.append(this.molText, this.freezeBtn);
+    this.box.el.querySelector('.fb-pin')?.before(this.freezeBtn);
+    this.molBar.append(this.molText);
 
     // Tabs
     const tabs = el('div', 'calc-tabs');
@@ -550,6 +551,8 @@ export class LabCalculatorPane {
     let given: Given = 'mmol';
     let guidedKnown: GuidedKnown = 'mmol';
     let equivTyped = false;
+    /** The Equivalents box holds a value calculated from the limiting reagent (not one typed). */
+    let equivCalculated = false;
     const sources: [Box, Given][] = [[mass, 'mass'], [mmol, 'mmol'], [neat, 'volume'], [soln, 'solution']];
 
     const qLabels: Record<Given, { plain: string; short: string; known: string }> = {
@@ -618,6 +621,12 @@ export class LabCalculatorPane {
         given = 'mmol';
         write(mmol, lim0 !== undefined && eq0 !== undefined ? lim0 * eq0 : undefined);
       }
+      // (equivalents calculated from a limiting amount that is now cleared are no longer true, whatever
+      // the amounts are; equivalents typed stay)
+      if (equivCalculated && read(limiting) === undefined && document.activeElement !== equiv.input) {
+        write(equiv, undefined);
+        equivCalculated = false;
+      }
       updatePlaceholders();
       syncScaleFold();
       const src = sources.find(([, g]) => g === given)![0];
@@ -656,7 +665,9 @@ export class LabCalculatorPane {
       });
       if (!r) {
         for (const [b] of sources) if (b !== src) write(b, undefined);
-        aNote.textContent = given === 'volume'
+        aNote.textContent = !((read(purity) ?? 100) > 0)
+          ? 'A purity of 0% or less makes up no amount.'
+          : given === 'volume'
           ? 'A volume of the neat liquid needs its molecular weight and density.'
           : given === 'solution'
             ? 'A volume of solution needs its concentration.'
@@ -680,6 +691,7 @@ export class LabCalculatorPane {
       const lim = read(limiting);
       if (lim && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
+        equivCalculated = true;
       }
       aNote.textContent = '';
       aNote.hidden = true;
@@ -737,7 +749,7 @@ export class LabCalculatorPane {
       write(mmol, lim * e);
       solveAmounts();
     };
-    equiv.input.addEventListener('input', () => { equivTyped = read(equiv) !== undefined; fromEquiv(); });
+    equiv.input.addEventListener('input', () => { equivTyped = read(equiv) !== undefined; equivCalculated = false; fromEquiv(); });
     limiting.input.addEventListener('input', fromEquiv);
     limiting.unit!.addEventListener('change', fromEquiv);
 
@@ -760,6 +772,7 @@ export class LabCalculatorPane {
       if (guidedKnown === 'equiv') {
         equiv.input.value = gValInput.value;
         equivTyped = read(equiv) !== undefined;
+        equivCalculated = false;
         fromEquiv();
       } else {
         const srcBox = sources.find(([, g]) => g === guidedKnown)![0];
@@ -798,8 +811,9 @@ export class LabCalculatorPane {
 
     let lastSolMg: number | undefined;
     const solveSolution = () => {
-      const c = read(sConc), v = read(sVol), m = read(sMw), p = read(sPurity) || 100;
-      lastSolMg = c !== undefined && v !== undefined && m ? solutionMass(c, v, m, p) : undefined;
+      const c = read(sConc), v = read(sVol), m = read(sMw), p = read(sPurity) ?? 100;
+      const mg = c !== undefined && v !== undefined && m ? solutionMass(c, v, m, p) : undefined;
+      lastSolMg = mg !== undefined && Number.isFinite(mg) ? mg : undefined;
       write(sMass, lastSolMg);
       if (lastSolMg !== undefined) {
         const inG = sMass.unit!.selectedIndex === 1;
@@ -1064,6 +1078,7 @@ export class LabCalculatorPane {
         equiv.input.value = '';
         gValInput.value = '';
         equivTyped = false;
+        equivCalculated = false;
         solveAmounts();
       } else if (lastTab === 1) {
         sConc.input.value = '';

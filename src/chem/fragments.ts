@@ -4,6 +4,7 @@
 // which bonds the line crosses and where the captions go.
 
 import type { Doc, TextRun } from '../model';
+import { toMolfile } from './molfile';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -77,4 +78,18 @@ export function captionPlaces(p: Vec, q: Vec, centres: Vec[], widths: number[], 
     }
     return place(t);
   });
+}
+
+/**
+ * Whether the structure Mass Fragmentation worked on is still as it was when it asked the engine:
+ * the same atoms in one piece with the atom `root`, written out as the same molfile (`molblock`).
+ * An element, charge or bond changed meanwhile keeps the atoms' ids but not the molfile, so the
+ * pieces' formulas would be another structure's.
+ */
+export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<number>, molblock: string): boolean {
+  if (!doc.atoms.has(root)) return false;
+  for (const id of frag) if (!doc.atoms.has(id)) return false;
+  const now = doc.fragmentOf(root);
+  if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
+  return toMolfile(doc, frag).molblock === molblock;
 }

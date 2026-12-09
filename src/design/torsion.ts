@@ -1,4 +1,4 @@
-// Torsional energy diagrams (in the Newman Projection window, Chart tab): the energy of a bond's
+// Torsional energy charts (in the Newman Projection window, Chart tab): the energy of a bond's
 // conformations against the torsion between two groups, from 0° to 360°, with a Newman
 // projection at each minimum and maximum, their names and the barriers between them, as in
 // textbook figures of butane. Drawn as ordinary lines, curves and text inside an invisible frame
@@ -10,7 +10,7 @@ import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { chordLocal, shapeBox } from '../objects';
-import { frameBox, frameMembers } from '../editor/frames';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { profileAt, type Extremum, type Profile } from '../chem/torsion-profile';
 import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '../chem/newman';
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
@@ -226,7 +226,7 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
   };
   const move = (b: Block, dx: number, dy: number) => {
     for (const id of b.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
-    for (const id of b.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }); }
+    for (const id of b.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
     for (const id of b.arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
     b.x1 += dx; b.x2 += dx; b.y1 += dy; b.y2 += dy; b.dx += dx;
     out.captions.push(...b.captions); out.shapes.push(...b.shapes); out.arrows.push(...b.arrows);
@@ -313,7 +313,7 @@ function drawSawhorseBox(doc: Doc, m: Measure, d: TorsionData, at: Vec, out: Tor
   const pad = 0.3 * L;
   const dx = at.x + pad - bx1, dy = Math.min(...tops) - 0.4 * L - pad - by2;
   for (const id of ids.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
-  for (const id of ids.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }); }
+  for (const id of ids.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
   for (const id of ids.arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
   for (const id of ids.atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + dx, y: a.y + dy }); }
   (out.atoms ??= []).push(...ids.atoms);
@@ -427,11 +427,13 @@ export function putTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec, id?: n
     for (const x of old.frame.atoms) if (doc.atoms.has(x)) doc.removeAtom(x);
   }
   const parts = drawTorsion(doc, m, d, at);
+  // (drawn again hidden or locked, its lines stay hidden or locked with it)
+  keepHideLock(doc, old, parts.shapes);
   const pad = 0.3 * doc.style.bondLength;
   const frame: Frame = { atoms: parts.atoms ?? [], captions: parts.captions, arrows: parts.arrows, shapes: parts.shapes, padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   // (looks set on its labels by hand stay)
   const madeLabels = keepLabels(doc, was, frame);
   if (old) { doc.updateShape(old.id, { ...b, frame, torsion: d, madeLabels, editedOutside: undefined }); return old.id; }
-  return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, torsion: d, name: 'Torsional energy diagram', madeLabels }).id;
+  return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, torsion: d, name: 'Torsional energy chart', madeLabels }).id;
 }

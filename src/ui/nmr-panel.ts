@@ -21,6 +21,7 @@ import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
+import { fixedText } from './minus-text';
 
 export const NMR_SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'C6D6', 'acetone-d6', 'CD2Cl2', 'CD3CN', 'D2O'] as const;
 export type NmrSolvent = (typeof NMR_SOLVENTS)[number];
@@ -146,6 +147,34 @@ export function multSi(r: { mult?: string; j?: number[] }): string {
   return r.j?.length && r.mult !== 'm' ? `${r.mult}, J = ${r.j.map((x) => x.toFixed(1)).join(', ')} Hz` : r.mult;
 }
 
+/**
+ * The key Check Data's pasted list is kept under: the structure's atoms on the drawing (`map`, their
+ * ids), so two drawn copies of one molecule, or E- and Z-2-butene drawn with no stereo marks, each
+ * keep their own, and the molfile without its header lines and atom coordinates, so moving an atom
+ * (which changes only the coordinates) keeps the pasted report, while a change of element, charge,
+ * bond or stereo mark starts a new one.
+ */
+export function checkKey(molblock: string, map: readonly number[] = []): string {
+  return `${map.join(',')}|${chemistryOf(molblock)}`;
+}
+
+/** A molfile without its header lines and atom coordinates. */
+function chemistryOf(molblock: string): string {
+  const lines = molblock.split(/\r?\n/);
+  const v3 = lines.findIndex((l) => l.includes('V30 BEGIN ATOM'));
+  if (v3 >= 0) {
+    const out = lines.slice(3);
+    for (let k = v3 + 1; k < lines.length && !lines[k].includes('V30 END ATOM'); k++) {
+      const t = lines[k].trim().split(/\s+/);
+      t.splice(4, 3);
+      out[k - 3] = t.join(' ');
+    }
+    return out.join('\n');
+  }
+  const n = v2000Lines(lines)?.atoms.length ?? 0;
+  return lines.slice(3).map((l, k) => (k >= 1 && k <= n ? l.slice(30) : l)).join('\n');
+}
+
 /** Elements of the heavy atoms of a molfile, in file order (V2000 or V3000). */
 export function molfileHeavyAtoms(molblock: string): number[] {
   const lines = molblock.split(/\r?\n/);
@@ -241,7 +270,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
   const tip = left.length ? ` <span class="info-icon" tabindex="0" role="img" aria-label="About ${left.join(', ')}" title="${esc(`${left.join(', ')} shifts are not predicted: they move with concentration, water and temperature, and the peak is often broad or not seen.`)}">i</span>` : '';
   const m = !c && list.some((x) => x.r.mult);
   const multCell = (r: NmrRow) => (m ? `<td class="nmr-mult">${esc(r.mult ?? '')}${r.j?.length && r.mult !== 'm' ? ` ${r.j.map((x) => x.toFixed(1)).join(', ')}` : ''}</td>` : '');
-  const body = list.map(({ r, k, h }) => `<tr data-row="${k}"><td>${h!.value.toFixed(c ? 1 : 2)} ${pm(h!, c ? 3 : 0.3)}</td><td>${c ? (c13Atoms(r).length > 1 ? `${c13Atoms(r).length}C` : '') : `${r.hCount}H`}</td>${multCell(r)}<td>${esc(c ? c13Label(r) : r.label)}</td><td>${chip(h, c ? 3 : 0.3)}</td></tr>`).join('');
+  const body = list.map(({ r, k, h }) => `<tr data-row="${k}"><td>${fixedText(h!.value, c ? 1 : 2)} ${pm(h!, c ? 3 : 0.3)}</td><td>${c ? (c13Atoms(r).length > 1 ? `${c13Atoms(r).length}C` : '') : `${r.hCount}H`}</td>${multCell(r)}<td>${esc(c ? c13Label(r) : r.label)}</td><td>${chip(h, c ? 3 : 0.3)}</td></tr>`).join('');
   return `<table class="nmr-table${m ? ' with-mult' : ''}"><thead><tr><th>δ (ppm)${tip}</th><th></th>${m ? '<th class="nmr-mult">Mult., <i>J</i> (Hz)</th>' : ''}<th>Atoms</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
@@ -249,7 +278,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
 function xListHtml(rows: NmrRow[], nuc: XNucleus): string {
   const list = rows.map((r, k) => ({ r, k })).filter(({ r }) => r.xNuc === nuc && r.x).sort((a, b) => b.r.x!.value - a.r.x!.value);
   if (!list.length) return `<p class="muted small">No ${nuc === '19F' ? 'fluorine' : 'phosphorus'} shift could be predicted.</p>`;
-  const body = list.map(({ r, k }) => `<tr data-row="${k}"><td>${r.x!.value.toFixed(1)} ${pm(r.x!, 5)}</td><td>${r.atoms.length}${X_EL[nuc]}</td><td>${esc(r.label)}</td><td>${chip(r.x!, 5)}</td></tr>`).join('');
+  const body = list.map(({ r, k }) => `<tr data-row="${k}"><td>${fixedText(r.x!.value, 1)} ${pm(r.x!, 5)}</td><td>${r.atoms.length}${X_EL[nuc]}</td><td>${esc(r.label)}</td><td>${chip(r.x!, 5)}</td></tr>`).join('');
   return `<table class="nmr-table"><thead><tr><th>δ (ppm)</th><th></th><th>Atoms</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
@@ -275,9 +304,9 @@ export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = 400): strin
   const sol = esc(solvent).replace(/(\d+)/g, '<sub>$1</sub>');
   const merged = mergedH(rows);
   const cs = [...rows.entries()].filter(([, r]) => r.c13).sort((a, b) => b[1].c13!.value - a[1].c13!.value);
-  const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${x.v.toFixed(2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
-  const c = cs.map(([k, r]) => `<span data-row="${k}">${r.c13!.value.toFixed(1)}</span>`).join(', ');
-  const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${e.v.toFixed(1)}</span>`).join(', ')}.</p>`).join('');
+  const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${fixedText(x.v, 2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
+  const c = cs.map(([k, r]) => `<span data-row="${k}">${fixedText(r.c13!.value, 1)}</span>`).join(', ');
+  const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${fixedText(e.v, 1)}</span>`).join(', ')}.</p>`).join('');
   return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${Math.round(mhz / 3.97)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
 }
 
@@ -327,6 +356,8 @@ interface CheckState {
   results: Map<CheckNucleus, CheckEntry>;
   /** The solvent the prediction was for when the results were made. */
   solvent?: string;
+  /** The molfile the results were made for (an atom moved since: matched again). */
+  mol?: string;
 }
 
 interface Shown {
@@ -347,6 +378,8 @@ interface Shown {
   netGap: Record<number, number>;
   /** The rows with each such CH2 as two rows, and the list row of each atom for them; set when the gaps are in. */
   baseRows: NmrRow[]; baseRowOf: number[]; splitRows?: NmrRow[]; splitRowOf?: number[];
+  /** The solvent the rows were predicted for. */
+  solvent: string;
 }
 
 export interface NmrHost {
@@ -532,7 +565,7 @@ export class NmrPanel {
       d.querySelector('.nmr-check')!.addEventListener('click', () => {
         const st = this.checkState(i, true)!;
         st.editing = !st.editing;
-        if (!st.editing && !st.results.size) this.checks.delete(item.molblock);
+        if (!st.editing && !st.results.size) this.checks.delete(checkKey(item.molblock, item.map));
         if (!d.open) d.open = true;
         this.render(i, d);
         if (st.editing) d.querySelector<HTMLTextAreaElement>('.ck-box textarea')?.focus();
@@ -588,9 +621,9 @@ export class NmrPanel {
         const t = e.target as HTMLElement;
         if (t.closest('.ck-run')) { void this.runCheck(i, d); return; }
         if (t.closest('.ck-lib')) { void this.fromLibrary(i, d); return; }
-        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(item.molblock); } this.render(i, d); return; }
+        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(checkKey(item.molblock, item.map)); } this.render(i, d); return; }
         if (t.closest('.ck-edit')) { const st = this.checkState(i, false); if (st) st.editing = true; this.render(i, d); return; }
-        if (t.closest('.ck-clear')) { this.checks.delete(item.molblock); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
+        if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock, item.map)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
@@ -645,11 +678,11 @@ export class NmrPanel {
       }
       for (const r of rows) if (r.exch) for (const a of r.atoms) h1[a] = NaN;
       const netGap = predictedGaps(graph, shifts, h1);
-      this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap });
+      this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap, solvent });
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
       const ck = this.checkState(i, false);
-      if (ck?.results.size && !ck.editing && ck.solvent !== this.solvent) void this.runCheck(i, d, true);
+      if (ck?.results.size && !ck.editing && (ck.solvent !== this.solvent || ck.mol !== item.molblock)) void this.runCheck(i, d, true);
       if (this.win?.visible && this.winItem === i) this.win.refresh();
       if (this.marks) this.host.redraw();
     } catch (e) {
@@ -681,8 +714,9 @@ export class NmrPanel {
 
   /** Check Data state for a structure (made when asked). */
   private checkState(i: number, make: boolean): CheckState | null {
-    const key = this.items[i]?.molblock;
-    if (key === undefined) return null;
+    const item = this.items[i];
+    if (!item) return null;
+    const key = checkKey(item.molblock, item.map);
     let st = this.checks.get(key) ?? null;
     if (!st && make) this.checks.set(key, (st = { text: '', editing: false, results: new Map() }));
     return st;
@@ -698,7 +732,10 @@ export class NmrPanel {
       return `<div class="ck-box"><textarea spellcheck="false" aria-label="Measured peak list" placeholder="Paste a peak list in SI format: 1H NMR (400 MHz, CDCl3) δ 7.30 (d, J = 8.7 Hz, 2H), …">${esc(st.text)}</textarea>`
         + `<div class="ck-row"><span class="ck-read">${esc(this.readNote(st))}</span><span class="sp">${this.host.savedReports ? '<button type="button" class="ck-lib" title="Load the measured peak report saved with this compound in the Compound Library">From Library</button>' : ''}<button type="button" class="ck-run primary">Check</button><button type="button" class="ck-cancel">Cancel</button></span></div></div>`;
     }
-    const nucs: CheckNucleus[] = this.report ? ['1H', '13C'] : isCheckNuc(this.nuc) ? [this.nuc] : [];
+    // the nucleus this structure's list shows (1H for a structure without the 19F or 31P chosen
+    // for another one), not the one last chosen
+    const shownNuc = this.nucOf(i);
+    const nucs: CheckNucleus[] = this.report ? ['1H', '13C'] : isCheckNuc(shownNuc) ? [shownNuc] : [];
     const sev = { ok: 'ck-ok', warn: 'ck-warn', bad: 'ck-bad', info: 'ck-info' } as const;
     let html = '', first = true;
     for (const n of nucs) {
@@ -711,7 +748,7 @@ export class NmrPanel {
         first = false;
       }
     }
-    if (!html) return `<ul class="ck-list"><li><span class="ck-dot ck-info"></span><span>No ${nucLabel(this.nuc)} list was in the pasted text.</span><span class="ck-tools"><button type="button" class="ck-edit">Edit</button><button type="button" class="ck-clear" aria-label="Clear the comparison" title="Clear the check">×</button></span></li></ul>`;
+    if (!html) return `<ul class="ck-list"><li><span class="ck-dot ck-info"></span><span>No ${nucLabel(shownNuc)} list was in the pasted text.</span><span class="ck-tools"><button type="button" class="ck-edit">Edit</button><button type="button" class="ck-clear" aria-label="Clear the comparison" title="Clear the check">×</button></span></li></ul>`;
     return `<ul class="ck-list">${html}</ul>`;
   }
 
@@ -779,8 +816,9 @@ export class NmrPanel {
     if (again && this.shown.get(i) !== s) return;
     st.results = made;
     st.solvent = this.solvent;
+    st.mol = s.molblock;
     st.editing = false;
-    if (!again && !this.report && !st.results.has(this.nuc as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
+    if (!again && !this.report && !st.results.has(this.nucOf(i) as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
     else this.render(i, d);
     if (this.win?.visible && this.winItem === i) this.win.refresh();
   }
@@ -928,11 +966,18 @@ export class NmrPanel {
     return true;
   }
 
+  /** A solvent chosen with no NMR section yet (Chemistry ▸ NMR ▸ Solvent before a structure is
+   *  picked): kept, and an open Spectrum window stops showing a prediction made for another solvent. */
+  keepSolvent(v: string): void {
+    this.solvent = v;
+    this.win?.refresh();
+  }
+
   /** A solvent chosen in the Spectrum window: as if chosen in the structure's NMR section. */
   private setSolvent(v: string): void {
     const sel = document.querySelector<HTMLSelectElement>(`details.nmr[data-item="${this.winItem}"] .nmr-solvent`);
     if (sel) { sel.value = v; sel.dispatchEvent(new Event('change')); }
-    else { this.solvent = v; this.win?.refresh(); }
+    else this.keepSolvent(v);
   }
 
   /** Check Data… in the Spectrum window: the Analysis panel shown, and the paste box for a measured
@@ -1001,7 +1046,8 @@ export class NmrPanel {
     if (this.win && this.winItem !== i) { this.win.forget(); this.stopCheckWait(); }
     this.winItem = i;
     this.win ??= new SpectrumWindow({
-      data: (sf, q) => this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)),
+      // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)
+      data: (sf, q) => (this.shown.get(this.winItem)?.solvent === this.solvent ? this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)) : null),
       hover: (row) => this.hoverRow(this.winItem, row, 'window'),
       copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })])),
       putOnCanvas: (png) => { if (this.host.placePicture) this.host.placePicture(png); else this.host.flash('Pictures can\'t be placed on this page.'); },
@@ -1062,9 +1108,9 @@ export class NmrPanel {
           // (no δC by a carbon with no 13C signal, such as a [12C], even in a row with natural twins)
           const c13 = row.c13 && c13Atoms(row).includes(a) ? row.c13 : null;
           if (mode === 'confidence') {
-            const h = c13 ?? row.h1 ?? row.x ?? null;
-            if (!h) return;
-            ctx.fillStyle = confidenceColour(h, c13 ? 3 : row.x ? 5 : 0.3);
+            const mark = confidenceShift(c13, row.h1, row.x);
+            if (!mark) return;
+            ctx.fillStyle = confidenceColour(mark.h, mark.wide);
             if (hot) { ctx.strokeStyle = accent; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(p.x, p.y, 7.5 * px, 0, Math.PI * 2); ctx.stroke(); }
             ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1 * px;
             ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * px, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1110,6 +1156,14 @@ export class NmrPanel {
 }
 
 export type DrawMode = 'shifts' | 'numbers' | 'confidence';
+
+/** The shift a confidence mark is judged on, and the spread (ppm) counted wide for its nucleus:
+ *  the 13C shift, else the 1H shift, else the heteroatom's (31P, 19F), each with its own. */
+export function confidenceShift(c13: ShiftHit | null | undefined, h1: ShiftHit | null | undefined, x: ShiftHit | null | undefined): { h: ShiftHit; wide: number } | null {
+  if (c13) return { h: c13, wide: 3 };
+  if (h1) return { h: h1, wide: 0.3 };
+  return x ? { h: x, wide: 5 } : null;
+}
 
 /** Green for a small expected error (as the list's chip), amber for a loose one, red for a wide one or no similar measured atoms. */
 export function confidenceColour(h: ShiftHit, wide: number): string {

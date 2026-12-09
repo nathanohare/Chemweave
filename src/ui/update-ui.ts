@@ -5,7 +5,7 @@
 // that can't be kept.
 
 import { appVersion, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
-import { ask } from './ask';
+import { ask, askChoice } from './ask';
 
 export interface UpdateHost {
   /** Names of the open tabs with unsaved changes that can't be kept over the restart (an SI project held in memory only). */
@@ -59,13 +59,13 @@ export class UpdateUI {
       r = await findRelease(this.host.channel());
     } catch (e) {
       const why = stable ? 'Couldn’t find the stable version on GitHub (none may have been marked yet, or GitHub can’t be reached)' : 'Couldn’t reach GitHub to check for a newer version';
-      await ask('Check for Updates', [], { ok: 'Close', noCancel: true, note: `${why} (${String(e)}). You have version ${mine}. ${where}` });
+      await askChoice('Check for Updates', `${why} (${String(e)}). You have version ${mine}.`, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
       return;
     }
     if (!r) {
       // on Stable, a version newer than the stable one (from Latest) is kept until Stable passes it
       const note = stable ? `You have the newest stable version, or a newer one (${mine}).` : `You have the newest version (${mine}).`;
-      await ask('Check for Updates', [], { ok: 'Close', noCancel: true, note: `${note} ${where}` });
+      await askChoice('Check for Updates', note, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
       return;
     }
     this.offer(r);

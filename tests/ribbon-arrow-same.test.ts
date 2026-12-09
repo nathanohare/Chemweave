@@ -18,11 +18,14 @@ describe('the ribbon arrow (G5-36)', () => {
     expect(arrows).toHaveLength(2);
     expect(new Set(arrows.map((a) => a.title)).size).toBe(1);
     expect(arrows[0].title).toContain('Collapse the ribbon to its tabs');
+    expect(arrows.map((a) => a.getAttribute('aria-expanded'))).toEqual(['true', 'true']);
     arrows[0].click();
     expect(ribbonCollapsed()).toBe(true);
-    expect(arrows.map((a) => a.textContent)).toEqual(['▾', '▾']);
+    expect(arrows.map((a) => a.getAttribute('aria-expanded'))).toEqual(['false', 'false']);
+    expect(arrows.every((a) => a.title.includes('Pin the ribbon open') && a.querySelector('svg') !== null)).toBe(true);
     arrows[0].click();
     expect(ribbonCollapsed()).toBe(false);
+    expect(arrows.map((a) => a.getAttribute('aria-expanded'))).toEqual(['true', 'true']);
   });
   it('the look switch is no longer on the arrow; View ▸ Ribbon has Simplified Ribbon in Canvas', () => {
     expect(src('src/ui/ribbon-fit.ts')).not.toContain('addLookToggle');

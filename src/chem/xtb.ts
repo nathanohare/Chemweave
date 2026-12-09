@@ -23,9 +23,28 @@ export interface XtbOptions {
   opt: boolean;
   /** How many of the lowest conformers to refine. */
   count: number;
+  /** Spin multiplicity (2S+1) to run at; left out, the lowest for the electron count (1 or 2). */
+  multiplicity?: number;
 }
 
 export const DEFAULT_XTB: XtbOptions = { exe: 'xtb', solvent: '', opt: true, count: 5 };
+
+/**
+ * The multiplicity typed in xTB Refine's box, or why it can't be run: a whole number, 1 or more, odd
+ * for an even number of electrons and even for an odd number, with no more unpaired electrons than
+ * the molecule has. Left empty, the lowest for the electron count.
+ */
+export function xtbMultiplicity(m: Model3d, typed: string): { multiplicity: number } | { error: string } {
+  const { charge, multiplicity: lowest } = chargeAndMultiplicity(m);
+  const t = typed.trim();
+  if (!t) return { multiplicity: lowest };
+  const v = Number(t);
+  if (!Number.isInteger(v) || v < 1) return { error: 'The multiplicity is a whole number, 1 or more: 1 for a closed shell, 2 for a radical, 3 for a triplet.' };
+  const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
+  if ((v - lowest) % 2) return { error: `This molecule has ${electrons % 2 ? 'an odd' : 'an even'} number of electrons, so its multiplicity is ${electrons % 2 ? 'even (2, 4 …)' : 'odd (1, 3, 5 …)'}.` };
+  if (v - 1 > electrons) return { error: `This molecule has only ${electrons} electron${electrons === 1 ? '' : 's'}, too few for a multiplicity of ${v}.` };
+  return { multiplicity: v };
+}
 
 /** What runs xtb on one conformer (the desktop app's xtb_run). */
 export type XtbRunner = (job: { exe: string; xyz: string; charge: number; uhf: number; solvent: string | null; opt: boolean }) => Promise<{ xyz: string; energy: number }>;
@@ -53,7 +72,9 @@ export function readXyz(text: string, m: Model3d): number[] | null {
  * gives the conformers refined so far (the model itself if none were).
  */
 export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner, progress?: (done: number, total: number) => void, stopped?: () => boolean): Promise<Model3d> {
-  const { charge, multiplicity } = chargeAndMultiplicity(m);
+  const { charge, multiplicity: lowest } = chargeAndMultiplicity(m);
+  // (a multiplicity chosen, such as 3 for a triplet carbene or O2, over the lowest one)
+  const multiplicity = opts.multiplicity !== undefined && Number.isInteger(opts.multiplicity) && opts.multiplicity >= 1 ? opts.multiplicity : lowest;
   const n = Math.max(1, Math.min(opts.count, m.conformers.length));
   const out: Conformer[] = [];
   for (let k = 0; k < n; k++) {
@@ -77,7 +98,16 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   }
   if (!out.length) return m;
   out.sort((p, q) => p.energy! - q.energy!);
-  return { ...m, conformers: withPopulations(out), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
+  // conformers that xtb optimized to the same shape (within 0.1 kcal/mol: the same shape within the
+  // search's RMSD after fitting, its mirror image, or with equivalent atoms swapped, the search's own
+  // test) are one conformer, listed once with its lowest energy and its degeneracy kept, so its
+  // population isn't counted twice
+  // (the model builder is loaded only when needed: importing it here pulls the 3-D engine into the
+  // main bundle, where the build's import analysis cannot read it)
+  const kept = opts.opt ? (await import('./model3d-build')).distinctRefined(m, out) : out;
+  // (a multiplicity other than the lowest is named, so a triplet's energies are not taken for the singlet's)
+  const spin = multiplicity !== lowest ? `, multiplicity ${multiplicity}` : '';
+  return { ...m, conformers: opts.opt ? kept : withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}${spin}` };
 }
 
 /**

@@ -2,6 +2,8 @@
 // Code review 2026-11-26, batch 18: small dialogs, pointer drags and lists. The finding numbers
 // are in the test names.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 vi.mock('../src/ui/ask', () => ({ ask: vi.fn() }));
 vi.mock('../src/ui/template-thumbs', () => ({ sheetCallouts: async (wb: unknown) => wb }));
@@ -184,6 +186,25 @@ describe('F789: clicking Shapes again closes the open menu', () => {
     await tick();
     document.body.dispatchEvent(pointer('pointerdown'));
     expect(menu.shown).toBe(false);
+  });
+});
+
+describe('Insert Shapes and Icons: more room around each choice in a document only', () => {
+  it('marks the menu opened from a document, not from a slide, and only that menu\'s grid is roomier', async () => {
+    const menu = new ShapeMenu();
+    const button = document.createElement('button');
+    document.body.append(button);
+    const pop = () => [...document.querySelectorAll<HTMLElement>('.shape-pop')].pop()!;
+    menu.show(button, 'Pick one', () => {}, 'shapes', true);
+    expect(pop().classList.contains('shape-pop-doc')).toBe(true);
+    menu.hide();
+    menu.show(button, 'Pick one', () => {}, 'icons');
+    expect(pop().classList.contains('shape-pop-doc')).toBe(false);
+    menu.hide();
+    const css = readFileSync(join(__dirname, '../src/app.css'), 'utf8');
+    // the shared grid (the Design panel, Slides) keeps its size; the document's menu has its own rule
+    expect(css).toContain('.dl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(29px, 1fr)); gap: 2px; }');
+    expect(css).toContain('.shape-pop.shape-pop-doc .dl-grid { grid-template-columns: repeat(auto-fill, minmax(32px, 1fr)); gap: 3px; }');
   });
 });
 

@@ -17,7 +17,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, preview?: (d: PlateData, canvas: HTMLCanvasElement) => void): Promise<PlateData | null> {
   return new Promise((resolve) => {
     const tlc = kind === 'tlc';
-    const start: PlateData = editing ?? { ...newPlate(kind, L), ...lastLook[kind] };
+    const start: PlateData = editing ?? { ...newPlate(kind, L, lastLook[kind].unit), ...lastLook[kind] };
     let lanes: PlateLane[] = start.lanes.map((l) => ({ ...l }));
     const d = el('dialog', { className: 'ask plate-dialog dlg-hero' });
     d.setAttribute('aria-label', tlc ? 'TLC plate' : 'Gel');
@@ -34,7 +34,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
       <div class="plate-body dlg-hero-body">
         <canvas class="plate-preview hero-preview-canvas" aria-label="Preview" role="img"></canvas>
         <div class="plate-data">
-          <div class="plate-table-wrap"><table class="plate-table plate-spots"><thead><tr><th>Lane</th>${tlc ? '<th class="plate-rf"><i>R</i><sub>f</sub></th>' : '<th class="plate-rf">Size</th>'}<th>Description</th><th></th></tr></thead><tbody></tbody></table></div>
+          <div class="plate-table-wrap"><table class="plate-table plate-spots"><thead><tr><th>Lane</th>${tlc ? '<th class="plate-rf"><i>R</i><sub>f</sub></th>' : '<th class="plate-rf">Size</th>'}<th>Description</th></tr></thead><tbody></tbody></table></div>
           <p class="plate-rows"><button type="button" data-act="lane">+ Lane</button>${tlc ? ' <button type="button" data-act="co" title="A lane with every spot of the lanes either side of it, as a co-spot shows">+ Co-Spot Lane</button>' : ` <label class="plate-ladder">Marker <select name="ladder"><option value="">Add a marker lane…</option>${LADDERS.map((l) => `<option value="${l.id}">${l.name}</option>`).join('')}</select></label>`}</p>
           <p class="muted small plate-help">${tlc
             ? 'Each spot\'s Rf, from 0 (the start line) to 1 (the solvent front). + Spot adds one to the lane. On the canvas, drag a spot up or down to change its Rf.'
@@ -54,7 +54,11 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
     const body = $<HTMLTableElement>('.plate-table').tBodies[0];
     // lane names and the eluent (caption) are rich text boxes, as the Energy Diagram window's names (F8b)
     const names = nameFields(() => redraw());
-    $('.plate-table-wrap').before(names.bar);
+    names.bar.setAttribute('aria-label', tlc ? 'Lane and eluent formatting' : 'Lane and caption formatting');
+    const formatLabel = el('span', { className: 'plate-format-label', textContent: tlc ? 'Format Names and Eluent' : 'Format Names and Caption' });
+    addInfo(formatLabel, tlc ? 'Select a lane name or the eluent to format its text.' : 'Select a lane name or the caption to format its text.');
+    names.bar.prepend(formatLabel);
+    $('.plate-note-slot').parentElement!.before(names.bar);
     let note: RichName = { label: start.note, ...(start.noteRich ? { rich: start.noteRich } : {}) };
     const noteField = names.field(note, tlc ? 'Eluent' : 'Caption', (n) => { note = n; });
     noteField.el.dataset.placeholder = tlc ? '20% EtOAc/hexanes' : 'optional';
@@ -139,7 +143,7 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
         }).el;
         name.classList.add('plate-name');
         const box = el('span', { className: 'plate-lane-box' });
-        box.append(name, xButton('Delete lane', () => { if (tl.length > 1) tl.splice(li, 1); }));
+        box.append(name, xButton(`Delete lane ${li + 1}`, () => { if (tl.length > 1) tl.splice(li, 1); }));
         nameCell.append(box);
         if (!tlc) {
           const lad = el('input', { type: 'checkbox', checked: !!lane.ladder });
@@ -161,13 +165,14 @@ export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, 
           desc.setAttribute('aria-label', `Lane ${li + 1} ${mark} ${si + 1} description`);
           desc.addEventListener('click', () => { if (menu && desc.getAttribute('aria-expanded') === 'true') { closeMenu(); desc.setAttribute('aria-expanded', 'false'); } else openMenu(desc, spot); });
           tr.insertCell().append(rf);
-          tr.insertCell().append(desc);
-          tr.insertCell().append(xButton(tlc ? 'Delete spot' : 'Delete band', () => { lane.spots.splice(si, 1); }));
+          const spotBox = el('span', { className: 'plate-spot-box' });
+          spotBox.append(desc, xButton(`Delete lane ${li + 1} ${mark} ${si + 1}`, () => { lane.spots.splice(si, 1); }));
+          tr.insertCell().append(spotBox);
         });
         const addRow = n ? body.insertRow() : first;
         addRow.classList.add('plate-add-row');
         const cell = addRow.insertCell();
-        cell.colSpan = 3;
+        cell.colSpan = 2;
         const add = el('button', { type: 'button', className: 'plate-add', textContent: tlc ? '+ Spot' : '+ Band' });
         add.addEventListener('click', () => {
           lane.spots.push({ rf: '', strength: '', size: '', streak: false, color: '' });

@@ -50,6 +50,8 @@ export const CHARGES_LOOK = FONT_LOOK.charges;
 /** The sizes offered in every mode's size box (any size can be typed). */
 export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 export const FONT_SIZE_LIST = 'font-size-list';
+/** The ribbon group dialog-launcher icon (a top-left corner frame with a bottom-right arrow). */
+export const DIALOG_LAUNCHER_ICON = '<svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 1.5H1.5v6"/><path d="M4.5 4.5l4 4M8.5 5.2v3.3H5.2"/></svg>';
 
 /**
  * A size typed in a Font group's size box: the number, or the warning to show when it is not one
@@ -210,7 +212,7 @@ export function fontGroupHtml(mode: FontMode): string {
   const attrs = Object.entries(m.group ?? {}).map(([k, v]) => (v ? ` ${k}="${esc(v)}"` : ` ${k}`)).join('');
   const rows = FONT_ROWS.map((r, i) => `<div class="rb-pair">${r.map((c) => control(mode, c)).join('')}${m.extra[i]}</div>`).join('');
   return `<div class="rb-group rb-font-group" data-font-mode="${mode}"${attrs}><div class="rb-row"><div class="rb-col rb-fontcol">${rows}</div></div>`
-    + `<div class="rb-label">Font</div><button class="rb-launch" ${at(m.launcher)} title="${esc(m.launcher.tip)}" aria-label="Font settings">⬊</button></div>`;
+    + `<div class="rb-label">Font</div><button class="rb-launch" ${at(m.launcher)} title="${esc(m.launcher.tip)}" aria-label="Font settings">${DIALOG_LAUNCHER_ICON}</button></div>`;
 }
 
 /** Put each mode's Font group where index.html has a <div data-font-group="mode"> for it, and the sizes' list once. */

@@ -34,6 +34,7 @@ import { toggleSmartFormat } from './smart-format-pop';
 import { popupMenu } from './popup-menu';
 import { infoIcon } from './info-tip';
 import { askChoice } from './ask';
+import { dragPress } from './drag-press';
 
 export interface SmartPaneHooks {
   doc(): Doc;
@@ -154,6 +155,27 @@ const HEXAGON = '<svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="tr
 const GEAR_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="2.1"/><path d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M3.5 12.5l1.3-1.3M11.2 4.8l1.3-1.3" stroke-linecap="round"/><circle cx="8" cy="8" r="4.6"/></svg>';
 const TIDY_ICON = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><path d="M8 1.8l1.4 3.4L12.8 6.6 9.4 8 8 11.4 6.6 8 3.2 6.6 6.6 5.2Z" stroke-linejoin="round"/><path d="M12.6 10.6l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6Z" stroke-linejoin="round"/></svg>';
 
+/** What a control is, to find the one drawn in its place: its kind, and its key, name or label. */
+const controlSig = (e: Element): string =>
+  `${e.tagName}|${(e as HTMLInputElement).type ?? ''}|${(e as HTMLElement).dataset?.key ?? ''}|${e.getAttribute('name') ?? ''}|${e.getAttribute('aria-label') ?? e.getAttribute('title') ?? ''}`;
+
+/** A control's kind and which of the pane's controls of that kind it is. */
+function controlMark(root: HTMLElement, e: HTMLElement): { sig: string; i: number } {
+  const sig = controlSig(e);
+  return { sig, i: [...root.querySelectorAll(e.tagName)].filter((x) => controlSig(x) === sig).indexOf(e) };
+}
+
+/** The control in the pane drawn again that takes the place of the one marked (controlMark). */
+function findControl(root: HTMLElement, m: { sig: string; i: number }): HTMLElement | null {
+  const tag = m.sig.slice(0, m.sig.indexOf('|'));
+  const same = [...root.querySelectorAll<HTMLElement>(tag)].filter((x) => controlSig(x) === m.sig);
+  return same[Math.max(0, m.i)] ?? same[0] ?? null;
+}
+
+/** An input that is typed in (a number or text box), not a tick box or other button-like input. */
+const typedIn = (e: HTMLElement): boolean =>
+  e instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(e.type);
+
 export class SmartPane {
   private el: HTMLDivElement;
   private shown: number | null = null;
@@ -256,6 +278,11 @@ export class SmartPane {
     // keys typed here are the pane's, not the drawing's shortcuts
     this.el.addEventListener('keydown', (e) => e.stopPropagation());
     this.el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    // a number typed in (Steps in each row, Size) and finished: the rows left as they were while it
+    // was typed in are drawn again now (the rich rows do this themselves)
+    this.el.addEventListener('focusout', (e) => {
+      if (e.target instanceof HTMLElement && typedIn(e.target)) setTimeout(() => this.refresh(), 0);
+    });
     document.body.append(this.el);
   }
 
@@ -311,7 +338,8 @@ export class SmartPane {
     const key = `${id} ${doc.version} ${this.folded} ${tucked} ${this.expandedSlot}:${this.settingsOpen}`;
     // a row being typed in is left alone until it is finished
     const typing = document.activeElement as HTMLElement | null;
-    if (this.shown === id && typing && this.el.contains(typing) && (typing.tagName === 'INPUT' || typing.isContentEditable)) {
+    // (a tick box or other button-like input isn't typed in: the rows are drawn again under it)
+    if (this.shown === id && typing && this.el.contains(typing) && (typedIn(typing) || typing.isContentEditable)) {
       if (this.shapeOf(id) !== this.drawnShape && key !== this.drawnFor) this.redrawTyping(id);
       this.markPicked();
       this.place();
@@ -480,6 +508,16 @@ export class SmartPane {
   }
 
   private render(id: number): void {
+    // a tick box, button or list focused when the rows are drawn again keeps the keyboard's place:
+    // the one that takes its place is focused, or the focus would drop out of the pane
+    const was = document.activeElement instanceof HTMLElement && this.el.contains(document.activeElement) ? document.activeElement : null;
+    const mark = was ? controlMark(this.el, was) : null;
+    this.renderRows(id);
+    if (!was || !mark || was.isConnected || (document.activeElement && document.activeElement !== document.body && this.el.contains(document.activeElement))) return;
+    findControl(this.el, mark)?.focus({ preventScroll: true });
+  }
+
+  private renderRows(id: number): void {
     const doc = this.hooks.doc(), m = this.hooks.measure();
     const s = doc.shapes.get(id);
     const read = readSmart(doc, m, id);
@@ -1478,7 +1516,7 @@ export class SmartPane {
   /** Dragging the grip or header moves the pane; release at an edge of the drawing to dock there. */
   private wireDrag(head: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, input, select, label, .info-icon, [contenteditable="true"]') || e.button !== 0) return;
+      if ((e.target as HTMLElement).closest('button, input, select, label, .info-icon, [contenteditable="true"]') || !dragPress(e)) return;
       e.preventDefault();
       const box = this.host?.closest<HTMLElement>('.toolbox') ?? null;
       const r = (box ?? this.el).getBoundingClientRect();

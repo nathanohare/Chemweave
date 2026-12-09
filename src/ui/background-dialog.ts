@@ -68,7 +68,7 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     foldIntoInfo(note, h);
     const preview = document.createElement('canvas');
     preview.className = 'bg-preview';
-    const PW = 280, PH = Math.round(PW / Math.max(0.2, o.aspect));
+    const PW = 200, PH = Math.round(PW / Math.max(0.2, o.aspect));
     preview.style.width = `${PW}px`;
     preview.style.height = `${PH}px`;
     form.append(h, note, preview);

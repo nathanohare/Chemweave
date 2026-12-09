@@ -20,7 +20,7 @@ import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type Arra
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
@@ -553,7 +553,7 @@ function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   doc.moveAtoms([...mem.atoms], dx, dy);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
-  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy }); }
+  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
 }
 
 /** The scheme's text: species typed as text, and the conditions on its arrows. */
@@ -588,7 +588,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
   if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.arrowWidth ?? st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
-  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.lineWidth * 10;
+  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.arrowHeadLength ?? st.lineWidth * 10;
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
@@ -669,7 +669,7 @@ const EQUILIBRIUM: Partial<Arrow> = { headStyle: 'halfLeft', tailStyle: 'halfLef
 function arrowLike(doc: Doc, like: Arrow | undefined): Partial<Arrow> {
   return like
     ? { headStyle: like.equilibrium ? 'full' : like.headStyle, tailStyle: like.equilibrium ? 'none' : like.tailStyle, headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
-    : { headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5 };
+    : { headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5 };
 }
 
 /** A new species to type over, as a slot (not yet in any step). */
@@ -1205,9 +1205,22 @@ export type LoopJoin =
   | { kind: 'mesh'; link: number }
   | { kind: 'beside' };
 
+/** The species of each loop of a cycle, in arrow order (none when it isn't one). */
+function loopsOf(read: SmartRead): number[][] {
+  return read.net ? read.net.loops.map((lp) => lp.slots) : read.closed && read.chain ? [read.slots.map((_, i) => i)] : [];
+}
+
+/**
+ * Whether a new loop can share species `k`: it is on exactly one loop. One off the loops (a
+ * precatalyst) or already shared by two can't take a third, which readNet can't lay out.
+ */
+export function canShareSpecies(loops: readonly (readonly number[])[], k: number): boolean {
+  return loops.filter((lp) => lp.includes(k)).length === 1;
+}
+
 /** The species from slot `from` on to slot `to` along the steps of one loop (both included), or null when no loop runs that way. */
 export function stretch(read: SmartRead, from: number, to: number): number[] | null {
-  const loops = read.net ? read.net.loops.map((lp) => lp.slots) : read.closed && read.chain ? [read.slots.map((_, i) => i)] : [];
+  const loops = loopsOf(read);
   for (const lp of loops) {
     const a = lp.indexOf(from), b = lp.indexOf(to);
     if (a < 0 || b < 0 || a === b) continue;
@@ -1236,11 +1249,14 @@ export function addLoop(doc: Doc, m: Measure, frameId: number, join: LoopJoin, c
   const n = Math.max(least, Math.min(12, Math.round(count)));
   let first: Slot, last: Slot;
   if (join.kind === 'share') {
-    if (!read.slots[join.slot]) return null;
+    if (!read.slots[join.slot] || !canShareSpecies(loopsOf(read), join.slot)) return null;
     first = last = read.slots[join.slot];
   } else if (join.kind === 'fused') {
     const path = stretch(read, join.from, join.to);
-    if (!path) return null;
+    // (each species of the stretch is on the new loop too: none may be on two loops already, or it
+    // would be on three, which readNet can't lay out)
+    const loops = loopsOf(read);
+    if (!path || !path.every((k) => canShareSpecies(loops, k))) return null;
     // the new loop runs on from the end of the stretch and comes back to its start
     first = read.slots[join.to]; last = read.slots[join.from];
   } else if (join.kind === 'mesh' && !read.links[join.link]) return null;
@@ -1569,9 +1585,20 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
     padY: Math.round(s.frame.padY * k * 100) / 100,
   };
   let nextSmart: SmartData | undefined;
-  if (s.smart.fmt) {
+  {
+    // Spacing the scheme doesn't set itself follows the drawing's style and settings, which the
+    // next layout would read at their old size, so it is written out, scaled (with or without a
+    // format of its own). A drawing style's own gap below the arrows is kept apart from the gap
+    // above, and isn't written when it only follows it.
     const fmt: SmartFormat = { ...s.smart.fmt };
-    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const) {
+    const d = formatDefaults(doc);
+    const ownBelow = prefsOf(doc).textGapBelow;
+    for (const key of SPACING_FORMAT) {
+      if (fmt[key] !== undefined) continue;
+      if (key === 'textGapBelow' && (s.smart.fmt?.textGap !== undefined || ownBelow === null || ownBelow === undefined)) continue;
+      fmt[key] = d[key];
+    }
+    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }
     nextSmart = { ...s.smart, fmt: cleanFormat(fmt) };
@@ -1665,7 +1692,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
     } else if (it.shape !== undefined) {
       const h = doc.shapes.get(it.shape);
-      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y });
+      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}) });
     }
   }
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });
@@ -1900,6 +1927,21 @@ export function branchSpots(doc: Doc, m: Measure, frameId: number, slot: number)
   });
 }
 
+/**
+ * How far from `p` (a step's arrow's middle) along `dir` its + goes: `least`, or past the step's
+ * conditions where they are that way, so the + isn't on them.
+ */
+function clearOfConditions(p: Vec, dir: Vec, l: Pick<SmartLink, 'above' | 'below' | 'inside'>, L: number, least: number): number {
+  let t = least;
+  for (const it of [...l.above, ...l.below, ...l.inside]) {
+    const c = mid(it.box);
+    const along = (c.x - p.x) * dir.x + (c.y - p.y) * dir.y;
+    const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
+    if (along > -half) t = Math.max(t, along + half + 0.6 * L);
+  }
+  return t;
+}
+
 /** The dashed boxes and + buttons shown on a selected Smart Scheme. */
 export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | null {
   const read = readSmart(doc, m, frameId);
@@ -1932,7 +1974,10 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
       }
       const p = arrowMid(l.arrow), c = loopCentre(read, mine[0].slots);
       const len = Math.hypot(p.x - c.x, p.y - c.y) || 1;
-      adds.push({ at: { x: p.x + ((p.x - c.x) / len) * 0.8 * L, y: p.y + ((p.y - c.y) / len) * 0.8 * L }, after: l.from, link: li });
+      const dir = { x: (p.x - c.x) / len, y: (p.y - c.y) / len };
+      // (past the step's conditions when they are on the outside, as on a cycle of one loop)
+      const t = clearOfConditions(p, dir, l, L, 0.8 * L);
+      adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: l.from, link: li });
     });
     return { boxes, adds };
   }
@@ -1944,13 +1989,7 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     read.links.forEach((l, li) => {
       const p = arrowMid(l.arrow), f = arrowFrame(l.arrow);
       const dir = { x: -f.n.x, y: -f.n.y };
-      let t = 0.7 * L;
-      for (const it of [...l.above, ...l.below, ...l.inside]) {
-        const c = mid(it.box);
-        const along = (c.x - p.x) * dir.x + (c.y - p.y) * dir.y;
-        const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
-        if (along > -half) t = Math.max(t, along + half + 0.6 * L);
-      }
+      const t = clearOfConditions(p, dir, l, L, 0.7 * L);
       adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: l.from, link: li });
     });
     // (an end's + goes on from the way its step leads; where an arrow or a species is in the way, across the page or down it instead)
@@ -1979,19 +2018,14 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
   const cycle = s.smart?.layout === 'cycle';
   read.links.forEach((l, k) => {
     const p = arrowMid(l.arrow);
-    // past the step's conditions, away from the middle of a cycle or below a line
-    const its = [...l.above, ...l.below, ...l.inside];
-    let dir = cycle ? { x: p.x - centre.x, y: p.y - centre.y } : { x: 0, y: 1 };
+    // past the step's conditions, away from the middle of a cycle, or beside the arrow (as the tree
+    // has it: under an arrow across the page, beside one down it)
+    const f = arrowFrame(l.arrow);
+    let dir = cycle ? { x: p.x - centre.x, y: p.y - centre.y } : { x: -f.n.x, y: -f.n.y };
     const len = Math.hypot(dir.x, dir.y) || 1;
     dir = { x: dir.x / len, y: dir.y / len };
-    let t = 0.7 * L;
-    for (const it of its) {
-      const c = mid(it.box);
-      const along = (c.x - p.x) * dir.x + (c.y - p.y) * dir.y;
-      const half = Math.abs(dir.x) * (it.box.x2 - it.box.x1) / 2 + Math.abs(dir.y) * (it.box.y2 - it.box.y1) / 2;
-      if (along > -half) t = Math.max(t, along + half + 0.6 * L);
-    }
-    if (cycle) t = Math.min(t, 0.8 * L);
+    // (close to the arrow, unless its conditions are in the way: then past them, in a cycle too)
+    const t = clearOfConditions(p, dir, l, L, 0.7 * L);
     adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: k });
   });
   if (!read.closed && read.slots.length) {

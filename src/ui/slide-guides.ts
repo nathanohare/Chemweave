@@ -9,6 +9,7 @@ import type { SlideSize } from '../deck/deck';
 import { GRID_SPACINGS, rulerSteps, rulerText, type RulerPrefs, type SlideView } from '../deck/guides';
 import type { Rect } from '../geom';
 import { ask } from './ask';
+import { dragPress } from './drag-press';
 
 const R = 18;
 
@@ -39,8 +40,8 @@ export class SlideRulers {
     for (const el of [this.h, this.v, this.corner]) { el.hidden = true; host.append(el); }
     this.h.title = 'Drag down for a guide across the slide';
     this.v.title = 'Drag across for a guide down the slide';
-    this.h.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); this.hooks.newGuide('y', e); } });
-    this.v.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); this.hooks.newGuide('x', e); } });
+    this.h.addEventListener('pointerdown', (e) => { if (dragPress(e)) { e.preventDefault(); this.hooks.newGuide('y', e); } });
+    this.v.addEventListener('pointerdown', (e) => { if (dragPress(e)) { e.preventDefault(); this.hooks.newGuide('x', e); } });
   }
 
   show(on: boolean): void {
@@ -183,8 +184,8 @@ export async function gridAndGuides(view: SlideView, shown: { grid: boolean; sma
   const custom = Math.abs(near.pt - view.grid) > 0.01;
   const v = await ask('Grid and Guides', [
     { name: 'snap', label: 'Snap objects to grid', value: String(view.snapToGrid), type: 'checkbox' },
-    { name: 'spacing', label: 'Grid spacing', value: custom ? 'custom' : String(near.pt), options: [...GRID_SPACINGS.map((g) => ({ value: String(g.pt), label: g.name })), { value: 'custom', label: 'Other (below)' }] },
-    { name: 'custom', label: 'Other spacing', value: custom ? String(+view.grid.toFixed(2)) : '', type: 'number', unit: 'pt' },
+    { name: 'spacing', label: 'Grid spacing', value: custom ? 'custom' : String(near.pt), options: [...[...GRID_SPACINGS].sort((a, b) => a.pt - b.pt).map((g) => ({ value: String(g.pt), label: `${g.name} (${+g.pt.toFixed(2)} pt)` })), { value: 'custom', label: 'Custom' }] },
+    { name: 'custom', label: 'Custom spacing', value: String(+view.grid.toFixed(3)), type: 'number', unit: 'pt', disabledWhen: (values) => values.spacing !== 'custom' },
     { name: 'grid', label: 'Display grid on screen', value: String(shown.grid), type: 'checkbox' },
     { name: 'guides', label: 'Display drawing guides on screen', value: String(view.showGuides), type: 'checkbox' },
     { name: 'smart', label: 'Display smart guides when shapes are aligned', value: String(shown.smart), type: 'checkbox' },
