@@ -274,3 +274,15 @@ describe('Settings that change how labels are drawn', () => {
     expect(apply.slice(apply.indexOf('mapLookPrefs.look = s.mapLook;'), apply.indexOf('Object.assign(depthShadePrefs'))).toContain('doc.allDirty = true');
   });
 });
+
+describe('Aligning a detached ring fill', () => {
+  it('Aligning a detached ring fill ▸ its outline points move with its box', async () => {
+    const { moveUnit } = await import('../src/editor/arrange');
+    const doc = new Doc();
+    const id = doc.edit('build', () => doc.addShape({ kind: 'ring', ring: [101, 102, 103], x1: 100, y1: 90, x2: 130, y2: 100, filled: true, poly: [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }] } as never).id);
+    doc.edit('align', () => moveUnit(doc, { atoms: [], captions: [], arrows: [], shapes: [id], box: { x1: 100, y1: 90, x2: 130, y2: 100 } }, { x: 10, y: -5 }));
+    const s = doc.shapes.get(id)!;
+    expect([s.x1, s.y1, s.x2, s.y2]).toEqual([110, 85, 140, 95]);
+    expect(s.poly).toEqual([{ x: 110, y: 95 }, { x: 125, y: 85 }, { x: 140, y: 95 }]);
+  });
+});

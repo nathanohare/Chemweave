@@ -264,7 +264,7 @@ export function moveUnit(doc: Doc, u: Unit, d: Vec): void {
   const moved = new Set(u.atoms);
   for (const id of u.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
   for (const id of u.arrows) { const r = doc.arrows.get(id)!; doc.updateArrow(id, { tail: add(r.tail, d), head: add(r.head, d), ...(r.pin ? { pin: shiftArrowPins(r.pin, d, moved) } : {}) }); }
-  for (const id of u.shapes) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) }); }
+  for (const id of u.shapes) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => add(p, d)) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) }); }
 }
 
 // ------------------------------------------------------------------ flip and rotate
