@@ -3,24 +3,69 @@
 // labels, so its formula and mass can be worked out.
 
 import { Doc } from '../model';
-import { isGenericLabel } from './labels';
+import { isGenericLabel, tokenize } from './labels';
 import { toMolfile, type MolExport } from './molfile';
 import { hasWildcard } from './formula';
 import type { TextRun } from '../model';
 
-/** The R groups of a structure, in a sensible order (R1, R2… then R, X…), with their atoms. */
-export function rGroupsOf(doc: Doc, atomIds: Iterable<number>): { label: string; atoms: number[] }[] {
+/**
+ * The R groups of a structure, in a sensible order (R1, R2… then R, X…), with their atoms. With
+ * `inLabels`, for the R-Group Table, also those written inside a longer label (the R of OR).
+ */
+export function rGroupsOf(doc: Doc, atomIds: Iterable<number>, inLabels = false): { label: string; atoms: number[] }[] {
   const by = new Map<string, number[]>();
   for (const id of atomIds) {
     const a = doc.atoms.get(id);
-    if (!a?.label || !isGenericLabel(a.label)) continue;
-    (by.get(a.label) ?? by.set(a.label, []).get(a.label)!).push(id);
+    if (!a?.label || a.multi) continue;
+    const names = isGenericLabel(a.label) ? [a.label] : inLabels && !a.group ? groupTokens(a.label).map((g) => g.name) : [];
+    for (const name of names) {
+      const list = by.get(name) ?? by.set(name, []).get(name)!;
+      if (!list.includes(id)) list.push(id);
+    }
   }
   const key = (l: string) => { const m = /^([A-Za-z]+)(\d*)('*)$/.exec(l); return m ? [m[1] === 'R' ? 0 : 1, m[1], Number(m[2] || 0), m[3].length] as const : [2, l, 0, 0] as const; };
   return [...by.entries()].map(([label, atoms]) => ({ label, atoms })).sort((p, q) => {
     const a = key(p.label), b = key(q.label);
     return a[0] - b[0] || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0) || a[2] - b[2] || a[3] - b[3];
   });
+}
+
+/**
+ * The R groups written inside a longer label, where they are in it and how many times each is
+ * counted: the R of OR, the Ar of OAr, R1 and R2 of NR1R2. NR2 and SiR3 are R counted two and three
+ * times, not the R2 of a numbered set, as the label reader takes them. Only R, Ar, Het and X are
+ * read this way, not the one-letter generics (A, E, L, M…) that are also letters of abbreviations.
+ */
+function groupTokens(label: string): { name: string; at: number; end: number; n: number }[] {
+  const toks = tokenize(label);
+  const out: { name: string; at: number; end: number; n: number }[] = [];
+  toks.forEach((t, k) => {
+    if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
+    const prev = toks[k - 1];
+    const counted = /^(?:R|Ar|Het)\d$/.test(t.text) && !t.rNum && prev?.kind === 'el';
+    out.push({ name: counted ? t.text.slice(0, -1) : t.text, at: t.at, end: t.at + t.text.length, n: counted ? Number(t.text.slice(-1)) : 1 });
+  });
+  return out;
+}
+
+/**
+ * The label with each R group written inside it replaced by its typed group (OR, R = Me: OMe;
+ * NR2, R = Et: N(Et)2). A group is put in brackets unless it is one plain token, so that SR with
+ * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon.
+ */
+function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
+  let out = '', at = 0, changed = false;
+  for (const g of groupTokens(label)) {
+    const v = Object.prototype.hasOwnProperty.call(values, g.name) ? values[g.name]?.trim() : undefined;
+    if (!v) continue;
+    const toks = tokenize(v);
+    const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
+    const inBrackets = label[g.at - 1] === '(' && label[g.end] === ')';
+    out += label.slice(at, g.at) + (inBrackets || (plain && g.n === 1) ? v : `(${v})`) + (g.n > 1 ? String(g.n) : '');
+    at = g.end;
+    changed = true;
+  }
+  return changed ? out + label.slice(at) : undefined;
 }
 
 /**
@@ -38,8 +83,11 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
     for (const id of order) {
       const a = doc.atoms.get(id)!;
       const { x, y, z, ...rest } = a;
+      const whole = a.label && !a.multi && isGenericLabel(a.label);
       // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
-      const v = a.label && !a.multi && Object.prototype.hasOwnProperty.call(values, a.label) ? values[a.label]?.trim() : undefined;
+      const v = whole && Object.prototype.hasOwnProperty.call(values, a.label!) ? values[a.label!]?.trim() : undefined;
+      // (an R group inside a longer label, the R of OR: the label with the group written in)
+      const inLabel = a.label && !whole && !a.multi && !a.group ? labelWithGroups(a.label, values) : undefined;
       // (a group typed is read the way an atom label is: none of the R label's file reading, group,
       // letter marks or raised digits)
       const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
@@ -47,7 +95,7 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
         ...rest,
         ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),
         ...(a.ringOf ? { ringOf: a.ringOf.filter((m) => ids.has(m)) } : {}),
-        ...(v === 'H' ? typed : v ? { ...typed, label: v } : {}),
+        ...(v === 'H' ? typed : v ? { ...typed, label: v } : inLabel ? { ...typed, label: inLabel } : {}),
       });
     }
     const seen = new Set<number>();

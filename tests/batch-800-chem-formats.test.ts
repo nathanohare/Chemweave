@@ -18,7 +18,7 @@ import { elementOf, grow, structureFromCif } from '../src/chem/crystal';
 import { toMolfile } from '../src/chem/molfile';
 import { isMetalLabel } from '../src/chem/elements';
 import { groupStereoLoss, selectedGroup } from '../src/chem/group-smiles';
-import { expandWithMolblock } from '../src/chem/expand';
+import { expandSmiles, expandWithMolblock } from '../src/chem/expand';
 import { captionMore, captionMoreIn } from '../src/io/cdxml-more';
 import { pagesToPrint } from '../src/page-grid';
 import { writeCml } from '../src/io/cml';
@@ -182,6 +182,40 @@ describe('Expand Label keeps the hydrogens of an element with no hydrogen rule',
     expect(al.charge).toBe(-1);
     expect(d.neighbors(al.id).map((n) => n.z)).toEqual([1, 1, 1, 1]);
     expect([...d.atoms.values()].filter((x) => x.z === 3).map((x) => x.charge)).toEqual([1]);
+  });
+  it('puts none of LiAlH4\'s hydrogens on the lithium', () => {
+    const d = newDoc();
+    const a = d.edit('Build', () => d.addAtom(0, 0, 6, { label: 'LiAlH4' }));
+    const mb = `\n     RDKit          2D\n\n  2  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 Li  0  0  0  0  0 15  0  0  0  0  0  0\n    1.0000    0.0000    0.0000 Al  0  0  0  0  0  4  0  0  0  0  0  0\nM  CHG  2   1   1   2  -1\nM  END\n`;
+    d.edit('Expand Label', () => expandWithMolblock(d, a.id, mb));
+    const li = [...d.atoms.values()].find((x) => x.z === 3)!;
+    const al = [...d.atoms.values()].find((x) => x.z === 13)!;
+    const near = Math.hypot(li.x - al.x, li.y - al.y) / 2;
+    for (const h of [...d.atoms.values()].filter((x) => x.z === 1)) expect(Math.hypot(h.x - li.x, h.y - li.y)).toBeGreaterThan(near);
+  });
+  it('expands a contracted pyridine on a metal with its dative bond kept, the ring away from the metal', () => {
+    // pyridine, C5H5N (PubChem CID 1049), bound to palladium through N by a dative bond
+    const d = newDoc();
+    let pd = 0, lab = 0;
+    d.edit('Build', () => { pd = d.addAtom(0, 0, 46).id; lab = d.addAtom(30, 0, 6, { label: 'Py1' }).id; d.addBond(lab, pd, 1, 'dative'); });
+    // no * where it joins: the dative bond isn't part of the ring's valence
+    expect(expandSmiles(d, lab, 'n1ccccc1')).toBe('n1ccccc1');
+    // a regular hexagon, the N first, written by hand
+    const ring = [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((Math.PI / 3) * k), Math.sin((Math.PI / 3) * k)]);
+    const sym = ['N', 'C', 'C', 'C', 'C', 'C'];
+    const mb = `\n  test\n\n  6  6  0  0  0  0  0  0  0  0999 V2000\n${ring.map(([x, y], k) => `${x.toFixed(4).padStart(10)}${y.toFixed(4).padStart(10)}    0.0000 ${sym[k].padEnd(3)} 0  0  0  0  0  0  0  0  0  0  0  0`).join('\n')}\n${[1, 2, 3, 4, 5, 6].map((k) => `${String(k).padStart(3)}${String(k % 6 + 1).padStart(3)}${String(k % 2 ? 2 : 1).padStart(3)}  0`).join('\n')}\nM  END\n`;
+    d.edit('Expand Label', () => expandWithMolblock(d, lab, mb));
+    const n = [...d.atoms.values()].find((x) => x.z === 7)!;
+    const joins = (d.adj.get(pd) ?? []).map((b) => d.bonds.get(b)!);
+    expect(joins.map((b) => [b.a1 === n.id || b.a2 === n.id, b.display])).toEqual([[true, 'dative']]);
+    const cs = [...d.atoms.values()].filter((x) => x.z === 6);
+    expect(cs.length).toBe(5);
+    for (const c of cs) expect(Math.hypot(c.x, c.y)).toBeGreaterThan(Math.hypot(n.x, n.y));
+    // an ordinary single bond still takes the *
+    const e = newDoc();
+    let l2 = 0;
+    e.edit('Build', () => { const c = e.addAtom(0, 0); l2 = e.addAtom(30, 0, 6, { label: 'Py1' }).id; e.addBond(c.id, l2, 1); });
+    expect(expandSmiles(e, l2, 'c1ccncc1')).toBe('*c1ccncc1');
   });
   it('counts the bond the label hangs from once (AlH2 on a carbon gets two H)', () => {
     const d = newDoc();
@@ -355,6 +389,21 @@ describe('a CDXML text label turned to run the other way', () => {
     const t = new DOMParser().parseFromString(out.replace(/<!DOCTYPE[^>]*>/, ''), 'application/xml').getElementsByTagName('n')[2].getElementsByTagName('t')[0];
     expect(t.textContent).toBe('MeO');
     expect([...readCdxml(out).doc.atoms.values()].find((x) => x.label !== null)?.label).toBe('OMe');
+  });
+  it('keeps each run\'s color, font and size when it turns', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    // the O in color 2 at 12 pt, the Me in black at 10 pt (CDXML colortable: 0 black, 1 white, 2 on the table's entries)
+    const twoLooks = ome.replace('<color r="0" g="0" b="0"/>', '<color r="0" g="0" b="0"/><color r="1" g="0" b="0"/>')
+      .replace('<s font="3" size="10" color="0" face="96">OMe</s>', '<s font="3" size="12" color="4" face="96">O</s><s font="3" size="10" color="0" face="96">Me</s>');
+    const d = readCdxml(twoLooks).doc;
+    const a = [...d.atoms.values()].find((x) => x.label === 'OMe')!;
+    d.bulk(() => d.updateAtom(a.id, { just: 'left' }));
+    const out = writeCdxml(d, { name: 't.cdxml' });
+    const t = new DOMParser().parseFromString(out.replace(/<!DOCTYPE[^>]*>/, ''), 'application/xml').getElementsByTagName('n')[2].getElementsByTagName('t')[0];
+    expect(t.textContent).toBe('MeO');
+    const runs = [...t.getElementsByTagName('s')].map((x) => [x.textContent, x.getAttribute('color'), x.getAttribute('size')]);
+    expect(runs).toEqual([['Me', '0', '10'], ['O', '4', '12']]);
   });
 });
 

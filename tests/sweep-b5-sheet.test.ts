@@ -145,6 +145,42 @@ describe('Functions over ranges cut to the cells in use (#382)', () => {
     expect(calc({ A1: 'a' }, '=LEN(TEXTJOIN(",",FALSE,A1:XFD1))', 'A2')).toBe(16384);
   });
 
+  it('TEXTJOIN with many empty separators over whole columns joins without a part for every cell (outside review of #976)', () => {
+    // B:Z is 25 x 1,048,576 = 26,214,400 cells (Excel specifications and limits); the separators
+    // D1:D1000 are one comma then 999 empty ones (D1000 is ="", so all 1000 are read), so the
+    // 26,214,399 gaps hold ceil(26,214,399 / 1000) = 26,215 commas; D1's own comma is a cell of B:Z too
+    const t0 = performance.now();
+    expect(calc({ B1: 'a', D1: ',', D1000: '=""' }, '=LEN(TEXTJOIN(D1:D1000,FALSE,B:Z))', 'A1')).toBe(1 + 26215 + 1);
+    // (joined a part per cell, this took about 3 s and hundreds of MB; now a few ms)
+    expect(performance.now() - t0).toBeLessThan(1500);
+    // and a separator range longer than the gaps between used cells: each gap is one slice
+    const many: Record<string, string> = { E1: ',', E50000: '=""' };
+    for (let r = 1; r <= 2000; r++) many[`A${r}`] = 'a';
+    const t1 = performance.now();
+    expect(calc(many, '=LEN(TEXTJOIN(E1:E50000,FALSE,A1:C2000))', 'F1')).toBe(2000 + Math.ceil((3 * 2000 - 1) / 50000));
+    expect(performance.now() - t1).toBeLessThan(1500);
+    // and the separators still go round in order between kept empty cells
+    expect(calc({ A1: 'a', B1: '-', C1: '+' }, '=TEXTJOIN(B1:C1,FALSE,A1:A6)', 'D1')).toBe('a-+-+-');
+  });
+
+  it('TEXTJOIN never joins separators it doesn\'t use (outside review of #1078)', () => {
+    // 20,000 separators of 32,767 characters each (a cell's most; Excel specifications and limits)
+    // are 655,340,000 characters together, more than a JavaScript string can hold: joined all at once
+    // as before, the formula failed; none are used between one text
+    const big = 'x'.repeat(32767);
+    expect(calc({ A1: big }, '=TEXTJOIN(IF(SEQUENCE(20000)>0,$A$1,""),TRUE,"ok")', 'B1')).toBe('ok');
+    expect(calc({ A1: big }, '=TEXTJOIN(IF(SEQUENCE(20000)>0,$A$1,""),FALSE,"ok")', 'B1')).toBe('ok');
+    // and with kept empty cells, the separators used are still the ones in order
+    expect(calc({ A1: 'a', B1: '-', C1: '+', D1: 'yyy' }, '=TEXTJOIN(B1:D1,FALSE,A1:A7)', 'E1')).toBe('a-+yyy-+yyy');
+  });
+
+  it('TEXTSPLIT makes no pattern of delimiters it can\'t split at (review of #1078)', () => {
+    // 20,000 delimiters of 32,767 characters, all the same and longer than the text: the text as it is
+    const big = 'x'.repeat(32767);
+    expect(calc({ A1: big, B1: 'a,b' }, '=TEXTSPLIT(B1,IF(SEQUENCE(20000)>0,$A$1,""))', 'C1')).toBe('a,b');
+    expect(calc({ A1: big, B1: 'a,b' }, '=INDEX(TEXTSPLIT(B1,IF(SEQUENCE(20000)>0,",","")),1,2)', 'C2')).toBe('b');
+  });
+
   it('SUMPRODUCT matches whole columns on sheets in use to different rows', () => {
     const wb = book({ A1: '1', A2: '2', A3: '3' });
     wb.edit('Add', () => wb.addSheet('Sheet2'));

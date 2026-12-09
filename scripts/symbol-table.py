@@ -36,11 +36,13 @@ for key,title,chars in cats:
     words=[]
     for w in (n+' '+a).split():
       if w not in words: words.append(w)
-    out.append([ch, ' '.join(words), key])
+    # (℃ and ℉ are listed as the degree sign and the letter, which ChemDraw files keep)
+    out.append([{'℃': '°C', '℉': '°F'}.get(ch, ch), ' '.join(words), key])
 
 lines=["// Characters for Insert > Symbol, by group, with their Unicode names (written out by scripts/symbol-table.py",
 "// from Python's unicodedata, plus the words chemists look for: degree, angstrom, equilibrium).",
-"// A character can be in more than one group.","",
+"// A character can be in more than one group. Degrees Celsius and Fahrenheit are the degree sign and",
+"// the letter, as ChemDraw keeps them (its fonts have no ℃ or ℉).","",
 "/** The groups, in the order the window lists them. */",
 "export const SYMBOL_GROUPS: { id: string; title: string }[] = " + json.dumps([{'id':k,'title':t} for k,t,_ in cats], ensure_ascii=False).replace('"id"','id').replace('"title"','title').replace('"',"'") + ";",
 "","/** [character, name, group]. */","export const SYMBOL_TABLE: [string, string, string][] = ["]

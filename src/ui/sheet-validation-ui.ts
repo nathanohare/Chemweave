@@ -307,7 +307,7 @@ export class SheetValidation {
     d.addEventListener('close', () => d.remove());
     clearAll.addEventListener('click', () => {
       const ranges = parseRanges(where.value) ?? [target];
-      this.apply(ranges, null, 'Clear data validation');
+      this.apply(ranges, null, 'Clear Data Validation');
       finish();
     });
     form.addEventListener('submit', (e) => {
@@ -350,7 +350,7 @@ export class SheetValidation {
       };
       // "any value" with no message is no rule at all
       const keep = k !== 'any' || !!next.prompt || !!next.promptTitle;
-      this.apply(ranges, keep ? next : null, rule ? 'Change data validation' : 'Data validation', rule?.id);
+      this.apply(ranges, keep ? next : null, rule ? 'Change Data Validation' : 'Data Validation', rule?.id);
       finish();
     });
     document.body.append(d);
