@@ -107,7 +107,8 @@ function inLabel(body: string, at: number): boolean {
  * What ends a peak list: another nucleus's NMR list, or the data an SI paragraph goes on with
  * (HRMS, MS, IR, a melting point, an optical rotation, Rf, an elemental analysis).
  */
-const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Anal\.|Rf|Rƒ|R_f)\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
+// (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd")
+const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:Anal\.|Rƒ)|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
 
 const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
@@ -149,7 +150,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   const out: MeasuredList = { nuc, peaks: [] };
   // header: (400 MHz, CDCl3)
   // (one level of brackets inside it: (400 MHz, (CD3)2SO))
-  const head = /\(((?:[^()]|\([^()]*\))*?)(\d{2,4})\s*MHz((?:[^()]|\([^()]*\))*)\)/i.exec(text);
+  // (a frequency with decimals, 125.75 MHz, is read whole)
+  const head = /\(((?:[^()]|\([^()]*\))*?)(\d{2,4}(?:\.\d+)?)\s*MHz((?:[^()]|\([^()]*\))*)\)/i.exec(text);
   if (head) {
     out.sf = Number(head[2]);
     const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head[1] + head[3]);
@@ -200,7 +202,8 @@ function normalizeSolvent(s: string): string {
 function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   const out: Partial<MeasuredPeak> = {};
   const parts = s.split(/[,;]/).map((x) => x.trim());
-  const first = parts[0] ?? '';
+  // (the multiplicity after the integral when that comes first: "(2H, d, J = 8.0 Hz)")
+  const first = (/^\d+(?:\.\d+)?\s*[HC]$/.test(parts[0] ?? '') ? parts[1] : parts[0]) ?? '';
   const mm = MULT_WORD.exec(first);
   if (mm) {
     const br = mm[1] && /^br|broad/i.test(mm[1]) ? 'br ' : mm[1] ? 'app ' : '';
@@ -281,7 +284,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const used = peaks.map((_, pi) => rows.reduce((t, _r, k) => t + flow[k][pi], 0));
   const extras: ExtraPeak[] = [];
   peaks.forEach((p, pi) => {
-    const left = nuc === '1H' ? (counted(p) ? p.n! - used[pi] : used[pi] ? 0 : 1) : used[pi] ? 0 : p.n ?? 1;
+    // (a 13C peak of several carbons, "(2C)", keeps those its matched rows' carbons leave over)
+    const left = nuc === '1H' ? (counted(p) ? p.n! - used[pi] : used[pi] ? 0 : 1) : (p.n ?? 1) - rows.reduce((t, r, k) => t + flow[k][pi] * r.n, 0);
     if (left < (nuc === '1H' ? 0.3 : 1) && !(nuc === '1H' && counted(p) && used[pi] === 0 && p.n! >= 0.1)) return;
     if (used[pi] > 0 && nuc === '1H' && left < 0.6) return;
     const near = known.map((q) => ({ q, d: Math.abs(q.shift - p.value) })).filter((x) => x.d <= (nuc === '1H' ? 0.03 : 0.3)).sort((a, b) => a.d - b.d)[0];

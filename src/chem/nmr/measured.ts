@@ -40,7 +40,8 @@ export function hasStereoisomers(g: EnvGraph): boolean {
   for (const b of g.bonds) { nb[b.u].push(b.v); nb[b.v].push(b.u); }
   // cis/trans on a ring drawn without wedges (4-t-butylcyclohexanol, decalin): two sp3 carbons in
   // one ring system that each carry two different groups off the ring (a hydrogen counts as one),
-  // or a hydrogen at a ring fusion
+  // or a hydrogen or one other group at a ring fusion or bridgehead (9-methyldecalin, a steroid's
+  // angular methyl)
   const multiple = new Set<number>();
   g.bonds.forEach((b) => { if (b.o > 1) { multiple.add(b.u); multiple.add(b.v); } });
   const root = g.atoms.map((_, i) => i);
@@ -54,7 +55,7 @@ export function hasStereoisomers(g: EnvGraph): boolean {
     const inRing = nb[i].filter((n) => ringBond.get(`${i},${n}`)).length;
     const off = nb[i].filter((n) => !ringBond.get(`${i},${n}`)).map((n) => cls[n]);
     if (a.h) off.push('H');
-    if (!((inRing === 2 && off.length === 2 && off[0] !== off[1]) || (inRing === 3 && a.h === 1))) continue;
+    if (!((inRing === 2 && off.length === 2 && off[0] !== off[1]) || (inRing === 3 && off.length === 1))) continue;
     if (seen.has(find(i))) return true;
     seen.add(find(i));
   }

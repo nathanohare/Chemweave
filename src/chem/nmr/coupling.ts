@@ -155,7 +155,10 @@ export function predictCouplings(g: JGraph): Coupling[] {
       // checked source yet.
       if (at[p.n].h) add(p.n, fi, at[p.n].h === 1 && hyb(p.n) === 2 ? 80 : at[p.n].h === 3 ? 46.4 : 47.5, 'HF-gem');
       for (const q of nbs[p.n]) {
-        if (q.n === fi || !at[q.n].h) continue;
+        if (q.n === fi) continue;
+        // (meta H through an ortho carbon whose own H is replaced, as in 2-fluorotoluene's H3)
+        if (at[p.n].arom && isC(q.n) && at[q.n].arom && !at[q.n].h) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
+        if (!at[q.n].h) continue;
         if (at[q.n].arom && at[p.n].arom) add(q.n, fi, 8.8, 'HF-ortho');
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
         else {

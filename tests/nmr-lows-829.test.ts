@@ -1,0 +1,197 @@
+// Batch 829: NMR, properties and analysis low-severity fixes. Each test fails on the code before
+// the fix. Symbols new in this batch are imported at run time (`later`), so the file still loads there.
+
+import { createRequire } from 'node:module';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ACIDS_TABLE } from '../src/kb/lab-tables';
+import { isotopePattern, joback } from '../src/chem/analysis';
+import { isotopeValue } from '../src/sheet/isotopes';
+import { predictCouplings, type JGraph } from '../src/chem/nmr/coupling';
+import { hasStereoisomers } from '../src/chem/nmr/measured';
+import { namerGraph } from '../src/chem/namer-graph';
+import { estimatePka } from '../src/chem/pka';
+import { checkData, parsePeakLists } from '../src/chem/nmr/check';
+import { readQmOutput } from '../src/chem/qm-output';
+import { panelProps } from '../src/chem/props';
+import { nmrRange } from '../src/ui/nmr-settings';
+
+const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => {
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+}, 30000);
+const jsonOf = (smiles: string): string => { const m = RDKit.get_mol(smiles); try { return m.get_json(); } finally { m.delete(); } };
+
+describe('Knowledge Base ▸ Acids and Bases', () => {
+  it('gives 0.1 M potassium acetate the pH of 0.1 M sodium acetate', () => {
+    // CRC Handbook of Chemistry and Physics, Dissociation Constants of Organic Acids and Bases:
+    // acetic acid pKa 4.756, so 0.1 M acetate is pH 7 + (4.756 + log 0.1) / 2 = 8.88; the cation
+    // (Na+ or K+) takes no part
+    const ph = (name: string) => ACIDS_TABLE.rows.find((r) => r.part === 'ph' && r.name === name)?.ph;
+    expect(ph('Potassium acetate')).toBe('8.9');
+    expect(ph('Potassium acetate')).toBe(ph('Sodium acetate'));
+  });
+});
+
+describe('Isotope pattern ▸ huge formulas', () => {
+  it('works out a pattern of tens of thousands of heavy atoms quickly', () => {
+    // (the code before took about 4 s for this; the pattern itself is the same)
+    const counts = new Map(['Sn', 'Xe', 'Hg', 'W', 'Os'].map((e) => [e, 19999] as [string, number]));
+    const t = performance.now();
+    const p = isotopePattern(counts, 1, 0);
+    expect(performance.now() - t).toBeLessThan(2000);
+    expect(p?.length).toBeGreaterThan(100);
+  }, 30000);
+
+  it('gives no pattern for a formula with more atoms in all than any molecule, and says why', () => {
+    const f = 'C19999H19999N19999O19999S19999F19999';
+    expect(isotopePattern(new Map([['C', 19999], ['H', 19999], ['N', 19999], ['O', 19999], ['S', 19999], ['F', 19999]]), 1, 0)).toBeNull();
+    const v = isotopeValue('ISOMZ', { formula: f }, '[M+H]+', 0);
+    expect(typeof v === 'object' && v !== null && 'code' in v ? String((v as { message?: string }).message ?? JSON.stringify(v)) : String(v)).toMatch(/too many atoms/);
+  }, 30000);
+});
+
+describe('Predicted 1H NMR ▸ H-F couplings', () => {
+  it('keeps the meta H-F coupling through an ortho carbon that carries no H (2-fluorotoluene H3)', () => {
+    // fluorobenzene: 4J(H,F) meta about 5.7 Hz ("Fluorine coupling constants", Progress in Nuclear
+    // Magnetic Resonance Spectroscopy 1976, 10, 83, doi:10.1016/0079-6565(76)80001-5)
+    // F0, ring C1 (C-F) to C6, CH3 7 on C2
+    const C = (h: number, arom = true) => ({ el: 'C', arom, h });
+    const g: JGraph = {
+      atoms: [{ el: 'F', arom: false, h: 0 }, C(0), C(0), C(1), C(1), C(1), C(1), C(3, false)],
+      bonds: [{ u: 0, v: 1, o: 1 }, ...[1, 2, 3, 4, 5, 6].map((i) => ({ u: i, v: i === 6 ? 1 : i + 1, o: i % 2 ? 2 : 1 })), { u: 2, v: 7, o: 1 }],
+    };
+    const hf = (a: number) => predictCouplings(g).find((c) => (c.a === a && c.b === 0) || (c.a === 0 && c.b === a));
+    // H3 is meta to F through C2 (which carries the methyl)
+    expect(hf(3)?.j).toBeGreaterThan(4);
+    expect(hf(3)?.j).toBeLessThan(7);
+    // and H5 stays meta through C6
+    expect(hf(5)?.j).toBeGreaterThan(4);
+  });
+});
+
+describe('Measured NMR shifts ▸ stereoisomers', () => {
+  it('sees cis and trans 9-methyldecalin (a substituent at a ring fusion)', () => {
+    // cis- and trans-9-methyldecalin are distinct compounds (IUPAC Nomenclature of Organic
+    // Chemistry, P-93.5.1, cis/trans in ring assemblies and fused rings)
+    const m = RDKit.get_mol('CC12CCCCC1CCCC2');
+    const g = namerGraph(m);
+    m.delete();
+    expect(hasStereoisomers(g)).toBe(true);
+  });
+});
+
+describe('pKa estimate ▸ fused aromatic rings', () => {
+  it('counts the benzo ring of quinoline and isoquinoline once', () => {
+    // CRC Handbook of Chemistry and Physics, Dissociation Constants of Organic Bases in Aqueous
+    // Solution: quinoline pKa 4.90, isoquinoline 5.40 (conjugate acids, 20-25 °C)
+    const base = (smiles: string) => estimatePka(jsonOf(smiles)).find((s) => s.kind === 'base')!.pka;
+    expect(Math.abs(base('c1ccc2ncccc2c1') - 4.90)).toBeLessThan(0.2);
+    expect(Math.abs(base('c1ccc2cnccc2c1') - 5.40)).toBeLessThan(0.2);
+  });
+});
+
+describe('Check NMR Data ▸ reading peak lists', () => {
+  it('reads the multiplicity of a peak whose integral comes first, "(2H, d, J = 8.0 Hz)"', () => {
+    const [l] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.80 (2H, d, J = 8.0 Hz), 7.40 (2H, d, J = 8.0 Hz), 2.40 (3H, s)');
+    expect(l.peaks.map((p) => [p.mult, p.n])).toEqual([['d', 2], ['d', 2], ['s', 3]]);
+  });
+
+  it('counts the carbons of a "(2C)" peak left after one is matched', () => {
+    const [l] = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 128.5 (2C), 21.0');
+    const r = checkData(l, [{ shift: 128.4, spread: 1, n: 1, label: 'C2' }, { shift: 21.1, spread: 1, n: 1, label: 'C7' }]);
+    expect(r.extras).toEqual([expect.objectContaining({ peak: 0, n: 1 })]);
+  });
+
+  it('stops a 13C list at "Anal. Calcd"', () => {
+    const [l] = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 170.1, 21.0. Anal. Calcd for C4H8O2: C, 54.53; H, 9.15. Found: C, 54.50; H, 9.11.');
+    expect(l.peaks.map((p) => p.value)).toEqual([170.1, 21.0]);
+  });
+
+  it('reads a spectrometer frequency with decimals, 125.75 MHz', () => {
+    const [l] = parsePeakLists('13C NMR (125.75 MHz, CDCl3) δ 170.1, 21.0');
+    expect(l.sf).toBe(125.75);
+  });
+});
+
+describe('Energy diagrams ▸ Gaussian logs with several jobs', () => {
+  it('shows a log whose last job stopped early as unfinished', () => {
+    // Gaussian 16 User's Reference, Link1: each job's output ends with its own "Normal termination"
+    // line; a job that fails ends with "Error termination". Energies synthetic.
+    const job = (route: string, body: string[], first: boolean) => [
+      ...(first ? [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.'] : []),
+      ' ----------------------------------------------------------------------', ` ${route}`,
+      ' ----------------------------------------------------------------------', ...body].join('\n');
+    const text = [
+      job('#p opt freq b3lyp/6-31g(d)', [' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles', ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'], true),
+      job('#p b3lyp/def2tzvp geom=check guess=read', [' Error termination via Lnk1e in /opt/g16/l502.exe at Mon Nov  2 06:01:00 2026.'], false),
+    ].join('\n');
+    expect(text.length).toBeLessThan(4000);
+    expect(readQmOutput(text, 'two.log')?.unfinished).toBe(true);
+  });
+});
+
+describe('Analysis panel ▸ estimates and analysis', () => {
+  it('gives no Joback boiling point for two molecules drawn as one structure', () => {
+    // Joback's method (Chem. Eng. Commun. 1987, 57, 233) sums the groups of one molecule
+    expect(joback(jsonOf('CCO')).tb).not.toBeNull();
+    expect(joback(jsonOf('CCO.CCO')).tb).toBeNull();
+  });
+
+  it('lists every pKa site when there are two acid sites', async () => {
+    const { analysisHtml } = await import('../src/ui/analysis-panel');
+    const m = RDKit.get_mol('OC(=O)c1ccccc1');
+    const p = panelProps(RDKit, m);
+    m.delete();
+    // (two acid sites; the values are placeholders, only the listing is checked)
+    p.pka = [{ atom: 0, kind: 'acid', pka: 4.2, group: 'carboxylic acid' }, { atom: 1, kind: 'acid', pka: 9.9, group: 'phenol OH' }];
+    const html = analysisHtml({ formula: 'C7H6O2', exact: 122.0368, mw: 122.12, charge: 0, smiles: 'O=C(O)c1ccccc1', props: p }, 0, '[M+H]+', {});
+    expect(html).toContain('All p<i>K</i><sub>a</sub> sites');
+    expect(html).toContain('phenol OH');
+  });
+
+  it('reports the halogen in an elemental analysis', async () => {
+    const { analysisRuns } = await import('../src/ui/analysis-panel');
+    const m = RDKit.get_mol('Clc1ccccc1');
+    const props = panelProps(RDKit, m);
+    const d = JSON.parse(m.get_descriptors());
+    m.delete();
+    const text = analysisRuns('ea', { formula: 'C6H5Cl', exact: d.exactmw, mw: d.amw, charge: 0, smiles: 'Clc1ccccc1', props }, '[M+H]+')!.map((x) => x.text).join('');
+    // chlorobenzene C6H5Cl: Cl 35.45 / 112.56 = 31.50 % (IUPAC standard atomic weights, abridged)
+    expect(text).toMatch(/Cl, 31\.5\d/);
+  });
+});
+
+describe('NMR panel ▸ confidence marks and the Spectrum window', () => {
+  it('judges a P-H row on the 1H spread with the 1H threshold', async () => {
+    const { confidenceShift, confidenceColour } = await later('ui/nmr-panel');
+    const h1 = { value: 6.5, spread: 1.0, radius: 3, n: 10 }, x = { value: 20, spread: 2, radius: 3, n: 10 };
+    const mark = confidenceShift(null, h1, x);
+    expect(mark).toEqual({ h: h1, wide: 0.3 });
+    // a 1.0 ppm spread on a proton is wide (red), not within a 5 ppm heteroatom spread (green)
+    expect(confidenceColour(mark.h, mark.wide)).toBe('#c8423b');
+  });
+
+  it('describes each simulation quality in the Spectrum window\'s tip', async () => {
+    const { SPECTRUM_ABOUT } = await later('ui/nmr-spectrum');
+    expect(SPECTRUM_ABOUT).toMatch(/Fast: first-order/);
+    expect(SPECTRUM_ABOUT).toMatch(/Accurate: .*3D conformers/);
+  });
+
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('keeps few ppm ticks and the default range for an absurd typed range', async () => {
+    const store = new Map<string, string>([['ci-nmr-1H-lo', '-1e9'], ['ci-nmr-1H-hi', '1e9']]);
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    expect(nmrRange('1H')).toEqual({ lo: -0.5, hi: 10 });
+    const { ticks } = await later('ui/nmr-spectrum');
+    expect(typeof ticks).toBe('function');
+    const t = ticks(1e9, -1e9, 600) as number[];
+    expect(t.length).toBeGreaterThan(1);
+    expect(t.length).toBeLessThanOrEqual(12);
+    // ordinary ranges keep their ticks
+    expect(ticks(10, 0, 600)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+});

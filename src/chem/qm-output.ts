@@ -310,7 +310,9 @@ function gaussianJobs(text: string): string[] {
 function readGaussian(text: string, name: string): QmResult {
   const jobs = gaussianJobs(text);
   if (jobs.length < 2) return readGaussianJob(text, name);
-  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !/Normal termination of Gaussian/.test(text.slice(-4000)));
+  // (finished when the last job is: an earlier job's Normal termination can sit in the log's last
+  // 4000 characters when the last job stopped early)
+  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !/Normal termination of Gaussian/.test(jobs[jobs.length - 1].slice(-4000)));
 }
 
 /** A geometry's formula as a key (element counts, in symbol order), '' for no geometry. */

@@ -257,8 +257,13 @@ export function estimatePka(json: string): PkaSite[] {
       if (z[c] === 7) sum += d === 1 && z[r] === 7 ? 0.5 : sigma(SIGMA.aza, d);
       for (const x of heavy(c)) {
         if (ring.includes(x) || x === skip) continue;
-        // a ring fused on (both atoms in another ring with this one) counts once, from one side
-        if (arom.has(x) && sameRing(x, c) && heavy(x).some((y) => y !== c && ring.includes(y))) continue;
+        // a ring fused on (naphthalene type: x in another ring with c and with a second atom of
+        // this ring, the other fusion atom) counts once: its σ from the fusion atom farther from the
+        // site, and still as a group beside the site when the nearer one is ortho (as in 1-naphthoic acid)
+        if (arom.has(x)) {
+          const twin = rings.find((rg) => rg !== ring && rg.includes(x) && rg.includes(c) && rg.some((y) => y !== c && ring.includes(y)))?.find((y) => y !== c && ring.includes(y));
+          if (twin !== undefined && (dist.get(twin)! > d || (dist.get(twin) === d && twin < c))) { if (d === 1) ortho++; continue; }
+        }
         const k = key(x, c);
         sum += k === 'unsatN' ? NaN : sigma(SIGMA[k] ?? [0, 0, 0], d);
         if (d === 1) ortho++;

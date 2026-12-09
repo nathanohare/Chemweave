@@ -126,9 +126,9 @@ export function analysisPercents(r: FragmentResult): { el: string; pct: number }
   return analysisOf(r)?.ea ?? null;
 }
 
-/** Elements an elemental analysis reports: C, H and N, and S or a halogen when present. */
+/** Elements an elemental analysis reports: C, H and N, and S, a halogen or D when present. */
 function reported(ea: { el: string; pct: number }[]): { el: string; pct: number }[] {
-  const keep = new Set(['C', 'H', 'N', 'S']);
+  const keep = new Set(['C', 'H', 'D', 'N', 'S', 'F', 'Cl', 'Br', 'I']);
   const out = ea.filter((x) => keep.has(x.el));
   return out.length ? out : ea;
 }
@@ -214,7 +214,9 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
 /** Every site, when there are more than the two rows show. */
 function pkaSitesHtml(sites: PkaSite[]): string {
-  if (sites.length <= 2) return '';
+  // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
+  // acid sites, or two base sites, need the list too)
+  if (sites.length <= new Set(sites.map((s) => s.kind)).size) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
   return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
 }

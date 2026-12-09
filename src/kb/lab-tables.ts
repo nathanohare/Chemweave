@@ -89,8 +89,11 @@ const SOLUTION_PH: [string, string, number][] = [
   ['Ammonium alum', '0.05 M', 4.6], ['Ammonium chloride', '0.1 M', 4.6], ['Boric acid', '0.1 M', 5.3],
   ['Ammonium sulfate', '0.1 M', 5.5], ['Ammonium oxalate', '0.1 M', 6.4], ['Diammonium hydrogen phosphate (secondary)', '0.1 M', 7.9],
   ['Sodium benzoate', '0.1 M', 8.0], ['Potassium bicarbonate', '0.1 M', 8.2], ['Sodium bicarbonate', '0.1 M', 8.3],
-  ['Sodium acetate', '0.1 M', 8.9], ['Borax', '0.1 M', 9.2], ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2],
-  ['Sodium barbital', '0.1 M', 9.4], ['Potassium acetate', '0.1 M', 9.7], ['Ammonia (aqueous)', '0.1 M', 11.3],
+  // (both acetates from acetic acid's pKa, 4.756 (CRC Handbook of Chemistry and Physics, Dissociation
+  // Constants of Organic Acids and Bases): pH = 7 + (pKa + log 0.1) / 2 = 8.88; the chart's 9.7 for
+  // potassium acetate was a misprint, the cation making no difference)
+  ['Sodium acetate', '0.1 M', 8.9], ['Potassium acetate', '0.1 M', 8.9], ['Borax', '0.1 M', 9.2],
+  ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2], ['Sodium barbital', '0.1 M', 9.4], ['Ammonia (aqueous)', '0.1 M', 11.3],
   ['Potassium carbonate', '0.1 M', 11.5], ['Sodium carbonate', '0.1 M', 11.5], ['Calcium hydroxide', 'Saturated', 12.4],
   ['Sodium hydroxide', '0.1 M', 12.9],
 ];
