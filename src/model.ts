@@ -7,6 +7,7 @@ import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
+import { forgetGoneAtoms } from './chem/gone-atoms';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -2098,11 +2099,23 @@ export class Doc {
   commit(): void {
     const tx = this.tx;
     if (!tx) return;
-    this.dropLoneCentres(tx.before);
-    // arrow ends, lone pairs and charges stuck to atoms that moved go with them
-    if (tx.before.size) followPins(this, tx.before);
-    if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
-    this.tx = null;
+    // (the tidying below that throws still ends the step, as amend does, and keeps what it changed
+    // undoable: the drawing is never left inside a step nothing will finish)
+    try {
+      this.dropLoneCentres(tx.before);
+      // arrow ends, lone pairs and charges stuck to atoms that moved go with them
+      if (tx.before.size) followPins(this, tx.before);
+      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
+      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+    } finally {
+      this.tx = null;
+      this.record(tx);
+    }
+  }
+
+  /** Keep a finished step `tx` for Undo (commit). */
+  private record(tx: UndoEntry): void {
     if (tx.before.size === 0) return;
     for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
     // a command that touched things but changed none of them (Remove Highlight with none) makes
@@ -2174,6 +2187,7 @@ export class Doc {
       fn();
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      if (tx.before.size) forgetGoneAtoms(this, tx.before);
     } finally {
       this.tx = null;
     }
@@ -2897,7 +2911,10 @@ export class Doc {
     this.allDirty = true;
   }
 
-  /** Build without undo tracking (file loading, tests). */
+  /**
+   * Build without undo tracking (file loading, tests). What names an atom it takes away is not
+   * tidied, as a finished step's is (chem/gone-atoms.ts says why).
+   */
   bulk(fn: () => void): void {
     // a step already open (a drag) is kept as it was, not folded into this or closed by it
     const outer = this.tx;

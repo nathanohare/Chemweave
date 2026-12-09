@@ -46,7 +46,12 @@ export interface QmResult {
   note?: string;
 }
 
-/** Hartree in each unit the diagram offers. */
+/**
+ * Hartree in each unit the diagram offers. CODATA 2018 (the NIST Reference on Constants, Units, and
+ * Uncertainty, physics.nist.gov/cuu/Constants): 1 Eh = 27.211386245988 eV and 4.3597447222071e-18 J,
+ * which with the Avogadro constant 6.02214076e23 /mol is 2625.4996394799 kJ/mol, and over the
+ * thermochemical calorie (4.184 J) 627.5094740631 kcal/mol; here each to the figures shown.
+ */
 export const HARTREE: Record<string, number> = { 'kcal/mol': 627.509474, 'kJ/mol': 2625.499639, eV: 27.211386 };
 
 // every element (Gaussian numbers atoms past bismuth too: Po, U…); 0 and unknown numbers read as X
