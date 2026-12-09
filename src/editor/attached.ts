@@ -153,41 +153,51 @@ function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
   return rank;
 }
 
+/** The most atoms distanceSig works out for; above it only atomRanks tells structures apart. */
+export const DISTANCE_MAX_ATOMS = 1500;
+
 /**
- * How far apart the atoms of a structure are: for each atom, the sum of its distances in bonds to
- * the others, how many it can't reach, and the rings of three and four it is in (by its closed
- * walks), taken together without ids. The ranks of atomRanks
- * can't tell apart some structures in which every atom looks alike from close by, such as two
- * cyclopropanes and a cyclohexane, decalin and bicyclopentyl, or a methyl moved along a chain
- * further than RANK_ROUNDS bonds from anything else; the distances can (#605). It walks the
- * structure once from each atom, so its time grows with the square of the atoms: it is kept for
- * the drawing as it is (by its change counter), so a click that changes nothing costs nothing.
+ * How far apart the atoms of a structure are: for each atom, its own bonds' orders, the sum of
+ * its distances in bonds to the others, how many it can't reach, and its closed walks of three to
+ * six bonds (the rings of three to six it is in, roughly), taken together without ids. The ranks
+ * of atomRanks can't tell apart some structures in which every atom looks alike from close by,
+ * such as decalin and bicyclopentyl, a methyl or a double bond moved along a chain further than
+ * RANK_ROUNDS bonds from anything else, or cages with three bonds to every atom; the distances
+ * and walks can (#605). Some cages still look the same to it. It walks the structure once from
+ * each atom, so its time grows with the square of the atoms: above DISTANCE_MAX_ATOMS it gives
+ * nothing, and it is kept for the drawing as it is (by its change counter), for the last few
+ * structures asked about, so a click that changes nothing costs nothing.
  */
 function distanceSig(doc: Doc, atoms: Set<number>): string {
   const ids: number[] = [];
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
+  if (ids.length > DISTANCE_MAX_ATOMS) return 'big';
   const key = `${doc.version}|${ids.join(',')}`;
-  const kept = distanceKept.get(doc);
-  if (kept?.key === key) return kept.sig;
+  const kept = distanceKept.get(doc) ?? distanceKept.set(doc, new Map()).get(doc)!;
+  const hit = kept.get(key);
+  if (hit !== undefined) { kept.delete(key); kept.set(key, hit); return hit; }
   const n = ids.length;
   const index = new Map(ids.map((id, i) => [id, i]));
   // (the bonds as flat arrays, each atom's neighbours from start[i] to start[i + 1])
   const start = new Int32Array(n + 1);
   const to: number[] = [];
+  const own: string[] = [];
   ids.forEach((id, i) => {
     start[i] = to.length;
+    const orders: string[] = [];
     for (const bid of doc.adj.get(id) ?? []) {
       const bd = doc.bonds.get(bid);
       const j = bd && index.get(bd.a1 === id ? bd.a2 : bd.a1);
-      if (j !== undefined) to.push(j);
+      if (j !== undefined) { to.push(j); orders.push(bondToken(bd!, id)); }
     }
+    own.push(orders.sort().join(','));
   });
   start[n] = to.length;
   const next = Int32Array.from(to);
   const dist = new Int32Array(n);
   const queue = new Int32Array(n);
-  const paths2 = new Int32Array(n);
+  let cur = new Float64Array(n), nxt = new Float64Array(n);
   const each: string[] = [];
   for (let s = 0; s < n; s++) {
     dist.fill(-1);
@@ -202,33 +212,45 @@ function distanceSig(doc: Doc, atoms: Set<number>): string {
         if (dist[v] < 0) { dist[v] = du; sum += du; queue[tail++] = v; }
       }
     }
-    // (and the closed walks of three and four bonds from it, counted from the paths of two bonds:
-    // triangles and four-rings, which tell apart cages in which every atom has the same sum,
-    // such as the two eight-carbon cages with three bonds to each atom)
-    let w3 = 0, w4 = 0;
-    const touched: number[] = [];
-    for (let k = start[s]; k < start[s + 1]; k++) {
-      const u = next[k];
-      for (let j = start[u]; j < start[u + 1]; j++) { const v = next[j]; if (!paths2[v]) touched.push(v); paths2[v]++; }
+    // (and the closed walks of three to six bonds from it, spreading the count of walks out one
+    // bond at a time over the atoms reached so far: they tell apart cages in which every atom has
+    // the same sum, such as the two eight-carbon cages with three bonds to each atom)
+    const walks: number[] = [];
+    let active = [s];
+    cur[s] = 1;
+    for (let len = 1; len <= 6; len++) {
+      const reached: number[] = [];
+      for (const u of active) {
+        const c = cur[u];
+        for (let k = start[u]; k < start[u + 1]; k++) { const v = next[k]; if (!nxt[v]) reached.push(v); nxt[v] += c; }
+        cur[u] = 0;
+      }
+      if (len >= 3) walks.push(nxt[s]);
+      [cur, nxt] = [nxt, cur];
+      active = reached;
     }
-    for (let k = start[s]; k < start[s + 1]; k++) w3 += paths2[next[k]];
-    for (const v of touched) { w4 += paths2[v] * paths2[v]; paths2[v] = 0; }
-    each.push(`${tok[s]}:${sum}:${n - tail}:${w3}:${w4}`);
+    for (const u of active) cur[u] = 0;
+    each.push(`${tok[s]}:${own[s]}:${sum}:${n - tail}:${walks.join(':')}`);
   }
   const sig = hashText(each.sort().join('|'));
-  distanceKept.set(doc, { key, sig });
+  kept.set(key, sig);
+  // (the last few structures asked about, so that two captioned structures don't keep pushing each other out)
+  while (kept.size > DISTANCE_KEPT) kept.delete(kept.keys().next().value!);
   return sig;
 }
 
-/** The last distanceSig worked out for each drawing, with the change counter and atoms it was for. */
-const distanceKept = new WeakMap<Doc, { key: string; sig: string }>();
+/** How many structures' distanceSig each drawing keeps. */
+const DISTANCE_KEPT = 16;
+
+/** The last distanceSigs worked out for each drawing, by the change counter and atoms they were for. */
+const distanceKept = new WeakMap<Doc, Map<string, string>>();
 
 /**
  * A structure as written now (its atoms and how they are bonded), to tell when its descriptors
  * need working out again. It leaves out atom numbers and positions, so it is the same for the
  * same structure read back from a file, and is saved with the descriptors. Atoms are told apart
  * by where they sit in the structure (atomRanks) and how far apart they are (distanceSig), so
- * regioisomers (o- and m-xylene) differ, and so do two cyclopropanes and a cyclohexane.
+ * regioisomers (o- and m-xylene) differ, and so do decalin and bicyclopentyl.
  */
 export function structureSig(doc: Doc, atoms: Set<number>, more: readonly string[] = [], withDistances = true): string {
   return sigOf(doc, atoms, atomRanks(doc, atoms), withDistances ? [...more, `dist:${distanceSig(doc, atoms)}`] : more);

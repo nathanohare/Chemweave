@@ -8,7 +8,7 @@ import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, valenceOfBonds } from './elements';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, kekulize, labelDonates, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
-import { aromaticAsSingle, kekuleDoubles } from './aromatic';
+import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
 import { readSpecies } from './species';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
@@ -471,10 +471,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // out to a fused ring can't take the charge, as indenyl's C3a and C7a can't)
     const all = (m: number) => (doc.adj.get(m) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b));
     const ends = c.multi.filter((m) => inner(m).length === 1);
-    // (an open chain, an allyl or a benzyl's η³ end in a ring, is read by its own bonds only, as before)
+    // (an open chain, an allyl or a benzyl's η³ end in a ring, is read by its own bonds only, as
+    // before. A 1½ bond out to no ring, a Cp* methyl in some files, is written single, so it
+    // doesn't stop a ring carbon taking the charge)
     const plain = (m: number) => ends.length
       ? inner(m).every((b) => b.order !== 2)
-      : all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1)));
+      : all(m).every((b) => b.order !== 2 && (b.order !== 1.5 || members.has(b.a1 === m ? b.a2 : b.a1) || !aromaticBondInRing(doc, b.id)));
     // A ring with an atom that brings its own lone pair (the O of furan, the S of thiophene, an N
     // with three bonds or a label, as in N-methylpyrrole or NH) is a neutral six-electron ring on the metal,
     // not an anion: it is left as drawn. (A two-bonded N or P with no H, the pyrrolyl of
@@ -482,9 +484,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const lonePair = (m: number) => {
       const x = doc.atoms.get(m)!;
       if ([8, 16, 34, 52].includes(x.z)) return true;
-      return (x.z === 7 || x.z === 15) && (!!x.label || all(m).length >= 3);
+      // (a label is a group on it, NH or NMe; the bare symbol "N", as an imported file may have,
+      // brings no group and is the anion's N)
+      return (x.z === 7 || x.z === 15) && ((!!x.label && x.label !== SYMBOLS[x.z]) || all(m).length >= 3);
     };
     if (!ends.length && c.multi.some(lonePair)) continue;
+    // (a ring or chain drawn with a charge already, a pyrrolide's N⁻, is left as drawn: it is the
+    // anion already, and a second charge on one of its carbons would make it a dianion)
+    if (c.multi.some((m) => doc.atoms.get(m)!.charge)) continue;
     // the anion: the carbon with no double bond (an end of an allyl, the CH of a Kekulé Cp)
     // (a carbon: a ring N listed first, as in azaferrocene's pyrrolyl, is passed over, not the ring)
     const carbon = (m: number) => doc.atoms.get(m)!.z === 6;
@@ -532,7 +539,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   // (the bonds of an η⁵ ring already written out above are left out of the ring systems, so a
   // benzo ring fused to an indenyl is taken on its own, not with the five-ring as one system of
   // nine carbons that has no Kekulé structure)
-  if (bonds15.length) for (const bid of aromaticAsSingle(doc, bonds15, new Set(kekule.keys()))) kekule.set(bid, 1);
+  if (bonds15.length) for (const bid of aromaticAsSingle(doc, bonds15, kekule)) kekule.set(bid, 1);
   // A charged atom in a ring of 1½ bonds (tropylium's C⁺, cyclopentadienide's C⁻) takes its
   // hydrogen from the double bonds it hasn't got, which aromatic bonds alone don't tell the
   // engine (it gives C⁺ with two aromatic bonds no H, and can't kekulize the ring): the ring is
@@ -561,7 +568,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (strict: only an atom with room for one more bond takes a double bond, so a ring O is never
     // written trivalent and neutral; with no such pattern the ring's bonds stay aromatic, bond type
     // 4, which both V2000 and V3000 have: BIOVIA CTfile Formats 2020, bond block)
-    const doubles = kekuleDoubles(doc, part, true);
+    const doubles = kekuleDoubles(doc, part, true, kekule);
     if (doubles) for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1);
   }
   if (!files) for (const id of ids) {

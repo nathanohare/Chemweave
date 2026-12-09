@@ -1,0 +1,5 @@
+Fixed: R-Group Table: a numbered aryl or heteroaryl group written inside a label (the Ar2 of OAr2) is its own group, not Ar counted twice, and a one-element group such as N in CR is no longer read as part of another group (cyano).
+Fixed: Repeat brackets round a chelating ligand also draw out each copy on the metal when the metal is written as a label ([Pd], PdCl2), and a bracketed chain closed through a tin or platinum atom is drawn out as one bigger ring.
+Fixed: Axial chirality (Ra/Sa): a wedge on a sulfoxide S, a phosphine oxide P or a dialkylamino N beside the axis no longer gives a label, and a wedge from the S, O or NH of a thiophene, furan or pyrrole ring beside the axis does again.
+Fixed: Descriptors attached to a structure are worked out again after a double bond moves along a long chain or a cage is rewired, and attaching them to a very large structure no longer slows the app.
+Fixed: Molfiles of η⁵ ligands: a thiophene, furan or pyridine ring fused to the η⁵ ring keeps its double bonds, a pyrrolide drawn with N⁻ gets no second charge, a ring N written as just "N" is read as the pyrrolyl anion, and Cp* with 1½ bonds to its methyls comes out right.

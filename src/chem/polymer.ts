@@ -3,10 +3,15 @@
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
-import { Doc, type Shape, type Bond } from '../model';
+import { Doc, isMetalAtom, type Atom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
-import { isMetal } from './elements';
+
+/** A ligand's donor atom: N, O, P, S, As or Se, drawn as the element or a label starting with it (NH, PPh2). */
+function donor(a: Atom | undefined): boolean {
+  if (!a) return false;
+  return a.label ? /^(?:N|O|P|S|As|Se)(?![a-z])/.test(a.label) : [7, 8, 15, 16, 33, 34].includes(a.z);
+}
 
 export interface RepeatGroup {
   /** The labeled bracket and the one facing it (the same shape for a pair drawn as one). */
@@ -243,10 +248,11 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
       };
       const outer = (c: RepeatGroup['crossing'][number]) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
-      if (chain && outer(left0) === outer(right0) && isMetal(doc.atoms.get(outer(left0))?.z ?? 0)) {
-        // (both bonds go to the same metal outside, a chelating ligand's two: each copy is bonded to
-        // it the same way, not joined to the next copy as a chain. A ring closed through one carbon
-        // with a bracketed (CH2)n is still a chain, a bigger ring)
+      if (chain && outer(left0) === outer(right0) && isMetalAtom(doc.atoms.get(outer(left0))) && donor(doc.atoms.get(left0.inner)) && donor(doc.atoms.get(right0.inner))) {
+        // (both bonds go to the same metal outside (an element or a label for one: M, [Pd], L2PdCl2)
+        // from donor atoms, a chelating ligand's two: each copy is bonded to it the same way, not
+        // joined to the next copy as a chain. A ring closed through one carbon with a bracketed
+        // (CH2)n is still a chain, a bigger ring, and so is a metallacycle's (CH2)n on Sn or Pt)
         for (let k = 1; k < unit.length; k++) for (const c of [left0, right0]) join(c, unit[k].get(c.inner)!, outer(c));
       } else if (chain) {
         // the outside bond at the far end moves to the last unit, and each unit joins the next

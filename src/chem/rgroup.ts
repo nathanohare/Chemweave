@@ -42,7 +42,7 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
   toks.forEach((t, k) => {
     if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
     const prev = toks[k - 1];
-    const counted = /^(?:R|Ar|Het)\d$/.test(t.text) && !t.rNum && prev?.kind === 'el';
+    const counted = /^R\d$/.test(t.text) && !t.rNum && prev?.kind === 'el';
     out.push({ name: counted ? t.text.slice(0, -1) : t.text, at: t.at, end: t.at + t.text.length, n: counted ? Number(t.text.slice(-1)) : 1 });
   });
   return out;
@@ -51,7 +51,8 @@ function groupTokens(label: string): { name: string; at: number; end: number; n:
 /**
  * The label with each R group written inside it replaced by its typed group (OR, R = Me: OMe;
  * NR2, R = Et: N(Et)2). A group is put in brackets unless it is one plain token, so that SR with
- * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon.
+ * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon; a bare element other than H is
+ * bracketed too, so CR with N is C(N), not cyano.
  */
 function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
   let out = '', at = 0, changed = false;
@@ -61,7 +62,9 @@ function labelWithGroups(label: string, values: Record<string, string>): string 
     const toks = tokenize(v);
     const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
     const inBrackets = label[g.at - 1] === '(' && label[g.end] === ')';
-    out += label.slice(at, g.at) + (inBrackets || (plain && g.n === 1) ? v : `(${v})`) + (g.n > 1 ? String(g.n) : '');
+    // (a bare element other than H is bracketed too: CR with N written CN would read as cyano)
+    const bare = plain && g.n === 1 && (toks[0].kind !== 'el' || v === 'H');
+    out += label.slice(at, g.at) + (inBrackets || bare ? v : `(${v})`) + (g.n > 1 ? String(g.n) : '');
     at = g.end;
     changed = true;
   }
