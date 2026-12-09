@@ -493,6 +493,32 @@ describe('Part 2: Smart Scheme & Catalytic Cycle Studio', () => {
     });
   });
 
+  it('keeps the window inside a narrow window when switching to the wider Catalytic Cycles tab', () => {
+    // (jsdom has no layout: give the window the widths app.css sets for each tab, 600 px and 880 px)
+    const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+    const iw = innerWidth;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.classList.contains('smart-studio')) return 0;
+        return this.querySelector('.sg-page[data-sg-page="layouts"]:not([hidden])') ? 600 : 880;
+      },
+    });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1000 });
+    try {
+      void showSmartGallery(studioOpts({ work: { left: 0, top: 0, right: 1000 } }));
+      const el = document.querySelector<HTMLElement>('.smart-gallery.smart-studio')!;
+      expect(parseFloat(el.style.left)).toBe(200);
+      el.querySelector<HTMLButtonElement>('.sg-tab[data-sg-tab="cycles"]')!.click();
+      expect(parseFloat(el.style.left) + 880).toBeLessThanOrEqual(1000 - 8);
+      el.querySelector<HTMLButtonElement>('.sg-tab[data-sg-tab="layouts"]')!.click();
+      expect(parseFloat(el.style.left)).toBe(200);
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', desc);
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: iw });
+    }
+  });
+
   it('inserts a ready-made cycle immediately on double-click', async () => {
     const got = showSmartGallery(studioOpts({ initialTab: 'cycles' }));
     const card = document.querySelector<HTMLButtonElement>('.sg-card[data-cycle-id="wilkinson"]')!;

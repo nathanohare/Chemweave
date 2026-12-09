@@ -88,14 +88,36 @@ export class DocParagraphUI {
     const shade = ed.currentPara().shade;
     const any = cur.top ?? cur.bottom ?? cur.left ?? cur.right ?? cur.between ?? this.line;
     const side = (k: keyof ParaBorders, label: string): Field => ({ name: k, label, value: String(!!cur[k]), type: 'checkbox' });
+    const preview = document.createElement('div');
+    preview.className = 'para-border-preview';
+    preview.setAttribute('role', 'group');
+    preview.setAttribute('aria-label', 'Border preview');
+    const edges = [
+      ['top', 'Top border'], ['bottom', 'Bottom border'], ['left', 'Left border'], ['right', 'Right border'], ['between', 'Border between paragraphs'],
+    ] as const;
+    for (const [key, label] of edges) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `para-border-edge para-border-${key}`;
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-pressed', String(!!cur[key]));
+      button.title = label;
+      button.addEventListener('click', () => {
+        preview.closest('form')?.querySelector<HTMLInputElement>(`[data-field="${key}"] input`)?.click();
+      });
+      preview.append(button);
+    }
+    const updatePreview = (values: Record<string, string>) => {
+      for (const [key] of edges) preview.querySelector(`.para-border-${key}`)?.setAttribute('aria-pressed', values[key]);
+    };
     const got = await ask('Borders and Shading', [
       side('top', 'Top'), side('bottom', 'Bottom'), side('left', 'Left'), side('right', 'Right'), side('between', 'Between paragraphs'),
       { name: 'style', label: 'Line', value: any.style === 'none' ? 'single' : any.style, options: LINE_STYLES.map(([v, label]) => ({ value: v, label })) },
       { name: 'w', label: 'Width', value: String(any.w), unit: 'pt', options: LINE_WIDTHS.map((v) => ({ value: v, label: `${v} pt` })) },
       { name: 'color', label: 'Color', value: any.color || '#000000', type: 'color' },
       { name: 'shaded', label: 'Shade the paragraphs', value: String(!!shade), type: 'checkbox' },
-      { name: 'fill', label: 'Shading color', value: shade ?? '#d9e2f3', type: 'color' },
-    ], { ok: 'Apply', note: 'For the selected paragraphs. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
+      { name: 'fill', label: 'Shading color', value: shade ?? '#d9e2f3', type: 'color', disabledWhen: (values) => values.shaded !== 'true' },
+    ], { ok: 'Apply', body: preview, onInput: updatePreview, note: 'For the selected paragraphs. Paragraphs one after another with the same borders share one box. Saved as Word\'s paragraph borders and shading.' });
     this.host.focus();
     if (!got || this.host.file() !== f) return;
     const line: BorderLine = { style: got.style as BorderLine['style'], w: Number(got.w) || 0.5, color: got.color || '#000000' };

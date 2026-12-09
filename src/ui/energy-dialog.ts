@@ -1493,8 +1493,8 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         handle.append(
           tip,
           svgEl('rect', { x: (c.x - hb - 8).toFixed(1), y: (c.y - 11).toFixed(1), width: (2 * (hb + 8)).toFixed(1), height: 22, rx: 6, class: 'energy-hit-rect' }),
-          svgEl('rect', { x: (c.x - hb - 3).toFixed(1), y: (c.y - 5).toFixed(1), width: (2 * (hb + 3)).toFixed(1), height: 10, rx: 4, class: 'energy-sel-pill', style: `--path-col:${pCol}` }),
-          svgEl('circle', { cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: isSel ? 4.5 : 3.5, class: 'energy-drag-dot', style: `--path-col:${pCol}` }),
+          svgEl('rect', { x: (c.x - hb - 3).toFixed(1), y: (c.y - 3).toFixed(1), width: (2 * (hb + 3)).toFixed(1), height: 6, rx: 3, class: 'energy-sel-pill', style: `--path-col:${pCol}` }),
+          svgEl('circle', { cx: c.x.toFixed(1), cy: c.y.toFixed(1), r: 3, class: 'energy-drag-dot', style: `--path-col:${pCol}` }),
         );
         handle.addEventListener('keydown', (e) => {
           if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
