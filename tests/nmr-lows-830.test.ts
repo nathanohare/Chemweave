@@ -336,6 +336,13 @@ describe('Knowledge Base ▸ Solvents', () => {
     // (and a solvent the guideline doesn't list stays Not listed)
     expect(solventRows().find((r) => r.name === 'Water')!.ich).toBe('Not listed');
   });
+  it('has the other solvents R8 gave PDEs: cyclopentyl methyl ether Class 2, 2-methyltetrahydrofuran Class 3', async () => {
+    // ICH Q3C(R8) (2021): cyclopentyl methyl ether, PDE 15 mg/day, limit (15 × 1000)/10 = 1500 ppm,
+    // Table 2; 2-methyltetrahydrofuran, PDE 50 mg/day, Table 3
+    const { ICH_Q3C } = await later('kb/property-tables');
+    expect(ICH_Q3C['Cyclopentyl methyl ether']).toEqual({ cls: 'Class 2 (limit)', ppm: 1500 });
+    expect(ICH_Q3C['2-Methyltetrahydrofuran'].cls).toBe('Class 3 (low toxicity)');
+  });
 });
 
 // ---------------------------------------------------------------- Side Panel ▸ Electron Count
