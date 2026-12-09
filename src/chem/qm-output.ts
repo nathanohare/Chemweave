@@ -320,9 +320,11 @@ function readGaussian(text: string, name: string): QmResult {
  * step's Normal termination can sit in the last 4000 characters when the job after it stopped early.
  */
 function gaussianFinished(text: string): boolean {
-  const normal = text.lastIndexOf('Normal termination of Gaussian');
-  return normal >= 0 && normal >= text.length - 4000 && normal > text.lastIndexOf('Error termination')
-    && normal > text.lastIndexOf('Proceeding to internal job step');
+  // (only the last 4000 characters are searched: a log can be tens of megabytes, and nothing before
+  // its last Normal termination matters)
+  const tail = text.slice(-4000);
+  const normal = tail.lastIndexOf('Normal termination of Gaussian');
+  return normal >= 0 && !tail.includes('Error termination', normal) && !tail.includes('Proceeding to internal job step', normal);
 }
 
 /** A geometry's formula as a key (element counts, in symbol order), '' for no geometry. */
