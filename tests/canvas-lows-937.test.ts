@@ -519,3 +519,108 @@ describe('Pane edges and the ruler', () => {
     }
   });
 });
+
+describe('The Live Preview grip', () => {
+  const pointer = (type: string, x: number, o: { button?: number; buttons?: number } = {}) => {
+    const e = new MouseEvent(type, { bubbles: true, clientX: x, button: o.button ?? 0, buttons: o.buttons ?? 0 }) as MouseEvent & { pointerId: number };
+    Object.assign(e, { pointerId: 1 });
+    return e;
+  };
+  async function gripOf() {
+    const { SiMode } = await import('../src/ui/si-mode');
+    localStorage.removeItem('si.livePreviewWidth');
+    const pane = document.createElement('div');
+    document.body.replaceChildren(pane);
+    pane.getBoundingClientRect = () => ({ left: 0, top: 0, right: 1000, bottom: 700, width: 1000, height: 700, x: 0, y: 0, toJSON: () => ({}) });
+    const self = { pane, live: { view: null }, pageCollapsed: false, syncScroll: false, setLive: () => {}, setPageCollapsed: () => {}, setSyncScroll: () => {} };
+    const made = (SiMode.prototype as unknown as { livePane: (this: unknown) => { el: HTMLElement } }).livePane.call(self);
+    pane.append(made.el);
+    const grip = made.el.querySelector<HTMLElement>('.si-live-grip')!;
+    grip.setPointerCapture = () => {};
+    return { pane, grip };
+  }
+
+  it('The Live Preview grip ▸ is not moved by a right-click', async () => {
+    const { pane, grip } = await gripOf();
+    grip.dispatchEvent(pointer('pointerdown', 700, { button: 2, buttons: 2 }));
+    grip.dispatchEvent(pointer('pointermove', 500, { buttons: 2 }));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
+  });
+
+  it('The Live Preview grip ▸ keeps its width, and saves none, when the browser calls the drag off', async () => {
+    const { pane, grip } = await gripOf();
+    grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
+    grip.dispatchEvent(pointer('pointermove', 500, { buttons: 1 }));
+    // (the preview is as wide as the pane's right edge is from the pointer)
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('500px');
+    grip.dispatchEvent(pointer('pointercancel', 500));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('');
+    expect(localStorage.getItem('si.livePreviewWidth')).toBeNull();
+  });
+
+  it('The Live Preview grip ▸ keeps the width it was dragged to', async () => {
+    const { pane, grip } = await gripOf();
+    grip.dispatchEvent(pointer('pointerdown', 700, { buttons: 1 }));
+    grip.dispatchEvent(pointer('pointermove', 500, { buttons: 1 }));
+    grip.dispatchEvent(pointer('pointerup', 500));
+    expect(pane.style.getPropertyValue('--si-live-w')).toBe('500px');
+    expect(localStorage.getItem('si.livePreviewWidth')).toBe('500px');
+  });
+});
+
+describe('Hotkeys after the hovered item is deleted', () => {
+  const noop = () => undefined;
+  const ctx: unknown = new Proxy({}, {
+    get: (_t, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+      : k === 'getTransform' ? () => new DOMMatrix()
+      : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop })
+      : noop),
+    set: () => true,
+  });
+  async function editorFor(doc: Doc) {
+    const { Editor } = await import('../src/editor/editor');
+    const { Renderer } = await import('../src/render/renderer');
+    window.requestAnimationFrame = () => 0;
+    (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+    (globalThis as unknown as { Path2D?: unknown }).Path2D ??= class { constructor() { return new Proxy(this, { get: () => () => {} }); } };
+    document.body.innerHTML = '';
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay); document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.setTool('select');
+    return ed as unknown as { hover: unknown; onKey(e: KeyboardEvent): void; ringStep(s: string): string; sel: { atoms: Set<number> } };
+  }
+  function ringDoc() {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ring = doc.edit('build', () => {
+      const r: number[] = [];
+      for (let k = 0; k < 6; k++) { const t = (-90 + 60 * k) * Math.PI / 180; r.push(doc.addAtom(200 + L * Math.cos(t), 200 + L * Math.sin(t)).id); }
+      r.forEach((id, k) => doc.addBond(id, r[(k + 1) % 6], 1));
+      return r;
+    });
+    return { doc, ring };
+  }
+
+  it('Hotkeys after the hovered item is deleted ▸ ring shape stepping says what is wrong instead of failing', async () => {
+    const { doc, ring } = ringDoc();
+    const ed = await editorFor(doc);
+    ed.hover = { kind: 'atom', id: ring[0] };
+    doc.edit('Delete', () => { for (const a of ring) doc.removeAtom(a); });
+    expect(() => ed.ringStep('chair')).not.toThrow();
+    expect(doc.atoms.size).toBe(0);
+  });
+
+  it('Hotkeys after the hovered item is deleted ▸ an atom hotkey does not change or fail on the deleted atom', async () => {
+    const { doc, ring } = ringDoc();
+    const ed = await editorFor(doc);
+    ed.hover = { kind: 'atom', id: ring[0] };
+    doc.edit('Delete', () => { doc.removeAtom(ring[0]); });
+    for (const key of ['n', 'o', '+', '-', '1']) {
+      expect(() => ed.onKey(new KeyboardEvent('keydown', { key, code: key.length === 1 && /[a-z]/.test(key) ? `Key${key.toUpperCase()}` : key }))).not.toThrow();
+    }
+    expect(doc.atoms.has(ring[0])).toBe(false);
+    expect(doc.atoms.size).toBe(5);
+    expect([...doc.atoms.values()].every((a) => a.z === 6 && a.charge === 0)).toBe(true);
+  });
+});
