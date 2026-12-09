@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TOOLS } from '../src/editor/editor';
-import { toolHelp, allKeys, statusHint, arrowFamily, splitTitle, arrowHandleHelp, withoutKeys, type KeyLookup } from '../src/ui/tool-help';
+import { toolHelp, allKeys, statusHint, arrowFamily, splitTitle, arrowHandleHelp, withoutKeys, type KeyLookup, type SlideStatus } from '../src/ui/tool-help';
 import type { EditorStatus } from '../src/editor/editor';
 
 describe('tool help', () => {
@@ -53,8 +53,8 @@ const DEFAULTS: Record<string, string> = {
 };
 const key: KeyLookup = (a) => DEFAULTS[a];
 const idle: EditorStatus = { drag: 'none', dragKeys: [], copying: false, highlight: null, atoms: 0, bonds: 0, others: 0, whole: false, joinable: false, partOfOne: false };
-const hint = (name: string, st: Partial<EditorStatus>, one: { name: string; handles: string[] } | null = null, k: KeyLookup = key) =>
-  statusHint({ name, label: name, t: TOOLS[name], st: { ...idle, ...st }, step: 0, one, key: k });
+const hint = (name: string, st: Partial<EditorStatus>, one: { name: string; handles: string[] } | null = null, k: KeyLookup = key, slides?: SlideStatus) =>
+  statusHint({ name, label: name, t: TOOLS[name], st: { ...idle, ...st }, step: 0, one, key: k, slides });
 const keysOf = (h: { keys: [string, string][] }) => h.keys.map(([k]) => k);
 
 describe('status bar hints', () => {
@@ -76,8 +76,8 @@ describe('status bar hints', () => {
   it('with a whole structure selected: Ctrl+drag, the arrow keys, Enter; no snapping or Shift', () => {
     const h = hint('select', { atoms: 12, bonds: 12, whole: true });
     expect(h.name).toBe('Structure selected');
-    expect(h.steps).toEqual(['Ctrl+drag to copy']);
-    expect(h.keys).toEqual([['Ctrl+Arrow', 'Reaction arrow'], ['Alt+Arrow', 'Rotate'], ['Arrow keys', 'Nudge (Shift: farther)'], ['Enter', 'Highlight last atom'], ['Tab', 'Next molecule']]);
+    expect(h.steps).toEqual([]);
+    expect(h.keys).toEqual([['Ctrl+drag', 'Copy'], ['Ctrl+Arrow', 'Reaction arrow'], ['Alt+Arrow', 'Rotate'], ['Arrow keys', 'Nudge (Shift: farther)'], ['Enter', 'Highlight last atom'], ['Tab', 'Next molecule']]);
     // two whole structures can be joined (joinable: from two different structures)
     expect(keysOf(hint('select', { atoms: 2, whole: true, joinable: true }))).toContain('Ctrl+J');
   });
@@ -85,7 +85,8 @@ describe('status bar hints', () => {
   it('with part of a structure selected: double-click for the whole, Join for two atoms', () => {
     const h = hint('select', { atoms: 2, joinable: true });
     expect(h.name).toBe('Atoms selected');
-    expect(keysOf(h).slice(0, 2)).toEqual(['Double-click', 'Ctrl+J']);
+    expect(h.steps).toEqual([]);
+    expect(keysOf(h).slice(0, 3)).toEqual(['Double-click', 'Ctrl+J', 'Ctrl+drag']);
     expect(keysOf(h)).not.toContain('Ctrl+Arrow');
     expect(keysOf(hint('select', { atoms: 3 }))).not.toContain('Ctrl+J');
     // part of one structure: Space or Tab selects it whole (several structures: double-click)
@@ -123,13 +124,56 @@ describe('status bar hints', () => {
     const one = arrowHandleHelp({ sweep: 0, equilibrium: false });
     const h = hint('select', { others: 1 }, one);
     expect(h.name).toBe('Arrow selected');
-    expect(h.steps).toEqual([...one.handles, 'Ctrl+drag to copy']);
+    expect(h.steps).toEqual(one.handles);
+    expect(h.keys[0]).toEqual(['Ctrl+drag', 'Copy']);
     expect(keysOf(h)).not.toContain('Alt');
     expect(hint('select', { others: 1, drag: 'handle', dragKeys: [['Alt', 'Any angle']] }, one).keys).toEqual([['Alt', 'Any angle']]);
+  });
+
+  it('shows Ctrl+drag as a keycap badge for non-structure object selections', () => {
+    const h = hint('select', { others: 2 });
+    expect(h.name).toBe('Objects selected');
+    expect(h.steps).toEqual([]);
+    expect(h.keys[0]).toEqual(['Ctrl+drag', 'Copy']);
   });
 
   it('leaves out a key that has been unbound', () => {
     const h = hint('select', { atoms: 4, whole: true }, null, (a) => (a.includes('reaction') ? undefined : DEFAULTS[a]));
     expect(keysOf(h)).not.toContain('Ctrl+Arrow');
+  });
+
+  it('in Slides mode, shows slide count and presentation hints instead of Canvas molecule prompts', () => {
+    const h = hint('select', {}, null, key, { index: 0, total: 1, view: 'normal' });
+    expect(h.name).toBe('Slide 1 of 1');
+    expect(h.steps).toEqual(['Click text to edit', 'Drag to select']);
+    expect(h.keys).toEqual([['Ctrl+A', 'Select All']]);
+    expect(JSON.stringify(h)).not.toMatch(/molecule/i);
+    expect(hint('select', {}, null, key, { index: 1, total: 5, view: 'normal' }).name).toBe('Slide 2 of 5');
+    expect(hint('lasso', {}, null, key, { index: 0, total: 2, view: 'normal' }).steps).toEqual(['Drag a loop to select']);
+  });
+
+  it('in Slides mode, adapts to Slide Sorter, Notes Page, Outline and Slide Master views', () => {
+    const sorter = hint('select', {}, null, key, { index: 2, total: 4, view: 'sorter' });
+    expect(sorter.name).toBe('Slide 3 of 4');
+    expect(sorter.steps).toEqual(['Double-click a slide to edit', 'Drag to reorder']);
+    expect(keysOf(sorter)).toEqual(['Delete']);
+
+    const notes = hint('select', {}, null, key, { index: 0, total: 3, view: 'notes' });
+    expect(notes.name).toBe('Slide 1 of 3');
+    expect(notes.steps).toEqual(['Click below a slide to edit notes', 'Click a slide to open in Normal view']);
+
+    const outline = hint('select', {}, null, key, { index: 0, total: 2, view: 'outline' });
+    expect(outline.steps).toEqual(['Click in the outline or on the slide to edit']);
+
+    expect(hint('select', {}, null, key, { index: 0, total: 1, view: 'normal', master: '' }).name).toBe('Slide Master');
+    expect(hint('select', {}, null, key, { index: 0, total: 1, view: 'normal', master: 'Title Slide' }).name).toBe('Slide Master · Title Slide');
+  });
+
+  it('in Slides mode, keeps active drawing-tool and structure-selection hints when working on chemistry', () => {
+    const bond = hint('bond-single', {}, null, key, { index: 0, total: 1, view: 'normal' });
+    expect(bond.name).toBe('bond-single');
+    expect(keysOf(bond)).toEqual(['Shortcuts']);
+    const sel = hint('select', { atoms: 6, bonds: 6, whole: true }, null, key, { index: 0, total: 1, view: 'normal' });
+    expect(sel.name).toBe('Structure selected');
   });
 });

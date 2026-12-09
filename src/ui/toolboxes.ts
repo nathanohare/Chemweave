@@ -507,7 +507,7 @@ export interface ToolboxHooks {
   rendered?(): void;
 }
 
-type Box = { left: number; top: number; right: number; bottom: number };
+export type Box = { left: number; top: number; right: number; bottom: number };
 
 /**
  * Where a newly shown floating toolbox of size w × h goes: the first place inside the area,
@@ -521,6 +521,34 @@ export function freeSpot(w: number, h: number, area: Box, taken: Box[], gap = 8,
     for (let y = area.top + gap; y <= bottom; y += step) if (clear(x, y)) return { x: Math.round(x), y: Math.round(y) };
   }
   return { x: Math.round(Math.max(area.left + gap, right)), y: Math.round(area.top + gap) };
+}
+
+/**
+ * The open canvas area inside `work`, trimmed clear of visible panes docked inside it
+ * (the slide list, outline or shape library on the left—or along the top in a narrow window—and
+ * the chart pane or Slide Master panel on the right), so corner-anchored floating toolboxes
+ * sit over the canvas instead of covering those panes.
+ */
+export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: readonly Box[]): Box {
+  let { left, top, right, bottom } = work;
+  const width = right - left;
+  for (const p of leftPanes) {
+    const pw = p.right - p.left, ph = p.bottom - p.top;
+    if (pw <= 0 || ph <= 0) continue;
+    if (width > 0 && pw >= width * 0.8 && p.top <= top + 4 && p.bottom > top && p.bottom < bottom) {
+      top = Math.max(top, p.bottom);
+    } else if (p.left <= left + 4 && p.right > left && p.right < right) {
+      left = Math.max(left, p.right);
+    }
+  }
+  // (outermost first: a pane only touches the edge once the one beyond it is trimmed off, as the
+  // chart pane beside the Slide Master panel)
+  for (const p of [...rightPanes].sort((a, b) => b.right - a.right)) {
+    const pw = p.right - p.left, ph = p.bottom - p.top;
+    if (pw <= 0 || ph <= 0) continue;
+    if (p.right >= right - 4 && p.left > left && p.left < right) right = Math.min(right, p.left);
+  }
+  return { left, top, right: Math.max(left, right), bottom: Math.max(top, bottom) };
 }
 
 const DOCK_LABEL: Record<Dock, string> = { left: 'Dock Left', right: 'Dock Right', top: 'Dock at the Top', bottom: 'Dock at the Bottom', float: 'Float' };
@@ -553,10 +581,10 @@ export class Toolboxes {
 
   private rowWatch: ResizeObserver | null = null;
   private watched = new WeakSet<Element>();
-  /** Watch the drawing's area and the rows above it (ribbons are made as their kind of tab first opens). */
+  /** Watch the drawing's area, docked panes inside it, and the rows above it (ribbons are made as their kind of tab first opens). */
   private watchRows(): void {
     if (!this.rowWatch) return;
-    for (const el of [this.hooks.work(), ...document.querySelectorAll('body > header, #tabs, .ribbon')]) {
+    for (const el of [this.hooks.work(), ...document.querySelectorAll('body > header, #tabs, .ribbon, #canvas-host, #slide-list, #slide-outline, #design-lib, #master-panel, #chart-pane')]) {
       if (el && !this.watched.has(el)) { this.watched.add(el); this.rowWatch.observe(el); }
     }
   }
@@ -573,8 +601,10 @@ export class Toolboxes {
       if (!place?.shown) { f?.remove(); continue; }
       if (!f) { f = this.frame(def); this.frames.set(def.id, f); }
       // (renamed in Customize Toolboxes)
-      f.querySelector('.tb-title')!.textContent = def.title;
+      { const t = f.querySelector<HTMLElement>('.tb-title')!; t.textContent = def.title; t.title = def.title; }
       f.setAttribute('aria-label', def.title);
+      const head = f.querySelector<HTMLElement>(':scope > .tb-head');
+      if (head) head.title = `${def.title} — Drag to move: to an edge of the drawing to dock it, anywhere else to float. Hold Ctrl to float it at an edge. Right-click for more.`;
       const vertical = place.dock === 'left' || place.dock === 'right';
       f.classList.toggle('vertical', vertical);
       f.classList.toggle('floating', place.dock === 'float');
@@ -602,7 +632,7 @@ export class Toolboxes {
         document.body.append(f);
         f.style.left = `${place.x}px`;
         f.style.top = `${place.y}px`;
-        if (place.corner) this.toCorner(f);
+        if (place.corner && f.offsetWidth) this.toCorner(f);
       } else {
         f.style.left = f.style.top = '';
         this.docks[place.dock].append(f);
@@ -709,6 +739,7 @@ export class Toolboxes {
     const name = document.createElement('span');
     name.className = 'tb-title';
     name.textContent = def.title;
+    name.title = def.title; // the full name when a narrow header cuts it short
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'tb-close';
@@ -748,7 +779,14 @@ export class Toolboxes {
     body.className = 'tb-body';
     f.append(head, tab, body);
     if (def.id === 'details') this.stripEdge(f, body);
-    head.addEventListener('pointerdown', (e) => { if (dragPress(e) && !(e.target as Element).closest('button')) this.drag(def.id, f, e); });
+    // (the header's buttons drag it too once the pointer moves, so a narrow header full of buttons,
+    // the upright Drawing Tools, can still be moved; a press that doesn't move is the button's click)
+    head.addEventListener('pointerdown', (e) => {
+      if (!dragPress(e)) return;
+      const onButton = !!(e.target as Element).closest('button');
+      if (onButton && boxLocked(this.hooks.get(), def.id)) return;
+      this.drag(def.id, f, e, onButton);
+    });
     // right-click the title, or the box round its buttons (a locked docked box has no title showing)
     f.addEventListener('contextmenu', (e) => {
       if ((e.target as Element).closest('.tb-body button, .tb-body input, .tb-body select')) return;
@@ -842,14 +880,15 @@ export class Toolboxes {
   }
 
   /** Drag a toolbox by its title: it follows the pointer, and the dock it would go to lights up. */
-  private drag(id: string, f: HTMLElement, e: PointerEvent): void {
+  private drag(id: string, f: HTMLElement, e: PointerEvent, fromButton = false): void {
     if (boxLocked(this.hooks.get(), id)) {
       // say once why nothing moves
       if (!this.toldLocked) this.hooks.say?.('This toolbox is locked in place. Click its padlock, or the Locked button at the top, to move it.');
       this.toldLocked = true;
       return;
     }
-    e.preventDefault();
+    // (a button keeps its own press: only a plain header press stops the browser's selection)
+    if (!fromButton) e.preventDefault();
     const r = f.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     let moved = false;
@@ -881,6 +920,12 @@ export class Toolboxes {
       for (const el of Object.values(this.docks)) el.classList.remove('drop');
       f.classList.remove('dragging');
       if (!moved) return;
+      // (dragged by one of its buttons: the click the release makes is not a press of that button)
+      if (fromButton) {
+        const swallow = (c: Event) => { c.stopPropagation(); c.preventDefault(); };
+        window.addEventListener('click', swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+      }
       // a drag the system cancelled: the toolbox goes back where it was
       if (ev?.type === 'pointercancel') { this.render(); return; }
       const fr = f.getBoundingClientRect();
@@ -891,17 +936,22 @@ export class Toolboxes {
     window.addEventListener('pointercancel', up);
   }
 
-  /** The drawing's area, less the chart pane while it is open beside the page (a toolbox at the corner stays clear of it). */
+  /** The open canvas area inside `work`, clear of visible side panes (a corner-anchored toolbox stays clear of them). */
   private workRect(): DOMRect {
     const w = this.hooks.work().getBoundingClientRect();
-    const cp = document.getElementById('chart-pane');
-    if (!cp || cp.hidden || !cp.offsetWidth) return w;
-    const left = cp.getBoundingClientRect().left;
-    return left > w.left && left < w.right ? new DOMRect(w.left, w.top, left - w.left, w.height) : w;
+    const boxes = (ids: readonly string[]): Box[] => ids.flatMap((id) => {
+      const el = document.getElementById(id);
+      return el && !el.hidden && el.offsetWidth && el.offsetHeight ? [el.getBoundingClientRect()] : [];
+    });
+    const left = boxes(['slide-list', 'slide-outline', 'design-lib']);
+    const right = boxes(['chart-pane', 'master-panel']);
+    if (!left.length && !right.length) return w;
+    const a = workArea(w, left, right);
+    return new DOMRect(a.left, a.top, a.right - a.left, a.bottom - a.top);
   }
 
   /** Floating toolboxes stay inside the window when it gets smaller. */
-  private keepOnScreen(): void {
+  keepOnScreen(): void {
     this.watchRows();
     const st = this.hooks.get();
     // (the bottom of the drawing's area: a floating toolbox never hangs over the status bar below it,

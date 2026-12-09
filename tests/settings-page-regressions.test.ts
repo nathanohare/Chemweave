@@ -100,6 +100,39 @@ it('tests the AI connection again on Save after a failed test, with nothing chan
   expect(vi.mocked(ask).mock.calls.at(-1)![2]?.note).toMatch(/^Linked/);
 });
 
+it('disables fixed edge appearance controls while preserving their values', async () => {
+  vi.mocked(ask).mockResolvedValueOnce(null);
+  const open = shell<() => Promise<void>>(shellFunction('canvasViewSettings'), 'canvasViewSettings', {
+    pageLook: DEFAULT_SETTINGS.pageLook, orientPrefs: DEFAULT_SETTINGS.orient, PAPER,
+    defaultPage: null, rulerPrefs: { units: 'in' }, ask,
+    docMode: null, showGuides: () => {}, setPageLook: () => {}, setOrient: () => {}, storeSettings: () => {},
+  });
+  await open();
+  const fields = vi.mocked(ask).mock.calls[0][1];
+  const realAsk = (await vi.importActual<typeof import('../src/ui/ask')>('../src/ui/ask')).ask;
+  const result = realAsk('Page Grid', fields);
+  const dialog = document.querySelector('dialog.ask')!;
+  const edges = dialog.querySelector<HTMLInputElement>('[data-field="edges"] input')!;
+  const names = ['wallStyle', 'wallWidth', 'hatchSpacing', 'hatchLength', 'hatchWidth', 'hatchAngle', 'hatchCorner'];
+  const controls = names.map((name) => dialog.querySelector<HTMLSelectElement>(`[data-field="${name}"] select`)!);
+  const paste = dialog.querySelector<HTMLSelectElement>('[data-field="pasteAtWall"] select')!;
+  const saved = controls.map((control) => control.value);
+
+  expect(edges.checked).toBe(false);
+  expect(controls.every((control) => control.disabled)).toBe(true);
+  expect(paste.disabled).toBe(false);
+  edges.checked = true;
+  edges.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(controls.every((control) => !control.disabled)).toBe(true);
+  controls[0].value = 'line';
+  edges.checked = false;
+  edges.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(controls.every((control) => control.disabled)).toBe(true);
+  dialog.querySelector('form')!.requestSubmit();
+  const values = await result;
+  expect(names.map((name) => values![name])).toEqual(['line', ...saved.slice(1)]);
+});
+
 it.each([false, true])('keeps all fixed page settings when changing ruler units (landscape %s)', async (wide) => {
   const letter = PAPER.find((p) => p.name === 'letter')!;
   const fixed: PageSetup = { name: letter.name, w: wide ? letter.h : letter.w, h: wide ? letter.w : letter.h,
@@ -367,4 +400,22 @@ it('scales the style from the last bond length after the bond length box was cle
   type(String(current.bondLength * 2));
   dialog.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
   expect((await choice)!.style.lineWidth).toBeCloseTo(current.lineWidth * 2, 3);
+});
+
+it('keeps Keyboard Shortcuts in the wide Settings window, and does not split words on its keys', async () => {
+  const settings = new SettingsWindow([
+    { id: 'a', title: 'Example Page', words: 'example', open: () => {} },
+    { id: 'keys', title: 'Keyboard Shortcuts', words: '', open: () => {}, wide: true },
+  ], null);
+  settings.open('keys');
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
+  expect(dialog.classList.contains('sw-wide')).toBe(true);
+  dialog.querySelector<HTMLButtonElement>('.sw-list button[data-page="a"]')!.click();
+  await new Promise((done) => setTimeout(done, 0));
+  expect(dialog.classList.contains('sw-wide')).toBe(false);
+  await settings.close();
+  expect(main).toMatch(/id: 'hotkeys'[^}]*wide: true/);
+  const css = readFileSync(`${__dirname}/../src/app.css`, 'utf8');
+  expect(css).toContain('dialog.settings-window:is(.with-preview, .sw-wide) { width: min(1120px, calc(100vw - 32px));');
+  expect(css).toMatch(/\.kb-act \{[^}]*overflow-wrap: break-word;/);
 });

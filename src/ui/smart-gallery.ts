@@ -137,7 +137,8 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     const studioTip = some
       ? `The ${o.selected} selected structures become the scheme's species in reading order, or stand in for the first stations of a catalytic cycle.`
       : 'Start from a blank topology, wrap a scheme already drawn on the page, or customize a ready-made catalytic cycle before inserting it.';
-    titleWrap.append(title, infoIcon(studioTip, 'sg-info'));
+    const topologyTip = SMART_LAYOUTS.map((l) => `${l.id === 'cycle' ? 'Catalytic Cycle' : l.name}: ${LAYOUT_DESC[l.id]}.`).join(' ');
+    titleWrap.append(title, infoIcon(`${studioTip} ${topologyTip}`, 'sg-info'));
 
     const tabBar = document.createElement('div');
     tabBar.className = 'sg-tabs';
@@ -225,10 +226,7 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       const name = document.createElement('span');
       name.className = 'sg-tile-name';
       name.textContent = l.id === 'cycle' ? 'Catalytic Cycle' : l.name;
-      const desc = document.createElement('span');
-      desc.className = 'sg-tile-desc';
-      desc.textContent = LAYOUT_DESC[l.id];
-      b.append(name, desc);
+      b.append(name);
       b.addEventListener('click', () => done({ layout: l.id }));
       tiles.append(b);
     }
@@ -632,7 +630,9 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       tabCycles.setAttribute('aria-selected', String(tab === 'cycles'));
       pageLayouts.hidden = tab !== 'layouts';
       pageCycles.hidden = tab !== 'cycles';
-      refit();
+      // (the two tabs have different widths, so keep the window inside the work area when the tab changes;
+      // its height is measured again too, so a taller page is not cut off by the room under the first spot)
+      if (el.isConnected) { place(); refit(); }
     };
     tabLayouts.addEventListener('click', () => setTab('layouts'));
     tabCycles.addEventListener('click', () => setTab('cycles'));
@@ -653,14 +653,11 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     el.append(foot);
 
     document.body.append(backdrop, el);
-    const w = el.offsetWidth || 720;
     const a = o.anchor?.getBoundingClientRect();
-    const left = (o.work.left + o.work.right - w) / 2;
     const top = a ? Math.max(8, a.bottom + 4) : o.work.top + 16;
-    el.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px`;
     // (moved up to fit when opened near the bottom of the window: its height is what room is left under where it ends up.
-    // Measured again when another tab is shown, so a taller page is not cut off by the room under the first spot; the
-    // pictures coming in don't change its height, as each has a fixed size, and resizing the window closes it)
+    // Measured again when another tab is shown; the pictures coming in don't change its height, as each has a fixed
+    // size, and resizing the window closes it)
     const fit = () => {
       const scrolled = el.scrollTop;
       el.style.maxHeight = '';
@@ -671,7 +668,16 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       // (where it was scrolled to stays: taking the height limit off for a moment would put it back at the top)
       el.scrollTop = scrolled;
     };
-    fit();
+    let placed = false;
+    function place(): void {
+      const w = el.offsetWidth || 720;
+      const left = (o.work.left + o.work.right - w) / 2;
+      el.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px`;
+      if (placed) return;
+      placed = true;
+      fit();
+    }
+    place();
     refit = fit;
 
     // Render preset thumbnails asynchronously one at a time so the Studio opens immediately

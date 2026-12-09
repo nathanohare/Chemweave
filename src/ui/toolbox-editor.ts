@@ -15,6 +15,7 @@ import {
 import { added, cutOff, emptied, emptyGrid, GRID_PRESETS, gridItems, MAX_COLS, MAX_ROWS, placed, resized, withLine, type Grid } from './toolbox-grid';
 import { inside } from './tile-drag';
 import { choose } from './keep-ui';
+import { addInfo } from './info-tip';
 
 export interface ToolboxEditorHooks {
   get(): ToolboxState;
@@ -131,6 +132,7 @@ export class ToolboxEditor {
         <button type="button" class="primary" data-act="done">Done</button>
       </div>`;
     const q = <T extends HTMLElement>(sel: string) => d.querySelector<T>(sel)!;
+    addInfo(q('[data-act=shown]').closest('label'), 'A hidden toolbox stays hidden while you customize it. Check Shown to display it.');
     this.els = {
       list: q('.tbe-list'), board: q('.tbe-board'), size: q('.tbe-size'), cols: q('[data-act=cols]'), rows: q('[data-act=rows]'),
       preset: q('[data-act=preset]'), overflow: q('[data-act=overflow]'), fit: q('.tbe-fit'), pick: q('.tbe-pick select'),
@@ -173,8 +175,7 @@ export class ToolboxEditor {
   }
 
   private say(text: string): void {
-    // a hidden toolbox stays hidden while it is changed (laptop bench: it used to pop up on screen)
-    this.els.say.textContent = text + this.hiddenNote();
+    this.els.say.textContent = text;
   }
 
   /** Make a change (kept for Undo), show it everywhere, and draw the window again. */
@@ -301,11 +302,6 @@ export class ToolboxEditor {
     }
     this.setGrid(resized(g, cols, rows));
     this.say(`The grid is ${cols} × ${rows} now${lost.length ? `; took out ${lost.length}` : ''}.`);
-  }
-
-  /** A note for the status line when the toolbox being changed is hidden. */
-  private hiddenNote(): string {
-    return this.folder || this.box === 'details' || this.hooks.get().places[this.box]?.shown ? '' : ' (It is hidden: check Shown to see it.)';
   }
 
   private draw(): void {

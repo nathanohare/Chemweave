@@ -2946,8 +2946,8 @@ export class DocumentMode {
     const got = await ask('Bookmark', [
       { name: 'name', label: 'Bookmark name', value: here?.name ?? '', placeholder: 'Results', suggestions: marks.map((b) => b.name),
         help: 'Names the paragraph the cursor is in, so a link (Insert ▸ Link ▸ Place in this document) can go to it. Type a name already used to go to it or delete it.' },
-      { name: 'what', label: 'Then', value: 'add', options: [{ value: 'add', label: 'Add the bookmark here' }, { value: 'go', label: 'Go to the bookmark' }, { value: 'delete', label: 'Delete the bookmark' }] },
-    ], { ok: 'Apply' });
+      { name: 'what', label: 'Action', value: 'add', options: [{ value: 'add', label: 'Add here' }, { value: 'go', label: 'Go to' }, { value: 'delete', label: 'Delete' }] },
+    ], { ok: 'Apply', className: 'bookmark-ask' });
     this.focus();
     if (!got || this.file !== f) return;
     const name = bookmarkName(got.name);
@@ -5507,7 +5507,7 @@ export class DocumentMode {
     const got = await ask('Insert Caption', [
       { name: 'name', label: 'Label', value: 'Figure', options: CAPTION_NAMES.map((n) => ({ value: n, label: n })) },
       { name: 'prefix', label: 'Prefix', value: '', options: [{ value: '', label: 'Nothing (Figure 1)' }, { value: 'S', label: 'S (Figure S1, for Supporting Information)' }] },
-      { name: 'place', label: 'Position', value: this.captionPlace, options: [{ value: 'usual', label: 'As journals set them (Scheme and Table above, others below)' }, { value: 'above', label: 'Above the selected item' }, { value: 'below', label: 'Below the selected item' }] },
+      { name: 'place', label: 'Position', value: this.captionPlace, help: 'Journal style places Scheme and Table captions above the item and other captions below it.', options: [{ value: 'usual', label: 'Journal style' }, { value: 'above', label: 'Above the selected item' }, { value: 'below', label: 'Below the selected item' }] },
     ], { ok: 'Insert', note: 'Captions number themselves in order, and references to them follow when they move.' });
     this.focus();
     if (!got || this.file !== f) return;
@@ -5575,7 +5575,7 @@ export class DocumentMode {
     const here = f.box?.cell ? at.get(f.box.id) ?? ed.start : ed.start;
     const next = compounds.filter(([, off]) => off < here).length + 1;
     const got = await ask('Compound Number', [{
-      name: 'which', label: 'Compound', value: 'new',
+      name: 'which', label: 'Compound', value: 'new', compact: true,
       options: [{ value: 'new', label: `A new compound (${next})` }, ...options],
     }], {
       ok: 'Insert',
@@ -5758,7 +5758,7 @@ export class DocumentMode {
 
   private async askTocLevels(now: number, ok: string, wordLook = false): Promise<{ levels: number; wordLook: boolean } | null> {
     const got = await ask('Table of Contents', [
-      { name: 'levels', label: 'Show levels', value: String(now), options: [{ value: '1', label: 'Heading 1' }, { value: '2', label: 'Heading 2' }, { value: '3', label: 'Heading 3' }] },
+      { name: 'levels', label: 'Show levels', value: String(now), options: [{ value: '1', label: 'Level 1' }, { value: '2', label: 'Levels 1–2' }, { value: '3', label: 'Levels 1–3' }] },
       // a table from a Word file shows its entries as Word last did, until switched to the TOC styles (as Word's Update Table does)
       ...(wordLook ? [{ name: 'look', label: 'Entry formatting', value: 'word', options: [{ value: 'word', label: 'As in the Word file' }, { value: 'styles', label: 'TOC 1 to 3 styles' }] }] : []),
     ], { ok, note: 'The table of contents updates automatically as headings change or move. In Word, right-click ▸ Update Field after editing there.' });

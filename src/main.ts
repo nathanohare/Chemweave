@@ -42,7 +42,7 @@ import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
-import { askGridLayout, type GridPick } from './ui/grid-picker';
+import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
 import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
@@ -58,6 +58,7 @@ import { pubchemName, pubchemCid, pubchemCompound, compoundPage, pubchemCidForCa
 import { CasMemory, readCas, casTypoMessage, structureForCas, casForStructure, type CasDeps, type CasFound } from './chem/cas';
 import { casHtml, casRuns, type CasState } from './ui/cas-panel';
 import { pubchemHtml, pubchemRuns, type PubChemState } from './ui/pubchem-panel';
+import { NMR_DESKTOP_ONLY, NmrCommandNotes, nmrCommandBlock, nmrCommandTitle } from './ui/nmr-command';
 import { paragraphPages } from './document/doc-file';
 import { reviewAuthor, setReviewAuthor } from './document/revisions';
 import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
@@ -68,7 +69,7 @@ import { dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction,
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
-import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
+import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
 import { nmrAutoPredict, nmrRange, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
@@ -122,7 +123,7 @@ import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
 import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
@@ -274,12 +275,14 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
+import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { BuildHint } from './ui/build-hint';
 import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
-import { canUpdate, appVersion, portableInfo, STAGE, STAGE_NOTE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
+import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
+import { aboutBody } from './ui/about';
 import { computerName, pagePictureDpi } from './feedback';
 import { guideSpot } from './ui/guide-spot';
 import type { GuideWindow, GuideHeading } from './ui/guide-window';
@@ -358,7 +361,8 @@ import type { SheetFileDeps } from './io/sheet-files';
 import { fromEmbedSource, setInstalledChemdrawProg, type Embedded } from './io/ole-object';
 import { objectPicture, type ObjectPicture } from './render/object-picture';
 import { ACS_1996, BOND_END_CHOICES, bondEndPrefs, DocStyle, docMapLook, MAP_LOOKS, mapLookPrefs, type MapBoxStyle, type MapLook } from './style';
-import { DEFAULT_DEPTH_SHADE, depthShadePrefs, type DepthShade } from './render/depth-shade';
+import { depthShadePrefs, type DepthShade } from './render/depth-shade';
+import { depthShadeFields } from './ui/depth-shade-fields';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
@@ -890,7 +894,11 @@ const MAIN_ITEMS: string[] = [
   'pal:tpl-conformers', 'pal:tpl-projections',
 ];
 
-const periodicTable = new PeriodicTable((z) => editor.pickElement(z), () => editor.element);
+let periodicTableInvoked = false;
+const periodicTable = new PeriodicTable((z) => editor.pickElement(z), () => editor.element, () => {
+  periodicTableInvoked = true;
+  if (!welcomeCard.hidden) $('#welcome-close').click();
+});
 const toolbar = new Toolbar($<HTMLDivElement>('#tools'), TOOL_GROUPS, (name) => {
   if (name === OWN_ADD) { void saveTemplate(); return; }
   if (name === LIGAND_LIBRARY_OPEN) { openLigandLibrary(); return; }
@@ -1112,7 +1120,14 @@ function showToolStatus(): void {
     else if (at?.slot !== undefined) one = { name: 'Species selected', handles: [...(branch ? ['Click + beside it to start a branch'] : []), 'Delete removes it and joins the arrows up'] };
     else if (at?.step !== undefined) one = { name: 'Step selected', handles: ['Click + to add a species on it', ...(branch ? ['Right-click to reverse it'] : [])] };
   }
-  const s = statusHint({ name, label: toolLabel(name), t, st: editor.statusState(), step: toolStep, one, key: (action, ctx = 'command') => keysOf(ctx, action)[0] });
+  const slideDeck = ws.active.mode === 'slides' && !cellEdit && !splitDrawing ? deckNow() : null;
+  const slides = slideDeck ? {
+    index: slideDeck.index,
+    total: slideDeck.slides.length,
+    view: slideViewNow(),
+    master: slideDeck.inMasterView ? (slideDeck.pageLayout()?.name ?? '') : undefined,
+  } : undefined;
+  const s = statusHint({ name, label: toolLabel(name), t, st: editor.statusState(), step: toolStep, one, key: (action, ctx = 'command') => keysOf(ctx, action)[0], slides });
   // (the same hint again leaves the bar alone: this runs on every change to the drawing)
   if (lastStatus && $('#hint').classList.contains('steps') && JSON.stringify(s) === JSON.stringify(lastStatus)) return;
   setStatus(s);
@@ -1175,7 +1190,7 @@ function setHint(text: string): void {
   el.classList.remove('steps');
   const dot = text.search(/\.(\s|$)/);
   let short = dot > 0 ? text.slice(0, dot + 1) : text;
-  // a second short sentence fits too ("Ctrl+drag to copy. Hold Shift while dragging to lock orientation.")
+  // a second short sentence fits too ("Drag to move. Hold Shift while dragging to lock orientation.")
   const rest = text.slice(short.length);
   const dot2 = rest.search(/\.(\s|$)/);
   if (dot > 0 && dot2 > 0 && short.length + dot2 + 1 <= 80) short = text.slice(0, short.length + dot2 + 1);
@@ -2720,15 +2735,7 @@ function depthShadeSample(look: DepthShade): HTMLCanvasElement {
 /** Depth Shading Settings…: the colours in front and behind, how the fade goes, and whether lines thin with depth. */
 async function depthShadingDialog(): Promise<void> {
   const s = depthShadePrefs;
-  const r = await ask('Depth Shading', [
-    { name: 'on', label: 'Shade structures drawn in 3-D by depth', type: 'checkbox', value: String(s.on),
-      help: `Structures rotated with the Perspective tools, placed from the 3-D Model window, or drawn from conformer templates. Each is shaded over its own depth. Default: black in front fading evenly to ${DEFAULT_DEPTH_SHADE.far} gray behind, line widths unchanged. Copied and exported pictures keep the shading.` },
-    { name: 'near', label: 'Nearest color', type: 'color', value: s.near },
-    { name: 'far', label: 'Farthest color', type: 'color', value: s.far },
-    { name: 'curve', label: 'Fade', value: s.curve, options: [{ value: 'linear', label: 'Even (linear)' }, { value: 'eased', label: 'Eased (slow at front and back)' }] },
-    { name: 'thin', label: 'Thin the lines with depth too', type: 'checkbox', value: String(s.thin) },
-    { name: 'thinTo', label: 'Line width at the back', type: 'number', unit: '% of the usual', value: String(Math.round(s.thinTo * 100)) },
-  ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => depthShadeSample(readDepthForm(v, s)) } });
+  const r = await ask('Depth Shading', depthShadeFields(s), { ok: 'Apply', preview: { title: 'Preview', draw: (v) => depthShadeSample(readDepthForm(v, s)) } });
   if (!r) return;
   Object.assign(depthShadePrefs, readDepthForm(r, s));
   depthShadingChanged();
@@ -4618,12 +4625,20 @@ async function arrangeInGrid(): Promise<void> {
   const start = { cols: defaultColumns(n), rowGap: lastGridGaps?.rowGap ?? gridGap(), colGap: lastGridGaps?.colGap ?? gridGap() };
   const preview = (p: GridPick) => {
     const { units: us, offsets } = editor.gridPlan({ kind: 'grid', cols: p.cols, gap: p.colGap, rowGap: p.rowGap, colGap: p.colGap });
+    // Empty slide placeholders (with no text) and the stand-ins for pictures in a ChemDraw file
+    // (`shapes.picture`) do not show in the preview drawing: those items are shown as boxes where
+    // they will go, beneath the drawing of the others.
+    const odd = us.map((u) =>
+      u.captions.some((id) => { const c = doc.captions.get(id); return !!c?.ph && isEmptyText(c); }) ||
+      u.shapes.some((id) => !!doc.shapes.get(id)?.picture));
     const sel: Selection = { atoms: new Set(us.flatMap((u) => u.atoms)), bonds: new Set(), captions: new Set(us.flatMap((u) => u.captions)), arrows: new Set(us.flatMap((u) => u.arrows)), shapes: new Set(us.flatMap((u) => u.shapes)) };
     sel.bonds = new Set([...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2)).map((b) => b.id));
     const d = extractDrawing(doc, sel);
     d.bulk(() => us.forEach((u, i) => moveUnit(d, u, offsets[i])));
     const pic = recordPicture(d, 6);
-    return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
+    if (!odd.includes(true)) return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : gridBoundsPreview(us, offsets);
+    const boxed = us.filter((_, i) => odd[i]), moves = offsets.filter((_, i) => odd[i]);
+    return gridBoundsPreview(boxed, moves, pic ? { box: pic.box, svg: (box) => itemsToSvg(pic.items, box) } : undefined);
   };
   const got = await askGridLayout(n, start, preview);
   if (!got) return;
@@ -4753,7 +4768,7 @@ async function schemeSettings(): Promise<void> {
   const p = schemePrefs;
   const bond = doc.style.bondLength;
   const pt = (v: number | null) => (v === null ? '' : String(v));
-  const auto = (frac: number) => `${Math.round(frac * bond * 10) / 10} pt`;
+  const auto = (frac: number) => String(Math.round(frac * bond * 10) / 10);
   const aligns = [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Center' }, { value: 'right', label: 'Right' }];
   /** A distance box, kept from 0 to its limit. */
   const dist = (name: SchemeDistance, label: string, placeholder: string, step = 0.5): Field => ({ name, label, value: pt(p[name] ?? null), type: 'number', unit: 'pt', placeholder, min: 0, max: SCHEME_LIMITS[name], step });
@@ -4763,17 +4778,17 @@ async function schemeSettings(): Promise<void> {
     dist('structGap', 'Gap between arrow and structures', auto(SPACING.gap), 0.5),
     dist('plusGap', 'Space either side of +', auto(SPACING.plus), 0.5),
     { name: 'sameLength', label: 'Clean Up Reaction makes arrows the same length', value: String(p.sameLength), type: 'checkbox' },
-    { name: 'fit', label: 'Fit arrow length to its text (moves the products)', value: String(p.fit), type: 'checkbox' },
+    { name: 'fit', label: 'Fit arrow length to its text', value: String(p.fit), type: 'checkbox', help: 'Moves the products so the arrow fits its text.' },
     dist('lead', 'Arrow lead before text starts', auto(SPACING.overhang), 0.5),
     dist('headGap', 'Space between text and arrowhead', auto(SPACING.overhang), 0.5),
     { name: 'hText', label: 'Conditions and Results text', value: '', type: 'heading', sec: 'conditions' },
     { name: 'textAlign', label: 'Text alignment above the arrow', value: p.textAlign, options: aligns },
     dist('textGap', 'Gap between arrow and text above', auto(SPACING.conditions), 0.2),
     { name: 'textAlignBelow', label: 'Text alignment below the arrow', value: p.textAlignBelow ?? '', options: [{ value: '', label: 'Same as above' }, ...aligns] },
-    dist('textGapBelow', 'Gap between arrow and text below', 'Same as above', 0.2),
-    { name: 'textAlignResults', label: 'Results alignment (yield, ee, dr under text below)', value: p.textAlignResults ?? '', options: [{ value: '', label: 'Same as below' }, ...aligns] },
+    { ...dist('textGapBelow', 'Gap between arrow and text below', '', 0.2), help: 'Leave blank to use the same gap as above.' },
+    { name: 'textAlignResults', label: 'Results alignment', value: p.textAlignResults ?? '', options: [{ value: '', label: 'Same as below' }, ...aligns], help: 'Results are the yield, ee, and dr under the text below the arrow.' },
     dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
-    dist('resultsMin', 'Minimum gap between arrow and Results', `1 line (${Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10} pt)`, 0.5),
+    dist('resultsMin', 'Minimum gap between arrow and Results', String(Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10), 0.5),
     { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
     { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
     { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
@@ -4804,6 +4819,7 @@ async function numberCompounds(): Promise<void> {
     { name: 'start', label: 'Start at', value: numbering.style === 'letters' ? String(next) : startText, type: 'text', placeholder: '1, c or iii' },
     { name: 'prefix', label: 'Before each', value: numbering.prefix, type: 'text', placeholder: 'e.g. S for S1, S2' },
     { name: 'suffix', label: 'After each', value: numbering.suffix, type: 'text', placeholder: 'e.g. ′' },
+    { name: 'options', label: 'Options', value: '', type: 'heading' },
     // (the drawing style's ID label bold: changing it here changes it there)
     { name: 'bold', label: 'Bold', value: String(fullLook(doc.style, 'label').bold), type: 'checkbox' },
     { name: 'same', label: 'Same structure, same ID', value: String(numbering.same), type: 'checkbox' },
@@ -5278,7 +5294,7 @@ async function mapAtomsCommand(): Promise<void> {
     ...(arrow !== undefined ? [{ name: 'which', label: 'Map', value: 'step', options: [{ value: 'step', label: 'The selected reaction step' }, { value: 'all', label: 'Every step in the drawing' }] }] : []),
     { name: 'numbers', label: 'Show the map numbers beside the atoms', type: 'checkbox', value: mapChoice.numbers },
     { name: 'look', label: 'Map number boxes', value: docMapLook(doc.style).look, options: MAP_LOOKS.map((l) => ({ value: l.value, label: l.label })) },
-    { name: 'colours', label: 'Color each atom and its matching product atom the same', type: 'checkbox', value: mapChoice.colours },
+    { name: 'colours', label: 'Give matching reactant and product atoms the same color', type: 'checkbox', value: mapChoice.colours },
     { name: 'bonds', label: 'Mark bonds made (green) and broken (red)', type: 'checkbox', value: mapChoice.bonds },
   ], { ok: 'Map', note: 'Atoms are paired the way Animate Reaction pairs them. To change a pair, pair it manually in Animate Reaction and map again. Map numbers are included in copied reaction SMILES and RXN files.' });
   if (!got || here.left()) return;
@@ -6246,6 +6262,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   layoutSplit();
   // the slide list and notes take room from the drawing area
   resize();
+  document.dispatchEvent(new Event('chrome-moved'));
   const viewOf = ws.pane ?? tab;
   if (viewOf.view && (!opened || ws.pane) && !(viewOf.fitted && !ws.pane)) renderer.view = { ...viewOf.view };
   else if (ws.pane) fitSplitDrawing();
@@ -6683,6 +6700,8 @@ function showSlideState(): void {
   const show = deck.settings.show;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="use-timings"]')) b.checked = !show?.manual;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="play-narrations"]')) b.checked = !show?.noNarration;
+  // (a shape's typing hint belongs to Normal view: the Sorter and Notes Page show slide status instead)
+  if (ws.active.mode === 'slides' && (!geoHintOn || slideViewNow() !== 'normal')) showToolStatus();
 }
 
 // ---------------------------------------------------------------- transitions and animations (Slides mode)
@@ -7107,6 +7126,7 @@ function setSorter(on: boolean): void {
   }
   editor.paused = on;
   resize();
+  document.dispatchEvent(new Event('chrome-moved'));
   showSlideState();
 }
 
@@ -7143,6 +7163,7 @@ function setSlideView(v: 'normal' | 'outline' | 'sorter' | 'notes'): void {
     notesView.reveal(d!.index);
   }
   resize();
+  document.dispatchEvent(new Event('chrome-moved'));
   showSlideState();
   for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="view-outline"], [data-cmd="view-notes-page"]')) {
     const on = b.dataset.cmd === 'view-outline' ? outlineView.shown : notesView.shown;
@@ -7210,15 +7231,23 @@ function pickedSection(d: Deck): number | null {
   return d.current?.section ?? null;
 }
 
-async function renameSection(id?: number): Promise<void> {
+/**
+ * Rename a section; `added` is the step Add Section has just made (and the history's length before
+ * it): the window then says Add Section, Cancel takes the new section away again, and Add names it
+ * in the same undo step.
+ */
+async function renameSection(id?: number, added?: { step: object | undefined; length: number }): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
   finishTyping();
   const sid = id ?? pickedSection(d);
   const sec = d.sections.find((x) => x.id === sid);
   if (!sec) { flash('This deck has no sections yet: use Add Section.'); return; }
-  const got = await ask('Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: 'Rename' });
-  if (got && deckNow() === d) d.renameSection(sec.id, got.name);
+  const got = await ask(added ? 'Add Section' : 'Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: added ? 'Add' : 'Rename' });
+  if (deckNow() !== d) return;
+  if (!got) { if (added) d.dropStep(added.step); return; }
+  d.renameSection(sec.id, got.name);
+  if (added) d.joinSince(added.length, 'Add Section');
 }
 
 /** The section commands, by name. */
@@ -7228,8 +7257,9 @@ function sectionCommand(cmd: string): void {
   finishTyping();
   if (cmd === 'add-section') {
     const first = (sorterOn ? sorterList : slideList).pickedList()[0] ?? d.index;
+    const length = d.historyLength;
     const id = d.addSection(first);
-    void renameSection(id);
+    void renameSection(id, { step: d.topStep, length });
     return;
   }
   if (cmd === 'collapse-sections' || cmd === 'expand-sections') { d.foldAll(cmd === 'collapse-sections'); return; }
@@ -8214,11 +8244,13 @@ async function pickFolder(start = ''): Promise<string | null> {
 /** Chemistry > Compound Library > Library Location: on this computer, or in a folder (to use it on other computers, or share it). */
 async function libraryLocation(): Promise<void> {
   const lib = await useLibrary();
-  const where = await lib.place.where().catch(() => '');
   if (!isTauri()) {
-    await ask('Library Location', [], { ok: 'Close', noCancel: true, note: `Your library is kept in this browser's storage for the page (${where}). In the desktop app it can be kept in a folder instead, such as one in OneDrive, to use it on other computers or share it with your group.` });
+    const pending = ask('Library Location', [], { ok: 'Close', noCancel: true, note: 'Your library is stored in this browser. In the desktop app, you can store it in a shared folder, such as OneDrive.' });
+    [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('library-location');
+    await pending;
     return;
   }
+  const where = await lib.place.where().catch(() => '');
   const choice = await readPlaceChoice(keepStore());
   const got = await ask('Library Location', [{
     name: 'place', label: 'Keep it', value: choice.folder ? 'folder' : 'here',
@@ -9415,7 +9447,7 @@ function showMasterView(opened = false): void {
   document.body.classList.toggle('master-view', on);
   if (renderer.outlinePlaceholders !== on) { renderer.outlinePlaceholders = on; renderer.repaintAll(); }
   // the side panel takes room from the slide: it fits again
-  if (was !== on) requestAnimationFrame(() => { resize(); editor.fit(); });
+  if (was !== on) requestAnimationFrame(() => { resize(); editor.fit(); document.dispatchEvent(new Event('chrome-moved')); });
   const tab = document.querySelector<HTMLElement>('#ribbon [data-sl-tab="master"]');
   if (tab && tab.hidden === on) {
     tab.hidden = !on;
@@ -9433,6 +9465,8 @@ function showMasterView(opened = false): void {
     },
   });
   masterPanel.refresh();
+  // (a shape's typing hint belongs to Normal view: the Sorter and Notes Page show slide status instead)
+  if (ws.active.mode === 'slides' && (!geoHintOn || slideViewNow() !== 'normal')) showToolStatus();
   if (!d) return;
   const def = d.pageLayout();
   const caps = [...doc.captions.values()];
@@ -9871,12 +9905,12 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
 }
 
 /** Insert > Slides > Header & Footer (Date & Time, Slide Number): the slides', notes pages' and handouts' header and footer. */
-async function headerFooter(tab: 'slide' | 'notes' = 'slide'): Promise<void> {
+async function headerFooter(tab: 'slide' | 'notes' = 'slide', date = false): Promise<void> {
   const d = deckNow();
   if (!d?.current || ws.active.mode !== 'slides') return;
   finishTyping();
   const ix = pickedSlides();
-  const got = await editHeaderFooter(d.master, d.current, ix.length, tab);
+  const got = await editHeaderFooter(d.master, d.current, ix.length, tab, date);
   if (!got || deckNow() !== d) return;
   applyHeaderFooter(d, got, ix);
 }
@@ -12732,13 +12766,13 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   'insert-shapes': () => {
     const b = document.querySelector<HTMLElement>('#doc-ribbon [data-doc="insert-shapes"]');
     const anchor = b && b.offsetParent ? b : document.querySelector<HTMLElement>('#doc-ribbon .rb-tabs')!;
-    shapeMenu.show(anchor, 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id));
+    shapeMenu.show(anchor, 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
   'insert-diagram': () => void docMode.insertDiagram(),
   'insert-icons': () => {
     const b = document.querySelector<HTMLElement>('#doc-ribbon [data-doc="insert-icons"]');
     const anchor = b && b.offsetParent ? b : document.querySelector<HTMLElement>('#doc-ribbon .rb-tabs')!;
-    shapeMenu.show(anchor, 'Click an icon to put it in the text at the cursor. Double-click it there to change its size or color.', (id) => docMode.insertShape(id), 'icons');
+    shapeMenu.show(anchor, 'Click an icon to put it in the text at the cursor. Double-click it there to change its size or color.', (id) => docMode.insertShape(id), 'icons', true);
   },
   'copy-smiles': async () => {
     const d = pickedFigureDoc();
@@ -13584,7 +13618,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'add-to-compound-library': () => void addToCompoundLibrary(),
   'library-location': () => void libraryLocation(),
   'find-structure-files': () => findStructureInFiles(),
-  'insert-date-time': () => void headerFooter(),
+  'insert-date-time': () => void headerFooter('slide', true),
   'insert-slide-number': () => void headerFooter(),
   cut: () => cut(),
   copy: () => copy(),
@@ -13728,14 +13762,7 @@ const COMMANDS: Record<string, () => unknown> = {
   about: () => void appVersion().then((v) => ask('About Chemweave', [], {
     ok: 'Close',
     noCancel: true,
-    note: `${STAGE_NOTE} Version ${v === 'web' ? 'for the browser' : v} (${STAGE.toLowerCase()}). Free software under the GNU General Public License, version 3: `
-      + 'see the license and the source on GitHub (github.com/nathanohare/Chemweave). '
-      + 'It includes open-source software and data, each credited with its license in THIRD-PARTY-NOTICES.md there. '
-      + 'Contains information from nmrshiftdb2 (www.nmrshiftdb.org), which is made available here under the nmrshiftdb2 Database License; '
-      + 'contains data from NMRexp (CC BY 4.0), DOI 10.5281/zenodo.17296666. '
-      + 'ChemDraw is a trademark of Revvity Signals Software, Inc. '
-      + 'Microsoft, Word, Excel, PowerPoint and Office are trademarks of the Microsoft group of companies. '
-      + 'Chemweave was formerly called Chem Illustrator, and is not made by, connected with or endorsed by Revvity or Microsoft.',
+    body: aboutBody(v, openWebPage),
   })),
   'report-problem': () => feedback.open('problem'),
   'copy-diagnostics': () => copyText(diagnosticsText(), 'Copied the diagnostics: paste them into a bug report or message.'),
@@ -13765,7 +13792,8 @@ const COMMANDS: Record<string, () => unknown> = {
   'toolbox-biopolymers': () => { contextBoxes.byHand('biopolymers'); },
   'toolbox-perspective': () => { contextBoxes.byHand('perspective'); },
   // the panel taken out as a toolbox folds up to its title bar; at the right it folds to a strip
-  'fold-side': () => foldSide(!sideIsFolded()),
+  // (an empty floating panel hidden until something is selected counts as closed: the command shows it)
+  'fold-side': () => foldSide(!sideIsFolded() && !sideHiddenEmpty()),
   'customize-toolbox': () => openCustomToolbox(),
   'customize-quick-bar': () => quickBar?.edit(),
   'customize-ribbon': () => ribbonEditor.open(RIBBON_OF_MODE[ws.active.mode]),
@@ -13914,7 +13942,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'nmr-window': () => nmrRibbon('window'),
   'nmr-marks': () => nmrRibbon('marks'),
   'nmr-check': () => nmrRibbon('check'),
-  'nmr-settings': () => (nmrHere ? settingsWindow.open('nmr') : flash('NMR prediction is available only in the desktop app.')),
+  'nmr-settings': () => (nmrHere ? settingsWindow.open('nmr') : nmrNotes.say('NMR Settings', NMR_DESKTOP_ONLY)),
   'animate-step': () => {
     const arrow = pickedReactionArrow();
     if (arrow === undefined) { flash('Select a reaction arrow first, or use Animate Reaction for the whole scheme.'); return; }
@@ -15932,7 +15960,8 @@ async function generalPreferences(): Promise<void> {
     { name: 'tplSheet', label: 'Show templates when creating new spreadsheets', type: 'checkbox', value: String(templatesOnNew.sheet) },
     { name: 'tplSlides', label: 'Show templates when creating new presentations', type: 'checkbox', value: String(templatesOnNew.slides) },
     { name: 'hSafety', label: 'Editing safety and collaboration', type: 'heading', value: '', sec: 'safety' },
-    { name: 'ask', label: 'Confirm before changing all structures when nothing is selected', type: 'checkbox', value: String(askWholeDrawing) },
+    { name: 'ask', label: 'Confirm changes to all structures', type: 'checkbox', value: String(askWholeDrawing),
+      help: 'Ask for confirmation before changing all structures when nothing is selected.' },
     { name: 'reviewer', label: 'User name for tracked changes', value: reviewAuthor() },
     ...(canUpdate ? [
       { name: 'hUpdates', label: 'Software updates', type: 'heading' as const, value: '', sec: 'updates' },
@@ -16199,9 +16228,14 @@ function nmrSettingsPreview(v: Record<string, string>, was: PeakLabels): HTMLEle
   const box = document.createElement('div');
   box.className = 'nmr-set-preview';
   const pic = (title: string, svg: string) => { const f = document.createElement('figure'); const c = document.createElement('figcaption'); c.textContent = title; f.innerHTML = svg; f.append(c); f.setAttribute('aria-label', title); return f; };
+  const sample = sampleSpectrumData(sf, false);
+  const previewSize = spectrumPreviewSize(sample, pl);
+  // (kept at its drawn size, so large labels are not shrunk to fit the pane: it scrolls sideways instead)
+  const labelsPic = pic('Peak labels (ethyl acetate)', spectrumSvg(sample, { ...previewSize, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: pl, trace, yZoom: 1 }));
+  labelsPic.className = 'nmr-set-labels';
   box.append(
-    pic('Peak labels (ethyl acetate)', spectrumSvg(sampleSpectrumData(sf, false), { w: 240, h: 170, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: pl, trace })),
-    pic('A pasted report against the prediction', spectrumSvg(sampleSpectrumData(sf, true), { w: 240, h: 150, hi: 4.6, lo: 0.8, labels: false, hotRow: null, overlay: true, compare, trace })),
+    labelsPic,
+    pic('A pasted report against the prediction', spectrumSvg(sampleSpectrumData(sf, true), { w: 240, h: 150, hi: 4.6, lo: 0.8, labels: false, hotRow: null, overlay: true, compare, trace, yZoom: 1, legendSpace: true })),
   );
   return box;
 }
@@ -17207,16 +17241,15 @@ function showAnalysisList(): void {
 
 /** The NMR commands on the Canvas ribbon: bring the Analysis list into view, then act on the first structure's NMR section (once the panel has it). */
 function nmrRibbon(act: Parameters<NmrPanel['ribbon']>[0]): void {
-  if (!nmrHere) { flash('NMR prediction is available only in the desktop app (Windows, Mac and Linux).'); return; }
+  const blocked = nmrCommandBlock(act, nmrHere, chem);
+  if (blocked) { nmrNotes.say(blocked.title, blocked.message); return; }
+  // a solvent is a setting: kept now, even with no structure (or while the chemistry engine loads)
+  if (typeof act === 'object') nmrPanel.keepSolvent(act.solvent);
   showAnalysisList();
-  let tries = 0;
-  const go = () => {
-    if (nmrPanel.ribbon(act)) return;
-    if (++tries < 30) { setTimeout(go, 100); return; }
-    flash('Select a structure to predict its NMR spectrum.');
-  };
-  go();
+  nmrNotes.retry(() => nmrPanel.ribbon(act), nmrCommandTitle(act), typeof act === 'object' ? null : 'Select a structure, then run this command again.');
 }
+/** The NMR commands' messages, one window at a time. */
+const nmrNotes = new NmrCommandNotes((title, message) => ask(title, [], { ok: 'Close', noCancel: true, note: message }));
 
 /** Where an NMR menu drops from: under the ribbon's Predict NMR button (or at the top left of the drawing). */
 const nmrAnchor = () => [...document.querySelectorAll<HTMLElement>('#canvas-ribbon [data-cr-fly="nmr"] > .rb-fly-btn')].find((b) => b.getBoundingClientRect().width > 0);
@@ -19393,6 +19426,7 @@ const sideSections = new SideSections(sideContent, {
   mode: () => ws.active.mode,
   get: (mode) => toolboxState.sideLayout?.[mode] ?? {},
   set: (mode, layout) => { toolboxState = { ...toolboxState, sideLayout: { ...toolboxState.sideLayout, [mode]: layout } }; storeSettings(); },
+  shown: () => { if (toolboxesBuilt) toolboxes.keepOnScreen(); },
 });
 
 /** The highlight looks as buttons: one click gives the selection that look. */
@@ -19836,7 +19870,10 @@ function tickToolboxes(): void {
 /** Show the side panel folded or open as the mode showing has it, and its arrow to match. */
 function placeSidePanel(): void {
   const folded = sideIsFolded();
-  $('.toolbox[data-id="details"]')?.classList.toggle('collapsed', folded);
+  const box = $('.toolbox[data-id="details"]');
+  const opening = !!box?.classList.contains('collapsed') && !folded;
+  box?.classList.toggle('collapsed', folded);
+  if (opening && toolboxesBuilt) toolboxes.keepOnScreen();
   const fold = sideFold();
   fold.textContent = '×';
   fold.title = 'Close the side panel (Ctrl+Alt+B, or the panel button at the bottom right, opens it again)';
@@ -19852,12 +19889,22 @@ const narrowWindow = () => innerWidth < NARROW_WINDOW;
 let narrowOpen = false;
 
 /** The side panel is folded away in the mode showing (each mode keeps its own choice), or the window is narrow. */
+/** The floating side panel is open but hidden, having nothing to show (and not opened on purpose). */
+function sideHiddenEmpty(): boolean {
+  const box = $('.toolbox[data-id="details"]');
+  return !!box?.classList.contains('floating') && box.classList.contains('ss-empty') && !box.classList.contains('ss-asked');
+}
+
 function sideIsFolded(): boolean {
   return sideFolded(toolboxState, ws.active.mode) || (narrowWindow() && !narrowOpen);
 }
 
 /** Fold or open the side panel. In a narrow window that lasts until it widens; otherwise it is kept for the mode. */
 function foldSide(fold: boolean): void {
+  // (opened on purpose: an empty floating panel shows its bare header until it next has content and
+  // loses it, rather than seeming to ignore the command)
+  const box = $('.toolbox[data-id="details"]');
+  if (!fold) box?.classList.add('ss-asked');
   if (narrowWindow()) {
     narrowOpen = !fold;
     if (!fold && sideFolded(toolboxState, ws.active.mode)) { toolboxes.setSideCollapsed(ws.active.mode, false); requestAnimationFrame(() => motionEnter(document.querySelector('.toolbox[data-id="details"]:not(.collapsed)'), 'slide-in-right', 'large')); return; }
@@ -20013,7 +20060,7 @@ ribbonLive.install();
 // right-click a ribbon's tabs (or a group's name) to customize it
 function ribbonContextMenu(mode: string, el: HTMLElement): void {
   el.addEventListener('contextmenu', (e) => {
-    if (!(e.target as Element).closest('.rb-tabs, .rb-label')) return;
+    if (!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn')) return;
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
@@ -20154,7 +20201,7 @@ function commandItems(): CommandItem[] {
   }
   for (const p of recentFiles) {
     const { name, folder } = recentLabel(p);
-    out.push({ id: `recent:${p}`, label: `Open ${name}`, place: folder, more: 'recent file', run: () => void openRecent(p) });
+    out.push({ id: `recent:${p}`, label: `Open ${name}`, place: folder, placeTip: p.startsWith('handle:') ? undefined : p, more: 'recent file', run: () => void openRecent(p) });
   }
   for (const p of SETTINGS_PAGES) out.push({ id: `set:${p.id}`, label: `${p.title} settings`, place: 'Settings', more: p.words, run: () => settingsWindow.open(p.id) });
   // the User Guide's sections, once its pages have loaded (the first search starts that)
@@ -20666,13 +20713,13 @@ async function canvasViewSettings(): Promise<void> {
     { name: 'ghost', label: 'Outline adjacent pages where drawing adds pages', type: 'checkbox', value: String(pl.ghost) },
     { name: 'edges', label: 'Show fixed page edges', type: 'checkbox', value: String(pl.edges),
       help: 'Draws a bold line where content cannot cross the page grid (configured in File ▸ Page Setup or by right-clicking a page edge).' },
-    { name: 'wallStyle', label: 'Fixed edge appearance', value: pl.wallStyle, options: [{ value: 'hatch', label: 'Bold line, hatched on the outside' }, { value: 'line', label: 'Bold line' }] },
-    { name: 'wallWidth', label: 'Fixed edge line thickness', value: String(pl.wallWidth), options: px([1.5, 2, 2.2, 2.5, 3, 4], pl.wallWidth) },
-    { name: 'hatchSpacing', label: 'Hatching: gap between strokes', value: String(pl.hatchSpacing), options: px([4, 5, 6, 7, 8, 10, 12, 14], pl.hatchSpacing) },
-    { name: 'hatchLength', label: 'Hatching: stroke length', value: String(pl.hatchLength), options: px([4, 5, 6, 7, 8, 10, 12, 16], pl.hatchLength) },
-    { name: 'hatchWidth', label: 'Hatching: stroke width', value: String(pl.hatchWidth), options: px([0.5, 0.75, 1, 1.25, 1.5, 2], pl.hatchWidth) },
-    { name: 'hatchAngle', label: 'Hatching: slant angle', value: String(pl.hatchAngle), options: [{ value: '45', label: '45° (/)' }, { value: '135', label: '45° (\\)' }, { value: '60', label: '60° (steep /)' }, { value: '120', label: '60° (steep \\)' }, { value: '30', label: '30° (shallow /)' }, { value: '150', label: '30° (shallow \\)' }] },
-    { name: 'hatchCorner', label: 'Hatching at corners', value: pl.hatchCorner, options: [{ value: 'wrap', label: 'Continue around the corner' }, { value: 'mirror', label: 'Chevron at the corner' }] },
+    { name: 'wallStyle', label: 'Fixed edge appearance', value: pl.wallStyle, disabledWhen: (v) => v.edges !== 'true', options: [{ value: 'hatch', label: 'Bold line, hatched on the outside' }, { value: 'line', label: 'Bold line' }] },
+    { name: 'wallWidth', label: 'Fixed edge line thickness', value: String(pl.wallWidth), disabledWhen: (v) => v.edges !== 'true', options: px([1.5, 2, 2.2, 2.5, 3, 4], pl.wallWidth) },
+    { name: 'hatchSpacing', label: 'Hatching: gap between strokes', value: String(pl.hatchSpacing), disabledWhen: (v) => v.edges !== 'true', options: px([4, 5, 6, 7, 8, 10, 12, 14], pl.hatchSpacing) },
+    { name: 'hatchLength', label: 'Hatching: stroke length', value: String(pl.hatchLength), disabledWhen: (v) => v.edges !== 'true', options: px([4, 5, 6, 7, 8, 10, 12, 16], pl.hatchLength) },
+    { name: 'hatchWidth', label: 'Hatching: stroke width', value: String(pl.hatchWidth), disabledWhen: (v) => v.edges !== 'true', options: px([0.5, 0.75, 1, 1.25, 1.5, 2], pl.hatchWidth) },
+    { name: 'hatchAngle', label: 'Hatching: slant angle', value: String(pl.hatchAngle), disabledWhen: (v) => v.edges !== 'true', options: [{ value: '45', label: '45° (/)' }, { value: '135', label: '45° (\\)' }, { value: '60', label: '60° (steep /)' }, { value: '120', label: '60° (steep \\)' }, { value: '30', label: '30° (shallow /)' }, { value: '150', label: '30° (shallow \\)' }] },
+    { name: 'hatchCorner', label: 'Hatching at corners', value: pl.hatchCorner, disabledWhen: (v) => v.edges !== 'true', options: [{ value: 'wrap', label: 'Continue around the corner' }, { value: 'mirror', label: 'Chevron at the corner' }] },
     { name: 'pasteAtWall', label: 'Pasting beyond a fixed edge', value: pl.pasteAtWall, options: [{ value: 'ask', label: 'Ask each time' }, { value: 'pages', label: 'Move inside, adding pages' }, { value: 'wrap', label: 'Wrap structures at the page edge' }] },
 
     { name: 'hNav', label: 'Document Map, edge arrows and dot grid', type: 'heading', value: '', sec: 'navigation' },
@@ -20806,6 +20853,8 @@ function showStartView(): void {
 function showWelcome(): void {
   const web = !isTauri();
   if (web ? welcomeOff : welcomed) { showStartView(); return; }
+  // the Periodic Table, opened before this ran, skips only the welcome card, not the Start view
+  if (periodicTableInvoked) return;
   if (doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;
   const never = welcomeCard.querySelector<HTMLInputElement>('.welcome-never input')!;
   welcomeCard.querySelector<HTMLElement>('.welcome-never')!.hidden = !web;
@@ -20843,8 +20892,7 @@ async function pageSetup(): Promise<void> {
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
     { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
-    { name: 'w', label: 'Custom size: width (in)', value: String(Math.round(((p?.w ?? 540) + 72) / 72 * 100) / 100), type: 'number' },
-    { name: 'h', label: 'Custom size: height (in)', value: String(Math.round(((p?.h ?? 720) + 72) / 72 * 100) / 100), type: 'number' },
+    ...pageSizeFields(p?.w ?? 540, p?.h ?? 720, !p ? 'none' : paper?.name ?? 'custom'),
     { name: 'grow', label: 'Pages', value: !p || p.grow ? 'grow' : 'keep', options: [{ value: 'grow', label: 'Add pages as the drawing grows' }, { value: 'keep', label: 'Fixed number of pages (as in ChemDraw)' }] },
     { name: 'across', label: 'Pages across', value: String(count.across), type: 'number' },
     { name: 'down', label: 'Pages down', value: String(count.down), type: 'number' },

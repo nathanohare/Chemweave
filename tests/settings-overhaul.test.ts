@@ -198,7 +198,7 @@ describe('Granular chemistry formatting checks and auto-format rules', () => {
     expect(typingFormats('13C NMR ', 7, baseLook, new Set(), { ...DEFAULT_AUTO_CHEM_RULES, nucleus: true }).length).toBeGreaterThan(0);
   });
 
-  it('renders independent Check spelling and Check chemistry formatting controls with Before → After examples in TypingDialog', () => {
+  it('keeps independent proofing controls and their examples in info tips', () => {
     document.body.replaceChildren();
     let state: TypingPrefs = structuredClone(DEFAULT_TYPING);
     const dlg = new TypingDialog({
@@ -210,8 +210,10 @@ describe('Granular chemistry formatting checks and auto-format rules', () => {
     const el = document.querySelector<HTMLDialogElement>('dialog.typing-dialog')!;
     expect(el.querySelectorAll('input[data-crule]')).toHaveLength(5);
     expect(el.querySelectorAll('input[data-arule]')).toHaveLength(3);
-    expect(el.textContent).toContain('PdCl2');
-    expect(el.textContent).toContain('DMSO-d6');
+    expect(el.querySelector('.ty-ex')).toBeNull();
+    expect(el.querySelector('[data-crule="formula"]')!.parentElement!.querySelector('.info-icon')?.getAttribute('data-tip')).toContain('PdCl2 → PdCl₂');
+    expect(el.querySelector('[data-crule="solvent"]')!.parentElement!.querySelector('.info-icon')?.getAttribute('data-tip')).toContain('DMSO-d6 → DMSO-d₆');
+    expect(el.querySelector('[data-opt="numbers"]')!.parentElement!.querySelector('.info-icon')?.getAttribute('data-tip')).toContain('Press Ctrl+Z');
 
     const spell = el.querySelector<HTMLInputElement>('input[data-opt="spell"]')!;
     const rangeRule = el.querySelector<HTMLInputElement>('input[data-crule="range"]')!;
@@ -405,6 +407,24 @@ describe('Consolidated Appearance & Colors page', () => {
     await p;
     expect(applied).not.toBeNull();
     expect(applied!.appTheme).toBe('light');
+  });
+
+  it('names each Restore standard color button with the mode in Title Case', () => {
+    document.body.replaceChildren();
+    void appearanceSettingsPage({
+      get: () => ({
+        appTheme: 'light', density: 'cozy', shadows: 'light', animations: 'fast', uiScale: 1, canScale: true,
+        modeColours: { ...DEFAULT_MODE_COLOURS }, darkOn: false, darkPalette: 'Graphite', darkOwn: [],
+        docStyle: { ...STYLE_PRESETS[0].style },
+      }),
+      apply: () => {},
+    });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.appearance-dialog')!;
+    const si = dlg.querySelector<HTMLInputElement>('input[type="color"][data-mode="si"]')!;
+    const btn = si.parentElement!.querySelector('button')!;
+    expect(btn.getAttribute('aria-label')).toBe('Restore the standard color for SI Projects');
+    expect(btn.title).toBe('Restore the standard color for SI Projects');
+    dlg.close();
   });
 });
 

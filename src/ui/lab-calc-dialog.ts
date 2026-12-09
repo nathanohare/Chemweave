@@ -165,7 +165,7 @@ export class LabCalculatorPane {
     this.box.el.setAttribute('aria-label', 'Lab Calculator');
 
     const titleEl = this.box.el.querySelector<HTMLElement>('.fb-title')!;
-    addInfo(titleEl, 'Stays open over the canvas. Select a structure to fill in its molecular weight automatically, or click Freeze to hold the current values.');
+    addInfo(titleEl, 'Stays open over the canvas. Select a structure to fill in Mol. wt. automatically, or type it in the form. Click Freeze to hold the current values.');
 
     const pinEl = this.box.el.querySelector('.fb-pin');
     this.compactBtn = el('button', 'calc-compact');
@@ -354,6 +354,7 @@ export class LabCalculatorPane {
       ? 'Unfreeze: update molecular weight automatically when a structure is selected on the canvas'
       : 'Freeze: hold the current molecular weight and values while selecting other structures on the canvas';
     this.molBar.classList.toggle('is-frozen', this.frozen);
+    this.molBar.hidden = !this.frozen && !this.activeMol.label && !this.activeMol.mw;
     const label = this.activeMol.label;
     const mwText = this.activeMol.mw ? `${this.activeMol.mw.toFixed(2)} g/mol` : '';
     const hasPic = !!this.activeMol.picture;
@@ -374,7 +375,6 @@ export class LabCalculatorPane {
       if (label && mwText) this.molText.append(document.createTextNode(` (${mwText})`));
       this.molBar.classList.add('is-empty');
     } else {
-      this.molText.textContent = 'Select a structure for MW, or type below';
       this.molBar.classList.add('is-empty');
     }
     if (!hasPic) this.hideMolTip();
@@ -404,7 +404,8 @@ export class LabCalculatorPane {
       }
       this.renderMolBar();
     });
-    this.molBar.append(this.molText, this.freezeBtn);
+    this.box.el.querySelector('.fb-pin')?.before(this.freezeBtn);
+    this.molBar.append(this.molText);
 
     // Tabs
     const tabs = el('div', 'calc-tabs');
