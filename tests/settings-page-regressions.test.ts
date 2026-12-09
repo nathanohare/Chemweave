@@ -409,13 +409,13 @@ it('keeps Keyboard Shortcuts in the wide Settings window, and does not split wor
   ], null);
   settings.open('keys');
   const dialog = document.querySelector<HTMLDialogElement>('dialog.settings-window')!;
-  expect(dialog.classList.contains('wide-page')).toBe(true);
+  expect(dialog.classList.contains('sw-wide')).toBe(true);
   dialog.querySelector<HTMLButtonElement>('.sw-list button[data-page="a"]')!.click();
   await new Promise((done) => setTimeout(done, 0));
-  expect(dialog.classList.contains('wide-page')).toBe(false);
+  expect(dialog.classList.contains('sw-wide')).toBe(false);
   await settings.close();
   expect(main).toMatch(/id: 'hotkeys'[^}]*wide: true/);
   const css = readFileSync(`${__dirname}/../src/app.css`, 'utf8');
-  expect(css).toContain('dialog.settings-window.wide-page { width: min(1180px, calc(100vw - 32px));');
+  expect(css).toContain('dialog.settings-window:is(.with-preview, .sw-wide) { width: min(1120px, calc(100vw - 32px));');
   expect(css).toMatch(/\.kb-act \{[^}]*overflow-wrap: break-word;/);
 });

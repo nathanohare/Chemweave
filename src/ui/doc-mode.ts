@@ -806,7 +806,7 @@ export class DocumentMode {
       this.changed('selection');
       return;
     }
-    if (!back) this.setTable(tg.id, insertRow(tg.t, tg.t.rows.length), 'Insert row', { r: tg.t.rows.length, c: 0 });
+    if (!back) this.setTable(tg.id, insertRow(tg.t, tg.t.rows.length), 'Insert Row', { r: tg.t.rows.length, c: 0 });
   }
 
   /** Change a table in the text (one undo step; `kind` null: part of the step before, as along a Border Painter drag), and go back into a cell of it (the same one, or `go`). */
@@ -836,17 +836,17 @@ export class DocumentMode {
     const span = spanOf(t, r, c);
     const lay = f.layout();
     switch (cmd) {
-      case 'table-row-above': this.setTable(id, insertRow(t, r), 'Insert row', { r, c }); break;
-      case 'table-row-below': this.setTable(id, insertRow(t, r + rowSpanOf(t, r, c)), 'Insert row', { r: r + rowSpanOf(t, r, c), c }); break;
-      case 'table-col-left': this.setTable(id, insertColumn(t, c), 'Insert column', { r, c }); break;
-      case 'table-col-right': this.setTable(id, insertColumn(t, c + span), 'Insert column', { r, c: c + span }); break;
+      case 'table-row-above': this.setTable(id, insertRow(t, r), 'Insert Row', { r, c }); break;
+      case 'table-row-below': this.setTable(id, insertRow(t, r + rowSpanOf(t, r, c)), 'Insert Row', { r: r + rowSpanOf(t, r, c), c }); break;
+      case 'table-col-left': this.setTable(id, insertColumn(t, c), 'Insert Column', { r, c }); break;
+      case 'table-col-right': this.setTable(id, insertColumn(t, c + span), 'Insert Column', { r, c: c + span }); break;
       case 'table-del-row':
         if (t.rows.length <= 1) { this.tableCommand('table-delete'); return; }
-        this.setTable(id, deleteRow(t, r), 'Delete row', { r: Math.min(r, t.rows.length - 2), c });
+        this.setTable(id, deleteRow(t, r), 'Delete Row', { r: Math.min(r, t.rows.length - 2), c });
         break;
       case 'table-del-col':
         if (t.cols.length <= 1) { this.tableCommand('table-delete'); return; }
-        this.setTable(id, deleteColumn(t, c), 'Delete column', { r, c: Math.min(c, t.cols.length - 2) });
+        this.setTable(id, deleteColumn(t, c), 'Delete Column', { r, c: Math.min(c, t.cols.length - 2) });
         break;
       case 'table-delete': {
         // a table inside a cell: out of the cell's text
@@ -855,38 +855,38 @@ export class DocumentMode {
         if (holder && ho?.kind === 'table') {
           const cell = ho.table.rows[holder.r][holder.c];
           this.stopBox();
-          this.setTable(holder.id, setPart(ho.table, holder, { runs: cell.runs.filter((x) => x.obj !== id), paras: cell.paras }), 'Delete table', holder);
+          this.setTable(holder.id, setPart(ho.table, holder, { runs: cell.runs.filter((x) => x.obj !== id), paras: cell.paras }), 'Delete Table', holder);
           break;
         }
         this.stopBox();
         const at = objectOffsets(f.t.runs).get(id);
-        if (at !== undefined) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete table'); }
+        if (at !== undefined) { f.ed.select(at, at + 1); f.ed.replaceSelection([], undefined, 'Delete Table'); }
         break;
       }
       case 'table-select': this.stopBox(true); break;
       case 'table-merge':
         if (!canMerge(t, r, c, 'right')) { this.host.flash(c + span >= t.cols.length ? 'There is no cell to the right to merge with.' : 'The cell to the right spans other rows: only aligned cells can be merged.'); return; }
-        this.setTable(id, mergeRight(t, r, c), 'Merge cells', { r, c });
+        this.setTable(id, mergeRight(t, r, c), 'Merge Cells', { r, c });
         break;
       case 'table-merge-down':
         if (!canMerge(t, r, c, 'down')) { this.host.flash(r + rowSpanOf(t, r, c) >= t.rows.length ? 'There is no cell below to merge with.' : 'The cell below is a different width: only aligned cells can be merged.'); return; }
-        this.setTable(id, mergeDown(t, r, c), 'Merge cells', { r, c });
+        this.setTable(id, mergeDown(t, r, c), 'Merge Cells', { r, c });
         break;
-      case 'table-split': this.setTable(id, splitCell(t, r, c), 'Split cells', { r, c }); break;
+      case 'table-split': this.setTable(id, splitCell(t, r, c), 'Split Cells', { r, c }); break;
       case 'table-nest': void this.insertTable(true); break;
       case 'table-lines-grid': case 'table-lines-acs': case 'table-lines-none':
-        this.setTable(id, { ...t, lines: cmd.slice(12) as TableData['lines'], style: undefined }, 'Table lines');
+        this.setTable(id, { ...t, lines: cmd.slice(12) as TableData['lines'], style: undefined }, 'Table Lines');
         break;
       case 'table-valign-top': case 'table-valign-center': case 'table-valign-bottom': {
         const v = cmd.slice(13);
-        this.setTable(id, valignCells(t, (rr, cc) => this.inChosen(tg, rr, cc), v as 'top' | 'center' | 'bottom'), 'Cell alignment');
+        this.setTable(id, valignCells(t, (rr, cc) => this.inChosen(tg, rr, cc), v as 'top' | 'center' | 'bottom'), 'Cell Alignment');
         break;
       }
       case 'table-shade-none': this.shade(undefined); break;
       case 'table-align-left': case 'table-align-center': case 'table-align-right': this.alignColumn(cmd.slice(12) as 'left' | 'center' | 'right'); break;
-      case 'table-fit': this.setTable(id, fitDocColumns(t, f, lay.textW), 'Fit columns'); break;
-      case 'table-even': this.setTable(id, { ...t, cols: evenColumns(t.cols, lay.textW) }, 'Even columns'); break;
-      case 'table-fill-width': this.setTable(id, { ...t, cols: fillColumns(t.cols, lay.textW) }, 'Fit to page'); break;
+      case 'table-fit': this.setTable(id, fitDocColumns(t, f, lay.textW), 'Fit Columns'); break;
+      case 'table-even': this.setTable(id, { ...t, cols: evenColumns(t.cols, lay.textW) }, 'Even Columns'); break;
+      case 'table-fill-width': this.setTable(id, { ...t, cols: fillColumns(t.cols, lay.textW) }, 'Fit to Page'); break;
       // (header rows set here repeat at the top of each page, as Word's Repeat Header Rows)
       case 'table-head-more': this.setTable(id, { ...t, head: Math.min(t.rows.length, t.head + 1), noRepeat: undefined }, 'Header Rows'); break;
       case 'table-head-less': this.setTable(id, { ...t, head: Math.max(0, t.head - 1), noRepeat: undefined }, 'Header Rows'); break;
@@ -914,7 +914,7 @@ export class DocumentMode {
         const b = this.rangeNow();
         if (!b || !canMergeBlock(t, b)) { this.host.flash('Drag across the cells to merge first (a block that doesn\'t cut through a merged cell).'); return; }
         this.cellRange = null;
-        this.setTable(id, mergeBlock(t, b), 'Merge cells', { r: b.r0, c: b.c0 });
+        this.setTable(id, mergeBlock(t, b), 'Merge Cells', { r: b.r0, c: b.c0 });
         break;
       }
       default: {
@@ -1017,7 +1017,7 @@ export class DocumentMode {
     if (got === null || !cur || (cur.kind !== 'drawing' && cur.kind !== 'picture') || this.file !== f) return false;
     const next = { ...cur, alt: got || undefined } as DocObject;
     if (!got) delete (next as { alt?: string }).alt;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Alt text');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Alt Text');
     return true;
   }
 
@@ -1057,7 +1057,7 @@ export class DocumentMode {
     // the last paragraphs: the break before them goes instead
     if (end >= levels.length && a > 0) { a -= 1; b = text.length; }
     f.ed.select(a, b);
-    f.ed.replaceSelection([], undefined, 'Delete heading');
+    f.ed.replaceSelection([], undefined, 'Delete Heading');
   }
 
   /** Shade the cell typed into (or the whole table picked) with a colour, or take the shading off. */
@@ -1074,7 +1074,7 @@ export class DocumentMode {
     let t = tg.t;
     if (this.file?.box?.cell) t = setColumnWidth(t, tg.c, w);
     else t = { ...t, cols: t.cols.map(() => Math.max(4, w)) };
-    this.setTable(tg.id, t, 'Column width');
+    this.setTable(tg.id, t, 'Column Width');
   }
 
   /** Line up the text of the column of the cell typed into (or every column of a picked table). */
@@ -1084,7 +1084,7 @@ export class DocumentMode {
     let t = tg.t;
     if (this.file?.box?.cell) t = setColumnAlign(t, tg.c, a);
     else for (let c = 0; c < t.cols.length; c++) t = setColumnAlign(t, c, a);
-    this.setTable(tg.id, t, 'Column alignment');
+    this.setTable(tg.id, t, 'Column Alignment');
   }
 
   /** Is there something for Undo (or Redo) to take back, in the cell being typed in or the document. */
@@ -1510,7 +1510,7 @@ export class DocumentMode {
   }
 
   /** Change some of a picture's display settings and its crop: one step of Undo. */
-  setPictureFx(id: number, patch: Partial<PictureFx>, crop?: { crop: { l: number; t: number; r: number; b: number } | undefined; h?: number }, kind = 'Picture format'): void {
+  setPictureFx(id: number, patch: Partial<PictureFx>, crop?: { crop: { l: number; t: number; r: number; b: number } | undefined; h?: number }, kind = 'Picture Format'): void {
     const f = this.file;
     const cur = f?.t.objects[id];
     if (!f || cur?.kind !== 'picture') return;
@@ -2370,7 +2370,7 @@ export class DocumentMode {
     if (got.drawing && !plain && got.own && cf && cf.stamp === got.own) { this.pasteOwn(cf.clip); this.caretAfterPaste(); return; }
     if (got.drawing && !plain) {
       // a pasted figure leaves the caret after it (as pasted text does), so typing doesn't replace it
-      this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste structure');
+      this.insertObject({ kind: 'drawing', contents: got.drawing }, 'Paste Structure');
       this.caretAfterPaste();
       return;
     }
@@ -2784,7 +2784,7 @@ export class DocumentMode {
     if (!f) return;
     const [a, b] = this.ed.selectedParas();
     const id = L ? `Heading${L}` : 'Normal';
-    this.ed.update(setParaStyle(withHeadings(f.t), a, b, id), 'Outline level');
+    this.ed.update(setParaStyle(withHeadings(f.t), a, b, id), 'Outline Level');
   }
 
   private outlineCommand(cmd: string): void {
@@ -3392,7 +3392,7 @@ export class DocumentMode {
       const r = (x: number) => Math.round(x * 100) / 100;
       const w = r(Math.max(6, d.w0 + p.x - d.from.x)), h = r(Math.max(6, d.h0 + p.y - d.from.y));
       const first = cur.w === d.w0 && (cur.h ?? 0) === d.h0;
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, w, h } } } as DocText, first ? 'Resize shape' : null);
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, w, h } } } as DocText, first ? 'Resize Shape' : null);
       return;
     }
     if (d.kind === 'frame') {
@@ -3401,7 +3401,7 @@ export class DocumentMode {
       if (cur?.kind !== 'drawing') return;
       const r = (x: number) => Math.round(x * 100) / 100;
       const moved = cur.frame!.w !== d.frame.w || cur.frame!.h !== d.frame.h;
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) } } } } as DocText, moved ? null : 'Resize figure');
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, [d.id]: { ...cur, frame: { ...d.frame, w: r(w), h: r(h) } } } } as DocText, moved ? null : 'Resize Figure');
       return;
     }
     if (d.kind === 'resize') {
@@ -3562,7 +3562,7 @@ export class DocumentMode {
   /** Split view's Insert: a drawing as a figure at the caret, with the caret after it so typing carries on. */
   insertDrawing(contents: Contents): void {
     if (!this.file) return;
-    this.insertObject({ kind: 'drawing', contents }, 'Insert structure');
+    this.insertObject({ kind: 'drawing', contents }, 'Insert Structure');
     // (in a table cell or header being typed in, its caret, as insertObject put the figure there;
     // a text box's or note's figure goes in the body: the body's caret)
     const f = this.file;
@@ -3602,7 +3602,7 @@ export class DocumentMode {
       void this.host.editDiagram(o.contents).then((c) => {
         const cur = this.file === f ? f.t.objects[id] : undefined;
         if (!c || cur?.kind !== 'drawing') return;
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...cur, contents: c } } } as DocText, 'Edit diagram');
+        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...cur, contents: c } } } as DocText, 'Edit Diagram');
         this.focus();
       });
       return;
@@ -3627,7 +3627,7 @@ export class DocumentMode {
         next.frame = grown;
         if (cur.float) next.float = { ...cur.float, x: cur.float.x - (cur.frame.x - grown.x) * k, y: cur.float.y - (cur.frame.y - grown.y) * k };
       }
-      f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, grown ? 'Edit figure (grown to fit)' : 'Edit figure');
+      f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, grown ? 'Edit Figure (Grown to Fit)' : 'Edit Figure');
       this.focus();
     };
     const place = this.placeFor(id, (box) => { grown = box; });
@@ -3754,7 +3754,7 @@ export class DocumentMode {
     const w = Math.min(360, room), h = w * 0.6;
     const box = newChartBox('column', w, h);
     const size = chartPoints(box.chart);
-    const id = this.insertObject({ kind: 'picture', src: chartBoxPng(box, size.w, size.h), w: size.w, h: size.h, px: { w: box.chart.w, h: box.chart.h }, chart: box }, 'Insert chart');
+    const id = this.insertObject({ kind: 'picture', src: chartBoxPng(box, size.w, size.h), w: size.w, h: size.h, px: { w: box.chart.w, h: box.chart.h }, chart: box }, 'Insert Chart');
     this.editChart(id);
   }
 
@@ -3831,7 +3831,7 @@ export class DocumentMode {
         // (the page draws the chart from its data; the picture is for other programs: a quick one while typing)
         const next: DocObject = { ...cur, chart: got, src: chartBoxPng(got, size.w, size.h, final ? 3 : 1), w: size.w, h: size.h, px: { w: got.chart.w, h: got.chart.h }, scale: undefined };
         // (only the picture made again at full quality: part of the last step, not one of its own)
-        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, pictureOnly ? null : 'Edit chart');
+        f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, pictureOnly ? null : 'Edit Chart');
       },
       remove: () => {
         if (!obj()) return;
@@ -3867,7 +3867,7 @@ export class DocumentMode {
       if (c.l || c.t || c.r || c.b) next.crop = c; else delete next.crop;
       if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
     }
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture format');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
     this.focus();
   }
 
@@ -3888,7 +3888,7 @@ export class DocumentMode {
     const look: FigureLook = { ...o.look, ...patch };
     for (const k of Object.keys(look) as (keyof FigureLook)[]) if (look[k] === undefined) delete look[k];
     const next: DocObject = { ...o, look: Object.keys(look).length ? look : undefined };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture format');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
   }
 
   /** The frame and shadow of the figure picked. */
@@ -4006,7 +4006,7 @@ export class DocumentMode {
       const d = new Doc();
       const [w, h] = geoDef(geo).size;
       d.edit('Shape', () => d.addShape({ ...look, x1: 0, y1: 0, x2: w, y2: h } as Omit<Shape, 'id'>));
-      this.insertObject({ kind: 'drawing', contents: d.contents() }, 'Insert shape');
+      this.insertObject({ kind: 'drawing', contents: d.contents() }, 'Insert Shape');
       this.focus();
       return;
     }
@@ -4042,7 +4042,7 @@ export class DocumentMode {
       ...(look.lineWidth ? { look: { frame: look.lineWidth, frameColor: look.color ?? '#000000' } } : {}),
       float: { wrap: 'square', x: rd(r.x1 - this.pageLeft(lay, top?.page ?? 0)), y: rd(top ? r.y1 - top.y : 0) },
     };
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: shape } } as DocText, 'Insert shape');
+    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: shape } } as DocText, 'Insert Shape');
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
     ed.select(start, start + 1);
     this.focus();
@@ -4054,7 +4054,7 @@ export class DocumentMode {
     const f = this.file;
     const c = await this.host.editDiagram(null);
     if (!c || this.file !== f) { this.focus(); return; }
-    this.insertObject({ kind: 'drawing', contents: c }, 'Insert diagram');
+    this.insertObject({ kind: 'drawing', contents: c }, 'Insert Diagram');
     this.focus();
   }
 
@@ -4072,7 +4072,7 @@ export class DocumentMode {
       kind: 'textbox', runs: [{ ...runStyleOf(N), text: '' }], w: 2 * INCH, fill: '#ffffff', look: { frame: 0.75 },
       float: { wrap: 'square', x: 0, y: 0 },
     };
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: box } } as DocText, 'Insert text box');
+    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: box } } as DocText, 'Insert Text Box');
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
     this.startBox(id);
   }
@@ -4099,7 +4099,7 @@ export class DocumentMode {
       frame: { x: 0, y: 0, w: rd(w), h: rd(h) },
       float: { wrap: 'square', x: rd(r.x1 - this.pageLeft(lay, top?.page ?? 0)), y: rd(top ? r.y1 - top.y : 0) },
     };
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: fig } } as DocText, 'Insert figure');
+    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: fig } } as DocText, 'Insert Figure');
     ed.replace(start, start, [objectRun(id, ed.typingStyle())], undefined, null);
     ed.select(start, start + 1);
     this.redraw();
@@ -4114,7 +4114,7 @@ export class DocumentMode {
     const b = figures.record(o.contents, f.t.drawingStyle).pic?.box;
     if (!b) return;
     const r = (x: number) => Math.round(x * 100) / 100;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Convert structure to figure');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, frame: { x: r(b.x1), y: r(b.y1), w: r(b.x2 - b.x1), h: r(b.y2 - b.y1) } } } } as DocText, 'Convert Structure to Figure');
     this.host.flash('It is a figure now: drag its corner handle to give it room, and drawing in it won\'t move the text around it.', 6000);
   }
 
@@ -4132,7 +4132,7 @@ export class DocumentMode {
     const at = f.layout().objects.find((x) => x.id === id);
     const k = at ? at.w / Math.max(1e-6, fr.w) : 1;
     if (o.float && next.kind === 'drawing') next.float = { ...o.float, x: o.float.x + (b.x1 - fr.x) * k, y: o.float.y + (b.y1 - fr.y) * k };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, remove ? 'Convert figure to structure' : 'Fit figure');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, remove ? 'Convert Figure to Structure' : 'Fit Figure');
   }
 
   // ---------------------------------------------------------------- commands
@@ -4222,7 +4222,7 @@ export class DocumentMode {
           break;
         }
         const [a, b] = ed.selectedParas();
-        ed.update(clearFormatting(f.t, ed.start, ed.end, a, b, cmd === 'clear-char-formatting'), cmd === 'clear-formatting' ? 'Clear Formatting' : 'Clear text formatting');
+        ed.update(clearFormatting(f.t, ed.start, ed.end, a, b, cmd === 'clear-char-formatting'), cmd === 'clear-formatting' ? 'Clear Formatting' : 'Clear Text Formatting');
         break;
       }
       case 'para-tabs': void this.tabsDialog(); return true;
@@ -4430,7 +4430,7 @@ export class DocumentMode {
       case 'hf-plain': this.headerPlain(); return true;
       case 'footer-edit': this.editHfHere('footer'); return true;
       case 'numbers-s': {
-        this.setSection(({ hf }) => ({ hf: { ...hf, prefix: hf.prefix === 'S' ? '' : 'S', numbers: hf.numbers === 'none' ? 'footer-center' : hf.numbers } }), 'Page numbers');
+        this.setSection(({ hf }) => ({ hf: { ...hf, prefix: hf.prefix === 'S' ? '' : 'S', numbers: hf.numbers === 'none' ? 'footer-center' : hf.numbers } }), 'Page Numbers');
         break;
       }
       case 'page-number-format': void this.pageNumberFormat(); return true;
@@ -4459,7 +4459,7 @@ export class DocumentMode {
     if (!f) return;
     const src = dataUrl(bytes, mime);
     const px = imageSize(bytes, mime) ?? { w: 400, h: 300 };
-    this.insertObject({ kind: 'picture', src, w: px.w * 0.75, h: px.h * 0.75, px }, 'Insert picture');
+    this.insertObject({ kind: 'picture', src, w: px.w * 0.75, h: px.h * 0.75, px }, 'Insert Picture');
     this.focus();
   }
 
@@ -4620,7 +4620,7 @@ export class DocumentMode {
     if (!f) return;
     const hf = this.section().hf;
     const tick = (on: boolean, label: string) => `${on ? '✓' : '\u2003'} ${label}`;
-    const place = (v: NumberPlace) => this.setSection((sec) => ({ hf: { ...sec.hf, numbers: v } }), 'Page numbers');
+    const place = (v: NumberPlace) => this.setSection((sec) => ({ hf: { ...sec.hf, numbers: v } }), 'Page Numbers');
     const at = (v: NumberPlace, label: string): [string, () => void] => [tick(hf.numbers === v, label), () => place(v)];
     popupMenu(x, y, [
       at('header-left', 'Top of Page, Left'), at('header-center', 'Top of Page, Center'), at('header-right', 'Top of Page, Right'),
@@ -4642,7 +4642,7 @@ export class DocumentMode {
 
   /** A field at the caret (in the header or footer typed into). */
   private hfField(code: FieldCode): void {
-    this.insertObject({ kind: 'field', code }, 'Insert field');
+    this.insertObject({ kind: 'field', code }, 'Insert Field');
     this.focus();
   }
 
@@ -4668,7 +4668,7 @@ export class DocumentMode {
     const stop: TabStop = { pos, kind: got.align === 'left' ? 'left' : got.align === 'center' ? 'center' : 'right', ...(leader ? { leader } : {}) };
     const paras = [...ed.t.paras];
     paras[p] = { ...ps, tabs: [...tabs, stop].sort((a, c) => a.pos - c.pos) };
-    ed.update({ ...ed.t, paras }, 'Alignment tab');
+    ed.update({ ...ed.t, paras }, 'Alignment Tab');
     ed.type('\t');
   }
 
@@ -4700,7 +4700,7 @@ export class DocumentMode {
     const f = this.file!;
     const sec = this.section();
     const pg = sec.page;
-    const page = (p: Partial<PageSetup>) => this.setSection({ page: { ...pg, ...p } }, 'Page setup');
+    const page = (p: Partial<PageSetup>) => this.setSection({ page: { ...pg, ...p } }, 'Page Setup');
     const land = pg.w > pg.h;
     if (what === 'margins') {
       const m: Record<string, [number, number]> = { normal: [1, 1], narrow: [0.5, 0.5], moderate: [1, 0.75], wide: [1, 2] };
@@ -4718,7 +4718,7 @@ export class DocumentMode {
       if (!(n >= 1 && n <= 4)) return false;
       page({ cols: n > 1 ? n : undefined });
     } else if (what === 'numbers') {
-      this.setSection((now) => ({ hf: { ...now.hf, numbers: v as NumberPlace } }), 'Page numbers');
+      this.setSection((now) => ({ hf: { ...now.hf, numbers: v as NumberPlace } }), 'Page Numbers');
     } else if (what === 'breaks') {
       if (v === 'page' || v === 'column') this.pageBreak(v === 'column');
       else if (v in BREAK_NAMES) this.sectionBreak(v as BreakKind);
@@ -4726,8 +4726,8 @@ export class DocumentMode {
       this.updateRibbon();
     } else if (what === 'linenums') {
       const L = sec.lines;
-      if (v === 'none') this.setSection({ lines: undefined }, 'Line numbers');
-      else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line numbers');
+      if (v === 'none') this.setSection({ lines: undefined }, 'Line Numbers');
+      else if (v === 'continuous' || v === 'page' || v === 'section') this.setSection({ lines: { start: 1, countBy: 1, ...L, restart: v } }, 'Line Numbers');
       else if (v === 'suppress') {
         const [a, b] = f.ed.selectedParas();
         const off = !fitParas(f.t.paras, paraCount(f.ed.text))[a]?.noLineNumbers;
@@ -4785,7 +4785,7 @@ export class DocumentMode {
       body = zonesAsBody(f.t, hf, key, W, () => { const id = next++; objects[id] = { kind: 'field', code: 'page' }; return id; });
     }
     body = insertInZone(body, Number(got.zone) || 0, { ...look, obj: pid, text: OBJECT_CHAR });
-    f.ed.update(changeSection({ ...f.t, objects }, sec.index, { hf: { ...hf, bodies: { ...hf.bodies, [key]: body } } }), 'Header picture');
+    f.ed.update(changeSection({ ...f.t, objects }, sec.index, { hf: { ...hf, bodies: { ...hf.bodies, [key]: body } } }), 'Header Picture');
     this.updateRibbon();
   }
 
@@ -4795,7 +4795,7 @@ export class DocumentMode {
     if (!f) return;
     const sec = this.section();
     if (!sec.hf.bodies) { this.host.flash('This section\'s header and footer are plain text already.'); return; }
-    this.setSection((now) => { const { bodies: _b, ...hf } = now.hf; return { hf }; }, 'Plain header and footer');
+    this.setSection((now) => { const { bodies: _b, ...hf } = now.hf; return { hf }; }, 'Plain Header and Footer');
   }
 
   /** Layout > Hyphenation > Hyphenation Options: on or off, the hyphenation zone, how many hyphens in a row, and words in capitals. */
@@ -4850,12 +4850,12 @@ export class DocumentMode {
     ], { ok: 'Apply', note: sectionsOf(f.t).length > 1 ? `For section ${sec.index + 1} (the one the cursor is in). Turn them off for a paragraph with Line Numbers ▸ Suppress for Current Paragraph.` : 'Numbers down the left margin, as journals ask for in manuscripts under review. Turn them off for a paragraph with Line Numbers ▸ Suppress for Current Paragraph.' });
     this.focus();
     if (!got || this.file !== f) return;
-    if (got.on !== 'true') { this.setSection({ lines: undefined }, 'Line numbers'); return; }
+    if (got.on !== 'true') { this.setSection({ lines: undefined }, 'Line Numbers'); return; }
     const num = (v: string, d: number, min: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= min ? n : d; };
     const dist = got.distance.trim() ? parseLength(got.distance, 'in') : null;
     const lines: LineNumbers = { start: num(got.start, 1, 0), countBy: num(got.countBy, 1, 1), restart: got.restart as LineNumbers['restart'] };
     if (dist !== null && dist >= 0) lines.distance = dist;
-    this.setSection({ lines }, 'Line numbers');
+    this.setSection({ lines }, 'Line Numbers');
   }
 
   /** Insert > Page Number > Format: 1, 2, 3 or i, ii, iii, and where this section's numbering starts. */
@@ -4873,7 +4873,7 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     const n = Math.round(Number(got.start));
     const start = Number.isFinite(n) ? n : 1;
-    this.setSection({ format: got.format as PageNumFormat, restart: first || got.cont !== 'true' ? start : undefined }, 'Page numbers');
+    this.setSection({ format: got.format as PageNumFormat, restart: first || got.cont !== 'true' ? start : undefined }, 'Page Numbers');
   }
 
   /** Ctrl+Enter: what follows the caret starts a new page. */
@@ -4893,7 +4893,7 @@ export class DocumentMode {
     this.host.editDrawing(null, 'New structure', (c) => {
       if (this.file === f) this.backToCell(spot);
       if (!c || this.file !== f) { this.focus(); return; }
-      this.insertObject({ kind: 'drawing', contents: c }, 'Insert structure');
+      this.insertObject({ kind: 'drawing', contents: c }, 'Insert Structure');
       this.focus();
     });
   }
@@ -4909,7 +4909,7 @@ export class DocumentMode {
     if (!this.host.editInPlace || f.box || this.reading || (this.view.kind !== 'print' && this.view.kind !== 'web')) return false;
     const ed = f.ed;
     const empty: Contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] };
-    const id = this.insertObject({ kind: 'drawing', contents: empty, frame: { x: 0, y: 0, w: 2 * INCH, h: 1.25 * INCH } }, 'Insert structure');
+    const id = this.insertObject({ kind: 'drawing', contents: empty, frame: { x: 0, y: 0, w: 2 * INCH, h: 1.25 * INCH } }, 'Insert Structure');
     const step = ed.lastStep as { t: DocText; anchor: number; focus: number } | undefined;
     this.redraw();
     const forget = () => {
@@ -4927,7 +4927,7 @@ export class DocumentMode {
       if (!c || emptyContents(c) || cur?.kind !== 'drawing') { forget(); this.redraw(); this.focus(); return; }
       const { frame: _room, ...plain } = cur;
       // part of the insert's Undo step, so one Undo takes the structure out
-      ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...plain, contents: c } } } as DocText, ed.lastStep === step ? null : 'Insert structure');
+      ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...plain, contents: c } } } as DocText, ed.lastStep === step ? null : 'Insert Structure');
       this.focus();
     });
     return true;
@@ -4943,7 +4943,7 @@ export class DocumentMode {
     });
     if (!got || this.file !== f) return;
     this.backToCell(spot);
-    this.insertObject({ kind: 'drawing', contents: got.contents }, 'Insert structure');
+    this.insertObject({ kind: 'drawing', contents: got.contents }, 'Insert Structure');
     if (got.notes.length) this.host.flash(got.notes.join(' '), 8000);
   }
 
@@ -4980,7 +4980,7 @@ export class DocumentMode {
     const pic = await this.host.objectPicture(file.name, file.bytes, icon);
     if (this.file !== f) return;
     this.backToCell(spot);
-    this.insertObject({ kind: 'picture', src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}), embed: embedFile(file.name, file.bytes, icon) }, 'Insert object');
+    this.insertObject({ kind: 'picture', src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}), embed: embedFile(file.name, file.bytes, icon) }, 'Insert Object');
     this.focus();
   }
 
@@ -5277,7 +5277,7 @@ export class DocumentMode {
       pic = this.host.objectPicture && inside ? await this.host.objectPicture(inside.name, inside.bytes, false) : null;
     }
     if (!pic || this.file !== f) { this.host.flash('The object came with no picture to show.'); return; }
-    this.insertObject({ kind: 'picture', src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}), embed: got.embed }, 'Paste object');
+    this.insertObject({ kind: 'picture', src: pic.src, w: pic.w, h: pic.h, ...(pic.px ? { px: pic.px } : {}), embed: got.embed }, 'Paste Object');
     this.focus();
   }
 
@@ -5309,7 +5309,7 @@ export class DocumentMode {
     if (!got) { this.host.flash('The ChemDraw drawing in this object cannot be read; it is preserved unchanged and opens in Word.', 8000); return false; }
     // (saved as a ChemDraw object again, so it still opens in ChemDraw from Word)
     const next: DocObject = { ...got, ole: o.embed.prog };
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit ChemDraw object');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit ChemDraw Object');
     return true;
   }
 
@@ -5381,7 +5381,7 @@ export class DocumentMode {
     if (now.embed !== cur.embed) { this.host.flash(`${name} was saved, but the object has changed since: open it again to save its changes.`, 8000); return; }
     const next: DocObject = pic ? { ...now, embed, src: pic.src, w: pic.w, h: pic.h, px: pic.px, scale: undefined } : { ...now, embed };
     if (!pic || !pic.px) delete (next as { px?: unknown }).px;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit object');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Edit Object');
     this.host.flash(`${name} was saved: the document has its changes.`);
   }
 
@@ -5400,7 +5400,7 @@ export class DocumentMode {
     if (icon) embed.icon = true; else delete embed.icon;
     const next: DocObject = { ...cur, embed, src: pic.src, w: pic.w, h: pic.h, scale: undefined };
     if (pic.px) next.px = pic.px; else delete next.px;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, icon ? 'Display as icon' : 'Show contents');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, icon ? 'Display as Icon' : 'Show Contents');
     this.focus();
   }
 
@@ -5434,7 +5434,7 @@ export class DocumentMode {
       return;
     }
     if (got.kind === 'drawing') {
-      const id = this.insertObject({ kind: 'drawing', contents: this.host.newTable(rows, cols, f.t.drawingStyle) }, 'Insert table');
+      const id = this.insertObject({ kind: 'drawing', contents: this.host.newTable(rows, cols, f.t.drawingStyle) }, 'Insert Table');
       this.editFigure(id);
       return;
     }
@@ -5455,7 +5455,7 @@ export class DocumentMode {
     const b = f.box;
     if (!b?.cell) return;
     const id = nextObjectId(f.t);
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'table', table } } } as DocText, 'Insert table');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'table', table } } } as DocText, 'Insert Table');
     const bed = b.ed;
     const style = bed.typingStyle();
     const text = bed.text;
@@ -5468,7 +5468,7 @@ export class DocumentMode {
   }
 
   /** Put a table in the text as a paragraph of its own (after the caret's paragraph text), and type into its first cell. */
-  private insertTableObject(table: TableData, kind: string | null = 'Insert table', type = true): void {
+  private insertTableObject(table: TableData, kind: string | null = 'Insert Table', type = true): void {
     const f = this.file!;
     const ed = f.ed;
     const id = nextObjectId(f.t);
@@ -5518,7 +5518,7 @@ export class DocumentMode {
   private putCaption(f: DocFile, got: Record<string, string>): void {
     const ed = f.ed;
     const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'seq', name: got.name } } } as DocText, 'Insert caption');
+    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'seq', name: got.name } } } as DocText, 'Insert Caption');
     const text = ed.text;
     const p = paraAt(text, ed.focus);
     const r = paraRange(text, p);
@@ -5529,16 +5529,16 @@ export class DocumentMode {
     const len = runs.reduce((a, x) => a + x.text.length, 0);
     const empty = r.start === r.end;
     if (empty) {
-      ed.replace(r.start, r.end, runs, undefined, 'Insert caption');
-      ed.update(setParaStyle(f.t, p, p, 'Caption'), 'Insert caption');
+      ed.replace(r.start, r.end, runs, undefined, 'Insert Caption');
+      ed.update(setParaStyle(f.t, p, p, 'Caption'), 'Insert Caption');
       ed.setCaret(r.start + len);
     } else if (above) {
-      ed.replace(r.start, r.start, [...runs, { ...cap, text: '\n' }], undefined, 'Insert caption');
-      ed.update(setParaStyle(f.t, p, p, 'Caption'), 'Insert caption');
+      ed.replace(r.start, r.start, [...runs, { ...cap, text: '\n' }], undefined, 'Insert Caption');
+      ed.update(setParaStyle(f.t, p, p, 'Caption'), 'Insert Caption');
       ed.setCaret(r.start + len);
     } else {
-      ed.replace(r.end, r.end, [{ ...cap, text: '\n' }, ...runs], undefined, 'Insert caption');
-      ed.update(setParaStyle(f.t, p + 1, p + 1, 'Caption'), 'Insert caption');
+      ed.replace(r.end, r.end, [{ ...cap, text: '\n' }, ...runs], undefined, 'Insert Caption');
+      ed.update(setParaStyle(f.t, p + 1, p + 1, 'Caption'), 'Insert Caption');
       ed.setCaret(r.end + 1 + len);
     }
   }
@@ -5575,7 +5575,7 @@ export class DocumentMode {
     const here = f.box?.cell ? at.get(f.box.id) ?? ed.start : ed.start;
     const next = compounds.filter(([, off]) => off < here).length + 1;
     const got = await ask('Compound Number', [{
-      name: 'which', label: 'Compound', value: 'new',
+      name: 'which', label: 'Compound', value: 'new', compact: true,
       options: [{ value: 'new', label: `A new compound (${next})` }, ...options],
     }], {
       ok: 'Insert',
@@ -5586,8 +5586,8 @@ export class DocumentMode {
     if (!got || this.file !== f) return;
     // (the text typed in: the table cell's, when it is being typed in)
     const before = f.textEd.typingStyle();
-    if (got.which === 'new') this.insertObject({ kind: 'seq', name: COMPOUND }, 'Insert compound number', { bold: true });
-    else this.insertObject({ kind: 'ref', target: Number(got.which) }, 'Insert compound number', { bold: true });
+    if (got.which === 'new') this.insertObject({ kind: 'seq', name: COMPOUND }, 'Insert Compound Number', { bold: true });
+    else this.insertObject({ kind: 'ref', target: Number(got.which) }, 'Insert Compound Number', { bold: true });
     // what is typed next looks as it did before the number
     f.textEd.setStyle({ bold: before.bold });
   }
@@ -5617,13 +5617,13 @@ export class DocumentMode {
     this.focus();
     if (!refs || this.file !== f) return;
     if (cur && f.t.objects[cur.id]?.kind === 'cite') {
-      ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: { kind: 'cite', refs } } } as DocText, 'Edit citation');
+      ed.update({ ...f.t, objects: { ...f.t.objects, [cur.id]: { kind: 'cite', refs } } } as DocText, 'Edit Citation');
       ed.setCaret(ed.end);
       return;
     }
     // (the text typed in: the table cell's, when it is being typed in)
     const before = f.textEd.typingStyle();
-    this.insertObject({ kind: 'cite', refs }, 'Insert citation', { sup: citeSuper(formatOf(f.t)) || undefined, sub: undefined });
+    this.insertObject({ kind: 'cite', refs }, 'Insert Citation', { sup: citeSuper(formatOf(f.t)) || undefined, sub: undefined });
     // what is typed next looks as it did before the citation
     f.textEd.setStyle({ sup: before.sup });
   }
@@ -5706,7 +5706,7 @@ export class DocumentMode {
       this.host.flash('This document has a bibliography already; this adds another (both show the same list).', 6000);
     }
     const id = nextObjectId(f.t);
-    const kind = 'Insert bibliography';
+    const kind = 'Insert Bibliography';
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'bib' } } } as DocText, kind);
     const text = ed.text;
     const p = paraAt(text, ed.focus);
@@ -5735,7 +5735,7 @@ export class DocumentMode {
     if (!levels) return;
     const ed = f.ed;
     const id = nextObjectId(f.t);
-    const kind = 'Insert table of contents';
+    const kind = 'Insert Table of Contents';
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'toc', levels } } } as DocText, kind);
     const text = ed.text;
     const p = paraAt(text, ed.focus);
@@ -5772,7 +5772,7 @@ export class DocumentMode {
     if (o?.kind !== 'toc') return;
     const got = await this.askTocLevels(o.levels, 'Apply', !!o.look);
     if (!got || (got.levels === o.levels && got.wordLook === !!o.look)) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'toc', levels: got.levels, ...(got.wordLook && o.look ? { look: o.look } : {}) } } } as DocText, 'Table of contents');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'toc', levels: got.levels, ...(got.wordLook && o.look ? { look: o.look } : {}) } } } as DocText, 'Table of Contents');
   }
 
   /**
@@ -5787,7 +5787,7 @@ export class DocumentMode {
     if (name === null || this.file !== f) return;
     const ed = f.ed;
     const id = nextObjectId(f.t);
-    const kind = 'Insert table of figures';
+    const kind = 'Insert Table of Figures';
     ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'tof', name } } } as DocText, kind);
     const text = ed.text;
     const p = paraAt(text, ed.focus);
@@ -5823,7 +5823,7 @@ export class DocumentMode {
     if (o?.kind !== 'tof') return;
     const name = await this.askTofName(o.name, 'Apply');
     if (name === null || name === o.name || this.file !== f) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'tof', name } } } as DocText, 'Table of figures captions');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'tof', name } } } as DocText, 'Table of Figures Captions');
   }
 
   // ---------------------------------------------------------------- footnotes and endnotes
@@ -5840,7 +5840,7 @@ export class DocumentMode {
       return;
     }
     const st = noteStyle(f.t);
-    const id = this.insertObject({ kind: 'note', end: end || undefined, runs: [{ ...runStyleOf(st), text: '' }] }, end ? 'Insert endnote' : 'Insert footnote', { sup: true, sub: undefined });
+    const id = this.insertObject({ kind: 'note', end: end || undefined, runs: [{ ...runStyleOf(st), text: '' }] }, end ? 'Insert Endnote' : 'Insert Footnote', { sup: true, sub: undefined });
     // what is typed next in the text isn't in superscript
     f.ed.setStyle({ sup: undefined });
     this.startBox(id);
@@ -5862,7 +5862,7 @@ export class DocumentMode {
     const f = this.file!;
     const o = f.t.objects[id];
     if (o?.kind !== 'note') return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, end: o.end ? undefined : true } } } as DocText, o.end ? 'Convert to footnote' : 'Convert to endnote');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...o, end: o.end ? undefined : true } } } as DocText, o.end ? 'Convert to Footnote' : 'Convert to Endnote');
   }
 
   /**
@@ -5895,7 +5895,7 @@ export class DocumentMode {
       if (toEnd !== !!o.end) objects[Number(k)] = { ...o, end: toEnd || undefined };
     }
     const fmts = { ...(foot !== FOOT_FORMAT ? { foot } : {}), ...(end !== END_FORMAT ? { end } : {}) };
-    f.ed.update({ ...f.t, objects, notes: Object.keys(fmts).length ? fmts : undefined } as DocText, 'Footnote options');
+    f.ed.update({ ...f.t, objects, notes: Object.keys(fmts).length ? fmts : undefined } as DocText, 'Footnote Options');
   }
 
   // ---------------------------------------------------------------- equations
@@ -5924,7 +5924,7 @@ export class DocumentMode {
     const got = await askEquation({ tex: '', display: r0.start === r0.end || /[:：]\s*$/.test(text0.slice(r0.start, ed.focus)), font, ok: 'Insert' });
     if (!got) return;
     const id = nextObjectId(f.t);
-    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert equation');
+    ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Insert Equation');
     const run = equationRun(id, style);
     if (!got.display) {
       ed.replace(ed.start, ed.end, [run], undefined, null);
@@ -5955,7 +5955,7 @@ export class DocumentMode {
     const run = f.t.runs.find((r) => r.obj === id);
     const got = await askEquation({ tex: o.tex, font: run?.font ?? styleOf(f.t, undefined).font, ok: 'Apply' });
     if (!got || got.tex === o.tex) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Change equation');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { kind: 'math', tex: got.tex } } } as DocText, 'Change Equation');
   }
 
   // ---------------------------------------------------------------- tracked changes
@@ -5965,7 +5965,7 @@ export class DocumentMode {
     const f = this.file!;
     if (!f.t.track && !reviewAuthor() && !(await this.askReviewName())) return;
     const on = !f.t.track;
-    f.ed.update({ ...f.t, track: on || undefined } as DocText, on ? 'Track changes on' : 'Track changes off');
+    f.ed.update({ ...f.t, track: on || undefined } as DocText, on ? 'Track Changes On' : 'Track Changes Off');
     this.host.flash(on ? `Tracking changes as ${reviewAuthor()}: what you type is underlined and what you delete is struck through, until accepted or rejected (Review tab).` : 'Changes are no longer tracked. Changes already marked stay until accepted or rejected.', 7000);
   }
 
@@ -6051,7 +6051,7 @@ export class DocumentMode {
     if (this.decisionsLocked()) return;
     // text boxes and table cells too, so stop typing in one first (its text is about to change)
     if (f.box) this.stopBox();
-    f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept all changes' : 'Reject all changes', f.ed.start, f.ed.start);
+    f.ed.update(decideEverywhere(f.t, accept), accept ? 'Accept All Changes' : 'Reject All Changes', f.ed.start, f.ed.start);
     this.host.flash(`${accept ? 'Accepted' : 'Rejected'} ${n} change${n === 1 ? '' : 's'}.`);
   }
 
@@ -6259,7 +6259,7 @@ export class DocumentMode {
       while (b < ed.text.length && w.test(ed.text[b])) b++;
     }
     if (a === b) { this.host.flash('Select the text to apply the character style to first.'); return; }
-    ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character style' : 'Clear character style');
+    ed.update(id ? applyCharStyle(f.t, a, b, id) : clearCharStyle(f.t, a, b), id ? 'Character Style' : 'Clear Character Style');
     this.focus();
   }
 
@@ -6277,7 +6277,7 @@ export class DocumentMode {
     const look = ed.currentStyle();
     const [a] = ed.selectedParas();
     const made = got.kind === 'char' ? newCharStyle(f.t, got.name, ed.start, ed.end, look, ed.currentPara()) : newParaStyle(f.t, got.name, a, look);
-    ed.update(made.t, 'New style');
+    ed.update(made.t, 'New Style');
     this.host.flash(`Made the style “${got.name.trim()}”. It is saved with the document, and in Word files as a Word style.`);
   }
 
@@ -6326,7 +6326,7 @@ export class DocumentMode {
     if (s.allCaps) next.allCaps = true;
     if (s.strike) next.strike = true;
     if (got.colorOn === 'true') next.color = got.color;
-    f.ed.update(modifyCharStyle(f.t, next), 'Change style');
+    f.ed.update(modifyCharStyle(f.t, next), 'Change Style');
   }
 
   /** Styles pane > Delete (only styles made here). */
@@ -6335,7 +6335,7 @@ export class DocumentMode {
     if (!f) return;
     const next = deleteStyle(f.t, id);
     if (next === f.t) { this.host.flash('Only styles you made can be deleted (the standard ones can be changed with Modify).'); return; }
-    f.ed.update(next, 'Delete style');
+    f.ed.update(next, 'Delete Style');
   }
 
   // ---------------------------------------------------------------- the ribbon

@@ -99,7 +99,7 @@ export class SheetPage {
 
   sizeMenu(x: number, y: number): void {
     const cur = this.setup?.paper ?? defaultPaper(navigator.language);
-    popupMenu(x, y, PAPER_KEYS.map((k) => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper size', { paper: k })]));
+    popupMenu(x, y, PAPER_KEYS.map((k) => [`${k === cur ? '✓ ' : ''}${SHEET_PAPERS[k].name}`, () => this.set('Paper Size', { paper: k })]));
   }
 
   printAreaMenu(x: number, y: number): void {
@@ -107,7 +107,7 @@ export class SheetPage {
     popupMenu(x, y, [
       ['Set Print Area', () => this.setPrintArea(false)],
       ['Add to Print Area', () => this.setPrintArea(true), has],
-      ['Clear Print Area', () => this.set('Clear print area', { printArea: undefined }), has],
+      ['Clear Print Area', () => this.set('Clear Print Area', { printArea: undefined }), has],
     ]);
   }
 
@@ -120,7 +120,7 @@ export class SheetPage {
     const now = this.setup?.printArea ?? [];
     const list = add ? withPrintBlock(now, block) : [block];
     if (add && list === now) { this.host.flash(`${rangeName(block)} is in the print area already.`); return; }
-    this.set(add ? 'Add to print area' : 'Set print area', { printArea: list });
+    this.set(add ? 'Add to Print Area' : 'Set Print Area', { printArea: list });
     this.view.showPageBreaks = true;
     this.host.flash(`Print area: ${list.map(rangeName).join(', ')}. ${list.length > 1 ? 'Each range prints on its own pages.' : 'Only these cells will print.'}`, 5000);
   }
@@ -131,7 +131,7 @@ export class SheetPage {
     popupMenu(x, y, [
       ['Insert Page Break', () => this.insertBreak()],
       ['Remove Page Break', () => this.removeBreak(), has],
-      ['Reset All Page Breaks', () => this.set('Reset page breaks', { rowBreaks: undefined, colBreaks: undefined }), has],
+      ['Reset All Page Breaks', () => this.set('Reset Page Breaks', { rowBreaks: undefined, colBreaks: undefined }), has],
     ]);
   }
 
@@ -145,7 +145,7 @@ export class SheetPage {
     const row = wholeCols ? 0 : wholeRows ? R.r1 : r, col = wholeRows ? 0 : wholeCols ? R.c1 : c;
     if (!row && !col) { this.host.flash('Select a cell below or to the right of where the new page should start.'); return; }
     const ps = this.setup;
-    this.set('Insert page break', { rowBreaks: row ? toggleBreak(ps?.rowBreaks, row, true) : ps?.rowBreaks, colBreaks: col ? toggleBreak(ps?.colBreaks, col, true) : ps?.colBreaks });
+    this.set('Insert Page Break', { rowBreaks: row ? toggleBreak(ps?.rowBreaks, row, true) : ps?.rowBreaks, colBreaks: col ? toggleBreak(ps?.colBreaks, col, true) : ps?.colBreaks });
     this.view.showPageBreaks = true;
     if (ps?.fit) this.host.flash('Fit to Pages is on, which ignores manual page breaks (as in Excel). Set Width and Height to Automatic to use them.', 7000);
   }
@@ -154,7 +154,7 @@ export class SheetPage {
     const { r, c } = this.view.sel.active;
     const ps = this.setup;
     if (!ps?.rowBreaks?.includes(r) && !ps?.colBreaks?.includes(c)) { this.host.flash('There is no page break above or to the left of this cell.'); return; }
-    this.set('Remove page break', { rowBreaks: toggleBreak(ps.rowBreaks, r, false), colBreaks: toggleBreak(ps.colBreaks, c, false) });
+    this.set('Remove Page Break', { rowBreaks: toggleBreak(ps.rowBreaks, r, false), colBreaks: toggleBreak(ps.colBreaks, c, false) });
   }
 
   /** Width or Height on the Scale to Fit group: Automatic, or so many pages. */
@@ -163,7 +163,7 @@ export class SheetPage {
     const cur = fit ? fit[which] : 0;
     const pick = (n: number) => {
       const next = { wide: fit?.wide ?? 0, tall: fit?.tall ?? 0, [which]: n };
-      this.set('Scale to fit', { fit: next.wide || next.tall ? next : undefined });
+      this.set('Scale to Fit', { fit: next.wide || next.tall ? next : undefined });
     };
     popupMenu(x, y, [
       [`${cur === 0 ? '✓ ' : ''}Automatic`, () => pick(0)],
@@ -181,7 +181,7 @@ export class SheetPage {
 
   toggle(which: 'gridlines' | 'headings'): void {
     const on = !this.setup?.[which];
-    this.set(which === 'gridlines' ? 'Print gridlines' : 'Print headings', { [which]: on || undefined });
+    this.set(which === 'gridlines' ? 'Print Gridlines' : 'Print Headings', { [which]: on || undefined });
     // nothing changes on the screen (View Gridlines and View Headings are the screen's), so say what it did
     const what = which === 'gridlines' ? 'The lines between cells' : 'The row numbers and column letters';
     this.host.flash(`${what} ${on ? 'will print' : 'won\'t print'} (only on paper and in PDFs: Print Preview shows them).`, 4000);
@@ -197,7 +197,7 @@ export class SheetPage {
     const rows = got.rows.trim() ? readRanges(got.rows, 'rows') : [];
     const cols = got.cols.trim() ? readRanges(got.cols, 'cols') : [];
     if (!rows || !cols) { this.host.flash('Type rows like $1:$2 and columns like $A:$B.'); return; }
-    this.set('Print titles', {
+    this.set('Print Titles', {
       titleRows: rows[0] ? [rows[0].r1, rows[0].r2] : undefined,
       titleCols: cols[0] ? [cols[0].c1, cols[0].c2] : undefined,
     });
@@ -230,8 +230,13 @@ export class SheetPage {
       { name: 'headings', label: 'Print row and column headings', value: String(!!ps.headings), type: 'checkbox' },
       { name: 'order', label: 'Page order', value: ps.order ?? 'down', options: [{ value: 'down', label: 'Down, then over' }, { value: 'over', label: 'Over, then down' }] },
     ];
-    // Custom Margins… opens with the margins first
-    if (focus === 'margins') fields.sort((a, b) => Number(!/margin|header|footer|center/.test(a.name + a.label.toLowerCase())) - Number(!/margin|header|footer|center/.test(b.name + b.label.toLowerCase())));
+    const section = (name: string, items: Field[], sec?: string): Field[] => [
+      { name: '', label: name, value: '', type: 'heading', sec }, ...items,
+    ];
+    const pageFields = section('Page', fields.slice(0, 7), 'sheet-page-setup');
+    const marginFields = section('Margins', fields.slice(7, 15));
+    const sheetFields = section('Sheet', fields.slice(15));
+    fields.splice(0, fields.length, ...(focus === 'margins' ? [...marginFields, ...pageFields, ...sheetFields] : [...pageFields, ...marginFields, ...sheetFields]));
     const got = await ask('Page Setup', fields, { ok: 'Apply', note: 'Saved with the sheet in .xlsx files, as Excel\'s own page setup. Headers and footers are in File ▸ Print ▸ Header and Footer.' });
     if (!got) return;
     const num = (k: string, d: number, lo: number, hi: number) => { const x = Number(got[k]); return Number.isFinite(x) && got[k].trim() !== '' ? Math.min(hi, Math.max(lo, x)) : d; };
@@ -244,7 +249,7 @@ export class SheetPage {
     const fit = got.scaling === 'fit' ? { wide: Math.round(num('wide', 1, 0, 100)), tall: Math.round(num('tall', 0, 0, 100)) } : undefined;
     const scale = Math.round(num('scale', 100, 10, 400));
     const first = got.firstPage.trim() ? Math.round(num('firstPage', 1, 1, 10000)) : undefined;
-    this.set('Page setup', {
+    this.set('Page Setup', {
       paper: got.paper === defaultPaper(navigator.language) && !ps.paper ? undefined : (got.paper as PaperName),
       orientation: got.orientation === 'landscape' ? 'landscape' : undefined,
       fit: fit && (fit.wide || fit.tall) ? fit : undefined,
@@ -265,15 +270,16 @@ export class SheetPage {
     const ps = this.setup ?? {};
     const words = (h: HeaderFooter | undefined, k: keyof HeaderFooter) => codesToWords(h?.[k] ?? '');
     const SUGGEST = ['&[Page]', 'Page &[Page]', 'Page &[Page] of &[Pages]', '&[Tab]', '&[File]', '&[Date]', '&[Time]', '&[Date] &[Time]', 'Confidential', 'Prepared by '];
-    const part = (prefix: string, label: string, h: HeaderFooter | undefined): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
+    const part = (prefix: string, label: string, h: HeaderFooter | undefined, first = false): Field[] => (['left', 'center', 'right'] as const).map((k) => ({
       name: `${prefix}-${k}`, label: `${label}: ${k}`, value: words(h, k), suggestions: SUGGEST,
+      disabledWhen: first ? (values) => values.first !== 'true' : undefined,
     }));
     const got = await ask('Header and Footer', [
       ...part('h', 'Header', ps.header),
       ...part('f', 'Footer', ps.footer),
       { name: 'first', label: 'Different first page', value: String(!!ps.differentFirst), type: 'checkbox' },
-      ...part('fh', 'First page header', ps.firstHeader),
-      ...part('ff', 'First page footer', ps.firstFooter),
+      ...part('fh', 'First page header', ps.firstHeader, true),
+      ...part('ff', 'First page footer', ps.firstFooter, true),
     ], { ok: 'Apply', note: 'Type &[Page] for the page number, &[Pages] for the number of pages, &[Date], &[Time], &[File] for the file\'s name and &[Tab] for the sheet\'s. Saved as Excel\'s own header and footer.' });
     if (!got) return;
     const read = (prefix: string): HeaderFooter | undefined => {
@@ -282,7 +288,7 @@ export class SheetPage {
       return h.left || h.center || h.right ? h : undefined;
     };
     const first = got.first === 'true';
-    this.set('Header and footer', {
+    this.set('Header and Footer', {
       header: read('h'), footer: read('f'),
       differentFirst: first || undefined,
       firstHeader: first ? read('fh') : undefined, firstFooter: first ? read('ff') : undefined,

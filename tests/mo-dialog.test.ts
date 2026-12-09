@@ -3,6 +3,8 @@
 // Setup and Edit dialogs for MO and d-orbital splitting diagrams (src/ui/mo-dialog.ts), plus
 // medium insert sizes in src/design/plates.ts. Expected chemistry values are cited from Miessler,
 // Fischer and Tarr, Inorganic Chemistry, 5th ed. (Pearson, 2014), chapters 5 and 10 ("MFT").
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { askDSplit, askMo, MO_DIATOMIC_PRESETS } from '../src/ui/mo-dialog';
 import { setSizeUnit } from '../src/ui/size-units';
@@ -34,6 +36,25 @@ describe('medium default insert sizes', () => {
 });
 
 describe('askDSplit dialog', () => {
+  it('exposes spin as one keyboard-selectable choice', async () => {
+    const pending = askDSplit(null, 14);
+    const dlg = openDialog();
+    const group = dlg.querySelector<HTMLElement>('[role="radiogroup"][aria-label="Spin"]')!;
+    const low = group.querySelector<HTMLButtonElement>('[data-spin="low"]')!;
+    const high = group.querySelector<HTMLButtonElement>('[data-spin="high"]')!;
+    expect(low.getAttribute('aria-checked')).toBe('true');
+    expect(high.getAttribute('aria-checked')).toBe('false');
+    low.focus();
+    low.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    expect(low.getAttribute('aria-checked')).toBe('false');
+    expect(high.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(high);
+    expect(high.tabIndex).toBe(0);
+    expect(low.tabIndex).toBe(-1);
+    dlg.querySelector<HTMLButtonElement>('[data-act="cancel"]')!.click();
+    expect(await pending).toBeNull();
+  });
+
   it('applies presets, switches geometry tiles, reads typed ions, and submits', async () => {
     const preview = vi.fn<(d: PlateData, c: HTMLCanvasElement) => void>();
     const pending = askDSplit(null, 14, preview);
@@ -237,5 +258,19 @@ describe('askMo dialog', () => {
     expect(moCounts(out!.mo!.levels)).toMatchObject({ moElectrons: 10, bondOrder: 3, unpaired: 0 });
     expect([out!.w, out!.h]).toEqual([288, 216]);
     setSizeUnit('in');
+  });
+});
+
+// The window's look, checked in the style sheet's text (jsdom does not work out which rule wins).
+describe('d-Orbital Splitting window styles', () => {
+  const css = readFileSync(resolve('src/app.css'), 'utf8');
+  it('shows the chosen spin in the accent color, after the plain button and hover rules of the bar', () => {
+    const chosen = css.indexOf(".dlg-hero .dlg-periph-bar .plate-seg.dsplit-spin button[aria-checked='true'] { background: var(--accent);");
+    expect(chosen).toBeGreaterThan(-1);
+    expect(chosen).toBeGreaterThan(css.indexOf('.dlg-hero .dlg-periph-bar :is(input:not('));
+    expect(chosen).toBeGreaterThan(css.indexOf('.dlg-hero .dlg-periph-bar button:hover:not(:disabled)'));
+  });
+  it('keeps checked options as flat as unchecked ones (no pill background)', () => {
+    expect(css).toContain(".mo-dialog .dsplit-hero-body ~ .dlg-periph-opts > label:has(input[type='checkbox']:checked) { background: transparent; }");
   });
 });

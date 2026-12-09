@@ -58,7 +58,7 @@ export class DocInsertUI {
   }
 
   /** A field put in where the caret is. */
-  insertField(o: FieldObj, kind = 'Insert field'): void {
+  insertField(o: FieldObj, kind = 'Insert Field'): void {
     this.host.insertObject(o, kind);
   }
 
@@ -82,7 +82,7 @@ export class DocInsertUI {
       return;
     }
     const ed = this.host.ed();
-    ed.replace(ed.start, ed.end, [{ ...ed.typingStyle(), text: formatDate(now, pic) }], undefined, 'Insert date');
+    ed.replace(ed.start, ed.end, [{ ...ed.typingStyle(), text: formatDate(now, pic) }], undefined, 'Insert Date');
   }
 
   // ---------------------------------------------------------------- fields and properties
@@ -311,7 +311,7 @@ export class DocInsertUI {
   private putCrossReference(f: DocFile, got: Record<string, string>): void {
     const at = objectOffsets(f.t.runs), text = f.ed.text;
     const [kind, key] = [got.target.slice(0, 1), got.target.slice(2)];
-    if (kind === 'c' && got.what === 'text') { this.host.insertObject({ kind: 'ref', target: Number(key) }, 'Insert cross-reference'); return; }
+    if (kind === 'c' && got.what === 'text') { this.host.insertObject({ kind: 'ref', target: Number(key) }, 'Insert Cross-Reference'); return; }
     // the place gets a hidden bookmark (as Word's _Ref ones) for the field to find it by
     let name = key;
     if (kind === 'h') {
@@ -328,6 +328,6 @@ export class DocInsertUI {
       if (!have) f.ed.update({ ...f.t, paras: addBookmark(f.t, para, name).paras }, 'Bookmark');
     }
     const code: FieldCode = got.what === 'page' ? 'pageref' : got.what === 'above' ? 'abovebelow' : 'ref';
-    this.host.insertObject({ kind: 'field', code, target: name }, 'Insert cross-reference');
+    this.host.insertObject({ kind: 'field', code, target: name }, 'Insert Cross-Reference');
   }
 }

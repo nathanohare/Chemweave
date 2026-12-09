@@ -26,7 +26,7 @@ These came first and every later rule builds on them.
 |---|---|---|
 | S1 | Every ribbon is the same height (the Spreadsheet's) in every mode and density, the Canvas included (three rows). | Switching mode must not move the drawing area. |
 | S2 | No horizontal scroll bar on the ribbon or on the side or Style panel; compact the commands instead. | A scroll bar hides commands people then can't find. |
-| S3 | Icons and labels are vertically centered and unified on every ribbon tab at every window size. | Uneven rows look broken. |
+| S3 | Icons and labels are vertically centered and unified on every ribbon tab at every window size. Folded groups use a centered large icon with their name and dropdown arrow beneath it, like Style Set; when the window is too narrow, the name may give way to its tooltip (replaces the separate group name beneath an icon and arrow). | Uneven rows look broken. |
 | S4 | Right-click menus fit a 700 px window and lead with the commands for what was clicked. | Laptops are short; the first items are the ones used. |
 | S5 | A floating toolbox keeps its docked two-column width. | The buttons stay where the hand expects them. |
 | S6 | The lock icon is always visible on every toolbox and on the side panel; no empty row above the commands. | Locking must always be one click away, without wasted height. |

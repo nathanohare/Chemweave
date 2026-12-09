@@ -68,7 +68,7 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     foldIntoInfo(note, h);
     const preview = document.createElement('canvas');
     preview.className = 'bg-preview';
-    const PW = 280, PH = Math.round(PW / Math.max(0.2, o.aspect));
+    const PW = 200, PH = Math.round(PW / Math.max(0.2, o.aspect));
     preview.style.width = `${PW}px`;
     preview.style.height = `${PH}px`;
     form.append(h, note, preview);
@@ -206,6 +206,8 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
         remove.type = 'button';
         remove.textContent = '✕';
         remove.title = 'Remove this stop';
+        // (a name other than its ✕, so pressing it counts as a change when the window is clicked outside)
+        remove.setAttribute('aria-label', `Remove stop ${k + 1}`);
         remove.disabled = gradient.stops.length <= 2;
         remove.addEventListener('click', () => { gradient = { ...gradient, stops: gradient.stops.filter((_, j) => j !== k) }; buildGradient(); draw(); });
         row(gradControls, `Stop ${k + 1}`,

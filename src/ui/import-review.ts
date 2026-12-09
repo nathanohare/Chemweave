@@ -47,6 +47,8 @@ interface Row {
   aiButton?: HTMLButtonElement;
   /** Counts each new reading or typed correction, so a late answer to an older one is ignored. */
   gen: number;
+  /** The newest reading or typed correction that has finished (or failed): when it is below `gen`, one is still running and the row's result is the older one. */
+  settled?: number;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
 }
@@ -129,15 +131,40 @@ export function openReview(o: ReviewOptions): void {
   /** The ticked pictures the person can see (a hidden one isn't placed). */
   const ticked = () => rows.filter((r) => r.tick.checked && !r.el.hidden);
 
+  /** A re-check or re-read is running for the row: what it holds is the previous structure (Place waits for it). */
+  const busy = (r: Row) => (r.settled ?? 0) < r.gen;
+
   function count(): void {
     const n = ticked().length;
     place.textContent = n === 1 ? 'Place 1 Structure' : `Place ${n} Structures`;
-    place.disabled = n === 0;
+    const waiting = ticked().some(busy);
+    place.disabled = n === 0 || waiting;
+    // (why it can't be pressed, in its tooltip: S15)
+    place.title = waiting ? 'Waiting for a structure to finish being read or checked' : '';
+  }
+
+  /**
+   * A reading or check that failed: the row no longer holds a structure, so Place never places the one it showed
+   * before the new reading or correction (which the person meant to replace), and it is unticked.
+   */
+  function failed(row: Row, e: unknown): void {
+    row.result = undefined;
+    row.checked = undefined;
+    row.tick.checked = false;
+    row.tick.disabled = true;
+    row.out.textContent = 'Not read';
+    row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
+    row.el.classList.remove('doubtful');
   }
 
   async function show(row: Row, result: ReadResult, tickIt: boolean, gen: number): Promise<void> {
     row.out.textContent = 'Checking…';
-    const checked = await o.check(result);
+    count();
+    let checked: Awaited<ReturnType<typeof o.check>>;
+    try { checked = await o.check(result); } catch (e) {
+      if (!closed && row.gen === gen) failed(row, e);
+      return;
+    } finally { if (row.gen === gen) { row.settled = gen; if (!closed) count(); } }
     if (closed || row.gen !== gen) return;
     row.result = result;
     row.checked = checked;
@@ -165,18 +192,24 @@ export function openReview(o: ReviewOptions): void {
     row.out.textContent = 'Reading…';
     if (row.aiButton) row.aiButton.disabled = true;
     const gen = ++row.gen;
+    count();
     try {
       const r = await read(row.found.pixels);
-      if (!closed && row.gen === gen) await show(row, r, read === o.alt?.read, gen);
+      if (!closed && row.gen === gen) {
+        await show(row, r, read === o.alt?.read, gen);
+        // (a reading asked for after a SMILES was typed replaces it: the row is no longer the person's own)
+        if (row.gen === gen && row.result === r) row.typed = false;
+      }
     } catch (e) {
-      if (!closed && row.gen === gen) { row.out.textContent = 'Not read'; row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e)); }
+      if (!closed && row.gen === gen) failed(row, e);
     } finally {
+      if (row.gen === gen) { row.settled = gen; if (!closed) count(); }
       if (row.aiButton) row.aiButton.disabled = false;
     }
   }
 
   place.addEventListener('click', () => {
-    const chosen = ticked().filter((r) => r.result && r.checked).map((r) => ({ result: r.result!, checked: r.checked! }));
+    const chosen = ticked().filter((r) => r.result && r.checked && !busy(r)).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();
     if (chosen.length) o.place(chosen);
   });
@@ -186,7 +219,7 @@ export function openReview(o: ReviewOptions): void {
   none.addEventListener('click', () => { for (const r of rows) r.tick.checked = false; count(); });
   aiAll?.addEventListener('click', async () => {
     aiAll.disabled = true;
-    for (const r of rows) if (!closed && r.checked && r.checked.problems.length) await readRow(r, o.alt!.read);
+    for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed) await readRow(r, o.alt!.read);
     aiAll.disabled = false;
   });
   count();

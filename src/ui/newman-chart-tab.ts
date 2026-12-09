@@ -1,5 +1,5 @@
 // The Newman Projection window's Energy Chart tab: a relaxed scan of the bond (MMFF94s+, or
-// GFN2-xTB energies at those shapes), drawn as a torsional energy diagram like a textbook figure
+// GFN2-xTB energies at those shapes), drawn as a torsional energy chart like a textbook figure
 // of butane, with which groups the torsion is between, the step, the projections, names, units
 // and barrier arrows. Copy Data puts the scan on the clipboard for a spreadsheet.
 
@@ -48,8 +48,10 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
     </div>
-    <div class="np-chart-box"><canvas class="np-chart hero-preview-canvas" role="img" aria-label="Torsional energy chart"></canvas></div>
-    <p class="muted small np-chart-status" aria-live="polite"></p>
+    <div class="np-chart-box">
+      <canvas class="np-chart hero-preview-canvas" role="img" aria-label="Torsional energy chart"></canvas>
+      <p class="small np-chart-status" aria-live="polite"></p>
+    </div>
     <div class="dlg-periph-bar np-chart-grid">
       <label class="ask-row"><span>Layout</span><select name="layout"><option value="rows">Projections in rows</option><option value="follow">Projections above each peak</option></select></label>
       <label class="ask-row"><span>Projections</span><select name="insets"><option value="all">At every minimum and maximum</option><option value="minima">At the minima</option><option value="none">None</option></select></label>

@@ -57,20 +57,24 @@ const elKey = (z: number, iso: number) => (iso ? `${z}^${iso}` : String(z));
 /** What an atom is, for pairing (see AtomKind). Kept by what decides it, as a label can stand for a big group. */
 const KINDS = new Map<string, AtomKind>();
 
-/** What an atom is, for pairing (see AtomKind). */
-export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }): AtomKind {
+/**
+ * What an atom is, for pairing (see AtomKind). `degree` is how many bonds it has in its drawing: a
+ * label is read for that many bonds, as Expand Label reads it (CO with two bonds is a C=O, with
+ * three a C–OH).
+ */
+export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1): AtomKind {
   // (with the nicknames' version: a label read by a nickname is read again once the nicknames change)
-  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}`;
+  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}|${degree}`;
   let k = KINDS.get(id);
   if (!k) {
-    k = kindNow(a);
+    k = kindNow(a, degree);
     if (KINDS.size > 2000) KINDS.clear();
     KINDS.set(id, k);
   }
   return k;
 }
 
-function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }): AtomKind {
+function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree: number): AtomKind {
   let iso = a.isotope || 0;
   // (counts written as subscripts, SiMe₃, read as SiMe3)
   const orig = a.label?.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
@@ -86,7 +90,7 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }):
     label = label.slice(mass[1].length);
   }
   // (a contracted label stands for the group it keeps, not for what its name means now)
-  const g = atomLabelGraph({ label, group: a.group });
+  const g = atomLabelGraph({ label, group: a.group }, degree);
   const at = g?.atoms[0];
   // (the mass goes with the element written right after it: in ¹⁸O2N the bonds meet the nitrogen, and the ¹⁸O are its oxygens)
   const massZ = mass ? elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') : undefined;

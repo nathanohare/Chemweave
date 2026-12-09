@@ -93,11 +93,11 @@ function para(text: string): HTMLParagraphElement {
   return p;
 }
 
-/** A question with buttons of its own; resolves with the button's index, or -1 when closed. */
-export function choose(title: string, text: string, labels: string[], main = 0, stop?: AbortSignal): Promise<number> {
+/** A question with buttons of its own; resolves with the button's index, or -1 when closed. `cls` adds a class to the window (keep-choose-narrow: a narrower window for a short message). */
+export function choose(title: string, text: string, labels: string[], main = 0, stop?: AbortSignal, cls?: string): Promise<number> {
   return new Promise((resolve) => {
     if (stop?.aborted) return resolve(-1);
-    const { d, form, buttons } = dialog('keep-choose', title);
+    const { d, form, buttons } = dialog(cls ? `keep-choose ${cls}` : 'keep-choose', title);
     form.append(para(text));
     let answer = -1;
     labels.forEach((label, i) => {

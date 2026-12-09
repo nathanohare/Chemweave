@@ -35,17 +35,17 @@ import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
 import { readRibbons, applyRibbon, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, isDataFrame, type PageSetup, type PageWalls } from './model';
+import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
 import { defaultColumns } from './editor/grid-arrange';
-import { askGridLayout, type GridPick } from './ui/grid-picker';
+import { askGridLayout, gridBoundsPreview, type GridPick } from './ui/grid-picker';
 import { groupSelection, selectedGroups } from './editor/groups';
 import { chemistrySelection, loneStructure, repeatsOnAll } from './editor/lone-pick';
-import { readCdxml, ReadStats, frameName } from './io/cdxml';
+import { readCdxml, ReadStats, frameName, skippedText } from './io/cdxml';
 import type { Difference as RtDifference } from './io/round-trip-check';
 import { openRoundTripWindow, type RoundTripResult } from './ui/round-trip-window';
 import { CommandLog, type LoggedCommand } from './ui/command-log';
@@ -123,7 +123,7 @@ import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
-import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields } from './deck/deck';
+import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
 import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
@@ -221,6 +221,7 @@ import { printPages } from './ui/print';
 import { SHEETS } from './io/cdxml-print';
 import { bitmapToPng, cropToPng, dataUrl, fromDataUrl, imageSize, imagePixels, loadImage, onImageReady, pictureMime, showableSrc, webpToPng } from './render/images';
 import { freeRing, matchStructure, straightenLinear, fusedRing, placeRing, sprout, ringOnAtom, ringDir, straightenAt } from './chem/chemgeom';
+import { dropSecondLine } from './editor/bond-styles';
 import { Toolbar, ToolbarItem, PaletteDef, type ToolDef } from './ui/toolbar';
 import { BOX_DEFAULTS } from './ui/toolbox-defaults';
 import { StylePanel, tidyStyle } from './ui/style-panel';
@@ -247,15 +248,15 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
 import { flatten3D, flattenEach, flattenNote, flattenNoteFor, flattenProgressNote, is3D } from './io/molfile-3d';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from './io/sd-paste';
-import { BATCH_FORMATS, BATCH_INPUTS, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
+import { BATCH_FORMATS, BATCH_INPUTS, batchSummary, freeBatchName, readBatchFile, smilesLine, uniqueName, writeBatchItem, type BatchDeps, type BatchFormat } from './io/batch-convert';
 import { zipSync } from 'fflate';
-import { clampSchemeDistance, labelsOf, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
+import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSchemePrefs, SPACING, type SchemeDistance, type SchemePrefs } from './chem/scheme-layout';
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
@@ -274,12 +275,14 @@ import { ModeColours, DEFAULT_MODE_COLOURS, applyModeColours as applyModeColours
 import { typingPrefs, setTypingPrefs, onTypingPrefs } from './text/typing';
 import { NicknameChooser } from './ui/nickname-chooser';
 import { ask, askChoice, type Field } from './ui/ask';
+import { pageSizeFields } from './ui/page-size-fields';
 import { ACTION_LINKS, geoShapeStyle } from './design/geo';
 import { BuildHint } from './ui/build-hint';
 import { alkylSwatch, bondEndSwatch, chargeSwatch, counterionSwatch, cursorAidSwatch, mechanismPreview, methylSwatch, problemSwatch, saltSwatch, navigationPreview, schemePreview, pageGridPreview, stylePreview, SWATCH_W, SWATCH_H } from './ui/settings-previews';
 import { AUTO_STEPS_DEFAULTS, markPieces, stepAnims, stepClicks, stepPieces, type AutoStepsOptions, type StepPiece } from './deck/auto-steps';
 import { UpdateUI } from './ui/update-ui';
-import { canUpdate, appVersion, portableInfo, STAGE, STAGE_NOTE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
+import { canUpdate, appVersion, portableInfo, STAGE, UPDATE_CHANNELS, type UpdateChannel } from './updates';
+import { aboutBody } from './ui/about';
 import { computerName, pagePictureDpi } from './feedback';
 import { guideSpot } from './ui/guide-spot';
 import type { GuideWindow, GuideHeading } from './ui/guide-window';
@@ -343,7 +346,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, engineMolfileOf, keptMolfileDoc, molfileToKeep, molfileToSave, readMolfile } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToKeep, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -358,7 +361,8 @@ import type { SheetFileDeps } from './io/sheet-files';
 import { fromEmbedSource, setInstalledChemdrawProg, type Embedded } from './io/ole-object';
 import { objectPicture, type ObjectPicture } from './render/object-picture';
 import { ACS_1996, BOND_END_CHOICES, bondEndPrefs, DocStyle, docMapLook, MAP_LOOKS, mapLookPrefs, type MapBoxStyle, type MapLook } from './style';
-import { DEFAULT_DEPTH_SHADE, depthShadePrefs, type DepthShade } from './render/depth-shade';
+import { depthShadePrefs, type DepthShade } from './render/depth-shade';
+import { depthShadeFields } from './ui/depth-shade-fields';
 import { emptyTable, tableFromCells } from './table';
 import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
@@ -497,7 +501,7 @@ const chem = new ChemClient(document.baseURI);
 /** What to say when the engine can't answer: why it failed when it has (restart Chemweave), else that it is still loading. */
 const engineDownText = (retry?: string): string => engineDownTextOf(chem, retry);
 // a copy carries its structures' SMILES as text too, once the chemistry engine is there
-setSmilesMaker((molblock) => (chem.ready ? chem.molToSmiles(molblock).catch(() => null) : Promise.resolve(null)));
+setSmilesMaker((molblock, asDrawn) => (chem.ready ? chem.molToSmiles(molblock, false, asDrawn).catch(() => null) : Promise.resolve(null)));
 // (the engine stopped on a structure or hung, and was restarted: say so where the user looks)
 chem.onRestart = (message) => flash(message, 8000);
 const checks = new StructureChecks(doc);
@@ -704,9 +708,9 @@ const WEDGES: PaletteDef = {
   palette: 'wedges',
   title: 'Wedges and Stereo Bonds',
   items: [
-    { name: 'bond-wedge', title: 'Wedge. Click again to reverse' },
-    { name: 'bond-hashWedge', title: 'Hashed wedge. Click again to reverse' },
-    { name: 'bond-wavyWedge', title: 'Wavy wedge: the wave widens away from the stereocenter. Click again to reverse' },
+    { name: 'bond-wedge', title: 'Wedge. Used on a wedge, it reverses the wedge' },
+    { name: 'bond-hashWedge', title: 'Hashed wedge. Used on a hashed wedge, it reverses the wedge' },
+    { name: 'bond-wavyWedge', title: 'Wavy wedge: the wave widens away from the stereocenter. Used on a wavy wedge, it reverses the wedge' },
     { name: 'bond-hash', title: 'Hashed bond' },
     { name: 'bond-bold', title: 'Bold bond' },
     { name: 'bond-wavy', title: 'Wavy bond' },
@@ -719,9 +723,9 @@ const MULTIPLE_BONDS: PaletteDef = {
   palette: 'multiple',
   title: 'Double and Multiple Bonds',
   items: [
-    { name: 'bond-double', title: 'Double bond. Click again to move the second line' },
-    { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Click again to move the dashed line' },
-    { name: 'bond-double-bold', title: 'Double bond with a bold second line. Click again to move the bold line' },
+    { name: 'bond-double', title: 'Double bond. Used on a double bond, it moves the second line' },
+    { name: 'bond-double-dash', title: 'Double bond with a dashed second line (a partial double bond, as in a resonance form). Used on one, it moves the dashed line' },
+    { name: 'bond-double-bold', title: 'Double bond with a bold second line. Used on one, it moves the bold line' },
     { name: 'bond-triple', title: 'Triple bond' },
     { name: 'bond-quadruple', title: 'Quadruple bond (metal–metal)' },
   ],
@@ -738,7 +742,7 @@ const DASHES: PaletteDef = {
     { name: 'bond-ionic', title: 'Ionic bond (dashed): drag from the positive end. Hydrogen counts don\'t change' },
     { name: 'bond-partial', title: 'Partial bond: one forming or breaking in a transition state, drawn dashed. It leaves both atoms\' hydrogens as they were (shortcut: P over a bond)' },
     { name: 'bond-wavy', title: 'Wavy bond' },
-    { name: 'bond-dative', title: 'Dative bond: draw from the donor atom to the acceptor. Click again to reverse' },
+    { name: 'bond-dative', title: 'Dative bond: draw from the donor atom to the acceptor. Used on a dative bond, it reverses the bond' },
     { name: 'bond-hapto', title: 'Hapto (η) bond: drag from a metal to a ring or π-bond (η⁵-Cp, η⁶-arene, η²-alkene), or click a ring or bond to add a new metal. Click a hapto bond to draw it to each atom' },
     { name: 'bond-variable', title: 'Variable attachment: drag from a group into a ring to put it on one of the ring\'s atoms, then click ring atoms to add or remove them' },
   ],
@@ -823,7 +827,7 @@ const TOOL_GROUPS: ToolbarItem[][] = [
 
 /** Tools kept off the bar, still reached by their keys, Search and the menus (Chemistry > Periodic Table). */
 const OFF_BAR: ToolbarItem[] = [
-  { name: 'bond-hollowWedge', title: 'Hollow wedge. Click again to reverse' },
+  { name: 'bond-hollowWedge', title: 'Hollow wedge. Used on a hollow wedge, it reverses the wedge' },
   { name: 'element', title: 'Periodic table: choose an element, then click atoms to change them' },
 ];
 
@@ -1116,7 +1120,14 @@ function showToolStatus(): void {
     else if (at?.slot !== undefined) one = { name: 'Species selected', handles: [...(branch ? ['Click + beside it to start a branch'] : []), 'Delete removes it and joins the arrows up'] };
     else if (at?.step !== undefined) one = { name: 'Step selected', handles: ['Click + to add a species on it', ...(branch ? ['Right-click to reverse it'] : [])] };
   }
-  const s = statusHint({ name, label: toolLabel(name), t, st: editor.statusState(), step: toolStep, one, key: (action, ctx = 'command') => keysOf(ctx, action)[0] });
+  const slideDeck = ws.active.mode === 'slides' && !cellEdit && !splitDrawing ? deckNow() : null;
+  const slides = slideDeck ? {
+    index: slideDeck.index,
+    total: slideDeck.slides.length,
+    view: slideViewNow(),
+    master: slideDeck.inMasterView ? (slideDeck.pageLayout()?.name ?? '') : undefined,
+  } : undefined;
+  const s = statusHint({ name, label: toolLabel(name), t, st: editor.statusState(), step: toolStep, one, key: (action, ctx = 'command') => keysOf(ctx, action)[0], slides });
   // (the same hint again leaves the bar alone: this runs on every change to the drawing)
   if (lastStatus && $('#hint').classList.contains('steps') && JSON.stringify(s) === JSON.stringify(lastStatus)) return;
   setStatus(s);
@@ -1179,7 +1190,7 @@ function setHint(text: string): void {
   el.classList.remove('steps');
   const dot = text.search(/\.(\s|$)/);
   let short = dot > 0 ? text.slice(0, dot + 1) : text;
-  // a second short sentence fits too ("Ctrl+drag to copy. Hold Shift while dragging to lock orientation.")
+  // a second short sentence fits too ("Drag to move. Hold Shift while dragging to lock orientation.")
   const rest = text.slice(short.length);
   const dot2 = rest.search(/\.(\s|$)/);
   if (dot > 0 && dot2 > 0 && short.length + dot2 + 1 <= 80) short = text.slice(0, short.length + dot2 + 1);
@@ -1672,6 +1683,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   const sd = mb ? pastedRecords(mb) : null;
   let records = sd?.records ?? null;
   const sdNote = sd ? pastedRecordsNote(sd) : null;
+  // (what the paste left out or changed, said in one message once it is done, so no note replaces another)
+  const notes: string[] = [];
   // a molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept
   if (records?.some((r) => is3D(r))) {
     let failed = 0;
@@ -1683,7 +1696,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
       if (f.failed) failed++;
     }
     records = flat;
-    if (failed) flash(flattenNote(failed), 8000);
+    if (failed) notes.push(flattenNote(failed));
   }
   // (a CXSMILES keeps its enhanced stereo, coordinates and labels; what a drawing can't hold is said)
   const cx = mb ? null : cxSmiles(text);
@@ -1714,19 +1727,24 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     keep = pick === 'keep';
   } catch { keep = false; }
   if (here.left()) return true;
-  if (sdNote) flash(sdNote, 8000);
-  if (leftOut.length) flash(`Pasted the structure; its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them.`, 6000);
+  if (sdNote) notes.push(sdNote);
+
   try {
     let ids: number[] = [];
+    // (atom lists and query bonds in a molfile, which a drawing can't hold, counted as it is read for the paste)
+    const query: QueryCounts = {};
     doc.edit('Paste', () => {
-      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep });
+      ids = addMolfileRow(doc, molblocks, c.x, c.y, { fromFile: text.includes('M  END'), keepGroups: keep, query });
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
     selectNewAtoms(ids);
+    const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
+    if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
+    if (notes.length) flash(notes.join(' '), 8000);
     await keepPasteInside();
   } catch (err) {
-    flash(String(err));
+    flash([...notes, String(err)].join(' '), 8000);
   }
   return true;
 }
@@ -2710,15 +2728,7 @@ function depthShadeSample(look: DepthShade): HTMLCanvasElement {
 /** Depth Shading Settings…: the colours in front and behind, how the fade goes, and whether lines thin with depth. */
 async function depthShadingDialog(): Promise<void> {
   const s = depthShadePrefs;
-  const r = await ask('Depth Shading', [
-    { name: 'on', label: 'Shade structures drawn in 3-D by depth', type: 'checkbox', value: String(s.on),
-      help: `Structures rotated with the Perspective tools, placed from the 3-D Model window, or drawn from conformer templates. Each is shaded over its own depth. Default: black in front fading evenly to ${DEFAULT_DEPTH_SHADE.far} gray behind, line widths unchanged. Copied and exported pictures keep the shading.` },
-    { name: 'near', label: 'Nearest color', type: 'color', value: s.near },
-    { name: 'far', label: 'Farthest color', type: 'color', value: s.far },
-    { name: 'curve', label: 'Fade', value: s.curve, options: [{ value: 'linear', label: 'Even (linear)' }, { value: 'eased', label: 'Eased (slow at front and back)' }] },
-    { name: 'thin', label: 'Thin the lines with depth too', type: 'checkbox', value: String(s.thin) },
-    { name: 'thinTo', label: 'Line width at the back', type: 'number', unit: '% of the usual', value: String(Math.round(s.thinTo * 100)) },
-  ], { ok: 'Apply', preview: { title: 'Preview', draw: (v) => depthShadeSample(readDepthForm(v, s)) } });
+  const r = await ask('Depth Shading', depthShadeFields(s), { ok: 'Apply', preview: { title: 'Preview', draw: (v) => depthShadeSample(readDepthForm(v, s)) } });
   if (!r) return;
   Object.assign(depthShadePrefs, readDepthForm(r, s));
   depthShadingChanged();
@@ -3377,7 +3387,7 @@ async function newmanSettingsPage(): Promise<void> {
     { atom: 5, angle: 182, label: 'CH3', size: 1.74 },
     { atom: 6, angle: 296, label: 'H', size: 0 },
   ];
-  // Substituted chair cyclohexane C1–C2 bond for the ring-fused Newman preview
+  // Substituted chair cyclohexane C1–C2 bond for the ring bond Newman preview
   const ringFront: NewmanGroup[] = [
     { atom: 1, angle: 60, label: 'C', size: 1.7, ring: 1 },
     { atom: 2, angle: 300, label: 'OH', size: 0.87 },
@@ -3878,6 +3888,10 @@ interface StepSpecies {
   charge?: number;
   mw?: number;
   smiles?: string;
+  /** Its CXSMILES with the and/or groups named as the drawing names them (&3), for a reaction SMILES. */
+  smilesAsDrawn?: string;
+  /** Its groups couldn't be named as the drawing names them (smilesAsDrawn): the reaction's are numbered species by species. */
+  asDrawnFailed?: boolean;
   /** Read by the engine, but too deeply nested for a SMILES to be written (no SMILES). */
   tooDeep?: boolean;
   /** Read by the engine, with a wildcard atom (*): no one formula or weight, so none is given. */
@@ -3951,7 +3965,7 @@ function whyDrawingCannotRun(cmd: string, lazy = false): string | null | undefin
     case 'rgroup-table': {
       if (!picked.structure) return 'Select a structure with R groups (R1, R2, X…) first.';
       const r = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited!;
-      return rGroupsOf(doc, [...doc.fragmentOf(r)]).length ? null : 'This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.';
+      return rGroupsOf(doc, [...doc.fragmentOf(r)], true).length ? null : 'This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.';
     }
     case 'expand-generic': {
       if (!picked.structure) return 'Select a generic structure first (R groups, an element list such as [Cl, Br, I], or a variable attachment).';
@@ -4003,8 +4017,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     if (!one || one.error) return;
     // (a wildcard atom, *, stands for any atom: its SMILES and molfile are copied, but it has no
     // one formula or weight to count or show)
-    if (hasWildcard(one)) { Object.assign(rows[r], { charge: one.charge, smiles: one.smiles, wildcard: true }); return; }
-    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...(one.tooDeep ? { tooDeep: true } : {}) });
+    const named = { ...(one.smilesAsDrawn ? { smilesAsDrawn: one.smilesAsDrawn } : {}), ...(one.asDrawnFailed ? { asDrawnFailed: true } : {}) };
+    if (hasWildcard(one)) { Object.assign(rows[r], { charge: one.charge, smiles: one.smiles, ...named, wildcard: true }); return; }
+    Object.assign(rows[r], { formula: one.formula, charge: one.charge, mw: one.mw, smiles: one.smiles, ...named, ...(one.tooDeep ? { tooDeep: true } : {}) });
     if (!rows[r].name) rows[r].name = one.formula;
   });
   return rows;
@@ -4062,13 +4077,16 @@ async function assistantItems(): Promise<SendItem[] | null> {
       const rows = await stepSpecies({ step, items: schemeAt, m }, false, true);
       if (gone()) return null;
       const species = rows.filter((r) => r.role !== 'Conditions');
-      const part = (role: StoichRole) => rows.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
+      // (the groups as the drawing names them, unless one species' couldn't be: then species by species)
+      const shared = !rows.some((r) => r.asDrawnFailed);
+      const named = shared ? rows.map((r) => (r.smilesAsDrawn ? { ...r, smiles: r.smilesAsDrawn } : r)) : rows;
+      const part = (role: StoichRole) => named.filter((r) => r.role === role).map((r) => r.smiles || `[${r.name || 'unreadable structure'}]`);
       const conditions = rows.filter((r) => r.role === 'Conditions').map((r) => r.name).filter(Boolean);
       // every species read: one reaction CXSMILES (its groups' atoms counted across the reaction);
       // otherwise the species as they are, each one's own groups dropped, round the one not read
       const bare = (x: string) => cxSmiles(x)?.smiles ?? x;
       const text = species.every((r) => r.smiles)
-        ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') })
+        ? reactionSmiles({ reactants: part('Starting material'), agents: part('Reagent'), products: part('Product') }, shared)
         : `${part('Starting material').map(bare).join('.')}>${part('Reagent').map(bare).join('.')}>${part('Product').map(bare).join('.')}`;
       lines.push(`Step ${i + 1}: ${text}${conditions.length ? `  (conditions: ${conditions.join('; ')})` : ''}`);
     }
@@ -4393,7 +4411,13 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
     agents: rows.filter((r) => r.role === 'Reagent').map(f),
     products: rows.filter((r) => r.role === 'Product').map(f),
   });
-  const text = as === 'smiles' ? reactionSmiles(parts((r) => r.smiles!)) : rxnBlock(parts((r) => r.molblock!));
+  // (the species' and/or groups as the drawing names them, so a group spanning two species is one
+  // group in the reaction; outside review of #1078)
+  // (when one species' groups couldn't be named so, every species' are numbered species by species)
+  const shared = !rows.some((r) => r.asDrawnFailed);
+  // (an RXN file's counts line has room for 999 molecules in each part of a reaction: more is said, not written over itself)
+  let text: string;
+  try { text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared) : rxnBlock(parts((r) => r.molblock!)); } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}` : `Copied the reaction as an RXN file.${left}`);
 }
@@ -4407,9 +4431,10 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
   const leftOut: string[] = [];
+  let split: ReturnType<typeof splitReactionSmiles> | null = null;
   if (rxnFile) mols = parseRxn(text);
   else {
-    const p = splitReactionSmiles(text, leftOut);
+    const p = split = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
     const r = await read(p.reactants).catch(() => null), a = await read(p.agents).catch(() => null), q = await read(p.products).catch(() => null);
@@ -4418,11 +4443,19 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   }
   // every species is read before any is placed: one that can't be read leaves the page as it was,
   // not the species before it pasted in a step of their own
-  const readable = (mb: string) => { try { return !!readMolfile(mb); } catch { return false; } };
+  // (an RXN file's atom lists and query bonds, which a drawing can't hold, counted from this one reading, and said)
+  const query: QueryCounts = {};
+  const readable = (mb: string) => { try { const m = readMolfile(mb); if (m && rxnFile) countQueries(m, query); return !!m; } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
   if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
-  if (leftOut.length) flash(`Pasted the reaction; its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure.`, 6000);
+  // (what was left out and what was narrowed in one message, so neither replaces the other)
+  const narrowed = queryNotes(query);
+  const told = [
+    ...(leftOut.length ? [`its CXSMILES fields ${leftOut.join(', ')} were omitted, as they do not belong to a single structure`] : []),
+    ...narrowed,
+  ];
+  if (told.length) flash(`Pasted the reaction; ${told.join('; ')}.`, 8000);
   finishTyping();
   renderer.useStyle(doc);
   const bl = doc.style.bondLength, gap = bl * 1.2, lw = doc.style.lineWidth;
@@ -4431,11 +4464,25 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const boxOf = (ids: number[]) => atomsBox(doc, ids, editor.measure());
   const stepBefore = doc.topStep;
   let placed = false;
+  // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
+  // species stays one group and two groups stay two, numbered once for the whole paste: each
+  // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
+  // RXN file's species each have their own)
+  const byPlace: ((type: 'and' | 'or', group: number) => number)[] = [];
+  if (split) {
+    const local = reactionGroupNames([...split.reactants, ...split.agents, ...split.products],
+      [...mols.reactants, ...mols.agents, ...mols.products].map((mb) => readMolfile(mb)?.atoms ?? []));
+    const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
+    for (const m of local) byPlace.push((t, g) => shared(t, m.get(t + g) ?? g));
+  }
+  // (the species are placed in the order read: reactants, agents, products)
+  let placing = 0;
+  const groupsNext = () => byPlace[placing++];
   try {
     doc.edit('Paste Reaction', () => {
       let x = 0;
       const place = (mb: string, at: number, y = 0) => {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
         const b = boxOf(ids);
         doc.moveAtoms(ids, at - b.x1, y - (b.y1 + b.y2) / 2);
         made.push(...ids);
@@ -4456,7 +4503,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
       const tail = x;
       let ax = tail + gap * 0.5;
       for (const mb of mols!.agents) {
-        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile });
+        const ids = addMolfile(doc, mb, 0, 0, { fromFile: rxnFile, groups: groupsNext() });
         const b = boxOf(ids);
         doc.moveAtoms(ids, ax - b.x1, -bl * 0.6 - b.y2);
         made.push(...ids);
@@ -4541,12 +4588,20 @@ async function arrangeInGrid(): Promise<void> {
   const start = { cols: defaultColumns(n), rowGap: lastGridGaps?.rowGap ?? gridGap(), colGap: lastGridGaps?.colGap ?? gridGap() };
   const preview = (p: GridPick) => {
     const { units: us, offsets } = editor.gridPlan({ kind: 'grid', cols: p.cols, gap: p.colGap, rowGap: p.rowGap, colGap: p.colGap });
+    // Empty slide placeholders (with no text) and the stand-ins for pictures in a ChemDraw file
+    // (`shapes.picture`) do not show in the preview drawing: those items are shown as boxes where
+    // they will go, beneath the drawing of the others.
+    const odd = us.map((u) =>
+      u.captions.some((id) => { const c = doc.captions.get(id); return !!c?.ph && isEmptyText(c); }) ||
+      u.shapes.some((id) => !!doc.shapes.get(id)?.picture));
     const sel: Selection = { atoms: new Set(us.flatMap((u) => u.atoms)), bonds: new Set(), captions: new Set(us.flatMap((u) => u.captions)), arrows: new Set(us.flatMap((u) => u.arrows)), shapes: new Set(us.flatMap((u) => u.shapes)) };
     sel.bonds = new Set([...doc.bonds.values()].filter((b) => sel.atoms.has(b.a1) && sel.atoms.has(b.a2)).map((b) => b.id));
     const d = extractDrawing(doc, sel);
     d.bulk(() => us.forEach((u, i) => moveUnit(d, u, offsets[i])));
     const pic = recordPicture(d, 6);
-    return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : '';
+    if (!odd.includes(true)) return pic ? pictureSvg(pic).replace(/^<\?xml[^>]*>\s*/, '') : gridBoundsPreview(us, offsets);
+    const boxed = us.filter((_, i) => odd[i]), moves = offsets.filter((_, i) => odd[i]);
+    return gridBoundsPreview(boxed, moves, pic ? { box: pic.box, svg: (box) => itemsToSvg(pic.items, box) } : undefined);
   };
   const got = await askGridLayout(n, start, preview);
   if (!got) return;
@@ -4676,7 +4731,7 @@ async function schemeSettings(): Promise<void> {
   const p = schemePrefs;
   const bond = doc.style.bondLength;
   const pt = (v: number | null) => (v === null ? '' : String(v));
-  const auto = (frac: number) => `${Math.round(frac * bond * 10) / 10} pt`;
+  const auto = (frac: number) => String(Math.round(frac * bond * 10) / 10);
   const aligns = [{ value: 'left', label: 'Left' }, { value: 'center', label: 'Center' }, { value: 'right', label: 'Right' }];
   /** A distance box, kept from 0 to its limit. */
   const dist = (name: SchemeDistance, label: string, placeholder: string, step = 0.5): Field => ({ name, label, value: pt(p[name] ?? null), type: 'number', unit: 'pt', placeholder, min: 0, max: SCHEME_LIMITS[name], step });
@@ -4686,17 +4741,17 @@ async function schemeSettings(): Promise<void> {
     dist('structGap', 'Gap between arrow and structures', auto(SPACING.gap), 0.5),
     dist('plusGap', 'Space either side of +', auto(SPACING.plus), 0.5),
     { name: 'sameLength', label: 'Clean Up Reaction makes arrows the same length', value: String(p.sameLength), type: 'checkbox' },
-    { name: 'fit', label: 'Fit arrow length to its text (moves the products)', value: String(p.fit), type: 'checkbox' },
+    { name: 'fit', label: 'Fit arrow length to its text', value: String(p.fit), type: 'checkbox', help: 'Moves the products so the arrow fits its text.' },
     dist('lead', 'Arrow lead before text starts', auto(SPACING.overhang), 0.5),
     dist('headGap', 'Space between text and arrowhead', auto(SPACING.overhang), 0.5),
     { name: 'hText', label: 'Conditions and Results text', value: '', type: 'heading', sec: 'conditions' },
     { name: 'textAlign', label: 'Text alignment above the arrow', value: p.textAlign, options: aligns },
     dist('textGap', 'Gap between arrow and text above', auto(SPACING.conditions), 0.2),
     { name: 'textAlignBelow', label: 'Text alignment below the arrow', value: p.textAlignBelow ?? '', options: [{ value: '', label: 'Same as above' }, ...aligns] },
-    dist('textGapBelow', 'Gap between arrow and text below', 'Same as above', 0.2),
-    { name: 'textAlignResults', label: 'Results alignment (yield, ee, dr under text below)', value: p.textAlignResults ?? '', options: [{ value: '', label: 'Same as below' }, ...aligns] },
+    { ...dist('textGapBelow', 'Gap between arrow and text below', '', 0.2), help: 'Leave blank to use the same gap as above.' },
+    { name: 'textAlignResults', label: 'Results alignment', value: p.textAlignResults ?? '', options: [{ value: '', label: 'Same as below' }, ...aligns], help: 'Results are the yield, ee, and dr under the text below the arrow.' },
     dist('resultsGap', 'Gap between text below and Results', auto(SPACING.results), 0.2),
-    dist('resultsMin', 'Minimum gap between arrow and Results', `1 line (${Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10} pt)`, 0.5),
+    dist('resultsMin', 'Minimum gap between arrow and Results', String(Math.round((doc.style.arrowTextSize ?? doc.style.captionSize) * SINGLE * 10) / 10), 0.5),
     { name: 'listLeft', label: 'Left-align a numbered list of steps', value: String(p.listLeft ?? true), type: 'checkbox' },
     { name: 'hRoles', label: 'Reaction roles and guides', value: '', type: 'heading', sec: 'roles' },
     { name: 'helpers', label: 'Show text guides on reaction arrows', value: String(p.helpers), type: 'checkbox' },
@@ -4727,6 +4782,7 @@ async function numberCompounds(): Promise<void> {
     { name: 'start', label: 'Start at', value: numbering.style === 'letters' ? String(next) : startText, type: 'text', placeholder: '1, c or iii' },
     { name: 'prefix', label: 'Before each', value: numbering.prefix, type: 'text', placeholder: 'e.g. S for S1, S2' },
     { name: 'suffix', label: 'After each', value: numbering.suffix, type: 'text', placeholder: 'e.g. ′' },
+    { name: 'options', label: 'Options', value: '', type: 'heading' },
     // (the drawing style's ID label bold: changing it here changes it there)
     { name: 'bold', label: 'Bold', value: String(fullLook(doc.style, 'label').bold), type: 'checkbox' },
     { name: 'same', label: 'Same structure, same ID', value: String(numbering.same), type: 'checkbox' },
@@ -4933,7 +4989,7 @@ async function checkLabels(): Promise<void> {
   const version = doc.version;
   refreshChemMarks();
   const items = schemeItems(doc, editor.measure());
-  const labels = labelsOf(items, new Set(), doc, doc.style.bondLength);
+  const labels = compoundLabels(items, doc, doc.style.bondLength);
   let found = new Map<number, string>();
   if (labels.size > 1) {
     // (no structure can be told from another before the engine is ready: looked at again then, not taken as all clear)
@@ -5451,11 +5507,6 @@ async function saveAiGuide(): Promise<void> {
   }
 }
 
-/** " (written as V3000, since …)" after a molfile copied or saved as V3000 although V2000 is usual; "" otherwise. */
-function v3000Note(because: string | undefined): string {
-  return because ? ` (written as V3000, since V2000 can't hold ${because})` : '';
-}
-
 function copyText(text: string, done: string): Promise<void> {
   return navigator.clipboard.writeText(text).then(() => flash(done), () => flash('Could not use the clipboard.'));
 }
@@ -5466,8 +5517,8 @@ function copyMolfile(): Promise<void> {
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const { molblock, v3000Because } = molfileToSave(doc, atoms);
-  return copyText(molblock, `Copied as molfile text${v3000Note(v3000Because)}.`);
+  const ex = molfileToSave(doc, atoms);
+  return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
 }
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
@@ -5925,9 +5976,9 @@ const ws: Workspace = new Workspace(doc, {
   sheets: {
     // (progress only for a file being opened: Find in Files and other readers in the background stay quiet)
     read: async (bytes, name) => (await import('./io/sheet-files')).readSheetFile(bytes, name, { ...sheetFiles, progress: sdProgress }),
-    write: async (book, name) => {
+    write: async (book, name, notes) => {
       book.chem ??= sheetChem;
-      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles);
+      return (await import('./io/sheet-files')).writeSheetFile(book, name, sheetFiles, notes);
     },
   },
   documents: {
@@ -6171,6 +6222,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   layoutSplit();
   // the slide list and notes take room from the drawing area
   resize();
+  document.dispatchEvent(new Event('chrome-moved'));
   const viewOf = ws.pane ?? tab;
   if (viewOf.view && (!opened || ws.pane) && !(viewOf.fitted && !ws.pane)) renderer.view = { ...viewOf.view };
   else if (ws.pane) fitSplitDrawing();
@@ -6608,6 +6660,8 @@ function showSlideState(): void {
   const show = deck.settings.show;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="use-timings"]')) b.checked = !show?.manual;
   for (const b of document.querySelectorAll<HTMLInputElement>('[data-cmd="play-narrations"]')) b.checked = !show?.noNarration;
+  // (a shape's typing hint belongs to Normal view: the Sorter and Notes Page show slide status instead)
+  if (ws.active.mode === 'slides' && (!geoHintOn || slideViewNow() !== 'normal')) showToolStatus();
 }
 
 // ---------------------------------------------------------------- transitions and animations (Slides mode)
@@ -7030,6 +7084,7 @@ function setSorter(on: boolean): void {
   }
   editor.paused = on;
   resize();
+  document.dispatchEvent(new Event('chrome-moved'));
   showSlideState();
 }
 
@@ -7066,6 +7121,7 @@ function setSlideView(v: 'normal' | 'outline' | 'sorter' | 'notes'): void {
     notesView.reveal(d!.index);
   }
   resize();
+  document.dispatchEvent(new Event('chrome-moved'));
   showSlideState();
   for (const b of document.querySelectorAll<HTMLElement>('[data-cmd="view-outline"], [data-cmd="view-notes-page"]')) {
     const on = b.dataset.cmd === 'view-outline' ? outlineView.shown : notesView.shown;
@@ -7133,15 +7189,23 @@ function pickedSection(d: Deck): number | null {
   return d.current?.section ?? null;
 }
 
-async function renameSection(id?: number): Promise<void> {
+/**
+ * Rename a section; `added` is the step Add Section has just made (and the history's length before
+ * it): the window then says Add Section, Cancel takes the new section away again, and Add names it
+ * in the same undo step.
+ */
+async function renameSection(id?: number, added?: { step: object | undefined; length: number }): Promise<void> {
   const d = deckNow();
   if (!d || ws.active.mode !== 'slides') return;
   finishTyping();
   const sid = id ?? pickedSection(d);
   const sec = d.sections.find((x) => x.id === sid);
   if (!sec) { flash('This deck has no sections yet: use Add Section.'); return; }
-  const got = await ask('Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: 'Rename' });
-  if (got && deckNow() === d) d.renameSection(sec.id, got.name);
+  const got = await ask(added ? 'Add Section' : 'Rename Section', [{ name: 'name', label: 'Section name', value: sec.name }], { ok: added ? 'Add' : 'Rename' });
+  if (deckNow() !== d) return;
+  if (!got) { if (added) d.dropStep(added.step); return; }
+  d.renameSection(sec.id, got.name);
+  if (added) d.joinSince(added.length, 'Add Section');
 }
 
 /** The section commands, by name. */
@@ -7151,8 +7215,9 @@ function sectionCommand(cmd: string): void {
   finishTyping();
   if (cmd === 'add-section') {
     const first = (sorterOn ? sorterList : slideList).pickedList()[0] ?? d.index;
+    const length = d.historyLength;
     const id = d.addSection(first);
-    void renameSection(id);
+    void renameSection(id, { step: d.topStep, length });
     return;
   }
   if (cmd === 'collapse-sections' || cmd === 'expand-sections') { d.foldAll(cmd === 'collapse-sections'); return; }
@@ -8386,16 +8451,18 @@ const compoundHost = {
     // (only the records the engine could read: the others are skipped, so not laid out or counted)
     const flat = await flattenEach(mbs, (mb) => flatten3D(mb, chem), sdProgress, (i) => !!w[i]);
     const drawn = flat.map((f) => f.molblock);
+    // (atom lists and query bonds a drawing can't hold, said with the import's other notes)
+    const query: QueryCounts = {};
     const made = mbs.map((mb, i) => {
       const r = w[i];
       if (!r) return null;
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
-      try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true }); }); } catch { return null; }
+      try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true, query }); }); } catch { return null; }
       return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
     });
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
-    const note = flattenNoteFor(flat, (i) => !!made[i]);
+    const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');
     if (note) { if (notes) notes.push(note); else flash(note, 8000); }
     return made;
   },
@@ -8417,11 +8484,11 @@ const compoundHost = {
   findInFiles: desktopFolders ? (c) => void openFindWindow({ smiles: c.smiles, label: c.label }) : undefined,
   pickSdf: async () => { const f = await openBytesDialog('SD file', [SDF], ['sd']); return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null; },
   // (a dialog or a write that fails rejects: the Compound Library window says so, with the reason)
-  saveSdf: async (name, text) => {
+  saveSdf: async (name, text, notes = []) => {
     const target = await saveFileDialog(name, SDF);
     if (!target) return;
     await writeFile(target.ref, target.name, text, SDF);
-    flash(`Saved ${target.name}.`);
+    flash([`Saved ${target.name}.`, ...notes].join(' '), notes.length ? 8000 : 3500);
   },
   fileName: () => { const t = ws.mainOf(ws.active); return t.ref.kind === 'path' ? t.ref.path : ''; },
   location: () => libraryLocation(),
@@ -8695,7 +8762,7 @@ const refsBox = new RefsBox({
   library: () => libraryRefs.refs(),
   tick: (ref, on) => { const d = deckNow(); if (d?.current) d.tickRef(d.index, ref, on); },
   cite: (ref) => citeHere(ref),
-  setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation style'); } },
+  setStyle: (style) => { const d = deckNow(); if (d) { const cur = d.settings.refs ?? { list: [] }; const { options: _o, ...rest } = cur; void _o; d.setRefs({ ...rest, style }, 'Citation Style'); } },
   addFromLibrary: () => void referencesWindow.open(),
   addWithZotero: () => void zoteroSlides('addEditCitation'),
   look: () => void slideReferences(),
@@ -8852,7 +8919,7 @@ async function insertReference(): Promise<void> {
   const area = slideContentArea();
   const w = area ? (area.x2 - area.x1) * 0.8 : doc.style.bondLength * 24;
   let id = -1;
-  doc.edit(got.refs.length === 1 ? 'Insert reference' : 'Insert references', () => {
+  doc.edit(got.refs.length === 1 ? 'Insert Reference' : 'Insert References', () => {
     id = doc.addCaption({ x: c.x - w / 2, y: c.y, runs: runs.map((r) => ({ ...r, ...(r.text === '\n' ? {} : { size }) })), justify: 'left', wrap: w }).id;
   });
   editor.changed();
@@ -8932,7 +8999,7 @@ function placePicture(bytes: Uint8Array, mime: string, at: { x: number; y: numbe
   const w = px.w * k, h = px.h * k;
   const c = at ?? pasteCentre();
   let made: Shape | null = null;
-  doc.edit('Insert picture', () => {
+  doc.edit('Insert Picture', () => {
     made = doc.addShape({ kind: 'picture', x1: c.x - w / 2, y1: c.y - h / 2, x2: c.x + w / 2, y2: c.y + h / 2, src: dataUrl(bytes, mime), px });
   });
   editor.sel = { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([made!.id]) };
@@ -9108,7 +9175,7 @@ async function formatPicture(): Promise<void> {
   const here = sameDrawing('The picture format', 'applied');
   const got = await pictureFormat({ src: p.src!, fx: p.fx, crop: p.crop, w: Math.abs(p.x2 - p.x1), h: Math.abs(p.y2 - p.y1), count: pics.length });
   if (!got || here.left()) return;
-  doc.edit('Picture format', () => {
+  doc.edit('Picture Format', () => {
     for (const x of pics) doc.updateShape(x.id, { fx: got.fx && structuredClone(got.fx) });
     if (got.crop) {
       const c = got.crop;
@@ -9153,7 +9220,7 @@ async function removeWhite(ids: number[]): Promise<void> {
     }
   }
   if (!done.length || here.left()) return;
-  doc.edit('Remove white', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
+  doc.edit('Remove White Background', () => { for (const d of done) doc.updateShape(d.id, { src: d.src }); });
   editor.changed();
 }
 
@@ -9242,7 +9309,7 @@ async function drawingStyleDialog(): Promise<void> {
     file.ed.update(changed, 'Drawing Style');
     docMode?.fontsChanged();
   } else {
-    doc.edit(`Drawing style: ${next.name}`, () => applyStyle(doc, next, got.how));
+    doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, next, got.how));
     editor.changed();
   }
   flash(`Structures are now drawn in ${next.name}${got.forNew ? `, and new ${STYLE_KINDS[mode].plural} will start in it` : ''}.`, 4000);
@@ -9338,7 +9405,7 @@ function showMasterView(opened = false): void {
   document.body.classList.toggle('master-view', on);
   if (renderer.outlinePlaceholders !== on) { renderer.outlinePlaceholders = on; renderer.repaintAll(); }
   // the side panel takes room from the slide: it fits again
-  if (was !== on) requestAnimationFrame(() => { resize(); editor.fit(); });
+  if (was !== on) requestAnimationFrame(() => { resize(); editor.fit(); document.dispatchEvent(new Event('chrome-moved')); });
   const tab = document.querySelector<HTMLElement>('#ribbon [data-sl-tab="master"]');
   if (tab && tab.hidden === on) {
     tab.hidden = !on;
@@ -9356,6 +9423,8 @@ function showMasterView(opened = false): void {
     },
   });
   masterPanel.refresh();
+  // (a shape's typing hint belongs to Normal view: the Sorter and Notes Page show slide status instead)
+  if (ws.active.mode === 'slides' && (!geoHintOn || slideViewNow() !== 'normal')) showToolStatus();
   if (!d) return;
   const def = d.pageLayout();
   const caps = [...doc.captions.values()];
@@ -9794,12 +9863,12 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
 }
 
 /** Insert > Slides > Header & Footer (Date & Time, Slide Number): the slides', notes pages' and handouts' header and footer. */
-async function headerFooter(tab: 'slide' | 'notes' = 'slide'): Promise<void> {
+async function headerFooter(tab: 'slide' | 'notes' = 'slide', date = false): Promise<void> {
   const d = deckNow();
   if (!d?.current || ws.active.mode !== 'slides') return;
   finishTyping();
   const ix = pickedSlides();
-  const got = await editHeaderFooter(d.master, d.current, ix.length, tab);
+  const got = await editHeaderFooter(d.master, d.current, ix.length, tab, date);
   if (!got || deckNow() !== d) return;
   applyHeaderFooter(d, got, ix);
 }
@@ -9879,7 +9948,13 @@ async function batchConvert(): Promise<void> {
   const taken = (name: string) => pathExists(inFolder(name));
   const out: { stem: string; bytes: Uint8Array }[] = [];
   const lines: string[] = [];
-  let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, smiName = 'converted.smi';
+  let failed = 0, empty = 0, done = 0, flatFailed = 0, missedPictures = 0, leftOut = 0, smiName = 'converted.smi';
+  // (what had to change for a format to hold a drawing, each said once with the structures it happened to)
+  const changed = new Map<string, number>();
+  // (each molfile written, so what it holds differently from its drawing can be said)
+  const mols: MolNoteSource[] = [];
+  // (the files' atom lists and query bonds, said as opening them says them)
+  const query: QueryCounts = {};
   const enc = new TextEncoder();
   flash('Converting…');
   for (const f of files) {
@@ -9887,6 +9962,8 @@ async function batchConvert(): Promise<void> {
     try { got = await readBatchFile(f.name, f.bytes, deps); } catch { failed++; continue; }
     failed += got.failed;
     flatFailed += got.flatFailed;
+    leftOut += got.leftOut;
+    addQueryCounts(query, got.query);
     for (const it of got.items) {
       if (format === 'smi') {
         const line = await smilesLine(it, deps);
@@ -9894,7 +9971,9 @@ async function batchConvert(): Promise<void> {
         continue;
       }
       let data: Uint8Array | string | null;
-      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }); } catch { failed++; continue; }
+      const told: string[] = [];
+      try { data = await writeBatchItem(it, format, Math.max(30, Math.min(2400, Number(v.dpi) || 300)), keepDrawingInPictures, (n) => { missedPictures += n; }, told, mols); } catch { failed++; continue; }
+      for (const t of told) changed.set(t, (changed.get(t) ?? 0) + 1);
       if (data === null) { empty++; continue; }
       const bytes = typeof data === 'string' ? enc.encode(data) : data;
       if (folder) {
@@ -9905,9 +9984,8 @@ async function batchConvert(): Promise<void> {
       done++;
     }
   }
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : ''].filter(Boolean).join('; ');
-  // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
-  if (!done) { flash(`Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, 8000); return; }
+  const tally = { done, where: '', format, failed, empty, flatFailed, missedPictures, leftOut, changed, mols, query };
+  if (!done) { flash(batchSummary(tally).text, 8000); return; }
   try {
     if (format === 'smi') {
       const text = lines.join('\n') + '\n';
@@ -9923,7 +10001,8 @@ async function batchConvert(): Promise<void> {
     return;
   }
   const where = format === 'smi' ? (folder ? smiName : zipTarget!.name) : folder ? baseName(folder) : zipTarget!.name;
-  flash(`Converted ${done} structure${done === 1 ? '' : 's'} into ${where}${notes ? ` (${notes})` : ''}.`, notes ? 8000 : 4000);
+  const said = batchSummary({ ...tally, where });
+  flash(said.text, said.notes ? 8000 : 4000);
 }
 const batchChoices = { format: 'cdxml', dpi: '300', to: 'folder' };
 
@@ -9982,7 +10061,8 @@ async function exportMolfile(): Promise<void> {
   const { atoms: ids, species } = chemistryInSelection();
   if (!ids.length && !species.length) { flash('There is no structure to export.'); return; }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
-  const { molblock, unknownLabels, v3000Because } = molfileToSave(doc, ids, '', { species });
+  const ex = molfileToSave(doc, ids, '', { species });
+  const { molblock } = ex;
   const target = await saveFileDialog(withExtension(ws.active.name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   try {
@@ -9991,8 +10071,8 @@ async function exportMolfile(): Promise<void> {
     await showError(`Could not save ${target.name}: ${String(e)}`);
     return;
   }
-  const left = unknownLabels.length ? ` (kept as text, not read as chemistry: ${unknownLabels.join(', ')})` : '';
-  flash(`Saved ${target.name}${left}${v3000Note(v3000Because)}`);
+  const said = molfileNote(`Saved ${target.name}`, ex);
+  flash(said, said === `Saved ${target.name}.` ? 3500 : 8000);
 }
 
 /**
@@ -10886,7 +10966,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     const d = activeStructureDoc();
     if (!d) { flash('Select a cell with a structure in it.'); return; }
     const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
-    return copyText(ex.molblock, `Copied as molfile text${v3000Note(ex.v3000Because)}.`);
+    return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
   'copy-cdxml': () => {
     const d = activeStructureDoc();
@@ -10897,7 +10977,8 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     const d = activeStructureDoc();
     const svg = d && (await drawingSvgToShare(d, null))?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
-    return copySvg(svg).then(flash);
+    // (a structure in a cell has no picture command to name)
+    return copySvg(svg, null).then(flash);
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -12679,7 +12760,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     if (!d) { flash('Click a structure first, then Copy as Molfile Text.'); return; }
     const ex = molfileToSave(d, [...d.atoms.keys()], '', { species: allSpecies(d) });
-    return copyText(ex.molblock, `Copied as molfile text${v3000Note(ex.v3000Because)}.`);
+    return copyText(ex.molblock, molfileNote('Copied as molfile text', ex));
   },
   'copy-cdxml': () => {
     const d = pickedFigureDoc();
@@ -12690,7 +12771,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const d = pickedFigureDoc();
     const svg = d ? (await drawingSvgToShare(d, null))?.svg : pickedFigureSvg();
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
-    return copySvg(svg).then(flash);
+    // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
+    return copySvg(svg, null).then(flash);
   },
   'paste-smiles': async () => {
     let text = '';
@@ -12773,7 +12855,7 @@ async function drawingAltText(): Promise<boolean> {
     const here = sameDrawing('The alt text', 'saved');
     const got = await askAltText(p.chart ? 'chart' : p.math ? 'equation' : p.video ? (p.video.audio ? 'sound' : 'video') : 'picture', p.alt);
     if (got === null || here.left() || !doc.shapes.has(p.id)) return false;
-    doc.edit('Alt text', () => doc.updateShape(p.id, { alt: got || undefined }));
+    doc.edit('Alt Text', () => doc.updateShape(p.id, { alt: got || undefined }));
     editor.changed();
     return true;
   }
@@ -12856,7 +12938,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
         return fig ? preflight(fig.items, fig.box, r.journal, r.size.id, r.how) : null;
       };
       // all the steps are one undo
-      const label = { fit: 'Make it fit', text: 'Enlarge small text', lines: 'Thicken thin lines', fonts: 'Change fonts to Arial', style: 'Drawing style' }[issue.fix ?? 'style'];
+      const label = { fit: 'Make It Fit', text: 'Enlarge Small Text', lines: 'Thicken Thin Lines', fonts: 'Change Fonts to Arial', style: 'Drawing Style' }[issue.fix ?? 'style'];
       const done = doc.edit(label, () => fixUntilDone(issue, apply, again));
       if (done && issue.fix === 'fit') flash(`Scaled to ${Math.round(scaled * 100)} % to fit ${r.size.name.replace(/ \(.*/, '').toLowerCase()}. Text in captions keeps its size.`, 6000);
       if (done) editor.changed();
@@ -12870,7 +12952,7 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       finishTyping();
       const deck = deckNow();
       if (deck) deck.setDrawingStyle({ ...next }, 'restyle');
-      else { doc.edit(`Drawing style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle')); editor.changed(); }
+      else { doc.edit(`Drawing Style: ${next.name}`, () => applyStyle(doc, { ...next }, 'restyle')); editor.changed(); }
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
@@ -13126,7 +13208,7 @@ function shapeStyles(at?: { left: number; bottom: number }): void {
     const shapes = pickedGeo();
     finishTyping();
     const { textColor, ...patch } = stylePatch(look, c);
-    doc.edit('Shape style', () => {
+    doc.edit('Shape Style', () => {
       for (const s of shapes) {
         const text = s.text && { ...s.text, runs: s.text.runs.map((r) => ({ ...r, color: textColor })) };
         doc.updateShape(s.id, { ...patch, ...(text ? { text } : {}) });
@@ -13179,7 +13261,7 @@ async function shapePictureFill(): Promise<void> {
   if (!/^image\/(png|jpeg|gif)$/.test(p.mime)) { flash('A shape can be filled with a PNG, JPEG or GIF picture.'); return; }
   finishTyping();
   const picFill = { src: dataUrl(p.bytes, p.mime), px: imageSize(p.bytes, p.mime) ?? { w: 100, h: 100 } };
-  doc.edit('Picture fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill, filled: true }); });
+  doc.edit('Picture Fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill, filled: true }); });
   editor.changed();
 }
 
@@ -13187,7 +13269,7 @@ async function shapePictureFill(): Promise<void> {
 function shapeNoPictureFill(): void {
   const shapes = pickedGeo().filter((s) => s.picFill);
   if (!shapes.length) { flash('None of the selected shapes has a picture fill.'); return; }
-  doc.edit('Picture fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill: undefined }); });
+  doc.edit('Picture Fill', () => { for (const s of shapes) doc.updateShape(s.id, { picFill: undefined }); });
   editor.changed();
 }
 
@@ -13196,7 +13278,7 @@ function setPictureStyle(look: PictureLook | undefined): boolean {
   const pics = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'picture');
   if (!pics.length) { flash(WHY.picture); return false; }
   finishTyping();
-  doc.edit('Picture style', () => { for (const p of pics) doc.updateShape(p.id, { look: look && { ...look } }); });
+  doc.edit('Picture Style', () => { for (const p of pics) doc.updateShape(p.id, { look: look && { ...look } }); });
   // drawn again and marked unsaved, as every other change is (review F027)
   editor.changed();
   return true;
@@ -13471,7 +13553,7 @@ const COMMANDS: Record<string, () => unknown> = {
     const d = deckNow();
     if (!d) return;
     const s = d.settings.show ?? defaultShow();
-    d.setSettings({ ...d.settings, show: { ...s, noNarration: s.noNarration ? undefined : true } }, s.noNarration ? 'Play Narrations' : 'Show without Narration');
+    d.setSettings({ ...d.settings, show: { ...s, noNarration: s.noNarration ? undefined : true } }, s.noNarration ? 'Play Narrations' : 'Show Without Narration');
     showSlideState();
   },
   'header-footer': () => void headerFooter(),
@@ -13494,7 +13576,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'add-to-compound-library': () => void addToCompoundLibrary(),
   'library-location': () => void libraryLocation(),
   'find-structure-files': () => findStructureInFiles(),
-  'insert-date-time': () => void headerFooter(),
+  'insert-date-time': () => void headerFooter('slide', true),
   'insert-slide-number': () => void headerFooter(),
   cut: () => cut(),
   copy: () => copy(),
@@ -13638,14 +13720,7 @@ const COMMANDS: Record<string, () => unknown> = {
   about: () => void appVersion().then((v) => ask('About Chemweave', [], {
     ok: 'Close',
     noCancel: true,
-    note: `${STAGE_NOTE} Version ${v === 'web' ? 'for the browser' : v} (${STAGE.toLowerCase()}). Free software under the GNU General Public License, version 3: `
-      + 'see the license and the source on GitHub (github.com/nathanohare/Chemweave). '
-      + 'It includes open-source software and data, each credited with its license in THIRD-PARTY-NOTICES.md there. '
-      + 'Contains information from nmrshiftdb2 (www.nmrshiftdb.org), which is made available here under the nmrshiftdb2 Database License; '
-      + 'contains data from NMRexp (CC BY 4.0), DOI 10.5281/zenodo.17296666. '
-      + 'ChemDraw is a trademark of Revvity Signals Software, Inc. '
-      + 'Microsoft, Word, Excel, PowerPoint and Office are trademarks of the Microsoft group of companies. '
-      + 'Chemweave was formerly called Chem Illustrator, and is not made by, connected with or endorsed by Revvity or Microsoft.',
+    body: aboutBody(v, openWebPage),
   })),
   'report-problem': () => feedback.open('problem'),
   'copy-diagnostics': () => copyText(diagnosticsText(), 'Copied the diagnostics: paste them into a bug report or message.'),
@@ -13675,7 +13750,8 @@ const COMMANDS: Record<string, () => unknown> = {
   'toolbox-biopolymers': () => { contextBoxes.byHand('biopolymers'); },
   'toolbox-perspective': () => { contextBoxes.byHand('perspective'); },
   // the panel taken out as a toolbox folds up to its title bar; at the right it folds to a strip
-  'fold-side': () => foldSide(!sideIsFolded()),
+  // (an empty floating panel hidden until something is selected counts as closed: the command shows it)
+  'fold-side': () => foldSide(!sideIsFolded() && !sideHiddenEmpty()),
   'customize-toolbox': () => openCustomToolbox(),
   'customize-quick-bar': () => quickBar?.edit(),
   'customize-ribbon': () => ribbonEditor.open(RIBBON_OF_MODE[ws.active.mode]),
@@ -14822,8 +14898,8 @@ splitInsert.addEventListener('click', async () => {
     const pick = await askStereoGroups(doc, part, 'inserted').catch(() => 'renumber' as const);
     if (pick === 'cancel' || here.left()) return;
     const keep = pick === 'keep';
-    doc.edit('Insert structure', () => {
-      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert structure', keep);
+    doc.edit('Insert Structure', () => {
+      editor.sel = insertDrawing(doc, part, pasteCentre(), 'Insert Structure', keep);
       editor.placeClear(placingPage());
     });
     editor.changed();
@@ -15827,13 +15903,16 @@ async function generalPreferences(): Promise<void> {
   const r = await ask('General', [
     { name: 'hStart', label: 'Startup and new files', type: 'heading', value: '', sec: 'startup',
       help: 'The template window opens over each new blank file; click outside it to start with a blank page.' },
-    { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView) },
-    ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the welcome card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff) }]),
+    { name: 'startView', label: 'Show the Start screen when Chemweave opens', type: 'checkbox', value: String(startView),
+      help: 'Opens the Start screen with recent files and blank file options (Canvas, Document, Presentation, Spreadsheet, Design).' },
+    ...(isTauri() ? [] : [{ name: 'welcome', label: 'Show the Welcome quick-start tips card when Chemweave opens', type: 'checkbox' as const, value: String(!welcomeOff),
+      help: 'Shows a floating card with basic drawing tips, keyboard shortcuts and a link to the user guide.' }]),
     { name: 'tplDocument', label: 'Show templates when creating new documents', type: 'checkbox', value: String(templatesOnNew.document) },
     { name: 'tplSheet', label: 'Show templates when creating new spreadsheets', type: 'checkbox', value: String(templatesOnNew.sheet) },
     { name: 'tplSlides', label: 'Show templates when creating new presentations', type: 'checkbox', value: String(templatesOnNew.slides) },
     { name: 'hSafety', label: 'Editing safety and collaboration', type: 'heading', value: '', sec: 'safety' },
-    { name: 'ask', label: 'Confirm before changing all structures when nothing is selected', type: 'checkbox', value: String(askWholeDrawing) },
+    { name: 'ask', label: 'Confirm changes to all structures', type: 'checkbox', value: String(askWholeDrawing),
+      help: 'Ask for confirmation before changing all structures when nothing is selected.' },
     { name: 'reviewer', label: 'User name for tracked changes', value: reviewAuthor() },
     ...(canUpdate ? [
       { name: 'hUpdates', label: 'Software updates', type: 'heading' as const, value: '', sec: 'updates' },
@@ -16862,8 +16941,10 @@ function openText(text: string, name: string): ReadStats | null {
     const total = performance.now() - t0;
     lastStats = stats;
     lastOpen = `${name}: opened and drawn in ${total.toFixed(0)} ms (read ${stats.parseMs.toFixed(0)} ms, build ${stats.buildMs.toFixed(0)} ms, first paint ${renderer.lastSceneMs.toFixed(0)} ms)`;
-    const sk = Object.entries(stats.skipped).map(([k, v]) => `${v} ${k}`).join(', ');
-    flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}`);
+    const sk = skippedText(stats.skipped);
+    // (with the reading's notes, as opening the file from File ▸ Open says them: a variable attachment moved, say)
+    const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
+    flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`, notes ? 9000 : undefined);
     (window as any).__lastOpenMs = total;
     updatePanels();
     return stats;
@@ -16880,7 +16961,7 @@ function stressTest(n: number): void {
   const t0 = performance.now();
   const L = doc.style.bondLength;
   const cols = Math.ceil(Math.sqrt(n));
-  doc.edit('Stress test', () => {
+  doc.edit('Stress Test', () => {
     for (let i = 0; i < n; i++) {
       const cx = (i % cols) * L * 9, cy = Math.floor(i / cols) * L * 7;
       const ring = placeRing(doc, freeRing({ x: cx, y: cy }, 6, L), { aromatic: true });
@@ -16945,7 +17026,7 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const all = [...frag].map((id) => doc.atoms.get(id)!);
   const box = { x1: Math.min(...all.map((a) => a.x)) - size * 0.5, y1: Math.min(...all.map((a) => a.y)) - size * 0.5, x2: Math.max(...all.map((a) => a.x)) + size * 0.5, y2: Math.max(...all.map((a) => a.y)) + size * 0.5 };
   const places = captionPlaces(p, q, pieces.map((x) => x.c), pieces.map((x) => x.w), size, box);
-  doc.edit('Mass fragmentation', () => {
+  doc.edit('Mass Fragmentation', () => {
     doc.addShape({ kind: 'line', dashed: true, x1: p.x, y1: p.y, x2: q.x, y2: q.y });
     pieces.forEach((x, i) => doc.addCaption({ x: places[i].x, y: places[i].y, runs: x.runs, justify: 'left' }));
   });
@@ -17231,7 +17312,7 @@ $('#analysis-body').addEventListener('click', (e) => {
   const atoms = [...frag].map((id) => doc.atoms.get(id)).filter((a): a is Atom => !!a);
   if (!atoms.length) return;
   const x = Math.min(...atoms.map((a) => a.x)), y = Math.max(...atoms.map((a) => a.y)) + doc.style.bondLength * 1.2;
-  doc.edit(kind === 'formula' ? 'Analysis caption' : kind === 'hrms' ? 'HRMS text' : 'Elemental analysis text', () => {
+  doc.edit(kind === 'formula' ? 'Analysis Caption' : kind === 'hrms' ? 'HRMS Text' : 'Elemental Analysis Text', () => {
     // long lines wrap to the structure's width (or about 15 bond lengths, if wider)
     const w = Math.max(Math.max(...atoms.map((a) => a.x)) - x, doc.style.bondLength * 15);
     doc.addCaption({ x, y, runs, justify: 'left', ...(kind === 'formula' ? {} : { wrap: w }) });
@@ -17619,7 +17700,7 @@ async function setRepeatGroup(): Promise<void> {
   });
   if (!got || here.left()) return;
   const text = got.text.trim();
-  doc.edit('Repeat brackets', () => {
+  doc.edit('Repeat Brackets', () => {
     for (const s of br) if (s.repeat && s.id !== closing.id) doc.updateShape(s.id, { repeat: undefined });
     doc.updateShape(closing.id, { repeat: text || undefined });
   });
@@ -17643,7 +17724,7 @@ async function rGroupTable(): Promise<void> {
   const root = editor.sel.atoms.size ? [...editor.sel.atoms][0] : editor.lastEdited;
   if (root === null || !doc.atoms.has(root)) { flash('Select a structure with R groups (R1, R2, X…) first.'); return; }
   const ids = [...doc.fragmentOf(root)];
-  const groups = rGroupsOf(doc, ids);
+  const groups = rGroupsOf(doc, ids, true);
   if (!groups.length) { flash('This structure has no R groups. Type R1, R2… (or R, X, Ar) as atom labels where the groups go.'); return; }
   const labels = groups.map((g) => g.label);
   // the compounds as a grid, one row each (G5-10); the rows kept from last time when the R groups match
@@ -17863,7 +17944,7 @@ function toggleStereoLabels(): void {
     return;
   }
   const show = ![...labelled, ...labelledB].every((x) => x.showStereo || x.stereoLabel);
-  doc.edit(show ? 'Show stereo labels' : 'Hide stereo labels', () => setStereoShown(doc, atoms, bonds, show));
+  doc.edit(show ? 'Show Stereo Labels' : 'Hide Stereo Labels', () => setStereoShown(doc, atoms, bonds, show));
   editor.changed();
   const n = labelled.length + labelledB.length;
   flash(show ? `Showing ${n} stereo label${n === 1 ? '' : 's'}.` : `Hid ${n} stereo label${n === 1 ? '' : 's'}.`);
@@ -17985,7 +18066,7 @@ function updateWarnings(): void {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#warnings-body .w-ignore')) {
     b.addEventListener('click', () => {
       const g = shown[Number(b.dataset.i)];
-      doc.edit(g.items.length > 1 ? 'Ignore warnings' : 'Ignore warning', () => {
+      doc.edit(g.items.length > 1 ? 'Ignore Warnings' : 'Ignore Warning', () => {
         for (const w of g.items) {
           if (w.kind === 'atom') doc.updateAtom(w.id, { ignoreWarnings: true });
           else if (w.kind === 'bond') doc.updateBond(w.id, { ignoreWarnings: true });
@@ -17996,7 +18077,7 @@ function updateWarnings(): void {
     });
   }
   $('#w-unignore')?.addEventListener('click', () => {
-    doc.edit('Show ignored warnings', () => {
+    doc.edit('Show Ignored Warnings', () => {
       for (const id of checks.atoms.keys()) if (doc.atoms.get(id)?.ignoreWarnings) doc.updateAtom(id, { ignoreWarnings: false });
       for (const id of checks.bonds.keys()) if (doc.bonds.get(id)?.ignoreWarnings) doc.updateBond(id, { ignoreWarnings: false });
       for (const c of doc.captions.values()) if (c.ignoreWarnings) doc.updateCaption(c.id, { ignoreWarnings: undefined });
@@ -18208,7 +18289,7 @@ stylePanel.onEditMedia = (id) => void editMediaShape(id);
 stylePanel.pickShape = (anchor, pick) => shapeMenu.show(anchor, 'Click a shape: the one selected changes to it, keeping its size, colors and text.', pick);
 stylePanel.onEditEquation = (id) => void editEquationShape(id);
 stylePanel.onEquationColour = (ids, color) => {
-  doc.edit('Equation color', () => {
+  doc.edit('Equation Color', () => {
     for (const id of ids) {
       const s = doc.shapes.get(id);
       if (!s?.math) continue;
@@ -18232,7 +18313,7 @@ stylePanel.bracketPartner = { state: () => editor.bracketPartnerState(), toggle:
 function tieCaptions(ids: number[], to: Set<number> | null = null): void {
   const m = editor.measure();
   let n = 0;
-  doc.edit('Link text to structure', () => {
+  doc.edit('Link Text to Structure', () => {
     for (const id of ids) {
       const c = doc.captions.get(id);
       if (!c) continue;
@@ -18267,7 +18348,7 @@ function unlinkText(): boolean {
   const ids = new Set([...editor.sel.captions].filter((id) => doc.captions.get(id)?.attach));
   for (const c of doc.captions.values()) if (c.attach?.atoms.some((a) => editor.sel.atoms.has(a))) ids.add(c.id);
   if (!ids.size) return false;
-  doc.edit('Unlink text', () => { for (const id of ids) doc.updateCaption(id, { attach: undefined }); });
+  doc.edit('Unlink Text', () => { for (const id of ids) doc.updateCaption(id, { attach: undefined }); });
   editor.changed();
   return true;
 }
@@ -18422,13 +18503,14 @@ function bondFromMenu(name: string): boolean {
   const bonds = menuBonds();
   if (!bonds.length) return false;
   const [kind, a, b2] = name.split(':');
-  doc.edit('Bond type', () => {
+  doc.edit('Bond Type', () => {
     for (const b of bonds) {
       if (kind === 'bond-line2') doc.updateBond(b.id, { line2: a === 'plain' ? undefined : a as Bond['line2'] });
       else if (kind === 'bond-pos') doc.updateBond(b.id, { dpos: a as Bond['dpos'] });
       else {
         const order = Number(a), display = b2 as BondDisplay;
-        doc.updateBond(b.id, { order, display, ...(order !== 2 ? { line2: undefined } : {}), ...(order !== b.order ? { dpos: 'auto' as const } : {}) });
+        doc.updateBond(b.id, { order, display, ...(order !== b.order ? { dpos: 'auto' as const } : {}) });
+        dropSecondLine(doc, b.id);
         straightenAt(doc, b.id);
       }
     }
@@ -18483,7 +18565,7 @@ function arrowFromMenu(name: string): boolean {
     : kind === 'head' ? { headType: v as Arrow['headType'] }
     : kind === 'nogo' ? (on((a) => a.noGo && (a.noGoKind ?? 'cross') === v) ? { noGo: false, noGoKind: undefined } : { noGo: true, noGoKind: v === 'hash' ? 'hash' : undefined })
     : { dipole: on((a) => !!a.dipole) ? undefined : true };
-  doc.edit(kind === 'nogo' ? 'No-go arrow' : kind === 'dipole' ? 'Dipole arrow' : kind === 'head' ? 'Arrowhead shape' : 'Arrow line', () => {
+  doc.edit(kind === 'nogo' ? 'No-Go Arrow' : kind === 'dipole' ? 'Dipole Arrow' : kind === 'head' ? 'Arrowhead Shape' : 'Arrow Line', () => {
     for (const a of arrows) doc.updateArrow(a.id, patch);
   });
   editor.changed();
@@ -19224,7 +19306,7 @@ const compareBtn = document.createElement('button');
 compareBtn.type = 'button';
 compareBtn.className = 'structure-more compare-original-btn';
 compareBtn.innerHTML = `${commandIcon('compare-original') ?? ''}<span>Compare<br>Original</span>`;
-compareBtn.title = 'Compare with Original: the picture this structure was made from and the structure, side by side (click again to close). Right-click the structure to revert to the picture';
+compareBtn.title = 'Compare with Original: the picture this structure was made from and the structure, side by side (choose it again to close). Right-click the structure to revert to the picture';
 compareBtn.setAttribute('aria-label', 'Compare with Original');
 compareBtn.addEventListener('click', () => { if (ws.active.mode === 'document') docMode?.run('compare-original'); });
 $('#dock-left').prepend(makeEditableBtn, convertBtn, compareBtn, structureStart, ...structureRail, railFold);
@@ -19293,6 +19375,7 @@ const sideSections = new SideSections(sideContent, {
   mode: () => ws.active.mode,
   get: (mode) => toolboxState.sideLayout?.[mode] ?? {},
   set: (mode, layout) => { toolboxState = { ...toolboxState, sideLayout: { ...toolboxState.sideLayout, [mode]: layout } }; storeSettings(); },
+  shown: () => { if (toolboxesBuilt) toolboxes.keepOnScreen(); },
 });
 
 /** The highlight looks as buttons: one click gives the selection that look. */
@@ -19736,7 +19819,10 @@ function tickToolboxes(): void {
 /** Show the side panel folded or open as the mode showing has it, and its arrow to match. */
 function placeSidePanel(): void {
   const folded = sideIsFolded();
-  $('.toolbox[data-id="details"]')?.classList.toggle('collapsed', folded);
+  const box = $('.toolbox[data-id="details"]');
+  const opening = !!box?.classList.contains('collapsed') && !folded;
+  box?.classList.toggle('collapsed', folded);
+  if (opening && toolboxesBuilt) toolboxes.keepOnScreen();
   const fold = sideFold();
   fold.textContent = '×';
   fold.title = 'Close the side panel (Ctrl+Alt+B, or the panel button at the bottom right, opens it again)';
@@ -19752,12 +19838,22 @@ const narrowWindow = () => innerWidth < NARROW_WINDOW;
 let narrowOpen = false;
 
 /** The side panel is folded away in the mode showing (each mode keeps its own choice), or the window is narrow. */
+/** The floating side panel is open but hidden, having nothing to show (and not opened on purpose). */
+function sideHiddenEmpty(): boolean {
+  const box = $('.toolbox[data-id="details"]');
+  return !!box?.classList.contains('floating') && box.classList.contains('ss-empty') && !box.classList.contains('ss-asked');
+}
+
 function sideIsFolded(): boolean {
   return sideFolded(toolboxState, ws.active.mode) || (narrowWindow() && !narrowOpen);
 }
 
 /** Fold or open the side panel. In a narrow window that lasts until it widens; otherwise it is kept for the mode. */
 function foldSide(fold: boolean): void {
+  // (opened on purpose: an empty floating panel shows its bare header until it next has content and
+  // loses it, rather than seeming to ignore the command)
+  const box = $('.toolbox[data-id="details"]');
+  if (!fold) box?.classList.add('ss-asked');
   if (narrowWindow()) {
     narrowOpen = !fold;
     if (!fold && sideFolded(toolboxState, ws.active.mode)) { toolboxes.setSideCollapsed(ws.active.mode, false); requestAnimationFrame(() => motionEnter(document.querySelector('.toolbox[data-id="details"]:not(.collapsed)'), 'slide-in-right', 'large')); return; }
@@ -19913,7 +20009,7 @@ ribbonLive.install();
 // right-click a ribbon's tabs (or a group's name) to customize it
 function ribbonContextMenu(mode: string, el: HTMLElement): void {
   el.addEventListener('contextmenu', (e) => {
-    if (!(e.target as Element).closest('.rb-tabs, .rb-label')) return;
+    if (!(e.target as Element).closest('.rb-tabs, .rb-label, .rb-fold-btn')) return;
     e.preventDefault();
     showContextMenu(e.clientX, e.clientY, [
       { cmd: 'customize-ribbon', label: 'Customize the Ribbon…' },
@@ -20054,7 +20150,7 @@ function commandItems(): CommandItem[] {
   }
   for (const p of recentFiles) {
     const { name, folder } = recentLabel(p);
-    out.push({ id: `recent:${p}`, label: `Open ${name}`, place: folder, more: 'recent file', run: () => void openRecent(p) });
+    out.push({ id: `recent:${p}`, label: `Open ${name}`, place: folder, placeTip: p.startsWith('handle:') ? undefined : p, more: 'recent file', run: () => void openRecent(p) });
   }
   for (const p of SETTINGS_PAGES) out.push({ id: `set:${p.id}`, label: `${p.title} settings`, place: 'Settings', more: p.words, run: () => settingsWindow.open(p.id) });
   // the User Guide's sections, once its pages have loaded (the first search starts that)
@@ -20116,7 +20212,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   // Group 1: General and Typing
   {
     id: 'general', group: 'General and Typing', title: 'General',
-    words: 'startup start screen welcome card new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
+    words: 'startup start screen welcome card quick-start tips new files templates show templates confirm ask whole page tracked changes reviewer user name updates update channel stable latest backup back up copy move settings file export import',
     open: generalPreferences,
     reset: () => resetSettingsKeys(['startView', 'welcomeOff', 'templatesOnNew', 'askWholeDrawing', 'reviewName', 'updateCheck', 'updateChannel']),
   },
@@ -20127,7 +20223,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
     reset: () => resetSettingsKeys(['chemTyping', 'autoChemRules', 'stereoItalic', 'boldNumbers', 'autoLinks', 'linkCtrlClick', 'spellCheck', 'chemCheck', 'chemCheckRules', 'replacements', 'dictionary', 'enterFinishesText', 'superscriptR', 'superscriptRText']),
   },
   {
-    id: 'hotkeys', group: 'General and Typing', title: 'Keyboard Shortcuts',
+    id: 'hotkeys', group: 'General and Typing', wide: true, title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
     open: () => hotkeysDialog.open(), wide: true,
     reset: () => resetSettingsKeys(['hotkeys', 'keepHotspotOnBond', 'stickyHotspot']),
@@ -20745,8 +20841,7 @@ async function pageSetup(): Promise<void> {
   const got = await ask('Page Setup', [
     { name: 'paper', label: 'Paper', value: !p ? 'none' : paper?.name ?? 'custom', options: [...PAPER.map((x) => ({ value: x.name, label: x.label })), { value: 'custom', label: 'Custom Size' }, { value: 'none', label: 'No page (infinite canvas)' }] },
     { name: 'way', label: 'Orientation', value: land ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait' }, { value: 'landscape', label: 'Landscape' }] },
-    { name: 'w', label: 'Custom size: width (in)', value: String(Math.round(((p?.w ?? 540) + 72) / 72 * 100) / 100), type: 'number' },
-    { name: 'h', label: 'Custom size: height (in)', value: String(Math.round(((p?.h ?? 720) + 72) / 72 * 100) / 100), type: 'number' },
+    ...pageSizeFields(p?.w ?? 540, p?.h ?? 720, !p ? 'none' : paper?.name ?? 'custom'),
     { name: 'grow', label: 'Pages', value: !p || p.grow ? 'grow' : 'keep', options: [{ value: 'grow', label: 'Add pages as the drawing grows' }, { value: 'keep', label: 'Fixed number of pages (as in ChemDraw)' }] },
     { name: 'across', label: 'Pages across', value: String(count.across), type: 'number' },
     { name: 'down', label: 'Pages down', value: String(count.down), type: 'number' },
@@ -21081,7 +21176,7 @@ diagramPane = new DiagramPane({
       // (leaving the slide or tab while the structure is drawn keeps it, as Done does: it is then not
       // put in a diagram of the drawing showing, whose frame may have the same id)
       const here = sameDrawing('The diagram structure', 'changed');
-      const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for item ${line} (Diagram)`);
+      const got = await energyStructureHooks.edit(cur[String(line)] ?? null, `Structure for Item ${line} (Diagram)`);
       if (!got || here.left() || !editor.doc.shapes.get(frameId)?.diagram) return;
       const next = { ...cur };
       if (got.atoms.length) next[String(line)] = got;

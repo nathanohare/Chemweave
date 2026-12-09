@@ -5,8 +5,8 @@
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
 import { readCif, type CifBlock } from '../chem/cif';
-import { CrystalError, crystalTable, grow, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
+import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
@@ -36,6 +36,8 @@ export function crystalFromBlock(block: CifBlock): CrystalSpec {
     table: crystalTable(block).map(([, label, value]) => [label, value]),
     axes: s.orth.map((row) => row.map(r)) as M3,
     ...(g.complete ? {} : { partial: true }),
+    ...(s.atoms.length > MAX_ATOMS ? { unitAtoms: s.atoms.length } : {}),
+    ...(s.noSymmetry ? { noSymmetry: s.noSymmetry } : {}), ...(s.unreadOps ? { unreadOps: s.unreadOps } : {}),
   };
 }
 
@@ -87,7 +89,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
           </fieldset>
           <fieldset class="crystal-shown"><legend>Shown</legend><div class="crystal-parts"></div></fieldset>
         </div>
-        <div class="crystal-atoms">
+        <div class="crystal-atoms" hidden>
           <div class="crystal-atoms-head"><span data-info="Check an atom to label it, and choose where its label goes (Default: as Labels ▸ Position). Point at a row to find its atom in the drawing.">Atoms</span><span class="crystal-fill"></span><button type="button" class="link" data-act="atoms-all">All</button><button type="button" class="link" data-act="atoms-none">None</button></div>
           <input type="search" class="crystal-find" placeholder="Find (C1, N…)" aria-label="Find an atom" />
           <div class="crystal-atom-list" role="list"></div>
@@ -112,6 +114,19 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     // ---- the settings boxes
     const input = (n: string) => form.querySelector<HTMLInputElement>(`input[name=${n}]`)!;
     const show = () => {
+      const unavailable = !spec;
+      for (const fieldset of form.querySelectorAll<HTMLFieldSetElement>('.crystal-side fieldset')) {
+        fieldset.disabled = unavailable;
+        fieldset.title = unavailable ? 'Open a CIF file first' : '';
+      }
+      for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.crystal-atoms input, .crystal-atoms button')) {
+        control.disabled = unavailable;
+        control.title = unavailable ? 'Open a CIF file first' : '';
+      }
+      place.disabled = unavailable;
+      place.title = unavailable ? 'Open a CIF file first' : '';
+      canvas.tabIndex = unavailable ? -1 : 0;
+      if (unavailable) canvas.style.cursor = '';
       const v = spec?.view ?? { ...defaultView(), ...lastLook };
       form.querySelectorAll<HTMLInputElement>('input[name=style]').forEach((r) => (r.checked = r.value === v.style));
       $<HTMLSelectElement>('select[name=probability]').value = String(v.probability);
@@ -131,7 +146,8 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     const read = () => {
       if (!spec) return;
       const v = spec.view;
-      v.style = (form.querySelector<HTMLInputElement>('input[name=style]:checked')?.value as XView['style']) ?? 'ortep';
+      // (a stick, fill or wire view, which the window has no button for, stays as it is: none of the two buttons is on)
+      v.style = (form.querySelector<HTMLInputElement>('input[name=style]:checked')?.value as XView['style'] | undefined) ?? v.style;
       v.probability = Number($<HTMLSelectElement>('select[name=probability]').value) as XView['probability'];
       for (const k of ['hydrogens', 'colour', 'principal', 'labels'] as const) v[k] = input(k).checked;
       const ls = parseFloat(input('labelSize').value);
@@ -165,7 +181,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         box.append(l);
       };
       if (mols.length > 1) for (const m of mols) {
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m).map((a) => a.el))}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m))}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         });
       }
@@ -182,6 +198,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     let hot: string | null = null;
     const fillAtoms = () => {
       const list = $<HTMLElement>('.crystal-atom-list');
+      $<HTMLElement>('.crystal-atoms').hidden = !spec?.atoms.length;
       list.innerHTML = '';
       if (!spec) return;
       const s = spec;
@@ -274,7 +291,6 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, cw, ch);
-      place.disabled = !spec;
       if (!spec) {
         shown = [];
         ctx.fillStyle = '#6b6b6b';
@@ -284,9 +300,10 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         ctx.textAlign = 'start';
         return;
       }
-      const v = { ...spec.view, zoom: fittingZoom(spec, spec.view, size.w, size.h) };
-      // while dragging: the other labels stay where they were (placing them all takes a moment)
-      if (frozen) v.labelOffsets = { ...frozen, ...spec.view.labelOffsets };
+      // while dragging: the other labels stay where they were (placing them all takes a moment), in
+      // the fitting of the zoom too, which draws the labels itself (twice) and would place them afresh
+      const held: XView = frozen ? { ...spec.view, labelOffsets: { ...frozen, ...spec.view.labelOffsets } } : spec.view;
+      const v = { ...held, zoom: fittingZoom(spec, held, size.w, size.h) };
       shown = crystalShapes(spec, v);
       if (!frozen) { placedAt = {}; for (const t of shown) if (t.kind === 'text' && t.key) putOwn(placedAt, t.key, [t.centre![0] - t.anchor![0], t.centre![1] - t.anchor![1]]); lastFull = performance.now(); }
       // the page's box for the figure, fitted to the canvas, then magnified about its middle
@@ -389,7 +406,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         const heavy = spec.atoms.filter((a) => a.el !== 'H' && a.el !== 'D').length;
         const own = spec.atoms.filter((a) => a.own).length;
         const mols = new Set(spec.atoms.map((a) => a.mol)).size;
-        status.textContent = `${spec.atoms.length} atoms (${own} in the file, ${heavy} not hydrogen), ${mols} molecule${mols === 1 ? '' : 's'}.` + (spec.partial ? ' Stopped growing at 2000 atoms: a polymer or network.' : '');
+        // (an asymmetric unit cut short says how many atoms the file has, not only the ones shown)
+        const cut = crystalPartialNote(spec);
+        status.textContent = `${spec.atoms.length} atoms (${spec.unitAtoms ? `${spec.unitAtoms} in the file, ${own} of them shown` : `${own} in the file`}, ${heavy} not hydrogen), ${mols} molecule${mols === 1 ? '' : 's'}.` + (cut ? ` ${cut}` : '');
       } catch (err) {
         spec = null;
         status.textContent = err instanceof CrystalError ? err.message : 'This structure could not be drawn.';
@@ -465,10 +484,35 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
   });
 }
 
-/** A molecule's formula for the list of what is shown (Hill order). */
-function formulaOf(els: string[]): string {
+/**
+ * A molecule's formula for the list of what is shown (Hill order), counting what is really there once.
+ *
+ * Each atom counts as much as its site is occupied, and the sums are rounded (CIF core dictionary,
+ * _atom_site_occupancy: "the fraction of the atom type present at this site"). So the alternate positions of a
+ * disordered atom (parts 1 and 2 of _atom_site_disorder_group, occupancies 0.6 and 0.4) count once together, every
+ * disordered region of a molecule counts (parts 1 and 2, then 3 and 4), and a molecule disordered about a special
+ * position (a negative part, whose copy made by symmetry is the other orientation, each half occupied) counts once.
+ *
+ * A figure made before occupancies were kept has none on its disordered atoms. Then, as the dictionary gives no
+ * other way to tell the alternatives apart (_atom_site_disorder_assembly isn't kept either), the atoms with no
+ * part, those of a negative part (all of them: they aren't an alternative to parts 1 and 2), and those of the
+ * lowest positive part (in number order: 9 before 10) are counted: one region's alternatives once, though a
+ * second region's are then left out. A heavy hydrogen (D) is counted as H here, as it was before (left as it
+ * was: whether to show D separately is for the maintainer to decide).
+ */
+export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]): string {
+  const grouped = (p: string | undefined): p is string => !!p && p !== '0';
+  const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
+  const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
   const n = new Map<string, number>();
-  for (const e of els) n.set(e === 'D' ? 'H' : e, (n.get(e === 'D' ? 'H' : e) ?? 0) + 1);
+  for (const a of atoms) {
+    let w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
+    if (old && grouped(a.part)) { const k = Number(a.part); w = Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    const e = a.el === 'D' ? 'H' : a.el;
+    n.set(e, (n.get(e) ?? 0) + w);
+  }
+  // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
+  for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
   const order = [...n.keys()].sort((a, b) => (n.has('C') ? (a === 'C' ? -1 : b === 'C' ? 1 : a === 'H' ? -1 : b === 'H' ? 1 : 0) : 0) || a.localeCompare(b));
   return order.map((e) => e + (n.get(e)! > 1 ? n.get(e) : '')).join('');
 }

@@ -404,6 +404,16 @@ describe('Map Atoms with saved pairs that no longer fit', () => {
 });
 
 describe('Sequence window', () => {
+  it('keeps the lowercase example in the info tip beside the checkbox', () => {
+    (HTMLDialogElement.prototype as { showModal?: () => void }).showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    new SequenceDialog(() => null).open();
+    const d = document.querySelector('dialog.sequence-dialog')!;
+    expect(d.querySelector('.sequence-opts label')!.textContent).toContain('Small letters are D-amino acids');
+    expect(d.querySelector('.sequence-opts label')!.textContent).not.toContain('AfA');
+    expect(d.querySelector<HTMLElement>('.sequence-opts .info-icon')!.dataset.tip).toContain('AfA');
+    d.remove();
+  });
+
   it('shows an empty status for input with no residues', () => {
     (HTMLDialogElement.prototype as { showModal?: () => void }).showModal = function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
     new SequenceDialog(() => null).open();

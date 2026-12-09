@@ -168,7 +168,8 @@ export class PreflightPane {
     if (this.sourceInfo) setInfo(this.sourceInfo, '');
     if (!fig) {
       this.last = null;
-      this.summary.textContent = 'There is nothing to check here. Draw the figure on the Canvas, or open a Design page.';
+      this.summary.textContent = 'No figure to check.';
+      if (this.sourceInfo) setInfo(this.sourceInfo, 'Draw the figure on the Canvas, or open a Design page, then check again.');
       return;
     }
     let r: PreflightResult;

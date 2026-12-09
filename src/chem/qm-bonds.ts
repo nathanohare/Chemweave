@@ -5,7 +5,7 @@
 // with their lengths in Å.
 
 import { COVALENT } from './crystal';
-import { molProgramLine } from './molfile-header';
+import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import type { QmAtom } from './qm-output';
 
 export interface QmBond {
@@ -168,14 +168,14 @@ export function skeletonMolfile(atoms: QmAtom[], bonds: QmBond[]): { molblock: s
   const index = atoms.map((_, i) => i).filter((i) => atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   const at = new Map(index.map((k, n) => [k, n + 1]));
   const kept = bonds.filter((b) => at.has(b.i) && at.has(b.j));
-  const f = (v: number, w: number) => v.toFixed(4).padStart(w);
-  // a V2000 counts line has three columns for each count (999 at most): past that, V3000
-  // (BIOVIA CTfile Formats, 2020: the V3000 connection table)
-  if (index.length > 999 || kept.length > 999) {
+  const f = (v: number, w: number) => molCoord(v).padStart(w);
+  // a V2000 counts line has three columns for each count (999 at most), and each coordinate ten (fitsV2000): past
+  // that, V3000 (BIOVIA CTfile Formats, 2020: the V3000 connection table)
+  if (index.length > 999 || kept.length > 999 || index.some((k) => !fitsV2000(atoms[k].x) || !fitsV2000(atoms[k].y) || !fitsV2000(atoms[k].z))) {
     const v = (s: string) => `M  V30 ${s}`;
     const lines = ['', molProgramLine('3D'), '', '  0  0  0     0  0            999 V3000',
       v('BEGIN CTAB'), v(`COUNTS ${index.length} ${kept.length} 0 0 0`), v('BEGIN ATOM'),
-      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${atoms[k].x.toFixed(4)} ${atoms[k].y.toFixed(4)} ${atoms[k].z.toFixed(4)} 0`)),
+      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${molCoord(atoms[k].x)} ${molCoord(atoms[k].y)} ${molCoord(atoms[k].z)} 0`)),
       v('END ATOM'), v('BEGIN BOND'),
       ...kept.map((b, n) => v(`${n + 1} ${b.order} ${at.get(b.i)} ${at.get(b.j)}`)),
       v('END BOND'), v('END CTAB'), 'M  END'];

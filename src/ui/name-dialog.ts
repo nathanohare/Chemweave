@@ -24,14 +24,14 @@ export class NameDialog {
     h.textContent = 'Structure from Name or SMILES';
     const note = document.createElement('p');
     note.className = 'muted';
-    note.textContent = 'Enter a name, SMILES or CAS RN, e.g. (2S)-2-aminopropanoic acid, caffeine or 50-78-2. Names are converted locally; CAS RNs, trade names and abbreviations are looked up on PubChem (turn off in Edit ▸ Settings).';
+    note.textContent = 'Enter a name, SMILES, or CAS Registry Number, e.g. (2S)-2-aminopropanoic acid, caffeine, or 50-78-2. Names are converted locally; CAS Registry Numbers, trade names, and abbreviations are looked up on PubChem (turn off in Edit ▸ Settings).';
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'name-input';
     input.spellcheck = false;
     input.autocomplete = 'off';
     input.setAttribute('autocapitalize', 'off');
-    input.setAttribute('aria-label', 'Chemical name, SMILES or CAS RN');
+    input.setAttribute('aria-label', 'Chemical name, SMILES, or CAS RN');
     input.value = initial ?? this.last;
     const status = document.createElement('p');
     status.className = 'name-status';
@@ -47,7 +47,7 @@ export class NameDialog {
     ok.textContent = 'Insert';
     buttons.append(cancel, ok);
     foldIntoInfo(note, h);
-    if (!input.placeholder) input.placeholder = 'Name, SMILES or CAS RN';
+    if (!input.placeholder) input.placeholder = 'Name, SMILES, or CAS RN';
     form.append(h, note, input, status, buttons);
     d.append(form);
 
@@ -58,7 +58,7 @@ export class NameDialog {
       e.preventDefault();
       if (busy) return;
       const name = input.value.trim();
-      if (!name) { status.textContent = 'Type a chemical name, SMILES or CAS RN.'; status.classList.add('error'); return; }
+      if (!name) { status.textContent = 'Type a chemical name, SMILES, or CAS Registry Number.'; status.classList.add('error'); return; }
       busy = true;
       ok.disabled = true;
       status.classList.remove('error');

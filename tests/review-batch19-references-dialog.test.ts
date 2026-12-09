@@ -9,6 +9,7 @@
 //   F776: dragging a row that was not picked made the list again inside dragstart.
 //   F778: Add by DOI could add the reference to another file than the one named.
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/ui/ask', () => ({ ask: vi.fn(async () => ({ doi: '10.1000/xyz123' })) }));
@@ -44,6 +45,29 @@ function open(holders: RefHolder[], extra: Partial<ConstructorParameters<typeof 
   const rows = () => [...d.querySelectorAll<HTMLTableRowElement>('tr[data-id]')];
   return { w, d, rows };
 }
+
+describe('reference actions', () => {
+  it('enables selection actions only while a reference is selected', () => {
+    const h = holder('1', 'A.docx', [ref('a', 'One')]);
+    const { d, rows, w } = open([h]);
+    const button = (label: string) => [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)!;
+    expect(button('Edit…').disabled).toBe(true);
+    expect(button('Delete…').disabled).toBe(true);
+    rows()[0].click();
+    expect(button('Edit…').disabled).toBe(false);
+    expect(button('Delete…').disabled).toBe(false);
+    h.list = [];
+    w.fill();
+    expect(button('Edit…').disabled).toBe(true);
+    expect(button('Delete…').disabled).toBe(true);
+    expect(d.querySelector('tbody')!.textContent).toContain('No references.');
+  });
+  it('keeps canvas guidance in the title information tip', () => {
+    const { d } = open([holder('1', 'Library', [])], { current: () => null, currentKind: () => 'Canvas' });
+    expect(d.querySelector<HTMLElement>('.refs-head .info-icon')!.dataset.tip).toContain('Canvas keeps no reference list');
+    expect(d.querySelector('.refs-hint')).toBeNull();
+  });
+});
 
 describe('F173 and F776: picking rows does not make the list again', () => {
   it('marks the rows in place, with no recount of uses', () => {
@@ -180,5 +204,15 @@ describe('F773: Insert Citation after Manage References', () => {
     box().dispatchEvent(new Event('change', { bubbles: true }));
     d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
     expect(await got).toEqual(['b']);
+  });
+});
+
+describe('References window buttons', () => {
+  it('shows a disabled button as dimmed with no pointer', () => {
+    const css = readFileSync('src/app.css', 'utf8');
+    const rule = css.match(/dialog\.refs-dialog button:disabled \{([^}]*)\}/);
+    expect(rule).not.toBeNull();
+    expect(rule![1]).toMatch(/opacity:\s*\.5/);
+    expect(rule![1]).toMatch(/cursor:\s*default/);
   });
 });
