@@ -84,7 +84,7 @@ import { genericSites, genericNamesOf, combinations, buildVariant, drawCopies, s
 import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
-import { captionPlaces, fragmentRuns } from './chem/fragments';
+import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf } from './chem/engine-down';
 import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
@@ -17066,7 +17066,8 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id))) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too)
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock)) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {

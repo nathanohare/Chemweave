@@ -136,6 +136,13 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
         if (!used.has(k) && d < bestD) { bestD = d; best = k; }
       }
     }
+    // (more ions than atoms in the rest: an atom already used takes another ion, on its clear side)
+    if (best < 0) {
+      for (let k = 0; k < n; k++) {
+        const d = -Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+        if (d < bestD) { bestD = d; best = k; }
+      }
+    }
     used.add(best);
     // the spot 3 Å from that atom that is farthest from every other atom (a few dozen directions)
     const p = [c.getAtomX(best), c.getAtomY(best), c.getAtomZ(best)];

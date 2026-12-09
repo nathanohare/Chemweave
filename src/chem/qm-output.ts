@@ -4,6 +4,7 @@
 // route line or input, and the last geometry. Read from the plain text the programs write.
 
 import { SYMBOLS } from './elements';
+import { COVALENT } from './crystal';
 import { baseName } from '../io/path-name';
 
 export interface QmAtom { el: string; x: number; y: number; z: number }
@@ -302,8 +303,17 @@ function gaussianJobs(text: string): string[] {
     if (/\bGenChk\b/i.test(route)) continue;
     starts.push(at);
   }
-  if (starts.length < 2 || compositeMethod(gaussianRoute(text).replace(ROUTE_HASH, ''))) return [text];
-  return starts.map((at, i) => text.slice(i ? at : 0, starts[i + 1] ?? text.length));
+  if (starts.length < 2) return [text];
+  let use = starts;
+  if (compositeMethod(gaussianRoute(text).replace(ROUTE_HASH, ''))) {
+    // a composite method's own steps stay one job however their routes read; a --Link1-- job after
+    // it (which starts after the composite's Normal termination) is a job of its own, so its
+    // geometry is never taken for the composite's
+    use = [starts[0]];
+    for (const at of starts.slice(1)) if (text.lastIndexOf('Normal termination of Gaussian', at) > use[use.length - 1]) use.push(at);
+    if (use.length < 2) return [text];
+  }
+  return use.map((at, i) => text.slice(i ? at : 0, use[i + 1] ?? text.length));
 }
 
 /** A Gaussian log: each job read on its own (readGaussianJob), then made into one result (combineJobs). */
@@ -335,6 +345,40 @@ const formulaKey = (atoms: QmAtom[]): string => {
 };
 
 /**
+ * A geometry's bonding as a key: each atom's element with its bonded neighbours' elements, sorted,
+ * so two isomers (ethanol and dimethyl ether, C2H6O both) differ while the same molecule at two
+ * levels of theory doesn't. Bonded: closer than the two covalent radii (Cordero et al., "Covalent
+ * radii revisited", Dalton Trans. 2008, 2832, doi:10.1039/b801115j) plus 0.45 Å, as for a CIF's
+ * bonds (crystal.ts). Atoms are binned in cells as wide as the longest bond, so a big molecule's
+ * pairs aren't all compared.
+ */
+const bondingKey = (atoms: QmAtom[]): string => {
+  const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
+  let cell = 0;
+  for (const a of atoms) cell = Math.max(cell, 2 * r(a.el) + 0.45);
+  const bins = new Map<string, number[]>();
+  const at = (x: number) => Math.floor(x / cell);
+  atoms.forEach((a, i) => {
+    const k = `${at(a.x)},${at(a.y)},${at(a.z)}`;
+    const b = bins.get(k);
+    if (b) b.push(i); else bins.set(k, [i]);
+  });
+  const nb: string[][] = atoms.map(() => []);
+  atoms.forEach((a, i) => {
+    const [cx, cy, cz] = [at(a.x), at(a.y), at(a.z)];
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
+      for (const j of bins.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+        if (j <= i) continue;
+        const b = atoms[j];
+        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        if (d > 0.1 && d <= r(a.el) + r(b.el) + 0.45) { nb[i].push(b.el); nb[j].push(a.el); }
+      }
+    }
+  });
+  return atoms.map((a, i) => `${a.el}(${nb[i].sort().join(',')})`).sort().join(' ');
+};
+
+/**
  * The jobs of one output (Gaussian --Link1--, ORCA $new_job) made into one result. With several
  * jobs (an optimization and frequencies, then a single point at a higher level), the energy is the
  * last job's that has one, the enthalpy, free energy and imaginary frequencies the last frequency
@@ -343,8 +387,12 @@ const formulaKey = (atoms: QmAtom[]): string => {
  * and a note names the source jobs. Jobs on another molecule are left out and named in the note.
  */
 function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
-  const ref = formulaKey([...all].reverse().find((p) => p.atoms.length)?.atoms ?? []);
-  const kept = all.map((p, i) => ({ p, i })).filter(({ p }) => !p.atoms.length || formulaKey(p.atoms) === ref);
+  const refAtoms = [...all].reverse().find((p) => p.atoms.length)?.atoms ?? [];
+  const ref = formulaKey(refAtoms);
+  // (the same formula and the same bonds: an isomer with the same formula is another molecule)
+  let refBonds: string | undefined;
+  const same = (atoms: QmAtom[]) => formulaKey(atoms) === ref && (atoms === refAtoms || bondingKey(atoms) === (refBonds ??= bondingKey(refAtoms)));
+  const kept = all.map((p, i) => ({ p, i })).filter(({ p }) => !p.atoms.length || same(p.atoms));
   const other = all.map((_, i) => i + 1).filter((n) => !kept.some((k) => k.i + 1 === n));
   const parts = kept.map((k) => k.p);
   const no = (k: number) => kept[k].i + 1;
@@ -639,7 +687,15 @@ function readOrca(text: string, name: string): QmResult {
   const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+(\d+)[ \t$]*\r?$/gm)].map((m) => ({ at: m.index, n: Number(m[1]) }));
   const unfinished = !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000));
   const theories: string[] = [];
-  for (const job of inputs) theories.push(orcaTheory(job) || theories[theories.length - 1] || '');
+  // (a job that names only a new basis set or solvent keeps the method before it: its level is that
+  // method with the new basis, not the previous job's whole level)
+  const levels: OrcaLevel[] = [];
+  for (const job of inputs) {
+    const own = orcaLevel(job), prev = levels[levels.length - 1];
+    const now = own.method ? own : own.basis || own.solv ? (prev ? { ...prev, basis: own.basis || prev.basis, solv: own.solv || prev.solv } : own) : null;
+    if (now) levels.push(now);
+    theories.push(now ? levelText(now) : theories[theories.length - 1] || '');
+  }
   // one job (or jobs whose banners weren't found: the last job's level, as its energy is the last)
   if (inputs.length < 2 || !banners.length) return { ...readOrcaJob(text, name, theories[theories.length - 1]), unfinished };
   // Each job at the level its banner's number names. Whether job 1 has a banner of its own isn't
@@ -664,6 +720,21 @@ function readOrcaJob(text: string, name: string, theory: string): QmResult {
 
 /** The input file's lines (as echoed in the output) → the level of theory. */
 export function orcaTheory(input: string[]): string {
+  return levelText(orcaLevel(input));
+}
+
+/** An ORCA level of theory in parts: the method, its dispersion correction, the basis set and the solvent. */
+interface OrcaLevel { method: string; disp: string; basis: string; solv: string }
+
+/** The level written the way papers do. */
+function levelText({ method, disp, basis, solv }: OrcaLevel): string {
+  // composite methods (r²SCAN-3c, B97-3c) bring their own basis
+  const head = method + disp;
+  return [head && basis && !/-3c$/.test(method) ? `${head}/${basis}` : head, solv].filter(Boolean).join(', ');
+}
+
+/** The input file's lines → the parts of the level of theory they name ('' for a part not named). */
+function orcaLevel(input: string[]): OrcaLevel {
   const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => l.replace(/^\s*!/, '').replace(/#.*$/, '').trim().split(/\s+/)).filter(Boolean);
   let method = '', basis = '', disp = '', solv = '';
   for (const w of words) {
@@ -680,9 +751,7 @@ export function orcaTheory(input: string[]): string {
   const block = input.join('\n');
   const smd = /smd\s+true/i.test(block) ? /smdsolvent\s+"([^"]+)"/i.exec(block)?.[1] : undefined;
   if (smd) solv = `SMD(${solventName(smd)})`;
-  // composite methods (r²SCAN-3c, B97-3c) bring their own basis
-  const head = method + disp;
-  return [head && basis && !/-3c$/.test(method) ? `${head}/${basis}` : head, solv].filter(Boolean).join(', ');
+  return { method, disp, basis, solv };
 }
 
 function orcaGeometry(text: string): QmAtom[] {

@@ -54,8 +54,9 @@ export function amounts(a: AmountInput): Amounts | null {
 /** Millimoles of a reagent used at these equivalents of a limiting reagent. */
 export const equivMmol = (limitingMmol: number, equiv: number): number => limitingMmol * equiv;
 
-/** Mass (mg) to weigh out for this volume (mL) of a solution at this molarity (M). */
+/** Mass (mg) to weigh out for this volume (mL) of a solution at this molarity (M); NaN for a purity of 0 % or less, which no amount makes up. */
 export function solutionMass(molarity: number, volumeMl: number, mw: number, purity = 100): number {
+  if (!(purity > 0)) return NaN;
   return (molarity * volumeMl * mw) / (Math.min(purity, 100) / 100);
 }
 
@@ -63,12 +64,14 @@ export interface Dilution { c1?: number; v1?: number; c2?: number; v2?: number }
 
 /**
  * c1·V1 = c2·V2 with one of the four left out: returns all four, or null when not exactly one is
- * missing, or the result is not positive. Any units, as long as each pair matches.
+ * missing, a value given is not positive, or the result is not positive. Any units, as long as
+ * each pair matches. A value typed as 0 is a value given, not the one to work out.
  */
 export function dilution(d: Dilution): Required<Dilution> | null {
   const keys = ['c1', 'v1', 'c2', 'v2'] as const;
-  const missing = keys.filter((k) => !ok(d[k]));
+  const missing = keys.filter((k) => d[k] === undefined || Number.isNaN(d[k]));
   if (missing.length !== 1) return null;
+  if (keys.some((k) => k !== missing[0] && !ok(d[k]))) return null;
   const { c1, v1, c2, v2 } = d;
   const solved: Required<Dilution> = { c1: c1 ?? 0, v1: v1 ?? 0, c2: c2 ?? 0, v2: v2 ?? 0 };
   switch (missing[0]) {

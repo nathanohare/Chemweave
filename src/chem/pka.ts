@@ -312,6 +312,8 @@ export function estimatePka(json: string): PkaSite[] {
       }
       if (sp3C(c)) { add(a, 'acid', 15.5 - 3.4 * sigmaStar(c, a), 'alcohol OH'); continue; }
       if (z[c] === 16 && oxo(c).length === 2) {
+        // one value per S, from the first of its OH groups (sulfuric acid's two OH are one site)
+        if (heavy(c).find((b) => z[b] === 8 && hs[b] && deg(b) === 1) !== a) continue;
         const arylS = attachedAryl(c) !== undefined;
         add(a, 'acid', heavy(c).some((b) => b !== a && z[b] === 8 && deg(b) === 2) ? -3 : arylS ? -2.8 : -1.9, heavy(c).some((b) => z[b] === 8 && deg(b) === 2) ? 'sulfate' : 'sulfonic acid');
         continue;
@@ -326,6 +328,9 @@ export function estimatePka(json: string): PkaSite[] {
       }
       if (z[c] === 5) {
         if (heavy(c).find((b) => z[b] === 8 && hs[b]) !== a) continue;
+        // a boronic acid has a B–C bond; boric acid, B(OH)3, and borate esters have none, and the
+        // rules have no value for them
+        if (!heavy(c).some((b) => z[b] === 6)) continue;
         const ar = attachedAryl(c);
         const h = ar !== undefined ? hammett(ar, c, { ortho: 'max' }) : null;
         add(a, 'acid', ar !== undefined ? 8.8 - 2.1 * (h?.sum ?? 0) : 10.4, 'boronic acid');

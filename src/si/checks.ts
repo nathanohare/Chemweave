@@ -605,9 +605,15 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
 
   const raw = keys.has('nmr') && Array.isArray(values.nmr) ? (values.nmr as unknown[]) : [];
   const reports = raw.map((r, i) => cleanReport(r, i));
-  const idOf = (r: Json, i: number): string => (r.id === undefined || r.id === null ? String(i) : String(r.id));
-  const texts = new Map<string, string>(reports.map((r, i) => [idOf(r, i), reportText(r)]));
-  const textOf = (r: Json, i: number): string => texts.get(idOf(r, i)) ?? '';
+  // a report's id, or its place in the list when it has none, an empty one or one another report
+  // has too (so two reports never share their text or their warnings)
+  const reportIds = reports.map((r) => (r.id === undefined || r.id === null ? '' : String(r.id)));
+  const idOf = (_r: Json, i: number): string => {
+    const id = reportIds[i];
+    return id === '' || reportIds.indexOf(id) !== reportIds.lastIndexOf(id) ? String(i) : id;
+  };
+  const texts = reports.map((r) => reportText(r));
+  const textOf = (_r: Json, i: number): string => texts[i] ?? '';
 
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {

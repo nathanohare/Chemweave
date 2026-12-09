@@ -239,7 +239,7 @@ export function bandPosition(size: number, biggest: number, smallest: number): n
 export interface PlateParts { captions: number[]; arrows: number[]; shapes: number[] }
 
 /** Starting lanes for a new plate or gel. */
-export function newPlate(kind: PlateKind, L: number): PlateData {
+export function newPlate(kind: PlateKind, L: number, unit?: PlateData['unit']): PlateData {
   if (kind === 'crystal') return { kind, look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [] };
   if (kind === 'mo') {
     // H₂ to start with, medium size; the setup window or Side Panel sets the atoms
@@ -251,10 +251,22 @@ export function newPlate(kind: PlateKind, L: number): PlateData {
       lanes: [{ label: 'SM', marks: '0.55' }, { label: 'co', marks: '0.55, 0.30' }, { label: 'rxn', marks: '0.55 faint, 0.30' }],
     };
   }
+  // a gel in the unit last used (the Gel window remembers it): the 1 kb marker and the sample
+  // bands written in bp when that is the unit, the protein marker and protein-sized bands for kDa,
+  // so the bands are never read in a unit they weren't written in
+  if (unit === 'kDa') {
+    const protein = LADDERS.find((l) => l.unit === 'kDa')!;
+    return {
+      kind, look: 'etbr', w: Math.round(12 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: 'kDa', sizes: true,
+      lanes: [{ label: 'M', marks: protein.sizes.join(', '), ladder: true }, { label: '1', marks: '50' }, { label: '2', marks: '50, 25 faint' }],
+    };
+  }
   const ladder = LADDERS[0];
+  const k = unit === 'bp' ? 1000 : 1;
+  const sized = (xs: number[]) => xs.map((x) => Math.round(x * k * 1000) / 1000).join(', ');
   return {
-    kind, look: 'etbr', w: Math.round(12 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: ladder.unit, sizes: true,
-    lanes: [{ label: 'M', marks: ladder.sizes.join(', '), ladder: true }, { label: '1', marks: '3' }, { label: '2', marks: '3, 1.2 faint' }],
+    kind, look: 'etbr', w: Math.round(12 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: unit === 'bp' ? 'bp' : ladder.unit, sizes: true,
+    lanes: [{ label: 'M', marks: sized(ladder.sizes), ladder: true }, { label: '1', marks: sized([3]) }, { label: '2', marks: `${sized([3])}, ${sized([1.2])} faint` }],
   };
 }
 

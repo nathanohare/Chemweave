@@ -149,9 +149,11 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
  * ion's mass; null when that can't be known (labels not placed, and the ion loses atoms).
  */
 export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: string, labeled = false): { counts: Map<string, number> | null; loss: number | null } | null {
-  if (!ionCounts(base, adduct)) return null;
+  // (the labels placed first: an adduct that takes away a labeled atom, [M+H-H2[18O]]+, finds it
+  // only among the placed labels, not in the unlabeled counts)
   const placed = smiles ? labeledCounts(base, smiles) : labeled ? null : base;
   if (!placed) {
+    if (!ionCounts(base, adduct)) return null;
     // which atoms leave can't be told only when the ion loses an element that carries a label: any
     // element with no SMILES to say, else those the SMILES labels ([14CH3]C(=O)O losing H or H2O
     // loses no carbon, so its m/z stands)

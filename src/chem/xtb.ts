@@ -5,7 +5,7 @@
 // ranked again, as the order often changes.
 
 import type { Conformer, Model3d } from './model3d-build';
-import { withPopulations } from './conformer-rank';
+import { DEFAULT_SEARCH, fittedRmsd, withPopulations } from './conformer-rank';
 import { chargeAndMultiplicity, xyzFile } from './qm-input';
 
 /** kcal/mol per hartree. */
@@ -77,7 +77,16 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   }
   if (!out.length) return m;
   out.sort((p, q) => p.energy! - q.energy!);
-  return { ...m, conformers: withPopulations(out), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
+  // conformers that xtb optimised to the same shape (within 0.1 kcal/mol, heavy atoms within the
+  // search's RMSD after fitting, the test the search itself uses) are one conformer, listed once
+  // with its lowest energy, so its population isn't counted twice
+  const heavy = m.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0);
+  const kept: Conformer[] = [];
+  for (const c of out) {
+    if (opts.opt && kept.some((k) => Math.abs(k.energy! - c.energy!) < 0.1 && fittedRmsd(k.xyz, c.xyz, heavy) < DEFAULT_SEARCH.rmsd)) continue;
+    kept.push(c);
+  }
+  return { ...m, conformers: withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
 }
 
 /**

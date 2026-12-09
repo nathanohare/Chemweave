@@ -76,18 +76,26 @@ function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   // a structure that is already charged is its own ion
   if (r.charge !== 0) adduct = { n: 1, parts: [], z: r.charge, label: '[M]' + (Math.abs(r.charge) > 1 ? Math.abs(r.charge) : '') + (r.charge > 0 ? '+' : '-') };
   const base = r.props ? new Map(Object.entries(r.props.counts)) : null;
-  const counts = base ? ionCounts(base, adduct) : null;
-  if (!counts) return null;
+  if (!base) return null;
   // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
   // alone would start the pattern at the unlabeled mass; a label that can't be placed (no SMILES,
   // for a run of atoms too long for it or a numbered repeat group) or that the table doesn't know
   // gives no pattern rather than a wrong one; and when such an ion loses atoms, which of them
   // leave can't be told, so it gets no m/z either (as the sheet's HRMS)
-  const lab = labeledIon(base!, adduct, r.smiles, r.labeled);
+  // (an adduct that takes away a labeled atom, [M+H-H2[18O]]+, is checked against the labels
+  // placed, so it isn't turned down for the unlabeled counts' want of [18O])
+  const lab = labeledIon(base, adduct, r.smiles, r.labeled);
   if (!lab || lab.loss === null) return null;
   const ionLabeled = lab.counts;
-  // (with its labels, ¹³C apart from C, when they can be placed)
-  const formula = ionLabeled ? labeledHill(ionLabeled) : hillFormula(Object.fromEntries(counts));
+  const counts = ionLabeled ?? ionCounts(base, adduct);
+  if (!counts) return null;
+  // (with its labels, ¹³C apart from C, when they can be placed; a radionuclide such as ¹⁴C has no
+  // isotope pattern but has a mass, so it is still written apart in the formula, as the m/z has it)
+  const named = ionLabeled ?? (() => {
+    const placed = r.smiles ? labeledCounts(base, r.smiles, (l) => nuclideMass(l) !== undefined) : null;
+    return placed ? ionCounts(placed, adduct) : null;
+  })();
+  const formula = named ? labeledHill(named) : hillFormula(Object.fromEntries(counts));
   // m/z from the same masses the rest of the panel uses, less what a loss takes from labeled atoms
   // beyond the unlabeled masses it is worked out with (C[18OH] losing water loses 18O)
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)

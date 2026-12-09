@@ -17,6 +17,8 @@ export const ICH_Q3C: Record<string, { cls: IchClass; ppm?: number; note?: strin
   'Ethylene glycol': { cls: 'Class 2 (limit)', ppm: 620 }, Formamide: { cls: 'Class 2 (limit)', ppm: 220 }, Hexane: { cls: 'Class 2 (limit)', ppm: 290 },
   Methanol: { cls: 'Class 2 (limit)', ppm: 3000 }, 'N-Methyl-2-pyrrolidone': { cls: 'Class 2 (limit)', ppm: 530 }, Nitromethane: { cls: 'Class 2 (limit)', ppm: 50 },
   Pyridine: { cls: 'Class 2 (limit)', ppm: 200 }, Sulfolane: { cls: 'Class 2 (limit)', ppm: 160 }, Tetrahydrofuran: { cls: 'Class 2 (limit)', ppm: 720 },
+  // (tertiary-butyl alcohol: added to Table 2 in the R8 revision, PDE 35 mg/day, 3500 ppm)
+  'tert-Butyl alcohol': { cls: 'Class 2 (limit)', ppm: 3500 },
   Toluene: { cls: 'Class 2 (limit)', ppm: 890 }, 'o-Xylene': { cls: 'Class 2 (limit)', ppm: 2170, note: 'as xylene' },
   'Acetic acid': { cls: 'Class 3 (low toxicity)' }, Acetone: { cls: 'Class 3 (low toxicity)' }, '1-Butanol': { cls: 'Class 3 (low toxicity)' },
   'tert-Butyl methyl ether': { cls: 'Class 3 (low toxicity)' }, 'Dimethyl sulfoxide': { cls: 'Class 3 (low toxicity)' }, Ethanol: { cls: 'Class 3 (low toxicity)' },

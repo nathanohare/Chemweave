@@ -150,6 +150,9 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
     const coreExt = JSON.parse(cm.get_json()).molecules[0].extensions?.find((e: any) => e.name === 'rdkitRepresentation');
     const coreArom = new Set<number>(coreExt?.aromaticAtoms ?? []);
     if (!ring.every((a) => coreArom.has(a))) return { error: 'The * positions must be on an aromatic (benzene) ring of the core: Hammett constants are for groups on one' };
+    // (a benzene ring, all six atoms carbon, as for an attachment point: a pyridine or other
+    // heteroaromatic ring has constants of its own)
+    if (!ring.every((a) => zOf(cg, a) === 6)) return { error: 'The * positions must be on a benzene ring of the core (six carbons): Hammett constants are for groups on one, not on a pyridine or other ring with a heteroatom' };
     let centre = maps.findIndex((m) => m === 1);
     if (centre < 0) {
       const bearing = ring.filter((a) => cg.nb[a].some((b) => !ring.includes(b) && zOf(cg, b) !== 0 && !cg.rings.some((r) => r.includes(a) && r.includes(b))));

@@ -146,6 +146,27 @@ export function multSi(r: { mult?: string; j?: number[] }): string {
   return r.j?.length && r.mult !== 'm' ? `${r.mult}, J = ${r.j.map((x) => x.toFixed(1)).join(', ')} Hz` : r.mult;
 }
 
+/**
+ * The key Check Data's pasted list is kept under: the molfile without its header lines and atom
+ * coordinates, so moving an atom (which changes only the coordinates) keeps the pasted report,
+ * while a change of element, charge or bond starts a new one.
+ */
+export function checkKey(molblock: string): string {
+  const lines = molblock.split(/\r?\n/);
+  const v3 = lines.findIndex((l) => l.includes('V30 BEGIN ATOM'));
+  if (v3 >= 0) {
+    const out = lines.slice(3);
+    for (let k = v3 + 1; k < lines.length && !lines[k].includes('V30 END ATOM'); k++) {
+      const t = lines[k].trim().split(/\s+/);
+      t.splice(4, 3);
+      out[k - 3] = t.join(' ');
+    }
+    return out.join('\n');
+  }
+  const n = v2000Lines(lines)?.atoms.length ?? 0;
+  return lines.slice(3).map((l, k) => (k >= 1 && k <= n ? l.slice(30) : l)).join('\n');
+}
+
 /** Elements of the heavy atoms of a molfile, in file order (V2000 or V3000). */
 export function molfileHeavyAtoms(molblock: string): number[] {
   const lines = molblock.split(/\r?\n/);
@@ -327,6 +348,8 @@ interface CheckState {
   results: Map<CheckNucleus, CheckEntry>;
   /** The solvent the prediction was for when the results were made. */
   solvent?: string;
+  /** The molfile the results were made for (an atom moved since: matched again). */
+  mol?: string;
 }
 
 interface Shown {
@@ -534,7 +557,7 @@ export class NmrPanel {
       d.querySelector('.nmr-check')!.addEventListener('click', () => {
         const st = this.checkState(i, true)!;
         st.editing = !st.editing;
-        if (!st.editing && !st.results.size) this.checks.delete(item.molblock);
+        if (!st.editing && !st.results.size) this.checks.delete(checkKey(item.molblock));
         if (!d.open) d.open = true;
         this.render(i, d);
         if (st.editing) d.querySelector<HTMLTextAreaElement>('.ck-box textarea')?.focus();
@@ -590,9 +613,9 @@ export class NmrPanel {
         const t = e.target as HTMLElement;
         if (t.closest('.ck-run')) { void this.runCheck(i, d); return; }
         if (t.closest('.ck-lib')) { void this.fromLibrary(i, d); return; }
-        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(item.molblock); } this.render(i, d); return; }
+        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(checkKey(item.molblock)); } this.render(i, d); return; }
         if (t.closest('.ck-edit')) { const st = this.checkState(i, false); if (st) st.editing = true; this.render(i, d); return; }
-        if (t.closest('.ck-clear')) { this.checks.delete(item.molblock); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
+        if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
@@ -651,7 +674,7 @@ export class NmrPanel {
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
       const ck = this.checkState(i, false);
-      if (ck?.results.size && !ck.editing && ck.solvent !== this.solvent) void this.runCheck(i, d, true);
+      if (ck?.results.size && !ck.editing && (ck.solvent !== this.solvent || ck.mol !== item.molblock)) void this.runCheck(i, d, true);
       if (this.win?.visible && this.winItem === i) this.win.refresh();
       if (this.marks) this.host.redraw();
     } catch (e) {
@@ -683,8 +706,9 @@ export class NmrPanel {
 
   /** Check Data state for a structure (made when asked). */
   private checkState(i: number, make: boolean): CheckState | null {
-    const key = this.items[i]?.molblock;
-    if (key === undefined) return null;
+    const mol = this.items[i]?.molblock;
+    if (mol === undefined) return null;
+    const key = checkKey(mol);
     let st = this.checks.get(key) ?? null;
     if (!st && make) this.checks.set(key, (st = { text: '', editing: false, results: new Map() }));
     return st;
@@ -700,7 +724,10 @@ export class NmrPanel {
       return `<div class="ck-box"><textarea spellcheck="false" aria-label="Measured peak list" placeholder="Paste a peak list in SI format: 1H NMR (400 MHz, CDCl3) δ 7.30 (d, J = 8.7 Hz, 2H), …">${esc(st.text)}</textarea>`
         + `<div class="ck-row"><span class="ck-read">${esc(this.readNote(st))}</span><span class="sp">${this.host.savedReports ? '<button type="button" class="ck-lib" title="Load the measured peak report saved with this compound in the Compound Library">From Library</button>' : ''}<button type="button" class="ck-run primary">Check</button><button type="button" class="ck-cancel">Cancel</button></span></div></div>`;
     }
-    const nucs: CheckNucleus[] = this.report ? ['1H', '13C'] : isCheckNuc(this.nuc) ? [this.nuc] : [];
+    // the nucleus this structure's list shows (1H for a structure without the 19F or 31P chosen
+    // for another one), not the one last chosen
+    const shownNuc = this.nucOf(i);
+    const nucs: CheckNucleus[] = this.report ? ['1H', '13C'] : isCheckNuc(shownNuc) ? [shownNuc] : [];
     const sev = { ok: 'ck-ok', warn: 'ck-warn', bad: 'ck-bad', info: 'ck-info' } as const;
     let html = '', first = true;
     for (const n of nucs) {
@@ -713,7 +740,7 @@ export class NmrPanel {
         first = false;
       }
     }
-    if (!html) return `<ul class="ck-list"><li><span class="ck-dot ck-info"></span><span>No ${nucLabel(this.nuc)} list was in the pasted text.</span><span class="ck-tools"><button type="button" class="ck-edit">Edit</button><button type="button" class="ck-clear" aria-label="Clear the comparison" title="Clear the check">×</button></span></li></ul>`;
+    if (!html) return `<ul class="ck-list"><li><span class="ck-dot ck-info"></span><span>No ${nucLabel(shownNuc)} list was in the pasted text.</span><span class="ck-tools"><button type="button" class="ck-edit">Edit</button><button type="button" class="ck-clear" aria-label="Clear the comparison" title="Clear the check">×</button></span></li></ul>`;
     return `<ul class="ck-list">${html}</ul>`;
   }
 
@@ -781,8 +808,9 @@ export class NmrPanel {
     if (again && this.shown.get(i) !== s) return;
     st.results = made;
     st.solvent = this.solvent;
+    st.mol = s.molblock;
     st.editing = false;
-    if (!again && !this.report && !st.results.has(this.nuc as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
+    if (!again && !this.report && !st.results.has(this.nucOf(i) as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
     else this.render(i, d);
     if (this.win?.visible && this.winItem === i) this.win.refresh();
   }

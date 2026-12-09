@@ -132,7 +132,14 @@ export function parsePeakLists(text: string): MeasuredList[] {
   const stops = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')).map((m) => m.index!);
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
   const blocks: { nuc: CheckNucleus; text: string }[] = [];
-  if (!marks.length) blocks.push({ nuc: guessNucleus(t), text: t.slice(0, stops.find((x) => x > 0) ?? t.length) });
+  // (with no 1H or 13C mark, a list is guessed from the numbers before the first stop; text that
+  // starts with another nucleus's list, "31P NMR (162 MHz) δ 25.3", has none to guess from)
+  const lead = t.search(/\S/);
+  if (!marks.length && !(lead >= 0 && stops.includes(lead))) {
+    // (guessed from the list's own numbers, not an HRMS m/z after it)
+    const text = t.slice(0, stops.find((x) => x > 0) ?? t.length);
+    blocks.push({ nuc: guessNucleus(text), text });
+  }
   marks.forEach((m, k) => {
     const end = Math.min(k + 1 < marks.length ? marks[k + 1].at : t.length, stops.find((x) => x > m.at) ?? t.length);
     const last = blocks[blocks.length - 1];

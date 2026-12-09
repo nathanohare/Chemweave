@@ -800,7 +800,8 @@ export class LabCalculatorPane {
     let lastSolMg: number | undefined;
     const solveSolution = () => {
       const c = read(sConc), v = read(sVol), m = read(sMw), p = read(sPurity) || 100;
-      lastSolMg = c !== undefined && v !== undefined && m ? solutionMass(c, v, m, p) : undefined;
+      const mg = c !== undefined && v !== undefined && m ? solutionMass(c, v, m, p) : undefined;
+      lastSolMg = mg !== undefined && Number.isFinite(mg) ? mg : undefined;
       write(sMass, lastSolMg);
       if (lastSolMg !== undefined) {
         const inG = sMass.unit!.selectedIndex === 1;

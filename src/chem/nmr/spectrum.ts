@@ -146,16 +146,28 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     const rep = gr.atoms[0], same = new Set(gr.atoms);
     // a terminal =CH2: half its protons with the trans coupling, half with the cis one (each
     // proton has only one of them), as the NMR table gives them
+    // a CH2 with a predicted gap: its two protons each at its own shift (as the table's two rows),
+    // in the fast simulation too; proton 0 the downfield one
+    const apart = split.has(rep) && !!gap[rep] && g.atoms[rep].h === 2;
+    const at = (k: number) => (apart ? shiftOf({ atom: rep, k }) : gr.shift) * sf;
     if (isVinylCH2(g, cs, rep, same)) {
-      for (const k of ['trans', 'cis'] as const) push(firstOrder(gr.shift * sf, protonPartners(g, cs, rep, same, k), n / 2, width));
+      // (proton 0, the downfield one, is the one trans to the CH: see `alkene` above)
+      (['trans', 'cis'] as const).forEach((k, i) => push(firstOrder(at(i), protonPartners(g, cs, rep, same, k), n / 2, width)));
       return;
     }
     const partners: [number, number][] = [];
+    let self: number | undefined;
     for (const c of cs) {
       if (c.a !== rep && c.b !== rep) continue;
       const o = c.a === rep ? c.b : c.a;
-      if (o === rep) { partners.push([c.j, 1]); continue; }
+      if (o === rep) { self = c.j; continue; }
       if (!same.has(o)) partners.push([c.j, partnerCount(g, c, o)]);
+    }
+    // the coupling between an atom's own protons splits only when they are apart in shift: between
+    // equivalent protons (ethylene's, a CH2 with no gap) it shows nothing, as the table gives it
+    if (apart) {
+      for (const k of [0, 1]) push(firstOrder(at(k), self === undefined ? partners : [...partners, [self, 1]], n / 2, width));
+      return;
     }
     push(firstOrder(gr.shift * sf, partners, n, width));
   };
