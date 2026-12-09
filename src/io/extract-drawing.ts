@@ -1,7 +1,7 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
-import { Doc, applyBase } from '../model';
+import { Doc, applyBase, frozenStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
@@ -90,6 +90,11 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
     return !!m?.has(id);
   };
   out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some(copied)) : doc.kept);
+  // (the R/S and E/Z labels the chemistry engine worked out for what is copied, as they are now, and
+  // whether only highlights are drawn: a picture made from the copy shows what the drawing shows.
+  // Ids are the same in the copy)
+  out.stereo = frozenStereo(doc.stereo, out.atoms.keys(), out.bonds.keys());
+  out.onlyHighlights = doc.onlyHighlights;
   return out;
 }
 

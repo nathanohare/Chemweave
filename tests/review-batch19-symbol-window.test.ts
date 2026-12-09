@@ -19,9 +19,9 @@ function make() {
   w.open();
   return { w, typed };
 }
-const pointer = (type: string, init: { clientX: number; clientY: number }) => {
-  const e = new Event(type, { bubbles: true }) as Event & { clientX: number; clientY: number };
-  e.clientX = init.clientX; e.clientY = init.clientY;
+const pointer = (type: string, init: { clientX: number; clientY: number; button?: number }) => {
+  const e = new Event(type, { bubbles: true }) as Event & { clientX: number; clientY: number; button: number };
+  e.clientX = init.clientX; e.clientY = init.clientY; e.button = init.button ?? 0;
   return e;
 };
 
@@ -58,5 +58,17 @@ describe('F807: a cancelled title-bar drag lets go of the window', () => {
     window.dispatchEvent(new Event('pointercancel'));
     window.dispatchEvent(pointer('pointermove', { clientX: 500, clientY: 500 }));
     expect(w.d.style.left).toBe('200px'); // not followed
+  });
+});
+
+describe('a right-click on the title (batch #818)', () => {
+  it('does not leave the window following the pointer', () => {
+    const { w } = make();
+    w.d.getBoundingClientRect = () => ({ left: 100, top: 100, right: 300, bottom: 300, width: 200, height: 200, x: 100, y: 100, toJSON: () => ({}) });
+    const title = w.d.querySelector('h2')!;
+    // (the menu it opens takes the button's release)
+    title.dispatchEvent(pointer('pointerdown', { clientX: 120, clientY: 110, button: 2 }));
+    window.dispatchEvent(pointer('pointermove', { clientX: 220, clientY: 210 }));
+    expect(w.d.style.left).toBe('');
   });
 });

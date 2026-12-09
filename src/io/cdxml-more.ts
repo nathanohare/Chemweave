@@ -42,6 +42,8 @@ export function pinIn(v: unknown, ref: RefIn): Pin | undefined {
   return {
     on: p.on, ref: atoms as number[], at: { x: p.at.x, y: p.at.y }, hand: p.hand, was: { x: p.was.x, y: p.was.y },
     ...(num(p.len) ? { len: p.len } : {}), ...(vec(p.dir) ? { dir: { x: p.dir.x, y: p.dir.y } } : {}),
+    // (which way its atoms' frame ran when it was last put in place, so a turn of them about it is told from a turn by hand)
+    ...(vec(p.turn) ? { turn: { x: p.turn.x, y: p.turn.y } } : {}),
   };
 }
 

@@ -552,7 +552,7 @@ export class SheetMode {
       const sel = e.target as HTMLSelectElement;
       const v = sel.value;
       if (v === 'custom') { this.focusFormat(); return; }
-      this.style('Number format', { numFmt: v === 'General' ? undefined : v });
+      this.style('Number Format', { numFmt: v === 'General' ? undefined : v });
       sel.blur();
       this.view.focus();
     });
@@ -568,7 +568,7 @@ export class SheetMode {
         sizeBox.select();
         return;
       }
-      this.style('Font size', { size: n === 11 ? undefined : n });
+      this.style('Font Size', { size: n === 11 ? undefined : n });
       sizeBox.blur();
       this.view.focus();
     });
@@ -600,7 +600,7 @@ export class SheetMode {
         const opt = box.dataset.tableOpt as keyof TableDef;
         if (opt === 'totals') this.formatting.toggleTotals(t);
         else if (opt === 'header' && !box.checked) { box.checked = true; this.host.flash('A table keeps its header row here (Excel needs one to save it as a table). Use Convert to Range for plain cells.'); }
-        else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table options');
+        else this.formatting.setTable(t, { [opt]: box.checked || undefined } as Partial<TableDef>, 'Table Options');
         this.view.focus();
       });
     }
@@ -615,13 +615,13 @@ export class SheetMode {
       if (problem) { this.host.flash(problem.replace(/^A name/, 'A table name')); name.value = t.name; return; }
       // (a table's name is the workbook's: another table, on any sheet, or a defined name, may not have it)
       if (tableNames(this.book!).some((n) => n.toLowerCase() === v.toLowerCase() && !(n === t.name))) { this.host.flash(`The name ${v} is already used in this workbook. Choose a unique table name.`); name.value = t.name; return; }
-      this.formatting.setTable(t, { name: v }, 'Rename table');
+      this.formatting.setTable(t, { name: v }, 'Rename Table');
     });
     for (const [id, key] of [['#sh-table-header', 'header'], ['#sh-table-band', 'band']] as const) {
       rb.querySelector<HTMLInputElement>(id)!.addEventListener('change', (e) => {
         const t = table();
         if (!t) return;
-        this.formatting.setTable(t, { custom: { ...t.custom, [key]: (e.target as HTMLInputElement).value } }, 'Table colors');
+        this.formatting.setTable(t, { custom: { ...t.custom, [key]: (e.target as HTMLInputElement).value } }, 'Table Colors');
       });
     }
   }
@@ -694,7 +694,7 @@ export class SheetMode {
       case 'pivot-grand': this.pivots.grandMenu(b.left, b.bottom + 2); return;
       case 'table-style': {
         const t = this.tableHere();
-        if (t) this.formatting.tableMenu(b.left, b.bottom + 2, (style) => this.formatting.setTable(t, { style }, 'Table style'));
+        if (t) this.formatting.tableMenu(b.left, b.bottom + 2, (style) => this.formatting.setTable(t, { style }, 'Table Style'));
         return;
       }
     }
@@ -743,7 +743,7 @@ export class SheetMode {
     const a = v.sheet.styleAt(v.sel.active.r, v.sel.active.c) ?? {};
     // File > Print > Paper Size
     const paper = name.startsWith('sheet-paper-') ? name.slice('sheet-paper-'.length) : '';
-    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper size', { paper: paper as PaperName }); return true; }
+    if (paper && paper in SHEET_PAPERS) { this.page.set('Paper Size', { paper: paper as PaperName }); return true; }
     // while typing in a cell, Bold, Italic and Underline are for the selected text (issue #503)
     const typing = name === 'cell-bold' ? 'bold' : name === 'cell-italic' ? 'italic' : name === 'cell-underline' ? 'underline' : name === 'cell-strike' ? 'strike' : null;
     if (typing && v.styleTyping(typing)) { this.showRibbonState(); return true; }
@@ -758,7 +758,7 @@ export class SheetMode {
       case 'cell-sup': this.style('Superscript', { pos: a.pos === 'sup' ? undefined : 'sup' }); break;
       case 'font-bigger': case 'font-smaller': {
         const n = stepSize(a.size ?? 11, name === 'font-bigger' ? 1 : -1);
-        this.style('Font size', { size: n === 11 ? undefined : n });
+        this.style('Font Size', { size: n === 11 ? undefined : n });
         break;
       }
       case 'align-left': case 'align-center': case 'align-right': {
@@ -771,9 +771,9 @@ export class SheetMode {
         this.style('Align', { valign: al === 'bottom' ? undefined : al });
         break;
       }
-      case 'wrap': this.style('Wrap text', { wrap: !a.wrap || undefined }); break;
+      case 'wrap': this.style('Wrap Text', { wrap: !a.wrap || undefined }); break;
       // on (as text is anyway, where it has formulas) or off for these cells
-      case 'format-chem': this.style('Formula style', { chem: this.chemShown() ? false : true }); break;
+      case 'format-chem': this.style('Formula Style', { chem: this.chemShown() ? false : true }); break;
       case 'cell-raise-charges': this.raiseCharges(); break;
       case 'merge-cells': this.mergeCells(); break;
       // the objects kept from Excel (not shown here), for a sheet that shouldn't take them back (review F2-R11)
@@ -783,10 +783,10 @@ export class SheetMode {
         this.host.flash(n ? `${n} embedded object${n > 1 ? 's' : ''} removed from this sheet.` : 'This sheet has no embedded objects.');
         break;
       }
-      case 'format-general': this.style('Number format', { numFmt: undefined }); break;
-      case 'format-number': this.style('Number format', { numFmt: FORMATS.number }); break;
-      case 'format-percent': this.style('Number format', { numFmt: FORMATS.percent }); break;
-      case 'format-scientific': this.style('Number format', { numFmt: FORMATS.scientific }); break;
+      case 'format-general': this.style('Number Format', { numFmt: undefined }); break;
+      case 'format-number': this.style('Number Format', { numFmt: FORMATS.number }); break;
+      case 'format-percent': this.style('Number Format', { numFmt: FORMATS.percent }); break;
+      case 'format-scientific': this.style('Number Format', { numFmt: FORMATS.scientific }); break;
       case 'decimals-more': case 'decimals-less': this.decimals(name === 'decimals-more' ? 1 : -1); break;
       case 'format-cells': this.focusFormat(); break;
       case 'fill-down': this.fillDown(); break;
@@ -833,7 +833,7 @@ export class SheetMode {
       case 'new-rule': void this.formatting.ruleDialog(null); break;
       case 'insert-table': if (v.sheet.dashboard) void this.dashUi.addTile('table'); else void this.formatting.formatAsTable(this.tableHere()?.style ?? 'TableStyleMedium2'); break;
       case 'table-convert': { const t = this.tableHere(); if (t) this.formatting.convertToRange(t); break; }
-      case 'table-colours-reset': { const t = this.tableHere(); if (t) this.formatting.setTable(t, { custom: undefined }, 'Table colors'); break; }
+      case 'table-colours-reset': { const t = this.tableHere(); if (t) this.formatting.setTable(t, { custom: undefined }, 'Table Colors'); break; }
       case 'chart-scatter': case 'chart-line': case 'chart-column': case 'chart-bar': case 'chart-area': case 'chart-pie':
       case 'chart-combo': case 'chart-histogram': case 'chart-box': case 'chart-bubble': case 'chart-radar':
       case 'chart-sankey': case 'chart-treemap': case 'chart-decomp':
@@ -866,7 +866,7 @@ export class SheetMode {
       case 'paste': void this.paste(null); break;
       case 'clear-contents': v.clearSelection(); break;
       case 'clear-all': this.edit('Clear', (s) => s.clear(v.sel.range, 'all')); break;
-      case 'clear-formats': this.edit('Clear formats', (s) => s.clear(v.sel.range, 'formats')); break;
+      case 'clear-formats': this.edit('Clear Formats', (s) => s.clear(v.sel.range, 'formats')); break;
       case 'new-note': void this.notes.newNote(); break;
       case 'new-comment': void this.notes.newComment(); break;
       case 'edit-note': this.notes.edit(); break;
@@ -906,7 +906,7 @@ export class SheetMode {
       case 'set-print-area': this.page.setPrintArea(false); break;
       case 'add-print-area': this.page.setPrintArea(true); break;
       case 'remove-page-break': this.page.removeBreak(); break;
-      case 'reset-page-breaks': this.page.set('Reset page breaks', { rowBreaks: undefined, colBreaks: undefined }); break;
+      case 'reset-page-breaks': this.page.set('Reset Page Breaks', { rowBreaks: undefined, colBreaks: undefined }); break;
       case 'sheet-margins-normal': case 'sheet-margins-wide': case 'sheet-margins-narrow': this.page.margins(name.slice('sheet-margins-'.length) as 'normal' | 'wide' | 'narrow'); break;
       case 'sheet-margins-custom': void this.page.pageSetupWindow('margins'); break;
       case 'sheet-portrait': this.page.set('Orientation', { orientation: undefined }); break;
@@ -915,7 +915,7 @@ export class SheetMode {
       case 'sheet-fit-page': this.page.scaling('page'); break;
       case 'sheet-fit-columns': this.page.scaling('columns'); break;
       case 'sheet-fit-rows': this.page.scaling('rows'); break;
-      case 'clear-print-area': this.page.set('Clear print area', { printArea: undefined }); break;
+      case 'clear-print-area': this.page.set('Clear Print Area', { printArea: undefined }); break;
       case 'print-preview': this.printPreview(); break;
       case 'data-analysis': this.analysis.dataAnalysis(); break;
       case 'indent-more': case 'indent-less': this.look.indent(name === 'indent-more' ? 1 : -1); break;
@@ -995,7 +995,7 @@ export class SheetMode {
       const got = await askAltText(chart.title?.trim() ? `"${chart.title.trim()}"` : 'chart', chart.alt);
       const cur = v.sheet?.charts.find((c) => c.id === chart.id);
       if (got === null || !cur) return false;
-      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt text');
+      v.replaceChart({ ...cur, alt: got || undefined }, 'Alt Text');
       return true;
     }
     const o = v.objSel !== null ? v.sheet?.objects.find((x) => x.id === v.objSel) : undefined;
@@ -1003,7 +1003,7 @@ export class SheetMode {
       const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
       const cur = v.sheet?.objects.find((x) => x.id === o.id);
       if (got === null || !cur) return false;
-      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt text');
+      v.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
       return true;
     }
     this.host.flash('Click a chart or picture first, then Alt Text.');
@@ -1233,7 +1233,7 @@ export class SheetMode {
     const s = v.sheet!;
     const { r, c } = v.sel.active;
     const code = changeDecimals(s.styleAt(r, c)?.numFmt, delta, s.shownText(r, c));
-    this.style(delta > 0 ? 'More decimal places' : 'Fewer decimal places', { numFmt: code === 'General' ? undefined : code });
+    this.style(delta > 0 ? 'More Decimal Places' : 'Fewer Decimal Places', { numFmt: code === 'General' ? undefined : code });
   }
 
   private mergeCells(): void {
@@ -1249,7 +1249,7 @@ export class SheetMode {
     if (R.r2 - R.r1 > 5000 || R.c2 - R.c1 > 500) { this.host.flash('That is too large a block to merge.'); return; }
     const filled = s.keysIn(R).filter((k) => s.cells.get(k)?.input || s.cells.get(k)?.structure);
     if (filled.length > 1) this.host.flash('Merging keeps only the first value, reading from the upper left (Undo brings the others back).', 6000);
-    this.edit('Merge and center', (sh) => {
+    this.edit('Merge and Center', (sh) => {
       // (Sheet.merge keeps the first value when the top-left cell is empty, and clears the rest)
       sh.merge(R);
       sh.patchStyle({ r1: R.r1, c1: R.c1, r2: R.r1, c2: R.c1 }, { align: 'center' });
@@ -1265,7 +1265,7 @@ export class SheetMode {
     grid.className = 'colour-grid';
     const pick = (c: string | undefined) => {
       m.remove();
-      this.style(which === 'fill' ? 'Fill color' : 'Text color', which === 'fill' ? { fill: c } : { color: c });
+      this.style(which === 'fill' ? 'Fill Color' : 'Text Color', which === 'fill' ? { fill: c } : { color: c });
       this.view.focus();
     };
     for (const c of COLOURS) {
@@ -1449,8 +1449,8 @@ export class SheetMode {
     if (!this.fillable(R)) return;
     if (R.r1 === R.r2) {
       if (R.r1 === 0) return;
-      this.edit('Fill down', (sh) => sh.fill({ ...R, r1: R.r1 - 1, r2: R.r1 - 1 }, { ...R, r1: R.r1 - 1 }));
-    } else this.edit('Fill down', (sh) => sh.fill({ ...R, r2: R.r1 }, R));
+      this.edit('Fill Down', (sh) => sh.fill({ ...R, r1: R.r1 - 1, r2: R.r1 - 1 }, { ...R, r1: R.r1 - 1 }));
+    } else this.edit('Fill Down', (sh) => sh.fill({ ...R, r2: R.r1 }, R));
   }
 
   private fillRight(): void {
@@ -1460,8 +1460,8 @@ export class SheetMode {
     if (!this.fillable(R)) return;
     if (R.c1 === R.c2) {
       if (R.c1 === 0) return;
-      this.edit('Fill right', (sh) => sh.fill({ ...R, c1: R.c1 - 1, c2: R.c1 - 1 }, { ...R, c1: R.c1 - 1 }));
-    } else this.edit('Fill right', (sh) => sh.fill({ ...R, c2: R.c1 }, R));
+      this.edit('Fill Right', (sh) => sh.fill({ ...R, c1: R.c1 - 1, c2: R.c1 - 1 }, { ...R, c1: R.c1 - 1 }));
+    } else this.edit('Fill Right', (sh) => sh.fill({ ...R, c2: R.c1 }, R));
   }
 
   /** Alt+=: SUM of the numbers above the cell (or to its left), ready to check and press Enter. */
@@ -1557,7 +1557,7 @@ export class SheetMode {
     const s = v.sheet!;
     if (s.filter) {
       // (a table keeps its filter buttons, as Excel makes tables: the file says the filter is off)
-      this.edit('Filter off', (sh) => sh.setFilter(null));
+      this.edit('Filter Off', (sh) => sh.setFilter(null));
       this.host.flash('Filter off: the rows it hid show again.');
       return;
     }
@@ -1597,7 +1597,7 @@ export class SheetMode {
       this.book.recalc();
     }
     if (this.view.sheet !== s) return;
-    this.edit(cond ? 'Filter' : 'Clear filter', (sh) => sh.setCondition(col, cond));
+    this.edit(cond ? 'Filter' : 'Clear Filter', (sh) => sh.setCondition(col, cond));
     const rows = s.filterRows();
     if (rows && cond) {
       let shown = 0;
@@ -1646,7 +1646,7 @@ export class SheetMode {
     const top = rows > vt ? vt : 0;
     if (!v.roomToFreeze(rows, s.frozen.cols, top, s.frozen.left ?? 0)) { this.host.flash(`Freezing rows ${top + 1}–${rows} would fill the window with frozen rows. Try Split, or Freeze Top Row, instead.`, 8000); return; }
     const place = v.keepPlaceForFreeze(rows, s.frozen.cols);
-    this.edit('Freeze header row', (sh) => { sh.setSplit(null); sh.setFrozen(rows, sh.frozen.cols, top, sh.frozen.left ?? 0); });
+    this.edit('Freeze Header Row', (sh) => { sh.setSplit(null); sh.setFrozen(rows, sh.frozen.cols, top, sh.frozen.left ?? 0); });
     place();
     this.host.flash(rows - top === 1 ? `Row ${rows} stays in view as you scroll.` : `Rows ${top + 1}–${rows} stay in view as you scroll.`);
   }
@@ -1802,7 +1802,7 @@ export class SheetMode {
       // record it was read from, one that couldn't be drawn included)
       const was = s.cell(r, c)?.structure;
       if (!(was && was === cell?.structure && structurePrint(contents) === structurePrint(was.contents))) {
-        wb.edit(cell?.structure ? 'Change structure' : 'Draw structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
+        wb.edit(cell?.structure ? 'Change Structure' : 'Draw Structure', () => s.setStructure(r, c, isBlankDrawing(contents) ? null : contents), { sheet: s, sel: { r1: r, c1: c, r2: r, c2: c } });
       }
       v.selectCell(r, c);
       v.focus();
@@ -1841,7 +1841,7 @@ export class SheetMode {
       if (!got.length) { this.host.flash(`None of these could be read as names or SMILES: ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? '…' : ''}`, 9000); return; }
       const col = R.c1 + 1;
       // into the sheet the names were read from, even when another tab or sheet shows by now
-      const wrote = this.editSheet(s, 'Structures from names', (sh) => {
+      const wrote = this.editSheet(s, 'Structures from Names', (sh) => {
         sh.insertCols(col, 1);
         for (const g of got) sh.setStructure(g.r, col, g.contents);
         sh.setColWidth(col, 150);
@@ -1859,7 +1859,7 @@ export class SheetMode {
       ok: 'Draw', where: `Draws the structure in ${cellName(r, c)}. Names are read on this computer (OPSIN): systematic names and many common ones such as caffeine. CAS RNs are looked up on PubChem.`,
     });
     if (!got) return;
-    if (!this.editSheet(s, 'Structure from name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
+    if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
     if (got.notes.length) this.host.flash('Note from the name reader: ' + got.notes.join(' '), 9000);
   }
 
@@ -1879,7 +1879,7 @@ export class SheetMode {
     // still the same text in the same cell (nothing typed over it meanwhile)
     if ('error' in res || this.book !== wb || (() => { const v = s.values.get(keyOf(r, c)); return typeof v !== 'string' || clipboardChemistryText(v) !== text; })() || s.cell(r, c)?.structure) return;
     // not through edit(): that would end typing begun in the next cell meanwhile
-    wb.edit('Structure from typing', () => s.setStructure(r, c, res.contents), this.view.place());
+    wb.edit('Structure from Typing', () => s.setStructure(r, c, res.contents), this.view.place());
     this.view.refresh();
     this.host.changed();
   }
@@ -1926,7 +1926,7 @@ export class SheetMode {
     const res = await this.host.toStructure(text, wb.drawingStyle);
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
     // (the sheet may have changed during the look-up: the structure goes where it was asked for)
-    if (!this.editSheet(s, 'Paste structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
+    if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
     if (res.notes.length) this.host.flash('Note from the name reader: ' + res.notes.join(' '), 9000);
   }
 
@@ -2084,8 +2084,8 @@ export class SheetMode {
       for (const [cc, w] of t.widths) sh.setColWidth(cc, w);
       if (chart) sh.setCharts([...sh.charts, chart]);
     };
-    if (shown) this.edit('Insert isotope pattern', fill, () => range);
-    else if (!this.editSheet(s, 'Insert isotope pattern', fill, range)) return;
+    if (shown) this.edit('Insert Isotope Pattern', fill, () => range);
+    else if (!this.editSheet(s, 'Insert Isotope Pattern', fill, range)) return;
     if (chart && shown) v.pickChart(chart.id);
     this.host.flash(found ? 'Enter your measured m/z and intensity values in the Found columns; the chart and ppm errors update automatically. The listed peaks remain fixed if the structure changes.' : 'You can edit the ion in its cell; the masses and abundances update automatically. The listed peaks remain fixed if the structure changes.', 8000);
   }
@@ -2171,7 +2171,7 @@ export class SheetMode {
     const count = props.length + hm.length;
     if (!count) return;
     if (at + count > MAX_COLS || s.insertLosesData('col', at, count)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.edit(count > 1 ? 'Insert property columns' : 'Insert property column', (sh) => {
+    this.edit(count > 1 ? 'Insert Property Columns' : 'Insert Property Column', (sh) => {
       sh.insertCols(at, count);
       props.forEach((p, i) => {
         const def = PROPERTIES[p.name];
@@ -2218,7 +2218,7 @@ export class SheetMode {
     const names = new Set(wb.sheets.map((x) => x.name.toLowerCase()));
     let name = 'Reagents';
     for (let i = 2; names.has(name.toLowerCase()); i++) name = `Reagents ${i}`;
-    const s = wb.edit('Reagent table', () => {
+    const s = wb.edit('Reagent Table', () => {
       const sh = wb.addSheet(name, wb.active + 1);
       fillReagentTable(sh, unitPrefs.place);
       return sh;
@@ -2446,7 +2446,7 @@ export class SheetMode {
     const m = s.mergeAt(v.sel.active.r, v.sel.active.c);
     const r = m?.r1 ?? v.sel.active.r, c = m?.c1 ?? v.sel.active.c;
     if (s.colDefs.has(c) && r >= s.colDefs.get(c)!.firstRow) { this.host.flash('This column calculates a property: put structures in the column of structures.'); return; }
-    this.edit('Insert structure', (sh) => sh.setStructure(r, c, contents));
+    this.edit('Insert Structure', (sh) => sh.setStructure(r, c, contents));
     this.host.flash(`Put the structure in ${cellName(r, c)}. Double-click it to change it.`);
     this.view.focus();
   }
@@ -2530,7 +2530,7 @@ export class SheetMode {
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
       if (s.colDefs.has(cc) && rr >= s.colDefs.get(cc)!.firstRow) { this.host.flash('This column calculates a property: paste structures into the column of structures.'); return; }
-      if (!this.editSheet(s, 'Paste structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
+      if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(rr, cc, got.drawing!), { r1: rr, c1: cc, r2: rr, c2: cc })) return;
       this.host.flash(`Pasted the structure into ${cellName(rr, cc)}. Double-click it to change it.`);
       return;
     }
@@ -2589,6 +2589,8 @@ export class SheetMode {
     const out: string[] = [];
     let busy = false;
     let failure: ChemistryEngineError | undefined;
+    // (the first structure that couldn't be read for another reason, a structure the engine refuses)
+    let other: CellError | undefined;
     for (const k of s.keysIn(R).sort((a, b) => a - b)) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
       const st = s.cells.get(k)?.structure;
@@ -2597,6 +2599,7 @@ export class SheetMode {
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
         else if (p instanceof ChemistryEngineError) failure ??= p;
+        else other ??= p;
         continue;
       }
       out.push(p.smiles);
@@ -2607,7 +2610,12 @@ export class SheetMode {
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
-    return out.length ? out.join('\n') : null;
+    if (!out.length) {
+      // (said here, so the reason a structure was refused is not followed by a second, generic message)
+      this.host.flash(other ? `No SMILES were copied: ${other.detail || other.code}` : 'Select cells with structures in them to copy their SMILES.', other ? 10000 : undefined);
+      return null;
+    }
+    return out.join('\n');
   }
 
   // ---------------------------------------------------------------- undo
@@ -2721,7 +2729,7 @@ export class SheetMode {
         act('Isotope Pattern…', () => void this.isotopePattern()),
         { label: 'Formula Style', items: [
           act(this.chemShown() ? 'Turn Off for These Cells' : 'Turn On for These Cells', () => this.run('format-chem')),
-          { label: 'AutoFormat Chemical Formulas (CH2Cl2 → CH₂Cl₂)', run: () => s.wb.edit('AutoFormat chemical formulas', () => s.wb.setAutoChem(!s.wb.autoChem)), checked: s.wb.autoChem },
+          { label: 'AutoFormat Chemical Formulas (CH2Cl2 → CH₂Cl₂)', run: () => s.wb.edit('AutoFormat Chemical Formulas', () => s.wb.setAutoChem(!s.wb.autoChem)), checked: s.wb.autoChem },
         ] },
         act('Reset to Calculated', () => this.resetCalculated(), undefined, { disabled: !overrides }),
       ] },
@@ -2732,7 +2740,7 @@ export class SheetMode {
     const table = this.tableHere();
     if (table) {
       items.push(
-        opens('Table Style', (px, py) => this.formatting.tableMenu(px, py, (style) => this.formatting.setTable(table, { style }, 'Table style'))),
+        opens('Table Style', (px, py) => this.formatting.tableMenu(px, py, (style) => this.formatting.setTable(table, { style }, 'Table Style'))),
         act(table.totals ? 'Remove the Totals Row' : 'Add a Totals Row', () => this.formatting.toggleTotals(table)),
         act('Convert Table to Range', () => this.formatting.convertToRange(table)),
       );
@@ -2771,7 +2779,7 @@ export class SheetMode {
     const formula = f.startsWith('=') ? f : `=${f}`;
     const problem = this.book.formulaProblem(formula);
     if (problem) { this.host.flash(`That formula can't be read: ${problem}`, 8000); return; }
-    this.edit('Column formula', (sh) => sh.setColDef(col, { ...d, formula }));
+    this.edit('Column Formula', (sh) => sh.setColDef(col, { ...d, formula }));
   }
 
   /** A property column becomes plain values (as they show now; results still being worked out are waited for). */
@@ -3130,7 +3138,7 @@ export class SheetMode {
       if (e.key === 'Enter') {
         e.preventDefault();
         const code = fmt.value.trim();
-        this.style('Number format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
+        this.style('Number Format', { numFmt: !code || /^general$/i.test(code) ? undefined : code });
         this.view.focus();
       } else if (e.key === 'Escape') { e.preventDefault(); this.view.focus(); }
     });

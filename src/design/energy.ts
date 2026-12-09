@@ -11,12 +11,12 @@ import { sweepThrough } from '../objects';
 import { chemRuns } from '../text/chemtext';
 import type { Measure } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
-import { frameBox, frameMembers } from '../editor/frames';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
-import { hydrogensOn, qmBonds, type QmBond } from '../chem/qm-bonds';
+import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -1134,6 +1134,12 @@ export function energyPreviewTransform(d: EnergyData, canvasW: number, canvasH: 
 }
 
 /**
+ * A shape an energy diagram draws itself (drawn again with it), rather than one put on it by hand:
+ * its lines, and the balls and sticks of structures read from files.
+ */
+export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo));
+
+/**
  * Draw a diagram in a frame of its own, with the plot's top left at `at`, or draw the diagram
  * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
  * on it stay). Returns the frame's id. Call inside an edit.
@@ -1151,7 +1157,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     for (const s of f.shapes) {
       const sh = doc.shapes.get(s);
       // lines, and the balls and sticks of structures read from files, are drawn again
-      if (sh && (sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo)))) doc.removeShape(s); else if (sh) kept.shapes.push(s);
+      if (sh && energyDrawn(sh)) doc.removeShape(s); else if (sh) kept.shapes.push(s);
     }
     // structures drawn for species are drawn again; ones put on the diagram by hand stay
     // (a structure of several separate molecules is found as all of them, each where it sits
@@ -1189,6 +1195,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     }
   }
   const parts = drawEnergy(doc, m, d, at);
+  // (drawn again hidden or locked, its lines stay hidden or locked with it)
+  keepHideLock(doc, old, parts.shapes);
   // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
   const pad = 0.5 * doc.style.bondLength;
   const frame: Frame = { atoms: [...kept.atoms, ...(parts.atoms ?? [])], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
@@ -1246,7 +1254,9 @@ export function geomHidden(atoms: QmAtom[], bonds: QmBond[], view?: GeomView): S
   const h = view?.hydrogens ?? 'all';
   if (h !== 'all') {
     const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-    atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && (h === 'none' || !moving.has(i))) out.add(i); });
+    // (a hydrogen with no heavy atom to be counted on, as in H₂, stays: else the species draws as nothing)
+    const stranded = strandedHydrogens(atoms, bonds);
+    atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && !stranded.has(i) && (h === 'none' || !moving.has(i))) out.add(i); });
   }
   return out;
 }
@@ -1346,7 +1356,8 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
 export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set()): Drawn {
   const out: Drawn = { captions: [], shapes: [] };
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-  const shown = (i: number) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i));
+  const stranded = strandedHydrogens(atoms, bonds);
+  const shown = (i: number) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   let raw: ([number, number] | null)[];
   if (flat && flat.length === atoms.length) raw = flat.map((q, i) => (hidden.has(i) ? null : q));
   else {

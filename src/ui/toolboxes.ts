@@ -790,6 +790,8 @@ export class Toolboxes {
         edge.removeEventListener('pointerup', up);
         edge.removeEventListener('pointercancel', up);
         edge.classList.remove('dragging');
+        // (a drag the browser called off keeps the height it had: nothing is saved)
+        if (ev.type === 'pointercancel') { f.style.setProperty('--strip-h', `${stripHeight(this.hooks.get(), innerHeight)}px`); return; }
         keep(height(ev.clientY));
         window.dispatchEvent(new Event('resize'));
       };

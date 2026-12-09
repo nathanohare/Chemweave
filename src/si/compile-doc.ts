@@ -1609,10 +1609,13 @@ class Compiler {
     } else if (only.kind === 'compound') {
       const c = p.compounds.find((x) => x.id === only.id);
       const s = c ? p.sections.find((x) => x.id === c.sectionId) : undefined;
+      // (on its section's pages, turned as Compile turns them)
+      if (s) this.orientAs(s);
       if (c) await this.compound(c, s ? this.depthOf(s) + 1 : 2);
     } else if (only.kind === 'scheme') {
       const k = p.schemes.find((x) => x.id === only.id);
       const s = k ? p.sections.find((x) => x.id === k.sectionId) : undefined;
+      if (s) this.orientAs(s);
       if (k && s) { const drawn = await this.scheme(k, s); for (const c of k.children) await this.compound(c, this.depthOf(s) + 1, drawn.has(c.id)); }
     } else if (only.kind === 'spectra') {
       // a compound's spectra pages, as they print in the Spectra section (without its heading)
@@ -1623,8 +1626,19 @@ class Compiler {
       if (s?.type === 'spectra') { this.excluded.delete(s.id); this.excluded.delete('spectra'); this.spectraDone = true; this.seedCounters(s); await this.spectraSection(s, this.depthOf(s)); }
       // (a section's spectra are left out: Compile shows them)
       // (at its own level, numbered on from the headings before it, as Compile prints it)
-      else if (s) { this.excluded.delete(s.id); this.spectraDone = true; this.seedCounters(s); await this.section(s, this.depthOf(s)); }
+      else if (s) {
+        this.excluded.delete(s.id); this.spectraDone = true; this.seedCounters(s);
+        // (a sub-section with no orientation of its own follows its section's, as Compile prints it)
+        const parent = this.p.parent(s);
+        if (parent) this.orientAs(parent);
+        await this.section(s, this.depthOf(s));
+      }
     }
+  }
+
+  /** The pages turned as section `s`'s are when the whole SI is compiled (for the live preview of a part of it). */
+  private orientAs(s: SiSection): void {
+    if (sectionLandscape(s, (x) => this.p.parent(x))) this.orient('landscape');
   }
 
   /** A section's heading level in the whole SI: 1 for a top one, 2 for its sub-sections and so on. */

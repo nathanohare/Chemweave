@@ -266,6 +266,19 @@ describe('F750: the title-bar drag ends on pointercancel', () => {
   });
 });
 
+describe('a right-click on the title bar (batch #818)', () => {
+  it('does not carry the window along', () => {
+    const { win } = windowSetup();
+    const hd = win.el.querySelector<HTMLElement>('.nmr-spec-hd')!;
+    const left = win.el.style.left;
+    const down = new MouseEvent('pointerdown', { clientX: 100, clientY: 20, button: 2, buttons: 2, bubbles: true, cancelable: true });
+    Object.defineProperty(down, 'pointerId', { value: 1 });
+    hd.dispatchEvent(down);
+    hd.dispatchEvent(ptr('pointermove', 300, { y: 90, buttons: 2 }));
+    expect(win.el.style.left).toBe(left);
+  });
+});
+
 describe('F752: a failed picture is not reported as a refused copy', () => {
   it('says the picture could not be made', async () => {
     const copyPicture = vi.fn(async () => {});

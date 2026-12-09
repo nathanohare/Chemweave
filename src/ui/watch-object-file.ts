@@ -7,6 +7,20 @@
  */
 export const SAFE_OBJECT_FILE = /\.(docx?|xlsx?|pptx?|odt|ods|odp|rtf|pdf|txt|csv|cdx|cdxml|mol|sdf|jdx|png|jpe?g|gif|bmp|tiff?|emf|wmf)$/i;
 
+/**
+ * Plain text files, which may be saved empty: any other kind of file that reads as empty is still
+ * being written (an empty document, sheet or picture is no file at all). Only kinds that
+ * SAFE_OBJECT_FILE opens: no other is watched.
+ */
+export const TEXT_OBJECT_FILE = /\.(txt|csv)$/i;
+
+/**
+ * How many looks in a row an empty text file must stay empty, at the same time and size, before
+ * it counts as saved empty (about three seconds): an editor that empties the file and then writes
+ * it slowly would otherwise empty the object first.
+ */
+export const EMPTY_LOOKS = 3;
+
 /** How often the file is looked at, and for how long (a working day). */
 export const WATCH_EVERY_MS = 1500;
 export const WATCH_FOR_MS = 10 * 3600e3;
@@ -22,18 +36,23 @@ export function watchObjectFile(o: {
   read: () => Promise<Uint8Array | null>;
   changed: (bytes: Uint8Array) => void;
   alive: () => boolean;
+  /** An empty file is a save too (a text file emptied in its editor). */
+  emptyOk?: boolean;
 }, seen: string): () => void {
   let pending = '';
+  // (how many looks in a row have found the stamp `pending`)
+  let looks = 0;
   const until = Date.now() + WATCH_FOR_MS;
   const stop = () => clearInterval(timer);
   const timer = setInterval(() => {
     if (Date.now() > until || !o.alive()) { stop(); return; }
     void o.stamp().then(async (now) => {
-      if (!now || now === seen) { pending = ''; return; }
+      if (!now || now === seen) { pending = ''; looks = 0; return; }
       // wait for one more look at the same stamp: the program may still be writing
-      if (now !== pending) { pending = now; return; }
+      if (now !== pending) { pending = now; looks = 1; return; }
+      looks++;
       const bytes = await o.read();
-      if (!bytes?.length) return;
+      if (!bytes || (!bytes.length && (!o.emptyOk || looks < EMPTY_LOOKS))) return;
       if (!o.alive()) { stop(); return; }
       seen = now;
       pending = '';

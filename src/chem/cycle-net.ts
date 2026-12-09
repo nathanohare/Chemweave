@@ -426,6 +426,8 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     const R = evenRadius(li);
     let right = -Infinity;
     for (const i of set) right = Math.max(right, at[i].x + sizes.boxes[i].w / 2);
+    // (and clear of the placed loops' circles, whose arcs bow out past their species)
+    for (const r of rings) if (r) right = Math.max(right, r.c.x + r.R);
     let reach = 0;
     for (const i of net.loops[li].nodes) reach = Math.max(reach, sizes.boxes[i].w / 2);
     even(li, { x: right + 3 * bond + reach + R, y: rings[0].c.y }, R, rootSign, -Math.PI / 2);
@@ -465,10 +467,31 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
     const A = j.path[0], B = j.path[j.path.length - 1];
     if (!angles[j.parent].has(A) || !angles[j.parent].has(B)) { beside(j.child); continue; }
     const pA = at[A], pB = at[B];
+    const mid = { x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2 };
+    const c = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+    let outward = sub(mid, P.c);
+    // (a stretch from one side of the parent to the other: turned the way the parent runs, so it
+    // points to where the stretch was, away from the parent's own species, either way round)
+    if (Math.hypot(outward.x, outward.y) < 1e-6) outward = mul({ x: pB.y - pA.y, y: pA.x - pB.x }, P.sign);
+    outward = norm(outward);
+    const across = (i: number) => Math.abs(outward.x) * (sizes.boxes[i].w / 2) + Math.abs(outward.y) * (sizes.boxes[i].h / 2);
+    // the species between the ends go on the line from one to the other, but one that would sit on
+    // the text in the parent's middle (a stretch across the middle) goes out from it, the child's way
+    let inner = 0;
     j.path.forEach((nd, k) => {
       if (k === 0 || k === j.path.length - 1) return;
       const t = k / (j.path.length - 1);
-      at[nd] = { x: pA.x + (pB.x - pA.x) * t, y: pA.y + (pB.y - pA.y) * t };
+      let q = { x: pA.x + (pB.x - pA.x) * t, y: pA.y + (pB.y - pA.y) * t };
+      const clear = (sizes.middle?.[j.parent] ?? 0) > 0 ? (sizes.middle?.[j.parent] ?? 0) + gap + across(nd) : 0;
+      const d = sub(q, P.c), along = d.x * outward.x + d.y * outward.y, off = Math.hypot(d.x, d.y);
+      if (off < clear) {
+        // (out along `outward` until it is `clear` from the middle)
+        const side2 = off * off - along * along;
+        q = add(q, mul(outward, Math.sqrt(Math.max(0, clear * clear - side2)) - along));
+      }
+      const by = sub(q, mid);
+      inner = Math.max(inner, by.x * outward.x + by.y * outward.y + across(nd));
+      at[nd] = q;
       angles[j.parent].delete(nd);
     });
     const pl = net.loops[j.parent];
@@ -476,11 +499,6 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
       const li = pl.links.find((x) => links[x].from === j.path[k] && links[x].to === j.path[k + 1]);
       if (li !== undefined) chord.add(li);
     }
-    const mid = { x: (pA.x + pB.x) / 2, y: (pA.y + pB.y) / 2 };
-    const c = Math.hypot(pB.x - pA.x, pB.y - pA.y);
-    let outward = sub(mid, P.c);
-    if (Math.hypot(outward.x, outward.y) < 1e-6) outward = { x: pB.y - pA.y, y: pA.x - pB.x };
-    outward = norm(outward);
     const own = lp.nodes.slice(0, N - j.path.length);
     const m = own.length;
     const place = (R: number) => {
@@ -494,6 +512,8 @@ export function layoutNet(net: Net, links: NetLink[], sizes: NetSizes, opts: Net
       return { cc, s, ang };
     };
     let R = Math.max((c / 2) * 1.0001, 3 * bond, (own.reduce((s, i) => s + size(i) + 3 * bond, 3 * bond) + (size(A) + size(B)) / 2) / (1.5 * Math.PI));
+    // (a species moved off the line, out from the parent's middle, stays clear of the child's middle too)
+    if (inner > 0 && (sizes.middle?.[j.child] ?? 0) > 0) R = Math.max(R, Math.hypot(inner + gap + (sizes.middle?.[j.child] ?? 0), c / 2));
     for (let tries = 0; tries < 24; tries++) {
       const p = place(R);
       if (roomy(j.child, R, p.s, p.ang, chord)) break;

@@ -7,12 +7,13 @@
 // of two: Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., on carbenes). A radical dot or
 // radical-ion sign drawn by hand (or read from the file) beside the atom shows it instead, so the
 // dots aren't drawn twice: drawing a dot by hand puts the radical's dot where the person wants it.
-// A lone pair drawn by hand stands in only for a singlet carbene's pair: a doublet radical with
+// A lone pair drawn by hand (two dots or a bar) stands in only for a singlet carbene's pair: a doublet radical with
 // its lone pairs drawn (TEMPO's O) still gets its dot.
 
 import type { Atom, Doc, Shape } from '../model';
 import type { Rect, Vec } from '../geom';
 import { openDirection } from '../chem/orbitals';
+import { isLonePair } from '../chem/mechanism';
 
 /** Symbols that show an atom's unpaired electrons. */
 const SHOWS_RADICAL = new Set(['Electron', 'RadicalCation', 'RadicalAnion']);
@@ -26,7 +27,7 @@ export function radicalSigns(doc: Doc, a: Atom): Shape[] {
   const L = doc.style.bondLength;
   const out: Shape[] = [];
   for (const s of doc.shapes.values()) {
-    if (s.kind !== 'symbol' || !(SHOWS_RADICAL.has(s.symbol ?? '') || (a.radical === 'singlet' && s.symbol === 'LonePair'))) continue;
+    if (s.kind !== 'symbol' || !(SHOWS_RADICAL.has(s.symbol ?? '') || (a.radical === 'singlet' && isLonePair(s)))) continue;
     if (s.pin) { if (s.pin.on === 'atom' && s.pin.ref[0] === a.id) out.push(s); continue; }
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
     const mine = Math.hypot(c.x - a.x, c.y - a.y);

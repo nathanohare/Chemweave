@@ -1097,6 +1097,8 @@ class CdxmlWriter {
     this.set(n, 'MarginWidth', a.marginWidth !== undefined ? f2(a.marginWidth) : null);
     this.set(n, 'IgnoreWarnings', a.ignoreWarnings ? 'yes' : null);
     this.set(n, 'ShowTerminalCarbonLabels', a.showCarbon && !labelled ? 'yes' : null);
+    // (the file's other carbon-label setting goes when Show Carbon is off: reading takes either as on)
+    if (!(a.showCarbon && !labelled)) n.removeAttribute('ShowNonTerminalCarbonLabels');
     this.set(n, 'Radical', a.radical ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
     // a ring-fusion H drawn as a filled (toward the viewer) or hashed (away) dot
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
@@ -1576,6 +1578,9 @@ class CdxmlWriter {
    */
   private raiseTableFigures(): void {
     const measure = this.opts.textMeasure ?? ((text: string, size: number, _f: string, style: string) => arialWidth(text, size, /bold/.test(style)));
+    // (the ids in the file, found once when a structure first needs its old id back, and kept up to date; and the ids given back, whose references are changed once at the end)
+    let taken: Set<string> | null = null;
+    const renamed = new Map<string, string>();
     for (const s of this.doc.shapes.values()) {
       if (s.kind !== 'table' || !s.table) continue;
       const t = s.table;
@@ -1599,7 +1604,9 @@ class CdxmlWriter {
         cell.insertBefore(f, kids(cell).find((k) => k.nodeName === 'border') ?? null);
         // (with the id it had there before, while no one else has taken it, so a second save is the same)
         const old = this.cellFrags.get(cell)?.shift(), was = old?.getAttribute('id');
-        if (was && was !== f.getAttribute('id') && !this.root.querySelector(`[id="${was}"]`)) f.setAttribute('id', was);
+        const now = f.getAttribute('id');
+        if (!taken) taken = new Set(descendants(this.root).map((e) => e.getAttribute('id') ?? ''));
+        if (was && now && was !== now && !taken.has(was)) { f.setAttribute('id', was); taken.delete(now); taken.add(was); renamed.set(now, was); }
         // ChemDraw's own stereo marks (AS, BS) on the structure's atoms and bonds, while it is the same structure
         if (old && fragPrint(old) === fragPrint(f)) {
           const { ns, bs } = fragParts(old), now = fragParts(f);
@@ -1609,6 +1616,28 @@ class CdxmlWriter {
         }
         this.changed = true;
       }
+    }
+    if (renamed.size) this.renameRefs(renamed);
+  }
+
+  /**
+   * What names an element by id (a reaction step's lists, a represent, a calculated property, a
+   * bracketed group, any object's SupersededBy) follows elements whose ids were changed (old id →
+   * new). This program's own tags that hold ids in their JSON are not changed here.
+   */
+  private renameRefs(renamed: Map<string, string>): void {
+    const swap = (e: Element, name: string) => {
+      const v = e.getAttribute(name);
+      if (v === null) return;
+      const list = v.trim().split(/\s+/).filter(Boolean);
+      if (list.some((x) => renamed.has(x))) e.setAttribute(name, list.map((x) => renamed.get(x) ?? x).join(' '));
+    };
+    for (const e of descendants(this.root)) {
+      swap(e, 'SupersededBy');
+      if (e.nodeName === 'step') for (const at of Array.from(e.attributes)) { if (at.name.startsWith('ReactionStep')) swap(e, at.name); }
+      else if (e.nodeName === 'represent') swap(e, 'object');
+      else if (e.nodeName === 'chemicalproperty') { swap(e, 'BasisObjects'); swap(e, 'ChemicalPropertyDisplayID'); }
+      else if (e.nodeName === 'bracketedgroup') swap(e, 'BracketedObjectIDs');
     }
   }
 
@@ -1691,13 +1720,14 @@ class CdxmlWriter {
     this.set(e, 'LineWidth', b.s && b.s !== 1 ? f2(b.s * this.doc.style.lineWidth) : null);
     // a structure at its own settings: ChemDraw keeps all of them on each bond, so new bonds and
     // its Drawing Settings match the structure
-    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined;
+    const own = (b.s !== undefined && b.s !== 1) || b.boldWidth !== undefined || b.hashSpacing !== undefined || b.marginWidth !== undefined || b.bondLength !== undefined || b.bondSpacing !== undefined;
     const w = bondWidths(this.doc.style, b);
     if (own && !e.hasAttribute('LineWidth')) e.setAttribute('LineWidth', f2(w.lineWidth));
     this.set(e, 'BoldWidth', own ? f2(w.boldWidth) : null);
     this.set(e, 'HashSpacing', own ? f2(w.hashSpacing) : null);
     this.set(e, 'MarginWidth', own ? f2(w.marginWidth) : null);
     this.set(e, 'BondLength', own ? f2(w.bondLength) : null);
+    this.set(e, 'BondSpacing', own ? String(+w.bondSpacing.toFixed(2)) : null);
     this.set(e, 'IgnoreWarnings', b.ignoreWarnings ? 'yes' : null);
     e.removeAttribute('BondCircularOrdering');
     // a hapto bond drawn to each atom (ChemDraw draws it to the middle)
@@ -1946,7 +1976,7 @@ class CdxmlWriter {
     const v: Record<string, unknown> = {};
     for (const end of ['tail', 'head'] as const) {
       const p = r.pin[end];
-      if (p) v[end] = { on: p.on, ref: p.ref.map((id) => this.nodeId(id)), at: [Math.round(p.at.x * 1e4) / 1e4, Math.round(p.at.y * 1e4) / 1e4], hand: p.hand, ...(p.len ? { len: Math.round(p.len * 1e4) / 1e4 } : {}), ...(p.dir ? { dir: [Math.round(p.dir.x * 1e4) / 1e4, Math.round(p.dir.y * 1e4) / 1e4] } : {}) };
+      if (p) v[end] = { on: p.on, ref: p.ref.map((id) => this.nodeId(id)), at: [Math.round(p.at.x * 1e4) / 1e4, Math.round(p.at.y * 1e4) / 1e4], hand: p.hand, ...(p.len ? { len: Math.round(p.len * 1e4) / 1e4 } : {}), ...(p.dir ? { dir: [Math.round(p.dir.x * 1e4) / 1e4, Math.round(p.dir.y * 1e4) / 1e4] } : {}), ...(p.turn ? { turn: [Math.round(p.turn.x * 1e6) / 1e6, Math.round(p.turn.y * 1e6) / 1e6] } : {}) };
     }
     return JSON.stringify(v);
   }
@@ -2248,6 +2278,10 @@ class CdxmlWriter {
         this.changed = true;
         this.page.appendChild(g);
       } else if (was?.parentNode) { const z = was.getAttribute('Z'); if (z !== null) g.setAttribute('Z', z); this.replaceSource('s', s.id, was, g); this.changed = true; } else this.page.appendChild(g);
+      // a ring fill this shape was read from (taken out of its structure by writeRingArea, as this fill is no longer plain) gives its place as the shape's element to the group, so its piece and name tags go on the group
+      const area = this.source('s', s.id, ['ColoredMolecularArea']);
+      const ord = this.doc.source?.ord.get('s' + s.id);
+      if (area && !area.parentNode && ord !== undefined && this.all[ord] === area) this.all[ord] = g;
     }
     for (const c of kids(g)) g.removeChild(c);
     const b = { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) };
@@ -2356,7 +2390,8 @@ class CdxmlWriter {
     // (a table the file gave its own place in the drawing order keeps it, whether it was a table or a group of table and title, and is now the same or the other)
     if (e && !el.hasAttribute('Z') && e.hasAttribute('Z')) el.setAttribute('Z', e.getAttribute('Z')!);
     this.tableEls.set(s.id, el);
-    if (e?.parentNode) e.parentNode.replaceChild(el, e);
+    // (the new table is the one found for this shape from now on: its piece and name tags go on it, not on the element that was read)
+    if (e?.parentNode) this.replaceSource('s', s.id, e, el);
     else this.page.appendChild(el);
     this.changed = true;
   }

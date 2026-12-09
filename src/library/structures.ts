@@ -109,7 +109,8 @@ export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, f
   return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners) : toMolfile(doc, s.atoms, '', { species }).molblock;
 }
 
-function foundIn(doc: Doc, spot: Spot): Found[] {
+/** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
+export function foundIn(doc: Doc, spot: Spot): Found[] {
   return withSalts(doc, structuresIn(doc)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
 }
 

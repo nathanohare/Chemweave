@@ -36,8 +36,8 @@ function foldButton(g: HTMLElement): HTMLButtonElement {
   // a group picked a picture of its own on the icon redesign pages (icon-picks.ts) shows that one
   const own = GROUP_ICONS[name] ?? (name === 'Paragraph' ? GROUP_ICONS['Paragraph (indent and spacing)'] : undefined);
   const icon = `<span class="rb-icon">${own ? `<svg class="ci-ic" viewBox="0 0 24 24" aria-hidden="true">${own}</svg>` : !pic ? GENERIC_GROUP : pic.classList.contains('rb-icon') ? pic.innerHTML : pic.outerHTML}</span>`;
-  // (the name shows under the group, as every group's does; the button itself shows it only where
-  // groups have no names under them, the Canvas's Simplified ribbon)
+  // The button carries the name beneath its picture, like a large ribbon command (two lines at most),
+  // except on the Canvas Simplified ribbon, where it sits beside the picture.
   b.innerHTML = `${icon}<span class="rb-fold-name"><span class="rb-fold-text">${name.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)} </span><span aria-hidden="true">▾</span></span>`;
   b.title = `${name}: show this group's buttons`;
   b.setAttribute('aria-label', name);
@@ -163,7 +163,10 @@ export function fitRow(row: HTMLElement): void {
     if (overflows(row)) g.classList.add('rb-folded');
   }
   // folding can free more room than it needed: give the words back where they fit, from the left
-  for (const g of groups) {
+  // (a group whose words come back last, Presentation's Slides, waits until the others have theirs:
+  // New Slide and Canvas Slide keep their pictures and tooltips, and Drawing keeps Shapes and Shape Styles)
+  const wordsLate = (g: HTMLElement) => g.classList.contains('rb-words-late');
+  for (const g of [...groups.filter((x) => !wordsLate(x)), ...groups.filter(wordsLate)]) {
     if (!g.classList.contains('rb-compact') || g.classList.contains('rb-folded')) continue;
     g.classList.remove('rb-compact');
     // (one that doesn't fit stays as it is; the next may still fit)

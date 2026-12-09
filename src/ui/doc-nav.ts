@@ -257,7 +257,7 @@ export class DocNav {
           to = this.folded.has(key) || !kids ? subtreeEnd(levels, h.para) : heads[i + 1].para;
         }
         const moved = moveHeading(t, from, to);
-        if (moved) this.host.apply(moved.t, 'Move heading', moved.para);
+        if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
       });
       this.list.append(row);
     });
@@ -273,7 +273,7 @@ export class DocNav {
       end.classList.remove('nav-drop-before');
       if (from === null) return;
       const moved = moveHeading(t, from, levelsOf(t).length);
-      if (moved) this.host.apply(moved.t, 'Move heading', moved.para);
+      if (moved) this.host.apply(moved.t, 'Move Heading', moved.para);
     });
     this.list.append(end);
   }

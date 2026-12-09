@@ -6,6 +6,7 @@
 import { Marked } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
+import { dragPress } from './drag-press';
 export { guideSpot } from './guide-spot';
 
 // the pages load the first time the guide opens; pictures are files beside the program. Only the
@@ -251,7 +252,8 @@ export class GuideWindow {
 
   private wireDrag(head: HTMLElement, el: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, input')) return;
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't carry the window along)
+      if (!dragPress(e) || (e.target as HTMLElement).closest('button, input')) return;
       const r = el.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       head.setPointerCapture(e.pointerId);
@@ -260,9 +262,11 @@ export class GuideWindow {
         el.style.top = `${Math.max(0, Math.min(innerHeight - 40, m.clientY - dy))}px`;
         el.style.right = 'auto';
       };
-      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); };
+      // (a drag the browser takes over, as a touch gesture, ends in pointercancel and not pointerup)
+      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
       head.addEventListener('pointermove', move);
       head.addEventListener('pointerup', up);
+      head.addEventListener('pointercancel', up);
     });
   }
 }

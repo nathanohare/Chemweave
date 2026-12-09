@@ -252,6 +252,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const c = o.structures?.[String(idx + 1)];
       return c?.atoms.length ? structuredClone(c) : null;
     });
+    // Each item's key in this window, moved with it as rowStructs is: a structure asked for an item
+    // (pasted, looked up, drawn) goes to the item with that key after the wait, wherever it is then
+    let lastKey = 0;
+    const newKey = (): number => ++lastKey;
+    let rowKeys: number[] = rows.map(newKey);
     let structsTouched = false;
     let sample = !editing;
     let activeCat: 'all' | DiagramCategory = 'all';
@@ -461,22 +466,33 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
       const was = dialogChanged(d);
       d.close();
+      const key = rowKeys[i];
       const got = await o.structureHooks.edit(rowStructs[i] ?? null, `Structure for ${who} (Diagram)`);
       d.showModal();
       if (was || got) markDialogChanged(d);
-      if (got) setRowStructure(i, got);
+      if (got) putStructure(key, got);
+    };
+
+    // A structure asked for the item with this key goes to that item wherever it is now (moved or
+    // renamed meanwhile); if the item was removed, it is not added, and the window says so.
+    const putStructure = (key: number, got: Contents): void => {
+      const i = rowKeys.indexOf(key);
+      if (i < 0) setStructError('The structure was not added: its item was removed while it was being read.');
+      else setRowStructure(i, got);
     };
 
     const pasteRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
+      const key = rowKeys[i];
       const got = await o.structureHooks.paste();
       if ('error' in got) setStructError(got.error);
-      else setRowStructure(i, got);
+      else putStructure(key, got);
     };
 
     const fromTextRowStructure = async (i: number): Promise<void> => {
       if (!o.structureHooks || i < 0 || i >= rows.length) return;
       const who = shownText(cardWordsOf(rows[i], layout).label).trim() || `item ${i + 1}`;
+      const key = rowKeys[i];
       const typed = await ask(
         'From Name or SMILES',
         [{ name: 'text', label: `Name, SMILES or CAS number for ${who}`, value: '' }],
@@ -486,7 +502,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!text) return;
       const got = await o.structureHooks.fromText(text);
       if ('error' in got) setStructError(got.error);
-      else setRowStructure(i, got);
+      else putStructure(key, got);
     };
 
     const openStructureMenu = (btn: HTMLButtonElement, i: number): void => {
@@ -555,9 +571,12 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!rows.length) {
         rows = [{ level: 0, label: '' }];
         rowStructs = [null];
+        rowKeys = [newKey()];
       }
       while (rowStructs.length < rows.length) rowStructs.push(null);
       if (rowStructs.length > rows.length) rowStructs.length = rows.length;
+      while (rowKeys.length < rows.length) rowKeys.push(newKey());
+      if (rowKeys.length > rows.length) rowKeys.length = rows.length;
 
       const hier = usesHierarchy(layout);
       const withStructs = showStructColumn();
@@ -607,8 +626,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
             if (!hier) {
               const [movedRow] = rows.splice(fromIdx, 1);
               const [movedSt] = rowStructs.splice(fromIdx, 1);
+              const [movedKey] = rowKeys.splice(fromIdx, 1);
               rows.splice(i, 0, movedRow);
               rowStructs.splice(i, 0, movedSt);
+              rowKeys.splice(i, 0, movedKey);
             } else {
               let blockIdx = -1;
               let fromBlock = 0;
@@ -621,6 +642,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
               const prevRows = rows;
               rows = moveDiagramBlock(prevRows, fromBlock, toBlock);
               rowStructs = moveParallelBlock(prevRows, rowStructs, fromBlock, toBlock);
+              rowKeys = moveParallelBlock(prevRows, rowKeys, fromBlock, toBlock);
             }
           } else {
             const subLevel = rows[fromIdx].level;
@@ -629,9 +651,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
             if (i < fromIdx || i >= end) {
               const moved = rows.splice(fromIdx, end - fromIdx);
               const movedStructs = rowStructs.splice(fromIdx, end - fromIdx);
+              const movedKeys = rowKeys.splice(fromIdx, end - fromIdx);
               const insertAt = i > fromIdx ? Math.max(0, i - moved.length + 1) : i;
               rows.splice(insertAt, 0, ...moved);
               rowStructs.splice(insertAt, 0, ...movedStructs);
+              rowKeys.splice(insertAt, 0, ...movedKeys);
             }
           }
           edited();
@@ -822,6 +846,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (rows.length <= 1) return;
           rows.splice(i, 1);
           rowStructs.splice(i, 1);
+          rowKeys.splice(i, 1);
           edited();
           showRows({ i: Math.max(0, i - 1), at: 0 });
           draw();
@@ -860,8 +885,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         }
         const curStruct = rowStructs[i] ?? null;
         rows.splice(i, 1, leftRow, rightRow);
-        if (a === 0 && b === 0 && len > 0) rowStructs.splice(i, 1, null, curStruct);
-        else rowStructs.splice(i, 1, curStruct, null);
+        const curKey = rowKeys[i];
+        if (a === 0 && b === 0 && len > 0) { rowStructs.splice(i, 1, null, curStruct); rowKeys.splice(i, 1, newKey(), curKey); }
+        else { rowStructs.splice(i, 1, curStruct, null); rowKeys.splice(i, 1, curKey, newKey()); }
         showRows({ i: i + 1, at: 0 });
         edited();
         return true;
@@ -888,7 +914,10 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         const merged = applyWordsToRow(rows[i - 1], nameOfParts([...prev, ...parts]), rows[i - 1].level, layout);
         const mergedStruct = rowStructs[i - 1] ?? rowStructs[i] ?? null;
         rows.splice(i - 1, 2, merged);
+        // (the merged item is the one whose structure it keeps)
+        const mergedKey = !rowStructs[i - 1] && rowStructs[i] ? rowKeys[i] : rowKeys[i - 1];
         rowStructs.splice(i - 1, 2, mergedStruct);
+        rowKeys.splice(i - 1, 2, mergedKey);
         showRows({ i: i - 1, at });
         edited();
         return true;
@@ -922,6 +951,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         .map((r) => ({ ...r, level: hier ? base + r.level : 0 }));
       rows.splice(i + 1, 0, ...added);
       rowStructs.splice(i + 1, 0, ...added.map(() => null));
+      rowKeys.splice(i + 1, 0, ...added.map(newKey));
       showRows({ i: i + added.length, at: 0 });
       edited();
     };
@@ -937,6 +967,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       }
       rows.push(nextRow);
       rowStructs.push(null);
+      rowKeys.push(newKey());
       edited();
       showRows({ i: rows.length - 1, at: 0 });
       draw();
@@ -985,8 +1016,8 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       wIn,
       hIn,
       $<HTMLSelectElement>('select[name=size-unit]'),
-      Math.round(look.w),
-      Math.round(look.h),
+      look.w,
+      look.h,
       { w: 40, h: 30 },
       () => later(),
     );
@@ -1196,6 +1227,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (sample && !initial) {
         rows = rowsOf({ text: l.sample, layout: id });
         rowStructs = rows.map(() => null);
+        rowKeys = rows.map(newKey);
       } else if (!initial && was?.id === 'icon-list' && id !== 'icon-list') {
         rows = withoutIcons(rows);
       }

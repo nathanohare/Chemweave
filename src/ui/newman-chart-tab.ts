@@ -1,5 +1,5 @@
 // The Newman Projection window's Energy Chart tab: a relaxed scan of the bond (MMFF94s+, or
-// GFN2-xTB energies at those shapes), drawn as a torsional energy diagram like a textbook figure
+// GFN2-xTB energies at those shapes), drawn as a torsional energy chart like a textbook figure
 // of butane, with which groups the torsion is between, the step, the projections, names, units
 // and barrier arrows. Copy Data puts the scan on the clipboard for a spreadsheet.
 

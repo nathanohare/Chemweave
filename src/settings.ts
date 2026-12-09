@@ -192,11 +192,11 @@ export interface Settings {
   axialStyle: 'RaSa' | 'PM';
   /** The + and − keys put charges in circles (⊕, ⊖) rather than plain signs. */
   circledCharges: boolean;
-  /** A common counterion typed as text without its charge gets it (BF4 → BF4⁻) (Settings ▸ Preferences). */
+  /** A common counterion typed as text without its charge gets it (BF4 → BF4⁻) (Settings ▸ Structure Drawing). */
   ionCharges: boolean;
   /** What wedges on a structure with no chiral flag mean in saved files: racemic (chiral flag 0, ChemDraw's reading) or one enantiomer (1) (Settings ▸ Preferences; chiralPrefs). */
   unflaggedWedges: 'racemic' | 'absolute';
-  /** A counterion typed as text next to a cation (or the other way round) is grouped with it, as one salt (Settings ▸ Preferences). */
+  /** A counterion typed as text next to a cation (or the other way round) is grouped with it, as one salt (Settings ▸ Structure Drawing). */
   saltGroups: boolean;
   /** A click on something grouped selects the whole group, or just that thing. */
   groupClick: 'group' | 'item';

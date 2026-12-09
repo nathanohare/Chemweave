@@ -201,11 +201,11 @@ export class SheetNotes {
       this.draft = null;
       const next = fn(copyNote(n));
       if (s !== this.view.sheet) return;
-      this.host.edit(draft ? 'New comment' : label, (sh) => sh.setNote(r, c, next));
+      this.host.edit(draft ? 'New Comment' : label, (sh) => sh.setNote(r, c, next));
       this.reopen(s, r, c);
     };
     return {
-      edit: (text, reply) => change('Edit comment', (n) => {
+      edit: (text, reply) => change('Edit Comment', (n) => {
         if (reply === undefined) return { ...n, text };
         if (n.replies?.[reply]) n.replies[reply] = { ...n.replies[reply], text };
         return n;
@@ -216,7 +216,7 @@ export class SheetNotes {
         });
       },
       // (the ids the file gave the replies and their people go with the reply, so the ones after it keep their own)
-      removeReply: (i) => change('Delete reply', (n) => {
+      removeReply: (i) => change('Delete Reply', (n) => {
         const ids = n.tcIds;
         const without = <T,>(list: T[]) => list.filter((_, j) => j !== i);
         return {
@@ -224,8 +224,8 @@ export class SheetNotes {
           ...(ids ? { tcIds: { ...ids, replies: without(ids.replies), ...(ids.replyPeople ? { replyPeople: without(ids.replyPeople) } : {}) } } : {}),
         };
       }),
-      resolve: (done) => change(done ? 'Resolve comment' : 'Reopen comment', (n) => ({ ...n, done: done || undefined })),
-      remove: () => { change('Delete comment', () => undefined); this.close(); this.view.focus(); },
+      resolve: (done) => change(done ? 'Resolve Comment' : 'Reopen Comment', (n) => ({ ...n, done: done || undefined })),
+      remove: () => { change('Delete Comment', () => undefined); this.close(); this.view.focus(); },
       focus: () => { if (this.view.sheet === s) this.view.selectCell(r, c); },
       cancelNew: () => { this.draft = null; this.close(); this.view.focus(); },
     };
@@ -297,7 +297,7 @@ export class SheetNotes {
     const R = this.view.sel.range;
     if (![...s.notes.keys()].some((k) => inRange(R, rowOf(k), colOf(k)))) { this.host.flash('There are no notes or comments in the selected cells.'); return; }
     this.close();
-    this.host.edit('Delete notes', (sh) => sh.clear(R, 'notes'));
+    this.host.edit('Delete Notes', (sh) => sh.clear(R, 'notes'));
   }
 
   /** Show/Hide Note: the active cell's note shown all the time, or only when pointed at. */
@@ -307,7 +307,7 @@ export class SheetNotes {
     if (!a || !n) { this.host.flash('There is no note on this cell.'); return; }
     if (n.kind === 'comment') { this.host.flash('Comments show when you point at their cell; use Previous and Next to go through them.'); return; }
     this.close();
-    this.host.edit(n.shown ? 'Hide note' : 'Show note', (sh) => sh.setNote(a.r, a.c, { ...n, shown: !n.shown || undefined }));
+    this.host.edit(n.shown ? 'Hide Note' : 'Show Note', (sh) => sh.setNote(a.r, a.c, { ...n, shown: !n.shown || undefined }));
   }
 
   /** View > Sheet > Show All Notes. */
@@ -324,7 +324,7 @@ export class SheetNotes {
     const notes = s ? [...s.notes].filter(([, n]) => n.kind === 'note') : [];
     if (!notes.length) { this.host.flash('There are no notes on this sheet to convert.'); return; }
     this.close();
-    this.host.edit('Convert notes to comments', (sh) => {
+    this.host.edit('Convert Notes to Comments', (sh) => {
       for (const [k, n] of notes) sh.setNote(rowOf(k), colOf(k), { kind: 'comment', author: n.author, date: n.date || revisionDate(), text: n.text });
     });
     this.host.flash(`${notes.length} note${notes.length > 1 ? 's' : ''} became comment${notes.length > 1 ? 's' : ''}.`);

@@ -5,7 +5,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { formulaFromJson } from '../chem/formula';
 import { smilesMolblock } from '../chem/smiles-molfile';
-import { stereoTags } from '../chem/stereo';
+import { groupsAsInMolblock } from '../chem/reaction-io';
+import { readCtab, stereoTags } from '../chem/stereo';
 import { molProps, substructureMatches, structureLibrary, libraryMatches, panelProps, massFragments, type PanelProps, type StructureLibrary } from '../chem/props';
 import { namerGraph } from '../chem/namer-graph';
 import { hammettSites } from '../chem/hammett-match';
@@ -28,6 +29,18 @@ function smilesOf(mol: any, molblock: string): string {
   return /MDLV30\/STE(?:RAC|REL)\d/.test(molblock) ? mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true })) : mol.get_smiles();
 }
 
+/**
+ * The CXSMILES smilesOf gives, with its and/or groups named as the molfile names them (&3 for
+ * MDLV30/STERAC3) rather than numbered from 1 in the order the SMILES meets them; undefined when it
+ * has none, null when its atoms can't be matched to the molfile's. Copy Reaction as SMILES writes
+ * species one at a time, so this is how a group spanning two of them stays one group
+ * (groupsAsInMolblock; outside review of #1078).
+ */
+function smilesAsDrawn(mol: any, molblock: string, smiles: string): string | null | undefined {
+  if (!/\|.*[&o]\d+:/.test(smiles)) return undefined;
+  return groupsAsInMolblock(smiles, mol.get_cxsmiles(JSON.stringify({ CX_ENHANCEDSTEREO: true, CX_COORDS: true })), molblock);
+}
+
 function analyzeOne(RDKit: any, molblock: string): FragmentResult {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) {
@@ -46,7 +59,9 @@ function analyzeOne(RDKit: any, molblock: string): FragmentResult {
     }
     // (a run of atoms too long for SMILES: formula, masses and properties without it)
     const deep = tooDeep(molblock);
-    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles: deep ? '' : smilesOf(mol, molblock), ...(labeled ? { labeled } : {}), props, ...(deep ? { tooDeep: true } : {}) };
+    const smiles = deep ? '' : smilesOf(mol, molblock);
+    const asDrawn = smiles ? smilesAsDrawn(mol, molblock, smiles) : undefined;
+    return { formula, exact: d.exactmw, mw: d.amw, charge, smiles, ...(asDrawn ? { smilesAsDrawn: asDrawn } : asDrawn === null ? { asDrawnFailed: true } : {}), ...(labeled ? { labeled } : {}), props, ...(deep ? { tooDeep: true } : {}) };
   } finally {
     mol.delete();
   }
@@ -145,9 +160,9 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
         try {
           // (a layout the engine says failed left the file's own coordinates: not a layout)
           if (mol.set_new_coords(coordGen) === false) continue;
-          const lines = mol.get_molblock().split(/\r?\n/);
-          const n = parseInt(lines[3].slice(0, 3), 10);
-          coords.push(Array.from({ length: n }, (_, i) => [parseFloat(lines[4 + i].slice(0, 10)), -parseFloat(lines[4 + i].slice(10, 20))] as [number, number]));
+          // (V2000 or, past 999 atoms, the V3000 the engine writes then)
+          const table = readCtab(mol.get_molblock());
+          if (table) coords.push(table.atoms.map((a) => [a.x, -a.y] as [number, number]));
         } catch (e) { if (e instanceof WebAssembly.RuntimeError) throw e; /* that layout failed: use the other */ }
       }
     } finally {
@@ -157,7 +172,10 @@ export function respond(RDKit: any, m: Exclude<ChemRequest, { type: 'init' }>, b
   } else if (m.type === 'molToSmiles') {
     if (deep(m.molblock)) return { type: 'error', id: m.id, message: TOO_DEEP };
     const mol = m.loose ? RDKit.get_mol(m.molblock, JSON.stringify({ sanitize: false })) : RDKit.get_mol(m.molblock);
-    const smiles = mol && mol.is_valid() ? smilesOf(mol, m.molblock) : null;
+    let smiles = mol && mol.is_valid() ? smilesOf(mol, m.molblock) : null;
+    // (`asDrawn`: the and/or groups named as the molfile names them, for a reaction written a species
+    // at a time; none when they can't be, and the caller asks again without)
+    if (smiles && m.asDrawn) { const named = smilesAsDrawn(mol, m.molblock, smiles); smiles = named === null ? null : named ?? smiles; }
     mol?.delete();
     return { type: 'molToSmiles', id: m.id, smiles };
   } else if (m.type === 'namerGraph') {

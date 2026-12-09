@@ -7,7 +7,7 @@
 import { flattenEach, flattenNote, type Flattened } from './molfile-3d';
 import { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
-import { addMolfile, writeMolFile } from './chem-formats';
+import { addMolfile, molfileToSave, molNoteSentences, queryNotes, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { Workbook, Sheet, makeStructure } from '../sheet/workbook';
 import { molProgramLine } from '../chem/molfile-header';
 import { keyOf, colOf, fixSheetName, MAX_COLS, MAX_ROWS } from '../sheet/refs';
@@ -59,10 +59,14 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
   return { book: bookFromText(text, baseOf(name), ext === 'tsv' ? '\t' : 'auto', warnings), warnings };
 }
 
-/** Save a workbook in the format its name ends with. */
-export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps): Promise<Uint8Array | string> {
+/**
+ * Save a workbook in the format its name ends with. `notes`, when given, is told in sentences what an SD file's
+ * molfiles hold differently from the structures (molNoteSentences).
+ */
+export async function writeSheetFile(book: Workbook, name: string, deps: SheetFileDeps, notes?: string[]): Promise<Uint8Array | string> {
   const ext = extOf(name);
   const sd = ext === 'sdf' || ext === 'sd';
+  const sdText = () => { const mols: MolNoteSource[] = []; const text = sdfText(book.sheet, book.drawingStyle, mols); notes?.push(...molNoteSentences(mols)); return text; };
   // structures' SMILES (and property columns) must be worked out before saving
   book.recalc();
   // (bounded: a formula that asks the engine something new on every recalculation can't hold a save forever)
@@ -75,7 +79,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   // cell's own error, saved as the error it is, not a reason to refuse the whole file
   if (!deps.failure?.()) {
     if (ext === 'csv') return '\ufeff' + csvText(book.sheet);
-    if (sd) return sdfText(book.sheet, book.drawingStyle);
+    if (sd) return sdText();
     return writeXlsx(book, deps, { macros: ext === 'xlsm' });
   }
   const sheets = ext === 'csv' || sd ? [book.sheet] : book.sheets;
@@ -93,7 +97,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
     }
   }
   if (ext === 'csv') return '﻿' + csvText(book.sheet);
-  if (sd) return sdfText(book.sheet, book.drawingStyle);
+  if (sd) return sdText();
   return writeXlsx(book, deps, { macros: ext === 'xlsm' });
 }
 
@@ -379,6 +383,8 @@ export function readSdf(
   // taken for the titles on saving (a Name item), so that the item stays an item
   const named = recs.some((r) => r.title) || fields.some((f) => TITLE_HEAD.test(f));
   let failed = 0, wide = 0, flatLost = 0;
+  // (atom lists and query bonds a drawing can't hold, said as opening a molfile says them)
+  const query: QueryCounts = {};
   wb.build(() => {
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }
@@ -392,7 +398,7 @@ export function readSdf(
       const r = i + 1;
       // (an SD file's record: a real file, so its crossed double bonds stay crossed)
       // (`drawn`: a 3-D record laid out flat by the engine, drawn in its place)
-      const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true });
+      const contents = molblockContents(drawn[i] ?? rec.molblock, st, { fromFile: true, query });
       // (the record itself is kept with the drawing, to be written back while it is unchanged)
       // (a record that can't be drawn, or has no atoms, keeps its molfile too, in an empty
       // structure cell, so saving writes it back as it was rather than as an empty one)
@@ -420,6 +426,7 @@ export function readSdf(
   });
   const warnings = failed ? [`${failed} structure${failed > 1 ? 's' : ''} could not be read.`] : [];
   if (flatLost) warnings.push(flattenNote(flatLost));
+  for (const n of queryNotes(query)) warnings.push(`${n.charAt(0).toUpperCase()}${n.slice(1)}.`);
   if (truncated) warnings.push(truncatedNote(truncated));
   if (wide) warnings.push(`${wide} data item column${wide > 1 ? 's' : ''} past column XFD, the end of the sheet, ${wide > 1 ? 'were' : 'was'} not opened.`);
   return { book: wb, warnings };
@@ -448,7 +455,7 @@ function textInput(v: string): string {
 const SD_NUMBER = /^[+-]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$|^-?(?:0|[1-9]\d*)(?:\.\d+)?%$/;
 
 /** A molfile (V2000 or V3000) drawn in a style, through the same reader as File > Open (null when it can't be read). */
-export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean } = {}): Contents | null {
+export function molblockContents(molblock: string, style: DocStyle, opts: { fromFile?: boolean; query?: QueryCounts } = {}): Contents | null {
   const d = new Doc();
   d.style = { ...style };
   try {
@@ -489,7 +496,8 @@ function sdfItemText(s: Sheet, r: number, c: number): string {
 const TITLE = Symbol('title');
 
 /** A sheet as an SD file: a record for each row with a structure, the other columns as data items named by their headers. */
-export function sdfText(s: Sheet, style: DocStyle): string {
+/** `mols`, when given, is given each molfile written from a drawing (a record read from a file and unchanged is written as it was). */
+export function sdfText(s: Sheet, style: DocStyle, mols?: MolNoteSource[]): string {
   const isHead = (r: number, c: number) => /^structures?$/i.test(s.shownText(r, c).trim());
   let col = structureColumn(s);
   // (records with no atoms only: the column headed Structure, as an SD file opens)
@@ -533,6 +541,8 @@ export function sdfText(s: Sheet, style: DocStyle): string {
   }
   const titleCol = names.find(([, h]) => TITLE_HEAD.test(h))?.[0];
   const out: string[] = [];
+  // (as Save As MOL writes a drawing: writeMolFile)
+  const written = (d: Doc): string => { const ex = molfileToSave(d, [...d.atoms.keys()]); mols?.push(ex); return ex.molblock.replace(/\n$/, ''); };
   const last = Math.max(s.lastRow, s.lastDataRow);
   // (from under the header: records with no structure above the first drawn one are records too)
   for (let r = headRow + 1; r <= last; r++) {
@@ -543,7 +553,7 @@ export function sdfText(s: Sheet, style: DocStyle): string {
     // a record read from an SD file goes back as it was while its drawing is unchanged; any other
     // is written as a file molfile (labels kept as aliases, abbreviations as superatom groups)
     let mb = st?.source && structurePrint(st.contents) === st.source.print ? st.source.molblock
-      : st?.contents.atoms.length ? writeMolFile(structureDoc(st.contents, style)).text.replace(/\n$/, '') : null;
+      : st?.contents.atoms.length ? written(structureDoc(st.contents, style)) : null;
     if (!mb) mb = `\n${molProgramLine()}\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END`;
     const lines = mb.replace(/\r\n?/g, '\n').split('\n');
     lines[0] = titleCol !== undefined ? sdTitle(cellText(s, r, titleCol)) : '';
