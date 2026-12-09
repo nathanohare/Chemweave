@@ -33,6 +33,17 @@ describe('Knowledge Base ▸ Acids and Bases', () => {
     expect(ph('Potassium acetate')).toBe('8.9');
     expect(ph('Potassium acetate')).toBe(ph('Sodium acetate'));
   });
+
+  it('works out the pH of 0.1 M sodium benzoate and the ammonium salts from their pKa', () => {
+    // CRC Handbook of Chemistry and Physics, Dissociation Constants of Organic Acids and Bases and
+    // of Inorganic Acids and Bases (25 °C): benzoic acid 4.204, ammonium ion 9.25.
+    // benzoate: 7 + (4.204 + log 0.1) / 2 = 8.60; ammonium chloride: (9.25 - log 0.1) / 2 = 5.13;
+    // ammonium sulfate, 0.2 M ammonium: (9.25 - log 0.2) / 2 = 4.97
+    const ph = (name: string) => ACIDS_TABLE.rows.find((r) => r.part === 'ph' && r.name === name)?.ph;
+    expect(ph('Sodium benzoate')).toBe('8.6');
+    expect(ph('Ammonium chloride')).toBe('5.1');
+    expect(ph('Ammonium sulfate')).toBe('5.0');
+  });
 });
 
 describe('Isotope pattern ▸ huge formulas', () => {
