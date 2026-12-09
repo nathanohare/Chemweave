@@ -193,7 +193,7 @@ describe('Check NMR Data ▸ reading peak lists', () => {
     expect(l.sf).toBe(125.75);
   });
 
-  it('reads C-F couplings labelled by their nuclei and a count written "2 × C"', () => {
+  it('reads C-F couplings labeled by their nuclei and a count written "2 × C"', () => {
     const [l] = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 162.4 (d, JCF = 245.3 Hz), 130.2 (d, 3JC–F = 8.1 Hz), 128.5 (2 × C)');
     expect(l.peaks.map((p) => p.j)).toEqual([[245.3], [8.1], undefined]);
     expect(l.peaks[2].n).toBe(2);
