@@ -7,7 +7,7 @@
 import { CITE_PRESETS, type CiteFormat } from '../document/cite-styles';
 import type { Reference } from '../document/references';
 import { slideRefPieces } from '../deck/slide-refs';
-import { infoIcon, tipShowing } from './info-tip';
+import { addInfo, infoIcon, tipShowing } from './info-tip';
 
 export interface RefsBoxHooks {
   /** The presentation's references, the slide's ticked ones and the ones cited in its text. */
@@ -191,7 +191,9 @@ export class RefsBox {
     if (!list.children.length) {
       const none = document.createElement('div');
       none.className = 'rfb-none';
-      none.textContent = q ? 'No reference matches.' : 'This presentation has no references yet: add them from your library or with Zotero below, or find them by typing above.';
+      none.textContent = q ? 'No reference matches.' : 'No references.';
+      // (how to add one is behind an "i", not a long sentence of its own)
+      if (!q) addInfo(none, 'Use Add from Library… or Add with Zotero… below, or type above to find one in your library.');
       list.append(none);
     }
   }

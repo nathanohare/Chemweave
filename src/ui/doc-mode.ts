@@ -3879,8 +3879,9 @@ export class DocumentMode {
     if (got.crop) {
       const c = got.crop;
       if (c.l || c.t || c.r || c.b) next.crop = c; else delete next.crop;
-      if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
     }
+    // (proportions chosen change its height even when the crop stays as it was)
+    if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
     this.focus();
   }

@@ -9262,10 +9262,11 @@ async function formatPicture(): Promise<void> {
   if (!got || here.left()) return;
   doc.edit('Picture Format', () => {
     for (const x of pics) doc.updateShape(x.id, { fx: got.fx && structuredClone(got.fx) });
-    if (got.crop) {
+    // (proportions chosen change its height even when the crop stays as it was)
+    if (got.crop || got.aspect) {
       const c = got.crop;
       const x1 = Math.min(p.x1, p.x2), y1 = Math.min(p.y1, p.y2), w = Math.abs(p.x2 - p.x1);
-      doc.updateShape(p.id, { crop: c.l || c.t || c.r || c.b ? c : undefined, ...(got.aspect ? { x1, y1, x2: x1 + w, y2: y1 + w / got.aspect } : {}) });
+      doc.updateShape(p.id, { ...(c ? { crop: c.l || c.t || c.r || c.b ? c : undefined } : {}), ...(got.aspect ? { x1, y1, x2: x1 + w, y2: y1 + w / got.aspect } : {}) });
     }
   });
   // (changed(): the file shows as having unsaved changes, and AutoSave and Close know of them)
