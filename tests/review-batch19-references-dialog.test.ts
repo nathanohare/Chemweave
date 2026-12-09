@@ -184,6 +184,30 @@ describe('F772: custom bibliography text can be cleared', () => {
   });
 });
 
+describe('Insert Citation with no references', () => {
+  it('offers Manage References and enables Insert only after a selection', async () => {
+    const t = newDocument();
+    const a = ref('a', 'Alpha');
+    document.body.replaceChildren();
+    const got = chooseReferences(t, [], async () => ({ ...t, references: [a] }));
+    const d = document.querySelector<HTMLDialogElement>('dialog.cite-pick')!;
+    const manage = [...d.querySelectorAll('button')].find((b) => b.textContent === 'Manage References…')!;
+    const insert = d.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(insert.disabled).toBe(true);
+    expect(manage.classList.contains('primary')).toBe(true);
+    expect(d.querySelector('.muted')?.textContent).toContain('No references yet');
+    manage.click();
+    await tick(5);
+    expect(manage.classList.contains('primary')).toBe(false);
+    expect(insert.disabled).toBe(true);
+    const box = d.querySelector<HTMLInputElement>('.cite-row input')!;
+    box.click();
+    expect(insert.disabled).toBe(false);
+    insert.click();
+    expect(await got).toEqual(['a']);
+  });
+});
+
 describe('F773: Insert Citation after Manage References', () => {
   it('no longer has a reference that was deleted there checked', async () => {
     const A = ref('a', 'Alpha'), B = ref('b', 'Beta');
