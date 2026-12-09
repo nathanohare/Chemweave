@@ -356,7 +356,8 @@ describe('Settings that change how labels are drawn', () => {
     // (inside the Settings window's apply and applySettings, which need the whole app: read from the source)
     const hapto = mainText.slice(mainText.indexOf("if ((r.haptoDeloc === 'true') !== haptoLook.delocalized)"));
     expect(hapto.slice(0, hapto.indexOf('\n'))).toContain('doc.allDirty = true');
-    expect(hapto.slice(0, hapto.indexOf('\n'))).not.toContain('renderer.invalidate(doc)');
+    // (and the warnings and caches are brought up to date, as before)
+    expect(hapto.slice(0, hapto.indexOf('\n'))).toContain('renderer.invalidate(doc)');
     const map = mainText.slice(mainText.indexOf("if (MAP_LOOKS.some((m) => m.value === r.mapLook)"));
     expect(map.slice(0, 400)).toContain('doc.allDirty = true');
     const apply = mainBody('function applySettings(');
