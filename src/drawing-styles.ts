@@ -204,9 +204,14 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
           for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * f, y: cy + (a.y - cy) * f }); }
         }
       }
-      for (const id of ids) if (doc.atoms.get(id)!.s !== undefined) doc.updateAtom(id, { s: undefined });
-      // (the widths, spacings and lengths a bond or atom keeps of its own, as "new work only" leaves them, go too: everything follows the new style)
-      for (const id of ids) if (doc.atoms.get(id)!.marginWidth !== undefined) doc.updateAtom(id, { marginWidth: undefined });
+      // (the widths, spacings and lengths a bond or atom keeps of its own, and an atom label's font and bold, as "new work
+      // only" leaves them, go too: everything follows the new style)
+      for (const id of ids) {
+        const a = doc.atoms.get(id)!;
+        const own: Partial<Atom> = {};
+        for (const k of ['s', 'marginWidth', 'font', 'face'] as const) if (a[k] !== undefined) (own as Record<string, unknown>)[k] = undefined;
+        if (Object.keys(own).length) doc.updateAtom(id, own);
+      }
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
         if (b.a1 !== id) continue;

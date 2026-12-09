@@ -686,6 +686,21 @@ describe('Drawing Style redraw everything', () => {
     expect(bondWidths(d.style, b).hashSpacing).toBe(2.5);
     expect(bondWidths(d.style, b).bondSpacing).toBe(22);
   });
+
+  it('Drawing Style redraw everything ▸ clears the label font and bold that new work only left on each atom', async () => {
+    const { applyStyle } = await later('drawing-styles');
+    const { ACS_1996 } = await later('style');
+    // (plumbing: the fonts and faces are invented)
+    const d = new Doc();
+    d.style = { ...ACS_1996, labelFont: 'Arial', labelFace: 0 };
+    const n = d.edit('make', () => { const c = d.addAtom(0, 0, 6), x = d.addAtom(14.4, 0, 7); d.addBond(c.id, x.id, 1); return x.id; });
+    d.edit('style', () => applyStyle(d, { ...ACS_1996, name: 'Other', labelFont: 'Times New Roman', labelFace: 1 }, 'new-only'));
+    expect(d.atoms.get(n)!.font).toBe('Arial');
+    expect(d.atoms.get(n)!.face).toBe(0);
+    d.edit('style', () => applyStyle(d, { ...ACS_1996, name: 'Third', labelFont: 'Helvetica', labelFace: 1 }, 'restyle'));
+    expect(d.atoms.get(n)!.font).toBeUndefined();
+    expect(d.atoms.get(n)!.face).toBeUndefined();
+  });
 });
 
 describe('Pane edges and the ruler', () => {
