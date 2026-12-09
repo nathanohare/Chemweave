@@ -115,7 +115,7 @@ export function formatDefaults(doc: Doc): Required<SmartFormat> {
     textSize: st.arrowTextSize ?? p.textSize ?? st.captionSize,
     arrowWidth: st.arrowWidth ?? st.lineWidth,
     headType: 'solid',
-    headLength: Math.round(st.lineWidth * 10 * 10) / 10,
+    headLength: Math.round((st.arrowHeadLength ?? st.lineWidth * 10) * 10) / 10,
     arrowLength: Math.round((p.arrowLength ?? SPACING.minArrow * L) * 10) / 10,
     structGap: Math.round((p.structGap ?? SPACING.gap * L) * 10) / 10,
     textGap: Math.round((p.textGap ?? SPACING.conditions * L) * 10) / 10,

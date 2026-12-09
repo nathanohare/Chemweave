@@ -1,0 +1,186 @@
+// @vitest-environment jsdom
+//
+// Batch 937: Canvas low-severity fixes (schemes, curved arrows, paste, guides, ring fills, and the
+// small texts in main.ts). One describe per topic. Every chemistry value has its source in a
+// comment beside it. Drawings are built here; the functions of main.ts are taken from its source
+// and run with what they use passed in (the pattern of tests/shell-mediums.test.ts).
+
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import ts from 'typescript';
+import { Doc } from '../src/model';
+import { plainMeasure } from '../src/chem/reaction';
+import { arrangeSmart, formatSmart, makeSmart, readSmart, resizeSmart } from '../src/chem/smart-scheme';
+import { formatDefaults } from '../src/chem/smart-format';
+import { chemRuns } from '../src/text/chemtext';
+import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
+import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
+import type { Selection } from '../src/editor/arrange';
+
+const mainText = readFileSync(join(__dirname, '..', 'src/main.ts'), 'utf8').replace(/\r\n/g, '\n');
+
+/** The text of a top-level function of main.ts, to its closing brace. */
+function mainBody(start: string): string {
+  const at = mainText.indexOf(start);
+  expect(at, start).toBeGreaterThan(-1);
+  return mainText.slice(at, mainText.indexOf('\n}\n', at) + 2);
+}
+/** A function of main.ts made runnable, with what it uses from the rest of the app passed in. */
+function runnable<T>(src: string, name: string, deps: Record<string, unknown>): T {
+  const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+  return new Function(...Object.keys(deps), `${js}; return ${name};`)(...Object.values(deps)) as T;
+}
+
+const sel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
+
+/** Three species in a line, joined by two arrows, as a Smart Scheme with no format of its own. */
+function line() {
+  const doc = new Doc();
+  const m = plainMeasure(doc);
+  const s = sel();
+  let id = 0;
+  doc.edit('make', () => {
+    const caps = ['ArBr', 'ArAr′', 'ArCHO'].map((t, i) => doc.addCaption({ x: i * 120, y: 0, runs: [{ text: t }], justify: 'center' }));
+    for (const c of caps) s.captions.add(c.id);
+    const cond = doc.addCaption({ x: 60, y: -10, runs: chemRuns('Pd(PPh3)4'), justify: 'center' });
+    s.captions.add(cond.id);
+    for (let i = 0; i < 2; i++) {
+      const r = doc.addArrow({
+        headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 1.5,
+        tail: { x: i * 120 + 35, y: 0 }, head: { x: i * 120 + 85, y: 0 },
+        step: { reactants: ['c' + caps[i].id], products: ['c' + caps[i + 1].id], above: i === 0 ? ['c' + cond.id] : [], below: [], manual: true },
+      });
+      s.arrows.add(r.id);
+    }
+    id = makeSmart(doc, m, s)!;
+  });
+  return { doc, m, id };
+}
+const arrowLengths = (doc: Doc) => [...doc.arrows.values()].map((r) => Math.hypot(r.head.x - r.tail.x, r.head.y - r.tail.y));
+
+describe('Smart Scheme sizes and looks', () => {
+  it('Smart Scheme sizes and looks ▸ resizing a scheme with no format of its own keeps its spacing at the next layout', () => {
+    // a scheme given the drawing's own spacing by hand is the reference: resized the same way, a
+    // scheme with no format of its own must lay out the same, not snap back to the unscaled spacing
+    const resizedAndLaidOut = (explicit: boolean) => {
+      const { doc, m, id } = line();
+      if (explicit) {
+        const d = formatDefaults(doc);
+        doc.edit('format', () => { formatSmart(doc, m, id, { arrowLength: d.arrowLength, structGap: d.structGap, textGap: d.textGap }); });
+      } else expect(doc.shapes.get(id)!.smart?.fmt).toBeUndefined();
+      const s0 = doc.shapes.get(id)!;
+      doc.edit('resize', () => { expect(resizeSmart(doc, m, id, (s0.x2 - s0.x1) * 1.5, (s0.y2 - s0.y1) * 1.5)).toBe(true); });
+      doc.edit('arrange', () => { arrangeSmart(doc, m, id); });
+      return arrowLengths(doc);
+    };
+    const reference = resizedAndLaidOut(true), plain = resizedAndLaidOut(false);
+    plain.forEach((len, i) => expect(len).toBeCloseTo(reference[i], 1));
+  });
+
+  it('Smart Scheme sizes and looks ▸ the format window and Use Drawing Style give an arrow head the style head length', () => {
+    const { doc, m, id } = line();
+    doc.style = { ...doc.style, arrowHeadLength: 14 };
+    expect(formatDefaults(doc).headLength).toBe(14);
+    doc.edit('format', () => { formatSmart(doc, m, id, { headLength: 5 }); });
+    expect(doc.arrows.values().next().value!.headLength).toBeCloseTo(5, 1);
+    doc.edit('format', () => { formatSmart(doc, m, id, undefined); });
+    expect(doc.arrows.values().next().value!.headLength).toBeCloseTo(14, 1);
+  });
+});
+
+describe('Curved-arrow messages', () => {
+  const atom = (id: number): PushEnd => ({ kind: 'atom', id });
+  const errors = (doc: Doc) => readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())).issues.filter((i) => i.level === 'error').map((i) => i.text);
+  const L = new Doc().style.bondLength;
+  function pushFromBond(display: 'hydrogen' | 'ionic'): Doc {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    doc.edit('build', () => {
+      const a = doc.addAtom(100, 100, 8).id, b = doc.addAtom(100 + L, 100, 1).id, n = doc.addAtom(100 + 2 * L, 100, 7, { charge: -1 }).id;
+      doc.addBond(a, b, 1, display);
+      const bd = doc.bondBetween(a, b)!;
+      const p = pushArrow(doc, m, { kind: 'bond', id: bd.id }, atom(n))!;
+      doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p), headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 });
+    });
+    return doc;
+  }
+
+  it('Curved-arrow messages ▸ a hydrogen or ionic bond is named, and hapto is not', () => {
+    for (const d of ['hydrogen', 'ionic'] as const) {
+      const text = errors(pushFromBond(d)).join(' ');
+      expect(text, d).toMatch(/partial, dative, hydrogen or ionic bond/);
+      expect(text, d).not.toMatch(/hapto/);
+    }
+  });
+
+  it('Curved-arrow messages ▸ the message for a bond without enough electrons is plain', () => {
+    const src = readFileSync(join(__dirname, '..', 'src/chem/push-electrons.ts'), 'utf8');
+    expect(src).not.toContain("hasn't the electrons");
+    expect(src).toContain("This bond doesn't have enough electrons");
+  });
+});
+
+const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
+
+describe('Newman projection of the drawing as drawn', () => {
+  it('Newman projection of the drawing as drawn ▸ the as-drawn pose keeps each atom\'s charge from the molfile', async () => {
+    const { poseMol } = await later('chem/newman');
+    const { readMolfile } = await import('../src/io/chem-formats');
+    // methylammonium: N carries the formal charge +1 (a "M  CHG" line, as the CTfile format writes one)
+    const mb = ['', '  made for a test', '',
+      '  2  1  0  0  0  0  0  0  0  0999 V2000',
+      '    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0',
+      '    1.5000    0.0000    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0',
+      '  1  2  1  0', 'M  CHG  1   2   1', 'M  END', ''].join('\n');
+    const mol = poseMol([6, 7], [[0, 1]], readMolfile(mb));
+    expect(mol.atoms.map((a: { charge: number }) => a.charge)).toEqual([0, 1]);
+    // and the source uses it, with no charge written as 0 on every atom
+    expect(mainBody('async drawn(rev: boolean)'.replace('async ', '    async '))).toContain('poseMol(');
+  });
+});
+
+describe('Pasting text that only looks like chemistry', () => {
+  it('Pasting text that only looks like chemistry ▸ prose with M  END is left for a text box without a message', async () => {
+    const sd = await import('../src/io/sd-paste');
+    const chemFormats = await import('../src/io/chem-formats');
+    const flashes: string[] = [];
+    const doc = new Doc();
+    const pasteChemistry = runnable<(t: string, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteChemistry('), 'pasteChemistry', {
+      chem: { ready: true }, engineDownText: () => '', pastePoint: () => ({ x: 0, y: 0 }), isRxn: () => false, isReactionSmiles: () => false,
+      pasteReaction: async () => true, sameDrawing: () => ({ left: () => false }), pastedRecords: sd.pastedRecords, pastedRecordsNote: sd.pastedRecordsNote,
+      is3D: () => false, flatten3D: async () => ({}), flattenNote: () => '', cxSmiles: () => null, cxSmilesLeftOut: () => [], Doc, addMolfile: chemFormats.addMolfile,
+      askStereoGroups: async () => 'renumber', addMolfileRow: sd.addMolfileRow, doc, editor: { placeClear: () => {} }, selectNewAtoms: () => {},
+      queryNotes: chemFormats.queryNotes, molfileQueryNotes: chemFormats.molfileQueryNotes, keepPasteInside: async () => {}, placingPage: () => undefined,
+      flash: (m: string) => flashes.push(m),
+    });
+    const prose = 'The file ends with the line\nM  END\nwhich is how a molfile finishes.';
+    // quiet (a paste that may become a text box): not taken, nothing said
+    expect(await pasteChemistry(prose, true)).toBe(false);
+    expect(flashes).toEqual([]);
+    expect(doc.atoms.size).toBe(0);
+    // not quiet (the Paste Chemistry command): the error is still said
+    expect(await pasteChemistry(prose, false)).toBe(true);
+    expect(flashes.join(' ')).toMatch(/could not be read/);
+  });
+
+  it('Pasting text that only looks like chemistry ▸ A>B>C style text is pasted without a false reaction error', async () => {
+    const reaction = await import('../src/chem/reaction-io');
+    const chemFormats = await import('../src/io/chem-formats');
+    const flashes: string[] = [];
+    const doc = new Doc();
+    const text = 'Menu>Edit>Settings';
+    expect(reaction.isReactionSmiles(text)).toBe(true);
+    const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
+      countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
+      chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => flashes.push(m),
+      finishTyping: () => {}, renderer: { useStyle: () => {} }, editor: {}, placingPage: () => null,
+    });
+    // quiet: left for a text box (false), with nothing said
+    expect(await pasteReaction(text, { x: 0, y: 0 }, true)).toBe(false);
+    expect(flashes).toEqual([]);
+    // the paste command passes its quiet flag on
+    expect(mainBody('async function pasteChemistry(')).toContain('pasteReaction(text.trim(), c, quiet)');
+  });
+});

@@ -304,7 +304,7 @@ import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
 import { withBondRotamers } from './chem/bond-rotamers';
-import { groupLabel, neighbours, newmanConformers, newmanView, norm360, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
+import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
@@ -1661,7 +1661,7 @@ function pastePoint(): { x: number; y: number } {
 async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!chem.ready) { flash(engineDownText('')); return true; }
   const c = pastePoint();
-  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
+  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet);
   let mb: string | null = text.includes('M  END') ? text : null;
   const here = sameDrawing('The pasted structure');
   // (an SD file's text: every record, in a row, as File ▸ Open reads them all)
@@ -1699,6 +1699,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
   const molblocks = records ?? [mb];
+  // (prose that only contains "M  END" holds no record: on a quiet paste it is left for a text box, with nothing said)
+  if (quiet && !molblocks.length) return false;
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
   // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
   let keep = false;
@@ -1714,8 +1716,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (here.left()) return true;
   if (sdNote) notes.push(sdNote);
 
+  let ids: number[] = [];
   try {
-    let ids: number[] = [];
     // (atom lists and query bonds in a molfile, which a drawing can't hold, counted as it is read for the paste)
     const query: QueryCounts = {};
     doc.edit('Paste', () => {
@@ -1729,6 +1731,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     if (notes.length) flash(notes.join(' '), 8000);
     await keepPasteInside();
   } catch (err) {
+    // (prose that only contains "M  END" isn't a molfile: on a quiet paste, with nothing placed, it is left for a text box, said nothing of)
+    if (quiet && !ids.length) return false;
     flash([...notes, String(err)].join(' '), 8000);
   }
   return true;
@@ -2990,8 +2994,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       if ('problem' in r) return r.message;
       const p = r.pose;
       const fmol = readMolfile(ex.molblock);
-      const orderOf = (a: number, b: number) => fmol?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
-      const mol = { atoms: p.z.map((z) => ({ z, charge: 0 })), bonds: p.bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
+      const mol = poseMol(p.z, p.bonds, fmol);
       if (!sameAtomOrder(mol, ex.molblock)) return mismatch;
       // bond orders from the molfile (the pose keeps the molfile's atoms first, in order)
       const m = await modelFor('mmff', () => {}).catch(() => null);
@@ -4419,7 +4422,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
  * Paste a reaction (reaction SMILES or an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, and its products, tidied by Clean Up Reaction.
  */
-async function pasteReaction(text: string, c: { x: number; y: number }): Promise<boolean> {
+async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
@@ -4441,7 +4444,8 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const readable = (mb: string) => { try { const m = readMolfile(mb); if (m && rxnFile) countQueries(m, query); return !!m; } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
-  if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
+  // (on a quiet paste, text that only looks like a reaction SMILES, such as Menu>Edit>Settings, is left for a text box without a message)
+  if (!mols) { if (!quiet || rxnFile) flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
   // (what was left out and what was narrowed in one message, so neither replaces the other)
   const narrowed = queryNotes(query);
   const told = [

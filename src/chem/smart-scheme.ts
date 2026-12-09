@@ -20,7 +20,7 @@ import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type Arra
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
@@ -588,7 +588,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
   if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.arrowWidth ?? st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
-  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.lineWidth * 10;
+  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.arrowHeadLength ?? st.lineWidth * 10;
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
@@ -1585,8 +1585,14 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
     padY: Math.round(s.frame.padY * k * 100) / 100,
   };
   let nextSmart: SmartData | undefined;
-  if (s.smart.fmt) {
+  {
+    // A scheme with no format of its own spaces itself by the drawing's style and settings, which
+    // the next layout would read at their old size, so the scaled values are written out.
     const fmt: SmartFormat = { ...s.smart.fmt };
+    if (!s.smart.fmt) {
+      const d = formatDefaults(doc);
+      fmt.arrowLength = d.arrowLength; fmt.structGap = d.structGap; fmt.textGap = d.textGap;
+    }
     for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }
