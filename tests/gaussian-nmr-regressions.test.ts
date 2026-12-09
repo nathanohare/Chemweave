@@ -47,16 +47,19 @@ it('covers both resolved vinyl multiplets in the spectrum label and hit test', (
     const spec = predictSpectrum(g, shifts, codes, 400, quality, undefined, [], gap);
     const groupRows = spec.groups.map((_, i) => i);
     const d = { nuc: '1H' as const, spec, groupRows };
-    const row = spec.groups.findIndex((group) => group.atoms.includes(1));
-    expect(rowAt(d, high, 0)).toBe(row);
-    expect(rowAt(d, low, 0)).toBe(row);
+    // (each resolved proton is a group of its own, as the table gives it a row of its own)
+    const hiRow = spec.groups.findIndex((group) => group.atoms.includes(1) && group.pair === 'hi');
+    const loRow = spec.groups.findIndex((group) => group.atoms.includes(1) && group.pair === 'lo');
+    expect(hiRow).toBeGreaterThanOrEqual(0);
+    expect(loRow).toBeGreaterThanOrEqual(0);
+    expect(rowAt(d, high, 0)).toBe(hiRow);
+    expect(rowAt(d, low, 0)).toBe(loRow);
     const svg = spectrumSvg(d, {
-      w: 400, h: 160, hi: 7, lo: 5, labels: true, hotRow: row,
+      w: 400, h: 160, hi: 7, lo: 5, labels: true, hotRow: hiRow,
       peakLabels: { label: false, shift: true, mult: false, count: false, j: false, size: 10, place: 'above', hover: false },
     });
-    const [, upper, lower] = />(\d+\.\d+)–(\d+\.\d+)</.exec(svg) ?? [];
-    expect(Number(upper)).toBeGreaterThanOrEqual(high);
-    expect(Number(lower)).toBeLessThanOrEqual(low);
+    expect(svg).toContain(`>${high.toFixed(2)}<`);
+    expect(svg).toContain(`>${low.toFixed(2)}<`);
   }
   const fast = predictSpectrum(g, shifts, codes, 400, 'fast', undefined, [], gap);
   const vinyl = fast.groups.find((group) => group.atoms.includes(1))!;
