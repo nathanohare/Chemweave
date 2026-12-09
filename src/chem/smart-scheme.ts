@@ -669,7 +669,7 @@ const EQUILIBRIUM: Partial<Arrow> = { headStyle: 'halfLeft', tailStyle: 'halfLef
 function arrowLike(doc: Doc, like: Arrow | undefined): Partial<Arrow> {
   return like
     ? { headStyle: like.equilibrium ? 'full' : like.headStyle, tailStyle: like.equilibrium ? 'none' : like.tailStyle, headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
-    : { headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5 };
+    : { headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5 };
 }
 
 /** A new species to type over, as a slot (not yet in any step). */

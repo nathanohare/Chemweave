@@ -115,6 +115,15 @@ describe('Smart Scheme sizes and looks', () => {
     doc.edit('format', () => { formatSmart(doc, m, id, undefined); });
     expect(doc.arrows.values().next().value!.headLength).toBeCloseTo(14, 1);
   });
+
+  it('Smart Scheme sizes and looks ▸ a new catalytic cycle gives its arrows the style head length', async () => {
+    const { blankCycle, buildCycle } = await later('chem/cycles');
+    const doc = new Doc();
+    doc.style = { ...doc.style, arrowHeadLength: 14, arrowHeadWidth: 4 };
+    buildCycle(doc, plainMeasure(doc), blankCycle(3), { names: 'none', reagentArrows: false }, { x: 600, y: 600 });
+    expect(doc.arrows.size).toBeGreaterThan(0);
+    for (const r of doc.arrows.values()) { expect(r.headLength).toBeCloseTo(14, 6); expect(r.headWidth).toBeCloseTo(4, 6); }
+  });
 });
 
 describe('Curved-arrow messages', () => {
