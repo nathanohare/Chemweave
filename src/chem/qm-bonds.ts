@@ -26,8 +26,8 @@ const dist = (a: QmAtom, b: QmAtom) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.
  * A bond is up to this many times the two covalent radii (and at least FLOOR Å more than them, so
  * the shortest pair, H–H at 0.741 Å against radii of 0.31 Å each, still counts); a partial bond
  * up to PARTIAL times. (H₂'s r_e 0.7414 Å: NIST CCCBDB, experimental geometry of H2, and the CRC
- * Handbook of Chemistry and Physics, "Bond Lengths in Diatomic Molecules"; the radii are Cordero
- * et al., Dalton Trans. 2008, 2832.)
+ * Handbook of Chemistry and Physics, "Bond Lengths in Diatomic Molecules"; the radii are from
+ * "Covalent radii revisited", Dalton Trans. 2008, 2832, doi:10.1039/b801115j.)
  */
 const FULL = 1.18;
 const FLOOR = 0.15;

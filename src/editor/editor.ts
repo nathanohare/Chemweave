@@ -10,6 +10,7 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } 
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
+import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
 
@@ -1399,6 +1400,14 @@ export class Editor {
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     this.commitLabel();
+    // Control-click on a Mac is that system's right-click (dragPress; Ctrl+click elsewhere is a
+    // drawing modifier, as before): no click, drag or ink here, only the menu the contextmenu event
+    // that follows opens; on the text being typed, its spelling and chemistry menu, as a right-click
+    if (e.button === 0 && !dragPress(e)) {
+      const cap = this.captionEd;
+      if (cap && cap.hit(this.docPoint(e)) === 'text') cap.contextMenu(this.docPoint(e), e.clientX, e.clientY);
+      return;
+    }
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
     // Link Steps in Order: this click is the next structure or arrow of the sequence
@@ -2859,7 +2868,7 @@ export class Editor {
     const kekule = !ids.every((id) => doc.atoms.get(id)?.kekule);
     doc.edit(kekule ? 'Kekulé Form' : 'Delocalized Form', () => { for (const id of ids) doc.updateAtom(id, { kekule: kekule || undefined }); });
     this.changed();
-    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Settings ▸ Drawing.');
+    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Edit ▸ Settings ▸ Structure Drawing.');
   }
 
   /**
@@ -7898,6 +7907,9 @@ export class Editor {
     if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
     // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
     if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
+    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down or the
+    // Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
+    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar')) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }

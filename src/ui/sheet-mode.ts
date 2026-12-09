@@ -4,6 +4,7 @@
 // by a part of a structure drawn as a query. The panel on the right shows what the selected
 // cell holds and how its value was worked out.
 
+import { cssEscape, tickMenuItems } from './escape';
 import { clipboardChemistryText } from '../chem/text-molfile';
 import { dismissPopupMenu } from './popup-menu';
 import { paletteRows } from './palette-ui';
@@ -2890,7 +2891,7 @@ export class SheetMode {
     // commands that cannot run here are greyed, with the reason in the tooltip (S15, S85)
     paintCanRun(this.ribbon.querySelectorAll<HTMLButtonElement>('button[data-sh]'), 'sh', (n) => this.cannotRun(n, true));
     const press = (name: string, on: boolean) => {
-      for (const b of document.querySelectorAll(`#sheet-ribbon [data-sh="${name}"], #sheet-statusbar [data-sh="${name}"]`)) {
+      for (const b of document.querySelectorAll(`#sheet-ribbon [data-sh="${cssEscape(name)}"], #sheet-statusbar [data-sh="${cssEscape(name)}"]`)) {
         if (b instanceof HTMLInputElement) b.checked = on;
         else b.setAttribute('aria-pressed', String(on));
       }
@@ -2951,7 +2952,7 @@ export class SheetMode {
     const note = s.noteAt(r, c);
     press('show-note', !!note?.shown);
     for (const [name, on] of [['edit-note', note?.kind === 'note'], ['show-note', note?.kind === 'note'], ['delete-note', !!note]] as const) {
-      const b = this.ribbon.querySelector<HTMLButtonElement>(`[data-sh="${name}"]`);
+      const b = this.ribbon.querySelector<HTMLButtonElement>(`[data-sh="${cssEscape(name)}"]`);
       if (b) b.disabled = !on;
     }
     // (Edit ▸ Data Tools ▸ Remove Embedded Objects is greyed, saying why, by the can-run table as its menu opens)
@@ -2968,7 +2969,7 @@ export class SheetMode {
       'sheet-no-scaling': scaling === 'none', 'sheet-fit-page': scaling === 'page', 'sheet-fit-columns': scaling === 'columns', 'sheet-fit-rows': scaling === 'rows',
     };
     for (const k of Object.keys(SHEET_PAPERS)) ticks[`sheet-paper-${k}`] = k === paper;
-    for (const [cmd, on] of Object.entries(ticks)) for (const m of document.querySelectorAll(`[data-cmd="${cmd}"][role^="menuitem"]`)) m.setAttribute('aria-checked', String(on));
+    tickMenuItems(document, ticks);
     const fmt = this.ribbon.querySelector<HTMLSelectElement>('#sh-numfmt')!;
     const code = st.numFmt ?? 'General';
     let opt = [...fmt.options].find((o) => o.value === code);
@@ -3195,15 +3196,18 @@ export class SheetMode {
         if (typeof mz === 'number') add('HRMS', num(mz, 4), a);
       }
     }
-    // (a salt or a mixture has no logP: the row says why, as the CLOGP column's #N/A does)
-    const clogp = propertyValue('CLOGP', m);
-    if (typeof clogp === 'number') add('CLOGP', num(clogp, 2));
-    else add('CLOGP', '—', undefined, isError(clogp) ? (clogp as CellError).detail : undefined);
+    // (a salt or a mixture has no logP or logS: the row says why, as the column's #N/A does)
+    const estimate = (name: 'CLOGP' | 'LOGS') => {
+      const v = propertyValue(name, m);
+      if (typeof v === 'number') add(name, num(v, 2));
+      else add(name, '—', undefined, isError(v) ? (v as CellError).detail : undefined);
+    };
+    estimate('CLOGP');
     add('TPSA', num(m.tpsa, 1));
     add('HBD', String(m.hbd));
     add('HBA', String(m.hba));
     add('ROTB', String(m.rotb));
-    if (m.logS !== undefined) add('LOGS', num(m.logS, 2));
+    estimate('LOGS');
     if (m.pka != null) add('PKA', num(m.pka, 1));
     if (m.pkaH != null) add('PKAH', num(m.pkaH, 1));
     if (m.bp != null) add('BP', num(m.bp - 273.15, 0));

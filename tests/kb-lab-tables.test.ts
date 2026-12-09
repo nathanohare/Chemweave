@@ -1,4 +1,4 @@
-// The Solvents table (Murov, Table 1), the Miscibility chart and the Acids and Bases tables.
+// The Solvents table (Properties of Solvents Used in Organic Chemistry, Table 1), the Miscibility chart and the Acids and Bases tables.
 
 import { describe, expect, it } from 'vitest';
 import { SOLVENTS_TABLE, SOLVENT_SMILES, solventPicture } from '../src/kb/solvents';
@@ -7,9 +7,11 @@ import { BUILT_IN_TABLES } from '../src/kb/data';
 import { findRows, sortRows, tableTsv } from '../src/kb/tables';
 
 describe('Solvents', () => {
-  it('holds all 64 solvents of Murov Table 1, each with a drawing for the pointer', () => {
-    expect(SOLVENTS_TABLE.rows).toHaveLength(64);
-    expect(new Set(SOLVENT_SMILES).size).toBe(64);
+  it('holds all 64 solvents of its Table 1, each with a drawing for the pointer', () => {
+    // (and the two ICH Q3C solvents Table 1 leaves out, CPME and 2-MeTHF)
+    expect(SOLVENTS_TABLE.rows).toHaveLength(66);
+    expect(SOLVENTS_TABLE.rows.filter((r) => String(r.aka).includes('not in Table 1'))).toHaveLength(2);
+    expect(new Set(SOLVENT_SMILES).size).toBe(66);
     for (const r of SOLVENTS_TABLE.rows) expect(solventPicture(r), String(r.name)).not.toBeNull();
     expect(SOLVENTS_TABLE.columns.map((c) => c.key)).not.toContain('formula');
   });
@@ -18,7 +20,7 @@ describe('Solvents', () => {
     const row = (n: string) => SOLVENTS_TABLE.rows.find((r) => r.name === n)!;
     expect(row('Water')).toMatchObject({ bp: '100.00', mp: '0.00', polarity: '1.000' });
     expect(row('Acetone').water).toBe('Miscible');
-    // corrected from the measured value: Murov repeats the solubility figure (0.59) here
+    // corrected from the measured value: Table 1 repeats the solubility figure (0.59) here
     expect(row('1-Hexanol').viscosity).toBe('4.6');
   });
 

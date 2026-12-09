@@ -255,9 +255,11 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // non-breaking hyphen, and with a colon, ≈ or ~, or nothing, before the value: "JC-F: 245 Hz",
   // "J(C–F) 245 Hz". The J stands alone, after no letter)
   const js = [...s.matchAll(J_READ)].flatMap((m) => [...m[1].matchAll(J_VALUE)].map((v) => Number(v[0].replace(',', '.'))));
-  // "J = 15.9 Hz, 7.1 Hz" puts later values outside the first match
-  // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value)
-  for (const m of s.matchAll(/(?:^|(?:^|\D),)\s*(\d+(?:\.\d+)?)\s*Hz/g)) { const v = Number(m[1]); if (!js.includes(v)) js.push(v); }
+  // "J = 15.9 Hz, 7.1 Hz" (or "15.9 Hz and 7.1 Hz", "15.9 Hz & 7.1 Hz": an "and" or "&" after Hz)
+  // puts later values outside the first match
+  // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
+  const later = [...s.matchAll(/(?:^|(?:^|\D),)\s*(\d+(?:[.,]\d+)?)\s*Hz/g), ...s.matchAll(/Hz\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*Hz)/g)];
+  for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
   const n = peakCount(s, nuc === '1H' ? 'H' : 'C');
   if (n !== null) out.n = n;

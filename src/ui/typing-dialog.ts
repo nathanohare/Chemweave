@@ -79,7 +79,7 @@ export class TypingDialog {
         ${AUTO_CHEM_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-arule="${it.key}" /><span>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="stereo" /><span data-info="(S)-proline and (2E,4Z)-diene get italic stereodescriptor letters.">Italicize stereodescriptors before chemical names</span><span class="ty-ex" aria-hidden="true">(2E,4Z)-diene → <b>(2<i>E</i>,4<i>Z</i>)-diene</b></span></label>
-      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → <b>ketone (4a)</b></span></label>
+      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → ketone (<b>4a</b>)</span></label>
       ${hasExtras ? `
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="supR" /><span>Superscript numbers after R-groups in atom labels and chemical formulas</span><span class="ty-ex" aria-hidden="true">CO2R1 → <b>CO<sub>2</sub>R<sup>1</sup></b></span></label>
       <div class="ty-subrules" data-group="supR">
@@ -199,14 +199,14 @@ export class TypingDialog {
 
   private syncSubgroups(): void {
     const checkOn = this.chemCheck.checked;
-    this.checkSubWrap.classList.toggle('is-disabled', !checkOn);
+    this.checkSubWrap.classList.toggle('ty-dim', !checkOn);
     for (const box of this.checkBoxes.values()) box.disabled = !checkOn;
     const autoOn = this.chem.checked;
-    this.autoSubWrap.classList.toggle('is-disabled', !autoOn);
+    this.autoSubWrap.classList.toggle('ty-dim', !autoOn);
     for (const box of this.autoBoxes.values()) box.disabled = !autoOn;
     if (this.supR && this.supRText && this.supRTextRow) {
       const rOn = this.supR.checked;
-      this.supRTextRow.classList.toggle('is-disabled', !rOn);
+      this.supRTextRow.classList.toggle('ty-dim', !rOn);
       this.supRText.disabled = !rOn;
     }
   }

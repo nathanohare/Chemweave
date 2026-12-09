@@ -6,9 +6,12 @@
 
 import type { Conformer, Model3d } from './model3d-build';
 import { withPopulations } from './conformer-rank';
-import { chargeAndMultiplicity, xyzFile } from './qm-input';
+import { chargeAndMultiplicity, lowestMultiplicity, xyzFile } from './qm-input';
 
-/** kcal/mol per hartree. */
+/**
+ * kcal/mol per hartree: CODATA 2018's 2625.4996394799 kJ/mol over the thermochemical calorie (4.184 J),
+ * as the energy diagram's hartree factors (HARTREE in chem/qm-output.ts, where the values are cited).
+ */
 export const KCAL_PER_HARTREE = 627.509474;
 
 /** ALPB solvents xtb knows, as it spells them. */
@@ -32,12 +35,13 @@ export const DEFAULT_XTB: XtbOptions = { exe: 'xtb', solvent: '', opt: true, cou
 /**
  * The multiplicity typed in xTB Refine's box, or why it can't be run: a whole number, 1 or more, odd
  * for an even number of electrons and even for an odd number, with no more unpaired electrons than
- * the molecule has. Left empty, the lowest for the electron count.
+ * the molecule has. Left empty, the model's own (chargeAndMultiplicity).
  */
 export function xtbMultiplicity(m: Model3d, typed: string): { multiplicity: number } | { error: string } {
-  const { charge, multiplicity: lowest } = chargeAndMultiplicity(m);
+  const { charge, multiplicity: now } = chargeAndMultiplicity(m);
+  const lowest = lowestMultiplicity(m);
   const t = typed.trim();
-  if (!t) return { multiplicity: lowest };
+  if (!t) return { multiplicity: now };
   const v = Number(t);
   if (!Number.isInteger(v) || v < 1) return { error: 'The multiplicity is a whole number, 1 or more: 1 for a closed shell, 2 for a radical, 3 for a triplet.' };
   const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
@@ -72,9 +76,11 @@ export function readXyz(text: string, m: Model3d): number[] | null {
  * gives the conformers refined so far (the model itself if none were).
  */
 export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner, progress?: (done: number, total: number) => void, stopped?: () => boolean): Promise<Model3d> {
-  const { charge, multiplicity: lowest } = chargeAndMultiplicity(m);
-  // (a multiplicity chosen, such as 3 for a triplet carbene or O2, over the lowest one)
-  const multiplicity = opts.multiplicity !== undefined && Number.isInteger(opts.multiplicity) && opts.multiplicity >= 1 ? opts.multiplicity : lowest;
+  const { charge, multiplicity: own } = chargeAndMultiplicity(m);
+  const lowest = lowestMultiplicity(m);
+  // (a multiplicity chosen, such as 3 for a triplet carbene or O2, over the model's own: the one it
+  // was refined at before, else the lowest)
+  const multiplicity = opts.multiplicity !== undefined && Number.isInteger(opts.multiplicity) && opts.multiplicity >= 1 ? opts.multiplicity : own;
   const n = Math.max(1, Math.min(opts.count, m.conformers.length));
   const out: Conformer[] = [];
   for (let k = 0; k < n; k++) {
@@ -107,7 +113,9 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   const kept = opts.opt ? (await import('./model3d-build')).distinctRefined(m, out) : out;
   // (a multiplicity other than the lowest is named, so a triplet's energies are not taken for the singlet's)
   const spin = multiplicity !== lowest ? `, multiplicity ${multiplicity}` : '';
-  return { ...m, conformers: opts.opt ? kept : withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}${spin}` };
+  // (the model keeps the multiplicity, so the QM input and a later refine on it use it too)
+  const { multiplicity: _old, ...rest } = m;
+  return { ...rest, ...(multiplicity !== lowest ? { multiplicity } : {}), conformers: opts.opt ? kept : withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}${spin}` };
 }
 
 /**
@@ -119,6 +127,7 @@ export async function xtbScanEnergies(
   shapes: Model3d, labels: string[], opts: Pick<XtbOptions, 'exe' | 'solvent'>, run: XtbRunner,
   stopped: () => boolean, progress?: (done: number, total: number) => void,
 ): Promise<number[]> {
+  // (at the model's multiplicity: the one it was refined at, else the lowest)
   const { charge, multiplicity } = chargeAndMultiplicity(shapes);
   const out: number[] = [];
   for (let k = 0; k < labels.length; k++) {

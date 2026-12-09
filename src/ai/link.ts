@@ -112,7 +112,7 @@ export function localOnlyBlock(p: AiPrefs): string | null {
   if (!p.localOnly || p.provider === 'none') return null;
   const base = aiBase(p);
   return isLocalAddress(base) ? null
-    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI Model, or turn Local only off there.`;
+    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
 }
 
 function safeHost(url: string): string {
@@ -229,16 +229,61 @@ function store(remember: boolean): Storage | null {
 /** A key as kept in a browser, with the address it was typed for (a bare string: kept before that was recorded). */
 type WebKey = string | { key: string; base: string };
 
-function readKeys(remember: boolean): Record<string, WebKey> {
-  try { return JSON.parse(store(remember)?.getItem(WEB_KEYS) ?? '{}') ?? {}; } catch { return {}; }
+/** The keys kept in one store; null when what is there can't be read (it is then never written over,
+ *  so keys that might still be in it aren't lost). */
+function keysKept(remember: boolean): Record<string, WebKey> | null {
+  let text: string | null;
+  try { text = store(remember)?.getItem(WEB_KEYS) ?? null; } catch { return {}; }
+  if (text === null) return {};
+  try {
+    const k = JSON.parse(text) as unknown;
+    return k && typeof k === 'object' && !Array.isArray(k) ? k as Record<string, WebKey> : null;
+  } catch {
+    return null;
+  }
 }
 
-function writeKeys(remember: boolean, k: Record<string, WebKey>): void {
+/** The keys kept in one store, to read (none where they can't be read). */
+function readKeys(remember: boolean): Record<string, WebKey> {
+  return keysKept(remember) ?? {};
+}
+
+/** Keep the keys in one store; false when the browser refused (full, or turned off) and they aren't kept as given. */
+function writeKeys(remember: boolean, k: Record<string, WebKey>): boolean {
   try {
     const st = store(remember);
-    if (!st) return;
-    if (Object.keys(k).length) st.setItem(WEB_KEYS, JSON.stringify(k)); else st.removeItem(WEB_KEYS);
-  } catch { /* storage refused: the key isn't kept */ }
+    if (!st) return false;
+    const text = Object.keys(k).length ? JSON.stringify(k) : null;
+    if (text) st.setItem(WEB_KEYS, text); else st.removeItem(WEB_KEYS);
+    // (read back: a store that takes the write without keeping it hasn't kept the key either)
+    return st.getItem(WEB_KEYS) === text;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * In a browser: tie each key kept before its address was recorded (a bare string) to the address in
+ * the settings as they were saved, before anything (such as Import Settings) can change it, so the
+ * key is never sent to an address it wasn't typed for. Called as the settings load.
+ */
+export function settleAiKeys(p: AiPrefs): void {
+  if (isTauri()) return;
+  for (const where of [false, true]) {
+    const k = keysKept(where);
+    if (!k) continue;
+    let changed = false;
+    for (const [provider, v] of Object.entries(k)) {
+      if (typeof v !== 'string') continue;
+      // (Other's key goes with the address Other has in the settings; with none there, its address
+      // can't be known, so it is left as it is and webKey never sends it)
+      const base = provider === 'compatible' ? aiBase({ ...p, provider: 'compatible' }) : provider in PROVIDERS ? PROVIDERS[provider as Exclude<AiProvider, 'none'>].base : '';
+      if (!base) continue;
+      k[provider] = { key: v, base };
+      changed = true;
+    }
+    if (changed) writeKeys(where, k);
+  }
 }
 
 /** Whether a key kept in a browser is for this address (only "Other" has an address of its own; a bare string is from before it was recorded). */
@@ -261,6 +306,9 @@ function webKey(p: AiPrefs): string {
     const v = k[p.provider];
     if (!v) continue;
     if (typeof v === 'string') {
+      // (one settleAiKeys couldn't tie to its address, because the browser didn't keep the change:
+      // only a service with one address of its own may have it; for Other its address isn't known)
+      if (p.provider === 'compatible') continue;
       k[p.provider] = { key: v, base };
       writeKeys(where, k);
       return v;
@@ -283,13 +331,26 @@ export async function setAiKey(p: AiPrefs, key: string, remember = false): Promi
     await invoke('ai_key_set', { provider: p.provider, key, base: key || base ? base : 'http://localhost' });
     return;
   }
+  // the key is kept where it goes first, and only once the browser has kept it is the copy in the
+  // other place taken away (a store that is full or turned off never costs the key it already has)
+  if (key) {
+    const k = keysKept(remember);
+    // (keys this browser holds in a form that can't be read are never written over: they'd be lost)
+    if (!k) throw new Error('This browser’s saved keys can’t be read, so the key wasn’t kept (the ones saved are left as they are).');
+    k[p.provider] = { key, base };
+    if (!writeKeys(remember, k)) throw new Error('This browser didn’t keep the key: its storage is full or turned off. The key kept before is unchanged.');
+  }
   for (const where of [true, false]) {
-    const k = readKeys(where);
+    if (key && where === remember) continue;
+    const k = keysKept(where);
+    if (!k) continue;
     const v = k[p.provider];
-    if (key && where === remember) k[p.provider] = { key, base };
-    else if (v && (!base || forAddress(p, v, base))) delete k[p.provider];
-    else continue;
-    writeKeys(where, k);
+    if (!v || !(!base || forAddress(p, v, base))) continue;
+    delete k[p.provider];
+    if (writeKeys(where, k)) continue;
+    // (the copy that should go is still there: said, rather than seeming to be moved or forgotten)
+    const place = where ? 'the copy remembered in this browser' : 'the copy kept for this tab';
+    throw new Error(key ? `The key is kept, but this browser didn’t remove ${place}.` : `This browser didn’t forget the key: ${place} is still there.`);
   }
 }
 
@@ -297,6 +358,8 @@ export async function setAiKey(p: AiPrefs, key: string, remember = false): Promi
 export function aiKeyRemembered(p: AiPrefs): boolean {
   if (isTauri() || p.provider === 'none') return false;
   const v = readKeys(true)[p.provider];
+  // (a key for Other kept before its address was recorded is never sent, as hasAiKey says: not kept)
+  if (typeof v === 'string' && p.provider === 'compatible') return false;
   return !!v && forAddress(p, v, aiBase(p));
 }
 
@@ -326,7 +389,7 @@ const ANSWER_MS = 180_000;
 
 async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
   const base = aiBase(p);
-  if (!base) throw new Error('Link an AI model first (Edit ▸ Settings ▸ AI Model).');
+  if (!base) throw new Error('Link an AI model first (Edit ▸ Settings ▸ AI and Online).');
   const blocked = localOnlyBlock(p);
   if (blocked) throw new Error(blocked);
   let status = 0;
@@ -369,7 +432,7 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
   try { json = JSON.parse(text); } catch { /* not JSON: say what came back */ }
   if (status < 200 || status >= 300) {
     const said = errorText(json);
-    const why = status === 401 || status === 403 ? 'The key was refused. Check it in Edit ▸ Settings ▸ AI Model.'
+    const why = status === 401 || status === 403 ? 'The key was refused. Check it in Edit ▸ Settings ▸ AI and Online.'
       : status === 429 ? 'The AI service says too many requests, or the account has run out of credit. Try again later.'
       : `The AI service answered with an error (${status}).`;
     throw new Error(said ? `${why} It said: ${said}` : why);

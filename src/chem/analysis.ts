@@ -615,12 +615,27 @@ interface JsonMol {
 
 const SYM: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O', 9: 'F', 16: 'S', 17: 'Cl', 35: 'Br', 53: 'I' };
 
-/** The connected pieces among the heavy atoms (explicit H atoms, z 1, folded into theirs). */
-function components(nb: [number, number][][], z: number[]): number {
+/**
+ * Alkali metals and the heavier alkaline earth metals (Li to Fr; Ca, Sr, Ba, Ra), whose bonds to
+ * N, O, S and the halogens are ionic: a salt drawn with a bond to its metal (CH3CO-O-Na) is still
+ * two ions; and magnesium, whose bonds to O and N are (its oxide, carboxylates and amides are
+ * salts). (Chemistry of the Elements, 2nd ed., 1997, chapters 4 and 5: the compounds of these
+ * metals with them are ionic; beryllium's, and magnesium's to carbon and the halogens, are partly
+ * covalent, as in a Grignard reagent, and stay bonded here.)
+ */
+const IONIC_METAL = new Set([3, 11, 19, 37, 55, 87, 20, 38, 56, 88]);
+const IONIC_PARTNER = new Set([7, 8, 16, 9, 17, 35, 53]);
+const MG = 12;
+const ionicPair = (metal: number, other: number) => (IONIC_METAL.has(metal) && IONIC_PARTNER.has(other)) || (metal === MG && (other === 7 || other === 8));
+const ionicBond = (z1: number, z2: number) => ionicPair(z1, z2) || ionicPair(z2, z1);
+
+/** The connected pieces of a structure: explicit H atoms go with the atom they are on, and a
+ *  hydrogen on its own (H⁺ in [H+].[Cl-]) is a piece of its own. */
+function components(nb: [number, number][][]): number {
   const seen = new Set<number>();
   let count = 0;
   for (let s = 0; s < nb.length; s++) {
-    if (seen.has(s) || z[s] === 1) continue;
+    if (seen.has(s)) continue;
     count++;
     seen.add(s);
     const stack = [s];
@@ -631,9 +646,10 @@ function components(nb: [number, number][][], z: number[]): number {
 
 /**
  * How many molecules or ions a structure given as parsed RDKit JSON is made of (its connected
- * pieces of heavy atoms). The additive estimates (Joback, logP, molar refractivity, ESOL, the
- * density estimate) are for one compound: summed over a salt's ions or a mixture's molecules they
- * describe no real one. JSON it can't read counts as one piece, so the estimates are still tried.
+ * pieces, a bond from an alkali or alkaline earth metal to N, O, S or a halogen counted as ionic).
+ * The additive estimates (Joback, logP, molar refractivity, ESOL, the density estimate) are for
+ * one compound: summed over a salt's ions or a mixture's molecules they describe no real one.
+ * JSON it can't read counts as one piece, so the estimates are still tried.
  */
 export function pieceCount(j: unknown): number {
   try {
@@ -641,10 +657,27 @@ export function pieceCount(j: unknown): number {
     const mol = json.molecules[0];
     const z = mol.atoms.map((a) => a.z ?? json.defaults?.atom?.z ?? 6);
     const nb: [number, number][][] = mol.atoms.map(() => []);
-    for (const b of mol.bonds) { const [p, q] = b.atoms; nb[p].push([q, 1]); nb[q].push([p, 1]); }
-    return components(nb, z);
+    for (const b of mol.bonds) { const [p, q] = b.atoms; if (ionicBond(z[p], z[q])) continue; nb[p].push([q, 1]); nb[q].push([p, 1]); }
+    return components(nb);
   } catch {
     return 1;
+  }
+}
+
+/**
+ * Whether a structure (parsed RDKit JSON) is one compound the additive estimates (logP, molar
+ * refractivity, ESOL, the density estimate) can be made for: one piece (pieceCount), and not a
+ * lone ion (Na⁺, Cl⁻, H⁺, NH₄⁺, acetate), which has no logP or density as a liquid or solid of its
+ * own. A zwitterion, with no net charge, is one compound.
+ */
+export function oneCompound(j: unknown): boolean {
+  if (pieceCount(j) > 1) return false;
+  try {
+    const json = j as { defaults?: { atom?: { chg?: number } }; molecules: JsonMol[] };
+    const atoms = json.molecules[0].atoms;
+    return atoms.reduce((n, a) => n + (a.chg ?? json.defaults?.atom?.chg ?? 0), 0) === 0;
+  } catch {
+    return true;
   }
 }
 

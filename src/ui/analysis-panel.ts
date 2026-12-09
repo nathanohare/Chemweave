@@ -10,7 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -334,6 +334,11 @@ export function calcParts(c: LabCalc, r: FragmentResult, b: Bench): string[] {
   return labCalc(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
 }
 
+/** Why calcParts gives nothing for a compound, in a few words. */
+export function calcEmptyWhy(c: LabCalc, r: FragmentResult, b: Bench): string {
+  return labCalcEmptyWhy(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
+}
+
 const BENCH_TIPS: Record<string, string> = {
   density: 'Estimated by Girolami\'s method (J. Chem. Educ. 1994, 71, 962), typical error 0.05 g/mL',
   bp: 'Estimated by Joback–Reid group contributions; typical error 10–25 °C',
@@ -348,6 +353,9 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   if (k === 'vp') return esc(pressureText(x.v, prefs.units.pressure)).replace(/\^([−-]?\d+)/, (_, e: string) => `<sup>${e.replace('-', '−')}</sup>`);
   return tempText(x.v, prefs.units.temp);
 }
+
+/** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
+export const COUNTS_ONLY_WHY = 'Not estimated: this structure has a numbered repeat group counted unit by unit, so logP, polar surface area, H-bond counts, solubility, pKa and the other estimates would be for one unit, not the whole structure. The formula and masses are the whole structure\'s.';
 
 /** A property as a row of its own: its value (HTML) and the note behind its name; null when the structure has none. */
 function propertyCell(key: string, r: FragmentResult): { value: string; plain: string; title: string } | null {
@@ -509,14 +517,17 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (core) return '';
         const x = propertyCell(key, r);
         const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
-        return row(label, x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
+        // (a repeat group counted unit by unit: the dash says why, as the Properties section does)
+        const why = !x && p?.countsOnly ? COUNTS_ONLY_WHY : '';
+        return row(label, x ? x.value : `<span class="muted"${why ? ` title="${esc(why)}"` : ''}>—</span>`, '', x?.title ?? why);
       }
       default: {
         const c = calcOf(prefs, key);
         if (!c || core) return '';
         const parts = calcParts(c, r, bench);
-        const why = !parts.length ? (c.unit === 'uL' || c.unit === 'mL' ? 'Needs a density' : '') : '';
-        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Settings ▸ Analysis)');
+        const why0 = parts.length ? '' : calcEmptyWhy(c, r, bench);
+        const why = why0.charAt(0).toUpperCase() + why0.slice(1);
+        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Edit ▸ Settings ▸ Analysis)');
       }
     }
   };
@@ -538,7 +549,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p && !p.countsOnly ? wrap(propsHtml(r, p)) : '';
+      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');

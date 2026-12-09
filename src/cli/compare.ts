@@ -497,7 +497,7 @@ function compareAt(a: MatchObject[], b: MatchObject[], tolerance: number, dx: nu
     const dw = (p.box.x2 - p.box.x1) - (o.box.x2 - o.box.x1), dh = (p.box.y2 - p.box.y1) - (o.box.y2 - o.box.y1);
     if (Math.abs(dw) > tolerance || Math.abs(dh) > tolerance) reasons.push(`resized by ${r2(dw)} × ${r2(dh)} pt`);
     const t = turnBy(o, p);
-    if (Math.abs(t) > turnLimit(o, tolerance)) reasons.push(o.kind === 'arrow' ? `direction changed by ${t}°` : `turned by ${t}°`);
+    if (Math.abs(t) > turnLimit(o, tolerance)) reasons.push(o.kind === 'arrow' ? `direction changed by ${t}°` : `rotated by ${t}°`);
     if (o.matchText !== p.matchText) reasons.push(`text "${o.matchText}" became "${p.matchText}"`);
     if (o.parts !== undefined && p.parts !== undefined && o.parts !== p.parts) reasons.push(`${o.parts} parts became ${p.parts}`);
     if (o.matchDetails !== p.matchDetails) for (const k of new Set([...Object.keys(o.details ?? {}), ...Object.keys(p.details ?? {})])) {

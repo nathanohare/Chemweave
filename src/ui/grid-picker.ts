@@ -59,6 +59,9 @@ export function askGridLayout(n: number, start: GridPick, preview: (p: GridPick)
     d.setAttribute('aria-label', 'Arrange in a Grid');
     const form = document.createElement('form');
     form.method = 'dialog';
+    // (each value is kept in range when it is read: a spacing such as 7.5 pt, or a number past the
+    // limits, doesn't stop Arrange without a word)
+    form.noValidate = true;
     form.innerHTML = `<h2>Arrange in a Grid <span class="grid-pick-count muted"></span></h2>
       <div class="grid-pick-body">
         <div class="grid-pick-fields">

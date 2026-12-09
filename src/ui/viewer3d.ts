@@ -62,7 +62,7 @@ const CPK: Record<number, string> = {
 };
 const colourOf = (z: number) => CPK[z] ?? '#b0b8c8';
 
-/** Covalent radii (Å, Cordero et al. 2008) for ball sizes, and van der Waals radii (Bondi 1964) for space filling. */
+/** Covalent radii (Å, "Covalent radii revisited", Dalton Trans. 2008, 2832) for ball sizes, and van der Waals radii (J. Phys. Chem. 1964, 68, 441) for space filling. */
 const COV: Record<number, number> = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
 const VDW: Record<number, number> = { 1: 1.2, 5: 1.92, 6: 1.7, 7: 1.55, 8: 1.52, 9: 1.47, 14: 2.1, 15: 1.8, 16: 1.8, 17: 1.75, 35: 1.85, 53: 1.98 };
 
@@ -775,18 +775,21 @@ export class Viewer3d {
     const p = t.prefs.xtb;
     // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
     const shown = Math.min(p.count, m.conformers.length);
-    // (the lowest multiplicity for the electron count is offered; a triplet or other high-spin state is typed)
-    const { multiplicity: lowest } = chargeAndMultiplicity(m);
+    // (the multiplicity the last xTB Refine ran at is offered, as the force-field conformers refined
+    // from don't carry it, else the lowest for the electron count; a triplet or other high-spin state is typed)
+    const kept = this.results.xtb?.multiplicity;
+    const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
+    const { multiplicity: own } = chargeAndMultiplicity(spun);
     const got = await ask('xTB Refine', [
       { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
       { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
-      { name: 'mult', label: 'Multiplicity', value: String(lowest), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the lowest one for the number of electrons.' },
+      { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, or the lowest one for the number of electrons.' },
       { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
       { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
     ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
     if (!got) return;
     // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run)
-    const spin = xtbMultiplicity(m, got.mult);
+    const spin = xtbMultiplicity(spun, got.mult);
     if ('error' in spin) { this.flash(spin.error); return; }
     const typed = parseFloat(got.count);
     // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number

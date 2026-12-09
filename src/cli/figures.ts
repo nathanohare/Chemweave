@@ -25,7 +25,7 @@ import { newPlate, putPlate, TLC_LOOKS, GEL_LOOKS, LADDERS, gelSizeScale, scaleB
 import { fromAtoms, fromMolecule, MO_ATOMS, MO_MOLECULES, toRelative, type MoLevel, type MoSpec, type MoColumn } from '../design/mo';
 import { putEnergy, ENERGY_DEFAULTS, ENERGY_PRESETS, PATH_COLOURS, type EnergyData, type EnergyPath } from '../design/energy';
 import { putTorsion, TORSION_DEFAULTS, type TorsionData } from '../design/torsion';
-import { putNewman, structureKey, newmanCentres, NEWMAN_LOOK, type NewmanData } from '../design/newman';
+import { putNewman, structureKey, newmanCentres, isEclipsed, NEWMAN_LOOK, type NewmanData } from '../design/newman';
 import { newmanView, sameAtomOrder, norm360, norm180, torsion as dihedralOf, type NewmanGroup, type NewmanMol } from '../chem/newman';
 import { fitProfile, extrema } from '../chem/torsion-profile';
 import { readCif } from '../chem/cif';
@@ -39,6 +39,7 @@ import type { ChartKind } from '../sheet/chart';
 import { newChartBox, sampleCells, type ChartBox } from '../sheet/chart-box';
 import { paintChartBox } from '../render/chart-box-paint';
 import { readStructureText } from './ops';
+import { elementNumber, hasImplicitH, implicitHydrogens } from '../chem/elements';
 import { figureKind, inFileOrder, structureSets } from './figure-kind';
 export { figureKind };
 import { ask, installDom } from './engine';
@@ -338,7 +339,7 @@ async function drawStructure(doc: Doc, smiles: string, at: { x: number; y: numbe
  * or, when not given, the first single bond not in a ring between two atoms that each carry
  * something else (butane's C2–C3).
  */
-function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
+export function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
   if (v !== undefined) {
     const b = list(v, 'bond');
     if (b.length !== 2) throw new Error('"bond" is two atom numbers, counted from 1 in the SMILES: [2, 3].');
@@ -351,18 +352,49 @@ function bondOf(doc: Doc, ids: number[], v: unknown): [number, number] {
     const fa = ids[f - 1], ba = ids[k - 1];
     const bond = [...(doc.adj.get(fa) ?? [])].map((id) => doc.bonds.get(id)!).find((x) => (x.a1 === fa ? x.a2 : x.a1) === ba);
     if (!bond) throw new Error(`Atoms ${f} and ${k} are not bonded.`);
-    if (bond.order !== 1) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't turn.`);
+    if (bond.order !== 1) throw new Error(`The bond between atoms ${f} and ${k} is not a single bond, so it can't rotate.`);
     return [fa, ba];
   }
   const degree = (a: number) => (doc.adj.get(a) ?? []).length;
-  for (const b of doc.bonds.values()) {
-    if (b.order !== 1 || !ids.includes(b.a1) || !ids.includes(b.a2)) continue;
-    if (degree(b.a1) < 2 || degree(b.a2) < 2) continue;
-    // (a bond in a ring: both ends are in one ring together)
-    if (ringBond(doc, b.a1, b.a2)) continue;
-    return [b.a1, b.a2];
+  // (with its hydrogens: the atoms of ethane, propane's ends and toluene's methyl carry only those)
+  const carried = (a: number) => {
+    const at = doc.atoms.get(a)!;
+    const label = at.label?.trim() ?? '';
+    // (a hydrogen drawn as an atom of its own carries nothing: it is what the others carry)
+    if (at.z === 1 || /^[HDT][+\-−]?$/.test(label)) return 0;
+    // (a label such as OH, NH2 or a bracket atom's CH3 carries its own hydrogens, an abbreviation
+    // such as Me, Et or Ph its atoms; a lone element (Cl, Br) nothing; an unlabeled atom, the
+    // hydrogens its valence leaves)
+    const h = label
+      ? (/H(?![a-z])/.test(label) || elementNumber(label.replace(/[+\-−\d]+$/, '')) === undefined ? 1 : 0)
+      : hasImplicitH(at.z) ? implicitHydrogens(at.z, doc.valenceSum(a), at.charge) : 0;
+    return degree(a) + h;
+  };
+  const bondsAt = (a: number) => [...(doc.adj.get(a) ?? [])].map((id) => doc.bonds.get(id)!);
+  // (an end whose one other bond is a triple bond, as acetonitrile's CH3–C≡N: what it carries lies on
+  // the axis, so there is nothing to see around it)
+  const onAxis = (a: number, other: number) => {
+    const rest = bondsAt(a).filter((x) => (x.a1 === a ? x.a2 : x.a1) !== other);
+    return rest.length === 1 && rest[0].order === 3;
+  };
+  const isCarbon = (a: number) => doc.atoms.get(a)!.z === 6;
+  // first between two atoms each bonded to another drawn atom (butane's C2–C3), else between two
+  // that carry another atom or a hydrogen (ethane's C–C, toluene's ring–methyl bond), there one with
+  // carbon at both ends first (ethanol's and acetic acid's C–C rather than C–O)
+  for (const inner of [degree, carried]) {
+    const fits: [number, number][] = [];
+    for (const b of doc.bonds.values()) {
+      if (b.order !== 1 || !ids.includes(b.a1) || !ids.includes(b.a2)) continue;
+      if (inner(b.a1) < 2 || inner(b.a2) < 2) continue;
+      if (onAxis(b.a1, b.a2) || onAxis(b.a2, b.a1)) continue;
+      // (a bond in a ring: both ends are in one ring together)
+      if (ringBond(doc, b.a1, b.a2)) continue;
+      fits.push([b.a1, b.a2]);
+    }
+    const pick = inner === carried ? fits.find(([x, y]) => isCarbon(x) && isCarbon(y)) ?? fits[0] : fits[0];
+    if (pick) return pick;
   }
-  throw new Error('This structure has no single bond between two inner atoms to look down: give "bond".');
+  throw new Error('This structure has no single bond, outside a ring, between two atoms that each carry another atom or hydrogen to look down: give "bond".');
 }
 
 /** Whether the bond a–b is in a ring (another way round from a to b). */
@@ -443,9 +475,10 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
     ...(m.conformers[conf].energy !== null && m.conformers[conf].energy !== undefined ? { energy: m.conformers[conf].energy! - (m.conformers[0].energy ?? 0) } : {}),
     method: 'MMFF94s+',
     source: p.dihedral === undefined ? 'stable' : 'angle',
-    // (drawn at the angle asked, its back groups not fanned apart; under 8°, where the groups would sit
-    // on each other, they are fanned as the app fans an eclipsed projection)
-    look: { ...structuredClone(NEWMAN_LOOK), ...(p.dihedral === undefined ? {} : { ideal: false, offset: 0, ...(Math.abs(norm180(Number(p.dihedral))) >= 8 ? { fixed: true } : {}) }) },
+    // (drawn at the angle asked, its back groups not fanned apart; where a back group would sit on a
+    // front one (an eclipsed angle: 0°, 120°, 240° for butane), they are fanned as the app fans an
+    // eclipsed projection)
+    look: { ...structuredClone(NEWMAN_LOOK), ...(p.dihedral === undefined ? {} : { ideal: false, offset: 0, ...(isEclipsed(view.front, view.back, turn) ? {} : { fixed: true }) }) },
     link: { atoms: ids, front, back, key: structureKey(doc, ids) },
     ...(centres ? { centres } : {}),
   };
@@ -455,7 +488,7 @@ async function newmanOf(doc: Doc, p: Args, at: { x: number; y: number }): Promis
 async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promise<{ data: TorsionData; corner: { x: number; y: number }; notes: string[] }> {
   if (choice(p.method, 'method', ['mmff', 'xtb'], 'mmff') === 'xtb') throw new Error(XTB);
   const smiles = text(p.smiles ?? p.structure).trim();
-  if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is turned.');
+  if (!smiles) throw new Error('"smiles" is needed: the structure whose bond is rotated.');
   const step = Math.round(optNum(p.step, 'step', 10, 5, 60));
   if (360 % step) throw new Error('"step" must divide 360 evenly, such as 10, 15 or 30.');
   const ids = await drawStructure(doc, smiles, at);
@@ -463,8 +496,8 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
   const { m, ex, drawn, fi, bi, left } = await modelOf(doc, ids, front, back);
   const xyz0 = m.conformers[0].xyz;
   const v0 = newmanView(m as NewmanMol, xyz0, fi, bi, { drawn });
-  if (v0.front.some((g) => g.ring !== undefined)) throw new Error('This bond is in a ring, so it can\'t turn all the way around: there is no torsion chart for it.');
-  if (!v0.front.length || !v0.back.length) throw new Error('One end of this bond carries nothing else (such as the Cl of C–Cl), so there is no torsion angle to turn: give a bond between two atoms that each carry another atom or hydrogen.');
+  if (v0.front.some((g) => g.ring !== undefined)) throw new Error('This bond is in a ring, so it can\'t rotate all the way around: there is no torsion chart for it.');
+  if (!v0.front.length || !v0.back.length) throw new Error('One end of this bond carries nothing else (such as the Cl of C–Cl), so there is no torsion angle to rotate: give a bond between two atoms that each carry another atom or hydrogen.');
   // the torsion between the biggest groups on each end (as the window's first choice)
   const heavy = (gs: NewmanGroup[]) => { const h = gs.filter((g) => m.atoms[g.atom].z !== 1); return h.length ? h : gs.slice(0, 1); };
   const a = [...heavy(v0.front)].sort((x, y) => y.size - x.size)[0].atom, d = [...heavy(v0.back)].sort((x, y) => y.size - x.size)[0].atom;
@@ -492,7 +525,7 @@ async function torsionOf(doc: Doc, p: Args, at: { x: number; y: number }): Promi
     method = text(p.method_name, 'as given');
   } else {
     const r = await scanInWorker(ex.molblock, xyz0, [a, fi, bi, d], step, left);
-    if (!r) throw new Error('This bond can\'t turn (it is in a ring), or no 3-D shape could be built.');
+    if (!r) throw new Error('This bond can\'t rotate (it is in a ring), or no 3-D shape could be built.');
     points = r.points.map((q) => ({ phi: q.phi, energy: q.energy }));
     method = r.relaxed ? `${r.method}, relaxed scan` : `${r.method}, rigid scan`;
   }

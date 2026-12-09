@@ -15,6 +15,7 @@
 // Language schema (citationstyles.org, csl-citation.json and csl-data.json), Zotero's document
 // data by its Word integration's source, EndNote's record by its XML export format.
 
+import { parseNoDoctype } from '../io/xml';
 import { cleanRef, newRefId, surname, type RefType, type Reference } from './references';
 import { doiOf } from '../links';
 
@@ -229,7 +230,7 @@ export function refFromEndNote(rec: Element, id = newRefId()): Reference {
 
 /** EndNote's citation XML (<EndNote><Cite>…</Cite></EndNote>) as references, each with its record. */
 export function fromEndNote(xmlText: string): ManagerCite | null {
-  const doc = new DOMParser().parseFromString(xmlText.trim(), 'application/xml');
+  const doc = parseNoDoctype(xmlText.trim());
   const root = doc.documentElement;
   if (!root || root.localName !== 'EndNote' || doc.getElementsByTagName('parsererror').length) return null;
   const items: ManagerCite['items'] = [];
@@ -255,7 +256,7 @@ const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'
 export function endNoteRecord(r: Reference): string {
   const link = r.live?.app === 'endnote' ? r.live : undefined;
   if (link?.record) {
-    const rec = new DOMParser().parseFromString(link.record, 'application/xml').documentElement;
+    const rec = parseNoDoctype(link.record).documentElement;
     const was = refFromEndNote(rec, r.id);
     const same = (Object.keys(was) as (keyof Reference)[]).every((k) => k === 'typed' || JSON.stringify(was[k]) === JSON.stringify(r[k]));
     if (same) return link.record;
