@@ -704,6 +704,28 @@ describe('Drawing Style redraw everything', () => {
 });
 
 describe('Pane edges and the ruler', () => {
+  it('Pane edges and the ruler ▸ a Control-click on a Mac does not start a drag of a toolbox by its title, and a plain click does', async () => {
+    const { Toolboxes } = await later('ui/toolboxes');
+    const was = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform');
+    Object.defineProperty(Navigator.prototype, 'platform', { configurable: true, get: () => 'MacIntel' });
+    try {
+      // (only the toolbox's frame is made, with its drag counted instead of done)
+      let drags = 0;
+      const tb = Object.create(Toolboxes.prototype) as { frame(d: unknown): HTMLElement; drag(): void; hooks: unknown };
+      tb.hooks = { get: () => ({ places: {}, locked: false }), set: () => {}, work: () => document.body, customize: () => {} };
+      tb.drag = () => { drags++; };
+      const f = tb.frame({ id: 'own-test', title: 'Test', build: () => {} });
+      const head = f.querySelector('.tb-title')!;
+      const press = (init: PointerEventInit) => head.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, ...init }));
+      press({ button: 0, ctrlKey: true });
+      expect(drags).toBe(0);
+      press({ button: 0 });
+      expect(drags).toBe(1);
+    } finally {
+      if (was) Object.defineProperty(Navigator.prototype, 'platform', was); else delete (Navigator.prototype as unknown as Record<string, unknown>).platform;
+    }
+  });
+
   it('Pane edges and the ruler ▸ a Control-click on a Mac does not start a ruler drag, and a plain click does', async () => {
     const { Ruler } = await import('../src/ui/ruler');
     const seen = { ResizeObserver: (globalThis as { ResizeObserver?: unknown }).ResizeObserver };

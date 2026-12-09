@@ -748,7 +748,7 @@ export class Toolboxes {
     body.className = 'tb-body';
     f.append(head, tab, body);
     if (def.id === 'details') this.stripEdge(f, body);
-    head.addEventListener('pointerdown', (e) => { if (e.button === 0 && !(e.target as Element).closest('button')) this.drag(def.id, f, e); });
+    head.addEventListener('pointerdown', (e) => { if (dragPress(e) && !(e.target as Element).closest('button')) this.drag(def.id, f, e); });
     // right-click the title, or the box round its buttons (a locked docked box has no title showing)
     f.addEventListener('contextmenu', (e) => {
       if ((e.target as Element).closest('.tb-body button, .tb-body input, .tb-body select')) return;

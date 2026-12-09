@@ -34,6 +34,7 @@ import { toggleSmartFormat } from './smart-format-pop';
 import { popupMenu } from './popup-menu';
 import { infoIcon } from './info-tip';
 import { askChoice } from './ask';
+import { dragPress } from './drag-press';
 
 export interface SmartPaneHooks {
   doc(): Doc;
@@ -1515,7 +1516,7 @@ export class SmartPane {
   /** Dragging the grip or header moves the pane; release at an edge of the drawing to dock there. */
   private wireDrag(head: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, input, select, label, .info-icon, [contenteditable="true"]') || e.button !== 0) return;
+      if ((e.target as HTMLElement).closest('button, input, select, label, .info-icon, [contenteditable="true"]') || !dragPress(e)) return;
       e.preventDefault();
       const box = this.host?.closest<HTMLElement>('.toolbox') ?? null;
       const r = (box ?? this.el).getBoundingClientRect();
