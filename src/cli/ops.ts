@@ -16,6 +16,7 @@ import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
+import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
@@ -579,7 +580,9 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
       if (s.smiles) {
         lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
         // (what the SMILES holds differently from the drawing: its quadruple bonds written single)
-        if (s.note) notes.push(`${partName(d, i, all.length)}: ${s.note}`);
+        // (not that a wildcard has no masses: a SMILES has none to give)
+        const said = s.note?.replace(WILDCARD_NOTE, '').trim();
+        if (said) notes.push(`${partName(d, i, all.length)}: ${said}`);
       }
       // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
       else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
@@ -758,10 +761,13 @@ export async function writeAll(drawings: Drawing[], format: OutFormat, png: PngO
 export interface StructureInfo {
   smiles: string | null;
   formula: string;
-  /** Average molecular weight, g/mol. */
-  mw: number;
-  /** Monoisotopic mass. */
-  exactMass: number;
+  /**
+   * Average molecular weight, g/mol; null for a structure with a wildcard atom (*) or an R group,
+   * which stand for any atom or group (as the app's Analysis panel gives none), and for one with an `error`.
+   */
+  mw: number | null;
+  /** Monoisotopic mass; null as for `mw`. */
+  exactMass: number | null;
   charge: number;
   inchi: string | null;
   inchiKey: string | null;
@@ -773,6 +779,9 @@ export interface StructureInfo {
    *  or what its SMILES holds differently from the drawing (quadruple bonds read as single). */
   note?: string;
 }
+
+/** Said for a structure with a wildcard atom, which has no masses. */
+export const WILDCARD_NOTE = 'It has atoms that can\'t be weighed (a wildcard atom, *, or an R group, which stand for any atom or group), so no molecular weight or exact mass is given, as in the Analysis panel.';
 
 /** A number to `places` decimals (so JSON shows 180.159, not 180.15900000000002). */
 const round = (x: number, places: number) => Number(x.toFixed(places));
@@ -805,21 +814,25 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // added that many times; its SMILES and InChI would be of one unit, so none are given
     const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
     const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
-    if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
+    if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
     if (left.length) {
       // (a count too big, a group inside or across another that is repeated, or no element counts
       // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
       const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
-      if (problem) { out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
+      if (problem) { out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
       const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts })).results);
       if (!units || units.some((u) => !u)) {
-        out.push({ smiles: null, formula: '', mw: 0, exactMass: 0, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
+        out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
         continue;
       }
       const r = withRepeats(r0, units.filter((u): u is NonNullable<typeof u> => !!u)).r;
-      // (a unit with an atom the engine can't weigh, such as R, is counted without it, as the Analysis panel's "core only")
-      const core = r.partial ? ' Atoms that can\'t be weighed (such as R) are left out of the numbers.' : '';
-      out.push({ smiles: null, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, inchi: null, inchiKey: null, ...base, note: `Its numbered repeat group is too big to draw out (or has no one way to repeat), so the formula and masses are counted unit by unit and no SMILES or InChI is given.${core}` });
+      // (a wildcard atom stands for any atom, and a unit with an R group in it for any group: no masses,
+      // as the Analysis panel gives none for such a structure, showing its formula as "core only")
+      if (hasWildcard(r0) || hasWildcard(r) || r.partial) {
+        out.push({ smiles: null, formula: r.formula, mw: null, exactMass: null, charge: r.charge, inchi: null, inchiKey: null, ...base, note: `Its numbered repeat group is too big to draw out (or has no one way to repeat), so the formula is counted unit by unit and no SMILES or InChI is given. ${WILDCARD_NOTE}` });
+        continue;
+      }
+      out.push({ smiles: null, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, inchi: null, inchiKey: null, ...base, note: `Its numbered repeat group is too big to draw out (or has no one way to repeat), so the formula and masses are counted unit by unit and no SMILES or InChI is given.` });
       continue;
     }
     const r = r0;
@@ -830,6 +843,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // (the SMILES and InChI are made from the molfile, which has no quadruple bond: said where a
     // SMILES was written, in the words every molfile export uses)
     const [note] = smiles ? quadrupleNote(ex.quadrupleAsSingle) : [];
+    if (hasWildcard(r) || smilesHasWildcard(smiles)) { out.push({ smiles, formula: r.formula, mw: null, exactMass: null, charge: r.charge, ...inchi, ...base, note: [note, WILDCARD_NOTE].filter(Boolean).join(' ') }); continue; }
     out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base, ...(note ? { note } : {}) });
   }
   return out;

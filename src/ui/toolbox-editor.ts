@@ -8,9 +8,10 @@
 // made, renamed, deleted and put in order here too. Every change shows at once in the toolbox
 // itself, and Undo takes changes back one at a time.
 
+import { dragPress } from './drag-press';
 import {
   boxGrid, boxIds, boxTitle, isEditable, isOwnBox, KEEP, MAIN_COLS, overflowOf, withBoxesRestored, withBoxMoved, withFlyGrid,
-  withGrid, withItemsReset, withNewBox, withoutBox, withOverflow, withTitle, type Overflow, type Pickable, type ToolboxState, isOwnFlyout, withFlyoutTitle, withNewFlyout, withoutFlyout,
+  withGrid, withItemsReset, withNewBox, withoutBox, withOverflow, withTitle, type Overflow, type Pickable, type ToolboxState, isOwnFlyout, withFlyoutTitle, withNewFlyout, withoutFlyout, MAX_OWN_FLYOUTS, ownFlyoutRoom,
 } from './toolboxes';
 import { added, cutOff, emptied, emptyGrid, GRID_PRESETS, gridItems, MAX_COLS, MAX_ROWS, placed, resized, withLine, type Grid } from './toolbox-grid';
 import { inside } from './tile-drag';
@@ -534,6 +535,7 @@ export class ToolboxEditor {
     if (at !== null && !/^(tool|cmd):/.test(from ?? '')) return;
     // (three columns across to start with, as the app's own fly-outs)
     const first = from ? (from.startsWith('tool:') ? from.slice(5) : from) : null;
+    if (!ownFlyoutRoom(this.hooks.get())) { this.say(`You have ${MAX_OWN_FLYOUTS} custom fly-outs, the most there can be: delete one first.`); return; }
     const made = withNewFlyout(this.hooks.get());
     made.state = withFlyGrid(made.state, made.id, { ...emptyGrid(3, 1), cells: [first, null, null] });
     const key = `pal:${made.id}`;
@@ -648,7 +650,7 @@ export class ToolboxEditor {
    * grid to take it out. A press that doesn't move is a click (it opens a fly-out).
    */
   private press(e: PointerEvent, key: string, from: number | null, el: HTMLElement): void {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     const { board } = this.els;
     const d = this.d!;
     const x0 = e.clientX, y0 = e.clientY;

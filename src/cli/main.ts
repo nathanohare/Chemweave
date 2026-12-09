@@ -182,8 +182,9 @@ async function info(inputs: string[], o: Opts): Promise<number> {
       if (s.error) { process.stdout.write(`${head}    ${s.error}\n`); return; }
       process.stdout.write(head + [
         `Formula: ${s.formula}${s.charge ? ` (charge ${s.charge > 0 ? '+' : ''}${s.charge})` : ''}`,
-        `Molecular weight: ${s.mw.toFixed(2)} g/mol`,
-        `Exact mass: ${s.exactMass.toFixed(4)}`,
+        // (none for a structure with a wildcard atom: its note says why)
+        ...(s.mw !== null ? [`Molecular weight: ${s.mw.toFixed(2)} g/mol`] : []),
+        ...(s.exactMass !== null ? [`Exact mass: ${s.exactMass.toFixed(4)}`] : []),
         `SMILES: ${s.smiles ?? '(not available)'}`,
         ...(s.inchi ? [`InChI: ${s.inchi}`] : []),
         ...(s.inchiKey ? [`InChIKey: ${s.inchiKey}`] : []),

@@ -130,7 +130,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/cli/ops.ts#readDrawings', 'src/cli/office.ts#readOffice', 'src/io/batch-convert.ts#readBatchFile', 'src/io/ole-object.ts#readEmbedded',
   ],
   'reads a path from disk, not what is in the file': [
-    'src/cli/tool-args.ts#readInput', 'src/cli/figure-tools.ts#readOne', 'src/io/files.ts#readOpenedPath', 'src/io/files.ts#readPath', 'src/fonts.ts#readFontFile',
+    'src/cli/tool-args.ts#readInput', 'src/cli/figure-tools.ts#readOne', 'src/io/files.ts#readOpenedPath', 'src/io/files.ts#readPath', 'src/io/files.ts#readStamped', 'src/fonts.ts#readFontFile',
   ],
   "Chemweave's own JSON file or setting, read with JSON.parse (not registered yet: needs a sample of each)": [
     'src/settings.ts#parseSettings', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',

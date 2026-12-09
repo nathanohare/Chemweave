@@ -2,6 +2,7 @@
 // collapsible Settings strip (including physical size in px/mm/in), per-step reagent arrow
 // toggles, drag-reorder drop indicators, and a single split-button footer.
 
+import { radioGroup } from './radio-keys';
 import type { Doc, TextRun } from '../model';
 import type { Rect } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -598,6 +599,7 @@ export class SmartPane {
       const lay = document.createElement('div');
       lay.className = 'sp-layouts';
       lay.setAttribute('role', 'radiogroup');
+      radioGroup(lay);
       lay.setAttribute('aria-label', 'Layout');
       if (isCycleScheme) {
         lay.hidden = true;

@@ -5,6 +5,7 @@
 // browser, to check and submit there), put it in an email, or copy it. Nothing leaves the computer
 // until Send is pressed.
 
+import { radioGroup } from './radio-keys';
 import { foldIntoInfo, infoIcon, setInfo } from './info-tip';
 import {
   feedbackIssue, feedbackText, issueUrl, mailUrl, pictureFromDataUrl, relayReport, sendReport, KIND_NAMES, PICTURE_LIMIT, RELAY_URL, REPO_URL,
@@ -162,6 +163,7 @@ export class FeedbackDialog {
     const seg = document.createElement('span');
     seg.className = 'seg';
     seg.setAttribute('role', 'radiogroup');
+    radioGroup(seg);
     seg.setAttribute('aria-labelledby', visLab.id);
     const visTip = infoIcon(VIS_TIP[this.visibility]);
     const visButtons = (['private', 'public'] as Visibility[]).map((v) => {
@@ -170,14 +172,8 @@ export class FeedbackDialog {
       b.setAttribute('role', 'radio');
       b.dataset.vis = v;
       b.textContent = v === 'private' ? 'Only the Chemweave team' : 'Everyone (public on GitHub)';
+      // (the arrow keys: radioGroup, above)
       b.addEventListener('click', () => { this.visibility = v; show(); });
-      b.addEventListener('keydown', (e) => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        e.preventDefault();
-        this.visibility = v === 'private' ? 'public' : 'private';
-        show();
-        seg.querySelector<HTMLButtonElement>(`[data-vis="${this.visibility}"]`)?.focus();
-      });
       seg.append(b);
       return b;
     });

@@ -382,7 +382,9 @@ export class Keeper {
         if (st ? st.size > 0 : await this.mayBeThere(ref)) failed = 'the file couldn’t be read';
       }
       if (failed !== null && !(await this.overwriteUnkept(tab, name, how, failed))) return 'stop';
-      if (failed === null && !(was && was.length)) this.versions.saw(key);
+      // (Save Anyway is the answer for this session: later saves, AutoSave's too, don't ask again,
+      // and a file too big to read for a copy is AutoSaved once it has been saved by hand)
+      if (failed !== null || !(was && was.length)) this.versions.saw(key);
     }
     // the file is being written from here until written(): not "changed on disk"
     this.writing.set(tab.id, (this.writing.get(tab.id) ?? 0) + 1);
@@ -678,7 +680,8 @@ export class Keeper {
       this.conflicts.set(t.id, there);
       if (there && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
-          { label: 'Open a Copy', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
+          // (opened by its path, as File ▸ Open does: stamped before it is read, so a change OneDrive writes meanwhile is seen at a save)
+          { label: 'Open a Copy', run: () => void this.ws.openPath(copy).catch((e: unknown) => this.host.flash(`Could not open ${baseName(copy)}: ${e instanceof Error ? e.message : String(e)}`)), main: true },
           { label: 'Dismiss', run: () => {} },
         ]);
       }

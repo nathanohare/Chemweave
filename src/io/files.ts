@@ -342,6 +342,18 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
   return null;
 }
 
+/**
+ * A file read with `read` (a dropped file's own reader, say), with its stamp taken first when it
+ * has a place on disk (`path`): a file another program writes just after the read then has a newer
+ * stamp than this, so the next save asks instead of writing over that change. A stamp that can't
+ * be taken is null (the file is then not checked at a save), never one taken after the read.
+ */
+export async function readStamped(path: string | undefined, read: () => Promise<Uint8Array>): Promise<{ bytes: Uint8Array; stamp?: FileStamp | null }> {
+  const stamp = path ? await stampOf({ kind: 'path', path }) : undefined;
+  const bytes = await read();
+  return stamp === undefined ? { bytes } : { bytes, stamp };
+}
+
 /** What a file holds on disk now (null when it can't be read). */
 export async function readRef(ref: FileRef): Promise<Uint8Array | null> {
   try {

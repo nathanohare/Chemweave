@@ -292,6 +292,16 @@ export function unpackFormats(block: Uint8Array): [string, Uint8Array][] {
 /** The last drawing copied, for pasting back where the clipboard cannot hold it (web pages). */
 let lastCopy: string | null = null;
 /**
+ * The browser refused to put the last drawing copied here on the clipboard, which still holds
+ * something older: Paste here gives that drawing rather than what the clipboard holds, until
+ * something else is copied here (forgetCopy, or text copied or cut) or the window is left, where
+ * something else may be copied.
+ */
+let writeRefused = false;
+if (typeof window !== 'undefined') for (const ev of ['blur', 'copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+/** The drawing to paste in place of the clipboard's older content, after a refused copy. */
+const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
+/**
  * The last drawing copied as it is held here (audit G1-11): pasting our own copy back into this
  * window takes this rather than reading the CDXML again, so nothing the file cannot hold (a
  * caption's strikethrough, a shape's transparency, a picture's look) is lost on the way.
@@ -590,14 +600,26 @@ export function rememberCopiedPicture(canvas: HTMLCanvasElement): void {
 }
 
 /**
- * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
- * message for the user. Call it straight from the key press or menu click: browsers only let
- * a page use the clipboard right after the user does something.
+ * copyDrawing, also saying whether the system clipboard took the drawing (`onClipboard`): in a
+ * browser that won't take it, it is copied for pasting here only, and the clipboard keeps what it
+ * had before, so Cut must not delete it.
  */
-export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<string> {
+export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<{ message: string; onClipboard: boolean; nothing: boolean }> {
+  let onClipboard = false, nothing = false;
+  const message = await copyDrawing(doc, sel, (took, none) => { onClipboard = took; nothing = !!none; });
+  return { message, onClipboard, nothing };
+}
+
+/**
+ * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
+ * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
+ * Call it straight from the key press or menu click: browsers only let a page use the clipboard
+ * right after the user does something.
+ */
+export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
   const part = extractDrawing(doc, sel);
   const pic = isEmpty(part) ? null : recordPicture(part);
-  if (!pic) return 'There is nothing to copy.';
+  if (!pic) { taken(false, true); return 'There is nothing to copy.'; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   // The drawings on the clipboard (Chemweave's formats, Embed Source, ChemDraw's copy) are the editable drawing, so they
@@ -656,6 +678,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       ...text,
     ]);
     await invoke('clipboard_write', block);
+    taken(true);
     return table ? `${what}${told}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
       : wordObjects ? `${what}${told}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${told}. Paste into Word or PowerPoint for a picture.`;
   }
@@ -692,8 +715,13 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       await navigator.clipboard.write([new ClipboardItem(formats)]);
     }
   } catch {
+    // (the clipboard still holds what it had before: Paste here gives this drawing, not that)
+    writeRefused = true;
+    taken(false);
     return `${what} for pasting here. This browser would not take the picture.`;
   }
+  writeRefused = false;
+  taken(true);
   return table ? `${what} as a table and a picture.` : `${what}. Paste here for the drawing, or elsewhere for a picture.`;
 }
 
@@ -787,6 +815,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
  * drawing copied is forgotten, so a paste that finds nothing it can read doesn't bring it back.
  */
 export function forgetCopy(): void {
+  writeRefused = false;
   lastCopy = null;
   lastPart = null;
   lastNative = null;
@@ -1142,6 +1171,8 @@ export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
  * text, else the last drawing copied here.
  */
 export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<Pasted> {
+  const refused = refusedCopy();
+  if (refused) return refused;
   const text = e.clipboardData?.getData('text/plain') ?? '';
   const picture = eventPicture(e);
   if (ownSmiles(text, picture)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
@@ -1196,6 +1227,8 @@ export function mayHoldOwnDrawing(text: string): boolean {
  * is pasting, which takes a table copied here as its cells rather than as a drawing.
  */
 export async function readWebClipboard(cells = false): Promise<Pasted> {
+  const refused = refusedCopy();
+  if (refused) return refused;
   const text = await navigator.clipboard.readText().catch(() => '');
   // (a picture, and our own formats, when the browser lets the page see them). Not for a
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,

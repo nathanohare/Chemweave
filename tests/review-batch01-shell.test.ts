@@ -139,7 +139,8 @@ describe('F029: Outline View remakes only the slide being edited', () => {
 describe('F304: Cut deletes what it copied', () => {
   it('copies a snapshot of the selection, checks the drawing after the copy and deletes that snapshot', () => {
     const b = body('cut', 'async function cut(');
-    const wait = b.indexOf('await copyDrawing(doc, took)');
+    // (copied through copyForCut, which also keeps it when the clipboard didn't take it: batch 984)
+    const wait = b.indexOf('await copyForCut(doc, took, () => copyDrawingTold(doc, took))');
     expect(wait).toBeGreaterThan(-1);
     expect(b.slice(0, wait)).toContain("sameDrawing('The cut', 'done')");
     const after = b.slice(wait);

@@ -4,11 +4,13 @@
 // hydrogens show, and parts hidden or faded (click atoms). Or take the geometry away, to draw
 // your own structure in its place.
 
+import { radioGroup } from './radio-keys';
 import { foldIntoInfo } from './info-tip';
 import { geomBestRotation, geomSpec, type GeomLook, type GeomView } from '../design/energy';
 import { atomPoints, crystalShapes, fittingZoom, paintShapes, shapesBounds, turnView, type XShape } from '../design/xray';
 import type { QmAtom } from '../chem/qm-output';
 import type { QmBond } from '../chem/qm-bonds';
+import { dragPress } from './drag-press';
 
 export type GeomViewChoice = { view: GeomView; all: boolean } | 'remove';
 
@@ -93,6 +95,7 @@ export function askGeomView(name: string, atoms: QmAtom[], bonds: QmBond[], view
     // the look, as chips
     const styleOf = (): GeomLook | '2d' => v.style ?? diagramLook;
     const looks = $<HTMLDivElement>('.gv-looks');
+    radioGroup(looks);
     for (const l of LOOKS) {
       const b = Object.assign(document.createElement('button'), { type: 'button', textContent: l.name, title: l.tip, className: 'gv-look' });
       b.setAttribute('role', 'radio');
@@ -103,6 +106,7 @@ export function askGeomView(name: string, atoms: QmAtom[], bonds: QmBond[], view
     // what a click on an atom does
     let pick: 'fade' | 'hide' | 'show' = 'fade';
     const picks = $<HTMLDivElement>('.gv-pick');
+    radioGroup(picks);
     for (const [id, label] of [['fade', 'Fade'], ['hide', 'Hide'], ['show', 'Show']] as const) {
       const b = Object.assign(document.createElement('button'), { type: 'button', textContent: label, className: 'gv-pk' });
       b.setAttribute('role', 'radio');
@@ -196,7 +200,7 @@ export function askGeomView(name: string, atoms: QmAtom[], bonds: QmBond[], view
     };
 
     let drag: { x: number; y: number; moved: boolean; plane: boolean } | null = null;
-    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture?.(e.pointerId); drag = { x: e.clientX, y: e.clientY, moved: false, plane: e.shiftKey || e.button === 2 }; });
+    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture?.(e.pointerId); drag = { x: e.clientX, y: e.clientY, moved: false, plane: e.shiftKey || e.button === 2 || (e.button === 0 && !dragPress(e)) }; });
     canvas.addEventListener('pointermove', (e) => {
       if (!drag) { canvas.style.cursor = atomAt(e) !== null ? 'pointer' : 'grab'; return; }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;

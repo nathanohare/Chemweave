@@ -12,6 +12,8 @@ import type { NewmanText } from '../design/newman-prefs';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { FONT_GROUPS } from '../fonts';
 import { minusText } from './minus-text';
+import { radioGroup } from './radio-keys';
+import { dragPress } from './drag-press';
 
 /** What the window settles on; the caller makes the projection from it. */
 export interface NewmanChoice {
@@ -308,8 +310,10 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     for (const v of views) {
       const kind = v.dataset.kind as NewmanChoice['kind'];
       v.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pickKind(kind); } });
+      // (chosen by the arrow keys too, which click it)
+      v.addEventListener('click', () => pickKind(kind));
       v.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || (e.target as Element).closest('button')) return;
+        if (!dragPress(e) || (e.target as Element).closest('button')) return;
         pickKind(kind);
         const c = current();
         if (editing || !c || loading) return;
@@ -328,13 +332,17 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
         window.addEventListener('pointercancel', stopDrag, true);
       });
     }
-    // Tab steps through the conformers while the preview has focus; past either end it moves on as usual
+    // Tab (and Up and Down) step through the conformers while the preview has focus; past either end
+    // Tab moves on as usual. Left and Right choose Newman or Sawhorse, as for other option buttons
+    // (radioGroup: the other way round in a layout right to left)
+    radioGroup($<HTMLElement>('.np-views'));
     for (const v of views) v.addEventListener('keydown', (e) => {
       if (choice.source === 'drawn' || !confs.length) return;
-      const step = e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+      const step = e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
       if (!step) return;
       const next = choice.index + step;
-      if (next < 0 || next >= confs.length) return;
+      // (Up and Down stop at either end, rather than choosing the other picture)
+      if (next < 0 || next >= confs.length) { if (e.key !== 'Tab') e.preventDefault(); return; }
       e.preventDefault();
       pick(next);
     });

@@ -4,6 +4,7 @@
 // Edit Diagram omits layout switching and presents a spacious 2-column studio: a detailed outline
 // table on the left and a large live preview (with attached structures) + style settings on the right.
 
+import { radioGroup } from './radio-keys';
 import {
   DIAGRAM_BY_ID, DIAGRAM_CATEGORIES, DIAGRAM_COLOURS, DIAGRAM_DEFAULTS, DIAGRAM_LAYOUTS,
   diagramParts, diagramStructureLines, heldLines, newDiagram, renderDiagramDoc, shownText,
@@ -234,6 +235,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const catsBox = form.querySelector<HTMLDivElement>('.dg-cats');
     const galleryBtn = form.querySelector<HTMLButtonElement>('[data-act="toggle-gallery"]');
     const themesBox = $<HTMLDivElement>('.dg-themes');
+    radioGroup(themesBox);
     const coloursSel = $<HTMLSelectElement>('select[name=colours]');
     for (const [k, name] of DIAGRAM_COLOURS) coloursSel.append(new Option(name, k));
 
