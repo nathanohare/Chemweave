@@ -67,12 +67,17 @@ export function moveIn(items: HTMLElement[], at: number, key: string, grid: bool
   return best ?? (down ? 0 : n - 1);
 }
 
+/** Say what the dropdowns and split buttons in `root` do (a ribbon made after start-up, such as SI Project's, too). */
+export function markRibbonFlyouts(root: ParentNode): void {
+  for (const b of root.querySelectorAll<HTMLElement>('.rb-fly-btn')) {
+    b.setAttribute('aria-haspopup', 'menu');
+    if (!b.hasAttribute('aria-expanded')) b.setAttribute('aria-expanded', 'false');
+  }
+}
+
 /** Wire every ribbon dropdown and split button (once, for the whole page). */
 export function installRibbonFlyouts(): void {
-  for (const b of document.querySelectorAll<HTMLElement>('.rb-fly-btn')) {
-    b.setAttribute('aria-haspopup', 'menu');
-    b.setAttribute('aria-expanded', 'false');
-  }
+  markRibbonFlyouts(document);
   document.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     const btn = t.closest<HTMLElement>('.rb-fly-btn');

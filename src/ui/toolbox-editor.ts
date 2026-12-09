@@ -82,6 +82,8 @@ export class ToolboxEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe';
     d.setAttribute('aria-label', 'Customize Toolboxes');
+    // (every change is kept as it is made: a click outside closes it with nothing to discard)
+    d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
       <h2>Customize Toolboxes</h2>
       <div class="tbe-cols">

@@ -238,8 +238,15 @@ export class GuideWindow {
     for (const [page, text] of this.texts) {
       let heading = this.titles.get(page)!, anchor = '', body = '';
       const flush = () => {
+        // (nothing before the page's "# Title" line: the title is searched with the section it heads)
+        if (!anchor && !body.trim()) return;
         const lower = (heading + ' ' + body).toLowerCase();
-        if (words.every((w) => lower.includes(w))) hits.push({ page, heading, anchor });
+        if (!words.every((w) => lower.includes(w))) return;
+        // (what comes before the "# Title" line, as front matter or a comment, is listed under the
+        // page's title: the title's own section, found too, is the same entry, not a second one)
+        const last = hits[hits.length - 1];
+        if (last && last.page === page && !last.anchor && last.heading === heading) { last.anchor = anchor; return; }
+        hits.push({ page, heading, anchor });
       };
       let fence = false;
       for (const line of text.split('\n')) {

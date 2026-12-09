@@ -27,6 +27,14 @@ const anchorShown = (icon: HTMLElement): boolean =>
   icon.isConnected && !icon.closest('[hidden], [inert]')
   && (typeof icon.checkVisibility !== 'function' || icon.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions));
 
+/**
+ * A tip on screen: an "i" tip, or a card shown as one (the Knowledge Base's Sources). A card kept
+ * on the page hidden until asked for is not showing.
+ */
+export const TIP_SHOWING = '.info-pop:not([hidden])';
+/** Whether a tip is on screen (in `root`, else anywhere on the page). */
+export const tipShowing = (root: ParentNode = document): boolean => !!root.querySelector(TIP_SHOWING);
+
 export function closeTip(): void {
   clearTimers();
   if (!open) return;

@@ -14,7 +14,7 @@ import { fixedOptionText } from './ui/fixed-options';
 import './old-webkit';
 // the menus made from the command list, before anything looks for their items
 import { pctToSlider, sliderToPct } from './ui/zoom-slider';
-import { hideWithTips, infoFromAttrs, infoTipsOnOpen } from './ui/info-tip';
+import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing } from './ui/info-tip';
 import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
 import './commands/menus';
 // every mode's Font group, the same controls in the same order (G5-26), before anything looks for them
@@ -34,7 +34,7 @@ import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
-import { readRibbons, applyRibbon, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
 import { cmdSel, htmlText } from './ui/escape';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
@@ -235,7 +235,7 @@ import { applyRibbonIcons } from './ui/ribbon-icons';
 import { iconSet, setIconSet } from './ui/icon-swap';
 import { applyIconSet } from './ui/icon-set';
 import { RibbonLive } from './ui/ribbon-live';
-import { installRibbonFlyouts } from './ui/ribbon-flyout';
+import { installRibbonFlyouts, markRibbonFlyouts } from './ui/ribbon-flyout';
 import { buildColourGalleries, buildSelectGalleries } from './ui/select-gallery';
 import { TEMPLATES, Template, templateById, ownTemplates, setOwnTemplates, templateFromAtoms, placeTemplate, freePlacement } from './chem/templates';
 import { freeLigandFor, loadFullLigands, placeFreeLigand } from './chem/expand';
@@ -264,7 +264,7 @@ import { clampSchemeDistance, compoundLabels, SCHEME_LIMITS, schemePrefs, setSch
 import { SINGLE } from './text/layout';
 import { plainText, savableChar } from './richtext';
 import { buildTextToolbox, type TextToolboxHooks } from './ui/text-toolbox';
-import { buildTextBar } from './ui/text-bar';
+import { buildTextBar, type TextBar } from './ui/text-bar';
 import { buildGuidesToolbox, editorGuidesHooks, GUIDES_INFO, type GuidesToolboxHooks } from './ui/guides-toolbox';
 import { htmlToRich } from './text/html';
 import { LiveStereo } from './chem/live-stereo';
@@ -293,7 +293,7 @@ import type { GuideWindow, GuideHeading } from './ui/guide-window';
 import { SettingsWindow, type SettingsAlias, type SettingsHost, type SettingsPage } from './ui/settings-window';
 import { appearanceSettingsPage } from './ui/appearance-settings';
 import { fileTypesPage, FILE_TYPES } from './ui/file-types-page';
-import { watchRibbons, fitRibbons, setRibbonCollapsed, ribbonCollapsed, repaintArrows, foldWhen } from './ui/ribbon-fit';
+import { watchRibbons, registerRibbon, fitRibbons, setRibbonCollapsed, ribbonCollapsed, repaintArrows, foldWhen } from './ui/ribbon-fit';
 import { CANVAS_TABS, CanvasRibbon } from './ui/canvas-ribbon';
 import { AnalysisBox, WarningsBox } from './ui/canvas-ribbon-boxes';
 import { pageTitleStrip, placeTitleBar, placeWindowButtons, titleBarPlace } from './ui/title-bar';
@@ -918,7 +918,7 @@ const toolbar = new Toolbar($<HTMLDivElement>('#tools'), TOOL_GROUPS, (name) => 
 // diagrams, mechanism checks, look-ups), with Analysis and the warnings in two small boxes
 /** The Canvas ribbon's Font and Paragraph groups: their rows, filled once the text hooks are made (further down). */
 let canvasTextRows: { font: HTMLElement; paragraph: HTMLElement } | null = null;
-let canvasFont: { refresh(): void } | null = null;
+let canvasFont: TextBar | null = null;
 // (NMR prediction is desktop only: its ribbon groups are left out elsewhere)
 if (!nmrHere) { for (const t of CANVAS_TABS) t.groups = t.groups.filter((g) => g.name !== 'NMR'); document.getElementById('nmr-submenu')?.remove(); }
 /** Focal point settings (Preferences, the Distribute menu's choice). */
@@ -5989,6 +5989,8 @@ const ws: Workspace = new Workspace(doc, {
   leave: (tab) => {
     // the template window belongs to the new file it opened over
     closeTemplateWindow();
+    // (the Canvas ribbon's Symbol and Spacing drop-downs are over the window, not in the ribbon that goes)
+    canvasFont?.closePanels();
     // the chart pane's last change goes into this tab's drawing (or document) before it is put away
     closeChartPaneNow();
     // (letters still being written with the pen, and a freeform being drawn, go into this tab's drawing: finishTab)
@@ -9765,7 +9767,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   const order = showOrder(d.slides, setup, d.settings.customShows ?? [], how.custom ?? setup.custom);
   if (order && !order.length) { flash('The show has no slides to play: every slide it names is hidden or gone (Slide Show ▸ Set Up Show).'); return; }
   const kiosk = setup.type === 'kiosk' && !how.rehearse && !how.windowed;
-  if (kiosk && !d.slides.some((s) => s.transition?.advanceAfter)) flash('In kiosk mode, slides advance only by their timings. Set them with Rehearse Timings (or Transitions ▸ After). Esc ends the show.', 9000);
+  if (kiosk && !d.slides.some((s) => s.transition?.advanceAfter)) flash('In kiosk mode, slides advance only by their timings. Set them with Rehearse Timings (or Design & Transitions ▸ After). Esc ends the show.', 9000);
   const opts: ShowOptions = {
     order, noAnimation: setup.noAnimation, noNarration: setup.noNarration, manual: setup.manual, loop: setup.loop, kiosk,
     windowed: how.windowed || (setup.type === 'window' && !notes && !how.rehearse), rehearse: how.rehearse, record: how.record,
@@ -12767,15 +12769,11 @@ function pickedFigureSvg(): string | null {
 /** Menu commands that work differently while a document shows. */
 const DOC_COMMANDS: Record<string, () => unknown> = {
   'insert-shapes': () => {
-    const b = document.querySelector<HTMLElement>('#doc-ribbon [data-doc="insert-shapes"]');
-    const anchor = b && b.offsetParent ? b : document.querySelector<HTMLElement>('#doc-ribbon .rb-tabs')!;
-    shapeMenu.show(anchor, 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
+    shapeMenu.show(dropAnchor('insert-shapes', '[data-doc="insert-shapes"]'), 'Click a shape to put it in the text at the cursor. Double-click it there to change its size, color or text.', (id) => docMode.insertShape(id), 'shapes', true);
   },
   'insert-diagram': () => void docMode.insertDiagram(),
   'insert-icons': () => {
-    const b = document.querySelector<HTMLElement>('#doc-ribbon [data-doc="insert-icons"]');
-    const anchor = b && b.offsetParent ? b : document.querySelector<HTMLElement>('#doc-ribbon .rb-tabs')!;
-    shapeMenu.show(anchor, 'Click an icon to put it in the text at the cursor. Double-click it there to change its size or color.', (id) => docMode.insertShape(id), 'icons', true);
+    shapeMenu.show(dropAnchor('insert-icons', '[data-doc="insert-icons"]'), 'Click an icon to put it in the text at the cursor. Double-click it there to change its size or color.', (id) => docMode.insertShape(id), 'icons', true);
   },
   'copy-smiles': async () => {
     const d = pickedFigureDoc();
@@ -13238,10 +13236,17 @@ function pickedGeo(): Shape[] {
   return [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((x): x is Shape => x?.kind === 'geo' && !x.diagram);
 }
 
-/** Where a ribbon button's drop-down goes: under the button showing, or under the tabs. */
-function dropAnchor(cmd: string): HTMLElement {
-  const b = [...document.querySelectorAll<HTMLElement>(cmdSel(cmd))].find((x) => x.offsetParent);
-  return b ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
+/** The ribbon or menu button pressed last (a drop-down it opens goes under it, a copy in a group of your own too). */
+let lastPressed: Element | null = null;
+document.addEventListener('click', (e) => { lastPressed = (e.target as Element | null)?.closest?.('[data-cmd], [data-own-cmd], [data-doc]') ?? null; }, true);
+// (a copy in a group of your own is pressed as its button is)
+mirrorPressed();
+/**
+ * Where a ribbon button's drop-down goes: under the button pressed or showing, or under the tabs.
+ * `also`: the other buttons that run it (a Document ribbon's data-doc one).
+ */
+function dropAnchor(cmd: string, also = ''): HTMLElement {
+  return dropAnchorFor(cmd, lastPressed, also) ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
 }
 
 /** Shape Styles: the gallery of ready-made looks for the shapes picked, in the deck's colours. */
@@ -13400,9 +13405,7 @@ const COMMANDS: Record<string, () => unknown> = {
     shapeMenu.show(dropAnchor('slide-shapes'), 'Click a shape, then click or drag on the slide. Type in it once placed.', (id) => { finishTyping(); editor.setTool(`geo:${id}`); });
   },
   'slide-icons': () => {
-    const b = document.querySelector<HTMLElement>('#ribbon [data-cmd="slide-icons"]:not([hidden])');
-    const anchor = b && b.offsetParent ? b : document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
-    shapeMenu.show(anchor, 'Click an icon, then click or drag on the slide. Change its color in the Style panel.', (id) => { finishTyping(); editor.setTool(`geo:${id}`); }, 'icons');
+    shapeMenu.show(dropAnchor('slide-icons'), 'Click an icon, then click or drag on the slide. Change its color in the Style panel.', (id) => { finishTyping(); editor.setTool(`geo:${id}`); }, 'icons');
   },
   'design-shapes': () => { if (ws.active.mode === 'design') { lib.showTab('shapes'); lib.focusSearch(); } else flash('Shapes are in Design mode: use File ▸ New ▸ Blank design.'); },
   'design-icons': () => { if (ws.active.mode === 'design') { lib.showTab('icons'); lib.focusSearch(); } else flash('Icons are in Design, Presentation and Document modes.'); },
@@ -13575,8 +13578,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'set-up-show': () => void setUpShowCmd(),
   'custom-shows': () => void customShowsCmd(),
   'clear-show-menu': () => {
-    const b = document.querySelector<HTMLElement>('#ribbon [data-cmd="clear-show-menu"]');
-    const at = (b && b.offsetParent ? b : document.querySelector<HTMLElement>('#ribbon .rb-tabs')!).getBoundingClientRect();
+    const at = dropAnchor('clear-show-menu').getBoundingClientRect();
     showContextMenu(at.left, at.bottom, [
       { cmd: 'rehearse-here', label: 'Rehearse from This Slide' }, { cmd: 'record-show-here', label: 'Record from This Slide…' }, null,
       { cmd: 'clear-timings-slide', label: 'Clear Timing on This Slide' }, { cmd: 'clear-timings-all', label: 'Clear Timings on All Slides' }, null,
@@ -13584,8 +13586,7 @@ const COMMANDS: Record<string, () => unknown> = {
     ], { run: (cmd) => void command(cmd), key: commandKey });
   },
   'custom-show-menu': () => {
-    const b = document.querySelector<HTMLElement>('#ribbon [data-cmd="custom-show-menu"]');
-    customShowMenu(b && b.offsetParent ? b : document.querySelector<HTMLElement>('#ribbon .rb-tabs')!);
+    customShowMenu(dropAnchor('custom-show-menu'));
   },
   'use-timings': () => {
     const d = deckNow();
@@ -14476,7 +14477,7 @@ window.addEventListener('keydown', (e) => {
   if (step) { e.preventDefault(); e.stopImmediatePropagation(); cycleRegion(step); return; }
   // Escape shuts the File view or an open menu wherever the keys are (a tip, context menu or pop-up menu open over the view closes first)
   if (e.key === 'Escape' && backstage?.isOpen && !(e.target as HTMLElement | null)?.closest?.('dialog')
-    && !document.querySelector('.info-pop, .context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
+    && !tipShowing() && !document.querySelector('.context-menu:not([hidden]), .menu.popup-menu:not([hidden])')) {
     e.preventDefault(); e.stopImmediatePropagation();
     backstage.close();
     return;
@@ -20082,6 +20083,9 @@ function ribbonContextMenu(mode: string, el: HTMLElement): void {
 for (const [mode, id] of [['slides', '#ribbon'], ['document', '#doc-ribbon'], ['sheet', '#sheet-ribbon'], ['design', '#design-ribbon']] as const) ribbonContextMenu(mode, $(id));
 /** SI Project's ribbon, made when its mode is first opened: laid out with your changes, its gear and right-click menu added. */
 function siRibbonMade(el: HTMLElement): void {
+  // (made after start-up: fitted on resizing, with its ▴, and its dropdowns marked, as the others are)
+  markRibbonFlyouts(el);
+  registerRibbon(el);
   ribbonsNow();
   if (ribbonPrefs.si) applyRibbons();
   ribbonLive.install();

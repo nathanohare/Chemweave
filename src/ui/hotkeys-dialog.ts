@@ -55,6 +55,8 @@ export class HotkeysDialog {
     const d = (this.d = document.createElement('dialog'));
     d.className = 'hotkeys';
     d.setAttribute('aria-label', 'Keyboard Shortcuts');
+    // every change is kept as it is made (Close takes nothing back): a click outside just closes it
+    d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
       <div class="hk-head">
         <h2>Keyboard Shortcuts</h2>

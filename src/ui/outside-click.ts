@@ -18,6 +18,7 @@
 //            keeps them when closed (Send Feedback keeps its draft).
 
 import { askChoice } from './ask';
+import { TIP_SHOWING } from './info-tip';
 
 interface Watch {
   /** Each field's value when the person first went to it (focus, a press, a key). */
@@ -38,9 +39,10 @@ const watches = new WeakMap<HTMLDialogElement, Watch>();
 
 const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]';
 /** Pop-ups that close on a click outside them: that click closes the pop-up, not the window too. */
-const POPUP = '.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop';
+// (a tip showing: not the Knowledge Base's Sources card, on the page hidden while the window is open)
+const POPUP = `.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop, ${TIP_SHOWING}`;
 /** Buttons that change nothing: Cancel and Close, an "i", a tab, opening or folding a section, the window buttons. */
-const NOT_A_CHANGE = '.modal-title-strip, .info-icon, [role="tab"], [aria-expanded], [data-no-change], [value="cancel"], [data-act="cancel"], .sw-close';
+const NOT_A_CHANGE = '.modal-title-strip, .info-icon, [role="tab"], [aria-expanded], [data-no-change], [data-no-dirty], [value="cancel"], [data-act="cancel"], .sw-close';
 const NOT_A_CHANGE_NAME = /^(cancel|close|×|✕|help)$/i;
 
 // Whether a pop-up was open when the press began. Pop-ups close themselves from a capturing
@@ -51,10 +53,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pointerdown', () => { popupAtPress = !!document.querySelector(POPUP); }, true);
 }
 
-/** A field that counts: not a search box. */
+/** A field that counts: not a search box, nor one in a part marked as changing nothing (the keyboard picture's Shortcut context). */
 function fieldOf(el: Element | null): Element | null {
   const f = el?.closest?.(FIELD) ?? null;
-  return f instanceof HTMLInputElement && f.type === 'search' ? null : f;
+  return (f instanceof HTMLInputElement && f.type === 'search') || f?.closest('[data-no-dirty]') ? null : f;
 }
 
 /** A field's value, as text to compare. */
