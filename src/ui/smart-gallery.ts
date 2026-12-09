@@ -659,14 +659,17 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     const top = a ? Math.max(8, a.bottom + 4) : o.work.top + 16;
     el.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px`;
     // (moved up to fit when opened near the bottom of the window: its height is what room is left under where it ends up.
-    // Measured again when what it holds changes, a tab or the pictures coming in, so growing content is not cut off
-    // by the room under the first spot)
+    // Measured again when another tab is shown, so a taller page is not cut off by the room under the first spot; the
+    // pictures coming in don't change its height, as each has a fixed size, and resizing the window closes it)
     const fit = () => {
+      const scrolled = el.scrollTop;
       el.style.maxHeight = '';
       const h = el.offsetHeight || 480;
       const at = Math.max(8, Math.min(innerHeight - Math.min(h, innerHeight - 16) - 8, top));
       el.style.top = `${Math.round(at)}px`;
       el.style.maxHeight = `${Math.round(innerHeight - at - 8)}px`;
+      // (where it was scrolled to stays: taking the height limit off for a moment would put it back at the top)
+      el.scrollTop = scrolled;
     };
     fit();
     refit = fit;
@@ -678,7 +681,6 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       img.draggable = false;
       img.src = url;
       host.replaceChildren(img);
-      fit();
     };
     const next = () => {
       if (over) return;
