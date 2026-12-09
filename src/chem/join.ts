@@ -1,7 +1,7 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
-import type { Doc, Pin } from '../model';
+import type { Doc, MorphStep, Pin } from '../model';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
 
 /**
@@ -42,6 +42,52 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
   for (const r of [...doc.arrows.values()]) {
     if (!r.pin || (pin(r.pin.tail) === r.pin.tail && pin(r.pin.head) === r.pin.head)) continue;
     doc.updateArrow(r.id, { pin: { ...(r.pin.tail ? { tail: pin(r.pin.tail) } : {}), ...(r.pin.head ? { head: pin(r.pin.head) } : {}) } });
+  }
+  // the other things that name `drop` by its id name `keep` instead (a ring fill's corner, a frame's
+  // atom, an attached caption's structure, an animation's hand-chosen pairs, a reaction step's 'a<id>'
+  // role for a structure), so they are not left naming an atom that is gone
+  const one = (m: number) => (m === drop ? keep : m);
+  for (const s of [...doc.shapes.values()]) {
+    // (a ring fill with both on its ring loses the corner that goes: it is not named twice)
+    if (s.ring?.includes(drop)) doc.updateShape(s.id, { ring: s.ring.includes(keep) ? s.ring.filter((m) => m !== drop) : s.ring.map(one) });
+    if (s.frame?.atoms.includes(drop)) doc.updateShape(s.id, { frame: { ...s.frame, atoms: swap(s.frame.atoms) } });
+  }
+  for (const c of [...doc.captions.values()]) if (c.attach?.atoms.includes(drop)) doc.updateCaption(c.id, { attach: { ...c.attach, atoms: swap(c.attach.atoms) } });
+  const morph = (m: MorphStep | undefined): MorphStep | undefined => {
+    if (!m) return m;
+    const next: MorphStep = {
+      ...m,
+      ...(m.pairs ? { pairs: m.pairs.map(([a, b]): [number, number] => [one(a), one(b)]) } : {}),
+      ...(m.shifts ? { shifts: m.shifts.map(([u, v, w]): [number, number, number] => [one(u), one(v), one(w)]) } : {}),
+      ...(m.slides ? { slides: m.slides.map(([[a, b], [c, d]]): [[number, number], [number, number]] => [[one(a), one(b)], [one(c), one(d)]]) } : {}),
+    };
+    return JSON.stringify(next) === JSON.stringify(m) ? m : next;
+  };
+  for (const a of [...doc.atoms.values()]) if (a.id !== drop && a.turnMorph && morph(a.turnMorph) !== a.turnMorph) doc.updateAtom(a.id, { turnMorph: morph(a.turnMorph) });
+  // (the pairing kept on the atom that goes is kept on the one it joins, unless that has its own)
+  const dropMorph = doc.atoms.get(drop)?.turnMorph;
+  if (dropMorph && !doc.atoms.get(keep)?.turnMorph) doc.updateAtom(keep, { turnMorph: morph(dropMorph) });
+  for (const r of [...doc.arrows.values()]) if (r.morph && morph(r.morph) !== r.morph) doc.updateArrow(r.id, { morph: morph(r.morph) });
+  // a step's role names a structure by any one of its atoms: `drop`'s now names `keep`'s, and a role
+  // list that named both structures (now one) names it once
+  const roleDrop = 'a' + drop, roleKeep = 'a' + keep;
+  let joined: Set<number> | undefined;
+  const inJoined = (id: number) => (joined ??= doc.fragmentOf(keep)).has(id);
+  const role = (l: string[] | undefined) => {
+    if (!l) return l;
+    let named = false;
+    return l.map((x) => (x === roleDrop ? roleKeep : x)).filter((x) => {
+      if (!/^a\d+$/.test(x) || !inJoined(Number(x.slice(1)))) return true;
+      if (named) return false;
+      named = true;
+      return true;
+    });
+  };
+  for (const r of [...doc.arrows.values()]) {
+    const st = r.step;
+    if (!st) continue;
+    const next = { ...st, reactants: role(st.reactants)!, products: role(st.products)!, above: role(st.above)!, below: role(st.below)!, ...(st.plusses ? { plusses: role(st.plusses) } : {}), ...(st.inside ? { inside: role(st.inside) } : {}) };
+    if (JSON.stringify(next) !== JSON.stringify(st)) doc.updateArrow(r.id, { step: next });
   }
   doc.removeAtom(drop);
 }

@@ -148,8 +148,14 @@ export class SheetPivots {
     const g = w.group(`Choose where you want the ${chart ? 'PivotChart' : 'PivotTable'} to be placed`);
     const where = w.radios('pivot-where', [['new', 'New Worksheet'], ['here', 'Existing Worksheet']], 'new', g);
     const loc = w.ref('Location:', '', g);
-    loc.addEventListener('input', () => { where.inputs[1].checked = true; });
-    loc.addEventListener('focus', () => { where.inputs[1].checked = true; });
+    loc.placeholder = '$A$1';
+    loc.disabled = true;
+    for (const radio of where.inputs) radio.addEventListener('change', () => {
+      loc.disabled = where.get() !== 'here';
+      // Cells picked next go to the Location box when it is turned on, and back to the source when it
+      // is off; the focus stays on the option, so the arrow keys still move between them.
+      w.pickInto(loc.disabled ? src : loc);
+    });
     w.actions('Create', async () => {
       const home = this.wb.sheetNamed(w.home ?? '') ?? s;
       const text = src.value.trim();

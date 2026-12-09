@@ -70,6 +70,9 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const d = document.createElement('dialog');
     d.className = 'master-dialog bg-dialog pic-dialog';
     const form = document.createElement('form');
+    // (the settings are taken from what the boxes set, already kept in range: a box left holding a
+    // number past its limits, or one in a hidden row, doesn't stop Apply without a word)
+    form.noValidate = true;
     d.append(form);
     const h = document.createElement('h2');
     h.textContent = 'Picture Format';
@@ -130,6 +133,8 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       n.className = 'md-num';
       r.addEventListener('input', () => { n.value = r.value; on(Number(r.value)); });
       n.addEventListener('input', () => { const x = parseFloat(n.value); if (Number.isFinite(x)) { const c = Math.max(min, Math.min(max, x)); r.value = String(c); on(c); } });
+      // (leaving the box shows the number used)
+      n.addEventListener('change', () => { const x = parseFloat(n.value); n.value = Number.isFinite(x) ? String(Math.max(min, Math.min(max, x))) : r.value; });
       box.append(r, n, unit('%'));
       return Object.assign(box, { set: (x: number) => { r.value = n.value = String(Math.round(x)); } });
     };

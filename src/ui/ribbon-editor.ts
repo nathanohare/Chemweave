@@ -10,6 +10,7 @@ import { addInfo, setInfo } from './info-tip';
 import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import { dragTile, inside } from './tile-drag';
 import { initials } from './toolbox-editor';
+import { htmlText } from './escape';
 
 export interface RibbonEditorHooks {
   ribbons(): RibbonInfo[];
@@ -25,19 +26,19 @@ export interface RibbonEditorHooks {
 /** A ribbon button's name: its own words, or its tool tip's first phrase when it only shows a sign. */
 function buttonLabel(b: HTMLElement): string {
   const t = b.cloneNode(true) as HTMLElement;
-  t.querySelectorAll('.rb-icon, .sw, svg, kbd').forEach((x) => x.remove());
+  t.querySelectorAll('.rb-icon, .rb-lead, .sw, svg, kbd').forEach((x) => x.remove());
   const own = t.textContent!.replace(/[▾…]/g, '').replace(/\s+/g, ' ').trim();
   const tip = buttonTip(b).replace(/\s*\(.*?\)/g, '').split(/[.:;,] /)[0].trim();
   return own.length > 2 ? own : tip || own;
 }
 
 /** A ribbon button's picture, if it has one. */
-function buttonIcon(b: Element | null | undefined): string | undefined {
+export function buttonIcon(b: Element | null | undefined): string | undefined {
   if (!b) return undefined;
   const svg = b.querySelector('svg');
   if (svg) return svg.outerHTML;
-  const ic = b.querySelector('.rb-icon');
-  return ic?.textContent?.trim() ? `<span class="tbe-glyph">${ic.textContent.trim().replace(/[&<>]/g, '')}</span>` : undefined;
+  const ic = b.querySelector('.rb-icon, .rb-lead');
+  return ic?.textContent?.trim() ? `<span class="tbe-glyph">${htmlText(ic.textContent.trim())}</span>` : undefined;
 }
 
 /** A ribbon button's command key (not a copy in a group of your own: those are "own" commands). */

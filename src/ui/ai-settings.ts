@@ -127,7 +127,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       else if (key) await setAiKey(next, key, r.remember === 'true');
       else await rememberAiKey(next, r.remember === 'true');
     } catch (e) {
-      await ask('AI Model', [], { noCancel: true, note: 'Could not save the key: ' + String(e) });
+      await ask('AI Model', [], { noCancel: true, note: keyNotSaved(e) });
       return;
     }
     save(next);
@@ -136,6 +136,14 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
     if (!testConnection || provider === 'none') return;
     if (forgetting && provider === 'compatible' && !/^https?:\/\//i.test(next.base)) {
       await ask('AI Model', [], { noCancel: true, note: 'The saved key was removed. For Other, type the service\'s address, starting with http:// or https://, to link a model.' });
+      return;
+    }
+    // (the key was just taken away from a service that needs one: a test now would only fail for
+    // want of it, and would still ask the service; Other may be a model on this computer that needs
+    // none, so it is tested as usual)
+    if (forgetting && provider !== 'compatible') {
+      untested = null;
+      await ask('AI Model', [], { noCancel: true, note: `The saved key was removed. Paste a key to link ${aiName(next)} again.` });
       return;
     }
     const blocked = localOnlyBlock(next);
@@ -170,4 +178,9 @@ async function test(p: AiPrefs): Promise<string | null> {
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
+}
+
+/** What the AI Model window says when the key couldn't be saved: the reason, without "Error: ". */
+export function keyNotSaved(e: unknown): string {
+  return `Could not save the key: ${e instanceof Error ? e.message : String(e)}`;
 }

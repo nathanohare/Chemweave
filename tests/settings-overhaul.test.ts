@@ -74,7 +74,7 @@ import { TypingDialog } from '../src/ui/typing-dialog';
 import { editDrawingStyle } from '../src/ui/style-dialog';
 import { appearanceSettingsPage, type AppearanceApplied } from '../src/ui/appearance-settings';
 import { HotkeysDialog } from '../src/ui/hotkeys-dialog';
-import { keyBoard, NUMPAD } from '../src/ui/key-board';
+import { keyBoard, NUMPAD, rowAction } from '../src/ui/key-board';
 import { CONTEXTS } from '../src/editor/keymap';
 import { newmanSettings } from '../src/ui/newman-settings';
 import { DEFAULT_NEWMAN_PREFS, parseNewmanPrefs } from '../src/design/newman-prefs';
@@ -198,7 +198,7 @@ describe('Granular chemistry formatting checks and auto-format rules', () => {
     expect(typingFormats('13C NMR ', 7, baseLook, new Set(), { ...DEFAULT_AUTO_CHEM_RULES, nucleus: true }).length).toBeGreaterThan(0);
   });
 
-  it('renders independent Check spelling and Check chemistry formatting controls with Before → After examples in TypingDialog', () => {
+  it('keeps independent proofing controls and their examples in info tips', () => {
     document.body.replaceChildren();
     let state: TypingPrefs = structuredClone(DEFAULT_TYPING);
     const dlg = new TypingDialog({
@@ -210,8 +210,10 @@ describe('Granular chemistry formatting checks and auto-format rules', () => {
     const el = document.querySelector<HTMLDialogElement>('dialog.typing-dialog')!;
     expect(el.querySelectorAll('input[data-crule]')).toHaveLength(5);
     expect(el.querySelectorAll('input[data-arule]')).toHaveLength(3);
-    expect(el.textContent).toContain('PdCl2');
-    expect(el.textContent).toContain('DMSO-d6');
+    expect(el.querySelector('.ty-ex')).toBeNull();
+    expect(el.querySelector('[data-crule="formula"]')!.parentElement!.querySelector('.info-icon')?.getAttribute('data-tip')).toContain('PdCl2 → PdCl₂');
+    expect(el.querySelector('[data-crule="solvent"]')!.parentElement!.querySelector('.info-icon')?.getAttribute('data-tip')).toContain('DMSO-d6 → DMSO-d₆');
+    expect(el.querySelector('[data-opt="numbers"]')!.parentElement!.querySelector('.info-icon')?.getAttribute('data-tip')).toContain('Press Ctrl+Z');
 
     const spell = el.querySelector<HTMLInputElement>('input[data-opt="spell"]')!;
     const rangeRule = el.querySelector<HTMLInputElement>('input[data-crule="range"]')!;
@@ -406,6 +408,24 @@ describe('Consolidated Appearance & Colors page', () => {
     expect(applied).not.toBeNull();
     expect(applied!.appTheme).toBe('light');
   });
+
+  it('names each Restore standard color button with the mode in Title Case', () => {
+    document.body.replaceChildren();
+    void appearanceSettingsPage({
+      get: () => ({
+        appTheme: 'light', density: 'cozy', shadows: 'light', animations: 'fast', uiScale: 1, canScale: true,
+        modeColours: { ...DEFAULT_MODE_COLOURS }, darkOn: false, darkPalette: 'Graphite', darkOwn: [],
+        docStyle: { ...STYLE_PRESETS[0].style },
+      }),
+      apply: () => {},
+    });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.appearance-dialog')!;
+    const si = dlg.querySelector<HTMLInputElement>('input[type="color"][data-mode="si"]')!;
+    const btn = si.parentElement!.querySelector('button')!;
+    expect(btn.getAttribute('aria-label')).toBe('Restore the standard color for SI Projects');
+    expect(btn.title).toBe('Restore the standard color for SI Projects');
+    dlg.close();
+  });
 });
 
 describe('New workflow settings round-trip and Editor snapAngleStep', () => {
@@ -533,7 +553,8 @@ describe('Keyboard Shortcuts (Canvas) contexts, Numpad preview, and live mini-ca
     search.dispatchEvent(new Event('input', { bubbles: true }));
     const items = [...remap.querySelectorAll<HTMLButtonElement>('.kb-remap-item')];
     expect(items.length).toBeGreaterThanOrEqual(1);
-    expect(items[0].dataset.action).toBe('command smart-clean');
+    expect(rowAction(items[0])).toBe('command smart-clean');
+    expect(items[0].hasAttribute('data-action')).toBe(false);
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(bound.at(-1)).toEqual(['command', 'F9', 'command smart-clean']);
 
@@ -546,7 +567,8 @@ describe('Keyboard Shortcuts (Canvas) contexts, Numpad preview, and live mini-ca
     atomSearch.dispatchEvent(new Event('input', { bubbles: true }));
     const customRow = kb.querySelector<HTMLButtonElement>('.kb-remap-item.kb-remap-custom')!;
     expect(customRow).toBeTruthy();
-    expect(customRow.dataset.action).toBe('label OTBS');
+    expect(rowAction(customRow)).toBe('label OTBS');
+    expect(customRow.hasAttribute('data-action')).toBe(false);
     customRow.click();
     expect(bound.at(-1)).toEqual(['atom', 'q', 'label OTBS']);
   });

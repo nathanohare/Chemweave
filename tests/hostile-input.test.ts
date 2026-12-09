@@ -170,9 +170,6 @@ const NOT_FILE_READERS: Record<string, string[]> = {
 
 /** What the harness found the day it began (problems there before); it only shrinks. */
 const KNOWN_PROBLEMS: Record<string, string[]> = {
-  // walk() recurses once per nested group, and each step goes through the DOM: about 1,500 deep
-  // fills a 1 MB stack
-  readCdxml: ['nested 1,500 deep: crashed (RangeError)'],
   // 400,000 digits in a row: still searching after 5 s
   parsePeakLists: ['long run of digits: still running'],
   // the formula parser recurses once per bracket: 4,000 deep fills a 1 MB stack

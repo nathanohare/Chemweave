@@ -298,7 +298,10 @@ export class Presenter {
       rec = new Recorder();
       if (!(await rec.open())) {
         rec = null;
-        await ask('Record', [], { ok: 'Continue', noCancel: true, note: 'The microphone could not be used (there is none, or it was not allowed), so the show will only be timed. Allow the microphone in your system settings to record narration.' });
+        const warned = ask('Record', [], { ok: 'Continue', noCancel: true, note: 'The microphone could not be used (there is none, or it was not allowed), so the show will only be timed. Allow the microphone in your system settings to record narration.' });
+        // a message, so a compact window (the window is in the page as soon as ask() is called)
+        [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('record-warning');
+        await warned;
       }
     }
     // the show may have been ended while the microphone or its question was waited for

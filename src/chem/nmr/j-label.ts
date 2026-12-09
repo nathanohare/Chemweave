@@ -1,0 +1,37 @@
+// The pieces of a coupling constant as reports write it, shared by Check NMR Data, the SI Project
+// checks and the SI text formatting, so the three read the same labels. Written out as literals
+// (no pattern is built from text here): J_READ and J_ITALIC hold J_LABEL, J_SPACE and J_VALUE
+// as they stand, which tests/nmr-lows-1032.test.ts checks. The whitespace in each is bounded, so
+// a long run of spaces after a J costs no backtracking.
+
+/** Up to three spaces, tabs or no-break spaces. */
+export const J_SPACE = /[ \t\u00a0]{0,3}/;
+
+/**
+ * What may stand between a J and the sign before its value: a position label or subscript
+ * ("J₂", "J1,2", "J_{2,3}"), then the nuclei ("J(C,F)", "JCF", "JC–F", "JC−F", "J_CF", "J_{CF}",
+ * "JF"). A position label comes right after the J, so "J 8, 2 Hz" is two values, not a label. The
+ * nuclei are element symbols, capital first, so "J ca 7 Hz" has none.
+ */
+export const J_LABEL = /(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑,]?[ \t\u00a0]{0,3}[A-Z][a-z]?)?\}?)?/;
+
+/**
+ * One coupling value: "8.3", or "8,3" with a decimal comma. A number followed by "H" is an
+ * integration, not a J; and never only the whole part of one: "21.5H" is no J of 21 Hz (a number
+ * without its decimals matches only when no decimals follow it).
+ */
+export const J_VALUE = /\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![a-zA-Z]))/g;
+
+/**
+ * A coupling in a peak's details, [1] its values: "J = 15.9, 7.1 Hz", "JC–F: 245 Hz",
+ * "J1,2 3.6 Hz": a J after no letter, J_LABEL, an optional =, :, ≈ or ~, J_VALUE values joined by
+ * a comma, "and" or "&", and Hz in any case.
+ */
+export const J_READ = /(?:^|[^A-Za-z])J(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑,]?[ \t\u00a0]{0,3}[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~][ \t\u00a0]{0,3})?(\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![a-zA-Z]))(?:[ \t\u00a0]{0,3}(?:,|and|&)[ \t\u00a0]{0,3}\d+(?:[.,]\d+(?!\d)|(?![.,]?\d))(?![ \t\u00a0]{0,3}H(?![a-zA-Z])))*)[ \t\u00a0]{0,3}[Hh][Zz]/g;
+
+/**
+ * The J of a coupling, for italics: "J = 8.0", "J 8.0", "JC–F: 245 Hz", "J(C,F) ≈ 245 Hz",
+ * "JCF 245 Hz". With a label and no sign only when values and Hz follow, so "JOC 2010" keeps its
+ * J upright. (A letter before the J is checked by the caller.)
+ */
+export const J_ITALIC = /J(?=[ \t\u00a0]{0,3}\d|(?:[₀-₉]{1,3}(?:,[₀-₉]{1,3})*|_?\{?\d{1,2}(?:,\d{1,2})*\}?(?![\d.]))?[ \t\u00a0]{0,3}(?:\([^()\n]{0,15}\)|_?\{?[A-Z][a-z]?(?:[ \t\u00a0]{0,3}[-–—−‐‑,]?[ \t\u00a0]{0,3}[A-Z][a-z]?)?\}?)?[ \t\u00a0]{0,3}(?:[=:≈~]|\d[\d.,]{0,6}(?:[ \t\u00a0]{0,3}(?:,|and|&)[ \t\u00a0]{0,3}\d[\d.,]{0,6})*[ \t\u00a0]{0,3}Hz))/g;

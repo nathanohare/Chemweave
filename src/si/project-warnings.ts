@@ -16,6 +16,7 @@ import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
 import { readCif } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
+import { crystalPartialNote } from '../design/xray';
 import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 
@@ -225,40 +226,57 @@ function duplicateGpNames(p: SiProject): ProjectWarning[] {
 // (a CIF is read again only when it changes, as SI Assistant keeps it: one result for each X-ray
 // section, written over when its CIF, file or data block changes; a check of every section in turn
 // then finds them all however many sections the project has)
-const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string }>();
+const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string; note: string }>();
 /** A bound on the sections kept, over all the projects opened (the oldest goes first). */
 const XRAY_CACHE_SIZE = 1024;
 
 /** Why an X-ray structure section can't be drawn ('' when it can). */
 export async function xrayError(p: SiProject, s: SiSection): Promise<string> {
+  return (await xrayCheck(p, s)).error;
+}
+
+/** What an X-ray structure section that can be drawn leaves out ('' when nothing): a space group whose symmetry operations the CIF doesn't list, so only the asymmetric unit is shown. */
+export async function xrayNote(p: SiProject, s: SiSection): Promise<string> {
+  return (await xrayCheck(p, s)).note;
+}
+
+/** Why an X-ray structure section can't be drawn, and what one that can leaves out (each '' when none). */
+async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; note: string }> {
+  const none = (error: string) => ({ error, note: '' });
   const file = text(s.data.file);
-  if (!file) return 'No CIF file has been chosen yet.';
+  if (!file) return none('No CIF file has been chosen yet.');
   const name = file.slice(file.replace(/\\/g, '/').lastIndexOf('/') + 1);
   const cif = await p.folder.readText(join(s.folder, file));
-  if (cif === null) return `The CIF file ${name} is missing from the section's folder.`;
+  if (cif === null) return none(`The CIF file ${name} is missing from the section's folder.`);
   const wanted = text(s.data.block);
   const key = `${p.folder.where}\u0000${s.folder}`;
   const hit = xrayCache.get(key);
-  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return hit.error;
-  let error = '';
+  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return { error: hit.error, note: hit.note };
+  let error = '', note = '';
   try {
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
     if (!blocks.length) error = `${name} holds no structure (no _atom_site_ table).`;
-    else grow(structureFromCif(blocks.find((b) => b.name === wanted) ?? blocks[0]));
+    else {
+      const st = structureFromCif(blocks.find((b) => b.name === wanted) ?? blocks[0]);
+      grow(st);
+      note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps }) ?? '';
+    }
   } catch (e) {
     error = e instanceof CrystalError ? e.message : `${name} could not be read: ${e instanceof Error ? e.message : String(e)}`;
   }
   xrayCache.delete(key);
   while (xrayCache.size >= XRAY_CACHE_SIZE) xrayCache.delete(xrayCache.keys().next().value!);
-  xrayCache.set(key, { file, wanted, cif, error });
-  return error;
+  xrayCache.set(key, { file, wanted, cif, error, note });
+  return { error, note };
 }
 
 async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
-    const error = await xrayError(p, s);
+    const { error, note } = await xrayCheck(p, s);
     if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error} It is omitted from the SI until it can be drawn.`, ['section', s.id]));
+    // (drawn, but without the molecules its symmetry would add)
+    else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id]));
   }
   return out;
 }

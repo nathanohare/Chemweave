@@ -33,7 +33,7 @@ describe('the menus\' commands by kind of tab are worked out again when menus ar
     // (that every command of every menu is reached from a section, in each kind of tab, is checked
     // for real in backstage.test.ts: 'reaches every command in every header menu')
     const pages = readFileSync(join(__dirname, '..', 'src/ui/file-view-pages.ts'), 'utf8');
-    expect(pages).toContain('header .menu-wrap .menu [data-cmd="${cmd}"]');
+    expect(pages).toContain('header .menu-wrap .menu ${cmdSel(cmd)}');
   });
 });
 

@@ -11,7 +11,7 @@ import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
-import { addMolfile, chemFormatOf, queryNotes, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
@@ -107,9 +107,11 @@ function style(): DocStyle {
 }
 
 /** A molfile, RXN, Marvin, Ketcher, CML or ChemDoodle file's text as a drawing, or null when it holds no structure. */
-function sceneDoc(format: ChemFormat, text: string): Doc | null {
+function sceneDoc(format: ChemFormat, text: string, lost?: { atoms: number }): Doc | null {
   const scene = readScene(format, text);
   if (!scene) return null;
+  // (said also when every atom had no place, so the file reads as holding no structure)
+  if (lost) lost.atoms = scene.leftOut ?? 0;
   // (a file's text: opened, or an SD file's record)
   const d = sceneToDoc(scene, style(), null, { fromFile: true }).doc;
   if (scene.leftOut) leftOutOf.set(d, scene.leftOut);
@@ -238,6 +240,37 @@ export function sdRecords(text: string): { name: string; molblock: string; field
   return out;
 }
 
+/** The most text a file's records are kept for between pages (a bigger file is split again for each page). */
+export const PAGED_MOST_BYTES = 64 * 1024 * 1024;
+/** The last two files paged through: each one's name, its size and times when read, and its records. */
+const paged: { file: string; stamp: string; records: unknown }[] = [];
+
+/**
+ * A file's records (an SD file's, a SMILES file's lines), for reading it a page at a time: split
+ * once, and kept while the next page asked for is of the same file, unchanged (the same size and
+ * times, from `stat`, so a page of a kept file needs neither a read nor a pass over its bytes).
+ * `split` is only called when the records are not kept; a file over `most` bytes is never kept.
+ */
+export function pagedRecords<T>(file: string, stamp: string, size: number, split: () => T, most = PAGED_MOST_BYTES): T {
+  const at = paged.findIndex((p) => p.file === file && p.stamp === stamp);
+  if (at >= 0) {
+    const [hit] = paged.splice(at, 1);
+    paged.unshift(hit);
+    return hit.records as T;
+  }
+  const records = split();
+  if (size <= most) {
+    const old = paged.findIndex((p) => p.file === file);
+    if (old >= 0) paged.splice(old, 1);
+    paged.unshift({ file, stamp, records });
+    paged.length = Math.min(paged.length, 2);
+  }
+  return records;
+}
+
+/** A file to read a page at a time: its size and times (its stamp) and a way to read it, only if needed. */
+export interface PagedInput { stamp: string; read: () => Promise<Uint8Array> }
+
 /**
  * What could not be read from a file: how many structures, and which ("line 3", "record 2"), each with
  * why when known; and `partial`, what was left out of structures that were read (atoms with no
@@ -253,9 +286,16 @@ export interface Unread { count: number; which: string[]; partial?: string[] }
  * are only counted, in `total`), so a big file is read a page at a time; each drawing's `index` is
  * its record's place in the whole file.
  */
-export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[]; notes?: string[] }> {
+export async function readDrawings(file: string, input: Uint8Array | PagedInput, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[]; notes?: string[] }> {
   installDom();
   const ext = extensionOf(file), stem = stemOf(file);
+  // (a page of an SD or SMILES file whose records are kept, unchanged since, is read from them alone)
+  // (bytes are any Uint8Array, a Buffer from another realm too: told apart from a PagedInput by shape)
+  const lazy = ArrayBuffer.isView(input) ? null : input;
+  const stamp = page && lazy ? lazy.stamp : null;
+  const kept = stamp !== null && (ext === 'sdf' || ext === 'sd' || ext === 'smi' || ext === 'smiles') ? paged.find((p) => p.file === file && p.stamp === stamp) : undefined;
+  const bytes = kept ? new Uint8Array(0) : lazy ? await lazy.read() : input as Uint8Array;
+  const records = <T,>(split: () => T): T => (stamp !== null ? pagedRecords(file, stamp, bytes.byteLength, split) : split());
   const text = () => new TextDecoder().decode(bytes);
   const drawings: Drawing[] = [];
   const which: string[] = [];
@@ -278,9 +318,9 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   // (a file that is one drawing has only record 0)
   else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
   else if (ext === 'sdf' || ext === 'sd') {
-    const records = sdRecords(text());
-    total = records.length;
-    for (const [i, r] of records.entries()) {
+    const sd = records(() => sdRecords(text()));
+    total = sd.length;
+    for (const [i, r] of sd.entries()) {
       if (!inPage(i)) continue;
       let d: Doc | null = null;
       try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
@@ -317,11 +357,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     }
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
-    const lines = text().split(/\r?\n/);
+    const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
+    const lines = records(smilesRecords);
     let k = -1;
-    for (const [n, line] of lines.entries()) {
-      const [r] = splitSmilesList(line);
-      if (!r) continue;
+    for (const { n, r } of lines) {
       k++;
       if (!inPage(k)) continue;
       try {
@@ -336,11 +375,12 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
-    const d = sceneDoc(fmt, fmt === 'mol' ? await flatten3D(t) : t);
+    const placeless = { atoms: 0 };
+    const d = sceneDoc(fmt, fmt === 'mol' ? await flatten3D(t) : t, placeless);
+    const lost = d ? leftOutOf.get(d) : placeless.atoms;
+    if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
       drawings.push({ name: stem, doc: d, record: fmt === 'mol', index: 0 });
-      const lost = leftOutOf.get(d);
-      if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
       partial.push(...(narrowedOf.get(d) ?? []));
     } else which.push('its structure');
   }
@@ -400,7 +440,7 @@ function readStamps(snap: Snapshot): { stamp: () => string; bondStamp: () => str
  * matched by the atom it is bonded to and by what it holds (its map number, charge), not by being the next hydrogen, since
  * a dropped one can come before it on the same or another atom. Null where they don't line up, element by element and bond by bond.
  */
-function atomsIn(d: Doc, full: Doc): number[] | null {
+export function atomsIn(d: Doc, full: Doc): number[] | null {
   const have = [...full.atoms.values()];
   const plainH = (a: Atom) => a.z === 1 && !a.isotope;
   const sameH = (a: Atom, b: Atom) => (a.mapNo ?? 0) === (b.mapNo ?? 0) && a.charge === b.charge && (a.radical ?? null) === (b.radical ?? null);
@@ -419,20 +459,38 @@ function atomsIn(d: Doc, full: Doc): number[] | null {
   if (k < have.length) return null;
   const to = new Map<number, number>();
   for (const [i, a] of mine.entries()) if (at[i] !== undefined) to.set(a.id, at[i]!);
-  // (then each kept plain hydrogen: the first one not yet taken, between its neighbors in order, bonded as it is)
+  // (then each kept plain hydrogen: the first one not yet taken, between its neighbors in order, bonded as it is. Those
+  // bonded to atoms already placed go first; one whose neighbor is itself a kept plain hydrogen (H–H) waits for a second
+  // pass, and is then matched only to a hydrogen of the record bonded to an unplaced hydrogen, never to the dropped
+  // hydrogen of a CH3 that happens to come first, which an empty list of placed neighbors would also fit)
   const used = new Set<number>();
-  for (const [i, a] of mine.entries()) {
-    if (at[i] !== undefined) continue;
-    const lo = i > 0 ? place[i - 1]! : -1;
+  const taken = new Set<number>(at.filter((x): x is number => x !== undefined));
+  const later = (a: Atom) => d.neighbors(a.id).some((b) => !to.has(b.id));
+  const order = [...mine.keys()].filter((i) => at[i] === undefined);
+  for (const i of [...order.filter((i) => !later(mine[i])), ...order.filter((i) => later(mine[i]))]) {
+    const a = mine[i];
+    let lo = -1;
+    for (let j = i - 1; j >= 0; j--) if (place[j] !== undefined) { lo = place[j]!; break; }
     let hi = have.length;
-    for (let j = i + 1; j < mine.length; j++) if (place[j] !== undefined && !plainH(mine[j])) { hi = place[j]!; break; }
-    const near = d.neighbors(a.id).map((b) => to.get(b.id)).filter((x): x is number => x !== undefined);
+    for (let j = i + 1; j < mine.length; j++) if (place[j] !== undefined) { hi = place[j]!; break; }
+    const nb = d.neighbors(a.id);
+    const near = nb.map((b) => to.get(b.id)).filter((x): x is number => x !== undefined);
+    // (its neighbors not placed yet are kept plain hydrogens: the record's hydrogen must be bonded to as many hydrogens not yet taken)
+    const open = nb.length - near.length;
     const fits = [];
-    for (let j = lo + 1; j < hi; j++) if (plainH(have[j]) && !used.has(j) && near.every((n) => full.bondBetween(have[j].id, n))) fits.push(j);
+    // (a kept hydrogen bonded to nothing is a free one: it matches only a hydrogen of the record bonded to nothing)
+    const free = nb.length === 0;
+    for (let j = lo + 1; j < hi; j++) {
+      const h = have[j];
+      if (!plainH(h) || used.has(j) || !near.every((n) => full.bondBetween(h.id, n))) continue;
+      if (free && full.degree(h.id) !== 0) continue;
+      if (open && full.neighbors(h.id).filter((x) => plainH(x) && !taken.has(x.id)).length < open) continue;
+      fits.push(j);
+    }
     // (of those, the one that is the same hydrogen, its map number, charge and radical as read, which is why it was kept)
     const found = fits.find((j) => sameH(a, have[j])) ?? fits[0];
     if (found === undefined) return null;
-    used.add(found); place[i] = found; at[i] = have[found].id; to.set(a.id, have[found].id);
+    used.add(found); taken.add(have[found].id); place[i] = found; at[i] = have[found].id; to.set(a.id, have[found].id);
   }
   for (const b of d.bonds.values()) { const o = full.bondBetween(to.get(b.a1)!, to.get(b.a2)!); if (!o || o.order !== b.order) return null; }
   return at as number[];
@@ -518,7 +576,11 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
   for (const d of drawings) {
     const all = await structures(d);
     for (const [i, s] of all.entries()) {
-      if (s.smiles) lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+      if (s.smiles) {
+        lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+        // (what the SMILES holds differently from the drawing: its quadruple bonds written single)
+        if (s.note) notes.push(`${partName(d, i, all.length)}: ${s.note}`);
+      }
       // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
       else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
     }
@@ -649,7 +711,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
   const needAtoms = () => { if (!doc.atoms.size) throw new Error(`${d.name}: the drawing has no structure for a ${format} file.`); };
   switch (format) {
     case 'cdxml': return { data: writeCdxml(doc), notes: [] };
-    case 'cdx': return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true })), notes: [] };
+    case 'cdx': { const notes: string[] = []; return { data: cdxmlToCdx(writeCdxml(doc, { cdx: true }), notes), notes }; }
     case 'mol': needAtoms(); return chem(writeMolFile(doc, d.name, { v3000 }));
     case 'sdf': needAtoms(); return holds(await sdFile(d.each ?? [d], v3000));
     case 'rxn': return chem(writeRxnFile(doc, d.name, { v3000 }));
@@ -707,7 +769,8 @@ export interface StructureInfo {
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
-  /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit). */
+  /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit),
+   *  or what its SMILES holds differently from the drawing (quadruple bonds read as single). */
   note?: string;
 }
 
@@ -764,7 +827,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const smiles = ex.unknownLabels.length ? null : (r.smiles || (await molToSmiles(ex.molblock).catch(() => null)));
     // (no InChI where a label isn't read: it would be the InChI of the structure with a dummy atom there)
     const inchi = ex.unknownLabels.length ? { inchi: null, inchiKey: null } : await inchiOf(ex.molblock);
-    out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base });
+    // (the SMILES and InChI are made from the molfile, which has no quadruple bond: said where a
+    // SMILES was written, in the words every molfile export uses)
+    const [note] = smiles ? quadrupleNote(ex.quadrupleAsSingle) : [];
+    out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base, ...(note ? { note } : {}) });
   }
   return out;
 }

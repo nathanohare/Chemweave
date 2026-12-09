@@ -99,7 +99,7 @@ const SOLVENTS: Record<string, { name: string; aka?: string; smiles: string; ich
   '2-butanol': { name: '2-Butanol', smiles: 'CCC(C)O', ich: '2-Butanol' },
   'i-butanol': { name: 'Isobutanol', smiles: 'CC(C)CO', ich: '2-Methyl-1-propanol' },
   '2-butanone': { name: '2-Butanone', aka: 'MEK', smiles: 'CCC(C)=O', ich: 'Methyl ethyl ketone' },
-  't-butyl alcohol': { name: 'tert-Butyl alcohol', smiles: 'CC(C)(C)O' },
+  't-butyl alcohol': { name: 'tert-Butyl alcohol', smiles: 'CC(C)(C)O', ich: 'tert-Butyl alcohol' },
   'carbon disulfide': { name: 'Carbon disulfide', smiles: 'S=C=S' },
   'carbon tetrachloride': { name: 'Carbon tetrachloride', smiles: 'ClC(Cl)(Cl)Cl', ich: 'Carbon tetrachloride' },
   chlorobenzene: { name: 'Chlorobenzene', smiles: 'Clc1ccccc1', ich: 'Chlorobenzene' },

@@ -4,6 +4,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { ask } from '../src/ui/ask';
+import { askMapFormat } from '../src/ui/map-format';
+import { mapBoxStyle } from '../src/style';
 
 // jsdom has no showModal
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
@@ -34,5 +36,36 @@ describe('a field with disabledWhen', () => {
     expect(r.disabled).toBe(true);
     d.querySelector('form')!.requestSubmit();
     expect(await got).toEqual({ mode: 'table', r: 'Me, Et', other: 'x' });
+  });
+});
+
+describe('Map Number Format', () => {
+  it('switches Fill color off while Fill is cleared, keeping its value', () => {
+    // jsdom has no 2D canvas: the preview draws on a stand-in that does nothing
+    const ctx: object = new Proxy({}, { get: (_, k) => (k === 'measureText' ? () => ({ width: 10 }) : () => {}), set: () => true });
+    HTMLCanvasElement.prototype.getContext = (() => ctx) as unknown as HTMLCanvasElement['getContext'];
+    void askMapFormat(mapBoxStyle({ fill: '', pattern: 'none' }));
+    const d = [...document.querySelectorAll('dialog.ask')].pop()!;
+    const fill = d.querySelector<HTMLInputElement>('[data-field="fill"] input')!;
+    const on = d.querySelector<HTMLInputElement>('[data-field="fillOn"] input')!;
+    expect(fill.disabled).toBe(true);
+    const kept = fill.value;
+    on.checked = true;
+    on.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(fill.disabled).toBe(false);
+    expect(fill.value).toBe(kept);
+  });
+});
+
+describe('a compact single-field window', () => {
+  it('uses the compact layout and returns the selected value', async () => {
+    const got = ask('Compound Number', [{
+      name: 'which', label: 'Compound', value: 'new', compact: true,
+      options: [{ value: 'new', label: 'A new compound (1)' }],
+    }]);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ask-compact')!;
+    expect(d).not.toBeNull();
+    d.querySelector('form')!.requestSubmit();
+    expect(await got).toEqual({ which: 'new' });
   });
 });

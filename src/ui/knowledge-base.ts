@@ -22,6 +22,7 @@ import { prettyChem } from '../kb/pretty';
 import type { Template } from '../chem/templates';
 import type { Contents } from '../model';
 import { ICONS } from '../icons';
+import { dragPress } from './drag-press';
 
 /** A structure picture in a table cell, in pixels. */
 const PIC = 48;
@@ -67,6 +68,23 @@ function withSigma(text: string): DocumentFragment | string {
     else if (part) f.append(part);
   }
   return f;
+}
+
+/**
+ * Text with a minus sign for each hyphen before a number that is a sign ("-94.3", "(-0.17)",
+ * "< -1", "≈-2", "ca. -40") or an exponent's ("1.2e-5"), not a range ("5-10"), a CAS RN
+ * ("64-17-5") or a name's hyphen ("(-)-menthol").
+ */
+const signed = (text: string): string => text.replace(/(^|[\s(~<>=:;,/≈≤≥])-(?=\.?\d)/g, '$1−').replace(/(\d[eE])-(?=\d)/g, '$1−');
+
+/**
+ * A text cell with minus signs for its negative numbers when it reads as a number or numbers
+ * ("-94.3", "-0.17", "~-2", "-1.7 (approx.)", "ca. -40"): the solvents', Hammett and pKa tables keep their
+ * values as text. Other text (a name, a CAS RN) is left as it is.
+ */
+export function minusSigns(text: string): string {
+  // (after a word or two first, "ca. -40" or "approx. -1.7", too)
+  return /^(?:[A-Za-z]{1,8}\.?\s+){0,2}[~<>≈≤≥(]?\s*-?\.?\d/.test(text.trim()) ? signed(text) : text;
 }
 
 /**
@@ -128,7 +146,8 @@ export interface KnowledgeBaseHost {
   keepDamaged?(text: string): Promise<string>;
   /** A text file the user picks (CSV or tab-separated), or null. */
   pickTable(): Promise<{ name: string; text: string } | null>;
-  copyText(text: string): Promise<void>;
+  /** Copy text; false when the clipboard couldn't be used (the host has said so). */
+  copyText(text: string): Promise<boolean | void>;
   openUrl(url: string): void;
   /** PubChem's compound number for a CAS number (the big tables carry no CAS numbers). */
   cidForCas?(cas: string): Promise<number | null>;
@@ -215,7 +234,8 @@ export class KnowledgeBaseWindow {
   private structureText: string | null = null;
   /** Builds more rows of the table showing (as it is scrolled down). */
   private moreRows: ((n?: number) => void) | null = null;
-  private loaded = false;
+  /** The big and imported tables being added (or added): a second Open waits for the same one, not a partial list. */
+  private loading: Promise<void> | null = null;
   /** The PubChem compound a CAS number typed belongs to, for rows that carry no CAS number. */
   private casCid: number | null = null;
   /** The Draw window, while it is open, and its box (where the drawing tools work). */
@@ -243,7 +263,7 @@ export class KnowledgeBaseWindow {
   get isOpen(): boolean { return !!this.d; }
 
   async open(query = ''): Promise<void> {
-    if (!this.loaded) await this.loadImported();
+    await (this.loading ??= this.loadImported());
     if (this.d) { if (query) { this.search.value = query; this.searchChanged(); } this.search.focus(); return; }
     // a new window starts with an empty search: nothing is left of the last one's structure or CAS search
     this.searchToken++;
@@ -257,6 +277,9 @@ export class KnowledgeBaseWindow {
     d.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape' && this.structurePop) { e.preventDefault(); this.hideStructurePop(); }
+      // (Esc on a button of the Draw window, Clear or Cancel, closes that window, as its own Esc does,
+      // not the Knowledge Base; pressed anywhere else, as in the search box, it does what it did before)
+      else if (e.key === 'Escape' && this.drawWin?.isConnected && this.drawWin.contains(e.target as Node) && this.host.drawing) { e.preventDefault(); this.host.drawing.finish(false); }
       else if (e.key === 'Escape' && !this.sources.hidden) { e.preventDefault(); this.sources.hidden = true; this.sourcesBtn.setAttribute('aria-expanded', 'false'); }
     });
     // a structure card never outlives the pointer resting on its name: a click, a dropdown or a key
@@ -334,7 +357,6 @@ export class KnowledgeBaseWindow {
   get allTables(): KbTable[] { return this.tables; }
 
   private async loadImported(): Promise<void> {
-    this.loaded = true;
     // the big built-in tables go before the glossary, which stays last of the built-in ones
     for (const later of LATER_TABLES) {
       try {
@@ -754,7 +776,7 @@ export class KnowledgeBaseWindow {
     g.addEventListener('click', (e) => e.stopPropagation());
     g.addEventListener('dblclick', (e) => { e.stopPropagation(); this.setWidth(id, key, null); this.showTable(); });
     g.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       e.preventDefault();
       e.stopPropagation();
       const table = th.closest('table');
@@ -786,7 +808,7 @@ export class KnowledgeBaseWindow {
   private dragToMove(th: HTMLTableCellElement, c: KbColumn, id: string, keys: string[]): void {
     const key = c.key;
     th.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || (e.target as Element).closest('.kb-col-grip, .info-icon')) return;
+      if (!dragPress(e) || (e.target as Element).closest('.kb-col-grip, .info-icon')) return;
       const row = th.parentElement as HTMLTableRowElement;
       const host = th.closest('dialog') ?? document.body;
       const x0 = e.clientX, y0 = e.clientY;
@@ -876,11 +898,8 @@ export class KnowledgeBaseWindow {
         button('Expand All', 'Expand all groups', () => all(false))));
     }
     this.filters.hidden = !this.filters.childElementCount;
-    let rows = this.matches(t);
-    const sortCol = this.sort && t.columns.find((c) => c.key === this.sort!.key);
-    // a structure search (not on a table read whole) keeps the same compound above the ones containing it, each sorted
+    const rows = this.sortedMatches(t);
     const structure = !!this.queryCanon && !t.noSearch;
-    if (sortCol) rows = structure ? [...sortRows(rows.filter((m) => m.same), sortCol, this.sort!.down), ...sortRows(rows.filter((m) => !m.same), sortCol, this.sort!.down)] : sortRows(rows, sortCol, this.sort!.down);
     const id = layoutId(t);
     // compact rows: no picture column (the structure shows beside the name instead)
     const cols = this.shownColumns(t, t.columns, id).filter((c) => !(this.compact && c.picture));
@@ -1022,14 +1041,14 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
-    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // (a negative number shows a minus sign, not a hyphen, also one kept as text such as "-94.3"; it is copied as written)
+    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(minusSigns(v), !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
     // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"
     if (c.note) td.classList.add('kb-has-notes');
     if (c.estimate && m.row[c.estimate]) td.classList.add('kb-est');
     const note = c.note ? m.row[c.note] : null;
     // (shown with minus signs for negative values, S27; searched as the source wrote it)
-    if (typeof note === 'string' && note) td.append(infoIcon(note.replace(/(^|[\s(~<>=:;,/])-(?=\d)/g, '$1−'), 'kb-cell-info'));
+    if (typeof note === 'string' && note) td.append(infoIcon(signed(note), 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }
@@ -1132,9 +1151,26 @@ export class KnowledgeBaseWindow {
     });
   }
 
+  /** The rows a table shows, in the order shown (sorted by the column clicked). */
+  private sortedMatches(t: KbTable): RowMatch[] {
+    const rows = this.matches(t);
+    const sortCol = this.sort && t.columns.find((c) => c.key === this.sort!.key);
+    if (!sortCol) return rows;
+    // a structure search (not on a table read whole) keeps the same compound above the ones containing it, each sorted
+    const structure = !!this.queryCanon && !t.noSearch;
+    return structure ? [...sortRows(rows.filter((m) => m.same), sortCol, this.sort!.down), ...sortRows(rows.filter((m) => !m.same), sortCol, this.sort!.down)] : sortRows(rows, sortCol, this.sort!.down);
+  }
+
   private async copy(): Promise<void> {
-    const rows = this.matches(this.current);
-    await this.host.copyText(tableTsv(this.current, rows));
+    const t = this.current;
+    // the rows in the order shown and the columns in the order the user put them (Look up left out)
+    const sorted = this.sortedMatches(t);
+    // (a table in groups is copied group by group, as the window shows it, folded groups too)
+    const rows = !t.group || (!!this.queryCanon && !t.noSearch) ? sorted
+      : t.groupInline ? inlineGroups(t, sorted, () => false).filter((x): x is RowMatch => 'row' in x)
+      : groupRows(t, sorted).flatMap((g) => g.rows);
+    const order = (columns: KbColumn[], part?: string) => this.shownColumns({ ...t, columns, parts: undefined }, columns, layoutId(t, part)).filter((c) => c !== LOOK_UP);
+    if (await this.host.copyText(tableTsv(t, rows, order)) === false) return;
     this.host.flash(`Copied ${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}: paste into a sheet or a table.`);
   }
 

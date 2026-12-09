@@ -38,7 +38,7 @@ const watches = new WeakMap<HTMLDialogElement, Watch>();
 
 const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]';
 /** Pop-ups that close on a click outside them: that click closes the pop-up, not the window too. */
-const POPUP = '.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop';
+const POPUP = '.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop';
 /** Buttons that change nothing: Cancel and Close, an "i", a tab, opening or folding a section, the window buttons. */
 const NOT_A_CHANGE = '.modal-title-strip, .info-icon, [role="tab"], [aria-expanded], [data-no-change], [value="cancel"], [data-act="cancel"], .sw-close';
 const NOT_A_CHANGE_NAME = /^(cancel|close|×|✕|help)$/i;

@@ -3,6 +3,7 @@
 // puts the scheme back as it was, Done keeps it (one Undo takes it back).
 
 import { addInfo, foldIntoInfo } from './info-tip';
+import { keepInRange } from './num-range';
 import type { ArrangeKind, ArrangeOptions } from '../chem/scheme-arrange';
 
 export interface ArrangeHooks {
@@ -41,9 +42,14 @@ export class ArrangeDialog {
   constructor(private hooks: ArrangeHooks) {}
 
   open(): void {
+    const welcome = document.querySelector<HTMLElement>('#welcome');
+    if (welcome && !welcome.hidden) welcome.querySelector<HTMLButtonElement>('#welcome-close')?.click();
     const d = document.createElement('dialog');
     d.className = 'ask arrange-dialog';
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Apply without a word)
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = 'Arrange Scheme';
     const note = document.createElement('p');
@@ -59,8 +65,7 @@ export class ArrangeDialog {
     opts.className = 'arrange-opts';
     const perRow = document.createElement('input');
     perRow.type = 'number';
-    perRow.min = '1';
-    perRow.max = '12';
+    keepInRange(perRow, 1, 12);
     perRow.value = '3';
     const perLabel = label('Arrows in each row', perRow);
     const anti = document.createElement('input');

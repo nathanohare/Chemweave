@@ -21,6 +21,36 @@ export function descendants(root: Element): Element[] {
   return out;
 }
 
+/**
+ * The most levels of elements inside elements a ChemDraw drawing is read or written with (a group
+ * in a group in a group; a real drawing has a few). Reading one goes through the levels by calling
+ * itself, so a file much deeper than this would overflow the stack (about 1,500 levels fill a 1 MB
+ * stack); CDXML and CDX use the same number, so what opens can be saved, copied and embedded.
+ */
+export const MAX_NESTING = 1000;
+
+/**
+ * The largest id a ChemDraw object may have: CDX gives each object's ID as a UINT32 (ChemDraw's CDX
+ * format documentation), so 2^32 - 1. CDXML ids, and the ids a paste of a drawing read from one
+ * carries, are held to the same.
+ */
+export const MAX_OBJECT_ID = 2 ** 32 - 1;
+
+/** How many levels of elements lie below `root` (0 for none), counted without calling itself, so any depth can be measured. */
+export function nestingDepth(root: Element): number {
+  let deepest = 0;
+  let depth = 0;
+  let e: Element | null = root;
+  // (down to the first child, else across to the next sibling, else up until one has a next sibling)
+  while (e) {
+    if (e.firstElementChild) { e = e.firstElementChild; depth++; if (depth > deepest) deepest = depth; continue; }
+    while (e && e !== root && !e.nextElementSibling) { e = e.parentElement; depth--; }
+    if (!e || e === root) break;
+    e = e.nextElementSibling;
+  }
+  return deepest;
+}
+
 /** Text with each lone half of a surrogate pair (left when text is cut inside an emoji, or pasted
  * from some PDFs) made U+FFFD: XML can't hold one, and the desktop app's JSON reader refuses one. */
 export function wellFormed(text: string): string {

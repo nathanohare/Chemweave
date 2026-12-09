@@ -17,6 +17,10 @@ export const ICH_Q3C: Record<string, { cls: IchClass; ppm?: number; note?: strin
   'Ethylene glycol': { cls: 'Class 2 (limit)', ppm: 620 }, Formamide: { cls: 'Class 2 (limit)', ppm: 220 }, Hexane: { cls: 'Class 2 (limit)', ppm: 290 },
   Methanol: { cls: 'Class 2 (limit)', ppm: 3000 }, 'N-Methyl-2-pyrrolidone': { cls: 'Class 2 (limit)', ppm: 530 }, Nitromethane: { cls: 'Class 2 (limit)', ppm: 50 },
   Pyridine: { cls: 'Class 2 (limit)', ppm: 200 }, Sulfolane: { cls: 'Class 2 (limit)', ppm: 160 }, Tetrahydrofuran: { cls: 'Class 2 (limit)', ppm: 720 },
+  // (R8 revision, Appendix 5 PDEs: tertiary-butyl alcohol, Class 2, PDE 35 mg/day, 3500 ppm; cyclopentyl
+  // methyl ether, Class 2, PDE 15 mg/day, 1500 ppm; 2-methyltetrahydrofuran, Class 3, PDE 50 mg/day,
+  // below)
+  'tert-Butyl alcohol': { cls: 'Class 2 (limit)', ppm: 3500 }, 'Cyclopentyl methyl ether': { cls: 'Class 2 (limit)', ppm: 1500 },
   Toluene: { cls: 'Class 2 (limit)', ppm: 890 }, 'o-Xylene': { cls: 'Class 2 (limit)', ppm: 2170, note: 'as xylene' },
   'Acetic acid': { cls: 'Class 3 (low toxicity)' }, Acetone: { cls: 'Class 3 (low toxicity)' }, '1-Butanol': { cls: 'Class 3 (low toxicity)' },
   'tert-Butyl methyl ether': { cls: 'Class 3 (low toxicity)' }, 'Dimethyl sulfoxide': { cls: 'Class 3 (low toxicity)' }, Ethanol: { cls: 'Class 3 (low toxicity)' },

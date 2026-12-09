@@ -6,7 +6,7 @@
 // tabs offers Reset to Default, Export and Import of the layout, the full Customize window, and
 // Done. The changes are the same RibbonPrefs the Customize window makes, kept with the settings.
 
-import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import type { Pickable } from './toolboxes';
 import { addInfo } from './info-tip';
 
@@ -431,9 +431,16 @@ export class RibbonLive {
     if (!o || typeof o !== 'object' || !o.layout) { this.hooks.flash('Invalid ribbon layout file. Save a layout using Export.'); return; }
     // a layout saved from another ribbon goes to that ribbon
     const id = typeof o.ribbon === 'string' ? o.ribbon : info.id;
-    const p = parseRibbons({ [id]: o.layout })[id];
+    // (a layout exported with nothing changed is empty, and is the ribbon as it comes)
+    const empty = (RIBBON_IDS as readonly string[]).includes(id) && typeof o.layout === 'object' && !Array.isArray(o.layout) && !Object.keys(o.layout).length;
+    const p = parseRibbons({ [id]: o.layout })[id] ?? (empty ? {} : undefined);
     if (!p) { this.hooks.flash('No valid ribbon layout was found in that file.'); return; }
     if (id === info.id) this.save(p);
-    else { this.hooks.set({ ...this.hooks.get(), [id]: p }); this.hooks.flash('That layout is for another ribbon and has been applied there.'); }
+    else {
+      const all = { ...this.hooks.get(), [id]: p };
+      if (!Object.keys(p).length) delete all[id];
+      this.hooks.set(all);
+      this.hooks.flash('That layout is for another ribbon and has been applied there.');
+    }
   }
 }

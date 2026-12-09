@@ -6,6 +6,7 @@
 
 import type * as rt from '../richtext';
 import { FloatBox } from './float-box';
+import { keepInRange } from './num-range';
 import { OUTLINE_W } from '../text/fx';
 
 export interface FontBoxHooks {
@@ -122,8 +123,8 @@ export class FontBox {
       const el = document.createElement('input');
       el.type = 'number';
       el.step = String(step);
-      el.min = String(min);
-      el.max = String(max);
+      // (a number past the limits is applied at the limit, and the box shows that: it keeps the focus, so refresh leaves it alone)
+      keepInRange(el, min, max);
       el.addEventListener('change', () => { const v = parseFloat(el.value); if (Number.isFinite(v)) on(Math.min(max, Math.max(min, v))); });
       el.addEventListener('keydown', (e) => e.stopPropagation());
       return el;

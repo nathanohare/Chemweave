@@ -52,10 +52,38 @@ fn host_of(url: &str) -> Option<String> {
     if host.is_empty() { None } else { Some(host.to_ascii_lowercase()) }
 }
 
+/// The port of an address: the one it names, else its scheme's (443 for https, 80 for http), or None.
+fn port_of(url: &str) -> Option<u16> {
+    let i = url.find("://")?;
+    let scheme = url[..i].to_ascii_lowercase();
+    let rest = &url[i + 3..];
+    let (from, to, _) = authority(rest);
+    let host = &rest[from..to];
+    // (after an IPv6 address's "]", else after the host's first ":"; nothing: the scheme's own)
+    let named = if host.starts_with('[') {
+        host.split_once(']').map_or("", |(_, p)| p).strip_prefix(':').unwrap_or("")
+    } else {
+        host.split_once(':').map_or("", |(_, p)| p)
+    };
+    if !named.is_empty() {
+        return named.parse().ok();
+    }
+    match scheme.as_str() {
+        "https" => Some(443),
+        "http" => Some(80),
+        _ => None,
+    }
+}
+
 /// Whether a redirect from one address to another may be followed when the request carries
-/// headers of the caller's (a key): only to the same host, so the key is never sent elsewhere.
+/// headers of the caller's (a key): only from https to https on the same host and port, so the key
+/// is never sent elsewhere, to another service on the same host, or unencrypted.
 fn may_follow_keyed(from: &str, to: &str) -> bool {
-    matches!((host_of(from), host_of(to)), (Some(a), Some(b)) if a == b)
+    let https = |u: &str| u.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    https(from)
+        && https(to)
+        && matches!((host_of(from), host_of(to)), (Some(a), Some(b)) if a == b)
+        && matches!((port_of(from), port_of(to)), (Some(a), Some(b)) if a == b)
 }
 
 /// `headers`: sent with the request (Zotero's API key goes in one, never in the address).
@@ -205,6 +233,20 @@ mod tests {
         assert!(!may_follow_keyed("https://api.zotero.org/a", "https://example.org/b"));
         assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org@example.org/b"));
         assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org.example.org/b"));
+    }
+
+    #[test]
+    fn a_key_is_never_sent_unencrypted_or_to_another_port() {
+        // the same host, but over plain http (a downgrade), or another service on another port
+        assert!(!may_follow_keyed("https://api.zotero.org/a", "http://api.zotero.org/b"));
+        assert!(!may_follow_keyed("https://api.zotero.org/a", "https://api.zotero.org:8443/b"));
+        assert!(!may_follow_keyed("https://api.zotero.org:8443/a", "https://api.zotero.org/b"));
+        assert!(!may_follow_keyed("http://api.zotero.org/a", "http://api.zotero.org/b"));
+        // the same port named or left to the scheme, and IPv6 hosts with ports
+        assert!(may_follow_keyed("https://api.zotero.org:8443/a", "https://api.zotero.org:8443/b"));
+        assert!(may_follow_keyed("HTTPS://api.zotero.org/a", "https://api.zotero.org:443/b"));
+        assert!(may_follow_keyed("https://[::1]:8443/a", "https://[::1]:8443/b"));
+        assert!(!may_follow_keyed("https://[::1]:8443/a", "https://[::1]/b"));
     }
 
     #[test]

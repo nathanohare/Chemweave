@@ -135,12 +135,21 @@ export interface ParaRowsOptions {
 /** Word's Paragraph settings in `sec`; returns what shows the paragraph's settings again. */
 export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRowsHooks, opts: ParaRowsOptions): () => void {
   const paras = (patch: Partial<ParaStyle>, kind = 'para') => hooks.apply(patch, kind);
+  const heading = (text: string) => {
+    const h = document.createElement('h4');
+    h.className = 'para-subhead';
+    h.textContent = text;
+    sec.append(h);
+  };
   kit.row(sec, 'Alignment', kit.select('p-align', ALIGNS, (v) => paras({ align: v === 'left' ? undefined : (v as Justify) }, 'align')));
-  kit.row(sec, 'Indent (in)', kit.input('p-indent', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
+  heading('Indentation');
+  kit.row(sec, 'Left indent (in)', kit.input('p-indent', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
   kit.row(sec, 'First line (in)', kit.input('p-first', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ firstLine: n || undefined }, 'indent'); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
+  kit.row(sec, 'Right indent (in)', kit.input('p-right', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
+  heading('Paragraph Spacing');
   kit.row(sec, 'Space before (pt)', kit.input('p-before', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceBefore: Math.max(0, n) }, 'spacing'); }));
   kit.row(sec, 'Space after (pt)', kit.input('p-after', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceAfter: Math.max(0, n) }, 'spacing'); }));
-  kit.row(sec, 'Right indent (in)', kit.input('p-right', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
+  heading('Line Spacing');
   kit.row(sec, 'Line spacing', kit.select('p-rule', [['multiple', 'Multiple'], ['atLeast', 'At least'], ['exact', 'Exactly']], (v) => {
     const p = hooks.para();
     if (v === 'multiple') paras({ linePt: undefined, lineRule: undefined }, 'spacing');
@@ -156,6 +165,7 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
   lines.id = opts.linesId;
   for (const v of ['1', '1.15', '1.5', '2', '2.5', '3']) lines.append(new Option(v));
   sec.append(lines);
+  heading('Pagination');
   kit.check(sec, 'p-break', 'Start on a new page', (v) => paras({ pageBreak: v || undefined }, 'break'), 'A page break before this paragraph (Word\'s Page break before; Ctrl+Enter makes one at the cursor)');
   if (opts.colBreak) kit.check(sec, 'p-colbreak', 'Start a new column', (v) => paras({ colBreak: v || undefined }, 'break'), 'In a page of columns: this paragraph starts the next column (Ctrl+Shift+Enter makes one at the cursor)');
   kit.check(sec, 'p-keep', 'Keep with next', (v) => paras({ keepNext: v || undefined }, 'keep'), 'On the same page as the paragraph after it (headings do this)');

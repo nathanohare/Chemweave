@@ -60,6 +60,8 @@ export class FindInFilesWindow {
   private stop = false;
   /** The SMILES searched for, when it came from a drawing (else what is typed is read). */
   private drawn: { smiles: string; text: string } | null = null;
+  /** The name put in front of the structure in the box ("Compound 4" of "Compound 4: c1ccccc1"), kept while the box is edited. */
+  private label: string | null = null;
 
   constructor(private host: FindInFilesHost) {}
 
@@ -78,6 +80,7 @@ export class FindInFilesWindow {
   private setQuery(smiles: string, label?: string): void {
     const text = label ? `${label}: ${smiles}` : smiles;
     this.drawn = { smiles, text };
+    this.label = label ?? null;
     this.query.value = text;
   }
 
@@ -206,7 +209,15 @@ export class FindInFilesWindow {
       if (!this.query.value.trim()) { this.host.flash('Type a name or SMILES, or select a structure and click Use Selected.', 6000); return; }
       const was = this.status.textContent;
       this.status.textContent = 'Reading the structure…';
-      const got = await this.host.toSmiles(this.query.value.trim().replace(/^[^:\s]{1,12}:\s+/, ''));
+      // (the name put in front is taken off, whatever its length or spaces; a name that was edited
+      // too, "Compound 5 (crude): …", up to the last ": " when what follows it is a structure;
+      // else a short one typed)
+      const typed = this.query.value.trim();
+      const named = this.label ? `${this.label}:` : '';
+      const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
+      const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
+      const got = typeof tail === 'string' ? tail
+        : await this.host.toSmiles(named && typed.startsWith(named) ? typed.slice(named.length).trim() : typed.replace(/^[^:\s]{1,12}:\s+/, ''));
       if (typeof got !== 'string') { this.host.flash(got.error, 8000); this.status.textContent = was; return; }
       if (this.stop) { this.status.textContent = 'Stopped.'; return; }
       smiles = got;

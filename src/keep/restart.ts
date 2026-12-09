@@ -81,6 +81,8 @@ export interface RestartList {
   split?: [number, number];
   /** Starts that have tried to open it. */
   tries?: number;
+  /** Starts that, after it was tried too often, tried to set aside a copy of it that couldn't be read. */
+  asideTries?: number;
   /** Said at the next start: why the update didn't install, when it didn't. */
   note?: string;
 }
@@ -202,7 +204,7 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   for (const e of earlier?.tabs ?? []) if (e.copy) tabs.push({ ...e, windowOf: undefined, place: undefined });
   // (the starts that already tried the copies kept from earlier go on counting, so an update that keeps failing
   // can't reset the count each time; the note about why an earlier update didn't install is not carried: this one may install)
-  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}) };
+  const list: RestartList = { kind: 'restart', made: now, tabs, active: at.get(ws.active) ?? (ws.active.windowOf ? at.get(ws.active.windowOf) : undefined) ?? -1, ...(earlier?.tries && !earlier.asideTries && earlier.tabs.some((e) => e.copy) ? { tries: earlier.tries } : {}) };
   const l = ws.split ? at.get(ws.split.left) : undefined, r = ws.split ? at.get(ws.split.right) : undefined;
   if (l !== undefined && r !== undefined) list.split = [l, r];
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(list));
@@ -227,19 +229,35 @@ async function clear(store: KeepStore): Promise<void> {
 
 /**
  * A list tried too often: it and its copies go into a folder of their own (restart/given-up/…),
- * where nothing reopens or deletes them, so it is said once and the copies are kept. Returns
- * that folder's key.
+ * where nothing reopens or deletes them, so it is said once and the copies are kept. A copy that is
+ * there but can't be read is left where it is, with a list naming only it, and set aside at a later
+ * start if it can be read then (MAX_TRIES starts at most). Returns that folder's key, and whether a
+ * copy was left.
  */
-async function setAside(store: KeepStore, list: RestartList): Promise<string> {
+async function setAside(store: KeepStore, list: RestartList): Promise<{ to: string; left: boolean }> {
   const to = `${FOLDER}/${GIVEN_UP}/${keyPart(stemOf(list.made))}`;
+  // the copies there now, by name (null when the folder can't be listed: every copy not read is kept)
+  let there: Set<string> | null | undefined;
+  const moved: RestartTab[] = [], left: RestartTab[] = [];
   for (const t of list.tabs) {
-    if (!t.copy) continue;
-    const b = await store.get(`${FOLDER}/${t.copy}`);
-    if (b) await store.put(`${to}/${t.copy}`, b);
+    if (!t.copy) { moved.push(t); continue; }
+    const b = await store.get(`${FOLDER}/${t.copy}`).catch(() => null);
+    if (b) { await store.put(`${to}/${t.copy}`, b); moved.push(t); continue; }
+    // a copy that is there but couldn't be read this time: left as it is, with its entry
+    if (there === undefined) there = await store.list(FOLDER).then((fs) => new Set(fs.filter((f) => !f.folder).map((f) => f.name)), () => null);
+    if (!there || there.has(t.copy)) left.push(t);
   }
-  await putText(store, `${to}/${LIST}`, JSON.stringify(list));
-  await clear(store);
-  return to;
+  // (a copy set aside at a later start joins those set aside before, in the same folder)
+  const before = parseRestart(await getText(store, `${to}/${LIST}`).catch(() => null));
+  const aside: RestartList = { ...list, tabs: [...(before?.tabs ?? []), ...moved], active: -1 };
+  delete aside.split;
+  if (moved.some((t) => t.copy) || !before) await putText(store, `${to}/${LIST}`, JSON.stringify(aside));
+  if (!left.length) { await clear(store); return { to, left: false }; }
+  const stays: RestartList = { ...list, tabs: left, active: -1, asideTries: (list.asideTries ?? 0) + 1 };
+  delete stays.split;
+  await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(stays));
+  for (const t of moved) if (t.copy) await store.remove(`${FOLDER}/${t.copy}`).catch(() => {});
+  return { to, left: true };
 }
 
 /** The restart list kept before an update, or null (none, or not readable). */
@@ -284,11 +302,12 @@ export function parseRestart(text: string | null): RestartList | null {
   // (another window of another window, or of itself, has no file to come back from)
   for (const e of tabs) if (e.windowOf !== undefined && (tabs[e.windowOf] === e || tabs[e.windowOf].windowOf !== undefined)) delete e.windowOf;
   const split = Array.isArray(o.split) && o.split.length === 2 ? [idx(o.split[0]), idx(o.split[1])] : null;
-  const tries = num(o.tries);
+  const tries = num(o.tries), asideTries = num(o.asideTries);
   return {
     kind: 'restart', made: num(o.made) ?? 0, tabs, active: idx(o.active) ?? -1,
     ...(split && split[0] !== undefined && split[1] !== undefined && split[0] !== split[1] ? { split: [split[0], split[1]] as [number, number] } : {}),
     ...(tries ? { tries: Math.floor(tries) } : {}),
+    ...(asideTries ? { asideTries: Math.floor(asideTries) } : {}),
     ...(typeof o.note === 'string' && o.note ? { note: o.note } : {}),
   };
 }
@@ -359,6 +378,8 @@ export interface RestartResult {
   /** The list was tried too often: it was set aside, with its copies, in the keep folder's `aside`. */
   gaveUp?: boolean;
   aside?: string;
+  /** Copies that couldn't be read to set them aside: they stay in the restart folder. */
+  asideLeft?: boolean;
 }
 
 /**
@@ -371,9 +392,14 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   if (!list) return null;
   const tries = (list.tries ?? 0) + 1;
   if (tries > MAX_TRIES) {
-    // said once: the list and its copies go where nothing opens them again
+    // a copy that couldn't be read to set it aside, tried at MAX_TRIES starts: left alone from now on
+    const already = list.asideTries ?? 0;
+    if (already >= MAX_TRIES) return null;
+    // said once: the list and its copies go where nothing opens them again (a copy that can't be
+    // read stays where it is, and is tried again quietly at the next start)
     const aside = await setAside(store, list).catch(() => undefined);
-    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside } : {}) };
+    if (already > 0) return null;
+    return { opened: 0, missing: [], moved: [], separate: [], failed: list.tabs.filter((t) => t.copy && !t.clean).map((t) => t.name), made: list.made, gaveUp: true, ...(aside ? { aside: aside.to } : {}), ...(aside?.left ? { asideLeft: true } : {}) };
   }
   // (counted first: should opening one stop the app, the next start knows)
   await putText(store, `${FOLDER}/${LIST}`, JSON.stringify({ ...list, tries })).catch(() => {});
@@ -426,10 +452,12 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           if (t.ref.kind === 'path') await guard(t, t.ref.path, e.stamp, e.name);
         } else if (e.path) {
           let bytes: Uint8Array | null = null;
+          // (stamped before it is read, so a change written meanwhile is seen at the next save)
+          const stamp = await stampOf({ kind: 'path', path: e.path });
           try { bytes = await readPath(e.path); } catch { missing.push(e.path); }
           if (bytes) {
             const before = ws.active;
-            const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path });
+            const ok = await ws.openBytes(bytes, baseName(e.path), { kind: 'path', path: e.path }, baseName(e.path), stamp);
             // (a damaged file opened anyway is a new drawing beside it, not the file)
             const t = ok ? isOpen(e.path) ?? (ws.active !== before ? ws.active : null) : null;
             // (a file that is there but couldn't be opened was said as it was tried, as any file is)

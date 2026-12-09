@@ -126,12 +126,21 @@ export function ionCounts(mol: Map<string, number>, adduct: Adduct): Map<string,
 }
 
 /** How much heavier (u) the atoms an ion loses are than if they were all unlabeled: those it takes
- *  from labeled atoms ([18O] for O, D for H), as ionCounts takes them. 0 when it loses no labeled atom. */
-export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number): number {
+ *  from labeled atoms ([18O] for O, D for H), as ionCounts takes them. 0 when it loses no labeled atom.
+ *  `adduct`: those the adduct itself names labeled ([M+H-H2[18O]]+) are already weighed as labeled in
+ *  its mass (ionMz), so they add nothing here. */
+export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, n: number, adduct?: Adduct): number {
+  const named = new Map<string, number>();
+  for (const [k, c] of (adduct && adductChange(adduct)) ?? []) {
+    const key = hydrogenLabelKey(k);
+    if (c < 0 && labelElement(key)) named.set(key, (named.get(key) ?? 0) - c);
+  }
   let extra = 0;
   for (const [k, have] of mol) {
     const el = labelElement(k);
-    const lost = have * n - (ion.get(k) ?? 0);
+    const key = hydrogenLabelKey(k);
+    const lost = have * n - (ion.get(k) ?? 0) - (named.get(key) ?? 0);
+    if (named.has(key)) named.set(key, Math.max(0, named.get(key)! - (have * n - (ion.get(k) ?? 0))));
     if (!el || lost <= 0) continue;
     const own = (k === 'D' ? ISOTOPES.D : isotopesOf(k))?.[0][0], plain = ISOTOPES[el]?.reduce((a, b) => (b[1] > a[1] ? b : a))[0];
     if (own !== undefined && plain !== undefined) extra += lost * (own - plain);
@@ -149,9 +158,11 @@ export function labeledLoss(mol: Map<string, number>, ion: Map<string, number>, 
  * ion's mass; null when that can't be known (labels not placed, and the ion loses atoms).
  */
 export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: string, labeled = false): { counts: Map<string, number> | null; loss: number | null } | null {
-  if (!ionCounts(base, adduct)) return null;
+  // (the labels placed first: an adduct that takes away a labeled atom, [M+H-H2[18O]]+, finds it
+  // only among the placed labels, not in the unlabeled counts)
   const placed = smiles ? labeledCounts(base, smiles) : labeled ? null : base;
   if (!placed) {
+    if (!ionCounts(base, adduct)) return null;
     // which atoms leave can't be told only when the ion loses an element that carries a label: any
     // element with no SMILES to say, else those the SMILES labels ([14CH3]C(=O)O losing H or H2O
     // loses no carbon, so its m/z stands)
@@ -160,7 +171,7 @@ export function labeledIon(base: Map<string, number>, adduct: Adduct, smiles: st
     return { counts: null, loss: loses ? null : 0 };
   }
   const ion = ionCounts(placed, adduct);
-  return ion ? { counts: ion, loss: labeledLoss(placed, ion, adduct.n) } : null;
+  return ion ? { counts: ion, loss: labeledLoss(placed, ion, adduct.n, adduct) } : null;
 }
 
 /**
@@ -262,13 +273,24 @@ export const ISOTOPES: Record<string, [number, number][]> = {
  * its mean m/z), and it stays a few hundred numbers long even for a protein, where keeping
  * every isotopologue apart took seconds.
  */
-interface Nominal { p: Float64Array; pm: Float64Array }
+interface Nominal {
+  p: Float64Array; pm: Float64Array;
+  /** Mass units of entry 0 above the lightest isotopologue: the negligible light end is dropped,
+   *  so a distribution stays as long as its spread, not as long as its mass range (a huge formula
+   *  such as C19999Br19999… kept tens of thousands of empty entries and stalled for seconds). */
+  off: number;
+}
 
 /** Entries weaker than this fraction of the strongest are dropped from the ends. */
 const PRUNE = 1e-12;
 
+/** The cells the last pattern's convolutions walked (for the tests: the work stays bounded by the
+ *  distributions' spread, not their mass range). */
+export let patternCells = 0;
+
 function convolve(a: Nominal, b: Nominal): Nominal {
   const n = a.p.length + b.p.length - 1;
+  patternCells += a.p.length * b.p.length;
   const p = new Float64Array(n), pm = new Float64Array(n);
   for (let i = 0; i < a.p.length; i++) {
     const ap = a.p[i], apm = a.pm[i];
@@ -281,17 +303,19 @@ function convolve(a: Nominal, b: Nominal): Nominal {
       pm[i + j] += apm * bp + ap * b.pm[j];
     }
   }
-  return trim({ p, pm });
+  return trim({ p, pm, off: a.off + b.off });
 }
 
-/** Drop the negligible ends (keeping index 0, the lightest, as the reference). */
+/** Drop the negligible ends (counting the dropped light end in `off`, so each entry keeps its offset from the lightest). */
 function trim(d: Nominal): Nominal {
   let max = 0;
   for (const x of d.p) if (x > max) max = x;
   let end = d.p.length;
   while (end > 1 && d.p[end - 1] < max * PRUNE) end--;
-  for (let i = 0; i < end; i++) if (d.p[i] < max * PRUNE) { d.p[i] = 0; d.pm[i] = 0; }
-  return end === d.p.length ? d : { p: d.p.slice(0, end), pm: d.pm.slice(0, end) };
+  let start = 0;
+  while (start < end - 1 && d.p[start] < max * PRUNE) start++;
+  for (let i = start; i < end; i++) if (d.p[i] < max * PRUNE) { d.p[i] = 0; d.pm[i] = 0; }
+  return start === 0 && end === d.p.length ? d : { p: d.p.slice(start, end), pm: d.pm.slice(start, end), off: d.off + start };
 }
 
 /** One atom of an element, by nominal mass above its lightest isotope. */
@@ -304,12 +328,12 @@ function atomOf(iso: [number, number][]): Nominal {
     p[k] += a / 100;
     pm[k] += (a / 100) * m;
   }
-  return { p, pm };
+  return { p, pm, off: 0 };
 }
 
 /** The distribution of n atoms of one element, by repeated squaring. */
 function elementPeaks(iso: [number, number][], n: number): Nominal {
-  let result: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
+  let result: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   let base = atomOf(iso);
   for (let k = n; k > 0; k >>= 1) {
     if (k & 1) result = convolve(result, base);
@@ -439,10 +463,23 @@ export function isotopePattern(counts: Map<string, number>, z: number, min = 0.1
 
 /** The most atoms of one element whose pattern is worked out (no molecule has more; a typo such as C2000000 would take minutes). */
 const PATTERN_MOST_ATOMS = 20_000;
+/** The most atoms in all whose pattern is worked out (a typo giving many elements thousands of atoms each took tens of seconds). */
+const PATTERN_MOST_TOTAL = 100_000;
+
+/** Whether a formula has too many atoms for its isotope pattern to be worked out. */
+export function tooManyForPattern(counts: Map<string, number>): boolean {
+  let total = 0;
+  for (const n of counts.values()) {
+    if (n > PATTERN_MOST_ATOMS) return true;
+    total += Math.max(0, n);
+  }
+  return total > PATTERN_MOST_TOTAL;
+}
 
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
-  for (const n of counts.values()) if (n > PATTERN_MOST_ATOMS) return null;
-  let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
+  patternCells = 0;
+  if (tooManyForPattern(counts)) return null;
+  let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   for (const [el, n] of counts) {
     const iso = isotopesOf(el);
     if (!iso) return null;
@@ -455,7 +492,7 @@ function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] |
   for (let k = 0; k < d.p.length; k++) {
     if (!d.p[k]) continue;
     const m = d.pm[k] / d.p[k];
-    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max, k });
+    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max, k: d.off + k });
   }
   return out;
 }
@@ -566,6 +603,39 @@ interface JsonMol {
 
 const SYM: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O', 9: 'F', 16: 'S', 17: 'Cl', 35: 'Br', 53: 'I' };
 
+/** The connected pieces among the heavy atoms (explicit H atoms, z 1, folded into theirs). */
+function components(nb: [number, number][][], z: number[]): number {
+  const seen = new Set<number>();
+  let count = 0;
+  for (let s = 0; s < nb.length; s++) {
+    if (seen.has(s) || z[s] === 1) continue;
+    count++;
+    seen.add(s);
+    const stack = [s];
+    while (stack.length) for (const [b] of nb[stack.pop()!]) if (!seen.has(b)) { seen.add(b); stack.push(b); }
+  }
+  return count;
+}
+
+/**
+ * How many molecules or ions a structure given as parsed RDKit JSON is made of (its connected
+ * pieces of heavy atoms). The additive estimates (Joback, logP, molar refractivity, ESOL, the
+ * density estimate) are for one compound: summed over a salt's ions or a mixture's molecules they
+ * describe no real one. JSON it can't read counts as one piece, so the estimates are still tried.
+ */
+export function pieceCount(j: unknown): number {
+  try {
+    const json = j as { defaults?: { atom?: { z?: number } }; molecules: JsonMol[] };
+    const mol = json.molecules[0];
+    const z = mol.atoms.map((a) => a.z ?? json.defaults?.atom?.z ?? 6);
+    const nb: [number, number][][] = mol.atoms.map(() => []);
+    for (const b of mol.bonds) { const [p, q] = b.atoms; nb[p].push([q, 1]); nb[q].push([p, 1]); }
+    return components(nb, z);
+  } catch {
+    return 1;
+  }
+}
+
 /**
  * Joback and Reid's estimated boiling and melting points for a molecule given as RDKit JSON.
  * Each heavy atom is put in one group (carbonyls, acids, esters, nitriles and nitro groups take
@@ -592,16 +662,33 @@ export function joback(json: string): JobackResult {
     nb[p].push([q, bo]);
     nb[q].push([p, bo]);
   }
+  // (one compound only: the groups of a salt's ions or of several molecules drawn together would add
+  // up to one large molecule's, and a mixture has no one boiling point)
+  if (pieceCount(j) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
   const groups: Record<string, number> = {};
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };
   const fail = (why: string): JobackResult => ({ tb: null, tm: null, groups, missing: why });
+  /** Why an S that is no -SH or -S- has no Joback group, by what it is bonded to. */
+  const sulfurMissing = (a: number): string => {
+    const oxo = nb[a].filter(([b, bo]) => bo === 2 && z[b] === 8).length;
+    const rest = nb[a].filter(([b, bo]) => !(bo === 2 && z[b] === 8));
+    if (nb[a].some(([b, bo]) => bo === 2 && z[b] === 6)) return 'Joback\'s method has no group for a C=S sulfur (thioketones, thioamides, isothiocyanates).';
+    if (nb[a].some(([b, bo]) => bo === 2 && z[b] === 16)) return 'Joback\'s method has no group for an S=S sulfur.';
+    // (a sulfoxide R2S=O and a sulfone R2SO2: two carbons and the =O)
+    if (oxo && rest.length === 2 && rest.every(([b, bo]) => bo === 1 && z[b] === 6)) return 'Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).';
+    if (oxo) return 'Joback\'s method has no group for this S=O sulfur (sulfur oxides, sulfonic and sulfinic acids, sulfonamides, sulfates).';
+    if (nb[a].length === 1 && !hs[a]) return 'Joback\'s method has no group for an S with one bond and no hydrogen (a sulfur radical).';
+    return 'Joback\'s method has no group for an S bonded like this one.';
+  };
   const terminal = (a: number) => nb[a].length === 1;
 
   // groups of several atoms first
   for (let a = 0; a < n; a++) {
     if (z[a] === 6 && !arom.has(a) && !chg[a]) {
-      const dO = nb[a].find(([b, bo]) => bo === 2 && z[b] === 8 && terminal(b) && !chg[b]);
+      // (a cumulated carbon, =C=O of a ketene, isocyanate or CO2, is no carbonyl: Joback's =C= and =O)
+      const cumulated = nb[a].filter(([, bo]) => bo === 2).length > 1;
+      const dO = cumulated ? undefined : nb[a].find(([b, bo]) => bo === 2 && z[b] === 8 && terminal(b) && !chg[b]);
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
@@ -676,7 +763,8 @@ export function joback(json: string): JobackResult {
       case 'S':
         if (deg === 1 && h === 1 && !doubles) add('-SH', a);
         else if (deg === 2 && !doubles) add(ring || arom.has(a) ? '-S- (ring)' : '-S-', a);
-        else return fail('Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).');
+        else if (deg === 0) return fail('Joback\'s method has no group for hydrogen sulfide or an S with no other heavy atom.');
+        else return fail(sulfurMissing(a));
         break;
       default:
         // the halogen groups are a halogen with one single bond to carbon, as in the organic
@@ -685,7 +773,7 @@ export function joback(json: string): JobackResult {
         add('-' + sym, a);
     }
   }
-  if (!Object.keys(groups).length) return fail('No groups.');
+  if (!Object.keys(groups).length) return fail('Joback\'s method has no groups for this structure.');
   // each property's sum over the groups, null when a group has no value for it
   const sum = (key: (typeof JOBACK_KEYS)[number]): number | null => {
     const k = JOBACK_KEYS.indexOf(key);

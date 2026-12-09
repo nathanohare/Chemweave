@@ -6,6 +6,7 @@
 // the style (compared, cleaned, scaled), and are kept in CDXML for this app while ChemDraw sees a
 // hidden tag.
 
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Doc, type Arrow } from '../src/model';
 import { arrowFrame, inFrame, plainMeasure } from '../src/chem/reaction';
@@ -139,3 +140,15 @@ describe('text below the arrow', () => {
     expect([saved.textGapBelow, saved.textAlignBelow, saved.lead]).toEqual([30, 'right', null]);
   });
 });
+
+describe('Settings ▸ Schemes and Reactions labels', () => {
+  it('keeps helper text out of the labels and behind the info icon', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    const start = src.indexOf("ask('Schemes and Reactions'"), end = src.indexOf("ok: 'Save'", start);
+    const fields = src.slice(start, end);
+    expect(fields).not.toMatch(/label: '[^']*\(/);
+    expect(fields).not.toMatch(/dist\('[^']*', '[^']*\(/);
+    expect(fields).toContain("help: 'Leave blank to use the same gap as above.'");
+  });
+});
+

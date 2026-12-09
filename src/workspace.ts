@@ -114,7 +114,8 @@ export interface WorkspaceHooks {
   /** Reading and writing sheet files (.xlsx, .csv, .sdf). */
   sheets: {
     read(bytes: Uint8Array, name: string): Promise<{ book: Workbook; warnings: string[] }>;
-    write(book: Workbook, name: string): Promise<Uint8Array | string>;
+    /** `notes`, when given, is told in sentences what the file couldn't keep (an SD file's structures). */
+    write(book: Workbook, name: string, notes?: string[]): Promise<Uint8Array | string>;
   };
   /** Reading and writing Word files. */
   documents: {
@@ -181,7 +182,7 @@ export interface WorkspaceHooks {
     /** Open the SI project file at `path` (File ▸ Open, a file dropped or double-clicked). */
     open(path: string): Promise<void>;
     /** Open an SI project file from its bytes (the web version, which keeps it in memory; `ref` is what Save writes back to). Whether it opened. */
-    openBytes?(bytes: Uint8Array, name: string, ref: FileRef): Promise<boolean>;
+    openBytes?(bytes: Uint8Array, name: string, ref: FileRef, stamp?: FileStamp | null): Promise<boolean>;
     /** Whether a zip holds an SI project's folder (the web version: a .zip opened or dropped opens as one). */
     isProjectZip?(bytes: Uint8Array): Promise<boolean>;
     /** Write what is being typed in the project to its working copy (before asking whether to save it). */
@@ -664,7 +665,7 @@ export class Workspace {
       await showError('Could not open the file: ' + String(e));
       return;
     }
-    if (f) await this.openBytes(f.bytes, f.name, f.ref);
+    if (f) await this.openBytes(f.bytes, f.name, f.ref, f.name, f.stamp);
   }
 
   /** Files opened by where they are and never read whole first: SI project files, when SI projects open here. */
@@ -686,7 +687,7 @@ export class Workspace {
     const name = baseName(path);
     if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
     const f = await readOpenedPath(path, this.pathOnly());
-    return this.openBytes(f.bytes, f.name, f.ref);
+    return this.openBytes(f.bytes, f.name, f.ref, f.name, f.stamp);
   }
 
   /** Files on disk being opened now (their tabs come once the file is read), by path. */
@@ -697,24 +698,24 @@ export class Workspace {
    * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
    * waits for that and goes to its tab, so one file never gets two tabs.
    */
-  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
+  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null): Promise<boolean> {
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
-    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp);
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
       // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
       clearTimeout(timer);
-      return settled ? this.openBytes(bytes, name, ref, file) : this.openBytesNow(bytes, name, ref, file);
+      return settled ? this.openBytes(bytes, name, ref, file, stamp) : this.openBytesNow(bytes, name, ref, file, stamp);
     }
-    const run = this.openBytesNow(bytes, name, ref, file);
+    const run = this.openBytesNow(bytes, name, ref, file, stamp);
     this.opening.set(ref.path, run);
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
 
-  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
+  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string, stamp?: FileStamp | null): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
     const alreadyOpen = (): boolean => {
@@ -730,13 +731,13 @@ export class Workspace {
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
       if (ref.kind === 'path') { await this.hooks.si.open(ref.path); return true; }
-      if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name, ref);
+      if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name, ref, stamp);
       // (a file dropped on the window comes without its place, so it couldn't be saved back)
       this.hooks.flash('Open SI project files with File ▸ Open SI Project…, or by double-clicking them.', 6000);
       return false;
     }
     // (the web version: a .zip of an SI project's folder opens as a new project, saved as a .chemsi)
-    if (ext === 'zip' && this.hooks.si?.openBytes && await this.hooks.si.isProjectZip?.(bytes)) return this.hooks.si.openBytes(bytes, name, ref);
+    if (ext === 'zip' && this.hooks.si?.openBytes && await this.hooks.si.isProjectZip?.(bytes)) return this.hooks.si.openBytes(bytes, name, ref, stamp);
     if (ext === WORKSPACE.extension) {
       // a workspace lists files by where they are, so it needs its own place on disk
       if (ref.kind === 'path') await this.openWorkspace(new TextDecoder().decode(bytes), ref.path);
@@ -779,7 +780,9 @@ export class Workspace {
       if (ok && ext === CDS.extension && this.active.mode === 'drawing' && !this.quiet) this.hooks.styleSheet?.(this.active, { ...this.docOf(this.active).style });
       if (ok && kept.kind !== 'none') {
         const t = this.active;
-        t.stamp = await stampOf(kept);
+        // the stamp taken before the bytes were read, when the reader gave one: one taken now could
+        // be of a file another program wrote since, and the next save wouldn't see that change
+        t.stamp = stamp !== undefined ? stamp : await stampOf(kept);
         this.hooks.opened?.(t);
       }
       return ok;
@@ -1127,11 +1130,12 @@ export class Workspace {
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
-      const data = await this.hooks.sheets.write(book, name);
+      const told: string[] = [];
+      const data = await this.hooks.sheets.write(book, name, told);
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : '') };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows
@@ -1145,7 +1149,10 @@ export class Workspace {
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    return ext === 'cdx' ? { data: cdxmlToCdx(text), type: CDX, note: '' } : { data: text, type: CDXML, note: '' };
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
+    const told: string[] = [];
+    const data = cdxmlToCdx(text, told);
+    return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
   }
 
   /** Said once per tab after a Word or PowerPoint save that holds structures. */
@@ -1365,6 +1372,8 @@ export class Workspace {
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);
       let bytes: Uint8Array;
+      // (stamped before it is read, so a change written meanwhile is seen at the next save)
+      const stamp = await stampOf({ kind: 'path', path: full });
       try {
         bytes = await readPath(full);
       } catch {
@@ -1373,7 +1382,7 @@ export class Workspace {
         continue;
       }
       // (the file's own tab: one already open may be a canvas beside a document, which shows instead)
-      const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full });
+      const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp);
       opened.push(ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null);
     }
     // the split screen (the first one listed: workspaces saved before split screen could list one per

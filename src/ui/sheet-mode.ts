@@ -1994,7 +1994,7 @@ export class SheetMode {
     const got = await ask('Isotope Pattern', [
       { name: 'source', label: 'Compound', value: here, placeholder: 'Formula, such as C10H12N2O' },
       { name: 'ion', label: 'Ion', value: '[M+H]+', suggestions: COMMON_ADDUCTS },
-      { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '% of the tallest' },
+      { name: 'min', label: 'Minimum peak abundance', value: '0.5', type: 'number', unit: '%', help: 'The minimum peak abundance is relative to the tallest peak.' },
       { name: 'found', label: 'Columns for the peaks found, with the error in ppm', value: 'true', type: 'checkbox' },
       { name: 'chart', label: 'Chart', value: 'mirror', options: ISOTOPE_CHARTS },
     ], { ok: 'Insert', note: 'Enter a cell containing a structure, SMILES, or formula, or type a formula or SMILES directly (text that resembles a cell reference, such as C10, is read as a formula unless that cell is non-empty; use $C$10 for the cell). Masses and abundances update automatically (ISOMZ, ISOABUND) when the structure changes; the peak list reflects the current compound. Enter measured peaks in the Found columns.' });
@@ -3158,7 +3158,7 @@ export class SheetMode {
     const m = got as MolProps;
     const table = document.createElement('table');
     table.className = 'cp-props';
-    const add = (name: string, value: string, adduct?: string) => {
+    const add = (name: string, value: string, adduct?: string, why?: string) => {
       const tr = document.createElement('tr');
       const th = document.createElement('th');
       th.textContent = name === 'HRMS' ? `${adduct} m/z` : PROPERTIES[name].label;
@@ -3173,6 +3173,8 @@ export class SheetMode {
       b.setAttribute('aria-label', b.title);
       b.addEventListener('click', () => void this.propertyColumns({ col, props: [{ name, adduct }] }));
       act.append(b);
+      // (the reason a value is missing, as the column's #N/A gives it, in an "i": UI rule 2)
+      if (why) th.append(infoIcon(why));
       tr.append(th, td, act);
       table.append(tr);
     };
@@ -3193,7 +3195,10 @@ export class SheetMode {
         if (typeof mz === 'number') add('HRMS', num(mz, 4), a);
       }
     }
-    add('CLOGP', num(m.clogp, 2));
+    // (a salt or a mixture has no logP: the row says why, as the CLOGP column's #N/A does)
+    const clogp = propertyValue('CLOGP', m);
+    if (typeof clogp === 'number') add('CLOGP', num(clogp, 2));
+    else add('CLOGP', '—', undefined, isError(clogp) ? (clogp as CellError).detail : undefined);
     add('TPSA', num(m.tpsa, 1));
     add('HBD', String(m.hbd));
     add('HBA', String(m.hba));

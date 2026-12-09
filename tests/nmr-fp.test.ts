@@ -55,7 +55,7 @@ describe('19F and 31P rows', () => {
   it('lists, reports and writes SI text for 19F', () => {
     const rows = nmrRows(phCF3, shifts(phCF3));
     rows.find((r) => r.xNuc === '19F')!.x = hit(-62.7);
-    expect(nmrListHtml(rows, '19F')).toContain('-62.7');
+    expect(nmrListHtml(rows, '19F')).toContain('−62.7');
     expect(nmrListHtml(rows, '19F')).toContain('3F');
     expect(nmrReportHtml(rows, 'CDCl3')).toContain('<sup>19</sup>F NMR (376 MHz');
     expect(siText(rows, 'CDCl3')).toMatch(/; ¹⁹F NMR \(376 MHz, CDCl₃\) δ -62\.7\.$/);

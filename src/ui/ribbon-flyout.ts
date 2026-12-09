@@ -111,7 +111,8 @@ export function installRibbonFlyouts(): void {
       const items = [...openMenu.querySelectorAll<HTMLElement>('button:not([disabled])')];
       if (!items.length) return;
       const at = items.indexOf(document.activeElement as HTMLElement);
-      const next = moveIn(items, at, e.key, openMenu.hasAttribute('data-grid'));
+      // (a pane of pictures: the drawing ribbon's templates, or a gallery laid out as tiles, such as Themes)
+      const next = moveIn(items, at, e.key, openMenu.hasAttribute('data-grid') || openMenu.dataset.gal === 'grid');
       if (next === null) return;
       items[next]?.focus();
       e.preventDefault();

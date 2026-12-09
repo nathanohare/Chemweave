@@ -5,7 +5,7 @@ import { parseUserTable } from '../src/kb/tables';
 describe('peaks that are not the compound', () => {
   it('has the residual solvent and water peaks', async () => {
     const k = await knownPeaks('CDCl3', '1H');
-    expect(k).toContainEqual({ name: 'Residual CDCl3', shift: 7.26 });
+    expect(k).toContainEqual({ name: 'Residual CDCl₃', shift: 7.26 });
     expect(k).toContainEqual({ name: 'Water', shift: 1.56 });
   });
 

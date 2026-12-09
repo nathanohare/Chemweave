@@ -81,7 +81,8 @@ describe('Acids and Bases', () => {
     expect(conc.find((r) => r.name === 'Phosphoric acid')?.molarity).toBe('16.0');
     expect(conc.find((r) => r.name === 'Hydrochloric acid')?.sg).toBe(1.18);
     expect(ACIDS_TABLE.rows.find((r) => r.name === 'Tartaric acid')?.ph).toBe('2.0');
-    expect(ACIDS_TABLE.rows.filter((r) => r.part === 'ph')).toHaveLength(33);
+    // (33 rows less the two alums, whose values could not be calculated)
+    expect(ACIDS_TABLE.rows.filter((r) => r.part === 'ph')).toHaveLength(31);
     const tsv = tableTsv(ACIDS_TABLE, findRows(ACIDS_TABLE, '')).split('\n');
     expect(tsv[0]).toBe('Concentrated reagents');
     expect(tsv).toContain('pH of solutions');

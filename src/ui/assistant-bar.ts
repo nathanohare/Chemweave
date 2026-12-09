@@ -9,6 +9,7 @@
 import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, type AiPrefs, type AssistantLook } from '../ai/link';
 import { buildQuestion, clearRequestLog, logRequest, parseAnswer, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
 import { showDialog } from './dialog-host';
+import { dragPress } from './drag-press';
 
 export interface AssistantHost {
   prefs(): AiPrefs;
@@ -218,7 +219,7 @@ export class AssistantBar {
   /** The floating window moves by its title bar. */
   private wireDrag(head: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+      if (!dragPress(e) || (e.target as HTMLElement).closest('button')) return;
       const r = this.el.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       head.setPointerCapture(e.pointerId);

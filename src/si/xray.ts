@@ -108,7 +108,7 @@ export function xrayDrawing(block: CifBlock, stored: Json, maxW: number): { spec
     const atoms = specAtoms(g.atoms);
     const { view, zoom } = viewOf(stored, atoms);
     const r = (x: number) => Math.round(x * 1e4) / 1e4;
-    const spec: CrystalSpec = { name: block.name, atoms, bonds: g.bonds, view, axes: s.orth.map((row) => row.map(r)) as M3, ...(g.complete ? {} : { partial: true }), ...(s.atoms.length > MAX_ATOMS ? { unitAtoms: s.atoms.length } : {}) };
+    const spec: CrystalSpec = { name: block.name, atoms, bonds: g.bonds, view, axes: s.orth.map((row) => row.map(r)) as M3, ...(g.complete ? {} : { partial: true }), ...(s.atoms.length > MAX_ATOMS ? { unitAtoms: s.atoms.length } : {}), ...(s.noSymmetry ? { noSymmetry: s.noSymmetry } : {}), ...(s.unreadOps ? { unreadOps: s.unreadOps } : {}) };
     // its size: as the stored zoom draws it, else about 12 cm wide; never wider than the text
     // (labels keep their size: room for them round the structure, as the picture fits it)
     const b = shapesBounds(crystalShapes(spec, { ...view, zoom: 1, labels: false }));

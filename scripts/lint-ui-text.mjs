@@ -12,6 +12,8 @@
 // What is read (comments, code names and file-format keywords such as w:color are left alone):
 //   - in index.html and audience.html: the text between tags and the title, aria-label,
 //     placeholder, alt, data-info and data-tip attributes (not class names, ids or other data-* values);
+//   - in src-tauri/src/**/*.rs, every ordinary string literal with words in it, outside comments
+//     and tests (rsStrings);
 //   - in src/**/*.ts, every string literal and template that has words with spaces between them
 //     (that is how UI text looks; keys, ids and format keywords do not), wherever it is: menus,
 //     right-click menus, ribbon labels, toasts, dialogs, errors, status text;
@@ -64,6 +66,9 @@ export const BANNED = [
   { re: /\bwork(?:s|ed|ing)? out\b/i, rule: 'S26', use: 'calculate' },
   { re: /\bby itself\b/i, rule: 'S26', use: 'automatically' },
   { re: /\bfor good\b/i, rule: 'S70', use: 'permanently' },
+  // a menu path written with ">" ("Edit > Settings > AI Model")
+  // (the header menus and the ribbon tabs of each kind of file: drawing, document, slides, spreadsheet, design)
+  { re: /\b(?:File|Home|Edit|View|Insert|Format|Tools|Help|Settings|Chemistry|Design|Layout|References|Review|Data|Formulas|Animations|Transitions|Slide Show|Developer|Project) > [A-Z][\w-]*/, rule: 'S70', use: 'menu paths with ▸' },
 ];
 
 /** "Hotkeys" only for the ChemDraw-style one-key atom and bond keys (S82); "keyboard shortcuts" otherwise. */
@@ -376,6 +381,69 @@ export function tsStrings(source, fileName = 'x.ts') {
   return out;
 }
 
+/**
+ * The strings of one Rust file (the desktop app's messages): [{ text, line, command }]. Every
+ * ordinary string literal with words in it, outside comments and tests (the item after each
+ * #[cfg(test)], such as a `mod tests { … }`, is skipped to its closing brace, and the rest of the
+ * file is still read); raw strings (r"…", r#"…"#) and byte strings (b"…", br"…") are paths and
+ * data, and are skipped.
+ */
+export function rsStrings(source) {
+  const src = source;
+  const out = [];
+  let line = 1;
+  // after #[cfg(test)]: the item it marks is skipped, from its first "{" to the matching "}"
+  // (or to its ";" when it has no body, such as a `use`)
+  let pending = false, depth = 0;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (c === '\n') { line++; continue; }
+    if (c === '/' && src[i + 1] === '/') { while (i < src.length && src[i] !== '\n') i++; i--; continue; }
+    if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); const end = e < 0 ? src.length : e + 2; for (let k = i; k < end; k++) if (src[k] === '\n') line++; i = end - 1; continue; }
+    if (c === '#' && src.startsWith('#[cfg(test)]', i)) { if (!depth) pending = true; i += 11; continue; }
+    if (c === '{' && (pending || depth)) { pending = false; depth++; continue; }
+    if (c === '}' && depth) { depth--; continue; }
+    if (c === ';' && pending && !depth) { pending = false; continue; }
+    // a character literal ('"', '\''), not a lifetime ('a)
+    if (c === "'") { const m = /^'(?:\\.[^']*|[^\\'\n])'/.exec(src.slice(i, i + 12)); if (m) i += m[0].length - 1; continue; }
+    const prev = src[i - 1] ?? ' ';
+    // a raw or byte string, with its prefix: r"…", r#"…"#, b"…", br"…", br#"…"# (and c"…", cr"…")
+    const pre = /\w/.test(prev) ? null : /^([bc]?r|rb)(#*)"|^([bc])"/.exec(src.slice(i, i + 12));
+    if (pre && pre[1]) {
+      const hashes = pre[2];
+      const open = i + pre[0].length;
+      const e = src.indexOf('"' + hashes, open);
+      const end = e < 0 ? src.length : e + hashes.length + 1;
+      for (let k = i; k < end; k++) if (src[k] === '\n') line++;
+      i = end - 1;
+      continue;
+    }
+    if (c === '"' || pre) {
+      const byte = !!pre;
+      const start = line;
+      let j = (pre ? i + pre[0].length - 1 : i) + 1, text = '';
+      for (; j < src.length && src[j] !== '"'; j++) {
+        if (src[j] === '\\') {
+          const n = src[j + 1];
+          // (a backslash at a line's end joins the next line, without its leading spaces)
+          if (n === '\n') { line++; j += 2; while (/[ \t]/.test(src[j] ?? '')) j++; j--; continue; }
+          text += n === 'n' ? '\n' : n === 't' ? '\t' : n;
+          j++;
+          continue;
+        }
+        if (src[j] === '\n') line++;
+        text += src[j];
+      }
+      i = j;
+      const t = text.trim();
+      // (a message of one word, "Canceled.", counts too)
+      if (byte || depth || !t || !(WORDS.test(t) || /^[A-Z][a-z]+[.!]$/.test(t)) || looksLikeId(t) && !/^[A-Z][a-z]+[.!]$/.test(t)) continue;
+      out.push({ text, line: start, command: false, input: false });
+    }
+  }
+  return out;
+}
+
 /** The user-visible strings of an HTML page: [{ text, line, command }]. */
 export function pageStrings(html) {
   const out = [];
@@ -396,17 +464,21 @@ export function pageStrings(html) {
   return out;
 }
 
-/** The files read: the two HTML pages and every TypeScript file in src/ except third-party code and type files. */
+/**
+ * The files read: the two HTML pages, every TypeScript file in src/ except third-party code and
+ * type files, and the desktop app's Rust files (src-tauri/src), whose messages people read too.
+ */
 export function uiFiles(root = ROOT) {
   const files = ['index.html', 'audience.html'];
-  const walk = (dir) => {
+  const walk = (dir, ext) => {
     for (const f of readdirSync(join(root, dir))) {
       const rel = `${dir}/${f}`;
-      if (statSync(join(root, rel)).isDirectory()) { if (!['src/vendor'].includes(rel)) walk(rel); }
-      else if (rel.endsWith('.ts') && !rel.endsWith('.d.ts')) files.push(rel);
+      if (statSync(join(root, rel)).isDirectory()) { if (!['src/vendor'].includes(rel)) walk(rel, ext); }
+      else if (rel.endsWith(ext) && !rel.endsWith('.d.ts')) files.push(rel);
     }
   };
-  walk('src');
+  walk('src', '.ts');
+  walk('src-tauri/src', '.rs');
   return files;
 }
 
@@ -495,7 +567,7 @@ export function lintRepo(root = ROOT) {
   const known = new Set(KNOWN_UI_TEXT.map((k) => keyOf(k.file, k.found, k.text)));
   for (const file of uiFiles(root)) {
     const src = readFileSync(join(root, file), 'utf8');
-    const strings = file.endsWith('.html') ? pageStrings(src) : tsStrings(src, file);
+    const strings = file.endsWith('.html') ? pageStrings(src) : file.endsWith('.rs') ? rsStrings(src) : tsStrings(src, file);
     for (const s of strings) {
       for (const p of checkText(s.text, { command: s.command, input: s.input })) {
         if (ALLOWED.some((a) => (a.prefix ? file.startsWith(a.file) : a.file === file) && (a.re ? a.re.test(s.text) : a.exact ? s.text.trim() === a.text : s.text.includes(a.text)))) continue;
