@@ -70,7 +70,7 @@ import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
 import { compareMode, nmrQuality, nmrSpectrumMhz, sampleSpectrumData, setCompareMode, setNmrQuality, setNmrSpectrumMhz, spectrumPreviewSize, spectrumSvg, type CompareMode } from './ui/nmr-spectrum';
-import { nmrAutoPredict, nmrRange, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
+import { MAX_PPM, nmrAutoPredict, nmrRange, nmrRangeProblem, nmrTraceColor, peakLabels, setNmrAutoPredict, setNmrRange, setNmrTraceColor, setPeakLabels, type PeakLabels } from './ui/nmr-settings';
 import { analysisPrefs, setAnalysisPrefs, onAnalysisPrefs, parseAnalysisPrefs, calcOf, nextCalcId, type AnalysisPrefs } from './chem/analysis-prefs';
 import { newCalc } from './chem/bench';
 import { dragRow } from './ui/row-drag';
@@ -16280,16 +16280,18 @@ async function nmrSettings(): Promise<void> {
   if (r.quality === 'fast' || r.quality === 'balanced' || r.quality === 'accurate') setNmrQuality(r.quality);
   if ((NMR_SOLVENTS as readonly string[]).includes(r.solvent)) nmrPanel.solvent = r.solvent;
   if (Number(r.mhz) > 0) setNmrSpectrumMhz(Number(r.mhz));
-  const bad: string[] = [];
+  const bad: string[] = [], far: string[] = [];
   for (const [nuc, lo, hi] of [['1H', r.h1lo, r.h1hi], ['13C', r.c13lo, r.c13hi]] as const) {
-    const a = Number(lo), b = Number(hi);
-    if (lo.trim() === '' || hi.trim() === '' || !Number.isFinite(a) || !Number.isFinite(b) || a >= b) { bad.push(nuc); continue; }
-    setNmrRange(nuc, a, b);
+    const problem = nmrRangeProblem(lo, hi);
+    if (problem) { (problem === 'far' ? far : bad).push(nuc); continue; }
+    setNmrRange(nuc, Number(lo), Number(hi));
   }
   const size = Number(r.plSize);
   setPeakLabels({ label: r.plLabel === 'true', shift: r.plShift === 'true', mult: r.plMult === 'true', count: r.plCount === 'true', j: r.plJ === 'true', hover: r.plHover === 'true',
     size: size >= 6 && size <= 24 ? size : pk.size, place: r.plPlace === 'top' || r.plPlace === 'upright' ? r.plPlace : 'above' });
-  if (bad.length) flash(`The ${bad.map((n) => (n === '1H' ? '¹H' : '¹³C')).join(' and ')} range wasn't changed: the first number must be lower than the second.`, 6000);
+  const nucs = (list: string[]) => list.map((n) => (n === '1H' ? '¹H' : '¹³C')).join(' and ');
+  if (bad.length) flash(`The ${nucs(bad)} range wasn't changed: the first number must be lower than the second.`, 6000);
+  else if (far.length) flash(`The ${nucs(far)} range wasn't changed: each end must be within ${MAX_PPM} ppm of 0.`, 6000);
   nmrPanel.settingsChanged(document.getElementById('analysis-body'));
 }
 

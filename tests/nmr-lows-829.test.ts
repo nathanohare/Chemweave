@@ -285,7 +285,10 @@ describe('NMR panel ▸ confidence marks and the Spectrum window', () => {
   it('describes each simulation quality in the Spectrum window\'s tip', async () => {
     const { SPECTRUM_ABOUT } = await later('ui/nmr-spectrum');
     expect(SPECTRUM_ABOUT).toMatch(/Fast: first-order/);
-    expect(SPECTRUM_ABOUT).toMatch(/Accurate: .*3D conformers/);
+    expect(SPECTRUM_ABOUT).toMatch(/Accurate: .*3-D conformers where they can be made/);
+    // (the CH2 split from the predicted gaps is on every quality, not only Accurate)
+    expect(SPECTRUM_ABOUT).toMatch(/At every quality, the two protons of a CH₂/);
+    expect(SPECTRUM_ABOUT).not.toMatch(/\b3D\b|\b2D\b/);
   });
 
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -301,5 +304,27 @@ describe('NMR panel ▸ confidence marks and the Spectrum window', () => {
     expect(t.length).toBeLessThanOrEqual(12);
     // ordinary ranges keep their ticks
     expect(ticks(10, 0, 600)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  });
+
+  it('refuses a typed range end more than 1000 ppm from zero, and widens no further for a far shift', async () => {
+    const { nmrRangeProblem, rangeFor, MAX_PPM } = await later('ui/nmr-settings');
+    expect(MAX_PPM).toBe(1000);
+    expect(nmrRangeProblem('-0.5', '2000')).toBe('far');
+    expect(nmrRangeProblem('5000', '6000')).toBe('far');
+    expect(nmrRangeProblem('10', '-0.5')).toBe('order');
+    expect(nmrRangeProblem('-0.5', '12')).toBeNull();
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+    expect(rangeFor('1H', [7.2, 1e9])).toEqual({ lo: -0.5, hi: 1000 });
+    expect(rangeFor('13C', [-1e9])).toEqual({ lo: -1000, hi: 200 });
+  });
+
+  it('ends the ppm scale\'s ticks at a huge magnitude, where adding the step changes nothing', async () => {
+    const { ticks } = await later('ui/nmr-spectrum');
+    expect(typeof ticks).toBe('function');
+    // (at 1e19 a double's spacing is 2048, so 1e19 + a step of 1000 rounds back to 1e19)
+    expect(1e19 + 1000).toBe(1e19);
+    const t = ticks(1e19 + 8192, 1e19, 600) as number[];
+    expect(t.length).toBeGreaterThan(1);
+    expect(t.length).toBeLessThanOrEqual(12);
   });
 });

@@ -65,9 +65,11 @@ export function autoRange(d: SpectrumData): { hi: number; lo: number } {
 }
 
 /** What the spectrum is simulated from, at each quality (the Spectrum window's information tip). */
-export const SPECTRUM_ABOUT = 'Simulated from the predicted shifts and coupling constants. Fast: first-order multiplets, with couplings from the 2D structure. '
-  + 'Balanced: coupled protons simulated exactly, so second-order patterns (roofing, AA\'XX\') show as they would be measured; couplings come from the 2D structure, so ring protons use averaged values. '
-  + 'Accurate: simulated exactly too, with couplings from 3D conformers, and the two protons of a CH₂ shown apart where they differ.';
+export const SPECTRUM_ABOUT = 'Simulated from the predicted shifts and coupling constants. Fast: first-order multiplets. '
+  + 'Balanced: coupled protons simulated exactly, so second-order patterns (roofing, AA\'XX\') show as they would be measured. '
+  + 'Fast and Balanced take couplings from the 2-D structure, so ring protons use averaged values. '
+  + 'Accurate: simulated exactly too, with couplings from 3-D conformers where they can be made (otherwise as Balanced). '
+  + 'At every quality, the two protons of a CH₂ are shown apart where they are predicted to differ.';
 
 /** The ppm scale's tick positions: a step of 1, 2 or 5 times a power of ten (0.05 ppm at least), about one per 60 px. */
 export function ticks(hi: number, lo: number, w: number): number[] {
@@ -76,8 +78,10 @@ export function ticks(hi: number, lo: number, w: number): number[] {
   // (from the span, so a very wide range still gets a few ticks rather than millions)
   const ten = 10 ** Math.floor(Math.log10(span / want));
   const step = Math.max(0.05, [1, 2, 5, 10].map((k) => k * ten).find((s) => span / s <= want) ?? 10 * ten);
+  // (by index, not by adding the step: at a huge value v + step can equal v and never end)
+  const first = Math.ceil(lo / step), count = Math.floor(hi / step + 1e-9) - first;
   const out: number[] = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(3));
+  for (let k = 0; k <= count; k++) out.push(+((first + k) * step).toFixed(3));
   return out;
 }
 
