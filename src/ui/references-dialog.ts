@@ -10,7 +10,7 @@
 // bibliography's text for it typed over, with Reset to go back to the automatic text), and
 // References > Insert Citation's list to choose references from.
 
-import { setInfo, withInfo } from './info-tip';
+import { addInfo, setInfo, withInfo } from './info-tip';
 import { addCloseX } from './window-x';
 import { parsePmids } from '../library/online';
 import type { DocText } from '../document/document';
@@ -192,7 +192,10 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
     search.setAttribute('autofocus', '');
     const list = el('div', { className: 'cite-list', role: 'listbox' });
     list.setAttribute('aria-multiselectable', 'true');
-    const empty = el('p', { className: 'muted' });
+    // (with no references at all, how to add one is behind an "i", as in Insert Reference)
+    const emptyText = el('span');
+    const empty = el('p', { className: 'muted' }, emptyText);
+    const howTo = addInfo(empty, 'Use Manage References… to add one.')!;
     const fillList = () => {
       const q = search.value.trim().toLowerCase();
       const numbers = citationNumbers(doc);
@@ -208,8 +211,8 @@ export function chooseReferences(t: DocText, chosen: string[], manage: () => Pro
         const n = numbers.get(r.id);
         return el('label', { className: 'cite-row' }, box, el('span', { className: 'cite-num', textContent: n ? String(n) : '' }), el('span', { textContent: describe(r) }));
       }));
-      empty.textContent = !doc.references?.length ? 'No references yet. Use Manage References… to add one.'
-        : !refs.length ? 'No reference matches.' : '';
+      emptyText.textContent = !doc.references?.length ? 'No references.' : !refs.length ? 'No reference matches.' : '';
+      howTo.hidden = !!doc.references?.length;
       d.querySelector<HTMLButtonElement>('.ask-buttons > button:first-child')!.classList.toggle('primary', !doc.references?.length);
     };
     search.addEventListener('input', fillList);
