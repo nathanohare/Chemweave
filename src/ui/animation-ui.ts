@@ -156,7 +156,7 @@ export class AnimationUI {
     trDur.addEventListener('change', () => { const v = Number(trDur.value); if (v > 0) this.setTransition({ dur: v }); else this.refresh(); });
     const afterOn = this.$<HTMLInputElement>('#tr-after-on'), after = this.$<HTMLInputElement>('#tr-after');
     afterOn.addEventListener('change', () => this.setTransition({ advanceAfter: afterOn.checked ? Number(after.value) || 5 : undefined }));
-    after.addEventListener('change', () => { const v = typed(after); if (Number.isNaN(v)) this.refresh(); else this.setTransition({ advanceAfter: v > 0 ? v : undefined }); });
+    after.addEventListener('change', () => { const v = Number(after.value); this.setTransition({ advanceAfter: v > 0 ? v : undefined }); });
     ribbon.querySelector('[data-tr="apply-all"]')!.addEventListener('click', () => {
       const deck = hooks.deck();
       if (!deck) return;

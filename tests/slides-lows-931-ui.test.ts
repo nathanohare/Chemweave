@@ -50,7 +50,7 @@ function animationRibbon(anims: Anim[]): { deck: Deck; ui: AnimationUI } {
   return { deck, ui };
 }
 
-describe('Animations and Transitions ▸ number boxes emptied', () => {
+describe('Animations ▸ number boxes emptied', () => {
   it('leaves the duration as it was instead of making it 0 seconds', () => {
     const { deck } = animationRibbon([{ ...newAnim({ kind: 'shape', id: 1 }, 'fade'), dur: 0.75 }]);
     const dur = document.querySelector<HTMLInputElement>('#an-dur')!;
@@ -74,14 +74,6 @@ describe('Animations and Transitions ▸ number boxes emptied', () => {
     expect(deck.current!.anims![0].turn).toBe(180);
   });
 
-  it('leaves the After time of a transition as it was', () => {
-    const { deck } = animationRibbon([]);
-    deck.setTransition({ kind: 'fade', dur: 1, advanceAfter: 4 }, [0], 'set');
-    const after = document.querySelector<HTMLInputElement>('#tr-after')!;
-    after.value = '';
-    after.dispatchEvent(new Event('change'));
-    expect(deck.slides[0].transition?.advanceAfter).toBe(4);
-  });
 });
 
 describe('Animations ▸ exit effects wording', () => {

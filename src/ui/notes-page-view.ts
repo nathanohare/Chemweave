@@ -166,7 +166,7 @@ const hfFields = (hf: NotesHF) => [
 const hfOf = (v: Record<string, string>, was: NotesHF): NotesHF => {
   // (Date as left as it showed keeps the form kept, and a fixed date with it)
   const picked = v.dateFormat !== shownFormat(was);
-  const out: NotesHF = { ...was, header: v.header, footer: v.footer, date: v.date === 'true', dateFormat: picked ? v.dateFormat as NotesHF['dateFormat'] : was.dateFormat, pageNumbers: v.pageNumbers === 'true' };
+  const out: NotesHF = { ...was, header: v.header, footer: v.footer, date: v.date === 'true', dateFormat: picked || !was.dateFormat ? v.dateFormat as NotesHF['dateFormat'] : was.dateFormat, pageNumbers: v.pageNumbers === 'true' };
   // a header or footer turned off in Header & Footer stays off, unless its text is changed here
   if (!out.header.trim() || out.header !== was.header) delete out.headerOff;
   if (!out.footer.trim() || out.footer !== was.footer) delete out.footerOff;

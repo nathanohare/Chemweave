@@ -1,4 +1,4 @@
-Fixed: Slides: emptying the Duration, Delay or Amount box on the Animations tab, or the After box on the Transitions tab, leaves it as it was, instead of making the animation instant, its delay, turn or transparency 0, or turning After off.
+Fixed: Slides: emptying the Duration, Delay or Amount box on the Animations tab leaves it as it was, instead of making the animation instant or its delay, turn or transparency 0.
 Fixed: Slides: Fly Out's Effect Options list its directions as To Bottom, To Left, To Right and To Top, and the Wipe exit effect's tooltip no longer says the objects are uncovered.
 Fixed: Animate Reaction: Insert on Slide on a computer with no video encoder says the clip is being made as an animated GIF, not that it was already added, and the Width box's tooltip says it sets the MP4 too.
 Fixed: Slides: the tooltip of the Font group's corner button names what Font settings holds (Change Case, character spacing and kerning, and text effects).
