@@ -1,4 +1,4 @@
-Fixed: Smart Scheme: Resizing a scheme that has no look of its own now keeps its arrow lengths and gaps when it is laid out again, instead of snapping them back.
+Fixed: Smart Scheme: Resizing a scheme now keeps its arrow lengths and gaps, the drawing style's own gap below the arrows included, when it is laid out again, instead of snapping them back, also when its format sets only some of its look.
 Fixed: Smart Scheme: The format window and Use Drawing Style give arrow heads the drawing style's head length.
 Fixed: Curved arrows: The message about arrows into a bond that can't be read now names partial, dative, hydrogen and ionic bonds, not hapto bonds.
 Fixed: Curved arrows: The message for a bond without enough electrons is in plainer words.

@@ -78,6 +78,34 @@ describe('Smart Scheme sizes and looks', () => {
     plain.forEach((len, i) => expect(len).toBeCloseTo(reference[i], 1));
   });
 
+  it('Smart Scheme sizes and looks ▸ resizing a scheme whose format sets only its text size keeps its spacing at the next layout', () => {
+    // as above, with a format that sets the conditions' size and no spacing: the spacing still
+    // follows the drawing at the old size unless the resize writes it out
+    const resizedAndLaidOut = (explicit: boolean) => {
+      const { doc, m, id } = line();
+      const d = formatDefaults(doc);
+      doc.edit('format', () => { formatSmart(doc, m, id, explicit ? { textSize: 9, arrowLength: d.arrowLength, structGap: d.structGap, textGap: d.textGap } : { textSize: 9 }); });
+      const s0 = doc.shapes.get(id)!;
+      doc.edit('resize', () => { expect(resizeSmart(doc, m, id, (s0.x2 - s0.x1) * 1.5, (s0.y2 - s0.y1) * 1.5)).toBe(true); });
+      doc.edit('arrange', () => { arrangeSmart(doc, m, id); });
+      return arrowLengths(doc);
+    };
+    const reference = resizedAndLaidOut(true), partial = resizedAndLaidOut(false);
+    partial.forEach((len, i) => expect(len).toBeCloseTo(reference[i], 1));
+  });
+
+  it('Smart Scheme sizes and looks ▸ resizing keeps a drawing style\'s own gap below the arrows apart from the gap above', async () => {
+    const { formatPrefs } = await later('chem/smart-format');
+    const { doc, m, id } = line();
+    doc.style = { ...doc.style, scheme: { ...doc.style.scheme, textGap: 4, textGapBelow: 10 } };
+    const s0 = doc.shapes.get(id)!;
+    const k = 1.5;
+    doc.edit('resize', () => { expect(resizeSmart(doc, m, id, (s0.x2 - s0.x1) * k, (s0.y2 - s0.y1) * k)).toBe(true); });
+    const prefs = formatPrefs(doc, doc.shapes.get(id)!.smart?.fmt);
+    expect(prefs?.textGap).toBeCloseTo(4 * k, 1);
+    expect(prefs?.textGapBelow).toBeCloseTo(10 * k, 1);
+  });
+
   it('Smart Scheme sizes and looks ▸ the format window and Use Drawing Style give an arrow head the style head length', () => {
     const { doc, m, id } = line();
     doc.style = { ...doc.style, arrowHeadLength: 14 };

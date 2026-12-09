@@ -20,7 +20,7 @@ import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type Arra
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
@@ -1586,14 +1586,19 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
   };
   let nextSmart: SmartData | undefined;
   {
-    // A scheme with no format of its own spaces itself by the drawing's style and settings, which
-    // the next layout would read at their old size, so the scaled values are written out.
+    // Spacing the scheme doesn't set itself follows the drawing's style and settings, which the
+    // next layout would read at their old size, so it is written out, scaled (with or without a
+    // format of its own). A drawing style's own gap below the arrows is kept apart from the gap
+    // above, and isn't written when it only follows it.
     const fmt: SmartFormat = { ...s.smart.fmt };
-    if (!s.smart.fmt) {
-      const d = formatDefaults(doc);
-      fmt.arrowLength = d.arrowLength; fmt.structGap = d.structGap; fmt.textGap = d.textGap;
+    const d = formatDefaults(doc);
+    const ownBelow = prefsOf(doc).textGapBelow;
+    for (const key of SPACING_FORMAT) {
+      if (fmt[key] !== undefined) continue;
+      if (key === 'textGapBelow' && (s.smart.fmt?.textGap !== undefined || ownBelow === null || ownBelow === undefined)) continue;
+      fmt[key] = d[key];
     }
-    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const) {
+    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }
     nextSmart = { ...s.smart, fmt: cleanFormat(fmt) };

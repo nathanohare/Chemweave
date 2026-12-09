@@ -87,6 +87,8 @@ export function toggleSmartFormat(anchor: HTMLElement, o: FormatPopOptions): voi
       delete box.dataset.pending;
       const v = Number(box.value);
       if (box.value.trim() === '' || !isFinite(v) || v < 0 || (v === 0 && NONZERO_FORMAT.has(key))) { delete fmt[key]; box.value = ''; } else fmt[key] = Math.min(500, v);
+      // (the one arrow-to-text gap set here is for the text above and below: a gap below kept by a resize goes)
+      if (key === 'textGap') delete fmt.textGapBelow;
       changed();
     });
     const unit = document.createElement('i');
