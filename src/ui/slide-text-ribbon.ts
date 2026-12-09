@@ -93,11 +93,14 @@ export class SlideTextRibbon {
       hooks.refocus();
       this.refresh();
     };
-    for (const b of root.querySelectorAll<HTMLButtonElement>('[data-sl-fmt]')) {
-      // keep the caret (and the selection) in the text while clicking
-      b.addEventListener('mousedown', (e) => e.preventDefault());
-      b.addEventListener('click', () => run(FORMATS[b.dataset.slFmt!]));
-    }
+    // (heard on the ribbon, so a copy of a button in a group of your own runs as the button does)
+    const fmtButton = (e: Event) => (e.target as Element | null)?.closest?.<HTMLButtonElement>('button[data-sl-fmt]') ?? null;
+    // keep the caret (and the selection) in the text while clicking
+    root.addEventListener('mousedown', (e) => { if (fmtButton(e)) e.preventDefault(); });
+    root.addEventListener('click', (e) => {
+      const k = fmtButton(e)?.dataset.slFmt;
+      if (k && Object.prototype.hasOwnProperty.call(FORMATS, k)) run(FORMATS[k]);
+    });
     const field = (el: HTMLInputElement, apply: () => void) => {
       // Esc puts the box back and gives the keyboard to the text: the box losing it then must not apply what was typed
       el.addEventListener('focus', () => { if (this.cancelled === el) this.cancelled = null; });
@@ -187,9 +190,11 @@ export class SlideTextRibbon {
     const look = this.hooks.look();
     const s = look?.style ?? {};
     const press = (id: string, on: boolean) => {
-      const b = this.root.querySelector(`[data-sl-fmt="${id}"]`);
-      b?.setAttribute('aria-pressed', String(on));
-      b?.classList.toggle('on', on);
+      // (every button for it: a copy in a group of your own too, wherever it sits)
+      for (const b of this.root.querySelectorAll(`[data-sl-fmt="${id}"]`)) {
+        b.setAttribute('aria-pressed', String(on));
+        b.classList.toggle('on', on);
+      }
     };
     for (const k of ['bold', 'italic', 'underline', 'sub', 'sup', 'formula', 'strike'] as const) press(k, !!look && !!s[k]);
     for (const j of ['left', 'center', 'right'] as const) press(`align-${j}`, look?.align === j);
@@ -210,14 +215,18 @@ export class SlideTextRibbon {
     this.fit.value = box?.fit ?? 'grow';
     // a placeholder's AutoFit is the slide master's
     this.fit.disabled = !!box?.ph;
+    const idle = new Set<HTMLElement>();
     for (const g of this.root.querySelectorAll<HTMLElement>('[data-sl-text]')) {
       g.classList.toggle('rb-idle', !look);
-      // greyed out with no text to act on, as the screen says (a click still says why): screen readers
-      // hear them as unavailable too. Only what this sets is taken off again.
-      for (const c of g.querySelectorAll<HTMLElement>('button, select, input')) {
-        if (!look && !c.hasAttribute('aria-disabled')) { c.setAttribute('aria-disabled', 'true'); this.idleOff.add(c); }
-        else if (look && this.idleOff.has(c)) { c.removeAttribute('aria-disabled'); this.idleOff.delete(c); }
-      }
+      for (const c of g.querySelectorAll<HTMLElement>('button, select, input')) idle.add(c);
+    }
+    // (a copy of a format button in a group of your own too)
+    for (const c of this.root.querySelectorAll<HTMLElement>('button[data-sl-fmt]')) idle.add(c);
+    // greyed out with no text to act on, as the screen says (a click still says why): screen readers
+    // hear them as unavailable too. Only what this sets is taken off again.
+    for (const c of idle) {
+      if (!look && !c.hasAttribute('aria-disabled')) { c.setAttribute('aria-disabled', 'true'); this.idleOff.add(c); }
+      else if (look && this.idleOff.has(c)) { c.removeAttribute('aria-disabled'); this.idleOff.delete(c); }
     }
   }
 }

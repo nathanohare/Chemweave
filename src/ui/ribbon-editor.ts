@@ -98,6 +98,8 @@ export class RibbonEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe rbe';
     d.setAttribute('aria-label', 'Customize the Ribbon');
+    // (every change is kept as it is made: a click outside closes it with nothing to discard)
+    d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
       <h2>Customize the Ribbon</h2>
       <div class="tbe-cols">
@@ -291,7 +293,12 @@ export class RibbonEditor {
     t.addEventListener('keydown', (e) => {
       const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
       const order = tabOrder(this.info().plan, this.prefs());
-      if (step && (e.ctrlKey || e.altKey)) { e.preventDefault(); this.change((p) => ({ ...p, tabs: moved(order, i, Math.max(0, i + step)) })); this.els.tabs.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus(); }
+      if (step && (e.ctrlKey || e.altKey)) {
+        e.preventDefault();
+        // (at either end nothing moves: no step for Undo to take back)
+        const j = Math.max(0, Math.min(order.length - 1, i + step));
+        if (j !== i) { this.change((p) => ({ ...p, tabs: moved(order, i, j) })); this.els.tabs.querySelector<HTMLElement>(`[data-key="${key}"]`)?.focus(); }
+      }
       else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.tab = key; this.group = null; this.draw(); }
     });
     return t;

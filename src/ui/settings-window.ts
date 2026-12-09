@@ -188,11 +188,17 @@ export class SettingsWindow {
     }, true);
     this.search.addEventListener('input', () => {
       const found = this.fillList();
-      if (found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
+      // (a page with changes not yet applied stays while typing: Enter or a click on a page leaves it,
+      // asking about them first, rather than a question popping up in the middle of a word)
+      if (found.length && !found.some((p) => p.id === this.page) && !this.dirty()) void this.go(found[0].id);
       else this.highlightSearch();
     });
     this.search.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus(); }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const found = findPages(this.pages, this.search.value);
+      if (this.search.value.trim() && found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
+      else this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
     });
     // a page's own Save (or the bar's Apply, which presses it) applies it: note how things stood first
     this.pane.addEventListener('submit', () => {

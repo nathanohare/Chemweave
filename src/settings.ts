@@ -303,7 +303,7 @@ export interface Settings {
   cursorAids: CursorAidPrefs;
   /** η³ and larger ligands on a metal drawn delocalized (a circle in the ring, an arc over an allyl). */
   haptoDelocalized: boolean;
-  /** Settings ▸ Preferences ▸ Electron Counting Method: which column of the metal complex's electron count to show. */
+  /** Settings ▸ Analysis ▸ Electron counting: which column of the metal complex's electron count to show. */
   electronMethod: ElectronMethod;
   /** The web version has been moved to its newer starting look (Dark Gray, Simplified ribbon), once. */
   webLook: 0 | 1 | 2;

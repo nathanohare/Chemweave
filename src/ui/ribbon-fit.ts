@@ -308,23 +308,42 @@ function holdHeight(ribbon: HTMLElement): () => void {
   };
 }
 
+/** Watches the ribbons' and their rows' widths. */
+let sized: ResizeObserver | null = null;
+
+/** Watch one ribbon: its width, its rows' widths, and its groups shown or hidden. */
+function observeRibbon(r: HTMLElement): void {
+  sized?.observe(r);
+  for (const g of r.querySelectorAll<HTMLElement>('.rb-group')) if (g.parentElement) sized?.observe(g.parentElement);
+  shown?.observe(r, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+}
+
+/**
+ * A ribbon made after start-up (SI Project's, when that mode first opens): watched and fitted as
+ * the others are, with its ▴ button. Before watchRibbons runs it is left for watchRibbons to find.
+ */
+export function registerRibbon(el: HTMLElement): void {
+  if (!sized) return;
+  observeRibbon(el);
+  addCollapseButtons();
+  fitRibbons();
+}
+
 /** Keep the ribbons fitted: on resizing, on picking a ribbon tab, and when a ribbon or panel comes into view. */
 export function watchRibbons(collapseChanged: (on: boolean) => void = () => {}): void {
   onCollapse = collapseChanged;
   addCollapseButtons();
   setRibbonCollapsed(collapsed);
   const widths = new WeakMap<Element, number>();
-  const ro = new ResizeObserver((entries) => {
+  sized = new ResizeObserver((entries) => {
     // only a change of width matters: folding groups changes the height, which must not start it again
     if (entries.some((e) => widths.get(e.target) !== Math.round(e.contentRect.width))) fitRibbons();
     for (const e of entries) widths.set(e.target, Math.round(e.contentRect.width));
   });
-  for (const r of document.querySelectorAll('.ribbon')) ro.observe(r);
-  for (const row of rows()) ro.observe(row);
   // a group that shows only some of the time (Keyframes, on a canvas slide) widens the row without
   // changing the window's width: fit again, or the groups at the right end run off the edge
   shown = new MutationObserver((recs) => { if (reshaped(recs)) fitRibbons(); });
-  for (const r of document.querySelectorAll('.ribbon')) shown.observe(r, { subtree: true, attributes: true, attributeFilter: ['hidden'], attributeOldValue: true });
+  for (const r of document.querySelectorAll<HTMLElement>('.ribbon')) observeRibbon(r);
   document.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
     if (t.closest?.('.rb-tabs')) fitRibbons();

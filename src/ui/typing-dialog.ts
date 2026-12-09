@@ -199,14 +199,14 @@ export class TypingDialog {
 
   private syncSubgroups(): void {
     const checkOn = this.chemCheck.checked;
-    this.checkSubWrap.classList.toggle('is-disabled', !checkOn);
+    this.checkSubWrap.classList.toggle('ty-dim', !checkOn);
     for (const box of this.checkBoxes.values()) box.disabled = !checkOn;
     const autoOn = this.chem.checked;
-    this.autoSubWrap.classList.toggle('is-disabled', !autoOn);
+    this.autoSubWrap.classList.toggle('ty-dim', !autoOn);
     for (const box of this.autoBoxes.values()) box.disabled = !autoOn;
     if (this.supR && this.supRText && this.supRTextRow) {
       const rOn = this.supR.checked;
-      this.supRTextRow.classList.toggle('is-disabled', !rOn);
+      this.supRTextRow.classList.toggle('ty-dim', !rOn);
       this.supRText.disabled = !rOn;
     }
   }

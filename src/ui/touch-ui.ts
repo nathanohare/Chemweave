@@ -131,7 +131,8 @@ function buildKeypad(h: TouchUiHost): HTMLElement {
   close.className = 'pad-close';
   close.textContent = '×';
   close.title = 'Hide the keypad (View ▸ Window and Colors ▸ Touch Mode ▸ Atom Keypad shows it again)';
-  close.addEventListener('click', () => { pad.dataset.closed = '1'; pad.hidden = true; });
+  // (the host hears of it, so View's Atom Keypad item is unchecked as it is from the menu)
+  close.addEventListener('click', () => { pad.dataset.closed = '1'; pad.hidden = true; h.changed?.(touchOn()); });
   pad.append(close);
   return pad;
 }

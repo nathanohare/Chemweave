@@ -55,7 +55,9 @@ export class StylesPane {
       if (p) this.host.modify(p.kind, p.id);
     });
     this.del = button('Delete', 'Delete a custom style: its paragraphs revert to Normal and character-styled text reverts to paragraph formatting', () => {
-      if (this.picked) this.host.remove(this.picked.kind, this.picked.id);
+      // (as Modify: the style clicked, else the one the caret is in, which the list highlights)
+      const p = this.picked ?? this.current();
+      if (p) this.host.remove(p.kind, p.id);
     });
     button('Clear Character Style', 'Remove the character style from the selected text (Word’s Default Paragraph Font)', () => this.host.applyChar(null));
     const pv = document.createElement('label');
@@ -143,6 +145,8 @@ export class StylesPane {
         this.pickedAt = this.host.doc()?.at;
         if (kind === 'para') this.host.applyPara(id);
         else this.host.applyChar(id);
+        // (a click that changes nothing in the text, so no refresh follows, still sets Delete and Modify)
+        this.setButtons();
       });
       b.addEventListener('dblclick', () => this.host.modify(kind, id));
       this.list.append(b);
@@ -154,10 +158,16 @@ export class StylesPane {
     head('Character styles');
     const cs = charStylesOf(d.t);
     for (const id of Object.keys(cs)) item('char', id, cs[id].name, cs[id], id === charId);
-    const p = this.picked;
-    const deletable = !!p && (p.kind === 'para' ? !STANDARD_STYLES.has(p.id) && !!d.t.styles[p.id] : !!cs[p.id]?.custom);
+    this.setButtons();
+  }
+
+  /** Delete and Modify act on the style clicked, else on the one the caret is in: on only when there is one (Delete: one made here). */
+  private setButtons(): void {
+    const d = this.host.doc();
+    const p = this.picked ?? this.current();
+    const deletable = !!d && !!p && (p.kind === 'para' ? !STANDARD_STYLES.has(p.id) && !!d.t.styles[p.id] : !!charStylesOf(d.t)[p.id]?.custom);
     this.del.disabled = !deletable;
-    this.mod.disabled = !p && !this.current();
+    this.mod.disabled = !p;
   }
 }
 
