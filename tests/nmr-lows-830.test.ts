@@ -312,13 +312,68 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
     expect(readQmOutput(same, 'x.log')!.free).toBeCloseTo(-154.93, 6);
   });
 
+  // a benzene ring (C–C 1.39 Å) with C–H 1.09 and C–F 1.35 Å outward (textbook bond lengths), F on
+  // the ring carbons given: 1,2 (ortho) or 1,4 (para) difluorobenzene, both C6H4F2
+  const difluoro = (f: number[]): [number, number, number, number][] => [0, 1, 2, 3, 4, 5].flatMap((k) => {
+    const t = (k * Math.PI) / 3, out = f.includes(k) ? 1.35 : 1.09;
+    return [[6, 1.39 * Math.cos(t), 1.39 * Math.sin(t), 0], [f.includes(k) ? 9 : 1, (1.39 + out) * Math.cos(t), (1.39 + out) * Math.sin(t), 0]] as [number, number, number, number][];
+  });
+  const sp = ' SCF Done:  E(RB3LYP) =  -430.0500000     A.U. after    9 cycles';
+  const opt = [' SCF Done:  E(RB3LYP) =  -430.0000000     A.U. after    9 cycles', ' Sum of electronic and thermal Enthalpies=           -429.900000', ' Sum of electronic and thermal Free Energies=        -429.930000'];
+  it('isomers whose atoms have the same kinds of neighbors (o- and p-difluorobenzene) are two molecules', () => {
+    const log = [
+      gJob('#p opt freq b3lyp/6-31g(d)', [...orientation(difluoro([0, 1])), ...opt], true),
+      gJob('#p b3lyp/6-311+g(d,p) geom=check', [...orientation(difluoro([0, 3])), sp]),
+    ].join('\n');
+    const r = readQmOutput(log, 'x.log')!;
+    expect(r.free).toBeNull();
+    expect(r.note).toMatch(/Job 1 of the log is on another molecule/);
+  });
+  it('a partial bond a little either side of the bond cutoff in two jobs is the same molecule', () => {
+    // an SN2 transition state, [Cl···CH3···Cl]−: C–Cl 2.25 Å in one job and 2.21 Å in the next, either
+    // side of the C–Cl cutoff (covalent radii 0.76 + 1.02, plus 0.45 Å = 2.23 Å); planar CH3, C–H 1.07 Å
+    const ts = (cl: number): [number, number, number, number][] => [[6, 0, 0, 0], [17, cl, 0, 0], [17, -cl, 0, 0],
+      [1, 0, 1.07, 0], [1, 0, -0.535, 0.927], [1, 0, -0.535, -0.927]];
+    const log = [
+      gJob('#p opt=ts freq b3lyp/6-31g(d)', [...orientation(ts(2.25)), ...opt], true),
+      gJob('#p b3lyp/6-311+g(d,p) geom=check', [...orientation(ts(2.21)), sp]),
+    ].join('\n');
+    const r = readQmOutput(log, 'x.log')!;
+    expect(r.free).toBeCloseTo(-429.93, 6);
+    expect(r.note ?? '').not.toMatch(/another molecule/);
+  });
+  it('a broken last job of a log that stopped early does not make the good jobs another molecule; most jobs choose the bonds', () => {
+    // (ethanol with its O 2.6 Å from its C: a clear break)
+    const broken = ETHANOL.map(([z, x, y, w], i) => (i === 2 || i === 8 ? [z, x + 1.2, y + 1.2, w] : [z, x, y, w]) as [number, number, number, number]);
+    const stopped = [
+      gJob('#p opt freq b3lyp/6-31g(d)', [...orientation(ETHANOL), ' SCF Done:  E(RB3LYP) =  -155.0000000     A.U. after    9 cycles', ...thermal], true),
+      [' ----------------------------------------------------------------------', ' #p b3lyp/6-311+g(d,p) geom=check',
+        ' ----------------------------------------------------------------------', ...orientation(broken)].join('\n'),
+    ].join('\n');
+    const r = readQmOutput(stopped, 'x.log')!;
+    expect(r.free).toBeCloseTo(-154.93, 6);
+    expect(r.note ?? '').not.toMatch(/another molecule/);
+    // two jobs on ethanol and a finished last one on dimethyl ether: the ethanol jobs are kept
+    const most = [
+      gJob('#p opt freq b3lyp/6-31g(d)', [...orientation(ETHANOL), ' SCF Done:  E(RB3LYP) =  -155.0000000     A.U. after    9 cycles', ...thermal], true),
+      gJob('#p b3lyp/6-311+g(d,p) geom=check', [...orientation(ETHANOL), ' SCF Done:  E(RB3LYP) =  -155.0500000     A.U. after    9 cycles']),
+      gJob('#p b3lyp/6-311+g(d,p)', [...orientation(DME), ' SCF Done:  E(RB3LYP) =  -155.0600000     A.U. after    9 cycles']),
+    ].join('\n');
+    const m = readQmOutput(most, 'x.log')!;
+    expect(m.scf).toBeCloseTo(-155.05, 6);
+    expect(m.free).toBeCloseTo(-154.93, 6);
+    expect(m.note).toMatch(/Job 3 of the log is on another molecule/);
+  });
+
   const WATER: [number, number, number, number][] = [[8, 0, 0, 0.117], [1, 0, 0.757, -0.469], [1, 0, -0.757, -0.469]];
   const METHANE: [number, number, number, number][] = [[6, 0, 0, 0], [1, 0.63, 0.63, 0.63], [1, -0.63, -0.63, 0.63], [1, -0.63, 0.63, -0.63], [1, 0.63, -0.63, -0.63]];
   const cbs = [' CBS-QB3 (0 K)=          -76.337396 CBS-QB3 Energy=          -76.334561', ' CBS-QB3 Enthalpy=       -76.333617 CBS-QB3 Free Energy=     -76.355045'];
   it('a composite job followed by a --Link1-- job is two jobs: no composite energy with the other job\'s geometry', () => {
     // a --Link1-- job on another molecule: the energy and the geometry both from that job, and a note
+    // (Gaussian announces a --Link1-- job after the one before it ends)
+    const link1 = ' Link1:  Proceeding to internal job step number  2.';
     const other = [
-      gJob('#p cbs-qb3', [...orientation(WATER), ' SCF Done:  E(RB3LYP) =  -76.4000000     A.U. after    9 cycles', ...cbs], true),
+      gJob('#p cbs-qb3', [...orientation(WATER), ' SCF Done:  E(RB3LYP) =  -76.4000000     A.U. after    9 cycles', ...cbs], true), link1,
       gJob('#p b3lyp/6-31g(d)', [...orientation(METHANE), ' SCF Done:  E(RB3LYP) =  -40.5000000     A.U. after    9 cycles']),
     ].join('\n');
     const r = readQmOutput(other, 'h2o.log')!;
@@ -327,7 +382,7 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
     expect(r.note).toMatch(/Job 1 of the log is on another molecule/);
     // a --Link1-- job on the same molecule: the composite's own energies are kept
     const same = [
-      gJob('#p cbs-qb3', [...orientation(WATER), ' SCF Done:  E(RB3LYP) =  -76.4000000     A.U. after    9 cycles', ...cbs], true),
+      gJob('#p cbs-qb3', [...orientation(WATER), ' SCF Done:  E(RB3LYP) =  -76.4000000     A.U. after    9 cycles', ...cbs], true), link1,
       gJob('#p b3lyp/6-31g(d) pop=nbo geom=check', [...orientation(WATER), ' SCF Done:  E(RB3LYP) =  -76.4089533     A.U. after    1 cycles']),
     ].join('\n');
     const w = readQmOutput(same, 'h2o.log')!;
@@ -348,6 +403,24 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
     expect(r.scf).toBeCloseTo(-76.337396, 6);
     expect(r.note).toBeUndefined();
   });
+  it('a composite step after a Normal termination of its own stays with its job; only a --Link1-- job is split off', () => {
+    // a step whose route Gaussian wrote (Geom=AllCheck Guess=TCheck), after a Normal termination and
+    // the step's announcement, and a route after a Normal termination with no announcement
+    const step = (route: string, announce: boolean) => [
+      ' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.',
+      ' ----------------------------------------------------------------------', ' #p cbs-qb3',
+      ' ----------------------------------------------------------------------', ...orientation(WATER),
+      ' SCF Done:  E(RB3LYP) =  -76.4000000     A.U. after    9 cycles',
+      ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.', ...(announce ? [' Link1:  Proceeding to internal job step number  2.'] : []),
+      ' ----------------------------------------------------------------------', ` ${route}`,
+      ' ----------------------------------------------------------------------', ...orientation(METHANE), ...cbs,
+      ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'].join('\n');
+    for (const log of [step('#P Geom=AllCheck Guess=TCheck SCRF=Check RMP2(Full)/CBSB3', true), step('#P RMP2(Full)/CBSB3', false)]) {
+      const r = readQmOutput(log, 'h2o.log')!;
+      expect(r.scf).toBeCloseTo(-76.337396, 6);
+      expect(r.note ?? '').not.toMatch(/another molecule/);
+    }
+  });
 
   it('an ORCA job that names only a new basis set is labeled with that basis', () => {
     const out = [
@@ -366,13 +439,31 @@ describe('Energy diagrams ▸ Gaussian and ORCA logs', () => {
     expect(r.theory).toBe(orcaTheory(['! B3LYP D3BJ def2-TZVP']));
     expect(r.theory).toContain('TZVP');
   });
+  it('an ORCA job that names only a dispersion correction is labeled with it and the method and basis before it', () => {
+    const out = [
+      '                                 * O   R   C   A *',
+      '|  1> ! B3LYP def2-SVP Opt',
+      '|  2> * xyz 0 1',
+      '|  3> $new_job',
+      '|  4> ! D3BJ',
+      'FINAL SINGLE POINT ENERGY      -76.300000000000',
+      '                         $$$$$$$$$$$$$$$$  JOB NUMBER  2 $$$$$$$$$$$$$$',
+      'FINAL SINGLE POINT ENERGY      -76.400000000000',
+      '                             ****ORCA TERMINATED NORMALLY****',
+    ].join('\n');
+    expect(readQmOutput(out, 'w.out')!.theory).toBe(orcaTheory(['! B3LYP D3BJ def2-SVP']));
+  });
 });
 
 // ---------------------------------------------------------------- Analysis panel ▸ ions
 
 describe('Analysis panel ▸ ions', () => {
-  // ethanol-18O, CH3CH2[18OH]: C2H6O with its O labeled (counts added up by hand)
-  const ethanol18 = (smiles = 'CC[18OH]') => ({ formula: 'C2H6O', exact: 48.0480, mw: 48.07, charge: 0, smiles, labeled: smiles.includes('['), props: { counts: { C: 2, H: 6, O: 1 } } }) as unknown as FragmentResult;
+  // ethanol-18O, CH3CH2[18OH]: C2H6O with its O labeled (counts added up by hand). Atomic masses from
+  // "The AME 2020 atomic mass evaluation (II). Tables, graphs and references", Chinese Physics C 45,
+  // 030003 (2021), doi:10.1088/1674-1137/abddaf: 1H 1.00782503223 u, 18O 17.99915961286 u, 12C 12 u;
+  // electron 0.000548579909065 u (CODATA 2018). Exact mass 24 + 6 × 1.00782503223 + 17.99915961286
+  // = 48.04610980624 u.
+  const ethanol18 = (smiles = 'CC[18OH]') => ({ formula: 'C2H6O', exact: 48.04610980624, mw: 48.07, charge: 0, smiles, labeled: smiles.includes('['), props: { counts: { C: 2, H: 6, O: 1 } } }) as unknown as FragmentResult;
   it('[M+H-H2[18O]]+ of an 18O-labeled alcohol is made: C2H5, the labeled O lost with the water', () => {
     const counts = new Map([['C', 2], ['H', 6], ['O', 1]]);
     const lab = labeledIon(counts, parseAdduct('[M+H-H2[18O]]+'), 'CC[18OH]')!;
@@ -381,6 +472,11 @@ describe('Analysis panel ▸ ions', () => {
     const ion = ionInfo(ethanol18(), '[M+H-H2[18O]]+');
     expect(ion).not.toBeNull();
     expect(ion!.formula).toBe('C2H5');
+    // m/z = 48.04610980624 + 1.00782503223 − 0.000548579909065 − (2 × 1.00782503223 + 17.99915961286)
+    // = 29.0385766 (C2H5+: 24 + 5 × 1.00782503223 − 0.000548579909065); the 18O the adduct names is
+    // weighed once, not taken off again as a labeled loss
+    expect(lab.loss).toBeCloseTo(0, 6);
+    expect(ion!.mz).toBeCloseTo(29.0385766, 4);
   });
   it('an unlabeled alcohol has no [18O] to lose', () => {
     expect(labeledIon(new Map([['C', 2], ['H', 6], ['O', 1]]), parseAdduct('[M+H-H2[18O]]+'), 'CCO')).toBeNull();

@@ -307,10 +307,25 @@ function gaussianJobs(text: string): string[] {
   let use = starts;
   if (compositeMethod(gaussianRoute(text).replace(ROUTE_HASH, ''))) {
     // a composite method's own steps stay one job however their routes read; a --Link1-- job after
-    // it (which starts after the composite's Normal termination) is a job of its own, so its
-    // geometry is never taken for the composite's
+    // it is a job of its own, so its geometry is never taken for the composite's. The log marks such
+    // a job: the job before it ends ("Normal termination"), Gaussian announces the next ("Link1:
+    // Proceeding to internal job step number 2."), and its route is the input's, not one Gaussian
+    // wrote for a step of its own (those read "Geom=AllCheck Guess=TCheck"). One forward pass: each
+    // search starts where the last one ended, so a long log is read once.
     use = [starts[0]];
-    for (const at of starts.slice(1)) if (text.lastIndexOf('Normal termination of Gaussian', at) > use[use.length - 1]) use.push(at);
+    const nextMark = (from: number): number => {
+      const end = text.indexOf('Normal termination of Gaussian', from);
+      return end < 0 ? -1 : text.indexOf('Proceeding to internal job step', end);
+    };
+    let mark = nextMark(starts[0]);
+    for (const at of starts.slice(1)) {
+      if (mark < 0) break;
+      if (mark > at) continue;
+      const eol = text.indexOf('\n', at);
+      // (a step's route uses up the mark before it: the next job needs one of its own)
+      if (!/Guess=TCheck/i.test(text.slice(at, eol < 0 ? text.length : eol))) use.push(at);
+      mark = nextMark(at);
+    }
     if (use.length < 2) return [text];
   }
   return use.map((at, i) => text.slice(i ? at : 0, use[i + 1] ?? text.length));
@@ -320,7 +335,10 @@ function gaussianJobs(text: string): string[] {
 function readGaussian(text: string, name: string): QmResult {
   const jobs = gaussianJobs(text);
   if (jobs.length < 2) return readGaussianJob(text, name);
-  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !gaussianFinished(text));
+  // (the last job stopped early when it has no Normal termination of its own, though an earlier
+  // job's may be near the log's end; only its end is searched, as in gaussianFinished)
+  const last = jobs[jobs.length - 1];
+  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !gaussianFinished(text), !last.slice(-4000).includes('Normal termination of Gaussian'));
 }
 
 /**
@@ -344,18 +362,22 @@ const formulaKey = (atoms: QmAtom[]): string => {
   return [...n].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([el, c]) => `${el}${c}`).join(' ');
 };
 
+/** How far (Å) past the two covalent radii a bond may be, as for a CIF's bonds (crystal.ts). */
+const BOND_SLACK = 0.45;
+/** How near (Å) the bond cutoff a pair is when it may be bonded or not: a partial bond (an SN2
+ *  transition state's C···Cl) a little either side of it in two jobs is no difference. */
+const EITHER = 0.15;
+
 /**
- * A geometry's bonding as a key: each atom's element with its bonded neighbours' elements, sorted,
- * so two isomers (ethanol and dimethyl ether, C2H6O both) differ while the same molecule at two
- * levels of theory doesn't. Bonded: closer than the two covalent radii (Cordero et al., "Covalent
- * radii revisited", Dalton Trans. 2008, 2832, doi:10.1039/b801115j) plus 0.45 Å, as for a CIF's
- * bonds (crystal.ts). Atoms are binned in cells as wide as the longest bond, so a big molecule's
- * pairs aren't all compared.
+ * The pairs of atoms of a geometry near enough to be bonded: [i, j, how far past the bond cutoff
+ * (Å, negative inside it)], for those within EITHER past it. The cutoff is the two covalent radii
+ * ("Covalent radii revisited", Dalton Trans. 2008, 2832-2838, doi:10.1039/b801115j) plus BOND_SLACK.
+ * Atoms are binned in cells as wide as the longest pair, so a big molecule's pairs aren't all compared.
  */
-const bondingKey = (atoms: QmAtom[]): string => {
+function closePairs(atoms: QmAtom[]): [number, number, number][] {
   const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
   let cell = 0;
-  for (const a of atoms) cell = Math.max(cell, 2 * r(a.el) + 0.45);
+  for (const a of atoms) cell = Math.max(cell, 2 * r(a.el) + BOND_SLACK + EITHER);
   const bins = new Map<string, number[]>();
   const at = (x: number) => Math.floor(x / cell);
   atoms.forEach((a, i) => {
@@ -363,20 +385,50 @@ const bondingKey = (atoms: QmAtom[]): string => {
     const b = bins.get(k);
     if (b) b.push(i); else bins.set(k, [i]);
   });
-  const nb: string[][] = atoms.map(() => []);
+  const out: [number, number, number][] = [];
   atoms.forEach((a, i) => {
     const [cx, cy, cz] = [at(a.x), at(a.y), at(a.z)];
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
       for (const j of bins.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
         if (j <= i) continue;
         const b = atoms[j];
-        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        if (d > 0.1 && d <= r(a.el) + r(b.el) + 0.45) { nb[i].push(b.el); nb[j].push(a.el); }
+        const past = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) - (r(a.el) + r(b.el) + BOND_SLACK);
+        if (past <= EITHER && past > 0.1 - (r(a.el) + r(b.el) + BOND_SLACK)) out.push([i, j, past]);
       }
     }
   });
-  return atoms.map((a, i) => `${a.el}(${nb[i].sort().join(',')})`).sort().join(' ');
-};
+  return out;
+}
+
+/**
+ * Whether two geometries of one formula are the same molecule: the same bonds, compared as graphs
+ * (atom order aside) by three rounds of Weisfeiler-Lehman refinement, so isomers whose atoms have
+ * the same kinds of neighbors (o-, m- and p-xylene; 2- and 3-methylpentane) still differ. A pair
+ * within EITHER of the cutoff may be bonded or not, so they are the same when the bonds agree with
+ * the cutoff taken at its least, its value or its most: only a clear difference in bonding counts.
+ */
+function sameBonding(a: QmAtom[], pa: [number, number, number][], b: QmAtom[], pb: [number, number, number][]): boolean {
+  if (a.length !== b.length) return false;
+  for (const cut of [-EITHER, 0, EITHER]) {
+    // (one dictionary for both, so a label means the same in each)
+    const ids = new Map<string, number>();
+    const id = (t: string) => { let k = ids.get(t); if (k === undefined) ids.set(t, k = ids.size); return k; };
+    const graph = (atoms: QmAtom[], pairs: [number, number, number][]) => {
+      const nb: number[][] = atoms.map(() => []);
+      for (const [i, j, past] of pairs) if (past <= cut) { nb[i].push(j); nb[j].push(i); }
+      return { nb, lab: atoms.map((x) => id(x.el)) };
+    };
+    const ga = graph(a, pa), gb = graph(b, pb);
+    let differ = false;
+    for (let round = 0; round < 3 && !differ; round++) {
+      for (const g of [ga, gb]) g.lab = g.nb.map((n, i) => id(`${g.lab[i]}(${n.map((j) => g.lab[j]).sort((x, y) => x - y).join(',')})`));
+      const key = (g: { lab: number[] }) => [...g.lab].sort((x, y) => x - y).join(' ');
+      differ = key(ga) !== key(gb);
+    }
+    if (!differ) return true;
+  }
+  return false;
+}
 
 /**
  * The jobs of one output (Gaussian --Link1--, ORCA $new_job) made into one result. With several
@@ -386,13 +438,24 @@ const bondingKey = (atoms: QmAtom[]): string => {
  * When the numbers come from two levels, the level reads "energy level//frequency level"
  * and a note names the source jobs. Jobs on another molecule are left out and named in the note.
  */
-function combineJobs(all: QmResult[], unfinished: boolean): QmResult {
-  const refAtoms = [...all].reverse().find((p) => p.atoms.length)?.atoms ?? [];
-  const ref = formulaKey(refAtoms);
-  // (the same formula and the same bonds: an isomer with the same formula is another molecule)
-  let refBonds: string | undefined;
-  const same = (atoms: QmAtom[]) => formulaKey(atoms) === ref && (atoms === refAtoms || bondingKey(atoms) === (refBonds ??= bondingKey(refAtoms)));
-  const kept = all.map((p, i) => ({ p, i })).filter(({ p }) => !p.atoms.length || same(p.atoms));
+function combineJobs(all: QmResult[], unfinished: boolean, lastStopped = unfinished): QmResult {
+  const ref = formulaKey([...all].reverse().find((p) => p.atoms.length)?.atoms ?? []);
+  // The molecule: the last job's formula, and among the jobs of that formula, the bonds most of them
+  // have (on a tie, the latest's): an isomer with the same formula is another molecule. The last job
+  // of a log that stopped early may hold a broken geometry, so it doesn't choose the bonds, and is
+  // kept when its formula is the molecule's, as before bonds were compared.
+  const loose = lastStopped && all.length > 1 && all[all.length - 1].atoms.length ? all.length - 1 : -1;
+  const ofFormula = all.map((p, i) => ({ p, i })).filter(({ p }) => p.atoms.length && formulaKey(p.atoms) === ref);
+  const voters = ofFormula.length > 1 ? ofFormula.filter(({ i }) => i !== loose) : ofFormula;
+  const groups: { atoms: QmAtom[]; pairs: [number, number, number][]; members: number[] }[] = [];
+  for (const { p, i } of voters) {
+    const pairs = closePairs(p.atoms);
+    const g = groups.find((x) => sameBonding(x.atoms, x.pairs, p.atoms, pairs));
+    if (g) g.members.push(i); else groups.push({ atoms: p.atoms, pairs, members: [i] });
+  }
+  const best = groups.reduce<(typeof groups)[number] | undefined>((x, g) => (!x || g.members.length > x.members.length || (g.members.length === x.members.length && Math.max(...g.members) > Math.max(...x.members)) ? g : x), undefined);
+  const chosen = new Set([...(best?.members ?? []), ...ofFormula.filter(({ i }) => i === loose).map(({ i }) => i)]);
+  const kept = all.map((p, i) => ({ p, i })).filter(({ p, i }) => !p.atoms.length || chosen.has(i));
   const other = all.map((_, i) => i + 1).filter((n) => !kept.some((k) => k.i + 1 === n));
   const parts = kept.map((k) => k.p);
   const no = (k: number) => kept[k].i + 1;
@@ -687,12 +750,13 @@ function readOrca(text: string, name: string): QmResult {
   const banners = [...text.matchAll(/^[ \t$]*JOB NUMBER\s+(\d+)[ \t$]*\r?$/gm)].map((m) => ({ at: m.index, n: Number(m[1]) }));
   const unfinished = !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000));
   const theories: string[] = [];
-  // (a job that names only a new basis set or solvent keeps the method before it: its level is that
-  // method with the new basis, not the previous job's whole level)
+  // (a job that names only a new basis set, dispersion correction or solvent keeps the method before
+  // it: its level is that method with the new part, not the previous job's whole level)
   const levels: OrcaLevel[] = [];
   for (const job of inputs) {
     const own = orcaLevel(job), prev = levels[levels.length - 1];
-    const now = own.method ? own : own.basis || own.solv ? (prev ? { ...prev, basis: own.basis || prev.basis, solv: own.solv || prev.solv } : own) : null;
+    const now = own.method ? own : own.basis || own.disp || own.solv
+      ? (prev ? { ...prev, basis: own.basis || prev.basis, disp: own.disp || prev.disp, solv: own.solv || prev.solv } : own) : null;
     if (now) levels.push(now);
     theories.push(now ? levelText(now) : theories[theories.length - 1] || '');
   }
