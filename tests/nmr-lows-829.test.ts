@@ -174,10 +174,26 @@ describe('Energy diagrams ▸ Gaussian logs with several jobs', () => {
       ' ----------------------------------------------------------------------', ...body].join('\n');
     const text = [
       job('#p opt freq b3lyp/6-31g(d)', [' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles', ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.'], true),
-      job('#p b3lyp/def2tzvp geom=check guess=read', [' Error termination via Lnk1e in /opt/g16/l502.exe at Mon Nov  2 06:01:00 2026.'], false),
+      job('#p b3lyp/def2tzvp geom=check guess=read', [' Error termination via Lnk1e in /path/to/l502.exe at Mon Nov  2 06:01:00 2026.'], false),
     ].join('\n');
     expect(text.length).toBeLessThan(4000);
     expect(readQmOutput(text, 'two.log')?.unfinished).toBe(true);
+  });
+
+  it('shows an opt freq log whose frequency step stopped early as unfinished', () => {
+    // Gaussian 16 User's Reference, Opt and Freq: "opt freq" runs the frequencies as a second,
+    // internal step of the same job, started by a "Link1:  Proceeding to internal job step number
+    // 2" line after the optimization's own Normal termination. Energies synthetic.
+    const head = [' Entering Gaussian System, Link 0=g16', ' Gaussian, Inc.  All Rights Reserved.',
+      ' ----------------------------------------------------------------------', ' #p opt freq b3lyp/6-31g(d)',
+      ' ----------------------------------------------------------------------',
+      ' SCF Done:  E(RB3LYP) =  -114.500000000     A.U. after   12 cycles', ' Normal termination of Gaussian 16 at Mon Nov  2 06:00:00 2026.',
+      ' Link1:  Proceeding to internal job step number  2.'];
+    // killed (no termination line at all), and stopped with an error
+    expect(readQmOutput([...head, ' Leave Link    1 at Mon Nov  2 06:00:01 2026'].join('\n'), 'killed.log')?.unfinished).toBe(true);
+    expect(readQmOutput([...head, ' Error termination via Lnk1e in /path/to/l502.exe at Mon Nov  2 06:01:00 2026.'].join('\n'), 'error.log')?.unfinished).toBe(true);
+    // and one whose frequency step ran to its end is finished
+    expect(readQmOutput([...head, ' Normal termination of Gaussian 16 at Mon Nov  2 06:02:00 2026.'].join('\n'), 'done.log')?.unfinished).toBe(false);
   });
 });
 

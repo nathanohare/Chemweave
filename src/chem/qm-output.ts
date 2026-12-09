@@ -310,9 +310,19 @@ function gaussianJobs(text: string): string[] {
 function readGaussian(text: string, name: string): QmResult {
   const jobs = gaussianJobs(text);
   if (jobs.length < 2) return readGaussianJob(text, name);
-  // (finished when the last job is: an earlier job's Normal termination can sit in the log's last
-  // 4000 characters when the last job stopped early)
-  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !/Normal termination of Gaussian/.test(jobs[jobs.length - 1].slice(-4000)));
+  return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !gaussianFinished(text));
+}
+
+/**
+ * Whether a Gaussian log ran to its end: its last "Normal termination" is near the end and after
+ * the last "Error termination" and the last internal job step's start ("Link1:  Proceeding to
+ * internal job step number 2", as an opt freq job prints between its two steps). An earlier job's or
+ * step's Normal termination can sit in the last 4000 characters when the job after it stopped early.
+ */
+function gaussianFinished(text: string): boolean {
+  const normal = text.lastIndexOf('Normal termination of Gaussian');
+  return normal >= 0 && normal >= text.length - 4000 && normal > text.lastIndexOf('Error termination')
+    && normal > text.lastIndexOf('Proceeding to internal job step');
 }
 
 /** A geometry's formula as a key (element counts, in symbol order), '' for no geometry. */
@@ -480,7 +490,7 @@ function readGaussianJob(text: string, name: string): QmResult {
   if (excited && energyFrom?.endsWith('excited-state')) theory = excitedTheory(theory, excited);
   return {
     program: 'Gaussian', name, scf, enthalpy, free, imaginary,
-    theory, atoms, unfinished: !/Normal termination of Gaussian/.test(text.slice(-4000)),
+    theory, atoms, unfinished: !gaussianFinished(text),
     ...(energyFrom ? { energyFrom } : {}), ...(missing ? { missing } : {}), ...(note ? { note } : {}),
     ...(excited && energyFrom?.endsWith('excited-state') ? { excitedRoot: root.root, excitedSpin: root.spin } : {}),
   };
