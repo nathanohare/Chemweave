@@ -77,7 +77,14 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   }
   if (!out.length) return m;
   out.sort((p, q) => p.energy! - q.energy!);
-  return { ...m, conformers: withPopulations(out), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
+  // conformers that xtb optimized to the same shape (within 0.1 kcal/mol: the same shape within the
+  // search's RMSD after fitting, its mirror image, or with equivalent atoms swapped, the search's own
+  // test) are one conformer, listed once with its lowest energy and its degeneracy kept, so its
+  // population isn't counted twice
+  // (the model builder is loaded only when needed: importing it here pulls the 3-D engine into the
+  // main bundle, where the build's import analysis cannot read it)
+  const kept = opts.opt ? (await import('./model3d-build')).distinctRefined(m, out) : out;
+  return { ...m, conformers: opts.opt ? kept : withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
 }
 
 /**

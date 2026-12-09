@@ -1929,6 +1929,13 @@ export class StylePanel {
       why.textContent = differ;
       box.append(why);
     }
+    // the count's notes (a label not read, a charge away from the metal), as the Analysis panel shows them
+    for (const n of c.notes) {
+      const note = document.createElement('p');
+      note.className = 'muted small ec-note';
+      note.textContent = n;
+      box.append(note);
+    }
     this.body.append(box);
 
     // the oxidation state: automatic (from the X ligands and the charge) or chosen

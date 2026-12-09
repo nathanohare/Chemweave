@@ -17,7 +17,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
 export function askPlate(kind: PlateKind, editing: PlateData | null, L: number, preview?: (d: PlateData, canvas: HTMLCanvasElement) => void): Promise<PlateData | null> {
   return new Promise((resolve) => {
     const tlc = kind === 'tlc';
-    const start: PlateData = editing ?? { ...newPlate(kind, L), ...lastLook[kind] };
+    const start: PlateData = editing ?? { ...newPlate(kind, L, lastLook[kind].unit), ...lastLook[kind] };
     let lanes: PlateLane[] = start.lanes.map((l) => ({ ...l }));
     const d = el('dialog', { className: 'ask plate-dialog dlg-hero' });
     d.setAttribute('aria-label', tlc ? 'TLC plate' : 'Gel');
