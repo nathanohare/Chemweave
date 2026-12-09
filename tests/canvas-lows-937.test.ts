@@ -224,3 +224,24 @@ describe('Small texts in main.ts', () => {
     expect(mainText).not.toContain('on the tool bar (the last');
   });
 });
+
+describe('3-D Rotation key views', () => {
+  it('3-D Rotation key views ▸ nothing is set when the slide changes while the real shape is made', async () => {
+    const at = mainText.indexOf('  keyViews: async (atom, views, dur) => {');
+    expect(at).toBeGreaterThan(-1);
+    const src = 'const keyViews = ' + mainText.slice(at + '  keyViews: '.length, mainText.indexOf('\n  },\n});', at) + 4);
+    const doc = new Doc();
+    const atom = doc.edit('build', () => doc.addAtom(0, 0, 6).id);
+    let leftChecks = 0;
+    let slideChanged = false;
+    const flashes: string[] = [];
+    const keyViews = runnable<(a: number, v: unknown[], d: number) => Promise<{ views: unknown[]; dur: number } | null>>(src, 'keyViews', {
+      doc, Doc, flash: (m: string) => flashes.push(m),
+      sameDrawing: () => ({ left: () => { leftChecks++; return slideChanged; } }),
+      askKeyViews: async () => ({ views: [{}], dur: 1, real: true }),
+      editor: { perspectiveHost: null, realShape: async () => { slideChanged = true; return null; }, },
+    });
+    expect(await keyViews(atom, [], 1)).toBeNull();
+    expect(leftChecks).toBeGreaterThanOrEqual(2);
+  });
+});

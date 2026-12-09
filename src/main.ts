@@ -6702,6 +6702,8 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
     if (same.left()) return null;
     if (got.real) {
       const why = await editor.realShape(atom);
+      // (another slide may have come up while the shape was made: the views are not set on it)
+      if (same.left()) return null;
       if (why) flash(`${why} It turns as a flat sheet.`, 6000);
     }
     return { views: got.views, dur: got.dur };
