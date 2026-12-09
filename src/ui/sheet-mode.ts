@@ -3193,7 +3193,7 @@ export class SheetMode {
         if (typeof mz === 'number') add('HRMS', num(mz, 4), a);
       }
     }
-    add('CLOGP', num(m.clogp, 2));
+    if (m.clogp != null) add('CLOGP', num(m.clogp, 2));
     add('TPSA', num(m.tpsa, 1));
     add('HBD', String(m.hbd));
     add('HBA', String(m.hba));

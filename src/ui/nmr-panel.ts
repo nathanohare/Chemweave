@@ -141,6 +141,15 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
   return out;
 }
 
+/** The list row of each of the spectrum's proton groups (-1 when none): the upfield proton of a
+ *  CH2 drawn at two shifts goes with the table's upfield row when the table has split it too. */
+export function groupRows(spec: PredictedSpectrum, rows: NmrRow[], rowOf: number[]): number[] {
+  return spec.groups.map((g) => {
+    const k = rowOf[g.atoms[0]] ?? -1;
+    return g.pair === 'lo' && k >= 0 && rows[k + 1]?.pair === 'lo' && rows[k + 1].atoms[0] === g.atoms[0] ? k + 1 : k;
+  });
+}
+
 /** "dd, J = 15.5, 6.8 Hz" as an SI writes it (empty without a multiplicity). */
 export function multSi(r: { mult?: string; j?: number[] }): string {
   if (!r.mult) return '';
@@ -863,7 +872,7 @@ export class NmrPanel {
       else { spec = predictSpectrum(s.graph, s.h1, s.codes, sf, quality, undefined, undefined, s.netGap); s.specs.set(key, spec); }
       if (quality === 'fast') s.specs.set(key, spec);
     }
-    return { nuc, spec, groupRows: spec.groups.map((g) => s.rowOf[g.atoms[0]]), measured: this.overlayFor(i, nuc, sf), rowLabels };
+    return { nuc, spec, groupRows: groupRows(spec, s.rows, s.rowOf), measured: this.overlayFor(i, nuc, sf), rowLabels };
   }
 
   /** Vicinal couplings from the structure's conformers (built once); none when no model can be built. */

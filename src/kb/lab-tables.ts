@@ -82,9 +82,9 @@ const CONCENTRATED: [string, number, number, number, number][] = [
 /** The pH of a 0.1 M (or saturated) solution in water at room temperature. */
 const SOLUTION_PH: [string, string, number][] = [
   ['Hydrochloric acid', '0.1 M', 1.1], ['Trichloroacetic acid', '0.1 M', 1.2], ['Oxalic acid', '0.1 M', 1.3],
-  ['Sodium hydrogen sulfate (bisulfate)', '0.1 M', 1.4], ['Tartaric acid', '0.1 M', 2.0], ['Citric acid', '0.1 M', 2.1],
+  ['Sodium hydrogen sulfate (bisulfate)', '0.1 M', 1.5], ['Tartaric acid', '0.1 M', 2.0], ['Citric acid', '0.1 M', 2.1],
   ['Salicylic acid', 'Saturated', 2.4], ['Succinic acid', '0.1 M', 2.7], ['Potassium hydrogen oxalate (bioxalate)', '0.1 M', 2.7],
-  ['Benzoic acid', 'Saturated', 2.8], ['Ammonium dihydrogen phosphate (primary)', '0.1 M', 4.0], ['Potassium alum', '0.1 M', 4.2],
+  ['Benzoic acid', 'Saturated', 2.8], ['Ammonium dihydrogen phosphate (primary)', '0.1 M', 4.5],
   ['Potassium dihydrogen phosphate (primary)', '0.1 M', 4.5], ['Sodium dihydrogen phosphate (primary)', '0.1 M', 4.5],
   // (the salt of a weak acid or base from that acid's pKa at 25 °C, CRC Handbook of Chemistry and
   // Physics, Dissociation Constants of Organic Acids and Bases and of Inorganic Acids and Bases:
@@ -93,11 +93,22 @@ const SOLUTION_PH: [string, string, number][] = [
   // pH = (pKa - log c) / 2, c the ammonium's: chloride 5.13, sulfate (0.2 M ammonium) 4.97. The
   // earlier potassium acetate 9.7, sodium benzoate 8.0, ammonium chloride 4.6 and ammonium sulfate
   // 5.5 were wrong)
-  ['Ammonium alum', '0.05 M', 4.6], ['Ammonium sulfate', '0.1 M', 5.0], ['Ammonium chloride', '0.1 M', 5.1],
+  // (and the salts with more than one pKa, from the CRC Handbook's pKa at 25 °C (84th ed., 2004):
+  // phosphoric acid 2.16, 7.21, 12.32; carbonic acid 6.35, 10.33; HSO4- 1.99; oxalic acid 1.25,
+  // 3.81; ammonium ion 9.25. Worked out from the full charge balance, the true pH lies between the
+  // value with concentrations for activities and the one with activity coefficients
+  // log γ = −0.51 z² (√I / (1 + √I) − 0.3 I) (Ion Association, Butterworths, 1962), which differ
+  // by up to 0.5 at 0.1 M for ions of charge 2 or 3: Na2HPO4 9.72 and 9.21 (9.2 kept), Na2CO3
+  // 11.66 and 11.39 (11.5 kept), ammonium oxalate 6.38 and 6.25 (6.4 kept), NH4H2PO4 4.70 and 4.49 (4.5, as the other dihydrogen
+  // phosphates; it was 4.0), NaHSO4 1.56 and 1.49 (1.5; it was 1.4) and ammonia 11.12 (11.1; it
+  // was 11.3). The alums (aluminum ion hydrolysis, with polynuclear ions, has no one pKa) and
+  // sodium barbital (the 9.4 quoted is a unit below what barbital's own pKa, 7.98 at 25 °C, J. Res.
+  // Natl. Bur. Stand. 1952, 48, 1, gives) are left out, as their values can't be checked)
+  ['Ammonium sulfate', '0.1 M', 5.0], ['Ammonium chloride', '0.1 M', 5.1],
   ['Boric acid', '0.1 M', 5.3], ['Ammonium oxalate', '0.1 M', 6.4], ['Diammonium hydrogen phosphate (secondary)', '0.1 M', 7.9],
   ['Potassium bicarbonate', '0.1 M', 8.2], ['Sodium bicarbonate', '0.1 M', 8.3], ['Sodium benzoate', '0.1 M', 8.6],
   ['Sodium acetate', '0.1 M', 8.9], ['Potassium acetate', '0.1 M', 8.9], ['Borax', '0.1 M', 9.2],
-  ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2], ['Sodium barbital', '0.1 M', 9.4], ['Ammonia (aqueous)', '0.1 M', 11.3],
+  ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2], ['Ammonia (aqueous)', '0.1 M', 11.1],
   ['Potassium carbonate', '0.1 M', 11.5], ['Sodium carbonate', '0.1 M', 11.5], ['Calcium hydroxide', 'Saturated', 12.4],
   ['Sodium hydroxide', '0.1 M', 12.9],
 ];
@@ -132,5 +143,6 @@ export const ACIDS_TABLE: KbTable = {
   sources: [
     { label: 'Common laboratory reference values, as supplied by the maintainer; molarities checked against % × density ÷ molar mass' },
     { label: 'CRC Handbook of Chemistry and Physics, Concentrative Properties of Aqueous Solutions: 36.0% HCl, 1.1791 g/mL at 20 °C (the chart printed 1.19)' },
+    { label: 'CRC Handbook of Chemistry and Physics, 84th ed. (2004), Dissociation Constants of Inorganic Acids and Bases and of Organic Acids and Bases: the pKa the salt and ammonia pH values were checked against' },
   ],
 };

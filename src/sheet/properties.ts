@@ -31,7 +31,8 @@ export interface MolProps {
   unknownAtoms?: boolean;
   smiles: string;
   inchikey: string;
-  clogp: number;
+  /** Null for a salt or mixture (more than one molecule or ion). */
+  clogp: number | null;
   tpsa: number;
   hbd: number;
   hba: number;
@@ -108,12 +109,12 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
       }
       return ionMz(m.exact, adduct);
     }
-    case 'CLOGP': return m.clogp;
+    case 'CLOGP': return m.clogp ?? ERR.na('No logP estimate for a structure of more than one molecule or ion');
     case 'TPSA': return m.tpsa;
     case 'HBD': return m.hbd;
     case 'HBA': return m.hba;
     case 'ROTB': return m.rotb;
-    case 'LOGS': return m.logS ?? ERR.na('No estimate (no rule covers the structure, or it is beyond the equation\'s range)');
+    case 'LOGS': return m.logS ?? ERR.na('No estimate (no rule covers the structure, it has more than one molecule or ion, or it is beyond the equation\'s range)');
     case 'PKA': return m.pka ?? ERR.na('No acidic group the rules cover');
     case 'PKAH': return m.pkaH ?? ERR.na('No basic group the rules cover');
     case 'BP': return m.bp == null ? ERR.na('No Joback estimate for this structure') : m.bp - 273.15;

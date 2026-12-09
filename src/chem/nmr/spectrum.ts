@@ -3,7 +3,7 @@
 // are single lines; larger coupled groups are split into clusters that fit the quality setting's
 // size limit, with the couplings between clusters kept to first order.
 
-import { MULT_OPTS, isVinylCH2, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
+import { MULT_OPTS, isVinylCH2, multiplet, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
 
@@ -177,10 +177,35 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     }
     push(firstOrder(gr.shift * sf, partners, n, width));
   };
+  // The groups as the table lists them: a CH2 drawn at two shifts is two groups, one per proton
+  // (the downfield one first), each with its own multiplet, so the plot's tips, labels and signal
+  // steps have one signal per row
+  const shownGroups = (): ProtonGroup[] => groups.flatMap((gr): ProtonGroup[] => {
+    const rep = gr.atoms[0], same = new Set(gr.atoms);
+    const gaps = gr.atoms.map((a) => gap[a]);
+    const d = gaps.every((x) => x !== undefined) ? gaps.reduce((t, x) => t + x, 0) / gaps.length : 0;
+    if (!(split.has(rep) && d >= MIN_GAP && g.atoms[rep].h === 2)) return [gr];
+    const vinyl = isVinylCH2(g, cs, rep, same);
+    const own = (k: 0 | 1): ProtonGroup => {
+      const shift = gr.shift + (k === 0 ? 1 : -1) * d / 2, pair = k === 0 ? 'hi' as const : 'lo' as const;
+      let ps: [number, number][];
+      if (vinyl) ps = protonPartners(g, cs, rep, same, k === 0 ? 'trans' : 'cis');
+      else {
+        ps = protonPartners(g, cs, rep, same);
+        // (an sp3 CH2 with no geminal coupling of its own takes the usual one, as the table does)
+        if (!cs.some((c) => c.a === rep && c.b === rep) && g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2)) ps.push([GEM_SP3, 1]);
+      }
+      const m = multiplet(ps, MULT_OPTS.merge, MULT_OPTS.min);
+      // (a multiplet stays one, as the table keeps it)
+      const mult = !vinyl && gr.mult === 'm' ? 'm' : m.mult;
+      return { atoms: gr.atoms, shift, n: gr.n / 2, mult, j: mult === 'm' ? [] : m.j, reach: m.reach, pair };
+    };
+    return [own(0), own(1)];
+  });
   if (cap <= 1) {
     // fast: each group as its first-order multiplet
     for (const gr of groups) if (!gr.atoms.some(isF)) firstOrderGroup(gr);
-    return { sf, lines: sorted(HZ, INT, W, sf), groups };
+    return { sf, lines: sorted(HZ, INT, W, sf), groups: shownGroups() };
   }
   // The resolved CH2 shifts extend the displayed multiplet beyond the coupling width alone.
   for (const gr of groups) {
@@ -352,7 +377,7 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
       for (const a of atoms) { const gr = groups.find((x) => x.atoms.includes(a)); if (gr) firstOrderGroup(gr, g.atoms[a].h); }
     }
   }
-  return { sf, lines: sorted(HZ, INT, W, sf), groups };
+  return { sf, lines: sorted(HZ, INT, W, sf), groups: shownGroups() };
 }
 
 function sorted(hz: number[], int: number[], w: number[], sf: number): LineList {

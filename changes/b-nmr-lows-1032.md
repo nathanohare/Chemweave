@@ -1,0 +1,6 @@
+Fixed: NMR panel: A CH2 whose two protons are listed as two rows is two signals in the Spectrum window too, each with its own tip, label and step when moving from signal to signal.
+Fixed: Analysis panel: No logP, water solubility (logS) or density is estimated for a salt or a mixture drawn as one structure, whose atoms were added up as one molecule; a spreadsheet's CLOGP and LOGS give #N/A for one.
+Fixed: Knowledge Base: The Acids and Bases table gives 0.1 M ammonium dihydrogen phosphate a pH of 4.5 instead of 4.0, sodium hydrogen sulfate 1.5 instead of 1.4 and 0.1 M ammonia 11.1 instead of 11.3, as worked out from their pKa, and leaves out the alums and sodium barbital, whose values could not be checked.
+Fixed: NMR prediction: Cubane and other cage structures can show their measured shifts, as their corners have no cis and trans isomers, while decalin and other fused rings still keep their predicted ones.
+Fixed: Check NMR Data: A coupling labeled with its nuclei and written with a colon, ≈ or no equals sign, with a minus sign or an underscore, such as "JC-F: 245 Hz", "J(C–F) 245 Hz" or "J_CF = 245 Hz", is read; an SI Project report reads "JH–F: 47.6 Hz" too.
+Under the hood: Tests: The estimated pKa of 2-naphthoic acid is checked against its measured value.

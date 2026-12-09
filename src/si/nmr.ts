@@ -160,11 +160,11 @@ export function peaks(text: string): Peak[] {
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",
-// "J(H,F) = 47.6 Hz", decimal commas. A number followed by "H" is an integration, not a J; and
+// "J(H,F) = 47.6 Hz", "JH–F: 47.6 Hz", "JHF ≈ 47.6 Hz", decimal commas. A number followed by "H" is an integration, not a J; and
 // never only the whole part of one: "21.5H" is no J of 21 Hz (a number without its decimals
 // matches only when no decimals follow it).
 const J_VALUE = '\\d+(?:[.,]\\d+(?!\\d)|(?![.,]?\\d))(?!\\s*H(?![a-z]))';
-const COUPLING = notAfter(new RegExp(`J([^=;\\n]{0,15}?)\\s*=\\s*(${J_VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${J_VALUE}(?:\\s*Hz)?)*)`, 'g'), /[A-Za-z]/);
+const COUPLING = notAfter(new RegExp(`J([^=:≈;\\n]{0,15}?)\\s*[=:≈]\\s*(${J_VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${J_VALUE}(?:\\s*Hz)?)*)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */

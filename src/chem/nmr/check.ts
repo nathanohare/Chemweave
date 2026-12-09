@@ -234,8 +234,10 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
     // (each part in the predicted table's spelling: quint is p, hept is sept, dquint is dp)
     out.mult = br + multParts(mm[2]).join('');
   } else if (/^br\b/i.test(first)) out.mult = 'br';
-  // (J labelled by its nuclei too: "J(C,F) = 21.5 Hz", "JCF = 21.5 Hz", "3JC–F = 8.1 Hz")
-  const js = [...s.matchAll(/J\s*(?:\([^)]*\)|[A-Z][a-z]?\s*[-–—,]?\s*[A-Z][a-z]?)?\s*=\s*([\d.,\s]+?)\s*Hz/gi)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean).map(Number));
+  // (J labelled by its nuclei too: "J(C,F) = 21.5 Hz", "JCF = 21.5 Hz", "3JC–F = 8.1 Hz", "²JCF",
+  // "J₂", "J_CF", "JC−F" with a minus sign or a non-breaking hyphen, and with a colon, ≈ or ~, or
+  // nothing, before the value: "JC-F: 245 Hz", "J(C–F) 245 Hz". The J stands alone, after no letter)
+  const js = [...s.matchAll(/(?:^|[^A-Za-z])J\s*[₀-₉]*\s*(?:\([^)]*\)|_?\s*[A-Z][a-z]?\s*[-–—−‐‑,]?\s*[A-Z][a-z]?)?\s*(?:[=:≈~]\s*)?(\d[\d.,\s]*?)\s*Hz/gi)].flatMap((m) => m[1].split(/[,\s]+/).filter(Boolean).map(Number));
   // "J = 15.9 Hz, 7.1 Hz" puts later values outside the first match
   for (const m of s.matchAll(/(?:^|,)\s*(\d+(?:\.\d+)?)\s*Hz/g)) { const v = Number(m[1]); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);

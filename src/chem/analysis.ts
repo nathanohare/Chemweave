@@ -618,6 +618,21 @@ function components(nb: [number, number][][], z: number[]): number {
 }
 
 /**
+ * How many molecules or ions a structure given as RDKit JSON is made of (its connected pieces of
+ * heavy atoms). The additive estimates (logP, ESOL, the density estimate, Joback) are for
+ * one compound: summed over a salt's ions or a mixture's molecules they describe no real one.
+ */
+export function pieceCount(json: string): number {
+  const j = JSON.parse(json);
+  const defs = j.defaults ?? {};
+  const mol: JsonMol = j.molecules[0];
+  const z = mol.atoms.map((a) => a.z ?? defs.atom?.z ?? 6);
+  const nb: [number, number][][] = mol.atoms.map(() => []);
+  for (const b of mol.bonds) { const [p, q] = b.atoms; nb[p].push([q, 1]); nb[q].push([p, 1]); }
+  return components(nb, z);
+}
+
+/**
  * Joback and Reid's estimated boiling and melting points for a molecule given as RDKit JSON.
  * Each heavy atom is put in one group (carbonyls, acids, esters, nitriles and nitro groups take
  * their O and N with them); a molecule with an atom no group fits gets no estimate.

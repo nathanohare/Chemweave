@@ -1,0 +1,188 @@
+// Batch 1032: NMR, properties and analysis low-severity fixes. Each fix's test fails on the code
+// before it. Symbols new in this batch are imported at run time (`later`), so the file still loads there.
+
+import { createRequire } from 'node:module';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { ACIDS_TABLE } from '../src/kb/lab-tables';
+import { hasStereoisomers } from '../src/chem/nmr/measured';
+import { namerGraph } from '../src/chem/namer-graph';
+import { parsePeakLists } from '../src/chem/nmr/check';
+import { couplings } from '../src/si/nmr';
+import { predictSpectrum } from '../src/chem/nmr/spectrum';
+import type { JGraph } from '../src/chem/nmr/coupling';
+import { molProps, panelProps } from '../src/chem/props';
+import { propertyValue, type MolProps } from '../src/sheet/properties';
+import { estimatePka } from '../src/chem/pka';
+
+const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => {
+  RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')();
+}, 30000);
+
+describe('Measured NMR shifts ▸ stereoisomers of cages', () => {
+  const stereo = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return hasStereoisomers(namerGraph(m)); } finally { m.delete(); } };
+
+  it('sees no cis/trans isomers in cubane or methylcubane', () => {
+    // each corner of a cage is held in one configuration by the cage itself: cubane and
+    // methylcubane each have one structure, with no stereoisomers (Nomenclature of Organic Chemistry, IUPAC Recommendations and Preferred Names
+    // 2013, P-93, configuration and its stereodescriptors)
+    for (const smiles of ['C12C3C4C1C5C2C3C45', 'CC12C3C4C1C5C2C3C45']) expect(stereo(smiles), smiles).toBe(false);
+  });
+
+  it('still sees cis and trans at a real ring fusion', () => {
+    // cis- and trans-decalin, -hydrindane and -9-methyldecalin are distinct compounds, as are the
+    // isomers of perhydrophenalene (IUPAC Recommendations 2013, P-93)
+    for (const smiles of ['C1CCC2CCCCC2C1', 'C1CCC2CCCC2C1', 'CC12CCCCC1CCCC2', 'C1CC2CCCC3CCCC(C1)C23']) expect(stereo(smiles), smiles).toBe(true);
+  });
+});
+
+describe('Check NMR Data ▸ C-F coupling labels', () => {
+  const jOf = (label: string) => parsePeakLists(`13C NMR (101 MHz, CDCl3) δ 162.4 (d, ${label}), 21.0`)[0].peaks[0].j;
+
+  it('reads a J(C,F) label with a colon, ≈ or nothing before its value', () => {
+    for (const label of ['JC-F: 245.3 Hz', 'J(C-F): 245.3 Hz', 'JCF 245.3 Hz', 'J(C–F) 245.3 Hz', 'JC–F ≈ 245.3 Hz']) expect(jOf(label), label).toEqual([245.3]);
+  });
+
+  it('reads a J(C,F) label with a minus sign or an underscore', () => {
+    for (const label of ['JC−F = 245.3 Hz', '¹JC−F = 245.3 Hz', 'J_CF = 245.3 Hz']) expect(jOf(label), label).toEqual([245.3]);
+  });
+
+  it('keeps the forms read before, and reads JHH as its own coupling', () => {
+    for (const label of ['J(C,F) = 245.3 Hz', 'JC-F = 245.3 Hz', '²JCF = 245.3 Hz', 'J C–F = 245.3 Hz', '1JCF = 245.3 Hz', 'JC—F = 245.3 Hz', 'J = 245.3 Hz']) expect(jOf(label), label).toEqual([245.3]);
+    const [h] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 2.60 (t, 3JHH = 7.0 Hz, 2H), 1.20 (t, JHH: 7.0 Hz, 3H)');
+    expect(h.peaks.map((p) => p.j)).toEqual([[7.0], [7.0]]);
+    // (a J value needs its Hz, and a plain count is no coupling)
+    expect(jOf('2C')).toBeUndefined();
+  });
+
+  it('reads an H–F coupling written with a colon in an SI report, and keeps JHH apart from it', () => {
+    expect(couplings('δ 4.50 (dt, JH–F: 47.6 Hz, J = 6.0 Hz, 2H)').map((c) => [c.value, c.which])).toEqual([[47.6, 'H–F'], [6.0, '']]);
+    expect(couplings('δ 1.20 (t, JHH: 7.0 Hz, 3H)').map((c) => [c.value, c.which])).toEqual([[7.0, 'HH']]);
+  });
+});
+
+describe('NMR panel ▸ a CH2 drawn at two shifts', () => {
+  // CH3(0)-CH2(1)-CH2(2)-Cl(3): placeholder shifts, with a 0.30 ppm gap between the protons of atom 1
+  const g: JGraph = { atoms: [{ el: 'C', arom: false, h: 3 }, { el: 'C', arom: false, h: 2 }, { el: 'C', arom: false, h: 2 }, { el: 'Cl', arom: false, h: 0 }], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }, { u: 2, v: 3, o: 1 }] };
+  const h1 = [1.0, 1.8, 3.5, NaN];
+
+  it('makes the two protons of the CH2 two spectrum groups, on every quality', () => {
+    for (const q of ['fast', 'balanced'] as const) {
+      const spec = predictSpectrum(g, h1, ['a', 'b', 'c', 'd'], 400, q, 0.9, [], { 1: 0.3 });
+      const ch2 = spec.groups.filter((x) => x.atoms[0] === 1);
+      expect(ch2.map((x) => [Number(x.shift.toFixed(3)), x.n, x.pair]), q).toEqual([[1.95, 1, 'hi'], [1.65, 1, 'lo']]);
+      // (the CH2 with no gap stays one group of two protons)
+      expect(spec.groups.filter((x) => x.atoms[0] === 2).map((x) => x.n), q).toEqual([2]);
+    }
+  });
+
+  it('gives the upfield proton\'s group the table\'s upfield row', async () => {
+    const { groupRows } = await later('ui/nmr-panel');
+    expect(typeof groupRows).toBe('function');
+    const spec = predictSpectrum(g, h1, ['a', 'b', 'c', 'd'], 400, 'fast', 0.9, [], { 1: 0.3 });
+    const row = (atoms: number[], pair?: 'hi' | 'lo') => ({ atoms, label: '', numbers: [], c13: null, h1: null, hCount: 0, ...(pair ? { pair } : {}) });
+    const rows = [row([0]), row([1], 'hi'), row([1], 'lo'), row([2])];
+    const at = (x: { atoms: number[]; pair?: string }) => [x.atoms[0], x.pair ?? ''];
+    const got = groupRows(spec, rows, [0, 1, 3, -1]) as number[];
+    expect(spec.groups.map((x, k) => [...at(x), got[k]])).toEqual(expect.arrayContaining([[1, 'hi', 1], [1, 'lo', 2], [0, '', 0], [2, '', 3]]));
+  });
+});
+
+describe('Analysis panel ▸ estimates of a salt or a mixture', () => {
+  const props = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return panelProps(RDKit, m); } finally { m.delete(); } };
+
+  it('gives no logP, ESOL solubility or density for a structure of more than one molecule or ion', () => {
+    // Crippen logP (J. Chem. Inf. Comput. Sci. 1999, 39, 868), ESOL (J. Chem. Inf. Comput. Sci.
+    // 2004, 44, 1000) and the density estimate (J. Chem. Educ. 1994, 71, 962) each add up the atoms
+    // or groups of one compound, as Joback does (Chem. Eng. Commun. 1987, 57, 233)
+    const one = props('CC(=O)O');
+    expect(one.clogp).not.toBeNull();
+    expect(one.logS).not.toBeNull();
+    expect(one.density).not.toBeNull();
+    for (const smiles of ['CC(=O)[O-].[Na+]', 'CCO.CCO']) {
+      const p = props(smiles);
+      expect([p.clogp, p.logS, p.density, p.vp], smiles).toEqual([null, null, null, null]);
+    }
+  });
+
+  it('gives a sheet no CLOGP or LOGS for a salt', () => {
+    const salt = molProps(RDKit, 'CC(=O)[O-].[Na+]') as MolProps;
+    expect(salt.clogp).toBeNull();
+    expect(salt.logS).toBeUndefined();
+    expect(typeof propertyValue('CLOGP', salt)).toBe('object');
+    expect(typeof (molProps(RDKit, 'CC(=O)O') as MolProps).clogp).toBe('number');
+  });
+});
+
+describe('Knowledge Base ▸ Acids and Bases salt rows', () => {
+  // pKa at 25 °C, CRC Handbook of Chemistry and Physics, 84th ed. (2004), Dissociation Constants
+  // of Inorganic Acids and Bases and of Organic Acids and Bases: phosphoric acid 2.16, 7.21, 12.32;
+  // carbonic acid 6.35, 10.33; HSO4- 1.99; oxalic acid 1.25, 3.81; ammonium ion 9.25.
+  // The pH from the full charge balance, with concentrations for activities and with activity
+  // coefficients log γ = −0.51 z² (√I / (1 + √I) − 0.3 I) (Ion Association, Butterworths, 1962);
+  // the true pH lies between the two.
+  type Sys = { c: number; pka: number[]; z: number };
+  const pH = (systems: Sys[], strong: number, strongSq: number, activity: boolean): number => {
+    let I = 0.1, ph = 7;
+    for (let round = 0; round < 100; round++) {
+      const lg = (z: number) => (activity ? -0.51 * z * z * (Math.sqrt(I) / (1 + Math.sqrt(I)) - 0.3 * I) : 0);
+      const gH = 10 ** lg(1);
+      const parts = (h: number, s: Sys) => {
+        const t = [1];
+        s.pka.forEach((p, i) => t.push((t[i] * 10 ** -p * 10 ** lg(s.z - i)) / (gH * 10 ** lg(s.z - i - 1) * h)));
+        const sum = t.reduce((a, b) => a + b, 0);
+        return t.map((x) => (s.c * x) / sum);
+      };
+      const charge = (h: number) => strong + h - 1e-14 / (gH * gH * h) + systems.reduce((q, s) => q + parts(h, s).reduce((a, x, i) => a + x * (s.z - i), 0), 0);
+      let lo = 1e-15, hi = 10;
+      for (let k = 0; k < 200; k++) { const m = Math.sqrt(lo * hi); if (charge(m) > 0) hi = m; else lo = m; }
+      const h = Math.sqrt(lo * hi);
+      ph = -Math.log10(h * gH);
+      const sq = h + 1e-14 / (gH * gH * h) + strongSq + systems.reduce((q, s) => q + parts(h, s).reduce((a, x, i) => a + x * (s.z - i) ** 2, 0), 0);
+      if (Math.abs(sq / 2 - I) < 1e-9) break;
+      I = sq / 2;
+    }
+    return ph;
+  };
+  const P = [2.16, 7.21, 12.32], CO3 = [6.35, 10.33], OX = [1.25, 3.81], NH4 = [9.25];
+  // name: acid systems (z the charge of the most protonated form), net charge and Σcz² of the strong ions
+  const cases: [string, Sys[], number, number][] = [
+    ['Disodium hydrogen phosphate (secondary)', [{ c: 0.1, pka: P, z: 0 }], 0.2, 0.2],
+    ['Ammonium dihydrogen phosphate (primary)', [{ c: 0.1, pka: P, z: 0 }, { c: 0.1, pka: NH4, z: 1 }], 0, 0],
+    ['Ammonium oxalate', [{ c: 0.1, pka: OX, z: 0 }, { c: 0.2, pka: NH4, z: 1 }], 0, 0],
+    // (H2SO4's first proton is strong: a pKa of −3 stands for it)
+    ['Sodium hydrogen sulfate (bisulfate)', [{ c: 0.1, pka: [-3, 1.99], z: 0 }], 0.1, 0.1],
+    ['Sodium carbonate', [{ c: 0.1, pka: CO3, z: 0 }], 0.2, 0.2],
+    ['Ammonia (aqueous)', [{ c: 0.1, pka: NH4, z: 1 }], 0, 0],
+  ];
+  const row = (name: string) => ACIDS_TABLE.rows.find((r) => r.part === 'ph' && r.name === name);
+
+  it('gives each salt and ammonia a pH between the values worked out with and without activities', () => {
+    for (const [name, systems, strong, sq] of cases) {
+      const a = pH(systems, strong, sq, false), b = pH(systems, strong, sq, true);
+      const v = Number(row(name)?.ph);
+      expect(v, name).toBeGreaterThanOrEqual(Math.min(a, b) - 0.05);
+      expect(v, name).toBeLessThanOrEqual(Math.max(a, b) + 0.05);
+    }
+  });
+
+  it('leaves out the alums and sodium barbital, whose values can\'t be checked', () => {
+    // (aluminum ion hydrolysis has no one pKa; barbital's pKa, 7.98 at 25 °C, J. Res. Natl. Bur.
+    // Stand. 1952, 48, 1, gives 0.1 M sodium barbital a pH near 10.4, not the 9.4 printed)
+    for (const name of ['Potassium alum', 'Ammonium alum', 'Sodium barbital']) expect(row(name), name).toBeUndefined();
+  });
+});
+
+describe('pKa estimate ▸ naphthoic acids', () => {
+  it('keeps 2-naphthoic acid near its measured pKa', () => {
+    // 2-naphthoic acid 4.18 in water (Pharmaceutical Research 2014, 31, 1082, as quoted by PubChem)
+    const m = RDKit.get_mol('OC(=O)c1ccc2ccccc2c1');
+    try {
+      const acid = estimatePka(m.get_json()).find((s) => s.kind === 'acid')!;
+      expect(Math.abs(acid.pka - 4.18)).toBeLessThan(0.2);
+    } finally { m.delete(); }
+  });
+});
