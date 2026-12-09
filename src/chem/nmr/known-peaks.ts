@@ -7,7 +7,10 @@ import type { CheckNucleus, KnownPeak } from './check';
 import { subscriptFormula } from '../lab-calc';
 
 /** Residual 1H and 13C peaks and the water (HDO/H2O) peak of the common deuterated solvents, ppm
- *  (Fulmer et al., Organometallics 2010, 29, 2176; Gottlieb et al., J. Org. Chem. 1997, 62, 7512). */
+ *  ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in
+ *  Deuterated Solvents Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176–2179,
+ *  doi:10.1021/om100106e; "NMR Chemical Shifts of Common Laboratory Solvents as Trace Impurities",
+ *  J. Org. Chem. 1997, 62, 7512–7515, doi:10.1021/jo971176v). */
 const SOLVENT_PEAKS: Record<string, { h: string; c: string | null; water: string | null }> = {
   CDCl3: { h: '7.26', c: '77.16', water: '1.56' },
   'acetone-d6': { h: '2.05', c: '29.84, 206.26', water: '2.84' },

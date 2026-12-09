@@ -1,4 +1,18 @@
-export const MULT_WORD = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|oct|non|m|(?:sext|sept|oct|non|[dtqp]){2,5})(?![a-z])/i;
+/** Multiplicities as written in any case: s, d, dd, ddt, quint, sept, m … */
+const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin|pent|sext|sex|sept|hept|m|[dtq]{2,5})(?![a-z])/i;
+/** Octets, nonets and compound multiplicities with a p, sext, sept, oct or non part (dsept, dp, dquint,
+ *  quintd, as the predicted table writes them): lower case only, so a label in a peak's brackets, such
+ *  as "Oct", "Non", "Pd" or "Pt", is not read as one. */
+const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p)\s*)?(oct|non|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
+
+/** A multiplicity at the start of a peak's details: [0] the whole, [1] br/app, [2] the multiplicity. */
+export const MULT_WORD = { exec: (s: string): RegExpExecArray | null => MULT_ANY.exec(s) ?? MULT_LOWER.exec(s) };
+
+/** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" is sext. */
+export function multParts(w: string): string[] {
+  const same: Record<string, string> = { quint: 'p', quin: 'p', pent: 'p', hept: 'sept', sex: 'sext' };
+  return (w.toLowerCase().match(/sext|sept|oct|non|quint|quin|pent|hept|sex|[a-z]/g) ?? []).map((x) => same[x] ?? x);
+}
 
 /** A leading multiplicity glued to an atom count, as in "s3H" or "S3H". */
 export function compactMultiplicity(details: string): string {

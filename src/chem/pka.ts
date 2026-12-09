@@ -150,8 +150,10 @@ export function estimatePka(json: string): PkaSite[] {
       case 15: return 'P';
       case 8:
         if (hs[x]) return 'OH';
-        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is a carbonyl group, not an ether O
-        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'COR';
+        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: with the ring N
+        // on that carbon it is a vinylogous amide, so it takes the amide's constants (CONH2, Table I
+        // of the Chem. Rev. 1991 survey), not a ketone's
+        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'CONR2';
         if (others.some(isCarbonyl)) return 'OCOR';
         if (others.some((b) => arom.has(b))) return 'OAr';
         return 'OR';

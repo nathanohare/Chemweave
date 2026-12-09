@@ -711,9 +711,10 @@ export function gaussianTheory(route: string): string {
   if (scrf !== null) {
     const model = /\bsmd\b/i.test(scrf) ? 'SMD' : /\bcpcm\b/i.test(scrf) ? 'CPCM' : 'PCM';
     const s = /solvent\s*=\s*([^,)\s]+)/i.exec(scrf)?.[1];
-    // scrf=check takes the model and solvent from the checkpoint file and scrf=read from the input
-    // after the molecule, so neither is water unless it says so: the model named, if one is
-    if (s === undefined && /\b(?:check|read)\b/i.test(scrf)) solv = /\b(?:smd|cpcm|iefpcm|pcm)\b/i.test(scrf) ? model : '';
+    // scrf=check (checkpoint, chk) takes the solvent from the checkpoint file and scrf=read from the
+    // input after the molecule, so neither is water unless it says so: the model alone (PCM when
+    // none is named), so the job doesn't read as gas phase
+    if (s === undefined && /\b(?:check|checkpoint|chk|read)\b/i.test(scrf)) solv = model;
     else solv = `${model}(${solventName(s ?? 'water')})`;
   }
   return [method && basis ? `${method}/${basis}` : method, solv].filter(Boolean).join(', ');
@@ -800,6 +801,9 @@ function levelText({ method, disp, basis, solv }: OrcaLevel): string {
   return [head && basis && !/-3c$/.test(method) ? `${head}/${basis}` : head, solv].filter(Boolean).join(', ');
 }
 
+/** ORCA's solvation keywords (lower case) → the model's name. */
+const SOLVATION_MODELS: Record<string, string> = { pcm: 'CPCM', cpcm: 'CPCM', cpcmc: 'CPCMC', smd: 'SMD', alpb: 'ALPB', gbsa: 'GBSA', ddcosmo: 'ddCOSMO', cosmo: 'COSMO' };
+
 /** The input file's lines → the parts of the level of theory they name ('' for a part not named). */
 function orcaLevel(input: string[]): OrcaLevel {
   const words = input.filter((l) => /^\s*!/.test(l)).flatMap((l) => l.replace(/^\s*!/, '').replace(/#.*$/, '').trim().split(/\s+/)).filter(Boolean);
@@ -810,10 +814,16 @@ function orcaLevel(input: string[]): OrcaLevel {
     if (/^d3bj$/.test(l)) { disp = '-D3(BJ)'; continue; }
     if (/^d3(zero)?$/.test(l)) { disp = '-D3'; continue; }
     if (/^d4$/.test(l)) { disp = '-D4'; continue; }
-    const s = /^c?pcm\((.+)\)$/.exec(l) ?? /^smd\((.+)\)$/.exec(l);
-    if (s) { solv = `${l.startsWith('smd') ? 'SMD' : 'CPCM'}(${solventName(s[1])})`; continue; }
-    // a bare ! CPCM or ! SMD names the model only (its solvent, if any, is in a %cpcm block)
-    if (/^(c?pcm|smd)$/.test(l)) { if (!solv) solv = l === 'smd' ? 'SMD' : 'CPCM'; continue; }
+    // a solvation keyword, CPCM(water), CPCMC(water), SMD(water), ALPB(water) …, wherever it comes
+    // on the line, is no method: a bare one (! CPCM, ! COSMO, ! ddCOSMO, ! GBSA) names the model only
+    // (its solvent is not read from the line; only an SMD solvent in a %cpcm block is, below)
+    const s = /^(c?pcm|cpcmc|smd|alpb|gbsa|ddcosmo|cosmo)(?:\((.+)\))?$/.exec(l);
+    if (s) {
+      const model = SOLVATION_MODELS[s[1]];
+      if (s[2]) solv = `${model}(${solventName(s[2])})`;
+      else if (!solv) solv = model;
+      continue;
+    }
     if (/^(def2|ma-def2|(aug-)?cc-p|6-31|6-311|sto-|pcseg|x2c-|sarc)/.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }

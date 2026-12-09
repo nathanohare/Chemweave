@@ -650,6 +650,18 @@ export function joback(json: string): JobackResult {
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };
   const fail = (why: string): JobackResult => ({ tb: null, tm: null, groups, missing: why });
+  /** Why an S that is no -SH or -S- has no Joback group, by what it is bonded to. */
+  const sulfurMissing = (a: number): string => {
+    const oxo = nb[a].filter(([b, bo]) => bo === 2 && z[b] === 8).length;
+    const rest = nb[a].filter(([b, bo]) => !(bo === 2 && z[b] === 8));
+    if (nb[a].some(([b, bo]) => bo === 2 && z[b] === 6)) return 'Joback\'s method has no group for a C=S sulfur (thioketones, thioamides, isothiocyanates).';
+    if (nb[a].some(([b, bo]) => bo === 2 && z[b] === 16)) return 'Joback\'s method has no group for an S=S sulfur.';
+    // (a sulfoxide R2S=O and a sulfone R2SO2: two carbons and the =O)
+    if (oxo && rest.length === 2 && rest.every(([b, bo]) => bo === 1 && z[b] === 6)) return 'Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).';
+    if (oxo) return 'Joback\'s method has no group for this S=O sulfur (sulfur oxides, sulfonic and sulfinic acids, sulfonamides, sulfates).';
+    if (nb[a].length === 1 && !hs[a]) return 'Joback\'s method has no group for an S with one bond and no hydrogen (a sulfur radical).';
+    return 'Joback\'s method has no group for an S bonded like this one.';
+  };
   const terminal = (a: number) => nb[a].length === 1;
 
   // groups of several atoms first
@@ -733,8 +745,7 @@ export function joback(json: string): JobackResult {
         if (deg === 1 && h === 1 && !doubles) add('-SH', a);
         else if (deg === 2 && !doubles) add(ring || arom.has(a) ? '-S- (ring)' : '-S-', a);
         else if (deg === 0) return fail('Joback\'s method has no group for hydrogen sulfide or an S with no other heavy atom.');
-        else if (doubles && nb[a].some(([b, bo]) => bo === 2 && z[b] === 6)) return fail('Joback\'s method has no group for a C=S sulfur (thioketones, thioamides, isothiocyanates).');
-        else return fail('Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).');
+        else return fail(sulfurMissing(a));
         break;
       default:
         // the halogen groups are a halogen with one single bond to carbon, as in the organic

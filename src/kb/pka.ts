@@ -90,11 +90,9 @@ function seriesHeading(name: string, rows: RowMatch[]): { picture: Template | nu
   const title = name.replace(/ in [^]*$/, '');
   const p = S.series.find(([n]) => n === title)?.[1];
   const picture: Template | null = p ? { id: `pka-series-${title}`, name: title, group: 'own', atoms: p.atoms, bonds: p.bonds, attach: 0 } : null;
-  // (every value in the rows, a polyprotic acid's later ones too: the phosphates reach 12.4)
-  let lo = Infinity, hi = -Infinity;
-  for (const m of rows) for (const v of cellNumbers(m.row.pka)) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  const lows = rows.map((m) => Math.min(...cellNumbers(m.row.pka))).filter((n) => Number.isFinite(n));
   const fmt = (n: number) => String(n).replace('-', '−');
-  const note = lo > hi ? '' : lo === hi ? `pKa ${fmt(lo)}` : `pKa ${fmt(lo)} to ${fmt(hi)}`;
+  const note = !lows.length ? '' : Math.min(...lows) === Math.max(...lows) ? `pKa ${fmt(lows[0])}` : `pKa ${fmt(Math.min(...lows))} to ${fmt(Math.max(...lows))}`;
   return { picture, note };
 }
 

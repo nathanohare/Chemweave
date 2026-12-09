@@ -1143,7 +1143,11 @@ export class KnowledgeBaseWindow {
   private async copy(): Promise<void> {
     const t = this.current;
     // the rows in the order shown and the columns in the order the user put them (Look up left out)
-    const rows = this.sortedMatches(t);
+    const sorted = this.sortedMatches(t);
+    // (a table in groups is copied group by group, as the window shows it, folded groups too)
+    const rows = !t.group || (!!this.queryCanon && !t.noSearch) ? sorted
+      : t.groupInline ? inlineGroups(t, sorted, () => false).filter((x): x is RowMatch => 'row' in x)
+      : groupRows(t, sorted).flatMap((g) => g.rows);
     const order = (columns: KbColumn[], part?: string) => this.shownColumns({ ...t, columns, parts: undefined }, columns, layoutId(t, part)).filter((c) => c !== LOOK_UP);
     await this.host.copyText(tableTsv(t, rows, order));
     this.host.flash(`Copied ${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}: paste into a sheet or a table.`);

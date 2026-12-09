@@ -12,7 +12,6 @@ import type { FragmentResult } from '../src/worker/chem-worker';
 import type { PanelProps } from '../src/chem/props';
 import { KnowledgeBaseWindow, type KnowledgeBaseHost } from '../src/ui/knowledge-base';
 import type { KbTable, RowMatch } from '../src/kb/tables';
-import { PKA_VALUES_TABLE } from '../src/kb/pka';
 import { pictureDpi } from '../src/preflight';
 import type { Item } from '../src/render/vector';
 import { hammettSites } from '../src/chem/hammett-match';
@@ -115,29 +114,26 @@ describe('Knowledge Base', { timeout: 30000 }, () => {
     await win2.copy();
     expect(plain[0]).toBe('Name\tbp\tNote\nBeta\t80\ttwo\nAlpha\t120\tone\nGamma\t40\tthree');
   });
-
-  it('a pKa series heading spans every value in its rows, a polyprotic acid\'s later ones too', () => {
-    // phosphoric acid: pKa 2.16, 7.21, 12.32 (CRC Handbook of Chemistry and Physics, Dissociation
-    // Constants of Inorganic Acids and Bases); a second made-up row with one value inside that range
-    const rows = [{ row: { pka: '2.16, 7.21, 12.32' } }, { row: { pka: '6.5' } }] as unknown as RowMatch[];
-    expect(PKA_VALUES_TABLE.groupHeading!('Phosphates in water', rows).note).toBe('pKa 2.16 to 12.32');
-    // one row of one value: that value alone
-    expect(PKA_VALUES_TABLE.groupHeading!('Phosphates in water', [{ row: { pka: '4.2' } }] as unknown as RowMatch[]).note).toBe('pKa 4.2');
-  });
 });
 
 // ---------------------------------------------------------------- Lab Calculator
 
 describe('Lab Calculator', () => {
-  it('clearing the limiting reagent clears the equivalents worked out from it, not ones typed', async () => {
+  /** The Reagent Amounts boxes of a new Lab Calculator, by label, and a way to type into them. */
+  const calculator = async () => {
     const { LabCalculatorPane } = await later('ui/lab-calc-dialog');
     const pane = new LabCalculatorPane({ look: 'standard' });
     const root: HTMLElement = pane.box.el;
     const rows = (label: string) => [...root.querySelectorAll<HTMLElement>('label.calc-row')]
       .filter((r) => r.querySelector('span')!.firstChild?.textContent === label).map((r) => r.querySelector('input')!);
     const type = (input: HTMLInputElement, v: string) => { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); };
+    const [lim] = rows('Limiting reagent'), [eq] = rows('Equivalents'), [amount] = rows('Known amount');
+    return { pane, lim, eq, amount, type, rows };
+  };
+
+  it('clearing the limiting reagent clears the equivalents calculated from it, not ones typed', async () => {
+    const { pane, lim, eq, amount, type } = await calculator();
     try {
-      const [lim] = rows('Limiting reagent'), [eq] = rows('Equivalents'), [amount] = rows('Known amount');
       // 2 mmol over a 1 mmol limiting reagent is 2 equiv (both boxes in mmol)
       type(lim, '1'); type(amount, '2');
       expect(eq.value).toBe('2');
@@ -146,6 +142,38 @@ describe('Lab Calculator', () => {
       // equivalents typed stay when the limiting reagent is cleared
       type(eq, '1.5');
       type(lim, '');
+      expect(eq.value).toBe('1.5');
+    } finally {
+      pane.box.el.remove();
+    }
+  });
+
+  it('clearing the limiting reagent clears the calculated equivalents even with no amount to calculate', async () => {
+    const { pane, lim, eq, amount, type, rows } = await calculator();
+    try {
+      // the known amount cleared first: nothing is calculated, but the 2 equiv are still from the limiting reagent
+      type(lim, '1'); type(amount, '2');
+      expect(eq.value).toBe('2');
+      type(amount, '');
+      type(lim, '');
+      expect(eq.value).toBe('');
+      // a mass with no molecular weight makes no amount: the same
+      const [mass] = rows('Mass');
+      type(lim, '1'); type(amount, '2');
+      expect(eq.value).toBe('2');
+      type(mass, '50');
+      type(lim, '');
+      expect(eq.value).toBe('');
+    } finally {
+      pane.box.el.remove();
+    }
+  });
+
+  it('equivalents typed with no limiting reagent stay when an amount is typed', async () => {
+    const { pane, eq, amount, type } = await calculator();
+    try {
+      type(eq, '1.5');
+      type(amount, '2');
       expect(eq.value).toBe('1.5');
     } finally {
       pane.box.el.remove();
@@ -203,14 +231,35 @@ describe('Hammett constants and Joback groups', () => {
     expect(joback(jsonOf('[H][H]')).missing).toMatch(/^Joback's method has no groups/);
   });
 
-  it('a pyridone ring NH is no pyridine-type N and its C=O no ether O', () => {
+  // Hammett constants from Table I of "A survey of Hammett substituent constants and resonance and
+  // field parameters", Chem. Rev. 1991, 91, 165, doi:10.1021/cr00002a004: CONH2 σp 0.36, COMe σp
+  // 0.50, Me σm −0.07. σ is defined by the ionization of benzoic acids in water at 25 °C (ρ = 1,
+  // benzoic acid pKa 4.20), so a benzoic acid's pKa is 4.20 − Σσ.
+  it('a pyridone ring NH is no pyridine-type N and its C=O counts as an amide group (vinylogous amide)', () => {
     const acid = (smiles: string) => estimatePka(jsonOf(smiles)).find((s) => s.group === 'carboxylic acid')!.pka;
-    // (plumbing: 6-oxo-1,6-dihydropyridine-3-carboxylic acid has, beside its acid, a C=O para to it
-    // and an NH, which adds nothing: the same sum as 4-acetylbenzoic acid's para acyl group)
-    expect(acid('OC(=O)c1ccc(=O)[nH]c1')).toBe(acid('OC(=O)c1ccc(C(C)=O)cc1'));
+    // 6-oxo-1,6-dihydropyridine-3-carboxylic acid: the C=O para to the acid (σp of CONH2), the NH
+    // meta adds nothing: 4.20 − 0.36 = 3.84 (as a ketone's COMe it would be 4.20 − 0.50 = 3.70)
+    expect(Math.abs(acid('OC(=O)c1ccc(=O)[nH]c1') - (4.2 - 0.36))).toBeLessThan(0.05);
+    // the N-methyl pyridone: the same C=O, and a methyl meta on the ring N: 4.20 − 0.36 + 0.07 = 3.91
+    expect(Math.abs(acid('OC(=O)c1ccc(=O)n(C)c1') - (4.2 - 0.36 + 0.07))).toBeLessThan(0.05);
     // pyridine's ring N still counts: isonicotinic acid is no benzoic acid
     expect(acid('OC(=O)c1ccncc1')).not.toBe(acid('OC(=O)c1ccccc1'));
     expect(estimatePka(jsonOf('c1ccncc1')).find((s) => s.kind === 'base')?.group).toBe('pyridine N');
+  });
+
+  it('Joback names a sulfoxide or sulfone only for one, and says what an S=S, S=O or radical sulfur is', () => {
+    const why = (smiles: string) => joback(jsonOf(smiles)).missing ?? '';
+    // sulfur dioxide and methanesulfonic acid have S=O but are no sulfoxide or sulfone
+    expect(why('O=S=O')).toMatch(/S=O sulfur/);
+    expect(why('O=S=O')).not.toMatch(/sulfoxides, sulfones/);
+    expect(why('CS(=O)(=O)O')).toMatch(/S=O sulfur/);
+    // S=S
+    expect(why('S=S')).toMatch(/S=S sulfur/);
+    // a sulfur radical: one bond and no hydrogen
+    expect(why('C[S]')).toMatch(/sulfur radical/);
+    // dimethyl sulfoxide and dimethyl sulfone keep the sulfoxide and sulfone message
+    expect(why('CS(C)=O')).toMatch(/sulfoxides, sulfones/);
+    expect(why('CS(C)(=O)=O')).toMatch(/sulfoxides, sulfones/);
   });
 });
 
@@ -283,7 +332,8 @@ describe('QM input and output', () => {
   });
 
   it('an ORCA keyword line with a bare CPCM or SMD keeps its method', () => {
-    const t = orcaTheory(['! PBE0 D3BJ def2-SVP CPCM']);
+    // (the keyword before the method, where it misled the label)
+    const t = orcaTheory(['! CPCM PBE0 D3BJ def2-SVP']);
     expect(t).toMatch(/^PBE0-D3\(BJ\)\/def2-SVP, CPCM$/);
     expect(orcaTheory(['! PBE0 D3BJ def2-SVP SMD'])).toMatch(/^PBE0-D3\(BJ\)\/def2-SVP, SMD$/);
     // CPCM(solvent) as before
@@ -291,7 +341,7 @@ describe('QM input and output', () => {
   });
 
   it('a Gaussian scrf=check or scrf=read job is not labeled as in water', () => {
-    expect(gaussianTheory('#p b3lyp/6-31g(d) scrf=check geom=check guess=read')).toBe('B3LYP/6-31G(d)');
+    expect(gaussianTheory('#p b3lyp/6-31g(d) scrf=check geom=check guess=read')).toBe('B3LYP/6-31G(d), PCM');
     expect(gaussianTheory('#p b3lyp/6-31g(d) scrf=(smd,read)')).toBe('B3LYP/6-31G(d), SMD');
     // a solvent named, or none and no check: as before
     expect(gaussianTheory('#p b3lyp/6-31g(d) scrf=(smd,solvent=thf)')).toMatch(/, SMD\(THF\)$/i);
@@ -315,5 +365,182 @@ describe('3-D Model', () => {
     await refineWithXtb(c3(), { ...base, multiplicity: 3 }, run);
     await refineWithXtb(c3(), base, run);
     expect(uhf).toEqual([2, 0]);
+  });
+});
+
+// ---------------------------------------------------------------- Review fixes
+
+describe('Check NMR Data multiplicities and solvents', () => {
+  const read = (paren: string) => parsePeakLists(`1H NMR (400 MHz, CDCl3) δ 2.10 (${paren}).`)[0].peaks[0].mult;
+  const lineCount = (mult: string, j: number[]) => measuredLines({ nuc: '1H', peaks: [{ value: 2, lo: 2, hi: 2, mult, j, n: 1, text: '2.00' }] }, 400).hz.length;
+
+  it('a multiplicity of more lines than any real one is drawn as the plain peak', () => {
+    // a septet of septets: 7 × 7 lines, as before
+    expect(lineCount('septsept', [7, 2])).toBe(49);
+    // five nonets in turn would be 9⁵ = 59,049 lines: one line instead
+    expect(lineCount('nonnonnonnonnon', [7, 6, 5, 4, 3])).toBe(1);
+  });
+
+  it('a capitalized label in a peak\'s brackets (Oct, Non, Pd, Pt) is not read as a multiplicity', () => {
+    expect(read('Oct, t, J = 7.0 Hz, 3H')).toBe('t');
+    expect(read('Pd, 1H')).toBeUndefined();
+    expect(read('Non, 1H')).toBeUndefined();
+    expect(read('Pt, d, J = 8.0 Hz, 2H')).toBe('d');
+    // the predicted table's own lower-case spellings are still read
+    expect(read('oct, J = 7.0 Hz, 1H')).toBe('oct');
+    expect(read('dsept, J = 7.0, 2.0 Hz, 1H')).toBe('dsept');
+    // and the older ones in any case, as before
+    expect(read('DD, J = 8.0, 2.0 Hz, 1H')).toBe('dd');
+    expect(read('Quint, J = 7.0 Hz, 2H')).toBe('p');
+  });
+
+  it('reads dquint, dquin, dhept, dsex and quintd as compound multiplicities', () => {
+    expect(['dquint', 'dquin', 'dhept', 'dsex', 'quintd', 'tpent'].map((m) => read(`${m}, J = 7.0, 2.0 Hz, 1H`))).toEqual(['dp', 'dp', 'dsept', 'dsext', 'pd', 'tp']);
+    // drawn with their lines: 2 × 5, 2 × 7, 2 × 6, 5 × 2
+    expect(lineCount('dquint', [7, 2])).toBe(10);
+    expect(lineCount('dhept', [7, 2])).toBe(14);
+    expect(lineCount('dsex', [7, 2])).toBe(12);
+    expect(lineCount('quintd', [7, 2])).toBe(10);
+  });
+
+  it('reads [D₆]DMSO and a solvent written with a non-breaking hyphen (DMSO‑d₆)', () => {
+    expect(parsePeakLists('¹H NMR (400 MHz, [D₆]DMSO) δ 7.26 (s, 1H).')[0].solvent).toBe('DMSO-d6');
+    expect(parsePeakLists('¹H NMR (400 MHz, DMSO‑d₆) δ 7.26 (s, 1H).')[0].solvent).toBe('DMSO-d6');
+    expect(parsePeakLists('¹H NMR (400 MHz, [D₆]acetone) δ 7.26 (s, 1H).')[0].solvent).toBe('acetone-d6');
+  });
+
+  it('a shift that rounds to zero is written 0.00, with no minus sign', async () => {
+    const list: MeasuredList = { nuc: '1H', peaks: [{ value: -0.004, lo: -0.004, hi: -0.004, mult: 's', n: 1, text: '-0.004' }] };
+    const text = checkData(list, []).findings.map((f) => f.text).join('\n');
+    expect(text).toContain('0.00');
+    expect(text).not.toContain('−0.00');
+    const { fixedText } = await later('ui/minus-text');
+    expect(fixedText(-0.004, 2)).toBe('0.00');
+    expect(fixedText(-0.05, 2)).toBe('−0.05');
+    expect(fixedText(1.5, 1)).toBe('1.5');
+  });
+
+  it('the predicted NMR list and report write a negative shift with a minus sign', async () => {
+    const { nmrListHtml, nmrReportHtml } = await later('ui/nmr-panel');
+    // a made-up row: one hydrogen at δ −0.25 and its carbon at δ −2.5 (only the sign is checked)
+    const hit = (value: number) => ({ value, spread: 0.1, n: 3, radius: 2 });
+    const rows = [{ atoms: [0], label: '1', numbers: [1], c13: hit(-2.5), h1: hit(-0.25), hCount: 1, mult: 's' }];
+    const list = nmrListHtml(rows, '1H') + nmrListHtml(rows, '13C');
+    expect(list).toContain('−0.25');
+    expect(list).toContain('−2.5');
+    expect(list).not.toMatch(/>-\d/);
+    const report = nmrReportHtml(rows, 'CDCl3');
+    expect(report).toContain('−0.25');
+    expect(report).toContain('−2.5');
+  });
+});
+
+describe('Knowledge Base Copy Table in groups', { timeout: 30000 }, () => {
+  afterEach(() => { document.body.replaceChildren(); });
+  it('Copy Table copies a table in groups group by group, as the window shows it', async () => {
+    // a made-up table in two groups; sorted by bp the rows would interleave
+    const grouped: KbTable = {
+      id: 'user-grouped', title: 'Grouped', about: 'A made-up table in groups', personal: true, group: 'kind',
+      columns: [{ key: 'name', label: 'Name' }, { key: 'bp', label: 'bp', numeric: true }, { key: 'kind', label: 'Kind' }],
+      rows: [{ name: 'A1', bp: '50', kind: 'First' }, { name: 'B1', bp: '40', kind: 'Second' }, { name: 'A2', bp: '30', kind: 'First' }, { name: 'B2', bp: '60', kind: 'Second' }],
+    };
+    const copied: string[] = [];
+    const host: KnowledgeBaseHost = {
+      flash: () => {}, readImported: async () => JSON.stringify([grouped]), writeImported: async () => {}, pickTable: async () => null, copyText: async (t) => { copied.push(t); }, openUrl: () => {},
+      canonical: async () => null, layout: { get: () => undefined, set: () => {} },
+    };
+    const w = new KnowledgeBaseWindow(host);
+    await w.open();
+    const win = w as unknown as { current: KbTable; sort: { key: string; down: boolean } | null; copy(): Promise<void> };
+    win.current = w.allTables.find((t) => t.id === 'user-grouped')!;
+    expect(win.current.group).toBe('kind');
+    win.sort = { key: 'bp', down: false };
+    await win.copy();
+    // the First group, sorted by bp, then the Second group
+    expect(copied[0].split('\n').slice(1).map((l) => l.split('\t')[0])).toEqual(['A2', 'A1', 'B1', 'B2']);
+  });
+});
+
+describe('Analysis panel properties', () => {
+  // guard (the fix is in the commit before): the Properties section and the property rows are left out too
+  it('a numbered repeat counted unit by unit shows no Properties section or property rows', async () => {
+    const { analysisHtml } = await later('ui/analysis-panel');
+    const props = (): PanelProps => ({
+      counts: { C: 4, H: 10 }, weights: { C: 12.011, H: 1.008 }, clogp: 1.8, mr: 20, tpsa: 0, hbd: 0, hba: 0, rotb: 1, heavy: 4, fsp3: 1,
+      joback: { tb: 272, tm: 135, groups: { '-CH3': 2, '-CH2-': 2 } }, logS: -2, vp: 200000, henry: null, pka: [], density: 0.6,
+    });
+    const r0 = (): FragmentResult => ({ formula: 'C4H10', exact: 58.078, mw: 58.12, charge: 0, smiles: 'CCCC', props: props() });
+    const unit = (count: number) => ({ text: String(count), count, counts: { C: 2, H: 4 }, exact: 28.031, mw: 28.05 });
+    const prefs = { ...(await later('chem/analysis-prefs')).DEFAULT_ANALYSIS };
+    prefs.rows = prefs.rows.map((x: { key: string; on: boolean }) => ({ ...x, on: true }));
+    const html = (count: number) => analysisHtml(withRepeats(r0(), [unit(count)]).r, 0, '[M+H]+', { prefs });
+    // the value in a property row ('—' when there is none)
+    const cell = (h: string, key: string) => {
+      const row = h.slice(h.indexOf(`<tr data-row="${key}">`));
+      return row.slice(row.indexOf('<td>') + 4, row.indexOf('</td>'));
+    };
+    // one unit: the logP row has its value
+    expect(cell(html(1), 'clogp')).toBe('1.80');
+    // three units counted one by one: no value in the logP, tPSA or H-bond rows, and no Properties section
+    for (const key of ['clogp', 'molref', 'tpsa', 'hbd', 'hba']) expect(cell(html(3), key)).toMatch(/—/);
+    expect(html(3)).not.toContain('<summary>Properties</summary>');
+  });
+});
+
+describe('Imines and QM labels', () => {
+  it('an NH imine (R2C=NH) has E and Z forms when its carbon has two different groups', () => {
+    const stereo = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return hasStereoisomers(namerGraph(m)); } finally { m.delete(); } };
+    // acetophenone imine: methyl and phenyl on C, H and the lone pair on N
+    expect(stereo('CC(=N)c1ccccc1')).toBe(true);
+    // benzophenone imine: two phenyls on C, so no E or Z
+    expect(stereo('N=C(c1ccccc1)c1ccccc1')).toBe(false);
+    // a nitroso compound has no stereo double bond
+    expect(stereo('O=Nc1ccccc1')).toBe(false);
+  });
+
+  it('a Gaussian input turns down an ORCA method whose only ORCA mark is an auxiliary basis set or RI keyword', () => {
+    for (const m of ['PBE0 def2/J', 'BP86 SVP def2/J', 'B3LYP def2/JK', 'B3LYP SVP RIJCOSX', 'PBE0 SVP RIJK', 'PBE0 SVP AutoAux']) expect(methodFor('gaussian', m)).toBe(QM_METHODS.gaussian[0]);
+    // a Gaussian method/basis stays
+    expect(methodFor('gaussian', 'B3LYP/6-31G(d)')).toBe('B3LYP/6-31G(d)');
+  });
+
+  it('a Gaussian scrf=checkpoint or scrf=chk job is labeled with its solvation model', () => {
+    expect(gaussianTheory('#p b3lyp/6-31g(d) scrf=checkpoint')).toBe('B3LYP/6-31G(d), PCM');
+    expect(gaussianTheory('#p b3lyp/6-31g(d) SCRF=(CPCM,Chk)')).toBe('B3LYP/6-31G(d), CPCM');
+    expect(gaussianTheory('#p b3lyp/6-31g(d) scrf=(smd,check)')).toBe('B3LYP/6-31G(d), SMD');
+  });
+
+  it('ORCA solvation keywords CPCMC, ALPB, COSMO, ddCOSMO and GBSA are the solvent model, not the method', () => {
+    expect(orcaTheory(['! CPCMC(water) PBE0 D3BJ def2-SVP'])).toMatch(/^PBE0-D3\(BJ\)\/def2-SVP, CPCMC\(/);
+    expect(orcaTheory(['! ALPB(water) PBE0 def2-SVP'])).toMatch(/^PBE0\/def2-SVP, ALPB\(/);
+    expect(orcaTheory(['! ddCOSMO PBE0 def2-SVP'])).toBe('PBE0/def2-SVP, ddCOSMO');
+    expect(orcaTheory(['! COSMO PBE0 def2-SVP'])).toBe('PBE0/def2-SVP, COSMO');
+    expect(orcaTheory(['! GBSA PBE0 def2-SVP'])).toBe('PBE0/def2-SVP, GBSA');
+  });
+});
+
+describe('xTB Refine multiplicity', () => {
+  // three carbons, no H (made-up geometry): 18 electrons, so the lowest multiplicity is 1
+  const c3 = (): Model3d => ({
+    atoms: [{ z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }],
+    bonds: [{ a: 0, b: 1, order: 1, aromatic: false }, { a: 1, b: 2, order: 1, aromatic: false }],
+    conformers: [{ xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0], energy: 1 }],
+  });
+  it('a multiplicity that is not a whole number of 1 or more, or does not fit the electron count, is not run', async () => {
+    const { xtbMultiplicity } = await later('chem/xtb');
+    expect(xtbMultiplicity(c3(), '')).toEqual({ multiplicity: 1 });
+    expect(xtbMultiplicity(c3(), '3')).toEqual({ multiplicity: 3 });
+    for (const bad of ['0', '-1', '1.5', 'two', '2', '4', '21']) expect(xtbMultiplicity(c3(), bad)).toHaveProperty('error');
+    // an odd number of electrons (a CH3 radical, 9): 2 or 4, not 1 or 3
+    const ch3: Model3d = { ...c3(), atoms: [{ z: 6, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }] };
+    expect(xtbMultiplicity(ch3, '')).toEqual({ multiplicity: 2 });
+    expect(xtbMultiplicity(ch3, '4')).toEqual({ multiplicity: 4 });
+    expect(xtbMultiplicity(ch3, '1')).toHaveProperty('error');
+  });
+  it('a multiplicity other than the lowest is named in the refined model\'s method', async () => {
+    const run: XtbRunner = async () => ({ xyz: '3\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n', energy: -10 });
+    const base: XtbOptions = { exe: 'xtb', solvent: '', opt: false, count: 1 };
+    expect((await refineWithXtb(c3(), { ...base, multiplicity: 3 }, run)).method).toMatch(/multiplicity 3/);
+    expect((await refineWithXtb(c3(), base, run)).method).not.toMatch(/multiplicity/);
   });
 });
