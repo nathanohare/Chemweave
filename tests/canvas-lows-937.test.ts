@@ -466,3 +466,27 @@ describe('Highlight effects in the CDXML writer', () => {
     expect(make(true)).toContain('highlightColor=');
   });
 });
+
+describe('Drawing Style redraw everything', () => {
+  it('Drawing Style redraw everything ▸ clears the widths and spacings that new work only left on each bond', async () => {
+    const { applyStyle } = await import('../src/drawing-styles');
+    const { ACS_1996, bondWidths } = await import('../src/style');
+    // (plumbing: the style numbers are invented, as in tests/drawing-styles-818.test.ts)
+    const NEXT = { ...ACS_1996, name: 'Other', lineWidth: 1, boldWidth: 4, hashSpacing: 3.5, marginWidth: 2.5, bondLength: 20, bondSpacing: 25 };
+    const d = new Doc();
+    d.style = { ...ACS_1996 };
+    const wedge = d.edit('make', () => { const c = d.addAtom(0, 0, 6), n = d.addAtom(14.4, 0, 7); return d.addBond(c.id, n.id, 1, 'hashWedge').id; });
+    // first a style for new work only: the bond keeps its old look as its own settings
+    d.edit('style', () => applyStyle(d, NEXT, 'new-only'));
+    const own = d.bonds.get(wedge)!;
+    expect(own.hashSpacing).toBeDefined();
+    expect(own.bondSpacing).toBeDefined();
+    // then the old look is redrawn in a style for everything: the bond follows it
+    const third = { ...ACS_1996, name: 'Third', lineWidth: 0.8, boldWidth: 3, hashSpacing: 2.5, marginWidth: 1.7, bondLength: 17, bondSpacing: 22 };
+    d.edit('style', () => applyStyle(d, third, 'restyle'));
+    const b = d.bonds.get(wedge)!;
+    for (const k of ['boldWidth', 'hashSpacing', 'marginWidth', 'bondLength', 'bondSpacing'] as const) expect(b[k], k).toBeUndefined();
+    expect(bondWidths(d.style, b).hashSpacing).toBe(2.5);
+    expect(bondWidths(d.style, b).bondSpacing).toBe(22);
+  });
+});

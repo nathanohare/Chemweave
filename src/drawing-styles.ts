@@ -205,9 +205,15 @@ export function applyStyle(doc: Doc, next: DocStyle, how: RestyleHow): void {
         }
       }
       for (const id of ids) if (doc.atoms.get(id)!.s !== undefined) doc.updateAtom(id, { s: undefined });
+      // (the widths, spacings and lengths a bond or atom keeps of its own, as "new work only" leaves them, go too: everything follows the new style)
+      for (const id of ids) if (doc.atoms.get(id)!.marginWidth !== undefined) doc.updateAtom(id, { marginWidth: undefined });
       for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
         const b = doc.bonds.get(bid)!;
-        if (b.a1 === id && b.s !== undefined) doc.updateBond(bid, { s: undefined });
+        if (b.a1 !== id) continue;
+        const own: Partial<Bond> = {};
+        if (b.s !== undefined) own.s = undefined;
+        for (const k of ['boldWidth', 'hashSpacing', 'marginWidth', 'bondLength', 'bondSpacing'] as const) if (b[k] !== undefined) own[k] = undefined;
+        if (Object.keys(own).length) doc.updateBond(bid, own);
       }
     }
     // ID labels and linked text that still look as the old style made them take the new look
