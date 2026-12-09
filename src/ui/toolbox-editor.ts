@@ -541,6 +541,8 @@ export class ToolboxEditor {
     let grid: Grid;
     if (at !== null) { cells[at] = key; grid = { ...g, cells }; }
     else grid = added(g, key);
+    // (no room in the toolbox for the new fly-out's button: no fly-out is made)
+    if (!grid.cells.includes(key)) { this.say('The toolbox is full: take a button out of it first.'); return; }
     const box = this.box;
     this.change(() => withGrid(made.state, box, grid));
     this.folder = made.id;
@@ -623,7 +625,7 @@ export class ToolboxEditor {
     if (!this.fits(key)) return;
     const g = this.grid();
     const n = added(g, this.cellOf(key));
-    if (n === g) return;
+    if (n === g) { if (!g.cells.includes(this.cellOf(key))) this.say('The toolbox is full: take a button out of it first.'); return; }
     this.setGrid(n);
     this.say(`Put ${this.hooks.describe(key).label} in${n.rows > g.rows ? ', in a new row at the foot' : ''}.`);
   }
@@ -712,8 +714,11 @@ export class ToolboxEditor {
     const fg = this.hooks.flyGrid(palette);
     const tool = key.startsWith('tool:') ? key.slice(5) : key;
     if (fg.cells.includes(tool)) { this.say(`${this.hooks.describe(key).label} is in that fly-out already.`); return; }
+    // (a fly-out with every cell taken and no room for another row: the button stays where it was)
+    const into = added(fg, tool);
+    if (!into.cells.includes(tool)) { this.say(`The ${pal.title} fly-out is full: take a button out of it first.`); return; }
     this.change((s) => {
-      let n = withFlyGrid(s, palette, added(fg, tool));
+      let n = withFlyGrid(s, palette, into);
       if (from !== null) n = withGrid(n, this.box, emptied(this.grid(), from));
       return n;
     });

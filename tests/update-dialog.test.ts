@@ -19,7 +19,7 @@ describe('Check for Updates message', () => {
     unkept: () => [], skipped: () => null, skip: () => {},
     channel: () => 'latest', openPage: () => {}, closing: async () => {},
   });
-  const where = 'Edit ▸ Settings ▸ Online chooses between Stable and Latest updates.';
+  const where = 'Edit ▸ Settings ▸ General chooses between Stable and Latest updates.';
 
   beforeEach(() => { vi.clearAllMocks(); });
 

@@ -79,7 +79,7 @@ export class TypingDialog {
         ${AUTO_CHEM_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-arule="${it.key}" /><span>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="stereo" /><span data-info="(S)-proline and (2E,4Z)-diene get italic stereodescriptor letters.">Italicize stereodescriptors before chemical names</span><span class="ty-ex" aria-hidden="true">(2E,4Z)-diene → <b>(2<i>E</i>,4<i>Z</i>)-diene</b></span></label>
-      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → <b>ketone (4a)</b></span></label>
+      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → ketone (<b>4a</b>)</span></label>
       ${hasExtras ? `
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="supR" /><span>Superscript numbers after R-groups in atom labels and chemical formulas</span><span class="ty-ex" aria-hidden="true">CO2R1 → <b>CO<sub>2</sub>R<sup>1</sup></b></span></label>
       <div class="ty-subrules" data-group="supR">

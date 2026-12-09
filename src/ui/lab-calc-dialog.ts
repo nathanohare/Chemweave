@@ -204,7 +204,7 @@ export class LabCalculatorPane {
       const gear = el('button', 'calc-gear');
       gear.type = 'button';
       gear.innerHTML = GEAR_ICON;
-      gear.title = 'Lab Calculator Settings (Settings ▸ Analysis)';
+      gear.title = 'Lab Calculator Settings (Edit ▸ Settings ▸ Analysis)';
       gear.setAttribute('aria-label', 'Lab Calculator Settings');
       gear.addEventListener('click', () => opts.onSettings?.());
       pinEl?.before(gear);

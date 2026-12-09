@@ -522,7 +522,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const parts = calcParts(c, r, bench);
         const why0 = parts.length ? '' : calcEmptyWhy(c, r, bench);
         const why = why0.charAt(0).toUpperCase() + why0.slice(1);
-        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Settings ▸ Analysis)');
+        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Edit ▸ Settings ▸ Analysis)');
       }
     }
   };

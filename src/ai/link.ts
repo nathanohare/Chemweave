@@ -112,7 +112,7 @@ export function localOnlyBlock(p: AiPrefs): string | null {
   if (!p.localOnly || p.provider === 'none') return null;
   const base = aiBase(p);
   return isLocalAddress(base) ? null
-    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI Model, or turn Local only off there.`;
+    : `Local only is on, so nothing is sent to ${safeHost(base) || 'that service'}. Link a model on this computer (Ollama or LM Studio, under Other) in Edit ▸ Settings ▸ AI and Online, or turn Local only off there.`;
 }
 
 function safeHost(url: string): string {
@@ -389,7 +389,7 @@ const ANSWER_MS = 180_000;
 
 async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
   const base = aiBase(p);
-  if (!base) throw new Error('Link an AI model first (Edit ▸ Settings ▸ AI Model).');
+  if (!base) throw new Error('Link an AI model first (Edit ▸ Settings ▸ AI and Online).');
   const blocked = localOnlyBlock(p);
   if (blocked) throw new Error(blocked);
   let status = 0;
@@ -432,7 +432,7 @@ async function send(p: AiPrefs, req: AiRequest): Promise<unknown> {
   try { json = JSON.parse(text); } catch { /* not JSON: say what came back */ }
   if (status < 200 || status >= 300) {
     const said = errorText(json);
-    const why = status === 401 || status === 403 ? 'The key was refused. Check it in Edit ▸ Settings ▸ AI Model.'
+    const why = status === 401 || status === 403 ? 'The key was refused. Check it in Edit ▸ Settings ▸ AI and Online.'
       : status === 429 ? 'The AI service says too many requests, or the account has run out of credit. Try again later.'
       : `The AI service answered with an error (${status}).`;
     throw new Error(said ? `${why} It said: ${said}` : why);

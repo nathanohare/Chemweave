@@ -2859,7 +2859,7 @@ export class Editor {
     const kekule = !ids.every((id) => doc.atoms.get(id)?.kekule);
     doc.edit(kekule ? 'Kekulé Form' : 'Delocalized Form', () => { for (const id of ids) doc.updateAtom(id, { kekule: kekule || undefined }); });
     this.changed();
-    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Settings ▸ Drawing.');
+    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Edit ▸ Settings ▸ Structure Drawing.');
   }
 
   /**

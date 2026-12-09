@@ -34,7 +34,7 @@ export function liveFile(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.
   return join(base, APP_ID, 'live-link.json');
 }
 
-export const NOT_ON = 'Chemweave isn\'t open with its live link on. Ask the person to open the Chemweave desktop app and turn on Edit ▸ Settings ▸ Live Link (or, to work with files instead, use the other tools).';
+export const NOT_ON = 'Chemweave isn\'t open with its live link on. Ask the person to open the Chemweave desktop app and turn on Live Link in Edit ▸ Settings ▸ AI and Online (or, to work with files instead, use the other tools).';
 
 /**
  * Said when the app is asking the person whether to allow this assistant (an answer with

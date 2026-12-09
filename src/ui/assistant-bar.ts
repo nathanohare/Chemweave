@@ -27,7 +27,7 @@ export interface AssistantHost {
    * has been done since (a card's Undo takes back its own proposal, never a later change).
    */
   position?(): readonly unknown[];
-  /** Edit > Settings > AI Model. */
+  /** Edit > Settings > AI and Online. */
   openSettings(): Promise<void>;
   /** The work area, to sit over. */
   area(): DOMRect | null;
@@ -122,7 +122,7 @@ export class AssistantBar {
     links.append(
       button('Request Log', () => this.showLog(), 'ai-link', `Every question sent, kept ${requestLogPlace()}`),
       this.looks,
-      button('Settings', () => void this.host.openSettings().then(() => { this.applyLook(); return this.refresh(); }), 'ai-link', 'Edit ▸ Settings ▸ AI Model'),
+      button('Settings', () => void this.host.openSettings().then(() => { this.applyLook(); return this.refresh(); }), 'ai-link', 'Edit ▸ Settings ▸ AI and Online'),
     );
     foot.append(this.chips, links);
     box.append(row, foot);

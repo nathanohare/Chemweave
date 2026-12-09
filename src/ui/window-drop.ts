@@ -88,3 +88,46 @@ export function pasteTarget(o: { typing: boolean; inDialog: boolean; taken: bool
   if (o.typing || o.inDialog || o.taken || o.si) return 'none';
   return o.sheet ? 'sheet' : o.document ? 'document' : 'drawing';
 }
+
+/**
+ * A modal window is open (not one shown inside the Settings window's pages): files dropped on the
+ * page behind it are neither opened nor placed, as nothing behind a modal window takes a click.
+ * The window's own drop boxes have taken theirs before this is asked.
+ */
+export function modalWindowOpen(root: ParentNode = document): boolean {
+  return [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].some((d) => !d.classList.contains('embedded') && isModal(d));
+}
+/** (a browser that doesn't know :modal: an open window is taken to be modal) */
+const isModal = (d: Element): boolean => { try { return d.matches(':modal'); } catch { return true; } };
+
+/**
+ * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab
+ * and moved it), or null when the point is outside it.
+ */
+export function pointIn(el: Element, at: { x: number; y: number }): { x: number; y: number } | null {
+  const r = el.getBoundingClientRect();
+  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom ? { x: at.x - r.left, y: at.y - r.top } : null;
+}
+
+/**
+ * The files of a drop, one at a time, until a modal window is open: a file opened earlier in the
+ * drop may have opened one (a damaged file's question, say), and the files after it wait for no
+ * answer: they are left alone, as a drop on a modal window is.
+ */
+export function* whileNoModalWindow<T>(items: Iterable<T>, root: ParentNode = document): Generator<T> {
+  for (const x of items) {
+    if (modalWindowOpen(root)) return;
+    yield x;
+  }
+}
+
+/**
+ * Resolves once no modal window is open (asked every `every` ms): a file the computer asks the app
+ * to open (double-clicked, Open With) is opened then, never under a question being asked.
+ */
+export function afterModalWindows(root: ParentNode = document, every = 250): Promise<void> {
+  return new Promise((done) => {
+    const look = (): void => { if (modalWindowOpen(root)) setTimeout(look, every); else done(); };
+    look();
+  });
+}

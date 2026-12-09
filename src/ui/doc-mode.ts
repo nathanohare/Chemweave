@@ -3715,7 +3715,7 @@ export class DocumentMode {
               ctx.setLineDash([]);
             }
             // tracing: the picture faintly where it was, under what is drawn
-            this.paintTrace(ctx, id, s * v.zoom, () => v.redraw());
+            this.paintTrace(ctx, id, s * v.zoom, this.redrawOf(v));
             paint(ctx);
             ctx.restore();
           },
@@ -5222,6 +5222,14 @@ export class DocumentMode {
     try { localStorage.setItem(ORIGINAL_PICTURES_KEY, v); } catch { /* not kept */ }
     this.views.forEach((w) => w.redraw());
     this.comments.update();
+  }
+
+  /** Each window's redraw, made once, so a picture still loading redraws each window once when it has loaded. */
+  private redraws = new WeakMap<DocView, () => void>();
+  private redrawOf(v: DocView): () => void {
+    let f = this.redraws.get(v);
+    if (!f) { f = () => v.redraw(); this.redraws.set(v, f); }
+    return f;
   }
 
   /** The picture a structure is drawn from, faintly where it was, while it is drawn with Trace on (ctx in the drawing's points, `px` pixels to the point). */

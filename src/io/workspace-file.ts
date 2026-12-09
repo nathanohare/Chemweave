@@ -7,6 +7,13 @@ import { dirName, joinPath, sepOf, windowsPath } from './path-name';
 
 export const WORKSPACE: FileType = { description: 'Chemweave workspace', extension: 'ciworkspace', mime: 'application/json' };
 
+/**
+ * A workspace file, by its name or path. Opening one (Recent, File ▸ Open, a drop) first finishes
+ * what the tab showing is in the middle of, as Open Workspace does: a structure being drawn for a
+ * cell or a figure is kept and its editor closed, never left paused under the tabs that open.
+ */
+export const isWorkspaceFile = (nameOrPath: string): boolean => nameOrPath.toLowerCase().endsWith(`.${WORKSPACE.extension}`);
+
 export interface WorkspaceEntry {
   /** The file: a name or path relative to the workspace file's folder, or a full path. */
   file: string;
