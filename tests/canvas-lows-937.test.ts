@@ -286,3 +286,15 @@ describe('Aligning a detached ring fill', () => {
     expect(s.poly).toEqual([{ x: 110, y: 95 }, { x: 125, y: 85 }, { x: 140, y: 95 }]);
   });
 });
+
+describe('Guide snapping', () => {
+  it('Guide snapping ▸ snapping to both kinds of tick takes a nearer major tick that is off the minor grid', async () => {
+    const { tickNear } = await import('../src/editor/guides');
+    const g = { major: 10, minor: 6, snap: 'both' as const, snapOff: false };
+    // majors at 0, 10, 20; minors at 0, 6, 12, 18: 10.4 is 0.4 from the major at 10 and 1.6 from the minor at 12
+    expect(tickNear(10.4, 0, g)).toBe(10);
+    // a point nearer a minor tick still goes to it, and ticks that divide evenly are unchanged
+    expect(tickNear(12.5, 0, g)).toBe(12);
+    expect(tickNear(10.4, 0, { ...g, major: 12, minor: 6 })).toBe(12);
+  });
+});
