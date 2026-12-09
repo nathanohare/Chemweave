@@ -141,8 +141,9 @@ async function check(details: HTMLElement, text: string) {
   details.querySelector<HTMLButtonElement>('.ck-run')!.click();
   await settle();
 }
-// ethanol in CDCl3: CH2 3.72 (q), CH3 1.24 (t) (Fulmer et al., Organometallics 2010, 29, 2176, Table 1)
-const ETHANOL_1H = '1H NMR (400 MHz, CDCl3) δ 3.72 (q, J = 7.0 Hz, 2H), 1.24 (t, J = 7.0 Hz, 3H)';
+// ethanol in CDCl3: CH2 3.72 (q), CH3 1.25 (t)
+// ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176, doi:10.1021/om100106e, Table 1)
+const ETHANOL_1H = '1H NMR (400 MHz, CDCl3) δ 3.72 (q, J = 7.0 Hz, 2H), 1.25 (t, J = 7.0 Hz, 3H)';
 
 describe('NMR panel ▸ Check Data', () => {
   it('shows a structure\'s 1H findings after 19F was chosen for another structure', async () => {
@@ -501,9 +502,14 @@ describe('pKa estimates', () => {
     expect(sites('OB(O)O').filter((s) => s.group === 'boronic acid')).toEqual([]);
     expect(sites('OB(O)c1ccccc1').filter((s) => s.group === 'boronic acid')).toHaveLength(1);
     expect(sites('CB(O)O').filter((s) => s.group === 'boronic acid')).toHaveLength(1);
+    // diphenylborinic acid, Ph2B–OH, is no boronic acid either
+    expect(sites('OB(c1ccccc1)c1ccccc1').filter((s) => s.group === 'boronic acid')).toEqual([]);
   });
-  it('sulfuric acid has one site for its S, not two the same; a disulfonic acid keeps one per S', () => {
-    expect(sites('OS(=O)(=O)O')).toHaveLength(1);
+  it('sulfuric acid is no sulfonic acid, and has no two sites the same; a disulfonic acid keeps one per S', () => {
+    // (sulfuric acid's first pKa gets no estimate: it is far below the rules' range, and published
+    // values differ by several units; hydrogen sulfate is read as its neutral parent, sulfuric acid)
+    expect(sites('OS(=O)(=O)O')).toEqual([]);
+    expect(sites('OS(=O)(=O)[O-]')).toEqual([]);
     expect(sites('CS(=O)(=O)O')).toHaveLength(1);
     expect(sites('OS(=O)(=O)CCS(=O)(=O)O')).toHaveLength(2);
   });
@@ -526,17 +532,30 @@ const linesNear = (s: ReturnType<typeof predictSpectrum>, ppm: number, within = 
 
 describe('Simulated 1H spectrum', () => {
   it('ethylene is a singlet on Fast, as on Balanced', () => {
-    // ethylene: δ 5.40 (s) in CDCl3 (Fulmer et al., Organometallics 2010, 29, 2176, Table 1)
+    // ethylene: δ 5.40 (s) in CDCl3
+    // ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176, doi:10.1021/om100106e, Table 1)
     const eth: JGraph = { atoms: [J('C', 2), J('C', 2)], bonds: [{ u: 0, v: 1, o: 2 }] };
     for (const q of ['fast', 'balanced'] as const) expect(linesNear(predictSpectrum(eth, [5.40, 5.40], ['a', 'a'], 400, q), 5.40), q).toHaveLength(1);
   });
-  it('a CH2 with a predicted gap is drawn at its two shifts on Fast, as the table lists it', () => {
+  it('a CH2 with a predicted gap is drawn at its two shifts on Fast, as the table lists it', async () => {
     // a CH2 between two carbons with no H (no couplings): a 0.3 ppm gap puts its protons at 3.15
     // and 2.85 ppm (the gap is given; plumbing)
     const g: JGraph = { atoms: [J('C', 0), J('C', 2), J('C', 0)], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }] };
     const s = predictSpectrum(g, [NaN, 3.0, NaN], ['a', 'b', 'c'], 400, 'fast', 0.9, [], { 1: 0.3 });
-    const at = linesNear(s, 3.0).map((x) => Math.round((x / 400) * 100) / 100);
-    expect(at).toEqual([2.85, 3.15]);
+    // each proton a doublet from its geminal partner, with the same sp3 geminal coupling Balanced and
+    // the table use for a CH2 that has none of its own: four lines, two about each shift
+    const { GEM_SP3 } = await later('chem/nmr/spectrum');
+    const at = linesNear(s, 3.0);
+    const half = Math.abs(GEM_SP3) / 2;
+    expect(at).toHaveLength(4);
+    [2.85 * 400 - half, 2.85 * 400 + half, 3.15 * 400 - half, 3.15 * 400 + half].forEach((hz, k) => expect(at[k]).toBeCloseTo(hz, 1));
+    // two equivalent CH2 (one group) with gaps 0.2 and 0.4 ppm: drawn at the group's mean gap, 0.3,
+    // as the table's rows give it
+    const g2: JGraph = { atoms: [J('C', 0), J('C', 2), J('C', 0), J('C', 2), J('C', 0)], bonds: [0, 1, 2, 3].map((u) => ({ u, v: u + 1, o: 1 })) };
+    const s2 = predictSpectrum(g2, [NaN, 3.0, NaN, 3.0, NaN], ['a', 'b', 'c', 'b', 'a'], 400, 'fast', 0.9, [], { 1: 0.2, 3: 0.4 });
+    const at2 = linesNear(s2, 3.0);
+    expect(at2).toHaveLength(4);
+    [2.85 * 400 - half, 2.85 * 400 + half, 3.15 * 400 - half, 3.15 * 400 + half].forEach((hz, k) => expect(at2[k]).toBeCloseTo(hz, 1));
     // with no gap, one line at 3.00
     expect(linesNear(predictSpectrum(g, [NaN, 3.0, NaN], ['a', 'b', 'c'], 400, 'fast'), 3.0)).toHaveLength(1);
   });
@@ -546,13 +565,24 @@ describe('Simulated 1H spectrum', () => {
 
 describe('Check NMR Data ▸ reading lists', () => {
   it('a 31P list on its own is no 13C list', () => {
-    // triphenylphosphine oxide: 31P δ 29.1 in CDCl3 (a typical value; the number only has to be above 20)
+    // (the 31P value is no chemistry, only a number: one above 20 is what a list with no heading would
+    // be guessed 13C for. The 19F one is CFCl3, 0 by definition: "NMR nomenclature. Nuclear spin
+    // properties and conventions for chemical shifts (IUPAC Recommendations 2001)", Pure Appl. Chem.
+    // 2001, 73, 1795, doi:10.1351/pac200173111795)
     expect(parsePeakLists('31P NMR (162 MHz, CDCl3) δ 29.1.')).toEqual([]);
-    expect(parsePeakLists('  19F NMR (376 MHz, CDCl3) δ -63.2 (s, 3F).')).toEqual([]);
+    expect(parsePeakLists('  19F NMR (376 MHz, CDCl3) δ 0.0 (s, 1F).')).toEqual([]);
     // a list with no header is still read, and guessed from its own numbers, not an HRMS m/z after it
     const plain = parsePeakLists('δ 7.26 (s, 1H), 2.17 (s, 3H). HRMS (ESI) calcd 151.0754');
     expect(plain.map((l) => l.nuc)).toEqual(['1H']);
     expect(plain[0].peaks.map((p) => p.value)).toEqual([7.26, 2.17]);
+  });
+  it('a list with no heading after an Rf or a melting point is still read', () => {
+    // (the shifts are only numbers to read back: they are not compared with any structure)
+    for (const text of ['Rf 0.35 (hexanes/EtOAc 4:1); δ 7.26 (s, 1H), 2.17 (s, 3H).', 'mp 120 °C. δ 7.26 (s, 1H), 2.17 (s, 3H).']) {
+      const lists = parsePeakLists(text);
+      expect(lists.map((l) => l.nuc), text).toEqual(['1H']);
+      expect(lists[0].peaks.map((p) => p.value), text).toEqual([7.26, 2.17]);
+    }
   });
 });
 
@@ -562,7 +592,8 @@ const compound = (nmr: unknown[]): SiCompound => ({ kind: 'compound', id: 'c-1',
 
 describe('SI Project', () => {
   it('two NMR reports with no id each keep their own text for the checks', async () => {
-    // CHCl3 in CDCl3 at δ 7.26 (s) (Fulmer et al., Organometallics 2010, 29, 2176, Table 1)
+    // CHCl3 in CDCl3 at δ 7.26 (s)
+    // ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176, doi:10.1021/om100106e, Table 1)
     const { p } = await openProject();
     const c = p.compounds[0];
     c.data.fields = [{ key: 'nmr' }];

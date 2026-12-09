@@ -129,15 +129,20 @@ export function parsePeakLists(text: string): MeasuredList[] {
   for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C' });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
-  const stops = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C')).map((m) => m.index!);
+  const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
+  const stops = ends.map((m) => m.index!);
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
   const blocks: { nuc: CheckNucleus; text: string }[] = [];
-  // (with no 1H or 13C mark, a list is guessed from the numbers before the first stop; text that
-  // starts with another nucleus's list, "31P NMR (162 MHz) δ 25.3", has none to guess from)
+  // (with no 1H or 13C mark, a list is guessed from the numbers up to the next stop. Text that
+  // starts with another nucleus's list, "31P NMR (162 MHz) δ 25.3", has none to guess from; text
+  // that starts with other data, "Rf 0.35 (hexanes/EtOAc 4:1); δ 7.26 (s, 1H)" or "mp 120 °C. δ …",
+  // is read from after it)
   const lead = t.search(/\S/);
-  if (!marks.length && !(lead >= 0 && stops.includes(lead))) {
+  const leadEnd = lead >= 0 ? ends.find((m) => m.index === lead) : undefined;
+  if (!marks.length && !leadEnd?.[1]) {
+    const from = leadEnd ? lead + leadEnd[0].length : 0;
     // (guessed from the list's own numbers, not an HRMS m/z after it)
-    const text = t.slice(0, stops.find((x) => x > 0) ?? t.length);
+    const text = t.slice(from, stops.find((x) => x > 0 && x >= from) ?? t.length);
     blocks.push({ nuc: guessNucleus(text), text });
   }
   marks.forEach((m, k) => {

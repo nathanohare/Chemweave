@@ -148,8 +148,11 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // proton has only one of them), as the NMR table gives them
     // a CH2 with a predicted gap: its two protons each at its own shift (as the table's two rows),
     // in the fast simulation too; proton 0 the downfield one
-    const apart = split.has(rep) && !!gap[rep] && g.atoms[rep].h === 2;
-    const at = (k: number) => (apart ? shiftOf({ atom: rep, k }) : gr.shift) * sf;
+    // (the group's mean gap, as the table takes it, so the plot and the rows agree)
+    const gaps = gr.atoms.map((a) => gap[a]);
+    const d = gaps.every((x) => x !== undefined) ? gaps.reduce((t, x) => t + x, 0) / gaps.length : 0;
+    const apart = split.has(rep) && d >= MIN_GAP && g.atoms[rep].h === 2;
+    const at = (k: number) => (apart ? gr.shift + (k === 0 ? 1 : -1) * d / 2 : gr.shift) * sf;
     if (isVinylCH2(g, cs, rep, same)) {
       // (proton 0, the downfield one, is the one trans to the CH: see `alkene` above)
       (['trans', 'cis'] as const).forEach((k, i) => push(firstOrder(at(i), protonPartners(g, cs, rep, same, k), n / 2, width)));
@@ -166,7 +169,10 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // the coupling between an atom's own protons splits only when they are apart in shift: between
     // equivalent protons (ethylene's, a CH2 with no gap) it shows nothing, as the table gives it
     if (apart) {
-      for (const k of [0, 1]) push(firstOrder(at(k), self === undefined ? partners : [...partners, [self, 1]], n / 2, width));
+      // (an sp3 CH2 with no geminal coupling of its own takes the usual one, as Balanced and the
+      // table do)
+      const gem = self ?? (g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2) ? GEM_SP3 : undefined);
+      for (const k of [0, 1]) push(firstOrder(at(k), gem === undefined ? partners : [...partners, [gem, 1]], n / 2, width));
       return;
     }
     push(firstOrder(gr.shift * sf, partners, n, width));
