@@ -551,6 +551,8 @@ export class LabCalculatorPane {
     let given: Given = 'mmol';
     let guidedKnown: GuidedKnown = 'mmol';
     let equivTyped = false;
+    /** The Equivalents box holds a value calculated from the limiting reagent (not one typed). */
+    let equivCalculated = false;
     const sources: [Box, Given][] = [[mass, 'mass'], [mmol, 'mmol'], [neat, 'volume'], [soln, 'solution']];
 
     const qLabels: Record<Given, { plain: string; short: string; known: string }> = {
@@ -619,6 +621,12 @@ export class LabCalculatorPane {
         given = 'mmol';
         write(mmol, lim0 !== undefined && eq0 !== undefined ? lim0 * eq0 : undefined);
       }
+      // (equivalents calculated from a limiting amount that is now cleared are no longer true, whatever
+      // the amounts are; equivalents typed stay)
+      if (equivCalculated && read(limiting) === undefined && document.activeElement !== equiv.input) {
+        write(equiv, undefined);
+        equivCalculated = false;
+      }
       updatePlaceholders();
       syncScaleFold();
       const src = sources.find(([, g]) => g === given)![0];
@@ -683,6 +691,7 @@ export class LabCalculatorPane {
       const lim = read(limiting);
       if (lim && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
+        equivCalculated = true;
       }
       aNote.textContent = '';
       aNote.hidden = true;
@@ -740,7 +749,7 @@ export class LabCalculatorPane {
       write(mmol, lim * e);
       solveAmounts();
     };
-    equiv.input.addEventListener('input', () => { equivTyped = read(equiv) !== undefined; fromEquiv(); });
+    equiv.input.addEventListener('input', () => { equivTyped = read(equiv) !== undefined; equivCalculated = false; fromEquiv(); });
     limiting.input.addEventListener('input', fromEquiv);
     limiting.unit!.addEventListener('change', fromEquiv);
 
@@ -763,6 +772,7 @@ export class LabCalculatorPane {
       if (guidedKnown === 'equiv') {
         equiv.input.value = gValInput.value;
         equivTyped = read(equiv) !== undefined;
+        equivCalculated = false;
         fromEquiv();
       } else {
         const srcBox = sources.find(([, g]) => g === guidedKnown)![0];
@@ -1068,6 +1078,7 @@ export class LabCalculatorPane {
         equiv.input.value = '';
         gValInput.value = '';
         equivTyped = false;
+        equivCalculated = false;
         solveAmounts();
       } else if (lastTab === 1) {
         sConc.input.value = '';

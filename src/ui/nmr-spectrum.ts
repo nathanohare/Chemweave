@@ -7,7 +7,7 @@ import { multipletHalfWidth, sampleSpectrum, type NmrQuality, type PredictedSpec
 import { lorentzian } from '../chem/nmr/spin';
 import { clampRange, clampYZoom, CLICK_PX, dragZoom, fullHeight, panRange, ppmAt, rangeFromDrag, stepZoom, wheelZoom, type PpmRange } from './nmr-view';
 import { GEAR } from './ribbon-live';
-import { minusText } from './minus-text';
+import { fixedText, minusText } from './minus-text';
 import { dragPress } from './drag-press';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -159,7 +159,7 @@ function peakLines(d: SpectrumData, p: PeakLabels, sf: number): { ppm: number; r
       if (p.label && row >= 0 && d.rowLabels?.[row]) lines.push(d.rowLabels[row]);
       if (p.shift) {
         const hw = multipletHalfWidth(g, sf);
-        lines.push(g.mult === 'm' && hw > 0.005 ? `${(g.shift + hw).toFixed(2)}–${(g.shift - hw).toFixed(2)}` : g.shift.toFixed(2));
+        lines.push(g.mult === 'm' && hw > 0.005 ? `${fixedText(g.shift + hw, 2)}–${fixedText(g.shift - hw, 2)}` : fixedText(g.shift, 2));
       }
       const mc = [p.mult ? g.mult : '', p.count ? `${g.n}H` : ''].filter(Boolean).join(', ');
       if (mc) lines.push(mc);
@@ -170,7 +170,7 @@ function peakLines(d: SpectrumData, p: PeakLabels, sf: number): { ppm: number; r
     for (const k of d.sticks) {
       const lines: string[] = [];
       if (p.label && d.rowLabels?.[k.row]) lines.push(d.rowLabels[k.row]);
-      if (p.shift || !p.label) lines.push(k.shift.toFixed(1));
+      if (p.shift || !p.label) lines.push(fixedText(k.shift, 1));
       if (p.count && k.n > 1) lines.push(`${k.n}${d.nuc === '13C' ? 'C' : ''}`);
       out.push({ ppm: k.shift, row: k.row, lines });
     }

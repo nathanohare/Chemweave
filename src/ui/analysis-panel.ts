@@ -313,7 +313,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   }
   const p = r.props;
   const e = (k: keyof Bench, v: number | null | undefined) => { if (!out[k] && v !== null && v !== undefined && isFinite(v)) out[k] = { v, measured: false }; };
-  if (p) {
+  if (p && !p.countsOnly) {
     e('density', p.density);
     e('bp', p.joback.tb === null ? null : p.joback.tb - 273.15);
     e('mp', p.joback.tm === null ? null : p.joback.tm - 273.15);
@@ -352,7 +352,7 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
 /** A property as a row of its own: its value (HTML) and the note behind its name; null when the structure has none. */
 function propertyCell(key: string, r: FragmentResult): { value: string; plain: string; title: string } | null {
   const p = r.props;
-  if (!p) return null;
+  if (!p || p.countsOnly) return null;
   const num = (v: number, d: number) => { const t = v.toFixed(d).replace('-', '−'); return { value: t, plain: t }; };
   switch (key) {
     case 'clogp': return { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
@@ -538,7 +538,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p ? wrap(propsHtml(r, p)) : '';
+      case 'props': return !core && p && !p.countsOnly ? wrap(propsHtml(r, p)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
@@ -731,7 +731,10 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   if (!letters.length) {
     counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
     const formula = hillFormula(counts, charge);
-    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts } } };
+    // (a group counted more than once makes the graph's own values (logP, tPSA, Joback, pKa …)
+    // those of one unit: only the counts are the whole structure's)
+    const repeated = units.some((u) => u.count !== null && u.count !== 1);
+    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts, ...(repeated ? { countsOnly: true } : {}) } } };
   }
   // a polymer: the end groups, then each unit in brackets with its letter
   // (a charged unit's charge goes with its own formula, not the end groups', and a numbered group's is counted)

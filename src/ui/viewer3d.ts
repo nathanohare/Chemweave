@@ -19,7 +19,7 @@ import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
-import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, type XtbOptions, type XtbRunner } from '../chem/xtb';
+import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
 import { chargeAndMultiplicity, qmInput, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
@@ -775,19 +775,27 @@ export class Viewer3d {
     const p = t.prefs.xtb;
     // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
     const shown = Math.min(p.count, m.conformers.length);
+    // (the lowest multiplicity for the electron count is offered; a triplet or other high-spin state is typed)
+    const { multiplicity: lowest } = chargeAndMultiplicity(m);
     const got = await ask('xTB Refine', [
       { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
       { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
+      { name: 'mult', label: 'Multiplicity', value: String(lowest), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the lowest one for the number of electrons.' },
       { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
       { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
     ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
     if (!got) return;
+    // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run)
+    const spin = xtbMultiplicity(m, got.mult);
+    if ('error' in spin) { this.flash(spin.error); return; }
     const typed = parseFloat(got.count);
     // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
     const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
     const wanted = asked === shown ? p.count : asked;
     const opts: XtbOptions = { exe: got.exe.trim() || 'xtb', solvent: got.solvent, opt: got.opt === 'true', count: Math.max(1, Math.min(m.conformers.length, wanted)) };
+    // (the multiplicity is the molecule's, not a setting: it isn't kept for the next one)
     Object.assign(t.prefs.xtb, { ...opts, count: wanted });
+    opts.multiplicity = spin.multiplicity;
     t.prefs.save();
     this.setBusy(true, 'Starting xtb…');
     const run = this.run;
