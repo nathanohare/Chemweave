@@ -182,13 +182,13 @@ export interface Settings {
   citeStyle: string;
   /** That style's details changed. */
   citeOptions: Partial<CiteFormat>;
-  /** Show Terminal Methyls writes them as CH3 or as Me (Edit > Settings). */
+  /** Show Terminal Methyls writes them as CH3 or as Me (Edit ▸ Settings). */
   methylStyle: 'CH3' | 'Me';
-  /** The template new slide decks start with (Design > Templates), or null for the plain look. */
+  /** The template new slide decks start with (Design ▸ Templates), or null for the plain look. */
   slideTemplate: string | null;
-  /** Your own slide themes (Design > Templates > New Theme), shown with the ready-made ones. */
+  /** Your own slide themes (Design ▸ Templates ▸ New Theme), shown with the ready-made ones. */
   slideThemes: SlideTemplate[];
-  /** Axial chirality written as Ra/Sa or as helicity P/M (Edit > Settings). */
+  /** Axial chirality written as Ra/Sa or as helicity P/M (Edit ▸ Settings). */
   axialStyle: 'RaSa' | 'PM';
   /** The + and − keys put charges in circles (⊕, ⊖) rather than plain signs. */
   circledCharges: boolean;
@@ -231,7 +231,7 @@ export interface Settings {
    * replaced linkSide, whose 'keep' was only the old default, so that setting is not read.)
    */
   linkLook: 'style' | 'keep';
-  /** Ask before a command with nothing selected changes every structure on the page (Edit > Settings). */
+  /** Ask before a command with nothing selected changes every structure on the page (Edit ▸ Settings). */
   askWholeDrawing: boolean;
   /** Your own colour rows, in every colour menu and every mode (Edit > Colour Palettes). */
   palettes: Palette[];
@@ -275,11 +275,11 @@ export interface Settings {
   slideGrid: boolean;
   rulerUnits: 'in' | 'cm';
   rulerFrom: 'centre' | 'corner';
-  /** Look for a newer version when the desktop app starts (Edit > Settings). */
+  /** Look for a newer version when the desktop app starts (Edit ▸ Settings). */
   updateCheck: boolean;
-  /** Stable (versions tried on a real computer first) or Latest (every build) (Edit > Settings > General). */
+  /** Stable (versions tried on a real computer first) or Latest (every build) (Edit ▸ Settings ▸ General). */
   updateChannel: UpdateChannel;
-  /** Names the name reader can't read are looked up on PubChem (Edit > Settings). */
+  /** Names the name reader can't read are looked up on PubChem (Edit ▸ Settings). */
   pubchemNames: boolean;
   /** Redraw ChemDraw objects in Word files here as the file opens (off: keep them as they came until opened to be changed). */
   convertChemDraw: boolean;
@@ -313,7 +313,7 @@ export interface Settings {
   fileTypesOffered: boolean;
   /** The Windows app has registered its drawings as objects Word can send back to edit (once, at its first start). */
   wordObjectsOffered: boolean;
-  /** The name put on tracked changes in documents (Review > Your Name, Edit > Settings). */
+  /** The name put on tracked changes in documents (Review ▸ Your Name, Edit ▸ Settings). */
   reviewName: string;
   /** A version the user chose Skip This Version for, so starting the app doesn't offer it again. */
   skipVersion: string | null;
@@ -341,9 +341,9 @@ export interface Settings {
   focal: FocalPrefs;
   /** AutoSave, recovery copies, Version History and shared folders (File > Versions and Recovery > AutoSave and Recovery Options). */
   keep: KeepPrefs;
-  /** The person's own AI model, if they linked one (Edit > Settings > AI Model). Its key is kept apart, never here. */
+  /** The person's own AI model, if they linked one (Edit ▸ Settings ▸ AI and Online). Its key is kept apart, never here. */
   ai: AiPrefs;
-  /** Edit > Settings > Live Link: AI assistants on this computer using the open window (desktop app). */
+  /** Edit ▸ Settings ▸ AI and Online ▸ Live Link: AI assistants on this computer using the open window (desktop app). */
   live: LivePrefs;
   /** Each Knowledge Base table's columns as the user dragged them (widths, order), by table. */
   kbColumns: Record<string, KbLayout>;
@@ -579,7 +579,7 @@ export function settingsText(s: Settings): string {
 export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
 
 /**
- * Every setting in one file to keep or take to another computer (Edit > Settings File > Export Settings): keys,
+ * Every setting in one file to keep or take to another computer (Edit ▸ Settings File ▸ Export Settings): keys,
  * toolboxes, preferences, your own templates, nicknames, styles, palettes, themes and looks.
  */
 export function exportText(s: Settings, date = new Date()): string {

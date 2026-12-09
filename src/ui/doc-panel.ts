@@ -91,7 +91,7 @@ export class DocPanel {
     this.emptyNote.className = 'muted small dp-note';
     // (UI rule 2: the how-to sits behind an "i", not on lines of its own)
     this.emptyNote.textContent = 'Nothing pinned here.';
-    addInfo(this.emptyNote, 'The Paragraph, Style, Page Setup and Header settings open from the small ⬊ buttons on the ribbon. Pin one with its pin button to keep it here.');
+    addInfo(this.emptyNote, 'The Paragraph, Style, Page Setup and Header settings open from the Dialog Box Launcher, the small arrow in the corner of each of their ribbon groups. Pin one with its pin button to keep it here.');
     body.append(this.emptyNote);
     this.buildFigure();
     this.buildPara();

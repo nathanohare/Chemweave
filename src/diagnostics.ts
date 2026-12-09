@@ -9,7 +9,7 @@
 
 import { cutAt } from './feedback';
 import type { KeepStore } from './keep/store';
-import { getText, putText, keyPart } from './keep/store';
+import { getChecked, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
 
 export type LogLevel = 'error' | 'warning' | 'note';
@@ -138,6 +138,11 @@ export class Diagnostics {
   private beatTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<() => void>();
   private loaded = false;
+  /**
+   * The log kept from earlier sessions is there but couldn't be read: it is never written over,
+   * and this session's log (with any crash report read at start) is kept beside it instead.
+   */
+  private unread = false;
   version: string;
 
   constructor(private opts: DiagnosticsOptions) {
@@ -220,7 +225,11 @@ export class Diagnostics {
   /** Save the log now. */
   async write(): Promise<void> {
     if (this.writeTimer) { clearTimeout(this.writeTimer); this.writeTimer = null; }
-    try { await putText(this.opts.store, LOG, tail(this.logText(), MAX_LOG_CHARS + 50_000)); } catch { /* nowhere to keep it: the log stays in memory */ }
+    // (before start() has read the earlier log, writing would put this session alone over it)
+    if (!this.loaded) return;
+    // (an earlier log that couldn't be read isn't written over: this session's goes beside it)
+    const key = this.unread ? `${FOLDER}/log-${this.session}.txt` : LOG;
+    try { await putText(this.opts.store, key, tail(this.logText(), MAX_LOG_CHARS + 50_000)); } catch { /* nowhere to keep it: the log stays in memory */ }
   }
 
   private async writeMarker(): Promise<void> {
@@ -234,7 +243,11 @@ export class Diagnostics {
    */
   async start(): Promise<UnexpectedClose | null> {
     const store = this.opts.store;
-    try { this.earlier = tail((await getText(store, LOG)) ?? '', MAX_LOG_CHARS); } catch { this.earlier = ''; }
+    // (the desktop store's plain read gives null when a read fails, as when nothing is kept)
+    try {
+      const b = await getChecked(store, LOG);
+      this.earlier = tail(b ? new TextDecoder().decode(b) : '', MAX_LOG_CHARS);
+    } catch { this.earlier = ''; this.unread = true; }
     this.loaded = true;
     let found: UnexpectedClose | null = null;
     // what the Rust side wrote when it panicked
@@ -242,7 +255,9 @@ export class Diagnostics {
     try {
       for (const e of await store.list(FOLDER)) {
         if (e.folder || !/^panic-.*\.txt$/.test(e.name)) continue;
-        const text = (await getText(store, `${FOLDER}/${e.name}`))?.trim();
+        let b: Uint8Array | null;
+        try { b = await getChecked(store, `${FOLDER}/${e.name}`); } catch { continue; } // (kept until it can be read)
+        const text = b ? new TextDecoder().decode(b).trim() : '';
         if (text) panics.push({ time: e.modified, text: redact(text) });
         await store.remove(`${FOLDER}/${e.name}`);
       }
@@ -254,7 +269,10 @@ export class Diagnostics {
         for (const e of await store.list(SESSIONS)) {
           if (e.folder) continue;
           const key = `${SESSIONS}/${keyPart(e.name)}`;
-          const m = parseMarker(await getText(store, key));
+          let text: string | null;
+          // (a marker that can't be read now is left for the next start, not taken for a close)
+          try { const b = await getChecked(store, key); text = b ? new TextDecoder().decode(b) : null; } catch { continue; }
+          const m = parseMarker(text);
           const beat = m?.beat ?? e.modified;
           if (!this.opts.oneCopy && now - beat < STALE_MS) continue; // another copy of the app, still running
           await store.remove(key);

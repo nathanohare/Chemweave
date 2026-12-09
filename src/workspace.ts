@@ -1103,7 +1103,29 @@ export class Workspace {
       if (answer === 'discard') discard.push(t);
     }
     for (const t of discard) this.hooks.si?.discarded(t);
+    // a save still being written (AutoSave's, or one started just before) is finished before the
+    // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
+    await this.finishWrites();
     return true;
+  }
+
+  /**
+   * Wait for the saves being written to finish, those started meanwhile too, but no longer than
+   * `closeWait` in all. (A save waiting on a question, as File Changed on Disk, waits as long.)
+   */
+  async finishWrites(): Promise<void> {
+    const until = Date.now() + this.closeWait;
+    const waited = new Set<Promise<unknown>>();
+    for (;;) {
+      const pending = [...this.writing.values()].filter((w) => !waited.has(w));
+      const left = until - Date.now();
+      if (!pending.length || left <= 0) return;
+      for (const w of pending) waited.add(w);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const out = await Promise.race([Promise.allSettled(pending).then(() => false), new Promise<boolean>((r) => { timer = setTimeout(() => r(true), left); })]);
+      clearTimeout(timer);
+      if (out) return;
+    }
   }
 
   get anyDirty(): boolean {

@@ -73,7 +73,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1337,13 +1337,23 @@ if (isTauri()) {
 const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files') && !isNativeDragCopy(e);
 /** A file drag the Linux app is following (below): only the part of the page under the pointer lights up, never the window as well. */
 let nativeDragging = false;
+/** The window has said, in this drag, that files dropped behind a modal window aren't taken (said once a drag, not at every move). */
+let saidDropBehind = false;
 window.addEventListener('dragover', (e) => {
   if (!hasFiles(e)) return;
+  // (asked before cancelling it: a drop box in the window that takes files has cancelled it already)
+  const behind = refuseDropBehindWindow(e);
   e.preventDefault();
+  if (behind) {
+    // (not while the pointer is in the window, on its way to a drop box there)
+    if (!saidDropBehind && dragBehindWindow(e)) { saidDropBehind = true; sayInTopWindow(DROP_BEHIND_WINDOW); }
+    return;
+  }
   if (!nativeDragging && !modalWindowOpen()) host.classList.add('drop');
 });
-window.addEventListener('dragleave', (e) => { if (!e.relatedTarget && !isNativeDragCopy(e)) host.classList.remove('drop'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget && !isNativeDragCopy(e)) { host.classList.remove('drop'); saidDropBehind = false; } });
 window.addEventListener('drop', (e) => {
+  saidDropBehind = false;
   if (!hasFiles(e)) return;
   // (always cancelled: a file drop left to the webview opens the file in place of the app)
   e.preventDefault();
@@ -1402,7 +1412,7 @@ interface DroppedFile { name: string; read(): Promise<Uint8Array>; path?: string
 
 async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Promise<void> {
   // (nothing behind a modal window takes a drop, as it takes no click)
-  if (modalWindowOpen()) return;
+  if (modalWindowOpen()) { sayInTopWindow(DROP_BEHIND_WINDOW); return; }
   // (a workspace opens many tabs: what the tab showing is in the middle of is finished first, as Open Workspace does)
   if (files.some((f) => isWorkspaceFile(f.name))) finishTab();
   // (the mode of the tab that came up is loaded before the next file, or it would be taken for the drawing behind it)
@@ -3789,9 +3799,9 @@ async function structureToName(): Promise<void> {
   flash(missed ? `Named ${found.length} of ${todo.length} structures; the others have no name the namer could confirm${edited ? ', or were changed while they were being named' : ''}.` : 'Added the name under the structure; it follows it. Double-click to edit.');
 }
 
-/** Names the name reader can't read are looked up on PubChem (Edit > Settings). */
+/** Names the name reader can't read are looked up on PubChem (Edit ▸ Settings). */
 let pubchemNames = true;
-/** The person's own AI model, if linked (Edit > Settings > AI Model). */
+/** The person's own AI model, if linked (Edit ▸ Settings ▸ AI and Online). */
 let aiPrefs: AiPrefs = { ...DEFAULT_AI };
 
 /** Why a name couldn't be turned into a structure: a plain message, the part that couldn't be read, and the name reader's own words. */
@@ -3808,7 +3818,7 @@ function unreadableName(name: string, parser: string): NameError {
 /**
  * A name as a laid-out molfile, or why not. Systematic names are read here, on this computer;
  * a name that can't be read (a trade name, an abbreviation) is looked up on PubChem, unless
- * that is turned off in Edit > Settings.
+ * that is turned off in Edit ▸ Settings.
  */
 async function nameToMolfile(name: string): Promise<{ mb: string; attach: number[]; warnings: string[] } | NameError> {
   // a CAS RN is looked up (it can't be read like a name)
@@ -4206,7 +4216,7 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
 
 // ------------------------------------------------------------------ live link (src/live/link.ts)
 
-/** Edit > Settings > Live Link. */
+/** Edit ▸ Settings ▸ AI and Online ▸ Live Link. */
 let livePrefs: LivePrefs = { ...DEFAULT_LIVE, allowed: [] };
 
 /** A tab whose drawing is in the app's document now (the one showing, or the drawing beside a document). */
@@ -15326,7 +15336,7 @@ function chooseMethylStyle(style: MethylStyle): void {
   flash(n ? `${n} terminal methyl${n > 1 ? 's' : ''} now written ${how}.` : `Show Terminal Methyls will write them as ${how}.`, 5000);
 }
 
-/** Ask before a command with nothing selected changes every structure on the page (Edit > Settings). */
+/** Ask before a command with nothing selected changes every structure on the page (Edit ▸ Settings). */
 let askWholeDrawing = true;
 /** What linking text to a structure does to it (Settings ▸ Preferences). */
 let linkLook: Settings['linkLook'] = 'style';
@@ -15468,7 +15478,7 @@ async function openWorkspace(): Promise<void> {
   if (f && f.ref.kind === 'path') await ws.openWorkspace(new TextDecoder().decode(f.bytes), f.ref.path);
 }
 
-// Newer versions of the desktop app (File > Check for Updates…, Edit > Settings)
+// Newer versions of the desktop app (File ▸ Check for Updates…, Edit ▸ Settings)
 let updateCheck = true;
 let updateChannel: UpdateChannel = 'latest';
 let skipVersion: string | null = null;
@@ -16601,7 +16611,7 @@ function currentSettings(): Settings {
   };
 }
 
-// ---------------------------------------------------------------- Edit > Settings File > Export Settings and Import Settings
+// ---------------------------------------------------------------- Edit ▸ Settings File ▸ Export Settings and Import Settings
 
 /** Save every setting in one file, to keep or to use on another computer. */
 async function exportSettings(say: (text: string) => void = flash): Promise<void> {
@@ -16733,7 +16743,7 @@ const hotkeysDialog = new HotkeysDialog({
   },
 });
 
-/** Use these settings: at start, and when settings are imported (Edit > Settings File > Import Settings). */
+/** Use these settings: at start, and when settings are imported (Edit ▸ Settings File ▸ Import Settings). */
 function applySettings(s: Settings): void {
   editor.options.keepHotspotOnBond = s.keepHotspotOnBond;
   editor.options.stickyHotspot = s.stickyHotspot;
@@ -17004,7 +17014,8 @@ function revealStylePanel(focus = false): void {
 if (isTauri()) {
   getCurrentWindow().onCloseRequested(async (e) => {
     // closing for an update: every tab was kept, and comes back at the next start (and settings changed just now are written)
-    if (closingForUpdate) { await flushSettings().catch(() => {}); return; }
+    // (a save being written, such as AutoSave's, is finished first, as when closing normally)
+    if (closingForUpdate) { await ws.finishWrites(); await flushSettings().catch(() => {}); return; }
     // (a slide show running, as on a Mac's ⌘Q: it ends first, so the question about unsaved work can be seen)
     if (shows) await Promise.all([shows.presenter.finish(), shows.presenterView.finish()]);
     finishTab();

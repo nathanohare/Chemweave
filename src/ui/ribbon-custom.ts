@@ -313,6 +313,9 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
     b.innerHTML = icon ? `<span class="rb-own-ic">${icon}</span>` : '';
     b.append(label);
     b.title = label;
+    // (a menu command that is on or off, as Atom Keypad: the copy starts as it is, and mirrorPressed keeps it so)
+    const on = menuTick(name);
+    if (on !== null) b.setAttribute('aria-pressed', String(on));
   } else return null;
   // a Presentation text format's copy starts plain: its ribbon sets its pressed and grayed state
   // as it does the button's (a copy keeping the button's would keep it until the next change)
@@ -437,20 +440,40 @@ export function applyRibbon(info: RibbonInfo, p: RibbonPrefs = {}, hooks: OwnGro
 /**
  * Keep the copies of ribbon buttons in groups of your own pressed as their buttons are (Selection
  * Pane, Hide Slide): whatever sets a button's aria-pressed sets its copies' too, so the many places
- * that update a command's button need not know of the copies. Watches `root` until disconnected.
+ * that update a command's button need not know of the copies. A menu item's tick (aria-checked, as
+ * Atom Keypad's) is mirrored the same way, as the copy's pressed state. Watches `root` until disconnected.
  */
 export function mirrorPressed(root: Node = document.body): MutationObserver {
   const mo = new MutationObserver((records) => {
+    // (nothing to keep when no group of your own holds a menu command's copy)
+    if (!document.querySelector('[data-own-cmd]')) return;
+    // each command once, as its last change left it
+    const changed = new Map<string, string | null>();
     for (const r of records) {
       const cmd = (r.target as HTMLElement).dataset?.cmd;
-      if (!cmd) continue;
-      const v = (r.target as HTMLElement).getAttribute('aria-pressed');
+      if (cmd && r.attributeName) changed.set(cmd, (r.target as HTMLElement).getAttribute(r.attributeName));
+    }
+    for (const [cmd, last] of changed) {
+      const sel = `[data-cmd="${cssEscape(cmd)}"]`;
+      // (a state taken away from one place, as a menu item's tick, is still the button's where it has one)
+      let v = last;
+      if (v === null) {
+        const other = document.querySelector<HTMLElement>(`${sel}[aria-pressed], ${sel}[aria-checked]`);
+        v = other?.getAttribute('aria-pressed') ?? other?.getAttribute('aria-checked') ?? null;
+      }
       for (const c of document.querySelectorAll<HTMLElement>(`[data-own-cmd="${cssEscape(cmd)}"]`)) {
         if (v === null) c.removeAttribute('aria-pressed');
         else if (c.getAttribute('aria-pressed') !== v) c.setAttribute('aria-pressed', v);
       }
     }
   });
-  mo.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+  mo.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-checked'] });
   return mo;
+}
+
+/** A menu command's tick (a checkbox's or a radio item's), or null for a command that is not on or off. */
+function menuTick(cmd: string): boolean | null {
+  const b = document.querySelector(`.menu-wrap [data-cmd="${cssEscape(cmd)}"]`);
+  const role = b?.getAttribute('role');
+  return role === 'menuitemcheckbox' || role === 'menuitemradio' ? b!.getAttribute('aria-checked') === 'true' : null;
 }

@@ -123,12 +123,16 @@ export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Foun
 /**
  * The structures on a presentation's slides (`docOf` gives each slide's drawing). A slide with no
  * atoms is passed over before its drawing is copied: a long deck of text slides costs nothing.
+ * A slide with atoms is copied once (into the drawing the structures are read from), not first
+ * into its contents and then again.
  */
-export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'contents' | 'style'>): Found[] {
+export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'bonds' | 'captions' | 'arrows' | 'shapes' | 'style'>): Found[] {
   const out: Found[] = [];
   for (let i = 0; i < count; i++) {
     const d = docOf(i);
-    if (d.atoms.size) out.push(...foundInContents(d.contents(), { kind: 'slide', slide: i }, d.style));
+    if (!d.atoms.size) continue;
+    const c: Contents = { atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [...d.captions.values()], arrows: [...d.arrows.values()], shapes: [...d.shapes.values()] };
+    out.push(...foundInContents(c, { kind: 'slide', slide: i }, d.style));
   }
   return out;
 }

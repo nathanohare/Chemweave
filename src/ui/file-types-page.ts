@@ -37,6 +37,12 @@ export interface FileTypesHost {
   flash(msg: string): void;
 }
 
+/** The types as the page names them (".cdxml, .cdx … and .chemsi"), built from the list so they never drift apart. */
+export function typeList(): string {
+  const exts = FILE_TYPES.map((t) => `.${t.ext}`);
+  return exts.length > 1 ? `${exts.slice(0, -1).join(', ')} and ${exts[exts.length - 1]}` : exts.join('');
+}
+
 /** The page's title, and its name in the Settings window's list. */
 export const APPS_PAGE_TITLE = 'Apps and System';
 
@@ -74,8 +80,8 @@ export async function fileTypesPage(host: FileTypesHost): Promise<void> {
     subhead('File Types', host.platform === 'web'
       ? 'In the web version, open files with File ▸ Open or drag them onto the window. The desktop app can open files directly.'
       : host.platform === 'mac'
-        ? 'Chemweave is offered for .cdxml, .cdx, .cds, .mol, .sdf, .rxn, .mrv, .ket, .cml, .docx, .pptx, .xlsx and .chemsi files: right-click a file in Finder and choose Open With. To always open a file type here, choose File ▸ Get Info in Finder, choose Chemweave under Open with, and click Change All.'
-        : 'Chemweave is offered for .cdxml, .cdx, .cds, .mol, .sdf, .rxn, .mrv, .ket, .cml, .docx, .pptx, .xlsx and .chemsi files in your file manager\'s Open With menu. Your desktop\'s settings (Default Applications) choose which program opens each file type.');
+        ? `Chemweave is offered for ${typeList()} files: right-click a file in Finder and choose Open With. To always open a file type here, choose File ▸ Get Info in Finder, choose Chemweave under Open with, and click Change All.`
+        : `Chemweave is offered for ${typeList()} files in your file manager's Open With menu. Your desktop's settings (Default Applications) choose which program opens each file type.`);
     subhead('Documents from Other Programs');
     form.append(figRow);
     const cancel = document.createElement('button');
@@ -90,7 +96,7 @@ export async function fileTypesPage(host: FileTypesHost): Promise<void> {
     form.append(buttons);
     form.addEventListener('submit', (e) => { e.preventDefault(); saveFigures(); done(); });
   } else {
-    subhead('File Types', 'Checked file types list Chemweave under Open With in Explorer. Your default programs (ChemDraw, Word, PowerPoint, Excel) don\'t change.');
+    subhead('File Types', 'Checked file types list Chemweave under Open with in Explorer. Your default programs (ChemDraw, Word, PowerPoint, Excel) don\'t change.');
     // (a list that couldn't be read is not an empty one: the types are shown but left as they are, never saved as none)
     let unread = false;
     const now = new Set(await host.get().catch(() => { unread = true; return [] as string[]; }));

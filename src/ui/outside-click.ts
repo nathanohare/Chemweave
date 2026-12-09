@@ -18,7 +18,7 @@
 //            keeps them when closed (Send Feedback keeps its draft).
 
 import { askChoice } from './ask';
-import { TIP_SHOWING } from './info-tip';
+import { TIP_HELD } from './info-tip';
 
 interface Watch {
   /** Each field's value when the person first went to it (focus, a press, a key). */
@@ -39,8 +39,10 @@ const watches = new WeakMap<HTMLDialogElement, Watch>();
 
 const FIELD = 'input, select, textarea, [contenteditable=""], [contenteditable="true"]';
 /** Pop-ups that close on a click outside them: that click closes the pop-up, not the window too. */
-// (a tip showing: not the Knowledge Base's Sources card, on the page hidden while the window is open)
-const POPUP = `.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop, ${TIP_SHOWING}`;
+// (a tip pinned or a card showing, not one shown by hover or focus: not the Knowledge Base's Sources
+// card either, on the page hidden while the window is open)
+// (and the Canvas ribbon's and Design's pop-ups added to the page, should a window ever host one)
+const POPUP = `.combo-list:not([hidden]), .context-menu, .popup-menu, .colour-pop, .mo-name-pop, .dg-icon-pop, .cr-pop:not([hidden]), .shape-pop:not([hidden]), .shape-style-pop:not([hidden]), ${TIP_HELD}`;
 /** Buttons that change nothing: Cancel and Close, an "i", a tab, opening or folding a section, the window buttons. */
 const NOT_A_CHANGE = '.modal-title-strip, .info-icon, [role="tab"], [aria-expanded], [data-no-change], [data-no-dirty], [value="cancel"], [data-act="cancel"], .sw-close';
 const NOT_A_CHANGE_NAME = /^(cancel|close|×|✕|help)$/i;
