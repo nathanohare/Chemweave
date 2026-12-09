@@ -162,8 +162,9 @@ export function appearanceSettingsPage(host: AppearanceHost): Promise<void> {
       });
       const std = document.createElement('button');
       std.type = 'button';
-      std.textContent = 'Standard';
-      std.title = `Restore standard ${label.toLowerCase()} color`;
+      std.textContent = '↺';
+      std.title = `Restore the standard color for ${label}`;
+      std.setAttribute('aria-label', std.title);
       std.addEventListener('click', (e) => {
         e.preventDefault();
         modeColours = { ...modeColours, [mode]: DEFAULT_MODE_COLOURS[mode] };
@@ -249,7 +250,7 @@ export function appearanceSettingsPage(host: AppearanceHost): Promise<void> {
 
     // 4. Custom color palettes
     subhead('Custom color palettes', 'palettes',
-      'Rows of colors shown in every color menu across all modes. Click a swatch to change it, × to remove it, or type a hex code and press Enter.');
+      'Rows of colors shown in every color menu across all modes. Start an empty palette or add a preset row. Click a swatch to change it, × to remove it, or type a hex code and press Enter.');
     const marker = document.createElement('input');
     marker.type = 'hidden';
     marker.value = '0';

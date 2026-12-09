@@ -408,6 +408,24 @@ describe('Consolidated Appearance & Colors page', () => {
     expect(applied).not.toBeNull();
     expect(applied!.appTheme).toBe('light');
   });
+
+  it('names each Restore standard color button with the mode in Title Case', () => {
+    document.body.replaceChildren();
+    void appearanceSettingsPage({
+      get: () => ({
+        appTheme: 'light', density: 'cozy', shadows: 'light', animations: 'fast', uiScale: 1, canScale: true,
+        modeColours: { ...DEFAULT_MODE_COLOURS }, darkOn: false, darkPalette: 'Graphite', darkOwn: [],
+        docStyle: { ...STYLE_PRESETS[0].style },
+      }),
+      apply: () => {},
+    });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.appearance-dialog')!;
+    const si = dlg.querySelector<HTMLInputElement>('input[type="color"][data-mode="si"]')!;
+    const btn = si.parentElement!.querySelector('button')!;
+    expect(btn.getAttribute('aria-label')).toBe('Restore the standard color for SI Projects');
+    expect(btn.title).toBe('Restore the standard color for SI Projects');
+    dlg.close();
+  });
 });
 
 describe('New workflow settings round-trip and Editor snapAngleStep', () => {
