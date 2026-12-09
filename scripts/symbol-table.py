@@ -41,7 +41,9 @@ for key,title,chars in cats:
       if w not in words: words.append(w)
     # the words chemists look for, and Unicode's own spelling, are found but not shown
     keys=[]
+    # (British spellings are left out even here: the table stays in American spelling, as the app's text)
     for w in a.split() + n.split():
+      if w in ('anticlockwise', 'litre', 'maths'): continue
       if w not in words and w not in keys: keys.append(w)
     # (℃ and ℉ are listed as the degree sign and the letter, which ChemDraw files keep)
     if not words: words, keys = keys, []
