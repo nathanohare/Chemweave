@@ -1932,23 +1932,23 @@ async function energyDiagram(id: number | null): Promise<void> {
 }
 
 /** A molfile drawn on its own, in this drawing's style, as contents (null when it can't be read). */
-function molContents(mb: string, attach: number[] = []): Contents | null {
+function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.style): Contents | null {
   const tmp = new Doc();
-  tmp.style = { ...doc.style };
+  tmp.style = { ...style };
   try { tmp.bulk(() => { addNamed({ mb, attach }, 0, 0, tmp); }); } catch { return null; }
   return tmp.atoms.size ? tmp.contents() : null;
 }
 
-/** The Energy Diagram window's Structure column: drawn in the drawing area, pasted, or from a name. */
-const energyStructureHooks: EnergyStructureHooks = {
-  edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), doc.style)),
+/** The Energy Diagram window's Structure column: drawn in the drawing area, pasted, or from a name, in the drawing style `style` gives (the drawing's, or a Document's own). */
+const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
+  edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
-    if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, doc.style); return p.doc.contents(); }
+    if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
       const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
-      const c = mb ? molContents(mb) : null;
+      const c = mb ? molContents(mb, [], style()) : null;
       if (c) return c;
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
@@ -1956,15 +1956,15 @@ const energyStructureHooks: EnergyStructureHooks = {
   async fromText(text) {
     if (!/\s/.test(text.trim()) && /[=#()\[\]@]|^[BCNOPSFIclbrcnops0-9]+$/.test(text.trim())) {
       const mb = await chem.smilesToMol(text.trim()).catch(() => null);
-      const c = mb ? molContents(mb) : null;
+      const c = mb ? molContents(mb, [], style()) : null;
       if (c) return c;
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
-    return molContents(got.mb, got.attach) ?? { error: 'The structure could not be drawn.' };
+    return molContents(got.mb, got.attach, style()) ?? { error: 'The structure could not be drawn.' };
   },
   thumb(contents, canvas) {
-    const tmp = structureDoc(contents, doc.style);
+    const tmp = structureDoc(contents, style());
     const b = tmp.bounds();
     const ctx = canvas.getContext('2d');
     if (!b || !ctx) return;
@@ -1977,7 +1977,8 @@ const energyStructureHooks: EnergyStructureHooks = {
     ctx.setTransform(k * dpr, 0, 0, k * dpr, (w / 2 - ((b.x1 + b.x2) / 2) * k) * dpr, (h / 2 - ((b.y1 + b.y2) / 2) * k) * dpr);
     drawDrawing(ctx, tmp);
   },
-};
+});
+const energyStructureHooks = structureHooksIn(() => doc.style);
 editor.onEnergy = (id) => void energyDiagram(id);
 
 /** The TLC Plate and Gel windows' preview: the plate as it will be drawn, fitted to the canvas. */
@@ -2224,9 +2225,9 @@ async function editOrbital(): Promise<void> {
   if (Object.keys(patch).length || auto || colour[0] || colour[1]) restyleOrbitals(list, patch, auto, colour);
 }
 
-/** A diagram drawn as an SVG picture, for the diagram window's preview and its layout buttons. */
-function diagramSvg(d: DiagramData, structures?: Record<string, Contents>): string {
-  const x = renderDiagramDoc(d, structures, doc.style);
+/** A diagram drawn as an SVG picture, for the diagram window's preview and its layout buttons (in the drawing's style, or the one given: a Document's). */
+function diagramSvg(d: DiagramData, structures?: Record<string, Contents>, style: DocStyle = doc.style): string {
+  const x = renderDiagramDoc(d, structures, style);
   const pic = recordPicture(x, 2);
   return pic ? pictureSvg(pic) : '';
 }
@@ -2261,16 +2262,18 @@ editor.onDiagram = (id) => void smartDiagram(id);
 
 /** A document's diagram: a new one, or the one in a figure (its drawing) to change. Null when cancelled. */
 async function documentDiagram(contents: Contents | null): Promise<Contents | null> {
-  const d = structureDoc(contents ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, docStyle());
+  // (in the Document's own drawing style, Design ▸ Drawing Style: doc.style is the drawing tab's)
+  const style = docStyle();
+  const d = structureDoc(contents ?? { atoms: [], bonds: [], captions: [], arrows: [], shapes: [] }, style);
   const frame = [...d.shapes.values()].find((s) => s.diagram);
   const initialStructs = frame ? readDiagramStructures(d, frame.id, POINTS) : undefined;
   let savedStructs: Record<string, Contents> | undefined;
   const got = await askDiagram(frame?.diagram ?? null, {
     drawing: d,
-    preview: diagramSvg,
+    preview: (dd, structs) => diagramSvg(dd, structs, style),
     scale: 0.75,
     structures: initialStructs,
-    structureHooks: energyStructureHooks,
+    structureHooks: structureHooksIn(() => style),
     onSaveStructures: (s) => { savedStructs = s; },
   });
   if (!got) return null;
@@ -11088,7 +11091,7 @@ function loadDocMode(): Promise<DocumentMode> {
       copyDrawingTold: async (contents, style) => { const got = await copyDrawingTold(structureDoc(contents, style), null); return { message: got.message.replace(/^Copied the whole drawing/, 'Copied the structure'), onClipboard: got.onClipboard }; },
       copiedOther: () => forgetCopy(),
       lastCopyStamp: () => lastCopyStamp(),
-      copyPicture: (src, crop, turn, shown) => copyImage(src, crop, turn, shown),
+      copyPicture: (src, crop, turn, shown, sized) => copyImage(src, crop, turn, shown, sized),
       readPaste: (e) => readDocPaste(e),
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),

@@ -859,7 +859,8 @@ export function forgetCopy(): void {
  */
 export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number },
   /** How the picture is turned and flipped where it is shown (a Document's Arrange > Rotate): the copy is as it is seen. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null,
-  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number }): Promise<string> {
+  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number },
+  /** Told the size in pixels of the picture put on the clipboard (made smaller past 16 megapixels, and rounded), to know it again when it is pasted back. */ sized?: (px: { w: number; h: number }) => void): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
@@ -880,6 +881,7 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       const box = s < 1 ? turnedPixels(Math.round(dw), Math.round(dh), turn?.rot ?? 0) : big;
       c.width = box.w;
       c.height = box.h;
+      sized?.({ w: c.width, h: c.height });
       const g = c.getContext('2d')!;
       g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), c.width / 2, c.height / 2);
       g.drawImage(img, k.x, k.y, k.w, k.h, -dw / 2, -dh / 2, dw, dh);

@@ -21,7 +21,7 @@
 
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
 import { leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
-import { findIssues, typingFormats, ISSUE_MESSAGES, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
+import { findIssues, typingFormats, type CharLook, type FixEdit, type Issue } from '../text/chemtext';
 import { popupMenu } from './popup-menu';
 
 /** The open project's dictionary (dictionary.txt), for the checks; null with none open. */
@@ -341,7 +341,7 @@ export function spellingMenu(box: HTMLElement, e: MouseEvent, at?: { x: number; 
   if (f) {
     const word = f.r.toString();
     const all = (formatting.get(box) ?? []).length;
-    items.push([`${ISSUE_MESSAGES[f.issue.kind]}`, () => {}, false]);
+    items.push([f.issue.message, () => {}, false]);
     items.push([`Fix: ${f.issue.fixed}`, () => fix(box, f.block, f.issue)]);
     if (all > 1) items.push([`Fix All ${all} Formatting Problems in This Text`, () => void fixAll(box)]);
     items.push(null);

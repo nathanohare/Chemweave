@@ -10,6 +10,7 @@
 
 import { Doc, type Contents, type TableData, type TextRun } from '../model';
 import { plainText } from '../richtext';
+import { charOfNumber } from '../text/char-number';
 import type { Selection } from '../editor/editor';
 import { units } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
@@ -438,8 +439,11 @@ function printOf(bits: string[]): string {
   return `${bits.length}.${h.toString(16)}`;
 }
 
-const unescape = (t: string) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (_, hex: string, dec: string, name: string) =>
-  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()]);
+// (a number with no character, past U+10FFFF, NUL or a surrogate half, is left as written)
+const unescape = (t: string) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m: string, hex: string, dec: string, name: string) => {
+  if (!hex && !dec) return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()];
+  return charOfNumber(hex ? parseInt(hex, 16) : Number(dec)) ?? m;
+});
 
 /**
  * slidePrint (the "v2." one) of a shape tree as written here (well-formed, without a DOCTYPE), read straight from

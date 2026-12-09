@@ -11,7 +11,7 @@ import { drawLayout, drawMarks } from '../text/draw';
 import { BOX_PAD, SHADOWS, borderRect, lookOf, styleOf, watermarkPlace, type DocText, type HeaderFooter, type NumberPlace, type PageBorder, type Watermark } from './document';
 import { withStack, type TextLayout } from '../text/layout';
 import { geoDef, moveSteps, traceSteps } from '../design/geo';
-import type { DocLayout, PageBox, PlacedObject, TableBox } from './doc-layout';
+import type { DocLayout, PageBox, PlacedHf, PlacedObject, TableBox } from './doc-layout';
 import { boxTextTop, mathsIn } from './doc-layout';
 import type { BorderLine, TableData } from '../model';
 import { coveringCell, rowSpanOf, spanOf } from '../table';
@@ -287,15 +287,16 @@ export function layoutLinks(lay: TextLayout, runs: TextRun[] | LinkSpan[], ox: n
   return out;
 }
 
-/** A page's links for its PDF: in the body's text, its text boxes, its footnotes and endnotes, and its tables' cells. */
-function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[]): PdfLink[] {
+/** A page's links for its PDF: in the body's text, its text boxes, its footnotes and endnotes, its tables' cells, and its headers and footers (`hfs`: those on this page). */
+function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[], hfs: PlacedHf[] = []): PdfLink[] {
   const found = layoutLinks(lay.text, spans, 0, 0, p.first, p.end);
-  for (const o of lay.objects) {
+  const boxLinks = (o: PlacedObject) => {
     const obj = t.objects[o.id];
-    if (o.page !== p.index || obj?.kind !== 'textbox') continue;
+    if (obj?.kind !== 'textbox') return;
     const bl = lay.boxes.get(o.id);
     if (bl) found.push(...layoutLinks(bl, obj.runs, o.x + BOX_PAD.x, boxTextTop(obj, o, bl)));
-  }
+  };
+  for (const o of lay.objects) if (o.page === p.index) boxLinks(o);
   // (a note's lines are laid out in place)
   for (const n of lay.notes.values()) {
     const obj = t.objects[n.id];
@@ -314,6 +315,24 @@ function pageLinks(t: DocText, lay: DocLayout, p: PageBox, spans: LinkSpan[]): P
         found.push(...layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
       });
     });
+  }
+  // the page's headers and footers that are drawn as laid-out text (their text and their tables' cells), as drawHfBodies draws them
+  for (const h of hfs) {
+    const body = p.hf.bodies?.[h.key];
+    if (!body) continue;
+    found.push(...layoutLinks(h.whole, body.runs, 0, 0));
+    // (and the text boxes in them)
+    for (const o of h.objects) boxLinks(o);
+    for (const { id, tb } of h.tables) {
+      const obj = t.objects[id];
+      if (obj?.kind !== 'table') continue;
+      tb.rows.forEach((at, r) => tb.cells[r]?.forEach((cl, c) => {
+        const cell = obj.table.rows[r]?.[c];
+        if (!cl || !cell) return;
+        const m = tb.pads[r]?.[c] ?? DEFAULT_MARGINS;
+        found.push(...layoutLinks(cl, cell.runs, at.x + tb.xs[c] + m.left, at.y + m.top + tb.drop[r][c] - cl.box.y1));
+      }));
+    }
   }
   const out: PdfLink[] = [];
   for (const f of found) {
@@ -352,6 +371,9 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
   };
   const heads = headingsByPage(t, lay);
   const spans = linkSpans(t.runs);
+  // (each page's headers and footers, found once)
+  const hfsOn = new Map<number, PlacedHf[]>();
+  for (const h of lay.hfs) hfsOn.set(h.page, [...(hfsOn.get(h.page) ?? []), h]);
   return lay.pages.map((p) => {
     const ctx = new VectorContext(width, advances);
     const c = ctx as unknown as CanvasRenderingContext2D;
@@ -434,7 +456,7 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       if (!o) { drawLayout(c, lay.text, 0, 0, p.first, p.end); drawNoteRules(c, lay, p.index); drawParaBorders(c, lay.frames, p.index); continue; }
       drawObject(o);
     }
-    const links = pageLinks(t, lay, p, spans);
+    const links = pageLinks(t, lay, p, spans, hfsOn.get(p.index));
     const outline = heads.get(p.index);
     return { w: p.w, h: p.h, items: ctx.items, origin: { x: p.x, y: p.top }, ...(links.length ? { links } : {}), ...(outline ? { outline } : {}) };
   });

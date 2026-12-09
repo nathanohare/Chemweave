@@ -7,8 +7,10 @@ export { SYMBOL_GROUPS };
 
 export interface SymbolInfo {
   ch: string;
-  /** Its Unicode name, with the words chemists look for added (degree, angstrom, equilibrium). */
+  /** Its Unicode name (in American spelling), as the window shows it. */
   name: string;
+  /** Words it is also found by, not shown: those chemists look for (wavelength, equilibrium) and Unicode's own spelling (lamda). */
+  keywords?: string;
   /** The group it is listed in first. */
   group: string;
 }
@@ -17,7 +19,7 @@ export interface SymbolInfo {
 export const RECENT_MAX = 24;
 
 const byChar = new Map<string, SymbolInfo>();
-for (const [ch, name, group] of SYMBOL_TABLE) if (!byChar.has(ch)) byChar.set(ch, { ch, name, group });
+for (const [ch, name, group, keywords] of SYMBOL_TABLE) if (!byChar.has(ch)) byChar.set(ch, { ch, name, group, ...(keywords ? { keywords } : {}) });
 
 /** Every listed symbol once, in the order of the groups. */
 export const ALL_SYMBOLS: SymbolInfo[] = [...byChar.values()];
@@ -72,8 +74,9 @@ export function searchSymbols(query: string): SymbolInfo[] {
   for (const s of ALL_SYMBOLS) {
     if (s.ch === exact || (exact !== null && s.ch.toLowerCase() === exact.toLowerCase()) || s.ch === code) { found.push({ s, rank: 0 }); continue; }
     const names = s.name.split(' ');
-    if (!words.every((w) => names.some((n) => n.startsWith(w)))) continue;
-    found.push({ s, rank: names[0].startsWith(words[0]) ? 1 : names.includes(words[0]) ? 2 : 3 });
+    const all = s.keywords ? [...names, ...s.keywords.split(' ')] : names;
+    if (!words.every((w) => all.some((n) => n.startsWith(w)))) continue;
+    found.push({ s, rank: names[0].startsWith(words[0]) ? 1 : all.includes(words[0]) ? 2 : 3 });
   }
   // a character typed or coded that isn't in the list is still offered
   for (const ch of [exact, code]) if (ch && !byChar.has(ch) && !found.some((f) => f.s.ch === ch)) found.unshift({ s: symbolInfo(ch), rank: 0 });
