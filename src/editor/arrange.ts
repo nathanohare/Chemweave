@@ -92,13 +92,26 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
     const atoms: number[] = [];
     const stack = [id];
     seen.add(id);
+    // the point at a hapto ligand's middle, left out of the selection, still joins the ligand to
+    // its metal when its ring's atoms and the metal are selected (the point itself stays put)
+    const bridge = (c: number) => {
+      const pt = doc.atoms.get(c);
+      if (!pt?.multi?.length || !pt.multi.every((x) => sel.atoms.has(x))) return;
+      const metals = doc.neighbors(c).filter((n) => !pt.multi!.includes(n.id));
+      if (!metals.length || !metals.every((n) => sel.atoms.has(n.id))) return;
+      for (const x of [...pt.multi, ...metals.map((n) => n.id)]) if (!seen.has(x) && doc.atoms.has(x)) { seen.add(x); stack.push(x); }
+    };
     while (stack.length) {
       const a = stack.pop()!;
       atoms.push(a);
-      for (const n of doc.neighbors(a)) if (sel.atoms.has(n.id) && !seen.has(n.id)) { seen.add(n.id); stack.push(n.id); }
+      for (const n of doc.neighbors(a)) {
+        if (sel.atoms.has(n.id)) { if (!seen.has(n.id)) { seen.add(n.id); stack.push(n.id); } } else if (n.multi?.length) bridge(n.id);
+      }
       // a hapto (η) ligand is joined to its metal through the point at its middle, which holds its
       // atoms only by name, not by a bond: the point and its ring's atoms stay one structure
-      for (const n of [...(doc.atoms.get(a)?.multi ?? []), ...(doc.centresOf.get(a) ?? [])]) if (sel.atoms.has(n) && !seen.has(n) && doc.atoms.has(n)) { seen.add(n); stack.push(n); }
+      for (const n of [...(doc.atoms.get(a)?.multi ?? []), ...(doc.centresOf.get(a) ?? [])]) {
+        if (sel.atoms.has(n)) { if (!seen.has(n) && doc.atoms.has(n)) { seen.add(n); stack.push(n); } } else bridge(n);
+      }
     }
     out.push(atomUnit(doc, atoms, atomsBox(doc, atoms, m)));
   }

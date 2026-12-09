@@ -14,6 +14,7 @@ Fixed: Canvas: Changing hapto delocalization, the atom map number style or loadi
 Fixed: Canvas: Aligning a ring fill that is not on its ring moves its outline with it.
 Fixed: Canvas: Snapping to both major and minor guide ticks takes a nearer major tick even when the two spacings do not divide evenly.
 Fixed: Canvas: Fill Rings finds a selected ring when an unselected bond cuts across it.
+Fixed: Canvas: Aligning or spacing out a hapto ligand and its metal moves them as one structure even when the point at the ring's middle isn't selected.
 Fixed: Canvas: After a ring key acts on a ring picked with Tab, the message no longer says Tab or Shift+Tab act on the ring.
 Fixed: Copy and paste: Copy Reaction as RXN keeps AND and OR stereo groups by writing an RXN V3000 file, says so, and Paste reads it back.
 Fixed: Canvas: The Smart Scheme gallery is fitted to the window again as its pictures make it taller.

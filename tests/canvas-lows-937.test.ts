@@ -347,7 +347,7 @@ describe('Fill Rings', () => {
 });
 
 describe('Aligning a hapto ligand', () => {
-  it('Aligning a hapto ligand ▸ a ligand, its centre point and its metal are one unit when all are selected', async () => {
+  it('Aligning a hapto ligand ▸ a ligand and its metal are one unit when its centre point is not selected', async () => {
     const { units } = await import('../src/editor/arrange');
     const doc = new Doc();
     const L = doc.style.bondLength;
@@ -360,8 +360,13 @@ describe('Aligning a hapto ligand', () => {
       return [...r, c, fe];
     });
     const m = plainMeasure(doc);
-    const all = { ...sel(), atoms: new Set(ids) };
-    expect(units(doc, all, m)).toHaveLength(1);
+    // the ring's three atoms and the iron, without the point at the ring's middle
+    const picked = { ...sel(), atoms: new Set([ids[0], ids[1], ids[2], ids[4]]) };
+    const us = units(doc, picked, m);
+    expect(us).toHaveLength(1);
+    expect(new Set(us[0].atoms)).toEqual(new Set([ids[0], ids[1], ids[2], ids[4]]));
+    // and still one unit with the point selected too
+    expect(units(doc, { ...sel(), atoms: new Set(ids) }, m)).toHaveLength(1);
   });
 });
 
