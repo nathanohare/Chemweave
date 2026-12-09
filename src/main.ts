@@ -20225,7 +20225,7 @@ const SETTINGS_PAGES: SettingsPage[] = [
   {
     id: 'hotkeys', group: 'General and Typing', wide: true, title: 'Keyboard Shortcuts',
     words: 'keys keyboard shortcuts bindings import export reset hotspot sticky',
-    open: () => hotkeysDialog.open(), wide: true,
+    open: () => hotkeysDialog.open(),
     reset: () => resetSettingsKeys(['hotkeys', 'keepHotspotOnBond', 'stickyHotspot']),
   },
 
