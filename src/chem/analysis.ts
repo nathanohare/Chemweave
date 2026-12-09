@@ -262,13 +262,24 @@ export const ISOTOPES: Record<string, [number, number][]> = {
  * its mean m/z), and it stays a few hundred numbers long even for a protein, where keeping
  * every isotopologue apart took seconds.
  */
-interface Nominal { p: Float64Array; pm: Float64Array }
+interface Nominal {
+  p: Float64Array; pm: Float64Array;
+  /** Mass units of entry 0 above the lightest isotopologue: the negligible light end is dropped,
+   *  so a distribution stays as long as its spread, not as long as its mass range (a huge formula
+   *  such as C19999Br19999… kept tens of thousands of empty entries and stalled for seconds). */
+  off: number;
+}
 
 /** Entries weaker than this fraction of the strongest are dropped from the ends. */
 const PRUNE = 1e-12;
 
+/** The cells the last pattern's convolutions walked (for the tests: the work stays bounded by the
+ *  distributions' spread, not their mass range). */
+export let patternCells = 0;
+
 function convolve(a: Nominal, b: Nominal): Nominal {
   const n = a.p.length + b.p.length - 1;
+  patternCells += a.p.length * b.p.length;
   const p = new Float64Array(n), pm = new Float64Array(n);
   for (let i = 0; i < a.p.length; i++) {
     const ap = a.p[i], apm = a.pm[i];
@@ -281,17 +292,19 @@ function convolve(a: Nominal, b: Nominal): Nominal {
       pm[i + j] += apm * bp + ap * b.pm[j];
     }
   }
-  return trim({ p, pm });
+  return trim({ p, pm, off: a.off + b.off });
 }
 
-/** Drop the negligible ends (keeping index 0, the lightest, as the reference). */
+/** Drop the negligible ends (counting the dropped light end in `off`, so each entry keeps its offset from the lightest). */
 function trim(d: Nominal): Nominal {
   let max = 0;
   for (const x of d.p) if (x > max) max = x;
   let end = d.p.length;
   while (end > 1 && d.p[end - 1] < max * PRUNE) end--;
-  for (let i = 0; i < end; i++) if (d.p[i] < max * PRUNE) { d.p[i] = 0; d.pm[i] = 0; }
-  return end === d.p.length ? d : { p: d.p.slice(0, end), pm: d.pm.slice(0, end) };
+  let start = 0;
+  while (start < end - 1 && d.p[start] < max * PRUNE) start++;
+  for (let i = start; i < end; i++) if (d.p[i] < max * PRUNE) { d.p[i] = 0; d.pm[i] = 0; }
+  return start === 0 && end === d.p.length ? d : { p: d.p.slice(start, end), pm: d.pm.slice(start, end), off: d.off + start };
 }
 
 /** One atom of an element, by nominal mass above its lightest isotope. */
@@ -304,12 +317,12 @@ function atomOf(iso: [number, number][]): Nominal {
     p[k] += a / 100;
     pm[k] += (a / 100) * m;
   }
-  return { p, pm };
+  return { p, pm, off: 0 };
 }
 
 /** The distribution of n atoms of one element, by repeated squaring. */
 function elementPeaks(iso: [number, number][], n: number): Nominal {
-  let result: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
+  let result: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   let base = atomOf(iso);
   for (let k = n; k > 0; k >>= 1) {
     if (k & 1) result = convolve(result, base);
@@ -439,10 +452,23 @@ export function isotopePattern(counts: Map<string, number>, z: number, min = 0.1
 
 /** The most atoms of one element whose pattern is worked out (no molecule has more; a typo such as C2000000 would take minutes). */
 const PATTERN_MOST_ATOMS = 20_000;
+/** The most atoms in all whose pattern is worked out (a typo giving many elements thousands of atoms each took tens of seconds). */
+const PATTERN_MOST_TOTAL = 100_000;
+
+/** Whether a formula has too many atoms for its isotope pattern to be worked out. */
+export function tooManyForPattern(counts: Map<string, number>): boolean {
+  let total = 0;
+  for (const n of counts.values()) {
+    if (n > PATTERN_MOST_ATOMS) return true;
+    total += Math.max(0, n);
+  }
+  return total > PATTERN_MOST_TOTAL;
+}
 
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
-  for (const n of counts.values()) if (n > PATTERN_MOST_ATOMS) return null;
-  let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0) };
+  patternCells = 0;
+  if (tooManyForPattern(counts)) return null;
+  let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   for (const [el, n] of counts) {
     const iso = isotopesOf(el);
     if (!iso) return null;
@@ -455,7 +481,7 @@ function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] |
   for (let k = 0; k < d.p.length; k++) {
     if (!d.p[k]) continue;
     const m = d.pm[k] / d.p[k];
-    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max, k });
+    out.push({ mz: (m - z * ELECTRON) / Math.abs(z), rel: (100 * d.p[k]) / max, k: d.off + k });
   }
   return out;
 }
@@ -566,6 +592,20 @@ interface JsonMol {
 
 const SYM: Record<number, string> = { 6: 'C', 7: 'N', 8: 'O', 9: 'F', 16: 'S', 17: 'Cl', 35: 'Br', 53: 'I' };
 
+/** The connected pieces among the heavy atoms (explicit H atoms, z 1, folded into theirs). */
+function components(nb: [number, number][][], z: number[]): number {
+  const seen = new Set<number>();
+  let count = 0;
+  for (let s = 0; s < nb.length; s++) {
+    if (seen.has(s) || z[s] === 1) continue;
+    count++;
+    seen.add(s);
+    const stack = [s];
+    while (stack.length) for (const [b] of nb[stack.pop()!]) if (!seen.has(b)) { seen.add(b); stack.push(b); }
+  }
+  return count;
+}
+
 /**
  * Joback and Reid's estimated boiling and melting points for a molecule given as RDKit JSON.
  * Each heavy atom is put in one group (carbonyls, acids, esters, nitriles and nitro groups take
@@ -592,6 +632,9 @@ export function joback(json: string): JobackResult {
     nb[p].push([q, bo]);
     nb[q].push([p, bo]);
   }
+  // (one compound only: the groups of a salt's ions or of several molecules drawn together would add
+  // up to one large molecule's, and a mixture has no one boiling point)
+  if (components(nb, z) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
   const groups: Record<string, number> = {};
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };

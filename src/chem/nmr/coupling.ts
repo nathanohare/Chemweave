@@ -155,7 +155,17 @@ export function predictCouplings(g: JGraph): Coupling[] {
       // checked source yet.
       if (at[p.n].h) add(p.n, fi, at[p.n].h === 1 && hyb(p.n) === 2 ? 80 : at[p.n].h === 3 ? 46.4 : 47.5, 'HF-gem');
       for (const q of nbs[p.n]) {
-        if (q.n === fi || !at[q.n].h) continue;
+        if (q.n === fi) continue;
+        // Meta H–F (4J): about 5.5-5.7 Hz in fluorobenzene ("Fluorine coupling constants", Prog.
+        // Nucl. Magn. Reson. Spectrosc. 1976, 10, 83, doi:10.1016/0079-6565(76)80001-5). To a C–H
+        // two ring bonds round the F's own ring, whether or not the carbon between carries an H
+        // (2-fluorotoluene's H3), but never across a ring fusion (1-fluoronaphthalene's peri H8,
+        // 7-fluoroindole's N–H): the carbon between has only two aromatic ring bonds
+        const ringArom = (y: number) => nbs[y].filter((x) => ring.bond[x.bond] > 0 && at[x.n].arom);
+        if (at[p.n].arom && isC(q.n) && at[q.n].arom && ring.bond[q.bond] > 0 && ringArom(q.n).length === 2) {
+          for (const r of ringArom(q.n)) if (r.n !== p.n && isC(r.n) && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
+        }
+        if (!at[q.n].h) continue;
         if (at[q.n].arom && at[p.n].arom) add(q.n, fi, 8.8, 'HF-ortho');
         else if (p.o === 2 || q.o === 2) add(q.n, fi, 20, 'HF-vic-sp2');
         else {
@@ -173,7 +183,6 @@ export function predictCouplings(g: JGraph): Coupling[] {
           const cc = isC(p.n) && isC(q.n) && hyb(p.n) === 3 && !cho;
           add(q.n, fi, at[p.n].h || nF === 1 ? 21 : !cc ? 1.0 : nF === 2 ? (me ? 17 : 15) : me ? 12.8 : 9.5, 'HF-vic');
         }
-        if (at[p.n].arom) for (const r of nbs[q.n]) if (r.n !== p.n && at[r.n].arom && at[r.n].h) add(r.n, fi, 5.5, 'HF-meta');
       }
     }
   });

@@ -1072,9 +1072,9 @@ export class NmrPanel {
           // (no δC by a carbon with no 13C signal, such as a [12C], even in a row with natural twins)
           const c13 = row.c13 && c13Atoms(row).includes(a) ? row.c13 : null;
           if (mode === 'confidence') {
-            const h = c13 ?? row.h1 ?? row.x ?? null;
-            if (!h) return;
-            ctx.fillStyle = confidenceColour(h, c13 ? 3 : row.x ? 5 : 0.3);
+            const mark = confidenceShift(c13, row.h1, row.x);
+            if (!mark) return;
+            ctx.fillStyle = confidenceColour(mark.h, mark.wide);
             if (hot) { ctx.strokeStyle = accent; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(p.x, p.y, 7.5 * px, 0, Math.PI * 2); ctx.stroke(); }
             ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1 * px;
             ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * px, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1120,6 +1120,14 @@ export class NmrPanel {
 }
 
 export type DrawMode = 'shifts' | 'numbers' | 'confidence';
+
+/** The shift a confidence mark is judged on, and the spread (ppm) counted wide for its nucleus:
+ *  the 13C shift, else the 1H shift, else the heteroatom's (31P, 19F), each with its own. */
+export function confidenceShift(c13: ShiftHit | null | undefined, h1: ShiftHit | null | undefined, x: ShiftHit | null | undefined): { h: ShiftHit; wide: number } | null {
+  if (c13) return { h: c13, wide: 3 };
+  if (h1) return { h: h1, wide: 0.3 };
+  return x ? { h: x, wide: 5 } : null;
+}
 
 /** Green for a small expected error (as the list's chip), amber for a loose one, red for a wide one or no similar measured atoms. */
 export function confidenceColour(h: ShiftHit, wide: number): string {

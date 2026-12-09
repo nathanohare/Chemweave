@@ -126,11 +126,19 @@ export function analysisPercents(r: FragmentResult): { el: string; pct: number }
   return analysisOf(r)?.ea ?? null;
 }
 
-/** Elements an elemental analysis reports: C, H and N, and S or a halogen when present. */
+/** Elements an elemental analysis reports: every element of the compound but oxygen (left out, as
+ *  in the ACS-style line that tests/analysis.test.ts pins: caffeine's gives C, H and N), so S, P, Si,
+ *  B, a halogen or a metal too; a labeled nuclide under its element ([13C] as C; D and T as H, as a
+ *  combustion analysis finds them), in the order given. Oxygen alone is kept when nothing else is. */
 function reported(ea: { el: string; pct: number }[]): { el: string; pct: number }[] {
-  const keep = new Set(['C', 'H', 'N', 'S']);
-  const out = ea.filter((x) => keep.has(x.el));
-  return out.length ? out : ea;
+  const by = new Map<string, number>();
+  for (const x of ea) {
+    const el = x.el === 'D' || x.el === 'T' ? 'H' : /^\[\d+([A-Z][a-z]?)\]$/.exec(x.el)?.[1] ?? x.el;
+    by.set(el, (by.get(el) ?? 0) + x.pct);
+  }
+  const all = [...by].map(([el, pct]) => ({ el, pct }));
+  const out = all.filter((x) => x.el !== 'O');
+  return out.length ? out : all;
 }
 
 /** A small bar picture of an isotope pattern. */
@@ -214,7 +222,9 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
 /** Every site, when there are more than the two rows show. */
 function pkaSitesHtml(sites: PkaSite[]): string {
-  if (sites.length <= 2) return '';
+  // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
+  // acid sites, or two base sites, need the list too)
+  if (sites.length <= new Set(sites.map((s) => s.kind)).size) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
   return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
 }

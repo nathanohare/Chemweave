@@ -64,11 +64,24 @@ export function autoRange(d: SpectrumData): { hi: number; lo: number } {
   return { hi, lo };
 }
 
-function ticks(hi: number, lo: number, w: number): number[] {
+/** What the spectrum is simulated from, at each quality (the Spectrum window's information tip). */
+export const SPECTRUM_ABOUT = 'Simulated from the predicted shifts and coupling constants. Fast: first-order multiplets. '
+  + 'Balanced: coupled protons simulated exactly, so second-order patterns (roofing, AA\'XX\') show as they would be measured. '
+  + 'Fast and Balanced take couplings from the 2-D structure, so ring protons use averaged values. '
+  + 'Accurate: simulated exactly too, with couplings from 3-D conformers where they can be made (otherwise as Balanced). '
+  + 'At every quality, the two protons of a CH₂ are shown apart where they are predicted to differ.';
+
+/** The ppm scale's tick positions: a step of 1, 2 or 5 times a power of ten (0.05 ppm at least), about one per 60 px. */
+export function ticks(hi: number, lo: number, w: number): number[] {
   const span = hi - lo, want = Math.max(2, Math.floor(w / 60));
-  const step = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find((s) => span / s <= want) ?? 50;
+  if (!(span > 0) || !Number.isFinite(span)) return [];
+  // (from the span, so a very wide range still gets a few ticks rather than millions)
+  const ten = 10 ** Math.floor(Math.log10(span / want));
+  const step = Math.max(0.05, [1, 2, 5, 10].map((k) => k * ten).find((s) => span / s <= want) ?? 10 * ten);
+  // (by index, not by adding the step: at a huge value v + step can equal v and never end)
+  const first = Math.ceil(lo / step), count = Math.floor(hi / step + 1e-9) - first;
   const out: number[] = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(3));
+  for (let k = 0; k <= count; k++) out.push(+((first + k) * step).toFixed(3));
   return out;
 }
 
@@ -449,7 +462,7 @@ export class SpectrumWindow {
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Predicted spectrum');
     const sol = host.solvent;
-    el.innerHTML = `<div class="nmr-spec-hd"><span class="nmr-spec-title"></span><span class="info-icon" tabindex="0" role="img" aria-label="About the spectrum" title="Simulated from the predicted shifts and coupling constants. Coupled protons are simulated exactly, so second-order patterns (roofing, AA'XX') show as they would be measured. Couplings come from the 2D structure, so ring protons use averaged values. ${PLOT_HELP} Hover a peak to find its atoms.">i</span>
+    el.innerHTML = `<div class="nmr-spec-hd"><span class="nmr-spec-title"></span><span class="info-icon" tabindex="0" role="img" aria-label="About the spectrum" title="${SPECTRUM_ABOUT} ${PLOT_HELP} Hover a peak to find its atoms.">i</span>
       <span class="nmr-spec-tools"><select class="nmr-spec-mhz" title="Spectrometer frequency">${[300, 400, 500, 600, 800].map((m) => `<option value="${m}"${m === this.sf ? ' selected' : ''}>${m} MHz</option>`).join('')}</select><select class="nmr-spec-quality" title="Fast: first-order multiplets. Balanced: exact simulation of up to 8 coupled protons. Accurate: up to 10.">${(['fast', 'balanced', 'accurate'] as const).map((q) => `<option value="${q}"${q === this.quality ? ' selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select><button type="button" class="nmr-spec-copy" title="Copy the spectrum as a picture">Copy as Picture</button><button type="button" class="nmr-spec-put" title="Insert the spectrum on the drawing as an image">Insert on Canvas</button><button type="button" class="nmr-spec-close" aria-label="Close" title="Close">×</button></span></div>
       <div class="nmr-spec-bar" role="toolbar" aria-label="Spectrum">${sol ? `<select class="nmr-spec-solvent" title="Solvent" aria-label="Solvent">${sol.ids.map((s) => `<option value="${esc(s)}"${s === sol.get() ? ' selected' : ''}>${esc(sol.label(s))}</option>`).join('')}</select>` : ''}${host.checkData ? '<button type="button" class="nmr-spec-check" title="Compare a measured peak list (pasted in SI format) with the prediction">Check Data…</button>' : ''}${host.openSettings ? `<button type="button" class="nmr-spec-gear" title="NMR Settings" aria-label="NMR Settings">${GEAR}</button>` : ''}<span class="nmr-spec-sep" aria-hidden="true"></span><button type="button" class="nmr-yout" title="Decrease Intensity (−, Down arrow, wheel down, or drag down on the left edge)" aria-label="Decrease Intensity">−</button><button type="button" class="nmr-yin" title="Increase Intensity (+, Up arrow, wheel up, or drag up on the left edge)" aria-label="Increase Intensity">+</button><button type="button" class="nmr-fit" title="Reset View: the full spectrum at the standard height (0, or double-click the spectrum)" aria-label="Reset View">Reset View</button><span class="nmr-spec-sep" aria-hidden="true"></span><button type="button" class="nmr-prev" title="Previous Signal (zooms to it)" aria-label="Previous Signal">◀</button><button type="button" class="nmr-next" title="Next Signal (zooms to it)" aria-label="Next Signal">▶</button><span class="nmr-cmp seg" role="group" aria-label="Measured against predicted">${(['inverted', 'stacked', 'overlay'] as const).map((m) => `<button type="button" data-cmp="${m}" aria-pressed="${m === compareMode()}" title="${{ inverted: 'Inverted: measured above, predicted mirrored below', stacked: 'Stacked: measured above predicted, both upright', overlay: 'Overlay: both on one baseline' }[m]}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</span><input type="range" class="nmr-meas-k" min="-2" max="2" step="0.1" value="0" title="Height of the measured trace against the predicted one (double-click to reset)" aria-label="Measured height"></div>
       <div class="nmr-spec-plot" tabindex="0" aria-label="Spectrum. ${PLOT_HELP}"><div class="nmr-spec-svg"></div><div class="nmr-yzone" role="img" aria-label="Peak height: drag up or down" title="Drag up or down to change the peak height (drag sideways to zoom to a range)"></div><div class="nmr-xzone" role="img" aria-label="Pan: drag the ppm scale" title="Drag to pan the spectrum"></div></div>`;
