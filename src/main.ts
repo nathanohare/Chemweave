@@ -5363,8 +5363,6 @@ const nameDialog = new NameDialog(async (name, closed) => {
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
-    // (a molfile with no atoms adds nothing: the text is pasted as text instead)
-    if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
     selectNewAtoms(ids);
   } catch (err) {
     return { error: String(err) };
@@ -5383,8 +5381,6 @@ const sequenceDialog = new SequenceDialog((t) => {
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
-    // (a molfile with no atoms adds nothing: the text is pasted as text instead)
-    if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
     selectNewAtoms(ids);
   } catch (err) {
     return String(err);
