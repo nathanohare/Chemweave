@@ -73,13 +73,18 @@ describe('Predicted 1H NMR ▸ H-F couplings', () => {
 });
 
 describe('Measured NMR shifts ▸ stereoisomers', () => {
+  const stereo = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return hasStereoisomers(namerGraph(m)); } finally { m.delete(); } };
   it('sees cis and trans 9-methyldecalin (a substituent at a ring fusion)', () => {
-    // cis- and trans-9-methyldecalin are distinct compounds (IUPAC Nomenclature of Organic
-    // Chemistry, P-93.5.1, cis/trans in ring assemblies and fused rings)
-    const m = RDKit.get_mol('CC12CCCCC1CCCC2');
-    const g = namerGraph(m);
-    m.delete();
-    expect(hasStereoisomers(g)).toBe(true);
+    // cis- and trans-9-methyldecalin are distinct compounds (Nomenclature of Organic Chemistry,
+    // IUPAC Recommendations and Preferred Names 2013, P-93, configuration and its stereodescriptors)
+    expect(stereo('CC12CCCCC1CCCC2')).toBe(true);
+  });
+
+  it('sees no cis/trans isomers at the bridgeheads of a bridged ring', () => {
+    // a bridge holds both bridgeheads in one configuration: norbornane, 1-methylnorbornane,
+    // 1,4-dimethylbicyclo[2.2.2]octane and 1,3-dimethyladamantane each have one structure (no
+    // stereoisomers; Nomenclature of Organic Chemistry, IUPAC Recommendations 2013, P-93)
+    for (const smiles of ['C1CC2CCC1C2', 'CC12CCC(CC1)C2', 'CC12CCC(C)(CC1)CC2', 'CC12CC3CC(CC(C)(C3)C1)C2']) expect(stereo(smiles), smiles).toBe(false);
   });
 });
 

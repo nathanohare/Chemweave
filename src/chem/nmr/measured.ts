@@ -40,22 +40,25 @@ export function hasStereoisomers(g: EnvGraph): boolean {
   for (const b of g.bonds) { nb[b.u].push(b.v); nb[b.v].push(b.u); }
   // cis/trans on a ring drawn without wedges (4-t-butylcyclohexanol, decalin): two sp3 carbons in
   // one ring system that each carry two different groups off the ring (a hydrogen counts as one),
-  // or a hydrogen or one other group at a ring fusion or bridgehead (9-methyldecalin, a steroid's
-  // angular methyl)
+  // or a hydrogen or one other group at a ring fusion (9-methyldecalin, a steroid's angular methyl).
+  // A fusion atom is one of two bonded atoms that both have three ring bonds (the bond the two rings
+  // share); the bridgeheads of a bridged ring (norbornane, bicyclo[2.2.2]octane, adamantane) are not
+  // bonded to each other and are held in one configuration by the bridge, so they don't count
   const multiple = new Set<number>();
   g.bonds.forEach((b) => { if (b.o > 1) { multiple.add(b.u); multiple.add(b.v); } });
   const root = g.atoms.map((_, i) => i);
   const find = (x: number): number => (root[x] === x ? x : (root[x] = find(root[x])));
   const ringBond = new Map<string, boolean>();
   g.bonds.forEach((b, i) => { ringBond.set(`${b.u},${b.v}`, ri.bond[i] > 0); ringBond.set(`${b.v},${b.u}`, ri.bond[i] > 0); if (ri.bond[i] > 0) root[find(b.u)] = find(b.v); });
+  const ringDegree = (i: number) => nb[i].filter((n) => ringBond.get(`${i},${n}`)).length;
   const seen = new Set<number>();
   for (let i = 0; i < g.atoms.length; i++) {
     const a = g.atoms[i];
     if (!ri.atom[i] || a.el !== 'C' || a.arom || multiple.has(i) || a.h > 1 || ri.degree[i] + a.h !== 4) continue;
-    const inRing = nb[i].filter((n) => ringBond.get(`${i},${n}`)).length;
+    const inRing = ringDegree(i);
     const off = nb[i].filter((n) => !ringBond.get(`${i},${n}`)).map((n) => cls[n]);
     if (a.h) off.push('H');
-    if (!((inRing === 2 && off.length === 2 && off[0] !== off[1]) || (inRing === 3 && off.length === 1))) continue;
+    if (!((inRing === 2 && off.length === 2 && off[0] !== off[1]) || (inRing === 3 && off.length === 1 && nb[i].some((n) => ringBond.get(`${i},${n}`) && ringDegree(n) === 3)))) continue;
     if (seen.has(find(i))) return true;
     seen.add(find(i));
   }
