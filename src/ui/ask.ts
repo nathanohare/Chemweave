@@ -386,6 +386,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();
+    // a message with only its one button (About): that button has the focus, not a link in the message
+    if (!first && !fields.length && opts.noCancel) ok.focus();
   });
 }
 

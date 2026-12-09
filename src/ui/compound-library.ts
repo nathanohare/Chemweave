@@ -194,6 +194,7 @@ export class CompoundLibraryWindow {
   private problem!: HTMLElement;
   private count!: HTMLElement;
   private insertBtn!: HTMLButtonElement;
+  private selectionButtons: HTMLButtonElement[] = [];
   private selected = new Set<string>();
   private anchor: string | null = null;
   /** A drawn structure the list is cut down to (compounds containing it): its SMILES, and the ids that match. */
@@ -244,6 +245,12 @@ export class CompoundLibraryWindow {
       else if (e.detail < 2) this.pick(tr.dataset.id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
     this.insertBtn = button('Insert', 'Insert the selected compound into the active file as drawn (Enter)', () => this.insert(), true);
+    const edit = button('Edit…', 'The number, names, CAS number, tags and notes of the compound selected, and the files it appears in (or double-click it)', () => void this.edit());
+    const find = this.host.findInFiles
+      ? button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); })
+      : null;
+    const remove = button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove());
+    this.selectionButtons = [edit, ...(find ? [find] : []), remove];
     d.append(
       el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'Compound Library' }), 'Your compounds, shared across all files: number, structure, names, notes, and the files each appears in. Insert adds one to the current drawing, slide, document or cell.'), this.search),
       el('div', { className: 'refs-filter' }, el('span', { textContent: 'Show' }), this.tagSel,
@@ -262,11 +269,11 @@ export class CompoundLibraryWindow {
           button('Export SD File…', 'The compounds selected (or all of them) as an SD file, with their numbers, names and notes', () => void this.exportSdf())),
         el('span', { className: 'refs-edit' },
           this.count,
-          button('Edit…', 'The number, names, CAS number, tags and notes of the compound selected, and the files it appears in (or double-click it)', () => void this.edit()),
-          ...(this.host.findInFiles ? [button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); else this.host.flash('Select a compound first.'); })] : []),
-          button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove()),
-          button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location()),
-          this.insertBtn)),
+          edit,
+          ...(find ? [find] : []),
+          remove,
+          button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location())),
+        el('span', { className: 'refs-insert' }, this.insertBtn)),
     );
     d.addEventListener('close', () => { d.remove(); this.d = null; this.off?.(); this.off = null; this.seen?.disconnect(); this.seen = null; this.rowCache.clear(); });
     this.off = this.lib.onChange(() => this.fill());
@@ -339,9 +346,15 @@ export class CompoundLibraryWindow {
   }
 
   private setInsert(): void {
+    for (const b of this.selectionButtons) {
+      b.dataset.enabledTitle ??= b.title;
+      b.disabled = this.selected.size === 0;
+      b.title = b.disabled ? 'Select a compound first' : b.dataset.enabledTitle;
+    }
     const into = this.host.insertsInto();
     this.insertBtn.disabled = !into || this.selected.size !== 1;
-    this.insertBtn.title = into ? `Insert the selected compound into ${into} as drawn (Enter)` : 'Show a drawing, slide, document or spreadsheet to insert into';
+    this.insertBtn.title = !into ? 'Show a drawing, slide, document or spreadsheet to insert into'
+      : this.selected.size !== 1 ? 'Select one compound first' : `Insert the selected compound into ${into} as drawn (Enter)`;
   }
 
   fill(): void {
@@ -389,7 +402,7 @@ export class CompoundLibraryWindow {
       this.rowCache.set(c.id, { sig, tr });
       return tr;
     });
-    if (!data.compounds.length) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet. Select structures in a drawing and click Add Selected, or add one by name or SMILES, every numbered structure in a file, or an SD file.' })));
+    if (!data.compounds.length) rows.push(el('tr', {}, withInfo(el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet.' }), 'Add selected structures, a name or SMILES, numbered structures from a file, or compounds from an SD file using the buttons below.')));
     else if (!list.length) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compound matches.' })));
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });

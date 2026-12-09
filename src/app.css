@@ -1044,6 +1044,10 @@ dialog.si-progress { width: min(92vw, 400px); }
 /* one grid for the whole window, so names take the width they need and every box starts in one line */
 .ask-form { display: grid; grid-template-columns: max-content minmax(12em, 1fr) auto auto; align-items: center; gap: 4px 8px; }
 .ask-form > * { grid-column: 1 / -1; }
+.about-body { max-width: 48em; display: grid; gap: 8px; }
+.about-body h3 { margin: 0 0 2px; font-size: 1em; }
+.about-body p { margin: 0; }
+.about-body a { color: var(--accent); }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) { display: contents; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > .ask-name { grid-column: 1; max-width: 16em; }
 .ask-form > .ask-row:not(.ask-check, .ask-wide) > :is(input, select, textarea) { grid-column: 2; }
@@ -1072,6 +1076,10 @@ dialog.si-progress { width: min(92vw, 400px); }
 .ask-buttons { display: flex; justify-content: flex-end; gap: 6px; margin: 10px 0 0; }
 /* a question with a button for each answer (askChoice): its message kept to a readable width */
 .ask-form > .ask-message { max-width: 30em; margin: 0; }
+/* Depth Shading: keep the standalone preview and its controls in a compact column. */
+dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) { width: min(92vw, 400px); }
+dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) > .ask-form { grid-template-columns: max-content minmax(0, 1fr) auto; }
+dialog.ask:has(> .ask-form > [data-field='near']):has(> .ask-form > [data-field='thinTo']) .ask-preview { justify-self: center; }
 dialog.link-dialog { width: min(92vw, 520px); }
 dialog.link-dialog .ask-row { grid-template-columns: 8.5em 1fr auto; }
 dialog.link-dialog .ask-buttons .spacer { flex: 1; }
@@ -1290,6 +1298,7 @@ dialog.typing-dialog p { margin: 2px 0 6px; }
 .ty-table td:last-child { width: 2em; }
 .ty-row-buttons { display: flex; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
 .ty-words { width: 100%; box-sizing: border-box; font: var(--fs-sm) var(--mono-font); padding: 4px 6px; }
+dialog#help { box-sizing: border-box; max-height: calc(100vh - var(--dlg-top, 0px) - var(--dlg-bottom, 0px) - 16px); overflow: auto; }
 .help-keys { list-style: none; padding-left: 0 !important; columns: 2; column-gap: 16px; }
 .help-keys li { break-inside: avoid; margin: 1px 0; }
 
@@ -2281,10 +2290,10 @@ dialog.arrange-dialog::backdrop { background: transparent; }
 .arrange-opts [hidden] { display: none; }
 dialog.arrange-dialog .muted { margin: 2px 0 10px; max-width: 62ch; }
 .arrange-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
-.arrange-tile { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 6px 6px; border: 1px solid var(--line); border-radius: var(--r-tab); background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+.arrange-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--line); border-radius: var(--r-tab); background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
 .arrange-tile:hover { border-color: var(--accent); }
 .arrange-tile[aria-checked='true'] { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-.arrange-tile svg { width: 100%; max-width: 120px; height: auto; stroke: currentColor; stroke-width: 1.4; fill: none; }
+.arrange-tile svg { width: 100%; max-width: 96px; height: auto; stroke: currentColor; stroke-width: 1.4; fill: none; }
 .arrange-tile svg marker path { fill: currentColor; stroke: none; }
 .arrange-tile svg text { font: 9px sans-serif; fill: currentColor; stroke: none; }
 .arrange-opts { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 0; }
@@ -2422,6 +2431,8 @@ dialog.refs-dialog > p { margin: 4px 0; max-width: 80ch; }
 .refs-table tr.uncited td:nth-child(4) { color: var(--muted); }
 .refs-table tr.picked td { background: var(--accent-soft); }
 .refs-buttons { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-top: 10px; }
+.compound-library .refs-insert { margin-left: auto; }
+.compound-library .refs-insert button { align-self: flex-end; }
 .refs-table tr.refs-group th { position: static; background: var(--panel); cursor: pointer; font-weight: 600; padding: 5px 6px; border-top: 1px solid var(--line); user-select: none; }
 .refs-table tr.refs-group.current th { color: var(--accent); }
 
@@ -2895,6 +2906,8 @@ dialog.toolbox-dialog { width: min(96vw, 900px); }
 .tbe-fly-mark { position: absolute; right: 1px; bottom: 1px; width: 0; height: 0; border-left: 5px solid transparent; border-bottom: 5px solid currentColor; opacity: 0.7; }
 .tbe-note[hidden] { display: none; }
 .tbe-say { min-height: 1.3em; margin: 0; font-size: var(--fs-sm); }
+/* empty: no height, but still in the accessibility tree so its first message is read out */
+.tbe-say:empty { min-height: 0; }
 .tbe-foot { flex-wrap: wrap; align-items: center; }
 .tbe-foot .tbe-gap { flex: 1; }
 .tbe-foot [hidden] { display: none; }
@@ -3116,15 +3129,18 @@ dialog.cf-manage { width: min(92vw, 640px); }
 .search-box span, .search-box kbd { position: relative; top: -1px; }
 dialog.command-search { width: min(94vw, 560px); padding: 10px; margin-top: 10vh; }
 dialog.command-search input { width: 100%; box-sizing: border-box; font: inherit; font-size: var(--fs-lg); padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r-tab); }
-dialog.command-search ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; overflow-y: auto; }
-dialog.command-search li { display: flex; align-items: baseline; gap: 10px; padding: 5px 8px; border-radius: var(--r-control); cursor: default; }
+dialog.command-search ul { list-style: none; margin: 8px 0 0; padding: 0; max-height: 60vh; max-height: round(down, 60vh, max(28px, 2.25em)); overflow-y: scroll; border: 1px solid var(--line); scroll-snap-type: y mandatory; scrollbar-color: var(--muted) transparent; }
+dialog.command-search ul::-webkit-scrollbar { width: 12px; }
+dialog.command-search ul::-webkit-scrollbar-track { background: transparent; }
+dialog.command-search ul::-webkit-scrollbar-thumb { background: var(--muted); border: 4px solid transparent; border-radius: 6px; background-clip: padding-box; }
+dialog.command-search li { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px; border-radius: var(--r-control); cursor: default; box-sizing: border-box; height: max(28px, 2.25em); overflow: hidden; scroll-snap-align: start; }
 dialog.command-search li[aria-selected='true'] { background: var(--accent-soft); }
 dialog.command-search li { align-items: center; }
 dialog.command-search .cs-icon { flex: none; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
 dialog.command-search .cs-icon svg, dialog.command-search .cs-icon img { width: 20px; height: 20px; }
 dialog.command-search .cs-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-dialog.command-search .cs-place { font-size: var(--fs-xs); white-space: nowrap; }
-dialog.command-search li.cs-none { display: block; padding: 10px 8px; }
+dialog.command-search .cs-place { font-size: var(--fs-xs); white-space: nowrap; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+dialog.command-search li.cs-none { display: block; height: auto; padding: 10px 8px; }
 dialog.command-search .cs-foot { margin: 8px 2px 0; }
 
 /* File > Print: the pages are in the window but only shown when printing */
@@ -3993,6 +4009,7 @@ dialog.show-setup { width: min(94vw, 600px); }
 .rbe-tabs.tbe-grid { min-height: 0; max-height: none; padding: 6px; gap: 4px; }
 .rbe-tabs[hidden] { display: none; }
 .rbe-tab.tbe-tile { width: auto; padding: 0; }
+.rbe-groups .tbe-name-tag { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
 .rbe-tab .tbe-wig { padding: 3px 10px; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--panel); font-size: var(--fs-sm); white-space: nowrap; }
 .rbe-tab.on .tbe-wig { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
 .rbe-tab.off .tbe-wig { opacity: 0.5; text-decoration: line-through; }
@@ -4126,13 +4143,14 @@ body.mode-window .quick-bar > button { color: #fff; }
 body.mode-window .quick-bar > button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.6); }
 body.mode-window .quick-bar > button[aria-pressed='true'] { background: rgba(255, 255, 255, 0.22); }
 /* Customize Quick Access Toolbar */
-dialog.quick-editor { width: min(94vw, 640px); }
-.qe-cols { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; align-items: center; }
-.qe-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+dialog.quick-editor { width: min(94vw, 820px); }
+.qe-cols { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 8px; align-items: end; }
+.qe-col { display: grid; grid-template-rows: 28px 1fr; gap: 4px; min-width: 0; }
 .qe-col select { width: 100%; min-height: 260px; font: inherit; }
 .qe-filter { font: inherit; padding: 3px 6px; }
-.qe-head { font-size: var(--fs-sm); color: var(--muted); padding: 4px 0; }
-.qe-mid { display: flex; flex-direction: column; gap: 6px; }
+.qe-head { display: flex; align-items: center; font-size: var(--fs-sm); color: var(--muted); }
+.qe-mid { display: flex; flex-direction: column; gap: 6px; align-self: center; }
+.qe-mid button span { font-weight: 700; }
 dialog.quick-editor .ask-buttons .spacer { flex: 1; }
 body.mode-window .quick-bar > button[data-qa='lock-toolboxes'][aria-pressed='true'] { color: #fff; background: transparent; }
 body.mode-window .quick-bar > button[data-qa='lock-toolboxes'][aria-pressed='false'] { color: #fff; border-color: #fff; background: rgba(255, 255, 255, 0.22); }
@@ -4408,6 +4426,9 @@ dialog.plate-dialog { width: min(96vw, 560px); max-height: 92vh; }
 
 /* Insert ▸ Lab Figures ▸ Crystal Structure (CIF)… */
 dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); max-height: 94vh; }
+dialog.crystal-dialog fieldset:disabled, dialog.crystal-dialog .crystal-atoms:has(.crystal-find:disabled) { opacity: 0.55; }
+dialog.crystal-dialog button:disabled, dialog.compound-library button:disabled { opacity: 0.5; cursor: default; }
+dialog.crystal-dialog .crystal-canvas:not([tabindex='0']) { cursor: default; }
 .crystal-file { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
 .crystal-file .crystal-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 50%; }
 .crystal-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
@@ -4435,6 +4456,7 @@ dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); 
 .crystal-views button { padding-inline: 8px; }
 .crystal-views button:has(i) { min-width: 28px; }
 .crystal-atoms { width: 156px; flex: none; display: flex; flex-direction: column; gap: 3px; max-height: 68vh; min-height: 0; }
+.crystal-atoms[hidden] { display: none; }
 .crystal-atoms-head { display: flex; align-items: center; gap: 2px; font-size: 11px; font-weight: 600; }
 .crystal-atoms-head .link { border: none; background: none; color: var(--accent); padding: 0 3px; min-height: 0; font-size: 11px; font-weight: 600; text-decoration: none; cursor: pointer; }
 .crystal-atoms-head .link:hover { text-decoration: underline; }
@@ -6009,7 +6031,9 @@ dialog.template-window.tw-modal { inset: var(--dlg-top, 0px) var(--dlg-right, 0p
 /* U24: Settings ▸ Drawing Style: the scrolling list runs down to the footer */
 .sw-pane > dialog.style-dialog.embedded { height: 100%; box-sizing: border-box; }
 .sw-pane > dialog.style-dialog.embedded > form { height: 100%; display: flex; flex-direction: column; }
-.sw-pane > dialog.style-dialog.embedded .md-grid { flex: 1 1 0; min-height: 0; max-height: none; border-bottom: 0; }
+.sw-pane > dialog.style-dialog.embedded .md-grid { flex: 1 1 0; min-height: 0; max-height: none; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); scrollbar-gutter: stable; }
+.sw-pane > dialog.style-dialog.embedded .num-step-btns { visibility: hidden; }
+.sw-pane > dialog.style-dialog.embedded :is(.md-row, .md-tied > .md-controls):is(:hover, :focus-within) .num-step-btns { visibility: visible; }
 .sw-pane:has(> dialog.style-dialog.embedded) { padding-bottom: 0; }
 
 /* U20: the Canvas ribbon's gear sits after the problems box, as on the other ribbons */
@@ -6823,6 +6847,8 @@ dialog.plate-dialog.dlg-hero { width: min(620px, calc(100vw - 24px)); }
 .dlg-hero .dlg-periph-bar :is(input:not([type='checkbox']):not([type='range']):not([type='color']), select, button) { min-height: 0; height: 22px; padding: 1px 5px; box-sizing: border-box; font: inherit; font-size: var(--fs-xs); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-control); transition: border-color var(--m-short), background-color var(--m-short), color var(--m-short); }
 .dlg-hero .dlg-periph-bar button:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .dlg-hero .dlg-periph-bar button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+/* d-Orbital Splitting: the chosen spin, scoped here so it wins over the bar's plain buttons and their hover */
+.dlg-hero .dlg-periph-bar .plate-seg.dsplit-spin button[aria-checked='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; position: relative; z-index: 1; }
 .dlg-hero .dlg-periph-bar input[name='w'], .dlg-hero .dlg-periph-bar input[name='h'] { width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
 .dlg-hero .dlg-periph-bar select[name='size-unit'] { width: auto; padding: 1px 3px; }
 .dlg-hero .dlg-periph-bar input[name='ion'] { width: 68px; }
@@ -6867,6 +6893,8 @@ dialog.plate-dialog.dlg-hero { width: min(620px, calc(100vw - 24px)); }
 .dlg-hero .dlg-periph-opts > label { display: inline-flex; align-items: center; gap: 5px; margin: 0; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: var(--fs-xs); cursor: pointer; grid-template-columns: none; transition: border-color var(--m-short), background-color var(--m-short); }
 .dlg-hero .dlg-periph-opts > label:hover { border-color: var(--accent); }
 .dlg-hero .dlg-periph-opts > label:has(input[type='checkbox']:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.mo-dialog .dsplit-hero-body ~ .dlg-periph-opts > label { padding: 2px 0; border: 0; border-radius: 0; background: transparent; }
+.mo-dialog .dsplit-hero-body ~ .dlg-periph-opts > label:has(input[type='checkbox']:checked) { background: transparent; }
 .dlg-hero .dlg-periph-opts > label:has(input:disabled) { opacity: 0.55; cursor: default; }
 .dlg-hero .dlg-periph-opts select { min-height: 0; height: 20px; padding: 0 4px; font: inherit; font-size: var(--fs-xs); border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); }
 .dlg-hero .dlg-periph-opts > details { font-size: var(--fs-xs); }
@@ -6926,14 +6954,15 @@ dialog.energy-dialog.dlg-hero.energy-studio { width: min(820px, calc(100vw - 24p
 .energy-studio .energy-level-handle.is-span-start .energy-sel-pill { fill: rgba(245, 158, 11, 0.2); stroke: #d97706; }
 .energy-studio .energy-drag-dot { fill: var(--path-col, #172026); stroke: #ffffff; stroke-width: 1.4; opacity: 0; transition: opacity var(--m-short); }
 .energy-studio .energy-level-handle:hover .energy-drag-dot,
-.energy-studio .energy-level-handle.is-selected .energy-drag-dot { opacity: 1; }
+.energy-studio .energy-level-handle.is-selected .energy-drag-dot,
+.energy-studio .energy-level-handle:focus-visible .energy-drag-dot { opacity: 1; }
 .energy-studio .energy-gap-node { cursor: pointer; opacity: 0.72; transition: opacity var(--m-short); outline: none; }
 .energy-studio .energy-gap-node:hover,
 .energy-studio .energy-gap-node:focus-visible { opacity: 1; }
 .energy-studio .energy-gap-circle { fill: #ffffff; stroke: #64748b; stroke-width: 1.2; stroke-dasharray: 2 2; }
 .energy-studio .energy-gap-node:hover .energy-gap-circle,
 .energy-studio .energy-gap-node.is-append .energy-gap-circle { fill: #e6f4f1; stroke: #0f766e; stroke-dasharray: none; }
-.energy-studio .energy-gap-plus { fill: #0f766e; font-size: var(--fs-md); font-weight: 700; pointer-events: none; }
+.energy-studio .energy-gap-plus { fill: none; stroke: #0f766e; stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
 
 .energy-studio .energy-span-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: var(--fs-xs); }
 .energy-studio .energy-span-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); }
@@ -6969,7 +6998,7 @@ dialog.energy-dialog.dlg-hero.energy-studio { width: min(820px, calc(100vw - 24p
 .energy-studio .energy-table-drawer .energy-table-wrap { max-height: 185px; overflow: auto; }
 
 /* 2. SmartArt Diagram Studio & DiagramPane Quick Actions */
-dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 24px)); }
+dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 24px)); max-width: min(920px, calc(100vw - 24px)); }
 .diagram-studio .dg-cats { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; }
 .diagram-studio .dg-cat-pill { height: 22px !important; padding: 0 8px !important; border-radius: 999px !important; cursor: pointer; }
 .diagram-studio .dg-cat-pill.on,
@@ -6988,9 +7017,11 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 
 .diagram-dialog.dlg-hero.diagram-studio .dg-body { grid-template-columns: 205px minmax(255px, 1fr) minmax(295px, 1.3fr); gap: 10px; align-items: stretch; }
 .diagram-dialog.dlg-hero.diagram-studio .dg-body.dg-gallery-collapsed { grid-template-columns: minmax(275px, 0.95fr) minmax(340px, 1.4fr); }
-.diagram-studio .dg-rail { display: flex; flex-direction: column; gap: 5px; max-height: 350px; min-height: 0; }
+.diagram-studio .dg-rail { display: flex; flex-direction: column; gap: 5px; max-height: 350px; min-height: 0; min-width: 0; }
 .diagram-studio .dg-search { width: 100%; height: 24px; box-sizing: border-box; padding: 2px 7px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: inherit; font-size: var(--fs-xs); }
 .diagram-studio .dg-rail .dg-layouts { flex: 1; min-height: 0; overflow-y: auto; }
+.diagram-studio .dg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diagram-studio .dg-layout { min-width: 0; overflow-wrap: anywhere; }
 .diagram-studio .dg-empty-layouts { margin: 8px 4px; color: var(--muted); font-size: var(--fs-xs); }
 .diagram-studio .dg-text { display: flex; flex-direction: column; gap: 5px; min-width: 0; max-height: 350px; }
 .diagram-studio .dg-text-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -7019,7 +7050,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-outline-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .diagram-studio .dg-add-btn { flex: 1; height: 24px; padding: 0 8px; border: 1px dashed var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--accent); font: inherit; font-size: var(--fs-xs); font-weight: 600; cursor: pointer; transition: border-color var(--m-short), background-color var(--m-short); }
 .diagram-studio .dg-add-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
-.diagram-dialog.dlg-hero.diagram-studio .dg-preview.hero-preview-canvas { height: 345px; display: flex; align-items: center; justify-content: center; padding: 8px; overflow: hidden; }
+.diagram-dialog.dlg-hero.diagram-studio .dg-preview.hero-preview-canvas { height: 345px; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 8px; overflow: hidden; }
 .diagram-studio.is-editing .dg-preview.hero-preview-canvas { height: 295px; }
 .diagram-studio.is-editing .dg-text { max-height: 430px; }
 .diagram-studio.is-editing .dg-rows { max-height: 340px; }
@@ -7030,7 +7061,7 @@ dialog.diagram-dialog.dlg-hero.diagram-studio { width: min(920px, calc(100vw - 2
 .diagram-studio .dg-struct-btn.has-struct { border-style: solid; border-color: var(--accent); padding: 1px 2px; background: #ffffff; height: 28px; }
 .diagram-studio .dg-struct-btn canvas { display: block; width: 48px; height: 24px; }
 .diagram-studio .dg-struct-note { margin: 2px 0 0; font-size: var(--fs-xs); color: var(--danger); }
-.diagram-studio .dg-preview svg { max-width: 100%; max-height: 100%; width: auto; height: auto; }
+.diagram-studio .dg-preview svg { width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .diagram-studio .dg-preview svg .dg-hit-shape { cursor: pointer; fill: transparent; }
 
 .dg-icon-pop { position: fixed; z-index: 95; width: 268px; max-height: 296px; display: flex; flex-direction: column; gap: 6px; padding: 8px; box-sizing: border-box; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: var(--sh-float); font: var(--fs-xs) var(--ui-font); }
