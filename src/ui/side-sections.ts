@@ -8,6 +8,7 @@
 
 import { showContextMenu, type MenuItem } from './context-menu';
 import { fadeIn } from './motion';
+import { dragPress } from './drag-press';
 
 /** How one mode's sections are laid out, where changed from how they come (all tabs, in SECTION_ORDER). */
 export interface SideLayout {
@@ -156,7 +157,7 @@ export class SideSections {
     });
     this.tabs.addEventListener('pointerdown', (e) => {
       const tab = (e.target as Element).closest<HTMLElement>('.ss-tab');
-      if (tab && e.button === 0) this.watchDrag(tab.dataset.sec!, e);
+      if (tab && dragPress(e)) this.watchDrag(tab.dataset.sec!, e);
     });
     this.tabs.addEventListener('contextmenu', (e) => {
       const tab = (e.target as Element).closest<HTMLElement>('.ss-tab');
@@ -180,7 +181,7 @@ export class SideSections {
     });
     content.addEventListener('pointerdown', (e) => {
       const title = this.stackedTitle(e.target);
-      if (title && e.button === 0) this.watchDrag(title.closest('section')!.id, e);
+      if (title && dragPress(e)) this.watchDrag(title.closest('section')!.id, e);
     });
     content.addEventListener('contextmenu', (e) => {
       const title = this.stackedTitle(e.target);

@@ -490,3 +490,32 @@ describe('Drawing Style redraw everything', () => {
     expect(bondWidths(d.style, b).bondSpacing).toBe(22);
   });
 });
+
+describe('Pane edges and the ruler', () => {
+  it('Pane edges and the ruler ▸ a Control-click on a Mac does not start a ruler drag, and a plain click does', async () => {
+    const { Ruler } = await import('../src/ui/ruler');
+    const seen = { ResizeObserver: (globalThis as { ResizeObserver?: unknown }).ResizeObserver };
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} disconnect() {} };
+    const was = Object.getOwnPropertyDescriptor(Navigator.prototype, 'platform');
+    Object.defineProperty(Navigator.prototype, 'platform', { configurable: true, get: () => 'MacIntel' });
+    try {
+      let reads = 0;
+      const host = { geometry: () => { reads++; return null; }, setParas: () => {}, focus: () => {} };
+      const el = document.createElement('div');
+      const ruler = new Ruler(el, host);
+      void ruler;
+      const canvas = el.querySelector('canvas')!;
+      const press = (init: PointerEventInit) => canvas.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, ...init }));
+      // (a Control-click is the Mac's right-click: its menu takes the release, so the drag would never end)
+      press({ button: 0, ctrlKey: true });
+      expect(reads).toBe(0);
+      press({ button: 2 });
+      expect(reads).toBe(0);
+      press({ button: 0 });
+      expect(reads).toBe(1);
+    } finally {
+      if (was) Object.defineProperty(Navigator.prototype, 'platform', was); else delete (Navigator.prototype as unknown as Record<string, unknown>).platform;
+      (globalThis as { ResizeObserver?: unknown }).ResizeObserver = seen.ResizeObserver;
+    }
+  });
+});

@@ -11,6 +11,7 @@ import { commandIcon } from './command-icons';
 import { COMMAND_NAMES } from '../editor/keymap';
 import { parseSideLayouts, type SideLayout } from './side-sections';
 import { listToGrid, narrowed, parseGrid, withoutGone, type Grid } from './toolbox-grid';
+import { dragPress } from './drag-press';
 
 export type Dock = 'left' | 'right' | 'top' | 'bottom' | 'float';
 export const DOCKS: Dock[] = ['left', 'right', 'top', 'bottom', 'float'];
@@ -776,7 +777,7 @@ export class Toolboxes {
       f.style.setProperty('--strip-h', `${stripHeight(this.hooks.get(), innerHeight)}px`);
     };
     edge.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !docked()) return;
+      if (!dragPress(e) || !docked()) return;
       e.preventDefault();
       const from = e.clientY;
       const start = body.getBoundingClientRect().height;
