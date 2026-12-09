@@ -4802,13 +4802,16 @@ async function numberCompounds(): Promise<void> {
  * the structure already has).
  */
 async function addTiedText(role: 'label' | 'caption'): Promise<void> {
-  const frags = chosenStructures();
-  if (!frags.length) { flash(WHY.structure); return; }
+  const chosen = chosenStructures();
+  if (!chosen.length) { flash(WHY.structure); return; }
   const m = editor.measure();
   // copies already labelled keep their ID
   const here = sameDrawing(role === 'label' ? 'The ID label' : 'The caption');
   const keys = role === 'label' && numbering.same ? await structureKeys() : new Map<number, string>();
   if (here.left()) return;
+  // (a structure deleted while the chemistry engine worked is left out: its caption would sit at the page's corner)
+  const frags = chosen.filter((f) => [...f].every((a) => doc.atoms.has(a)));
+  if (!frags.length) return;
   const known = new Map<string, string>();
   if (keys.size) {
     for (const c of doc.captions.values()) {
@@ -5001,7 +5004,7 @@ async function checkLabels(): Promise<void> {
 
 editor.askChainLength = async (last) => {
   const got = await ask('Chain', [{ name: 'n', label: 'Number of atoms', value: String(last), type: 'number' }],
-    { ok: 'Draw', note: 'Clicked on an atom, the chain adds this many atoms to it. Alt+click draws the same number again without asking.' });
+    { ok: 'Draw', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
   const n = got ? Math.round(Number(got.n)) : NaN;
   return n >= 1 ? n : null;
 };
@@ -5026,7 +5029,7 @@ async function saveTemplate(): Promise<void> {
   const ids = editor.sel.atoms.size === 1 && !editor.sel.bonds.size ? chosenStructures().flatMap((f) => [...f]) : [...editor.sel.atoms];
   if (!ids.length) { flash('Select a structure first, then save it as a template.'); return; }
   const got = await ask('Save as Template', [{ name: 'name', label: 'Name', value: '' }],
-    { ok: 'Save', note: 'The selected structure goes into My templates on the tool bar (the last template palette). It is kept in your settings file, so it is there every time.' });
+    { ok: 'Save', note: 'The selected structure goes into My templates on the toolbar (the last template palette). It is kept in your settings file, so it is there every time.' });
   const name = got?.name.trim();
   if (!name) return;
   const t = templateFromAtoms(doc, ids, name, `own-${Date.now().toString(36)}`);
@@ -5273,8 +5276,8 @@ async function mapAtomsCommand(): Promise<void> {
     `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
     `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,
     res.unmatched ? `${res.unmatched} product atom${res.unmatched === 1 ? ' has' : 's have'} no starting-material atom (from a reagent?)` : '',
-    kept.keptNumbers ? `${kept.keptNumbers} atom number${kept.keptNumbers === 1 ? '' : 's'} you had put on kept` : '',
-    kept.keptColours ? `${kept.keptColours} highlight${kept.keptColours === 1 ? '' : 's'} you had put on kept` : '',
+    kept.keptNumbers ? `${kept.keptNumbers} atom number${kept.keptNumbers === 1 ? ' you added was' : 's you added were'} kept` : '',
+    kept.keptColours ? `${kept.keptColours} highlight${kept.keptColours === 1 ? ' you added was' : 's you added were'} kept` : '',
     ...res.errors.map((e) => `Pairs saved in Animate Reaction omitted: ${e}`),
   ].filter(Boolean);
   flash(notes.join('. ') + '.', 8000);

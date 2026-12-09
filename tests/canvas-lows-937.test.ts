@@ -184,3 +184,43 @@ describe('Pasting text that only looks like chemistry', () => {
     expect(mainBody('async function pasteChemistry(')).toContain('pasteReaction(text.trim(), c, quiet)');
   });
 });
+
+describe('Add ID Label and Add Caption', () => {
+  it('Add ID Label and Add Caption ▸ a structure deleted while the engine works gets no caption at the corner', async () => {
+    const tied = await import('../src/editor/tied-look');
+    const attached = await import('../src/editor/attached');
+    const text = await import('../src/richtext');
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const { f } = doc.edit('build', () => {
+      const a = doc.addAtom(0, 0, 6).id, b = doc.addAtom(30, 0, 6).id;
+      doc.addBond(a, b, 1);
+      return { f: new Set([a, b]) };
+    });
+    const typed: number[] = [];
+    const addTiedText = runnable<(role: 'label' | 'caption') => Promise<void>>(mainBody('async function addTiedText('), 'addTiedText', {
+      chosenStructures: () => [f], flash: () => {}, WHY: { structure: '' }, editor: { measure: () => m, nextCompoundNumber: () => 1, changed: () => {}, typeInto: (id: number) => typed.push(id), clearSelection: () => {}, sel: { captions: new Set() } },
+      sameDrawing: () => ({ left: () => false }), numbering: { same: true, style: 'numbers', prefix: '', suffix: '' },
+      // (the structure is deleted while its key is being worked out)
+      structureKeys: async () => { doc.edit('Delete', () => { for (const a of [...f]) doc.removeAtom(a); }); return new Map(); },
+      doc, plainText: text.plainText, idText: (await import('../src/chem/compound-numbers')).idText, lookCaption: tied.lookCaption, placeAttached: attached.placeAttached,
+    });
+    await addTiedText('label');
+    expect(doc.atoms.size).toBe(0);
+    expect(doc.captions.size).toBe(0);
+    expect(typed).toEqual([]);
+  });
+});
+
+describe('Small texts in main.ts', () => {
+  it('Small texts in main.ts ▸ the Map Atoms message reads plainly when numbers or highlights were kept', () => {
+    expect(mainText).not.toContain('you had put on');
+    expect(mainText).toContain("atom number${kept.keptNumbers === 1 ? ' you added was' : 's you added were'} kept");
+  });
+
+  it('Small texts in main.ts ▸ the Chain window note has no dangling phrase and says toolbar', () => {
+    expect(mainText).not.toContain('Clicked on an atom');
+    expect(mainText).toContain('Clicking an atom adds a chain of this many atoms.');
+    expect(mainText).not.toContain('on the tool bar (the last');
+  });
+});
