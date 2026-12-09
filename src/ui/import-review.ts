@@ -278,8 +278,8 @@ export function openReview(o: ReviewOptions): void {
     // going in, whether it was checked on leaving the box or here (the row keeps the failure, so a
     // check the box's change event started before this click counts too)
     // (once: a second Place goes ahead with the rows still ticked, the failed one left out)
-    const failed = typing.filter((r) => r.failed);
-    if (failed.length) { for (const r of failed) r.failed = false; count(); return; }
+    const failedRows = typing.filter((r) => r.failed);
+    if (failedRows.length) { for (const r of failedRows) r.failed = false; count(); return; }
     const chosen = ticked().filter((r) => r.result && r.checked && !busy(r)).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();
     if (chosen.length) o.place(chosen);

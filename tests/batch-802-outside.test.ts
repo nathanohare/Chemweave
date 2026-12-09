@@ -175,3 +175,39 @@ describe('CML: unchanged Chem4Word structures whose file leaves the counts out k
     expect(writeCml(readCml(old)!, 'g', old)).toMatch(/ammonia borane/);
   });
 });
+
+describe('CML: Chem4Word names matched by place in a file drawn at another scale', () => {
+  const head = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>';
+  const ethane = (id: string, name: string, x: number, L: number) => `<cml:molecule id="${id}"><cml:name>${name}</cml:name><cml:atomArray>`
+    + `<cml:atom id="${id}a1" elementType="C" x2="${x}" y2="0" hydrogenCount="3"/><cml:atom id="${id}a2" elementType="C" x2="${x + L}" y2="0" hydrogenCount="3"/>`
+    + `</cml:atomArray><cml:bondArray><cml:bond id="${id}b1" atomRefs2="${id}a1 ${id}a2" order="S"/></cml:bondArray></cml:molecule>`;
+  for (const L of [10, 40]) {
+    it(`two identical molecules keep their own names, unchanged, at bond length ${L}`, () => {
+      // (away from the origin, so a middle measured at the wrong scale lands nearer the other copy)
+      const old = `${head}${ethane('m1', 'ONE', 10 * L, L)}${ethane('m2', 'TWO', 11.5 * L, L)}</cml:cml>`;
+      const out = writeCml(readCml(old)!, 'g', old);
+      expect(out.indexOf('ONE')).toBeGreaterThan(-1);
+      expect(out.indexOf('ONE')).toBeLessThan(out.indexOf('TWO'));
+      // (each name with the molecule at its own place: ONE on the left one)
+      const first = out.slice(0, out.indexOf('</cml:molecule>'));
+      const xs = [...first.matchAll(/x2="([-\d.]+)"/g)].map((m) => Number(m[1]));
+      const second = out.slice(out.indexOf('</cml:molecule>'));
+      const xs2 = [...second.matchAll(/x2="([-\d.]+)"/g)].map((m) => Number(m[1]));
+      expect(Math.max(...xs)).toBeLessThan(Math.min(...xs2));
+    });
+  }
+});
+
+describe('CML: a singlet carbene from a file that leaves the counts out, made an ordinary carbon', () => {
+  it('loses its name', () => {
+    const old = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>'
+      + '<cml:molecule id="m1"><cml:name>dimethylcarbene</cml:name><cml:atomArray>'
+      + '<cml:atom id="a1" elementType="C" x2="0" y2="0"/><cml:atom id="a2" elementType="C" x2="20" y2="0" spinMultiplicity="1" radical="divalent1"/><cml:atom id="a3" elementType="C" x2="40" y2="0"/>'
+      + '</cml:atomArray><cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S"/><cml:bond id="b2" atomRefs2="a2 a3" order="S"/></cml:bondArray></cml:molecule></cml:cml>';
+    const read = readCml(old)!;
+    expect(read.atoms.some((a) => a.radical === 'singlet')).toBe(true);
+    expect(writeCml(read, 'g', old)).toMatch(/dimethylcarbene/);
+    const plain = { ...read, atoms: read.atoms.map((a) => ({ ...a, radical: undefined })) };
+    expect(writeCml(plain, 'g', old)).not.toMatch(/dimethylcarbene/);
+  });
+});

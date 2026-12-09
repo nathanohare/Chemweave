@@ -396,7 +396,7 @@ function chemSig(atoms: SigAtom[], bonds: { a: string; b: string; order: string;
   return atoms.map((a) => `${own(a)}[${near.get(a.key)!.sort().join(',')}]`).sort().join(';') + '|' + geo.sort().join(';');
 }
 /** `spin`: d or t for a doublet or triplet (a singlet's 1 is every ordinary atom's too, so not told); `h`: its hydrogenCount, '' when not given. */
-interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number }
+interface SigAtom { key: string; type: string; charge: number; iso: number; spin?: string; h?: string; x: number; y: number; rad?: boolean }
 
 /** A short hash of a text (two FNV-1a 32-bit hashes), standing for it in the next round. */
 function shortHash(t: string): string {
@@ -473,22 +473,31 @@ const sigH = (v: string): string => (/^\s*\d+\s*$/.test(v) ? String(Number(v)) :
 
 /**
  * A molecule of the CML being replaced: its Chem4Word names, formulae and labels, the middle of its
- * atoms (x2, y2), and, for one matched without hydrogens (its file left some atoms' hydrogenCount
- * out), the counts it did give: each as its atom's place in the structure (refinedTypes, without
+ * atoms (x2, y2, in bond lengths), and, for one matched without hydrogens (its file left some atoms'
+ * hydrogenCount out), the counts given or worked out by the valence rule, and 'spin' for each atom
+ * with a spin or radical marked: each as its atom's place in the structure (refinedTypes, without
  * hydrogens) and the count.
  */
 interface KeptMolecule { names: string[]; x: number; y: number; stated?: [string, string][] }
 
-/** A molecule's hydrogen counts by its atoms' places (refinedTypes, without hydrogens): how many atoms at each place have each count. */
+/**
+ * A molecule's hydrogen counts by its atoms' places (refinedTypes, without hydrogens): how many atoms
+ * at each place have each count, and how many have a spin or radical of any kind ('spin').
+ */
 function countsByPlace(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): Map<string, number> {
   const types = refinedTypes(atoms.map((a) => ({ ...a, h: '' })), bonds);
   const have = new Map<string, number>();
-  for (const a of atoms) { const k = `${types.get(a.key)}|${a.h}`; have.set(k, (have.get(k) ?? 0) + 1); }
+  const add = (k: string) => have.set(k, (have.get(k) ?? 0) + 1);
+  for (const a of atoms) {
+    add(`${types.get(a.key)}|${a.h}`);
+    if (a.rad) add(`${types.get(a.key)}|spin`);
+  }
   return have;
 }
 
 /** Whether a molecule (its countsByPlace) has the hydrogens a kept one's file gave: each stated count on an atom at the same place, counted as often as it is stated. */
 function holdsStated(stated: [string, string][], counts: Map<string, number>): boolean {
+  if (!stated.length) return true;
   const have = new Map(counts);
   for (const [type, h] of stated) {
     const k = `${type}|${h}`, n = have.get(k) ?? 0;
@@ -501,6 +510,8 @@ function holdsStated(stated: [string, string][], counts: Map<string, number>): b
 /** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels, and where it is), by the molecule's chemistry. */
 function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
   const out = new Map<string, KeptMolecule[]>();
+  /** Every bond's length, for the file's median: the middles are kept in bond lengths, as the writer's are. */
+  const lengths: number[] = [];
   const root = text ? parse(text) : null;
   if (!root || !isCml(root)) return out;
   const ser = new XMLSerializer();
@@ -535,6 +546,8 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       const looks = !own || own === 'solid' || own in STEREO_OUT;
       return { a, b: z, order: orderOut(orderValue(cmlOrder(b))), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', looks };
     }) : [];
+    const at = new Map(atoms.map((a) => [a.key, a]));
+    for (const b of bonds) { const p = at.get(b.a), q = at.get(b.b); if (p && q && p !== q) { const l = Math.hypot(p.x - q.x, p.y - q.y); if (l > 0) lengths.push(l); } }
     const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
     // (with each atom's hydrogenCount where the file gives every heavy atom's, so a changed count is a
     // changed structure; a file that leaves some out is matched without them, the counts it gave checked)
@@ -566,17 +579,23 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
     const everyH = atoms.every((a) => a.h || !hCounted(a.type, arom.has(a.key)));
     // (an entry for every molecule, named or not, with where it is: of two of the same chemistry, each keeps its own, found by place, so a later copy's names never land on an earlier one)
     const sig = everyH ? chemSig(atoms, bonds) : NO_H + chemSig(atoms.map((a) => ({ ...a, h: '' })), bonds);
-    // (matched without hydrogens, the counts the file did give are still compared, atom by atom's place)
+    // (matched without hydrogens, the counts given or worked out are still compared, atom by atom's
+    // place, and so is each spin or radical marked: a singlet carbene made an ordinary carbon is a changed structure)
     let stated: [string, string][] | undefined;
     if (!everyH) {
       const types = refinedTypes(atoms.map((a) => ({ ...a, h: '' })), bonds);
-      stated = atoms.filter((a) => a.h).map((a) => [types.get(a.key)!, a.h]);
+      stated = atoms.filter((a) => a.h).map((a): [string, string] => [types.get(a.key)!, a.h]);
+      for (const a of atoms) if (a.marked) stated.push([types.get(a.key)!, 'spin']);
     }
     const n = atoms.length || 1;
     const entry: KeptMolecule = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n, ...(stated ? { stated } : {}) };
     const list = out.get(sig);
     if (list) list.push(entry); else out.set(sig, [entry]);
   }
+  // (in bond lengths, so a file drawn at another scale than Chem4Word's is matched by place all the same)
+  lengths.sort((p, q) => p - q);
+  const L = lengths.length ? lengths[lengths.length >> 1] : 0;
+  if (L > 0) for (const l of out.values()) for (const e of l) { e.x /= L; e.y /= L; }
   return out;
 }
 
@@ -588,6 +607,9 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
   const names = keptNames(old);
+  // (signatures are worked out only when some molecule of the old CML has names to give back)
+  const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
+  const anyLoose = anyNames && [...names.keys()].some((s) => s.startsWith(NO_H));
   const L = medianBond(c);
   const k = L > 0 ? C4W_BOND / L : 1;
   const num = (v: number) => String(Math.round(v * k * 1e4) / 1e4);
@@ -633,16 +655,20 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
-    // (worked out only when the earlier CML kept names to give back)
     // (worked out only when the earlier CML kept names to give back: with the hydrogens as written,
-    // and without them, for a molecule of a file that left some out)
-    const sigAtoms = (withH: boolean) => atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y }));
+    // and, for a file that left some out, without them)
+    const sigAtoms = (withH: boolean) => atoms.map((a) => ({
+      key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0,
+      spin: a.radical === 'doublet' ? 'd' : a.radical === 'triplet' ? 't' : '', rad: !!a.radical,
+      h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
+    }));
     const sigBonds = () => bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }));
-    const withH = names.size ? sigAtoms(true) : [], sb = names.size ? sigBonds() : [];
-    const sig = names.size ? chemSig(withH, sb) : '';
-    const loose = names.size ? NO_H + chemSig(sigAtoms(false), sb) : '';
-    const n = atoms.length || 1;
-    mols.push({ sig, loose, withH, sb, x: atoms.reduce((t, a) => t + a.x * k, 0) / n, y: atoms.reduce((t, a) => t + a.y * k, 0) / n,
+    const withH = anyNames ? sigAtoms(true) : [], sb = anyNames ? sigBonds() : [];
+    const sig = anyNames ? chemSig(withH, sb) : '';
+    const loose = anyLoose ? NO_H + chemSig(sigAtoms(false), sb) : '';
+    // (the middle in bond lengths, as keptNames keeps the old ones)
+    const n = (atoms.length || 1) * (L > 0 ? L : 1);
+    mols.push({ sig, loose, withH, sb, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n,
       body: `<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}` });
   }
   const own = keptFor(mols, names);
@@ -650,14 +676,14 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
 }
 
+/** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms (in bond lengths). */
+interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: { a: string; b: string; order: string; stereo: string }[]; x: number; y: number; body: string }
+
 /**
  * The kept names of each molecule written: from a molecule of the old CML with the same chemistry,
  * the nearest pairs first (by the middles of their atoms), so each of two identical structures keeps
  * its own, and one deleted or changed takes only its own names with it.
  */
-/** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms. */
-interface WrittenMolecule { sig: string; loose: string; withH: SigAtom[]; sb: { a: string; b: string; order: string; stereo: string }[]; x: number; y: number; body: string }
-
 function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): string[][] {
   const own: string[][] = mols.map(() => []);
   const matched = new Set<number>();
@@ -665,8 +691,13 @@ function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): st
   mols.forEach((w, i) => { if (kept.has(w.sig)) { const l = bySig.get(w.sig); if (l) l.push(i); else bySig.set(w.sig, [i]); } });
   for (const [sig, written] of bySig) {
     const old = kept.get(sig)!;
-    // (thousands of copies of one molecule: paired in order, as measuring every pair would take too long)
-    if (written.length * old.length > 250_000) { written.forEach((i, j) => { if (j < old.length) own[i] = old[j].names; }); continue; }
+    // (thousands of copies of one molecule: paired in order, as measuring every pair would take too
+    // long; and only when none was added or deleted, as one would shift every later copy's names)
+    if (written.length * old.length > 250_000) {
+      if (written.length === old.length) written.forEach((i, j) => { own[i] = old[j].names; matched.add(i); });
+      else for (const i of written) matched.add(i);
+      continue;
+    }
     const pairs: [number, number, number][] = [];
     for (const i of written) for (let j = 0; j < old.length; j++) pairs.push([Math.hypot(mols[i].x - old[j].x, mols[i].y - old[j].y), i, j]);
     // (the order of the file breaks a tie, as before)
@@ -680,7 +711,7 @@ function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): st
     }
   }
   // then a molecule of a file that left some hydrogen counts out, matched without hydrogens: the
-  // nearest that still has the counts the file did give (a count changed is a changed structure)
+  // nearest that still has the counts given or worked out (a count changed is a changed structure)
   const byLoose = new Map<string, number[]>();
   mols.forEach((w, i) => { if (!matched.has(i) && kept.has(w.loose)) { const l = byLoose.get(w.loose); if (l) l.push(i); else byLoose.set(w.loose, [i]); } });
   for (const [sig, written] of byLoose) {
@@ -688,8 +719,10 @@ function keptFor(mols: WrittenMolecule[], kept: Map<string, KeptMolecule[]>): st
     const pairs: [number, number, number][] = [];
     // (thousands of copies: each only with the old one in the same place in order, as measuring every pair would take too long)
     const many = written.length * old.length > 250_000;
+    if (many && written.length !== old.length) continue;
+    const anyStated = old.some((e) => e.stated?.length);
     for (const [w, i] of written.entries()) {
-      const counts = countsByPlace(mols[i].withH, mols[i].sb);
+      const counts = anyStated ? countsByPlace(mols[i].withH, mols[i].sb) : new Map<string, number>();
       for (let j = many ? w : 0; j < (many ? Math.min(w + 1, old.length) : old.length); j++) {
         if (holdsStated(old[j].stated ?? [], counts)) pairs.push([Math.hypot(mols[i].x - old[j].x, mols[i].y - old[j].y), i, j]);
       }
