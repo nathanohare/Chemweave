@@ -5,8 +5,35 @@ const MULT_ANY = /^(?:(br\.?|broad|app\.?|apparent|ap)\s*)?(s|d|t|q|p|quint|quin
  *  as "Oct", "Non", "Pd" or "Pt", is not read as one. */
 const MULT_LOWER = /^(?:([Bb][Rr]\.?|[Bb]road|[Aa]pp\.?|[Aa]pparent|[Aa]p)\s*)?(oct|non|(?:sext|sept|oct|non|quint|quin|pent|hept|sex|[dtqp]){2,5})(?![A-Za-z])/;
 
-/** A multiplicity at the start of a peak's details: [0] the whole, [1] br/app, [2] the multiplicity. */
-export const MULT_WORD = { exec: (s: string): RegExpExecArray | null => MULT_ANY.exec(s) ?? MULT_LOWER.exec(s) };
+/** A multiplicity spelled out: "septet", "broad singlet", "doublet of doublets", "doublet-of-doublets",
+ *  "doublet of multiplets", "double doublet", "septuplet" (each part's word, singular or plural). */
+const MULT_SPELLED = /^(?:(br\.?|broad|app\.?|apparent)\s+)?((?:double[\s-]+)?(?:singlet|doublet|triplet|quartet|quint(?:et|uplet)|pentet|sext(?:et|uplet)|hextet|sept(?:et|uplet)|heptet|octet|nonet|multiplet)s?(?:[\s-]+of[\s-]+(?:doublet|triplet|quartet|quint(?:et|uplet)|pentet|sext(?:et|uplet)|hextet|sept(?:et|uplet)|heptet|octet|nonet|multiplet)s?){0,4})(?![a-z])/i;
+/** Each spelled-out part's letters, in the predicted table's spelling ("double" in "double doublet" is a d). */
+const SPELLED: Record<string, string> = {
+  double: 'd', singlet: 's', doublet: 'd', triplet: 't', quartet: 'q', quintet: 'p', quintuplet: 'p', pentet: 'p', sextet: 'sext', sextuplet: 'sext', hextet: 'sext',
+  septet: 'sept', septuplet: 'sept', heptet: 'sept', octet: 'oct', nonet: 'non', multiplet: 'm',
+};
+
+/** A spelled-out multiplicity read as its letters: [2] is "dd" for "doublet of doublets". */
+function spelled(s: string): RegExpExecArray | null {
+  const m = MULT_SPELLED.exec(s);
+  if (!m) return null;
+  // (an "of" the words after it don't finish, "doublet of signals", is not read at all, and a
+  // multiplet is only ever the last part)
+  if (/^[\s-]+of\b/i.test(s.slice(m[0].length))) return null;
+  const words = m[2].toLowerCase().match(/double(?=[\s-])|[a-z]+(?:let|tet|net)/g) ?? [];
+  if (words.slice(0, -1).includes('multiplet')) return null;
+  const letters = words.map((w) => SPELLED[w] ?? '').join('');
+  // (the whole as written, so what follows it is read from its end)
+  const out = [m[0], m[1], letters] as unknown as RegExpExecArray;
+  out.index = m.index;
+  out.input = s;
+  return out;
+}
+
+/** A multiplicity at the start of a peak's details: [0] the whole, [1] br/app, [2] the multiplicity
+ *  (a spelled-out one, "septet" or "doublet of doublets", as its letters: sept, dd). */
+export const MULT_WORD = { exec: (s: string): RegExpExecArray | null => spelled(s) ?? MULT_ANY.exec(s) ?? MULT_LOWER.exec(s) };
 
 /** The parts of a multiplicity, each in the predicted table's spelling: "dquint" is d then p, "sex" is sext. */
 export function multParts(w: string): string[] {
@@ -24,7 +51,9 @@ export function compactMultiplicity(details: string): string {
 export function peakCount(details: string, unit: 'H' | 'C'): number | null {
   const text = details.trimStart();
   // (the nuclei a coupling is between, J(13C,19F) or J(1H,1H), name no count of atoms)
-  const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J');
+  // (nor do mass numbers in a J's label, J1H-1H, J13C–19F or JF-1H)
+  const count = text.slice(compactMultiplicity(text).length).replace(/J\s*\([^()]*\)/g, 'J')
+    .replace(/J_?\{?(?:(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})?[A-Z][a-z]?[ \t]{0,3}[-–—−‐‑,][ \t]{0,3})?(?:\d{1,3}|[⁰¹²³⁴-⁹]{1,3})[A-Z][a-z]?\}?/g, 'J');
   const m = unit === 'H' ? /(?:^|[^A-WYZa-wyz\d.])(\d+(?:\.\d+)?)\s*H\b/.exec(count) : /(?:^|[^A-WYZa-wyz\d.])(\d+)\s*C\b/.exec(count);
   if (m) return Number(m[1]);
   // (a count written as a product, "128.5 (2 × C)")

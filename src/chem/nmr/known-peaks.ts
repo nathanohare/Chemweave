@@ -5,6 +5,7 @@
 import { cellNumbers, type Cell, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { subscriptFormula } from '../lab-calc';
+import { prettyChem } from '../../kb/pretty';
 
 /** Residual 1H and 13C peaks and the water (HDO/H2O) peak of the common deuterated solvents, ppm
  *  ("NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in
@@ -78,7 +79,7 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
 
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a
  *  column naming solvents gives only the rows for this solvent (or a column per solvent: only that
- *  column). The row's first column names it. */
+ *  column). The row's first column names it, with real subscripts. */
 export function importedPeaks(json: string | null, solvent: string, nuc: CheckNucleus): KnownPeak[] {
   if (!json) return [];
   let tables: KbTable[];
@@ -102,7 +103,8 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     const nameKey = t.columns[0]?.key;
     for (const r of t.rows) {
       if (!perSolvent.length && solventCol && !sameSolvent(r[solventCol.key])) continue;
-      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: String(r[nameKey] ?? t.title), shift: v });
+      // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
+      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(String(r[nameKey] ?? t.title)), shift: v });
     }
   }
   return out;

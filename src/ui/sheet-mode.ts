@@ -3196,15 +3196,18 @@ export class SheetMode {
         if (typeof mz === 'number') add('HRMS', num(mz, 4), a);
       }
     }
-    // (a salt or a mixture has no logP: the row says why, as the CLOGP column's #N/A does)
-    const clogp = propertyValue('CLOGP', m);
-    if (typeof clogp === 'number') add('CLOGP', num(clogp, 2));
-    else add('CLOGP', '—', undefined, isError(clogp) ? (clogp as CellError).detail : undefined);
+    // (a salt or a mixture has no logP or logS: the row says why, as the column's #N/A does)
+    const estimate = (name: 'CLOGP' | 'LOGS') => {
+      const v = propertyValue(name, m);
+      if (typeof v === 'number') add(name, num(v, 2));
+      else add(name, '—', undefined, isError(v) ? (v as CellError).detail : undefined);
+    };
+    estimate('CLOGP');
     add('TPSA', num(m.tpsa, 1));
     add('HBD', String(m.hbd));
     add('HBA', String(m.hba));
     add('ROTB', String(m.rotb));
-    if (m.logS !== undefined) add('LOGS', num(m.logS, 2));
+    estimate('LOGS');
     if (m.pka != null) add('PKA', num(m.pka, 1));
     if (m.pkaH != null) add('PKAH', num(m.pkaH, 1));
     if (m.bp != null) add('BP', num(m.bp - 273.15, 0));

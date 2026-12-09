@@ -54,11 +54,25 @@ export function methodFor(program: QmProgram, typed: string): string {
   return orcaStyle ? QM_METHODS.gaussian[0] : m;
 }
 
-/** Total charge and the lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */
+/** The lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */
+export function lowestMultiplicity(m: Model3d): number {
+  const electrons = m.atoms.reduce((s, a) => s + a.z - a.charge, 0);
+  return electrons % 2 ? 2 : 1;
+}
+
+/**
+ * Total charge and multiplicity (2S+1) for a model's atoms: the one the model was refined at (a
+ * triplet refined with xTB keeps 3, so the QM input and later xTB runs on it start there), else
+ * the lowest for the electron count (lowestMultiplicity).
+ */
 export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicity: number } {
   const charge = m.atoms.reduce((s, a) => s + a.charge, 0);
   const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
-  return { charge, multiplicity: electrons % 2 ? 2 : 1 };
+  const lowest = lowestMultiplicity(m);
+  // (a kept one that can't be for these atoms, of the wrong parity or more unpaired electrons than there are, isn't used)
+  const kept = m.multiplicity;
+  const ok = kept !== undefined && Number.isInteger(kept) && kept >= lowest && (kept - lowest) % 2 === 0 && kept - 1 <= electrons;
+  return { charge, multiplicity: ok ? kept : lowest };
 }
 
 /** The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z turned back). */

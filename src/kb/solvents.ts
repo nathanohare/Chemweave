@@ -1,7 +1,7 @@
-// The Solvents table: Table 1 of Steven Murov's "Properties of Solvents Used in Organic Chemistry"
+// The Solvents table: Table 1 of "Properties of Solvents Used in Organic Chemistry"
 // (murov.info/orgsolvents.htm, last revised 2020), the 64 solvents with boiling and melting points,
 // density, solubility in water, relative polarity, eluant strength, exposure limit, vapor pressure,
-// dipole moment, dielectric constant and viscosity, retyped below with Murov's footnotes as the
+// dipole moment, dielectric constant and viscosity, retyped below with the table's footnotes as the
 // column notes. Formulas are left out: resting the pointer on a name shows the structure instead
 // (solvent-pics.json, drawn from the SMILES here by scripts/kb/build-solvent-pics.mjs). Each
 // solvent's ICH Q3C class (property-tables.ts) is added as the last column.
@@ -12,11 +12,11 @@ import type { Cell, KbTable } from './tables';
 import PICS from './solvent-pics.json';
 
 /**
- * Murov's Table 1 as printed: name | bp (°C) | mp (°C) | density (g/mL) | solubility in water
+ * Table 1 as printed: name | bp (°C) | mp (°C) | density (g/mL) | solubility in water
  * (g/100 g; M = miscible) | relative polarity | eluant strength | threshold limit (ppm) | vapor
  * pressure at 20 °C (hPa; * = at 25 °C) | dipole moment (D) | dielectric constant | viscosity (mPa s).
  */
-const MUROV = `
+const TABLE_1 = `
 acetic acid|118|16.6|1.049|M|0.648|>1|10|15.3|1.68|6.2|1.12
 acetone|56.2|-94.3|0.786|M|0.355|0.56|500|240|2.85|21|0.30
 acetonitrile|81.6|-46|0.786|M|0.460|0.65|20|97|3.5|37.5|0.34
@@ -151,16 +151,26 @@ const SOLVENTS: Record<string, { name: string; aka?: string; smiles: string; ich
   'p-xylene': { name: 'p-Xylene', smiles: 'Cc1ccc(C)cc1', ich: 'o-Xylene' },
 };
 
-/** Murov's solubility cell in words: "M" is miscible; THF's "30 or M" (sources differ) stays as printed, spelled out. */
+/**
+ * Solvents the ICH Q3C(R8) guideline classes (property-tables.ts) that Table 1 doesn't list,
+ * each placed after the Table 1 row it follows alphabetically. Only the name and the class are given:
+ * the other columns are Table 1's and stay empty.
+ */
+const NOT_IN_TABLE_1: { after: string; name: string; aka: string; smiles: string; ich: string }[] = [
+  { after: 'cyclohexanone', name: 'Cyclopentyl methyl ether', aka: 'CPME', smiles: 'COC1CCCC1', ich: 'Cyclopentyl methyl ether' },
+  { after: 'methylene chloride', name: '2-Methyltetrahydrofuran', aka: '2-MeTHF', smiles: 'CC1CCCO1', ich: '2-Methyltetrahydrofuran' },
+];
+
+/** Table 1's solubility cell in words: "M" is miscible; THF's "30 or M" (sources differ) stays as printed, spelled out. */
 function inWater(v: string): string | null {
   if (!v) return null;
   if (v === 'M') return 'Miscible';
   return v.replace(/\bM\b/, 'miscible');
 }
 
-/** The table's rows, in Murov's alphabetical order of his names. */
-export function solventRows(src = MUROV): Record<string, Cell>[] {
-  return src.trim().split('\n').map((line) => {
+/** The table's rows, in Table 1's alphabetical order of its names. */
+export function solventRows(src = TABLE_1): Record<string, Cell>[] {
+  const rows: Record<string, Cell>[] = src.trim().split('\n').map((line) => {
     const [key, bp, mp, density, water, polarity, eluant, tlv, vp, dipole, dielectric, viscosity] = line.split('|').map((s) => s.trim());
     const s = SOLVENTS[key];
     if (!s) throw new Error(`No name or SMILES for ${key}`);
@@ -172,6 +182,16 @@ export function solventRows(src = MUROV): Record<string, Cell>[] {
       ich: ich ? ich.cls : 'Not listed', aka: [key, s.aka].filter(Boolean).join('; '), smiles: s.smiles,
     };
   });
+  // (the solvents Table 1 leaves out, with their ICH class, among its rows: another table, as passed in, gets none)
+  if (src !== TABLE_1) return rows;
+  const keys = src.trim().split('\n').map((line) => line.split('|')[0].trim());
+  for (const x of NOT_IN_TABLE_1) {
+    const at = keys.indexOf(x.after);
+    const row: Record<string, Cell> = { name: x.name, bp: null, mp: null, density: null, water: null, polarity: null, eluant: null, tlv: null, vp: null, dipole: null, dielectric: null, viscosity: null, ich: ICH_Q3C[x.ich]?.cls ?? 'Not listed', aka: `${x.aka}; not in Table 1`, smiles: x.smiles };
+    rows.splice(at < 0 ? rows.length : at + 1, 0, row);
+    keys.splice(at < 0 ? keys.length : at + 1, 0, x.name);
+  }
+  return rows;
 }
 
 /** A solvent's structure, for the picture shown when the pointer rests on its name. */
@@ -181,29 +201,29 @@ export function solventPicture(row: Record<string, Cell>): Template | null {
 }
 
 /** The SMILES of every solvent drawn (for scripts/kb/build-solvent-pics.mjs). */
-export const SOLVENT_SMILES = Object.values(SOLVENTS).map((s) => s.smiles);
+export const SOLVENT_SMILES = [...Object.values(SOLVENTS), ...NOT_IN_TABLE_1].map((s) => s.smiles);
 
-const MUROV_SOURCE = { label: 'Murov, S. Properties of Solvents Used in Organic Chemistry, Table 1 (murov.info, revised 2020)', url: 'http://murov.info/orgsolvents.htm' };
-const REICHARDT = 'Reichardt, C. Solvents and Solvent Effects in Organic Chemistry, 3rd ed.; Wiley-VCH, 2003';
+const TABLE_1_SOURCE = { label: 'Properties of Solvents Used in Organic Chemistry, Table 1 (murov.info, revised 2020)', url: 'http://murov.info/orgsolvents.htm' };
+const SOLVENT_EFFECTS = 'Solvents and Solvent Effects in Organic Chemistry, 3rd ed.; Wiley-VCH, 2003';
 
 export const SOLVENTS_TABLE: KbTable = {
   id: 'solvents',
   title: 'Solvents',
-  about: 'Properties of 64 common organic solvents, from Table 1 of Steven Murov\'s Properties of Solvents Used in Organic Chemistry: boiling and melting points, density, solubility in water, relative polarity, eluant strength, exposure limit, vapor pressure, dipole moment, dielectric constant and viscosity, with each solvent\'s ICH Q3C class. Rest the pointer on a name to see its structure. Click a heading to sort.',
+  about: 'Properties of common organic solvents: the 64 of Table 1 of Properties of Solvents Used in Organic Chemistry (murov.info): boiling and melting points, density, solubility in water, relative polarity, eluant strength, exposure limit, vapor pressure, dipole moment, dielectric constant and viscosity, with each solvent\'s ICH Q3C class. Two more, cyclopentyl methyl ether and 2-methyltetrahydrofuran, which Table 1 doesn\'t list, are given with their ICH Q3C class only. Rest the pointer on a name to see its structure. Click a heading to sort.',
   noSearch: true,
   columns: [
     { key: 'name', label: 'Solvent' },
     { key: 'bp', label: 'bp (°C)', numeric: true },
     { key: 'mp', label: 'mp (°C)', numeric: true },
     { key: 'density', label: 'Density (g/mL)', numeric: true },
-    { key: 'water', label: 'In water', numeric: true, info: 'Solubility in water, in grams of solvent per 100 g of water (g/100 g). Miscible: mixes with water in all proportions. Source: Murov, Table 1.' },
-    { key: 'polarity', label: 'Polarity', numeric: true, info: `Relative polarity: Reichardt's normalized polarity (ETN), from the shift of a dye's absorption band in the solvent: water 1.000, tetramethylsilane 0. Higher is more polar. Source: Murov, Table 1, from ${REICHARDT}.` },
-    { key: 'eluant', label: 'Eluant ε°', numeric: true, info: `Eluant strength: Snyder's ε° on alumina: how strongly the solvent moves compounds down an alumina column. Higher elutes faster; on silica the values are lower but in much the same order. Source: Murov, Table 1, from ${REICHARDT}, p 495.` },
-    { key: 'tlv', label: 'TLV (ppm)', numeric: true, info: `Threshold limit value (TLV) for exposure: the airborne concentration, in ppm, that workers may breathe day after day without harm (an 8-hour time-weighted average). Lower means more toxic by breathing. Source: Murov, Table 1, from ${REICHARDT}, pp 501–502; check your country's current limits.` },
-    { key: 'vp', label: 'VP (hPa)', numeric: true, info: 'Vapor pressure (VP) at 20 °C, in hectopascals (1 hPa = 0.75 mmHg); values marked * are at 25 °C. Higher evaporates faster and fills the air sooner. Source: Murov, Table 1, from Reichardt and ChemIDplus.' },
+    { key: 'water', label: 'In water', numeric: true, info: 'Solubility in water, in grams of solvent per 100 g of water (g/100 g). Miscible: mixes with water in all proportions. Source: Properties of Solvents Used in Organic Chemistry, Table 1.' },
+    { key: 'polarity', label: 'Polarity', numeric: true, info: `Relative polarity: the normalized solvent polarity (ETN), from the shift of a dye's absorption band in the solvent: water 1.000, tetramethylsilane 0. Higher is more polar. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from ${SOLVENT_EFFECTS}.` },
+    { key: 'eluant', label: 'Eluant ε°', numeric: true, info: `Eluant strength: ε° on alumina: how strongly the solvent moves compounds down an alumina column. Higher elutes faster; on silica the values are lower but in much the same order. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from ${SOLVENT_EFFECTS}, p 495.` },
+    { key: 'tlv', label: 'TLV (ppm)', numeric: true, info: `Threshold limit value (TLV) for exposure: the airborne concentration, in ppm, that workers may breathe day after day without harm (an 8-hour time-weighted average). Lower means more toxic by breathing. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from ${SOLVENT_EFFECTS}, pp 501–502; check your country's current limits.` },
+    { key: 'vp', label: 'VP (hPa)', numeric: true, info: 'Vapor pressure (VP) at 20 °C, in hectopascals (1 hPa = 0.75 mmHg); values marked * are at 25 °C. Higher evaporates faster and fills the air sooner. Source: Properties of Solvents Used in Organic Chemistry, Table 1, from Solvents and Solvent Effects in Organic Chemistry and ChemIDplus.' },
     { key: 'dipole', label: 'Dipole (D)', numeric: true, info: 'Dipole moment in debye (D). Zero for symmetric molecules (benzene, CCl₄, hexane) even when their bonds are polar.' },
     { key: 'dielectric', label: 'ε', numeric: true, info: 'Dielectric constant (relative permittivity, ε): how well the solvent separates charges. Above about 15, ions and charged intermediates are well stabilized (polar solvents); below about 5, hardly at all.' },
-    { key: 'viscosity', label: 'η (cP)', numeric: true, info: 'Viscosity (η) in centipoise (cP), the same number as millipascal-seconds (mPa·s). Water is 0.89 at 25 °C. Thicker solvents run slower through a column or a filter. Source: Murov, Table 1, except 1-hexanol: Murov prints 0.59 (the solubility figure repeated); 4.6 is the measured value at 25 °C (Cano-Gómez et al., J. Chem. Eng. Data 2015, 60, 1945, via NIST TRC ThermoML).' },
+    { key: 'viscosity', label: 'η (cP)', numeric: true, info: 'Viscosity (η) in centipoise (cP), the same number as millipascal-seconds (mPa·s). Water is 0.89 at 25 °C. Thicker solvents run slower through a column or a filter. Source: Properties of Solvents Used in Organic Chemistry, Table 1, except 1-hexanol: Table 1 prints 0.59 (the solubility figure repeated); 4.6 is the measured value at 25 °C (J. Chem. Eng. Data 2015, 60, 1945, doi:10.1021/je501133u, via NIST TRC ThermoML).' },
     { key: 'ich', label: 'ICH class', info: 'ICH Q3C(R8) residual-solvent class: how much of a solvent may be left in a medicine, set by its toxicity. Class 1: avoid (known or suspected carcinogens, environmental hazards). Class 2: limit (a ppm cap for each). Class 3: low toxic potential (up to 5,000 ppm). "No adequate data": listed, but no limit set. A safety limit for drug products, not a green-chemistry ranking. Source: ICH Q3C(R8), 2021.' },
     { key: 'aka', label: 'Also called', hidden: true },
     { key: 'smiles', label: 'SMILES', hidden: true },
@@ -211,8 +231,8 @@ export const SOLVENTS_TABLE: KbTable = {
   rows: solventRows(),
   structure: solventPicture,
   sources: [
-    MUROV_SOURCE,
-    { label: 'Cano-Gómez, J. J. et al. J. Chem. Eng. Data 2015, 60, 1945 (1-hexanol viscosity, 4.56 mPa·s at 25 °C; Murov prints 0.59)', url: 'https://doi.org/10.1021/je501133u' },
+    TABLE_1_SOURCE,
+    { label: 'J. Chem. Eng. Data 2015, 60, 1945 (1-hexanol viscosity, 4.56 mPa·s at 25 °C; Table 1 prints 0.59)', url: 'https://doi.org/10.1021/je501133u' },
     { label: 'ICH Q3C(R8) Impurities: Guideline for Residual Solvents, 2021 (class)', url: 'https://database.ich.org/sites/default/files/ICH_Q3C-R8_Guideline_Step4_2021_0422_1.pdf' },
   ],
 };

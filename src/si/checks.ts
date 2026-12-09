@@ -648,7 +648,9 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     });
   }
 
-  // 4. solvent and impurity peaks (Fulmer et al., Organometallics 2010, 29, 2176)
+  // 4. solvent and impurity peaks ("NMR Chemical Shifts of Trace Impurities: Common Laboratory
+  // Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist",
+  // Organometallics 2010, 29, 2176, doi:10.1021/om100106e)
   const table = nmr.projectImpurityTable(project.settings);
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
