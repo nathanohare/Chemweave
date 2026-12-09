@@ -296,7 +296,7 @@ export const GENERIC_RULE: GenericRule = 'undecided';
 
 /**
  * R/S and E/Z from RDKit for a molfile, by the CIP rules of the 2013 IUPAC recommendations
- * (P-92; RDKit's CIP labeller follows Hanson et al., J. Chem. Inf. Model. 2018, 58, 1755).
+ * (P-92; RDKit's CIP labeler follows J. Chem. Inf. Model. 2018, 58, 1755).
  * Atoms listed in `skip` (those inside abbreviation labels, whose positions the drawing doesn't
  * fix) get no label, nor do double bonds that end at one. Unassigned centres ("?") get no label
  * either. Undefined groups are written as the superheavy element Og (see toMolfile) and ranked by

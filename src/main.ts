@@ -17129,13 +17129,17 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   // (a line across only hapto bonds, to a ring's or allyl's middle, or a variable attachment's, which aren't broken here, draws nothing)
   if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
+  // (where the broken bonds' atoms are: the dashed line is drawn where they were)
+  const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
+  const cutWas = cutPlaces();
   // (a hapto complex stays whole: its rings with their metal)
   const res = await chem.fragments(ex.molblock, cuts, haptoJoins(doc, ex)).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
-  // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock)) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too;
+  // other atoms may have moved, but not a broken bond's, which the line was drawn across)
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {
