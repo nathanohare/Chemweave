@@ -260,6 +260,9 @@ export class KnowledgeBaseWindow {
     d.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape' && this.structurePop) { e.preventDefault(); this.hideStructurePop(); }
+      // (Esc on a button of the Draw window, Clear or Cancel, closes that window, as its own Esc does,
+      // not the Knowledge Base; pressed anywhere else, as in the search box, it does what it did before)
+      else if (e.key === 'Escape' && this.drawWin?.isConnected && this.drawWin.contains(e.target as Node) && this.host.drawing) { e.preventDefault(); this.host.drawing.finish(false); }
       else if (e.key === 'Escape' && !this.sources.hidden) { e.preventDefault(); this.sources.hidden = true; this.sourcesBtn.setAttribute('aria-expanded', 'false'); }
     });
     // a structure card never outlives the pointer resting on its name: a click, a dropdown or a key

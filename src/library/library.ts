@@ -103,7 +103,12 @@ export interface LibraryData {
   collections: LibCollection[];
   /** What was deleted, and when (so a copy on another computer doesn't bring it back). */
   deleted: Record<string, number>;
+  /** The file's other top-level parts, which this version doesn't know: written back as they were. */
+  extra?: Record<string, unknown>;
 }
+
+/** The top-level parts of a library file this version reads. */
+const KNOWN_PARTS = new Set(['version', 'references', 'compounds', 'collections', 'deleted', 'extra']);
 
 export const emptyLibrary = (): LibraryData => ({ version: 1, references: [], compounds: [], collections: [], deleted: {} });
 
@@ -217,27 +222,55 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
     const seen = new Set<string>();
     return xs.filter((x): x is T => !!x && !seen.has(x.id) && !!seen.add(x.id));
   };
+  // (parts added by a later version of the same file version are kept, and saved back as they were)
+  const extra = Object.fromEntries(Object.entries(raw).filter(([k]) => !KNOWN_PARTS.has(k)));
   return {
     version: 1,
     references: byId((Array.isArray(raw.references) ? raw.references : []).map((r) => cleanLibRef(r))),
     compounds: byId((Array.isArray(raw.compounds) ? raw.compounds : []).map((c) => cleanCompound(c))),
     collections: byId((Array.isArray(raw.collections) ? raw.collections : []).map((c) => cleanCollection(c))),
     deleted,
+    ...(Object.keys(extra).length ? { extra } : {}),
   };
 }
 
-/** Whether a library file's text can be read (JSON holding an object), so that saving over it can't lose what it holds. */
-export function isLibraryText(text: string): boolean {
-  try {
-    const raw = JSON.parse(text) as unknown;
-    return !!raw && typeof raw === 'object' && !Array.isArray(raw);
-  } catch {
-    return false;
+/** The library file version this app reads and writes (parseLibrary keeps only what it knows of it). */
+const LIBRARY_VERSION = 1;
+
+/**
+ * Why a library file's text can't be saved over (merged with this computer's library and written
+ * again), or null when it can: it must be JSON holding a library of a version this app knows, as
+ * reading anything else would drop what it holds that the app doesn't know.
+ */
+export function libraryTextProblem(text: string): string | null {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return 'the file there is damaged, so it was left as it is'; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'the file there is damaged, so it was left as it is';
+  const o = raw as Record<string, unknown>;
+  // (a version that isn't a number, "1" or null, is a damaged file, not a newer one)
+  if (o.version !== undefined && (typeof o.version !== 'number' || !Number.isFinite(o.version))) return 'the file there is damaged, so it was left as it is';
+  if (typeof o.version === 'number' && o.version > LIBRARY_VERSION) {
+    return 'the file there was saved by a newer version of Chemweave, so it was left as it is (update Chemweave to use it)';
   }
+  const lists = ['references', 'compounds', 'collections'];
+  if (lists.some((k) => o[k] !== undefined && !Array.isArray(o[k])) || (o.deleted !== undefined && (!o.deleted || typeof o.deleted !== 'object'))) {
+    return 'the file there is damaged, so it was left as it is';
+  }
+  // (an object with none of a library's parts is some other file, not an empty library)
+  if (Object.keys(o).length && o.version === undefined && !lists.some((k) => k in o)) return 'the file there is not a library, so it was left as it is';
+  return null;
+}
+
+/** Whether a library file's text can be read and saved over without losing what it holds (libraryTextProblem). */
+export function isLibraryText(text: string): boolean {
+  return libraryTextProblem(text) === null;
 }
 
 export function libraryText(lib: LibraryData): string {
-  return JSON.stringify(lib, null, 1);
+  // (the parts this version doesn't know go back at the top level, after its own)
+  const { extra, ...known } = lib;
+  const more = Object.entries(extra ?? {}).filter(([k]) => !KNOWN_PARTS.has(k));
+  return JSON.stringify(more.length ? { ...known, ...Object.fromEntries(more) } : known, null, 1);
 }
 
 /** Most recently seen first, one per file, at most MAX_MENTIONS. */
@@ -280,6 +313,8 @@ export function mergeLibraries(a: LibraryData, b: LibraryData): LibraryData {
     compounds: mergeList(a.compounds, b.compounds, deleted, (newer, older) => ({ ...newer, files: sortMentions([...newer.files, ...older.files]) })),
     collections: mergeList(a.collections, b.collections, deleted),
     deleted,
+    // (the parts neither knows: the first's, as it is the file read from disk where there is one)
+    ...(a.extra || b.extra ? { extra: { ...b.extra, ...a.extra } } : {}),
   };
 }
 

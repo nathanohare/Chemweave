@@ -13,7 +13,7 @@ import {
   DESC_NAMES, MAX_CALCS, ROW_NAMES, SECTION_ROWS, calcOf, nextCalcId, parseAnalysisPrefs,
   type AnalysisPrefs, type RowKey, type DescKey, type TempUnit, type PressureUnit, type LabCalcLook,
 } from '../chem/analysis-prefs';
-import { calcParts, descriptorRuns, formulaHtml, type Bench } from './analysis-panel';
+import { calcEmptyWhy, calcParts, descriptorRuns, formulaHtml, type Bench } from './analysis-panel';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 const GRIP = '<svg viewBox="0 0 10 14" width="8" height="12" aria-hidden="true" fill="currentColor"><circle cx="3" cy="3" r="1.1"/><circle cx="7" cy="3" r="1.1"/><circle cx="3" cy="7" r="1.1"/><circle cx="7" cy="7" r="1.1"/><circle cx="3" cy="11" r="1.1"/><circle cx="7" cy="11" r="1.1"/></svg>';
@@ -306,7 +306,7 @@ export async function askLabCalc(c: LabCalc, sample: FragmentResult | null, benc
         if (!sample) { el.className += ' muted'; el.textContent = 'Select a structure to see the result here.'; return el; }
         const calc = from(v);
         const parts = calcParts(calc, sample, bench(sample));
-        el.innerHTML = `<span class="muted">${formulaHtml(sample.formula)}:</span> <b>${esc(calcName(calc))}</b> ${parts.length ? esc(parts.join(' · ')) : '<span class="muted">— (needs a density for a volume)</span>'}`;
+        el.innerHTML = `<span class="muted">${formulaHtml(sample.formula)}:</span> <b>${esc(calcName(calc))}</b> ${parts.length ? esc(parts.join(' · ')) : `<span class="muted">— (${esc(calcEmptyWhy(calc, sample, bench(sample)))})</span>`}`;
         return el;
       },
     },

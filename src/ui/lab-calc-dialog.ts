@@ -18,6 +18,25 @@ export interface CalcStart {
   mw?: number;
   /** SVG data URL of the 2-D chemical structure, shown on hover at the top and in history. */
   picture?: string;
+  /** Which compound it is (its canonical SMILES), to tell isomers of one formula and weight apart. */
+  key?: string;
+}
+
+type Compound = { label?: string; mw?: number; key?: string };
+
+/**
+ * Whether `now` is another compound than `was`, so the density and molarity typed for `was` go.
+ * With nothing picked or typed before, a density typed first is kept: it was typed for the compound
+ * picked next. Two structures are told apart by `key` (isomers share a formula and weight), and by
+ * weight and formula when one has no key; a structure and a weight typed by hand are different
+ * compounds; while a weight is typed by hand (no formula on either side), it is the same one.
+ */
+export function otherCompound(was: Compound, now: Compound): boolean {
+  if (!was.mw && !was.key) return false;
+  if (was.key && now.key) return was.key !== now.key;
+  if (!!was.key !== !!now.key && (!was.label || !now.label)) return true;
+  if (!was.label && !now.label) return false;
+  return (was.mw ?? 0).toFixed(2) !== (now.mw ?? 0).toFixed(2) || (was.label ?? '') !== (now.label ?? '');
 }
 
 export interface LabCalculatorOptions {
@@ -124,7 +143,7 @@ export class LabCalculatorPane {
   private scaleOpen = false;
   private frozen = false;
   private latestCanvas: CalcStart | null = null;
-  private activeMol: { label?: string; mw?: number; picture?: string; fromCanvas: boolean } = { fromCanvas: false };
+  private activeMol: { label?: string; mw?: number; picture?: string; key?: string; fromCanvas: boolean } = { fromCanvas: false };
   private molTip: HTMLDivElement | null = null;
   private history: CalcHistoryItem[] = [];
   private nextHistoryId = 1;
@@ -143,7 +162,10 @@ export class LabCalculatorPane {
   private copyAllBtn!: HTMLButtonElement;
 
   private updateView!: () => void;
-  private applyMolMw!: (mw: number) => void;
+  /** Put a compound's molecular weight in both tabs (`other`: a different compound, so the density and molarity typed for the last one go). */
+  private applyMolMw!: (mw: number, other?: boolean) => void;
+  /** Clear the density and molarity typed for the last compound. */
+  private forgetTyped!: () => void;
   private currentEntry!: () => Omit<CalcHistoryItem, 'id'> | null;
   private clearCurrent!: () => void;
   private focusFirst!: () => void;
@@ -327,6 +349,7 @@ export class LabCalculatorPane {
         ...(mol.mw ? { mw: mol.mw } : {}),
         ...(mol.label ? { label: subscriptFormula(mol.label) } : {}),
         ...(mol.picture ? { picture: mol.picture } : {}),
+        ...(mol.key ? { key: mol.key } : {}),
       }
       : null;
     this.latestCanvas = clean;
@@ -335,11 +358,14 @@ export class LabCalculatorPane {
       return;
     }
     if (clean?.mw) {
-      this.activeMol = { label: clean.label, mw: clean.mw, picture: clean.picture, fromCanvas: true };
-      this.applyMolMw(clean.mw);
+      // another compound: the density and solution molarity typed for the last one are not this one's
+      const other = otherCompound(this.activeMol, clean);
+      this.activeMol = { label: clean.label, mw: clean.mw, picture: clean.picture, key: clean.key, fromCanvas: true };
+      this.applyMolMw(clean.mw, other);
     } else if (opening && !this.open) {
       // Opening fresh with no structure selected keeps any manual entry clear of a stale compound badge.
-      this.activeMol = { ...(this.activeMol.mw ? { mw: this.activeMol.mw } : {}), fromCanvas: false };
+      // (which compound it was stays, so picking it again keeps what was typed for it)
+      this.activeMol = { ...(this.activeMol.mw ? { mw: this.activeMol.mw } : {}), ...(this.activeMol.key ? { key: this.activeMol.key } : {}), fromCanvas: false };
     } else {
       // Clicking empty canvas while open keeps the last MW and picture in the boxes so an in-progress calculation isn't wiped.
       this.activeMol = { ...this.activeMol, fromCanvas: false };
@@ -399,8 +425,10 @@ export class LabCalculatorPane {
     this.freezeBtn.addEventListener('click', () => {
       this.frozen = !this.frozen;
       if (!this.frozen && this.latestCanvas?.mw) {
-        this.activeMol = { label: this.latestCanvas.label, mw: this.latestCanvas.mw, picture: this.latestCanvas.picture, fromCanvas: true };
-        this.applyMolMw(this.latestCanvas.mw);
+        const now = this.latestCanvas;
+        const other = otherCompound(this.activeMol, now);
+        this.activeMol = { label: now.label, mw: now.mw, picture: now.picture, key: now.key, fromCanvas: true };
+        this.applyMolMw(now.mw!, other);
       }
       this.renderMolBar();
     });
@@ -734,8 +762,13 @@ export class LabCalculatorPane {
       b.input.addEventListener('input', () => {
         if (b === mw && document.activeElement === mw.input) {
           const typedMw = read(mw);
+          // (a weight typed over a picked compound's is another compound: what was typed for that one goes)
+          if (otherCompound(this.activeMol, { mw: typedMw })) this.forgetTyped();
           this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
           this.renderMolBar();
+          // (one compound in both tabs: Make a Solution's box follows)
+          sMw.input.value = mw.input.value;
+          solveSolution();
         }
         solveAmounts();
       });
@@ -830,8 +863,11 @@ export class LabCalculatorPane {
         // a molecular weight typed over the selected compound's: the entry no longer names that compound or shows its structure
         if (b === sMw && document.activeElement === sMw.input) {
           const typedMw = read(sMw);
+          if (otherCompound(this.activeMol, { mw: typedMw })) this.forgetTyped();
           this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
           this.renderMolBar();
+          mw.input.value = sMw.input.value;
+          solveAmounts();
         }
         solveSolution();
       });
@@ -884,6 +920,8 @@ export class LabCalculatorPane {
       for (const [k, b] of dlSegBtns) b.classList.toggle('on', k === dlTarget);
       for (const [k, b] of Object.entries(dBoxes) as [DilutionKey, Box][]) {
         b.row.classList.toggle('calc-dl-target', this.look === 'guided' && k === dlTarget);
+        // (in Guided view the box to find is the answer: typing in it would be wiped by the next sum)
+        b.input.readOnly = this.look === 'guided' && k === dlTarget;
       }
     };
 
@@ -1005,10 +1043,12 @@ export class LabCalculatorPane {
       this.refreshSaveState();
     };
 
-    this.applyMolMw = (val: number) => {
+    this.forgetTyped = () => { density.input.value = ''; molarity.input.value = ''; };
+    this.applyMolMw = (val: number, other = false) => {
       const formatted = val.toFixed(2);
       mw.input.value = formatted;
       sMw.input.value = formatted;
+      if (other) this.forgetTyped();
       solveAmounts();
       solveSolution();
     };
