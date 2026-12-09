@@ -14,7 +14,7 @@
 import type { Doc, Shape } from '../model';
 import type { Measure } from '../editor/arrange';
 import type { Vec } from '../geom';
-import { COVALENT, eigSym3, ident3, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
+import { COVALENT, eigSym3, ident3, MAX_ATOMS, mmul, mT, mvec, sub3, type M3, type V3 } from '../chem/crystal';
 import { inkId } from './geo';
 import { VectorContext, type Item } from '../render/vector';
 
@@ -131,8 +131,20 @@ export interface CrystalSpec {
   table?: [string, string][];
   /** The cell's axes a, b and c as columns (Å), for looking along them. */
   axes?: M3;
-  /** Whether growing the molecules stopped early (a polymer or network). */
+  /** Whether growing the molecules stopped early (a polymer or network, or an asymmetric unit too big to show whole). */
   partial?: boolean;
+  /** The asymmetric unit's atoms, when there are more than are shown (MAX_ATOMS): only the first of them are drawn. */
+  unitAtoms?: number;
+}
+
+/**
+ * What a structure cut short says (the Crystal Structure window, the SI crystal structure), or null
+ * for a whole one: an asymmetric unit with more atoms than can be shown has only its first MAX_ATOMS
+ * drawn; otherwise growing stopped there, in a polymer or network.
+ */
+export function crystalPartialNote(c: Pick<CrystalSpec, 'partial' | 'unitAtoms'>): string | null {
+  if (!c.partial) return null;
+  return c.unitAtoms ? `The asymmetric unit has ${c.unitAtoms} atoms; only the first ${MAX_ATOMS} are shown.` : `Stopped growing at ${MAX_ATOMS} atoms: a polymer or network.`;
 }
 
 export const defaultView = (): XView => ({

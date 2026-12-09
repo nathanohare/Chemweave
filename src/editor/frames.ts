@@ -115,3 +115,42 @@ export function frameFromTag(text: string | null): Frame | undefined {
     return undefined;
   }
 }
+
+/** Text and arrows of figures, by id. */
+export interface FigureParts { captions: Set<number>; arrows: Set<number> }
+
+/** A figure drawn from data whose parts have no row of their own in the Layers panel: an energy diagram, a Newman projection or a torsional energy chart. */
+export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || s.newman || s.torsion);
+
+/**
+ * The text and arrows of figures (isFigureFrame) that go with a hidden or locked figure: they have
+ * no Hide or Lock of their own, so a figure hidden in the Layers panel or the Selection Pane hides
+ * them too, and a locked one lets clicks pass through them. `locked` holds the hidden ones as well.
+ * Worked out from the frames each time, so a figure drawn again keeps them hidden or locked.
+ */
+export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
+  const hidden: FigureParts = { captions: new Set(), arrows: new Set() };
+  const locked: FigureParts = { captions: new Set(), arrows: new Set() };
+  for (const s of doc.shapes.values()) {
+    if (!isFigureFrame(s)) continue;
+    const hide = !!s.hidden || !!s.ole?.hidden;
+    if (!hide && !s.locked) continue;
+    for (const to of hide ? [hidden, locked] : [locked]) {
+      for (const id of s.frame!.captions) to.captions.add(id);
+      for (const id of s.frame!.arrows) to.arrows.add(id);
+    }
+  }
+  return hidden.captions.size + hidden.arrows.size + locked.captions.size + locked.arrows.size ? { hidden, locked } : NONE_HELD;
+}
+
+const NONE_HELD: { hidden: FigureParts; locked: FigureParts } = { hidden: { captions: new Set(), arrows: new Set() }, locked: { captions: new Set(), arrows: new Set() } };
+
+/**
+ * A figure (isFigureFrame) drawn again keeps its Hide and Lock on the shapes it draws (its lines,
+ * which the Layers panel hides and locks with it), as the ones it drew before had them.
+ */
+export function keepHideLock(doc: Doc, old: Shape | undefined, shapes: number[]): void {
+  if (!old?.hidden && !old?.locked) return;
+  const patch: Partial<Shape> = { ...(old.hidden ? { hidden: true } : {}), ...(old.locked ? { locked: true } : {}) };
+  for (const id of shapes) if (doc.shapes.has(id)) doc.updateShape(id, patch);
+}

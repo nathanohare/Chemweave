@@ -9,7 +9,7 @@ import { Doc, type Arrow, type Caption, type Frame, type Shape } from '../model'
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
-import { frameBox, frameMembers } from '../editor/frames';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { tokenize } from '../chem/labels';
 import { idealGroups, sizeRanks, type NewmanGroup } from '../chem/newman';
 import { elementNumber, GROUP_LIKE, SYMBOLS } from '../chem/elements';
@@ -541,6 +541,8 @@ export function putNewman(doc: Doc, m: Measure, d: NewmanData, c: Vec, id?: numb
     for (const x of old.frame.atoms) if (doc.atoms.has(x)) doc.removeAtom(x);
   }
   const parts = drawNewman(doc, m, d, c);
+  // (drawn again hidden or locked, its lines stay hidden or locked with it)
+  keepHideLock(doc, old, parts.shapes);
   const pad = 0.2 * doc.style.bondLength;
   const frame: Frame = { atoms: parts.atoms ?? [], captions: parts.captions, arrows: parts.arrows, shapes: parts.shapes, padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: c.x - 20, y1: c.y - 20, x2: c.x + 20, y2: c.y + 20 };

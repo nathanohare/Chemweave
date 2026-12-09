@@ -1,4 +1,4 @@
-// Torsional energy diagrams (in the Newman Projection window, Chart tab): the energy of a bond's
+// Torsional energy charts (in the Newman Projection window, Chart tab): the energy of a bond's
 // conformations against the torsion between two groups, from 0° to 360°, with a Newman
 // projection at each minimum and maximum, their names and the barriers between them, as in
 // textbook figures of butane. Drawn as ordinary lines, curves and text inside an invisible frame
@@ -10,7 +10,7 @@ import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { chemRuns } from '../text/chemtext';
 import { chordLocal, shapeBox } from '../objects';
-import { frameBox, frameMembers } from '../editor/frames';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { profileAt, type Extremum, type Profile } from '../chem/torsion-profile';
 import { norm180, norm360, spreadGroups, uprightAngle, type NewmanGroup } from '../chem/newman';
 import { drawEyeMark, drawNewman, newmanTextSize, type NewmanCentre, type NewmanLook } from './newman';
@@ -427,11 +427,13 @@ export function putTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec, id?: n
     for (const x of old.frame.atoms) if (doc.atoms.has(x)) doc.removeAtom(x);
   }
   const parts = drawTorsion(doc, m, d, at);
+  // (drawn again hidden or locked, its lines stay hidden or locked with it)
+  keepHideLock(doc, old, parts.shapes);
   const pad = 0.3 * doc.style.bondLength;
   const frame: Frame = { atoms: parts.atoms ?? [], captions: parts.captions, arrows: parts.arrows, shapes: parts.shapes, padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   // (looks set on its labels by hand stay)
   const madeLabels = keepLabels(doc, was, frame);
   if (old) { doc.updateShape(old.id, { ...b, frame, torsion: d, madeLabels, editedOutside: undefined }); return old.id; }
-  return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, torsion: d, name: 'Torsional energy diagram', madeLabels }).id;
+  return doc.addShape({ kind: 'geo', geo: 'rect', ...b, filled: false, lineWidth: 0, color: '#000000', frame, torsion: d, name: 'Torsional energy chart', madeLabels }).id;
 }

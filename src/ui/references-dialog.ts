@@ -837,7 +837,7 @@ export class ReferencesDialog {
     const ref = taken.has(r.id) ? { ...r, id: newRefId(taken) } : r;
     this.selected = new Set([rowKey(h.key, ref.id)]);
     this.anchor = rowKey(h.key, ref.id);
-    this.setRefs(h, `Add reference ${shortLabel(ref)}`, [...list, ref]);
+    this.setRefs(h, `Add Reference ${shortLabel(ref)}`, [...list, ref]);
   }
 
   /** The style of the file picked (or, until it has one, the person's own). */
@@ -922,7 +922,7 @@ export class ReferencesDialog {
     if (added.length) {
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
-      this.setRefs(h, 'Add references from PubMed', [...list, ...added]);
+      this.setRefs(h, 'Add References from PubMed', [...list, ...added]);
     }
     const skipped = found.length - added.length;
     this.host.flash(`Added ${added.length} reference${added.length === 1 ? '' : 's'} from PubMed to ${h.name}.${skipped ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already there.` : ''}`, 6000);
@@ -971,7 +971,7 @@ export class ReferencesDialog {
     if (added.length) {
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
-      this.setRefs(h, 'Import references', [...list, ...added]);
+      this.setRefs(h, 'Import References', [...list, ...added]);
     }
     const skipped = found.length - added.length;
     this.host.flash(!found.length ? `No references were found in ${from} (BibTeX or RIS).`
@@ -983,7 +983,7 @@ export class ReferencesDialog {
     if (!cur) { this.host.flash('Click a reference in the list first.'); return; }
     const r = await editReference(cur.r, 'Edit Reference', this.format(), this.lookup);
     if (!r) return;
-    this.setRefs(cur.h, `Edit reference ${shortLabel(r)}`, cur.h.refs().map((x) => (x.id === cur.r.id ? { ...r, id: cur.r.id } : x)));
+    this.setRefs(cur.h, `Edit Reference ${shortLabel(r)}`, cur.h.refs().map((x) => (x.id === cur.r.id ? { ...r, id: cur.r.id } : x)));
   }
 
   private async remove(): Promise<void> {

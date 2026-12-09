@@ -436,8 +436,8 @@ export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
  * Makes a structure's SMILES from its molfile: set by the app once the chemistry engine is there,
  * so a copy also carries the structure as text, as ChemDraw's does (audit G1-20).
  */
-let smilesMaker: ((molblock: string) => Promise<string | null>) | null = null;
-export function setSmilesMaker(f: ((molblock: string) => Promise<string | null>) | null): void {
+let smilesMaker: ((molblock: string, asDrawn?: boolean) => Promise<string | null>) | null = null;
+export function setSmilesMaker(f: ((molblock: string, asDrawn?: boolean) => Promise<string | null>) | null): void {
   smilesMaker = f;
 }
 /** The SMILES put on the clipboard with the last drawing copied, to know it again when it is pasted back. */
@@ -459,16 +459,20 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   const lines: string[] = [];
   for (const step of steps) {
     const parts: Record<'reactants' | 'agents' | 'products', string[]> = { reactants: [], agents: [], products: [] };
+    let shared = true;
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length) return null;
-      const sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim();
+      // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
+      let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
+      // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
+      if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) shared = false; }
       if (!sm) return null;
       parts[w.role === 'Starting material' ? 'reactants' : w.role === 'Reagent' ? 'agents' : 'products'].push(sm);
     }
     if (!parts.reactants.length && !parts.products.length) return null;
-    lines.push(reactionSmiles(parts));
+    lines.push(reactionSmiles(parts, shared));
   }
   return lines.join('\n');
 }
@@ -690,9 +694,10 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
 
 /**
  * Copy a picture made of recorded shapes (a chart, say): on Windows as a metafile and a bitmap,
- * so Word and PowerPoint paste it sharp at any size; elsewhere as a PNG.
+ * so Word and PowerPoint paste it sharp at any size; elsewhere as a PNG. `saveCommand` as copySvg's:
+ * the command that saves the picture instead, named when the browser refuses (null for none).
  */
-export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLCanvasElement, dpi: number): Promise<string> {
+export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLCanvasElement, dpi: number, saveCommand: string | null): Promise<string> {
   forgetCopy();
   if (nativeClipboard) {
     await invoke('clipboard_write', packFormats([['CF_ENHMETAFILE', itemsToEmf(items, box)], ['CF_DIB', canvasDib(canvas, dpi)]]));
@@ -701,7 +706,7 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
   try {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': canvasPng(canvas, '#ffffff') })]);
   } catch {
-    return 'This browser would not take the picture. Use Save as Picture instead.';
+    return `This browser would not take the picture.${saveCommand ? ` Use ${saveCommand} instead.` : ''}`;
   }
   return 'Copied as a picture.';
 }
@@ -710,8 +715,11 @@ export async function copyPictureItems(items: Item[], box: EmfBox, canvas: HTMLC
  * Put an SVG picture on the clipboard as SVG, which Word, PowerPoint, Inkscape and Illustrator
  * paste as a picture they can scale (and ungroup into shapes). Not also as text: ChemDraw, which
  * reads no SVG, would paste the markup. Browsers that can't hand other programs SVG get the text.
+ * `saveCommand`: the command that saves the picture instead, named in the message when the browser refuses
+ * (Export Picture on a drawing, slide or design; a chart in a sheet and an SI crystal structure say
+ * Save as Picture; null where there is none, as for a Document's figure or a sheet's cell).
  */
-export async function copySvg(svg: string): Promise<string> {
+export async function copySvg(svg: string, saveCommand: string | null = 'Export Picture'): Promise<string> {
   forgetCopy();
   const bytes = new TextEncoder().encode(svg);
   if (nativeClipboard) {
@@ -725,7 +733,7 @@ export async function copySvg(svg: string): Promise<string> {
     try {
       await navigator.clipboard.writeText(svg);
     } catch {
-      return 'This browser would not take the SVG. Use Save as Picture instead.';
+      return `This browser would not take the SVG.${saveCommand ? ` Use ${saveCommand} instead.` : ''}`;
     }
   }
   return formats['image/svg+xml'] ? 'Copied as SVG.' : 'Copied as SVG text. This browser can only hand other programs the text.';
@@ -1004,17 +1012,26 @@ export function looksLikeChemistry(text: string): boolean {
 export function dibToBmp(dib: Uint8Array): Uint8Array {
   const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength);
   const headerSize = v.getUint32(0, true);
-  const bits = v.getUint16(14, true);
-  const compression = v.getUint32(16, true);
-  let colors = v.getUint32(32, true);
-  if (!colors && bits <= 8) colors = 1 << bits;
-  // three colour masks follow a plain header when the bits are packed by masks
-  const masks = headerSize === 40 && compression === 3 ? 12 : 0;
+  let palette: number;
+  if (headerSize === 12) {
+    // an OS/2 bitmap's BITMAPCOREHEADER: its bits a pixel at 10, and three bytes a color, as many
+    // as those bits allow up to 8 (as rtf.ts's bmpOfDib reads it)
+    const bits = v.getUint16(10, true);
+    palette = bits <= 8 ? 3 * (1 << bits) : 0;
+  } else {
+    const bits = v.getUint16(14, true);
+    const compression = v.getUint32(16, true);
+    let colors = v.getUint32(32, true);
+    if (!colors && bits <= 8) colors = 1 << bits;
+    // three color masks follow a plain header when the bits are packed by masks (four with alpha)
+    const masks = headerSize === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
+    palette = masks + colors * 4;
+  }
   const out = new Uint8Array(14 + dib.length);
   const o = new DataView(out.buffer);
   out[0] = 0x42; out[1] = 0x4d; // "BM"
   o.setUint32(2, out.length, true);
-  o.setUint32(10, 14 + headerSize + masks + colors * 4, true);
+  o.setUint32(10, 14 + headerSize + palette, true);
   out.set(dib, 14);
   return out;
 }

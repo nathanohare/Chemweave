@@ -27,7 +27,7 @@
 
 import type { Atom, Bond, Contents } from '../model';
 import { isMetalAtom, outsideValence, PARTIAL } from '../model';
-import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, metalBondRoom, saturatedOnium, SYMBOLS } from '../chem/elements';
+import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
 import { descendants, withoutDoctype } from './xml';
@@ -114,6 +114,13 @@ export function readCml(text: string): Contents | null {
   let next = 1;
   const hTotal = new Map<number, number>();
   const singletMark = new Set<number>();
+  // (the molecules and elements with an atom with no spinMultiplicity: such a file gives it only where it means something)
+  // (keyed by molecule and element: an unmarked carbon beside a marked one says the file marks only
+  // what it means; an unmarked oxygen says nothing about the carbons)
+  const spinless = new Set<string>();
+  const molKey = new Map<Element | null, number>();
+  const keyOf = (m: Element | null, z: number) => { if (!molKey.has(m)) molKey.set(m, molKey.size); return `${molKey.get(m)}:${z}`; };
+  const molOf = new Map<number, Element | null>();
   for (const a of all(root, 'atom')) {
     // An atom without 2D coordinates can't be put anywhere (not at 0,0: Number(null) is 0; review
     // F554), and leaving it out would lose it from Word when the structure is saved again here, as
@@ -139,11 +146,16 @@ export function readCml(text: string): Contents | null {
       isotope: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
       just: 'auto',
       ...(SPIN_IN[a.getAttribute('spinMultiplicity') ?? ''] ? { radical: SPIN_IN[a.getAttribute('spinMultiplicity')!] } : {}),
+      // (Marvin's radical="divalent1", written beside a singlet's spinMultiplicity: a singlet on any atom)
+      ...(a.getAttribute('radical')?.trim() === 'divalent1' ? { radical: 'singlet' as const } : {}),
       ...(enhIn(a.getAttribute('mrvStereoGroup')) ? { enhStereo: enhIn(a.getAttribute('mrvStereoGroup'))! } : {}),
     });
     const hc = parseInt(a.getAttribute('hydrogenCount') ?? '', 10);
     if (z !== undefined && hc >= 0) hTotal.set(id, hc);
-    if (z === 6 && a.getAttribute('spinMultiplicity')?.trim() === '1') singletMark.add(id);
+    if (a.getAttribute('spinMultiplicity')?.trim() === '1') { singletMark.add(id); molOf.set(id, mol); }
+    // (a heavy atom with neither mark, in this molecule: the file gives spin only where it means
+    // something; a hydrogen atom left plain says nothing)
+    else if (!a.hasAttribute('spinMultiplicity') && !a.hasAttribute('radical') && z !== undefined && z !== 1) spinless.add(keyOf(mol, z));
   }
   if (!atoms.length) return null;
   for (const b of all(root, 'bond')) {
@@ -172,9 +184,19 @@ export function readCml(text: string): Contents | null {
   // or three where its bonds are aromatic (an N-heterocyclic carbene drawn with aromatic bonds)
   for (const id of singletMark) {
     const a = byId.get(id)!, n = hTotal.get(id);
-    const { sum, drawn, aromatic } = stats.get(id) ?? NO_BONDS;
-    const used = sum + (n ?? 0) - drawn;
-    if (n !== undefined && !a.charge && !a.radical && (Math.abs(used - 2) < 1e-6 || (aromatic && n === drawn && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
+    const { sum, drawn, aromatic, own } = stats.get(id) ?? NO_BONDS;
+    // (hydrogenCount counts drawn hydrogens too, whose bonds are in sum already)
+    const used = sum + (n ?? drawn) - drawn, ownUsed = own + (n ?? drawn) - drawn;
+    if (a.charge || a.radical || a.label) continue;
+    // (a file that gives spinMultiplicity on some atoms only marks its singlets: hydrogens it doesn't
+    // state, as Chem4Word re-saves a carbene, are then worked out for the singlet, where its bonds
+    // alone leave the singlet's valence; outside review of #1078)
+    const some = spinless.has(keyOf(molOf.get(id) ?? null, a.z));
+    // (an N-heterocyclic carbene's aromatic carbon: no hydrogen left over, or none stated where the
+    // file marks only what it means and the carbon sits between two N, O or S atoms, as an NHC's
+    // does, so a marked benzene CH is not one; review of the #1078 fixes)
+    const noH = n === drawn || (some && n === undefined && heteroBetween(id, bonds, byId));
+    if ((some || n !== undefined) && (spinOneIsSinglet(a.z, used, some ? ownUsed : used, some, n !== undefined) || (a.z === 6 && aromatic && noH && Math.abs(used - 3) < 1e-6))) a.radical = 'singlet';
   }
   for (const [id, n] of hTotal) {
     const a = byId.get(id)!;
@@ -185,8 +207,19 @@ export function readCml(text: string): Contents | null {
   return { atoms, bonds, captions: [], arrows: [], shapes: [] };
 }
 
-interface BondStat { sum: number; drawn: number; aromatic: boolean }
-const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false };
+/** Two of an atom's neighbours by aromatic bonds are N, O or S (an N-heterocyclic carbene's carbon). */
+function heteroBetween(id: number, bonds: Bond[], byId: Map<number, Atom>): boolean {
+  let n = 0;
+  for (const b of bonds) {
+    if (b.order !== 1.5 || (b.a1 !== id && b.a2 !== id)) continue;
+    const z = byId.get(b.a1 === id ? b.a2 : b.a1)?.z;
+    if (z === 7 || z === 8 || z === 16) n++;
+  }
+  return n >= 2;
+}
+
+interface BondStat { sum: number; drawn: number; aromatic: boolean; /** The bonds that count for a singlet: double bonds to metals (a Fischer carbene's) left out, single ones kept. */ own: number }
+const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false, own: 0 };
 
 /**
  * Each atom's bond orders that count toward its valence, its hydrogen atoms drawn, and whether it
@@ -196,15 +229,15 @@ const NO_BONDS: BondStat = { sum: 0, drawn: 0, aromatic: false };
  */
 function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
   const at = new Map(atoms.map((a) => [a.id, a]));
-  const acc = new Map<number, { own: number; toMetal: number; drawn: number; aromatic: boolean; arom: number }>();
-  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
+  const acc = new Map<number, { own: number; toMetal: number; metalOne: number; drawn: number; aromatic: boolean; arom: number }>();
+  const get = (id: number) => { let s = acc.get(id); if (!s) acc.set(id, s = { own: 0, toMetal: 0, metalOne: 0, drawn: 0, aromatic: false, arom: 0 }); return s; };
   for (const b of bonds) {
     for (const [id, otherId] of [[b.a1, b.a2], [b.a2, b.a1]]) {
       const s = get(id), other = at.get(otherId);
       if (other?.z === 1 && !other.label) s.drawn++;
       if (b.order === 1.5) s.aromatic = true;
       if (outsideValence(b)) continue;
-      if (isMetalAtom(other)) s.toMetal += b.order;
+      if (isMetalAtom(other)) { s.toMetal += b.order; if (b.order < 2) s.metalOne += b.order; }
       else { s.own += b.order; if (b.order === 1.5) s.arom++; }
     }
   }
@@ -230,7 +263,7 @@ function bondStats(atoms: Atom[], bonds: Bond[]): Map<number, BondStat> {
       if (room !== undefined) toMetal = Math.min(toMetal, room);
       if (a.charge < 0 && givesPairToMetal(a.z, a.charge, (counted.get(id) ?? []).filter((b) => isMetalAtom(b.other)).map((b) => b.order), nextToOnium(id))) toMetal = 0;
     }
-    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic });
+    out.set(id, { sum: s.own + toMetal, drawn: s.drawn, aromatic: s.aromatic, own: s.own + s.metalOne });
   }
   return out;
 }
@@ -485,7 +518,9 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const sym = cmlElementType(a);
       const charge = a.charge ? ` formalCharge="${a.charge}"` : '';
       const iso = a.isotope ? ` isotopeNumber="${a.isotope}"` : '';
-      const spin = a.radical ? ` spinMultiplicity="${SPIN_OUT[a.radical]}"` : '';
+      // (a singlet's spinMultiplicity 1 is every ordinary atom's too: Marvin's radical="divalent1"
+      // beside it says so on any atom, a nitrene or a silylene as well as a carbene)
+      const spin = a.radical ? ` spinMultiplicity="${SPIN_OUT[a.radical]}"${a.radical === 'singlet' ? ' radical="divalent1"' : ''}` : '';
       const n = hydrogenCount(a, stats);
       const hc = n !== null ? ` hydrogenCount="${n}"` : '';
       const e = a.enhStereo;
