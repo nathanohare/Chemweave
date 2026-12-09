@@ -24,8 +24,8 @@ export interface SiXrayHost {
   idOf(id: string): string;
   /** The page is drawn again after a change of file, block or compound. */
   redraw(): void;
-  /** Put text on the clipboard as plain text and HTML (the crystal data table). */
-  copyRich(text: string, html: string): Promise<void>;
+  /** Put text on the clipboard as plain text and HTML (the crystal data table); false when the clipboard couldn't be used (the app has said so). */
+  copyRich(text: string, html: string): Promise<boolean | void>;
   /** A change to the project's files, run with the project's other changes in order (when the host keeps them in order). */
   change?<T>(f: () => Promise<T>): Promise<T>;
 }
@@ -313,7 +313,8 @@ export class SiXrayPage {
     if (!this.block) { this.host.flash('Choose the CIF file first (Crystal Structure ▸ Choose CIF).'); return; }
     const { xrayTableRows } = await import('../si/xray');
     const rows = xrayTableRows(this.data, this.block);
-    await this.host.copyRich(rows.map(([, l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([, l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
+    // (false: the clipboard couldn't be used, and the host has said so)
+    if (await this.host.copyRich(rows.map(([, l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([, l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`) === false) return;
     this.host.flash('Copied the crystal data table: paste it into Word, Excel or a document here.');
   }
 

@@ -18,7 +18,8 @@ export interface CrystalOptions {
   /** Ask for a CIF file: its name and text, or null when cancelled. */
   pickFile(): Promise<{ name: string; text: string } | null>;
   /** Put text on the clipboard (the crystal data table): plain text and HTML. */
-  copy(text: string, html: string): Promise<void>;
+  /** Copy the text and its HTML; false when the clipboard couldn't be used (the app has said so). */
+  copy(text: string, html: string): Promise<boolean | void>;
   /** A file to open straight away (a CIF dropped or opened with File ▸ Open). */
   file?: { name: string; text: string };
 }
@@ -446,8 +447,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       else if ((act === 'atoms-all' || act === 'atoms-none') && spec) setAllLabels(act === 'atoms-all');
       else if (act === 'copy-table' && spec?.table) {
         const rows = spec.table;
-        await opts.copy(rows.map(([l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
-        status.textContent = 'Copied the table: paste it into Word, Excel or a document here.';
+        const copied = await opts.copy(rows.map(([l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
+        // (false: the clipboard couldn't be used, and the app has said so)
+        if (copied !== false) status.textContent = 'Copied the table: paste it into Word, Excel or a document here.';
       } else if (view !== undefined && spec) {
         if (view === 'best') spec.view.rotation = bestRotation(spec.atoms.filter((a) => a.el !== 'H' && a.el !== 'D').map((a) => a.xyz));
         else if (spec.axes) { const n = Number(view); spec.view.rotation = axisRotation([spec.axes[0][n], spec.axes[1][n], spec.axes[2][n]]); }

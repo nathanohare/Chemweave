@@ -95,7 +95,8 @@ export class StylesPane {
     if (!this.box.open) return;
     const d = this.host.doc();
     this.list.replaceChildren();
-    if (!d) return;
+    // (no document text to show: nothing is picked, so Delete and Modify have nothing to act on)
+    if (!d) { this.picked = null; this.del.disabled = this.mod.disabled = true; return; }
     const paraId = styleOf(d.t, d.para).id;
     const charId = d.look.cstyle;
     // the style clicked is only the one Modify and Delete act on while it is still the one shown on: once the

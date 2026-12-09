@@ -127,7 +127,7 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       else if (key) await setAiKey(next, key, r.remember === 'true');
       else await rememberAiKey(next, r.remember === 'true');
     } catch (e) {
-      await ask('AI Model', [], { noCancel: true, note: 'Could not save the key: ' + String(e) });
+      await ask('AI Model', [], { noCancel: true, note: keyNotSaved(e) });
       return;
     }
     save(next);
@@ -170,4 +170,9 @@ async function test(p: AiPrefs): Promise<string | null> {
   } catch (e) {
     return e instanceof Error ? e.message : String(e);
   }
+}
+
+/** What the AI Model window says when the key couldn't be saved: the reason, without "Error: ". */
+export function keyNotSaved(e: unknown): string {
+  return `Could not save the key: ${e instanceof Error ? e.message : String(e)}`;
 }

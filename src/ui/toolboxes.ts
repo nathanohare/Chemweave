@@ -315,14 +315,16 @@ export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean,
     by && Object.fromEntries(Object.entries(by).map(([id, l]) => [id, l.filter((k) => ok(id, k))]));
   const grids = (by: Record<string, Grid> | undefined, ok: (id: string, k: string) => boolean) =>
     by && Object.fromEntries(Object.entries(by).map(([id, g]) => [id, withoutGone(g, (k) => ok(id, k))]));
-  // a fly-out left with nothing (its palette gone) goes back to what it comes with
-  const some = <T extends string[] | Grid>(by: Record<string, T> | undefined) =>
-    by && Object.fromEntries(Object.entries(by).filter(([, v]) => (Array.isArray(v) ? v : v.cells).some((k) => k)));
+  // a fly-out left with nothing (its palette gone) goes back to what it comes with; one emptied on
+  // purpose (Customize Toolboxes, every tool taken off) stays empty
+  const full = (v: string[] | Grid) => (Array.isArray(v) ? v : v.cells).some((k) => k);
+  const some = <T extends string[] | Grid>(by: Record<string, T> | undefined, before: Record<string, T> | undefined) =>
+    by && Object.fromEntries(Object.entries(by).filter(([id, v]) => full(v) || !before || !full(before[id])));
   const out: ToolboxState = { ...st, custom: st.custom.filter(keep) };
   if (st.items) out.items = lists(st.items, (_, k) => keep(k));
   if (st.grids) out.grids = grids(st.grids, (_, k) => keep(k));
-  if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool));
-  if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool));
+  if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool), st.flyouts);
+  if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool), st.flyGrids);
   return out;
 }
 

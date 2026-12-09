@@ -3,6 +3,7 @@
 // it joins, its full name and its formula. View > Group Tooltips turns it off.
 
 import { labelTip, type LabelTip } from '../chem/label-tip';
+import { htmlText } from './escape';
 
 /** How long the mouse rests on a label before the tooltip shows (ms). */
 const DELAY = 450;
@@ -119,6 +120,7 @@ export function formulaHtml(formula: string): string {
       body = ion[1];
     }
   }
-  body = body.replace(/[&<>]/g, '').replace(/(\d+)/g, '<sub>$1</sub>');
+  // ("&", "<" and ">" kept, escaped; the entities hold no digits, so none is made a subscript)
+  body = htmlText(body).replace(/(\d+)/g, '<sub>$1</sub>');
   return body + (charge ? `<sup>${charge}</sup>` : '');
 }

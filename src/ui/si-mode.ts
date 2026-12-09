@@ -175,8 +175,8 @@ export interface SiModeHost {
   siStyle(): DocStyle;
   /** Insert ▸ Symbol's window (it types into the SI text box last typed in). */
   openSymbols(): void;
-  /** Put text on the clipboard as plain text and HTML. */
-  copyRich(text: string, html: string): Promise<void>;
+  /** Put text on the clipboard as plain text and HTML; false when the clipboard couldn't be used (the app has said so). */
+  copyRich(text: string, html: string): Promise<boolean | void>;
   /** The app's name reader (Structure from Name or SMILES): a structure for a name, SMILES or CAS RN. */
   toStructure?: ToStructure;
   /** A structure's systematic name, given only when the name reads back as the same structure. */

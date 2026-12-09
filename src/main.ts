@@ -33,7 +33,9 @@ import { SideSections } from './ui/side-sections';
 import { gridItems, inBlock, oneColumn, shownGrid, wrapped, type Grid, type Shown } from './ui/toolbox-grid';
 import { ToolboxEditor, initials } from './ui/toolbox-editor';
 import { RibbonEditor } from './ui/ribbon-editor';
-import { readRibbons, applyRibbon, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { readRibbons, applyRibbon, runOrSay, type RibbonInfo, type RibbonsPrefs } from './ui/ribbon-custom';
+import { cmdSel, htmlText } from './ui/escape';
+import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
@@ -386,7 +388,7 @@ import { Brush, paintObjects, pickObjectLook, type ObjectLook, type TextLook } f
 import { popupMenu } from './ui/popup-menu';
 import { DEFAULT_FOCAL_PREFS, focalAtoms, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
-import { favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
+import { favoriteName, favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
 import type { FavoriteLook } from './favorites';
 import { SymbolWindow } from './ui/symbol-window';
 import { Navigator, EdgeArrows, paintGrid, paintTint, type Target } from './ui/orientation';
@@ -1265,7 +1267,7 @@ function distributeMenu(r: DOMRect): void {
 function refreshDistributeTips(): void {
   const by = focalPrefs.distribute === 'focal' ? 'equal focal point spacing' : 'equal gaps';
   for (const [cmd, name] of [['distribute-h', 'Distribute Horizontally'], ['distribute-v', 'Distribute Vertically']] as const)
-    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon [data-cmd="${cmd}"]`)) b.title = `${name} (${by}; ▾ to change)`;
+    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) b.title = `${name} (${by}; ▾ to change)`;
 }
 
 // the Presentation and Design ribbons' Distribute buttons get the same ▾ as the Canvas ribbon's
@@ -2042,8 +2044,10 @@ function crystalOptions(file?: { name: string; text: string }) {
     async copy(text: string, html: string) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+        return true;
       } catch {
-        await navigator.clipboard.writeText(text).catch(() => flash('Could not use the clipboard.'));
+        // (false: nothing was copied, so the window doesn't say it was)
+        return navigator.clipboard.writeText(text).then(() => true, () => { flash('Could not use the clipboard.'); return false; });
       }
     },
   };
@@ -4135,7 +4139,8 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   if (a.type === 'check') return 'Nothing to change.';
   if (a.type === 'text') {
     if (target === 'document') return docMode?.writeText(a.text, a.replace) ? (a.replace ? 'Replaced the selected text.' : 'Added the text.') : 'The document can\'t be typed in now (Read Mode?).';
-    if (target === 'copy') { await copyText(a.text, 'Copied the text: paste it where you want it.'); return 'Copied the text.'; }
+    // (what the Assistant is told is what happened: not copied when the clipboard couldn't be used)
+    if (target === 'copy') return copiedFor(a.text, 'Copied the text: paste it where you want it.', 'Copied the text.', (m) => flash(m));
     // (as plain text: words that look like a SMILES string or a molfile stay words, never a structure)
     const before = doc.topStep, drawing = doc.contentsKey;
     await pasteText(a.text, undefined, true);
@@ -4149,8 +4154,7 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   if (here.left()) return 'Another drawing is showing now, so the structure was not drawn.';
   if (!mb) return `The proposed structure (${a.smiles}) doesn't read as a valid structure, so it wasn't drawn.`;
   if (target !== 'drawing') {
-    await copyText(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.');
-    return 'Copied the structure as SMILES.';
+    return copiedFor(a.smiles, 'Copied the structure as SMILES: paste it into a drawing, a cell or the document.', 'Copied the structure as SMILES.', (m) => flash(m));
   }
   // in place of what is selected now; with nothing selected it is drawn as a new structure (not in
   // place of the one last edited, which chosenStructures() falls back to)
@@ -5540,7 +5544,12 @@ async function saveAiGuide(): Promise<void> {
 }
 
 function copyText(text: string, done: string): Promise<void> {
-  return navigator.clipboard.writeText(text).then(() => flash(done), () => flash('Could not use the clipboard.'));
+  return copiedText(text, done).then(() => {});
+}
+
+/** Copy text, then say `done`, or that the clipboard couldn't be used; true when it was copied. */
+function copiedText(text: string, done: string): Promise<boolean> {
+  return copyTextSaying(text, done, (m) => flash(m));
 }
 
 /** Copy the selected structures (or all of them) as molfile text. */
@@ -7659,13 +7668,13 @@ function refreshHistory(): void {
     for (const [cmd, verb] of [['undo', 'Undo'], ['redo', 'Redo']] as const) {
       const step = historyStep(cmd === 'redo');
       const name = step ? `${verb} ${step}` : verb;
-      for (const item of document.querySelectorAll<HTMLButtonElement>(`header .menu [data-cmd="${cmd}"]`)) {
+      for (const item of document.querySelectorAll<HTMLButtonElement>(`header .menu ${cmdSel(cmd)}`)) {
         item.disabled = step === null;
         const label = item.firstChild;
         if (label?.nodeType === Node.TEXT_NODE) label.textContent = name;
       }
       // (the File view's Edit section: greyed as the menus grey, still in reach of the keys)
-      for (const item of document.querySelectorAll<HTMLButtonElement>(`#backstage .bs-page [data-cmd="${cmd}"]`)) {
+      for (const item of document.querySelectorAll<HTMLButtonElement>(`#backstage .bs-page ${cmdSel(cmd)}`)) {
         if (step === null) item.setAttribute('aria-disabled', 'true');
         else if (!item.dataset.why) item.removeAttribute('aria-disabled');
         const label = item.querySelector('.bs-item-title');
@@ -8586,7 +8595,7 @@ const knowledgeBaseHost = {
     const f = await openBytesDialog('Tables (CSV or tab-separated)', [CSV], ['tsv', 'txt']).catch(async (e) => { await showError(String(e)); return null; });
     return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null;
   },
-  copyText: (text) => copyText(text, 'Copied the table: paste it into a sheet, a Word table or Excel.'),
+  copyText: (text) => copiedText(text, 'Copied the table: paste it into a sheet, a Word table or Excel.'),
   openUrl: (url) => openWebPage(url),
   layout: {
     get: (id: string) => kbColumns[id],
@@ -9463,13 +9472,13 @@ function showMasterView(opened = false): void {
   const def = d.pageLayout();
   const caps = [...doc.captions.values()];
   const set = (cmd: string, checked: boolean, enabled: boolean) => {
-    for (const el of document.querySelectorAll<HTMLInputElement>(`#ribbon input[data-cmd="${cmd}"]`)) { el.checked = checked; el.disabled = !enabled; }
+    for (const el of document.querySelectorAll<HTMLInputElement>(`#ribbon input${cmdSel(cmd)}`)) { el.checked = checked; el.disabled = !enabled; }
   };
   set('layout-has-title', caps.some((c) => c.ph === 'title'), !!def);
   set('layout-has-refs', caps.some((c) => c.refsBox), !!def);
   set('layout-title-look', !!def?.titleLook, !!def);
   set('lock-items-deck', !d.master.itemsUnlocked, true);
-  for (const cmd of ['duplicate-layout', 'rename-layout', 'insert-placeholder']) for (const b of document.querySelectorAll<HTMLButtonElement>(`#ribbon button[data-cmd="${cmd}"]`)) b.disabled = !def;
+  for (const cmd of ['duplicate-layout', 'rename-layout', 'insert-placeholder']) for (const b of document.querySelectorAll<HTMLButtonElement>(`#ribbon button${cmdSel(cmd)}`)) b.disabled = !def;
   for (const b of document.querySelectorAll<HTMLButtonElement>('#ribbon button[data-cmd="delete-layout"]')) b.disabled = !def || isBuiltinLayout(def.id);
 }
 
@@ -12848,7 +12857,7 @@ const ANY_TAB = new Set(['menu-bar', 'tabs-in-menu', 'references', 'compound-lib
 /** What makes the file showing hard to use with a screen reader or to read. */
 function accessibilityIssues(): Issue[] {
   if (sheetActive()) return ws.active.book ? checkWorkbook(ws.active.book) : [];
-  if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t) : []; }
+  if (docActive()) { const t = docMode.file?.t; return t ? checkDocument(t, t.pageColor) : []; }
   const deck = deckNow();
   if (deck && ws.active.mode === 'slides') {
     const out: Issue[] = [];
@@ -13229,7 +13238,7 @@ function pickedGeo(): Shape[] {
 
 /** Where a ribbon button's drop-down goes: under the button showing, or under the tabs. */
 function dropAnchor(cmd: string): HTMLElement {
-  const b = [...document.querySelectorAll<HTMLElement>(`[data-cmd="${cmd}"]`)].find((x) => x.offsetParent);
+  const b = [...document.querySelectorAll<HTMLElement>(cmdSel(cmd))].find((x) => x.offsetParent);
   return b ?? document.querySelector<HTMLElement>('#ribbon .rb-tabs')!;
 }
 
@@ -16587,7 +16596,7 @@ function refreshKeys(): void {
     kbd.textContent = k;
   }
   for (const [cmd, on] of [['fixed-length', editor.options.fixedLength], ['fixed-angles', editor.options.fixedAngles]] as const) {
-    $(`[data-cmd="${cmd}"]`)?.setAttribute('aria-checked', String(on));
+    $(cmdSel(cmd))?.setAttribute('aria-checked', String(on));
   }
   const sk = commandKey('command-search');
   $('#btn-search kbd').textContent = sk ?? '';
@@ -19159,7 +19168,8 @@ async function saveFavorite(replacing?: FormatFavorite): Promise<void> {
     const got = await ask('Save Format as Favorite', [{ name: 'name', label: 'Name', value: freshFavoriteName(favorites), placeholder: 'for example Key intermediate box' }], {
       ok: 'Save', note: `Keeps ${favoriteSummary(look) || 'the formatting'} of what is selected. Click it under Format Favorites on the Home tab (or Format ▸ Favorites ▸ Format Favorites…) to apply that formatting to the selection, in any drawing, slide, design, document or sheet.`,
     });
-    name = got?.name.trim();
+    // (cut to the 60 characters a favorite's name is kept to, so the name said is the one kept)
+    name = favoriteName(got?.name ?? '');
     if (!name) return;
   }
   favorites = withFavorite(favorites, { name, look });
@@ -19201,7 +19211,7 @@ function favoriteMenu(f: FormatFavorite, at: HTMLElement): void {
     ['Update to Match Selection', () => void saveFavorite(f)],
     ['Rename…', async () => {
       const got = await ask('Rename Favorite', [{ name: 'name', label: 'Name', value: f.name }], { ok: 'Rename' });
-      const name = got?.name.trim();
+      const name = favoriteName(got?.name ?? '');
       if (!name || name === f.name) return;
       // (another favorite with that name is kept: review F340)
       const next = renamedFavorite(favorites, f.name, name);
@@ -20013,7 +20023,9 @@ const RIBBON_OF_MODE: Record<string, string> = { slides: 'slides', document: 'do
 function applyRibbons(): void {
   // (nothing changed and nothing laid out yet: the ribbons are as they come)
   if (!ribbonInfo && !Object.keys(ribbonPrefs).length) return;
-  for (const info of ribbonsNow()) applyRibbon(info, ribbonPrefs[info.id], { run: (cmd) => { finishTyping(); command(cmd); } });
+  // (a command that can't run says why, as on the Quick Access Toolbar)
+  const run = (cmd: string) => { finishTyping(); runOrSay(cmd, { why: (c) => whyCannotRun(c), run: command, label: menuLabel, flash: (m) => flash(m) }); };
+  for (const info of ribbonsNow()) applyRibbon(info, ribbonPrefs[info.id], { run });
   fitRibbons();
 }
 
@@ -20095,11 +20107,12 @@ quickBar = new QuickBar($('#quick-bar'), {
   key: (cmd) => commandKey(cmd),
   icon: (cmd) => (cmd === 'lock-toolboxes' ? lockIcon(toolboxState.locked) : commandIcon(cmd)),
   state: (cmd) => {
-    const item = document.querySelector<HTMLButtonElement>(`header .menu-wrap [data-cmd="${cmd}"], #backstage .menu [data-cmd="${cmd}"]`);
+    const item = document.querySelector<HTMLButtonElement>(`header .menu-wrap ${cmdSel(cmd)}, #backstage .menu ${cmdSel(cmd)}`);
     const e = topMenuEntry(cmd);
     return { enabled: !item || (!item.disabled && !item.closest('[data-mode-hid]')), on: e?.checked ?? null };
   },
   all: () => menuCommands().map((g) => ({ name: `${g.menu} menu`, items: g.items.filter((c) => !c.cmd.startsWith('toolbox-')) })),
+  flash: (msg) => flash(msg),
 });
 // right-click a menu item, or a ribbon button that runs a menu command, to put it on the quick bar (or take it off)
 document.addEventListener('contextmenu', (e) => {
@@ -20130,9 +20143,9 @@ function searchIcon(cmd: string | undefined, b?: HTMLElement): string | undefine
     const svg = el.querySelector('svg');
     if (svg) return svg.outerHTML;
     const glyph = el.querySelector('.rb-icon')?.textContent?.trim();
-    return glyph && glyph.length <= 2 ? `<span>${glyph.replace(/[<&]/g, '')}</span>` : undefined;
+    return glyph && glyph.length <= 2 ? `<span>${htmlText(glyph)}</span>` : undefined;
   };
-  return from(b) ?? (cmd ? commandIcon(cmd) ?? from(document.querySelector(`.ribbon [data-cmd="${cmd}"]`)) : undefined);
+  return from(b) ?? (cmd ? commandIcon(cmd) ?? from(document.querySelector(`.ribbon ${cmdSel(cmd)}`)) : undefined);
 }
 
 function commandItems(): CommandItem[] {
@@ -20500,7 +20513,7 @@ function setOrient(next: OrientPrefs, store = true): void {
   orientPrefs = { ...next };
   targetsCache = null;
   for (const [cmd, on] of [['navigator', orientPrefs.navigator], ['edge-arrows', orientPrefs.edgeArrows], ['dot-grid', orientPrefs.dotGrid], ['outside-tint', orientPrefs.tint]] as const) {
-    for (const el of document.querySelectorAll(`[data-cmd="${cmd}"][role="menuitemcheckbox"]`)) el.setAttribute('aria-checked', String(on));
+    for (const el of document.querySelectorAll(`${cmdSel(cmd)}[role="menuitemcheckbox"]`)) el.setAttribute('aria-checked', String(on));
   }
   $('#go-buttons').hidden = !orientPrefs.goButtons;
   if (gridChanged) renderer.repaintAll();

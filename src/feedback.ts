@@ -59,15 +59,35 @@ export function feedbackIssue(f: Feedback): Issue {
 function firstWords(s: string, max = 60): string {
   const line = s.trim().split(/\r?\n/)[0] ?? '';
   if (line.length <= max) return line;
-  const cut = line.slice(0, max);
+  // (never between the two halves of a surrogate pair: the title goes into an address, and encodeURIComponent throws on half of one)
+  const cut = cutAt(line, max);
   const sp = cut.lastIndexOf(' ');
   return `${(sp > 30 ? cut.slice(0, sp) : cut).trimEnd()}…`;
 }
 
 /** The first `n` characters of `s`, without a half of a surrogate pair at the end (encodeURIComponent throws on one). */
-function cutAt(s: string, n: number): string {
+export function cutAt(s: string, n: number): string {
   const t = s.slice(0, n);
   return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t;
+}
+
+/**
+ * Text with each half of a surrogate pair standing alone replaced by U+FFFD, so it can be encoded
+ * (String.prototype.toWellFormed where the browser has it; by hand on older ones, such as Safari 15).
+ */
+export function wholeChars(s: string): string {
+  const own = (s as { toWellFormed?: () => string }).toWellFormed;
+  if (typeof own === 'function') return own.call(s);
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) { out += s[i] + s[i + 1]; i++; } else out += '\uFFFD';
+    } else if (c >= 0xdc00 && c <= 0xdfff) out += '\uFFFD';
+    else out += s[i];
+  }
+  return out;
 }
 
 /**
@@ -75,7 +95,9 @@ function cutAt(s: string, n: number): string {
  * refuse very long addresses, so text past `maxLength` characters is cut, with a note saying so
  * (`cut` is then true, and the window offers to copy the whole text to paste in instead).
  */
-export function issueUrl(issue: Issue, maxLength = 7000): { url: string; cut: boolean } {
+export function issueUrl(issue0: Issue, maxLength = 7000): { url: string; cut: boolean } {
+  // (half of a surrogate pair anywhere, as pasted text can hold, would make encodeURIComponent throw)
+  const issue = { title: wholeChars(issue0.title), body: wholeChars(issue0.body) };
   const base = `${REPO_URL}/issues/new?title=${encodeURIComponent(issue.title)}&body=`;
   const full = base + encodeURIComponent(issue.body);
   if (full.length <= maxLength) return { url: full, cut: false };
@@ -102,9 +124,10 @@ export function feedbackText(issue: Issue): string {
 export function computerName(userAgent: string): string {
   if (/Windows NT 10/.test(userAgent)) return 'Windows 10 or 11';
   if (/Windows/.test(userAgent)) return 'Windows';
+  // (an iPhone or iPad says "like Mac OS X", so it is looked for before macOS)
+  if (/iPhone|iPad|iPod/.test(userAgent)) return 'iOS';
   if (/Mac OS X|Macintosh/.test(userAgent)) return 'macOS';
   if (/Android/.test(userAgent)) return 'Android';
-  if (/iPhone|iPad/.test(userAgent)) return 'iOS';
   if (/Linux/.test(userAgent)) return 'Linux';
   return 'unknown';
 }
@@ -178,7 +201,8 @@ export async function sendReport(report: RelayReport, relay = RELAY_URL, fetcher
 }
 
 /** A mailto: address with the feedback filled in (long text is cut, as mail programs refuse very long addresses). */
-export function mailUrl(issue: Issue, to = FEEDBACK_EMAIL, maxLength = 1800): string {
+export function mailUrl(issue0: Issue, to = FEEDBACK_EMAIL, maxLength = 1800): string {
+  const issue = { title: wholeChars(issue0.title), body: wholeChars(issue0.body) };
   const text = feedbackText(issue).split('\n').slice(2).join('\n');
   const base = `mailto:${encodeURIComponent(to).replace(/%40/g, '@')}?subject=${encodeURIComponent(issue.title)}&body=`;
   let body = text;
