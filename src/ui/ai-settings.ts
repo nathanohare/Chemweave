@@ -138,6 +138,14 @@ export async function aiSettingsDialog(now: AiPrefs, save: (p: AiPrefs) => void,
       await ask('AI Model', [], { noCancel: true, note: 'The saved key was removed. For Other, type the service\'s address, starting with http:// or https://, to link a model.' });
       return;
     }
+    // (the key was just taken away from a service that needs one: a test now would only fail for
+    // want of it, and would still ask the service; Other may be a model on this computer that needs
+    // none, so it is tested as usual)
+    if (forgetting && provider !== 'compatible') {
+      untested = null;
+      await ask('AI Model', [], { noCancel: true, note: `The saved key was removed. Paste a key to link ${aiName(next)} again.` });
+      return;
+    }
     const blocked = localOnlyBlock(next);
     if (blocked) {
       const again = await ask('AI Model', [], { ok: 'Change', note: blocked });

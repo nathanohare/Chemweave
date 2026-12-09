@@ -347,7 +347,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
   {
     name: 'compare_drawings',
     title: 'Compare a drawing with a copy another program saved',
-    description: 'Compare an original drawing with a copy another program saved again (ChemDraw, PowerPoint, Word, or Chemweave itself), object by object: each object of the original is the same, changed (moved, resized, turned, its text, settings or look: the reasons are given), changed kind (in its place the copy has objects of other kinds: a TLC plate that came back as loose ovals and lines, a crystal structure as a plain picture), or lost; objects only the copy has are added. Places are compared after taking off how far the copy as a whole moved. Gives a summary in words and every row as JSON.',
+    description: 'Compare an original drawing with a copy another program saved again (ChemDraw, PowerPoint, Word, or Chemweave itself), object by object: each object of the original is the same, changed (moved, resized, rotated, its text, settings or style: the reasons are given), changed kind (in its place the copy has objects of other kinds: a TLC plate that came back as loose ovals and lines, a crystal structure as a plain picture), or lost; objects only the copy has are added. Places are compared after taking off how far the copy as a whole moved. Gives a summary in words and every row as JSON.',
     inputSchema: {
       type: 'object',
       properties: {

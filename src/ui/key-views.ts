@@ -46,6 +46,9 @@ export function askKeyViews(o: KeyViewsOptions): Promise<KeyViewsResult | null> 
     d.className = 'ask key-views';
     d.setAttribute('aria-label', 'Key views');
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Save Views without a word)
+    form.noValidate = true;
     form.method = 'dialog';
     form.innerHTML = `<h2>3-D Rotation: Key Views</h2>
       <canvas class="kv-canvas" tabindex="0" role="img" aria-label="The structure: drag to rotate it"></canvas>

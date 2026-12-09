@@ -71,6 +71,23 @@ function withSigma(text: string): DocumentFragment | string {
 }
 
 /**
+ * Text with a minus sign for each hyphen before a number that is a sign ("-94.3", "(-0.17)",
+ * "< -1", "≈-2", "ca. -40") or an exponent's ("1.2e-5"), not a range ("5-10"), a CAS RN
+ * ("64-17-5") or a name's hyphen ("(-)-menthol").
+ */
+const signed = (text: string): string => text.replace(/(^|[\s(~<>=:;,/≈≤≥])-(?=\.?\d)/g, '$1−').replace(/(\d[eE])-(?=\d)/g, '$1−');
+
+/**
+ * A text cell with minus signs for its negative numbers when it reads as a number or numbers
+ * ("-94.3", "-0.17", "~-2", "-1.7 (approx.)", "ca. -40"): the solvents', Hammett and pKa tables keep their
+ * values as text. Other text (a name, a CAS RN) is left as it is.
+ */
+export function minusSigns(text: string): string {
+  // (after a word or two first, "ca. -40" or "approx. -1.7", too)
+  return /^(?:[A-Za-z]{1,8}\.?\s+){0,2}[~<>≈≤≥(]?\s*-?\.?\d/.test(text.trim()) ? signed(text) : text;
+}
+
+/**
  * A cell's text with its abbreviations explained. A short list cell (multiplicities "sept, s")
  * is explained piece by piece, so a lone "s" or "t" gets its tooltip there and nowhere else.
  */
@@ -1024,14 +1041,14 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
-    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // (a negative number shows a minus sign, not a hyphen, also one kept as text such as "-94.3"; it is copied as written)
+    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(minusSigns(v), !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
     // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"
     if (c.note) td.classList.add('kb-has-notes');
     if (c.estimate && m.row[c.estimate]) td.classList.add('kb-est');
     const note = c.note ? m.row[c.note] : null;
     // (shown with minus signs for negative values, S27; searched as the source wrote it)
-    if (typeof note === 'string' && note) td.append(infoIcon(note.replace(/(^|[\s(~<>=:;,/])-(?=\d)/g, '$1−'), 'kb-cell-info'));
+    if (typeof note === 'string' && note) td.append(infoIcon(signed(note), 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }

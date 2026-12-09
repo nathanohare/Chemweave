@@ -33,7 +33,7 @@ export async function downloadPack(progress: (share: number) => void): Promise<v
   }
 }
 
-/** Stop a download under way: downloadPack then fails with "Cancelled.". */
+/** Stop a download under way: downloadPack then fails with "Canceled.". */
 export async function cancelPack(): Promise<void> {
   await invoke('pack_cancel');
 }

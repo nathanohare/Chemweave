@@ -10,6 +10,7 @@ import { onFirst as devToolsFirst } from './ui/dev-capture';
 // the Animations setting on the page before anything shows (Off on the web until settings load)
 import { chosenMotion, enter as motionEnter, holdTransitions, isMotionLevel, motionLevel, scrollBehavior as motionScroll, scrollToItem as motionScrollTo, setMotion } from './ui/motion';
 import { watchRibbonTabs } from './ui/ribbon-glide';
+import { fixedOptionText } from './ui/fixed-options';
 import './old-webkit';
 // the menus made from the command list, before anything looks for their items
 import { pctToSlider, sliderToPct } from './ui/zoom-slider';
@@ -5619,13 +5620,9 @@ function reactionStep(dir: 'right' | 'left' | 'down' | 'up'): void {
   if (!editor.reactionStep(dir)) flash('Select the starting material first: this adds a reaction arrow and a copy of it to turn into the product.');
 }
 
-const OPTION_TEXT = {
-  fixedLength: ['Fixed bond lengths on: new bonds are the standard length (hold Alt to drag any length).', 'Fixed bond lengths off: new bonds are as long as you drag them.'],
-  fixedAngles: ['Fixed angles on: new bonds point in 15° steps (hold Alt or Space for any angle).', 'Fixed angles off: hold Shift to snap dragged bonds to the selected angle increment.'],
-};
 function toggleOption(key: 'fixedLength' | 'fixedAngles'): void {
   editor.options[key] = !editor.options[key];
-  flash(OPTION_TEXT[key][editor.options[key] ? 0 : 1]);
+  flash(fixedOptionText(key, editor.options[key], editor.options.snapAngleStep));
   refreshKeys();
   storeSettings();
 }
@@ -21044,7 +21041,7 @@ function setFocusView(on: boolean): void {
   // (the desktop app's window buttons go back to the title row, which Focus View shows, and out again)
   if (menusInFile) placeOneRow();
   dispatchEvent(new Event('resize'));
-  if (on) flash(`Focus view: toolboxes, side panel and ribbon hidden. ${commandKey('focus-view') || 'View > Focus View'} brings them back.`, 6000);
+  if (on) flash(`Focus view: toolboxes, side panel and ribbon hidden. ${commandKey('focus-view') || 'View ▸ Focus View'} brings them back.`, 6000);
 }
 
 /** View > Toolboxes > One Column Outside Drawing: side-docked toolboxes in one column in the other kinds of tab. */

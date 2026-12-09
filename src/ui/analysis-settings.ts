@@ -57,6 +57,9 @@ export function analysisSettingsPage(host: AnalysisSettingsHost): Promise<void> 
   const form = document.createElement('form');
   form.method = 'dialog';
   form.className = 'ask-form';
+  // (each value is kept in range when it is read: a box holding a number past its limits, or one
+  // out of sight, doesn't stop Save without a word)
+  form.noValidate = true;
   d.append(form);
 
   /** Changes that aren't in a box (order, calculations): a hidden box changes too, so the page knows it has changes. */

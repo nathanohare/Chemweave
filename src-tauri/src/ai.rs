@@ -1,4 +1,4 @@
-// Edit > Settings > AI Model: the API key for the person's own AI model, and the requests that
+// Edit ▸ Settings ▸ AI Model: the API key for the person's own AI model, and the requests that
 // carry it. The key stays out of settings.json (so Export Settings never carries it) in a file of
 // its own beside it, readable only by this user where the system allows. The page never gets the
 // key back: it asks this side to send a request, and the key is added here, only ever to the
@@ -253,7 +253,7 @@ pub async fn ai_request(
         return Err("The AI service's address must start with http:// or https://.".into());
     }
     if (local_only.unwrap_or(false) || local_only_saved(&app)) && !local_address(&base) {
-        return Err("Local only is on, so nothing is sent off this computer. Link a model on this computer (Ollama or LM Studio) or turn Local only off in Edit > Settings > AI Model.".into());
+        return Err("Local only is on, so nothing is sent off this computer. Link a model on this computer (Ollama or LM Studio) or turn Local only off in Edit ▸ Settings ▸ AI Model.".into());
     }
     if !path.starts_with('/') || path.contains("..") || path.contains("://") {
         return Err("Not a request the app sends.".into());
@@ -262,7 +262,7 @@ pub async fn ai_request(
     // a key typed for one address never goes to another
     let key = if fixed_base(&provider).is_some() || saved.base == base { saved.key } else { String::new() };
     if key.is_empty() && provider != "compatible" {
-        return Err("No API key is saved for this AI service. Add one in Edit > Settings > AI Model.".into());
+        return Err("No API key is saved for this AI service. Add one in Edit ▸ Settings ▸ AI Model.".into());
     }
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
