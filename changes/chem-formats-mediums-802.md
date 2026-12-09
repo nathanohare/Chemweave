@@ -5,7 +5,6 @@ Fixed: Copy and paste: Copy as SMILES of a structure with a Rac or Rel chiral fl
 Fixed: Files: a label from a ChemDraw file with bonds to two of its atoms (F–CH2CH2–Cl) is saved in molfiles and SMILES with each bond on the atom it meets, not both on the first.
 Fixed: Files: a carbon–carbon or carbon–nitrogen double bond inside a label (CH=CHCH3) is saved in molfiles as either E or Z, not with an E or Z made up from where the label's atoms were placed.
 Fixed: Compound Library: a compound with a name and no number, exported to an SD file and imported again, no longer gets its name as its Compound Number.
-Fixed: Files: a CIF atom with no type symbol, labeled with an element written as its symbol and a number whose first letter is no element (Th1, Am1), is read as that element, not carbon.
 Fixed: Files: a ChemDraw caption that is centered, right-aligned or justified and turned opens at its own place and width, not its turned outline's (near 45°, its width is measured from its text).
 Fixed: Files: a hydrogen joined to an atom only by a hydrogen or ionic bond is no longer counted in that atom's hydrogens when a structure is saved into Word (Chem4Word).
 Fixed: Files: a ChemDraw file with an empty label on a carbon told to run left or right opens instead of failing.
