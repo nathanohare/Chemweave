@@ -1,0 +1,22 @@
+Fixed: Smart Scheme: Resizing a scheme that has no look of its own now keeps its arrow lengths and gaps when it is laid out again, instead of snapping them back.
+Fixed: Smart Scheme: The format window and Use Drawing Style give arrow heads the drawing style's head length.
+Fixed: Curved arrows: The message about arrows into a bond that can't be read now names partial, dative, hydrogen and ionic bonds, not hapto bonds.
+Fixed: Curved arrows: The message for a bond without enough electrons is in plainer words.
+Fixed: Newman projection: A structure turned to its drawn view keeps its charges, so charged groups keep their signs.
+Fixed: Copy and paste: Text that only contains the line M  END is pasted as text, not swallowed.
+Fixed: Copy and paste: Text such as Menu>Edit>Settings is pasted as text without a false reaction error.
+Fixed: Chemistry: Add ID Label and Add Caption no longer leave a caption in the corner when the structure was deleted while it was working.
+Fixed: Canvas: The Map Atoms message reads plainly when numbers or highlights you added were kept.
+Fixed: Canvas: The Chain window note is worded as an instruction, and says toolbar everywhere.
+Fixed: Animation: 3-D Rotation key views are not set when you move to another slide while the real shape is made.
+Fixed: Canvas: Changing the axial chirality style repaints the labels at once.
+Fixed: Canvas: Changing hapto delocalization, the atom map number style or loading settings repaints the drawing at once.
+Fixed: Canvas: Aligning a ring fill that is not on its ring moves its outline with it.
+Fixed: Canvas: Snapping to both major and minor guide ticks takes a nearer major tick even when the two spacings do not divide evenly.
+Fixed: Canvas: Fill Rings finds a selected ring when an unselected bond cuts across it.
+Fixed: Canvas: After a ring key acts on a ring picked with Tab, the message no longer says Tab or Shift+Tab act on the ring.
+Fixed: Copy and paste: Copy Reaction as RXN keeps AND and OR stereo groups by writing an RXN V3000 file, says so, and Paste reads it back.
+Fixed: Canvas: The Smart Scheme gallery is fitted to the window again as its pictures make it taller.
+Fixed: Canvas: Drawing Style with Redraw Everything clears the bond widths and spacings that an earlier style for new work only had left on each bond.
+Fixed: Canvas: A Control-click on a Mac no longer starts a drag on the ruler, the toolbox edge, the Selection Pane or the side sections.
+Fixed: Canvas: Wavy wedge double bonds drawn through the middle show the wave instead of two plain lines.
