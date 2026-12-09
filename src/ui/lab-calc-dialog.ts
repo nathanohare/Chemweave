@@ -3,6 +3,7 @@
 // a saved calculation history to copy or print together. Stays open over the canvas so selecting a
 // structure updates the molecular weight automatically unless Freeze is turned on.
 
+import { dragPress } from './drag-press';
 import {
   amounts, dilution, formatHistoryPrintPages, formatHistoryText, show, solutionMass, subscriptFormula,
   type CalcHistoryItem, type Given,
@@ -229,7 +230,7 @@ export class LabCalculatorPane {
     });
 
     this.box.el.querySelector('.fb-head')?.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, .info-icon') || (e as PointerEvent).button !== 0) return;
+      if ((e.target as HTMLElement).closest('button, .info-icon') || !dragPress(e as PointerEvent)) return;
       this.hasCustomPos = true;
     });
     this.build();

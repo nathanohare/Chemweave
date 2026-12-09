@@ -16,3 +16,12 @@ export const cmdSel = (cmd: string): string => `[data-cmd="${cssEscape(cmd)}"]`;
 
 /** Text written into HTML as it reads: "&", "<" and ">" escaped, never left out. */
 export const htmlText = (t: string): string => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/**
+ * Tick or untick (aria-checked) the menu items under `root` that run each command of `ticks`, with
+ * each command's selector escaped (cmdSel). `only` picks which of its elements are such items:
+ * a button that runs a command of the same name takes no aria-checked.
+ */
+export function tickMenuItems(root: ParentNode, ticks: Record<string, boolean>, only = '[role^="menuitem"]'): void {
+  for (const [cmd, on] of Object.entries(ticks)) for (const m of root.querySelectorAll(`${cmdSel(cmd)}${only}`)) m.setAttribute('aria-checked', String(on));
+}

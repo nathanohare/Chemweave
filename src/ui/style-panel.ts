@@ -3,6 +3,7 @@
 // bond (label, charge, atom number; order and style).
 // Anything the drawing tools set automatically can be changed here by hand.
 
+import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
@@ -450,6 +451,7 @@ export class StylePanel {
         const seg = document.createElement('div');
         seg.className = 'seg seg-align';
         seg.setAttribute('role', 'radiogroup');
+        radioGroup(seg);
         seg.setAttribute('aria-label', `${label}: alignment`);
         for (const how of ['left', 'center', 'right'] as const) {
           const b = document.createElement('button');
@@ -949,6 +951,7 @@ export class StylePanel {
     const seg = document.createElement('div');
     seg.className = 'seg';
     seg.setAttribute('role', 'radiogroup');
+    radioGroup(seg);
     seg.setAttribute('aria-label', 'Spin');
     for (const [v, text] of [['high', 'High Spin'], ['low', 'Low Spin']] as const) {
       const b = document.createElement('button');
@@ -2165,6 +2168,7 @@ export class StylePanel {
     const grid = document.createElement('div');
     grid.className = 'swatch-grid';
     grid.setAttribute('role', 'radiogroup');
+    radioGroup(grid);
     grid.setAttribute('aria-label', label);
     for (const [v, name] of PATTERN_PICKS) {
       const b = document.createElement('button');
@@ -2190,6 +2194,7 @@ export class StylePanel {
     const seg = document.createElement('div');
     seg.className = 'seg';
     seg.setAttribute('role', 'radiogroup');
+    radioGroup(seg);
     seg.setAttribute('aria-label', 'Dot density');
     for (const d of DOT_DENSITY) {
       const g = ring ? d.ring : d.gap;

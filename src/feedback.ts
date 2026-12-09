@@ -65,10 +65,22 @@ function firstWords(s: string, max = 60): string {
   return `${(sp > 30 ? cut.slice(0, sp) : cut).trimEnd()}…`;
 }
 
-/** The first `n` characters of `s`, without a half of a surrogate pair at the end (encodeURIComponent throws on one). */
+let graphemes: Intl.Segmenter | null | undefined;
+
+/**
+ * The first `n` UTF-16 code units of `s` or fewer, never cut in the middle of a character: where
+ * the browser can tell (Intl.Segmenter), not inside a character made of several, such as a family
+ * emoji joined with zero-width joiners or a letter with its accents; else not between the two
+ * halves of a surrogate pair (encodeURIComponent throws on one).
+ */
 export function cutAt(s: string, n: number): string {
+  if (s.length <= n) return s;
   const t = s.slice(0, n);
-  return /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t;
+  const half = /[\uD800-\uDBFF]$/.test(t) ? t.slice(0, -1) : t;
+  if (graphemes === undefined) graphemes = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+  const at = graphemes?.segment(s).containing(n)?.index;
+  // (a single character longer than `n`: cut as before, between whole code points)
+  return at === undefined || at === 0 ? half : s.slice(0, at);
 }
 
 /**
@@ -120,12 +132,17 @@ export function feedbackText(issue: Issue): string {
   return `${issue.title}\n\n${issue.body.replace(/\*\*(.+?)\*\*/g, '$1').replace(/^_(.*)_$/gm, '$1')}\n`;
 }
 
-/** The computer the program is running on, in a few words (from the browser's description of itself). */
-export function computerName(userAgent: string): string {
+/**
+ * The computer the program is running on, in a few words (from the browser's description of
+ * itself). `touchPoints` is navigator.maxTouchPoints: an iPad asking for desktop websites (Safari's
+ * default) describes itself as a Mac, and only its touch screen tells it apart.
+ */
+export function computerName(userAgent: string, touchPoints = 0): string {
   if (/Windows NT 10/.test(userAgent)) return 'Windows 10 or 11';
   if (/Windows/.test(userAgent)) return 'Windows';
   // (an iPhone or iPad says "like Mac OS X", so it is looked for before macOS)
   if (/iPhone|iPad|iPod/.test(userAgent)) return 'iOS';
+  if (/Macintosh/.test(userAgent) && touchPoints > 1) return 'iOS';
   if (/Mac OS X|Macintosh/.test(userAgent)) return 'macOS';
   if (/Android/.test(userAgent)) return 'Android';
   if (/Linux/.test(userAgent)) return 'Linux';

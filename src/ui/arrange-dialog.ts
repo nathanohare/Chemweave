@@ -2,6 +2,7 @@
 // the selected scheme out that way at once, so layouts can be tried one after another; Cancel
 // puts the scheme back as it was, Done keeps it (one Undo takes it back).
 
+import { radioGroup } from './radio-keys';
 import { addInfo, foldIntoInfo } from './info-tip';
 import { keepInRange } from './num-range';
 import type { ArrangeKind, ArrangeOptions } from '../chem/scheme-arrange';
@@ -58,6 +59,7 @@ export class ArrangeDialog {
     const grid = document.createElement('div');
     grid.className = 'arrange-grid';
     grid.setAttribute('role', 'radiogroup');
+    radioGroup(grid);
     grid.setAttribute('aria-label', 'Layout');
 
     // options

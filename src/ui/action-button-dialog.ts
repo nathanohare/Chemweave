@@ -2,6 +2,7 @@
 // show from the drop-down under it (each button starts with the action it usually has), or put a
 // whole navigation set (back, home, next) on the slide at once.
 
+import { radioGroup } from './radio-keys';
 import { foldIntoInfo } from './info-tip';
 import { GEOS, ACTION_LINKS, type GeoStep } from '../design/geo';
 import { SHOW_JUMPS, SHOW_TOOLS } from '../links';
@@ -68,6 +69,7 @@ export function askActionButton(slides: SlideChoice[], regions: SlideChoice[] = 
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     foldIntoInfo($('.ab-help'), $('h2'));
     const gallery = $<HTMLDivElement>('.ab-gallery');
+    radioGroup(gallery);
     const action = $<HTMLSelectElement>('select[name=action]');
     const slideSel = $<HTMLSelectElement>('select[name=slide]');
     const url = $<HTMLInputElement>('input[name=url]');
@@ -91,6 +93,7 @@ export function askActionButton(slides: SlideChoice[], regions: SlideChoice[] = 
     const defs = GEOS.filter((g) => g.group === 'Action buttons');
     const tiles: HTMLButtonElement[] = [];
     const looks = $<HTMLDivElement>('.ab-looks');
+    radioGroup(looks);
     const pick = (id: string) => {
       picked = id;
       for (const t of tiles) t.setAttribute('aria-checked', String(t.dataset.geo === id));

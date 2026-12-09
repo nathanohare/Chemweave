@@ -5,7 +5,7 @@
 // for updates), the copies stay and the next start offers to reopen them.
 
 import type { KeepStore } from './store';
-import { getText, putText, keyPart } from './store';
+import { getText, getChecked, putText, keyPart } from './store';
 
 /** When a file on disk last changed, and its size (to notice changes made elsewhere). */
 export interface FileStamp {
@@ -63,6 +63,33 @@ export interface Session {
   held?: boolean;
   /** It said it was stopping (a reload for a new version), so it is offered at once without locks too. */
   stopped?: boolean;
+  /**
+   * Its list of tabs couldn't be read, so it was made up from the copies in its folder (names and
+   * places are lost; each copy's kind is in its file name): 'none' when it had no list, or one that
+   * was read but isn't a list (damaged: a new list is written for it from the copies); 'unreadable'
+   * when it has one that couldn't be read just now (never written over: the read may work another
+   * time; that it was offered is kept beside it, in offered.json).
+   */
+  rebuilt?: 'none' | 'unreadable';
+}
+
+/** A recovery copy's file in a session's folder, as Recovery.copy names it: tab-<id>.<ext>. */
+const COPY_FILE = /^tab-(\d+)\.([a-z0-9]+)$/;
+
+/**
+ * A session made up from what its folder holds, for one whose list of tabs can't be read: one tab
+ * for each copy, named "Recovered 1.cdxml" and so on (its own name and file are in the list), or
+ * null when it holds no copies.
+ */
+export function rebuiltSession(session: string, files: { name: string; modified: number; folder: boolean }[], listThere: boolean): Session | null {
+  const copies = files.filter((f) => !f.folder && COPY_FILE.test(f.name)).sort((a, b) => a.modified - b.modified);
+  if (!copies.length) return null;
+  const tabs: CopiedTab[] = copies.map((f, i) => {
+    const [, id, ext] = COPY_FILE.exec(f.name)!;
+    return { id: Number(id), name: `Recovered ${i + 1}.${ext}`, mode: '', path: null, stamp: null, file: f.name, copied: f.modified };
+  });
+  const last = Math.max(...copies.map((f) => f.modified));
+  return { session, started: Math.min(...copies.map((f) => f.modified)), beat: last, tabs, rebuilt: listThere ? 'unreadable' : 'none' };
 }
 
 /** How often a running app says it is still running. */
@@ -72,6 +99,8 @@ export const STALE_MS = 4 * BEAT_MS;
 
 const FOLDER = 'recovery';
 const MANIFEST = 'session.json';
+/** Beside a list that couldn't be read: its copies were offered at a start already (Session.offered). */
+const OFFERED = 'offered.json';
 
 export function newSessionId(now = Date.now()): string {
   return now.toString(36) + '-' + Math.random().toString(36).slice(2, 8);
@@ -91,6 +120,9 @@ export function parseSession(text: string | null): Session | null {
   const locks = Array.isArray(o.locks) ? o.locks.filter((l): l is string => typeof l === 'string') : [];
   return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
 }
+
+/** A session as its list is written (a made-up one's list then holds the names it was given). */
+const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, ...rest } = s; return rest; };
 
 export class Recovery {
   private tabs = new Map<number, CopiedTab>();
@@ -301,7 +333,16 @@ export class Recovery {
       // a list that can't be read (a read that failed this once, or a session that stopped before
       // it wrote one) says nothing about the copies beside it: they stay until they are `days` old,
       // and all of it stays while the folder can't be listed
-      if (!s && (inside === null || (now - last <= days * 86_400_000 && inside!.some((f) => f.name !== MANIFEST)))) continue;
+      if (!s && inside === null) continue;
+      // (offered all the same, made up from the copies in its folder, rather than kept unseen until
+      // it is `days` old)
+      if (!s && now - last <= days * 86_400_000 && inside!.some((f) => f.name !== MANIFEST && f.name !== OFFERED)) {
+        const made = rebuiltSession(e.name, inside!, inside!.some((f) => f.name === MANIFEST) && !(await this.damaged(e.name)));
+        if (made?.rebuilt === 'unreadable' && inside!.some((f) => f.name === OFFERED)) made.offered = true;
+        if (made) out.push(made);
+        // (anything else in the folder, with no copy to offer, waits until it is `days` old)
+        continue;
+      }
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
         await this.store.remove(`${FOLDER}/${e.name}`);
         continue;
@@ -309,6 +350,15 @@ export class Recovery {
       out.push(s);
     }
     return out.sort((a, b) => b.beat - a.beat);
+  }
+
+  /**
+   * Whether a session's list, there but not a list, was read and is damaged (true), rather than
+   * couldn't be read just now (false: a store that can't tell the two apart says this too).
+   */
+  private async damaged(session: string): Promise<boolean> {
+    if (!this.store.getChecked) return false;
+    try { return !!(await getChecked(this.store, `${FOLDER}/${session}/${MANIFEST}`)); } catch { return false; }
   }
 
   /** A left-over copy's bytes. */
@@ -323,12 +373,17 @@ export class Recovery {
     if (!keep.length) { await this.store.remove(folder); return; }
     for (const f of files ?? []) await this.store.remove(`${folder}/${keyPart(f)}`);
     s.tabs = keep;
-    await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(s));
+    if (s.rebuilt !== 'unreadable') { await putText(this.store, `${folder}/${MANIFEST}`, JSON.stringify(withoutRebuilt(s))); return; }
+    // (a list that couldn't be read isn't written over: once no copy is left beside it, the folder goes)
+    const left = await this.store.list(folder).catch(() => null);
+    if (left && !left.some((f) => !f.folder && COPY_FILE.test(f.name))) await this.store.remove(folder);
   }
 
   /** Don't ask about this session when the app starts again (File > Versions and Recovery > Recover Unsaved Work still has it). */
   async markOffered(s: Session): Promise<void> {
     s.offered = true;
-    await putText(this.store, `${FOLDER}/${keyPart(s.session)}/${MANIFEST}`, JSON.stringify(s));
+    // (a list that is there but couldn't be read is never written over: that it was offered is kept beside it)
+    if (s.rebuilt === 'unreadable') { await putText(this.store, `${FOLDER}/${keyPart(s.session)}/${OFFERED}`, JSON.stringify({ offered: true })); return; }
+    await putText(this.store, `${FOLDER}/${keyPart(s.session)}/${MANIFEST}`, JSON.stringify(withoutRebuilt(s)));
   }
 }

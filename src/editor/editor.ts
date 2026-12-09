@@ -10,6 +10,7 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } 
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
+import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
 
@@ -1399,6 +1400,14 @@ export class Editor {
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     this.commitLabel();
+    // Control-click on a Mac is that system's right-click (dragPress; Ctrl+click elsewhere is a
+    // drawing modifier, as before): no click, drag or ink here, only the menu the contextmenu event
+    // that follows opens; on the text being typed, its spelling and chemistry menu, as a right-click
+    if (e.button === 0 && !dragPress(e)) {
+      const cap = this.captionEd;
+      if (cap && cap.hit(this.docPoint(e)) === 'text') cap.contextMenu(this.docPoint(e), e.clientX, e.clientY);
+      return;
+    }
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
     // Link Steps in Order: this click is the next structure or arrow of the sequence

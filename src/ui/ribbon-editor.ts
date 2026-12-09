@@ -7,7 +7,7 @@
 
 import { inserted, moved, type Pickable } from './toolboxes';
 import { addInfo, setInfo } from './info-tip';
-import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, OWN_GROUP_FULL, ownGroupRoom, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import { dragTile, inside } from './tile-drag';
 import { initials } from './toolbox-editor';
 import { htmlText } from './escape';
@@ -463,6 +463,7 @@ export class RibbonEditor {
           this.change((p) => { const n = this.setGroups(to, list, p); return { ...n, hiddenGroups: (n.hiddenGroups ?? []).filter((x) => x !== key) }; });
           this.say(`Moved ${this.describe(key).label} to the ${this.tabName(to)} tab.`);
         } else if (w.kind === 'at') {
+          if (from === null && this.group && !keys.includes(key) && !ownGroupRoom(keys)) { this.say(OWN_GROUP_FULL); this.draw(); return; }
           if (from === null) this.put(inserted(keys, key, w.at));
           else if (w.at !== from) this.put(moved(keys, from, w.at));
           else this.draw();
@@ -548,7 +549,14 @@ export class RibbonEditor {
     add.title = add.disabled ? (isGroup ? 'Go back to the tab to show it there' : 'Open a custom group first (New Group makes one)') : 'Put it at the end';
     add.setAttribute('aria-label', `${add.title}: ${it.label}`);
     add.addEventListener('pointerdown', (e) => e.stopPropagation());
-    const addIt = () => { this.put(inserted(this.keys(), it.key, this.keys().length)); this.say(`Put ${it.label} in.`); };
+    const addIt = () => {
+      // (no more than a group of your own keeps when the settings are read again; as for a drop, only
+      // in a group, and not for a command it holds already, which moves to the end)
+      const keys = this.keys();
+      if (this.group && !keys.includes(it.key) && !ownGroupRoom(keys)) { this.say(OWN_GROUP_FULL); return; }
+      this.put(inserted(this.keys(), it.key, this.keys().length));
+      this.say(`Put ${it.label} in.`);
+    };
     add.addEventListener('click', addIt);
     r.append(ic, name, add);
     r.addEventListener('pointerdown', (e) => this.press(e, it.key, null, r));

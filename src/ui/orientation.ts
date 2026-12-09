@@ -5,6 +5,7 @@
 
 import type { Rect } from '../geom';
 import { motionMs } from './motion';
+import { dragPress } from './drag-press';
 import {
   type OrientPrefs, type EdgeMark, NAV_SIZES, GRID_SPACING, GRID_ALPHA, TINT_ALPHA,
   gridStep, seenRect, inside, union, fitInto, edgeMarks,
@@ -215,7 +216,8 @@ export class Navigator {
   }
 
   private down(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    // (the main button only, and not Control-click on a Mac, that system's right-click)
+    if (!dragPress(e)) return;
     e.preventDefault();
     e.stopPropagation();
     this.el.setPointerCapture(e.pointerId);

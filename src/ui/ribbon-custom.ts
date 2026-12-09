@@ -3,6 +3,7 @@
 // or hidden, with groups of your own holding the commands you choose. Kept with the settings;
 // the ribbons in the page are rearranged to match when the program starts and on each change.
 
+import { cutAt } from '../feedback';
 import { commandIcon } from './command-icons';
 import { topMenuEntry } from './context-menu';
 import { cmdSel, cssEscape } from './escape';
@@ -46,13 +47,20 @@ const GROUP_ITEM = /^g:[\w-]{1,60} (?:cmd|sh|doc|sl-fmt|si|si-para|si-pv|si-tbl|
 /** (for the test that ITEM, GROUP_ITEM and ITEM_KINDS list the same kinds) */
 export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_ITEM };
 /** Every button that runs a command a ribbon can be customized with (see itemKey). */
+/** The most commands a group of your own holds (more are dropped when the settings are read, so none can be added past it). */
+export const OWN_GROUP_MAX = 60;
+/** Said when a command is added to a group of your own that is full. */
+export const OWN_GROUP_FULL = `This group is full: it holds ${OWN_GROUP_MAX} commands at most. Take one out first, or make a New Group.`;
+/** Whether a group of your own holding `items` has room for one more command. */
+export const ownGroupRoom = (items: readonly string[]): boolean => items.length < OWN_GROUP_MAX;
+
 export const ITEM_BUTTONS = ITEM_KINDS.map((k) => `button[data-${k}]`).join(', ');
 const camel = (k: string): string => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
 const strings = (v: unknown, ok: RegExp, max = 200): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ok.test(x)))].slice(0, max) : []);
 const names = (v: unknown, ok: RegExp): Record<string, string> => {
   const out: Record<string, string> = {};
-  if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, t] of Object.entries(v as Record<string, unknown>)) if (ok.test(k) && typeof t === 'string' && t.trim()) out[k] = t.trim().slice(0, 40);
+  if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, t] of Object.entries(v as Record<string, unknown>)) if (ok.test(k) && typeof t === 'string' && t.trim()) out[k] = cutAt(t.trim(), 40);
   return out;
 };
 
@@ -90,7 +98,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       for (const [id, g] of Object.entries(v.own as Record<string, unknown>)) {
         if (!/^[a-z0-9]{1,16}$/.test(id) || !g || typeof g !== 'object') continue;
         const { title, items } = g as Record<string, unknown>;
-        own[id] = { title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 40) : 'My Commands', items: strings(items, ITEM, 60) };
+        own[id] = { title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 40) : 'My Commands', items: strings(items, ITEM, OWN_GROUP_MAX) };
       }
       if (Object.keys(own).length) p.own = own;
     }

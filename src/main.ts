@@ -93,7 +93,7 @@ import { rGroupGrid, type RGroupRow } from './ui/rgroup-grid';
 import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
-import { engineDownText as engineDownTextOf } from './chem/engine-down';
+import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
 import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
@@ -112,8 +112,9 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
+import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
 import { WORKSPACE, folderOf, isWorkspaceFile } from './io/workspace-file';
@@ -121,7 +122,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -1419,7 +1420,8 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
       // File ▸ Open opens it (Save writes back to it, Recent Files, its own tab when it is open already;
       // an SI project file is never read whole here)
       if (dropOpensByPath(f.name, f.path, ws.opensByPath(f.name))) { await ws.openPath(f.path!); await loadOpened(); continue; }
-      const bytes = await f.read();
+      // (stamped before it is read, as File ▸ Open does)
+      const { bytes, stamp } = await readStamped(f.path, () => f.read());
       const mime = mayBePicture(f.name) ? pictureMime(f.name, bytes) : null;
       const act = fileDropAction(f.name, !!mime, where);
       // a crystal structure: into the crystal structure window, to turn and place
@@ -1435,7 +1437,7 @@ async function dropFiles(files: DroppedFile[], at: { x: number; y: number }): Pr
         if (!(await placeDrawingInside(bytes, mime!, spot))) placePicture(bytes, mime!, spot);
       }
       else {
-        await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined);
+        await ws.openBytes(bytes, f.name, f.path ? { kind: 'path', path: f.path } : undefined, f.name, stamp);
         await loadOpened();
       }
     } catch (err) {
@@ -1476,9 +1478,14 @@ async function cut(): Promise<void> {
   const left = notCopied(doc, took);
   for (const id of left) took.shapes.delete(id);
   const here = sameDrawing('The cut', 'done');
+  const kept = left.length ? ` ${left.length === 1 ? 'A ChemDraw picture that can\'t be shown here was left in place: it can\'t be copied.' : `${left.length} ChemDraw pictures that can't be shown here were left in place: they can't be copied.`}` : '';
   let msg: string;
   try {
-    msg = await copyDrawing(doc, took);
+    // (deleted only when there was something to copy, the clipboard took it and nothing cut changed while it was made;
+    // with nothing to copy, as when only ChemDraw pictures are selected, it says so, as it did before)
+    const got = await copyForCut(doc, took, () => copyDrawingTold(doc, took));
+    if (got.kept) { if (!here.left()) flash(got.kept === 'nothing' ? got.message + kept : CUT_KEPT_TEXT[got.kept], 6000); return; }
+    msg = got.message;
   } catch (err) {
     flash('Could not copy: ' + String(err));
     return;
@@ -1487,7 +1494,6 @@ async function cut(): Promise<void> {
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
   editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
   editor.deleteSelection();
-  const kept = left.length ? ` ${left.length === 1 ? 'A ChemDraw picture that can\'t be shown here was left in place: it can\'t be copied.' : `${left.length} ChemDraw pictures that can't be shown here were left in place: they can't be copied.`}` : '';
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
 
@@ -6936,7 +6942,7 @@ function startGuideDrag(d: Deck, view: SlideView, which: { axis: 'x' | 'y'; i: n
 // on the slide, a guide is picked up where nothing else is: a drag moves it, Ctrl+drag copies it
 renderer.overlay.addEventListener('pointerdown', (e) => {
   const d = deckNow();
-  if (e.button !== 0 || !d || ws.active.mode !== 'slides' || sorterOn || !d.settings.view?.showGuides || d.current?.canvas || editor.toolName !== 'select') return;
+  if (!dragPress(e) || !d || ws.active.mode !== 'slides' || sorterOn || !d.settings.view?.showGuides || d.current?.canvas || editor.toolName !== 'select') return;
   const { p, taken } = editor.pointAt(e);
   if (taken) return;
   const view = d.settings.view;
@@ -7955,7 +7961,7 @@ let tabDragged = false;
 /** A finger or pen is down on a tab (its long press is for dragging, not the right-click menu). */
 let tabPressing = false;
 function dragTab(e: PointerEvent, el: HTMLElement, t: Tab): void {
-  if (e.button !== 0 || (e.target as HTMLElement).closest('.tab-close')) return;
+  if (!dragPress(e) || (e.target as HTMLElement).closest('.tab-close')) return;
   tabDragged = false;
   tabPressing = e.pointerType !== 'mouse';
   const slack = e.pointerType === 'mouse' ? 6 : 10;
@@ -11104,6 +11110,7 @@ function loadDocMode(): Promise<DocumentMode> {
       editInPlace: (contents, p, done) => editCellStructure(contents, p.title, done, p.style ?? docStyle(), p),
       editDiagram: (contents) => documentDiagram(contents),
       copyDrawing: async (contents, style) => (await copyDrawing(structureDoc(contents, style), null)).replace(/^Copied the whole drawing/, 'Copied the structure'),
+      copyDrawingTold: async (contents, style) => { const got = await copyDrawingTold(structureDoc(contents, style), null); return { message: got.message.replace(/^Copied the whole drawing/, 'Copied the structure'), onClipboard: got.onClipboard }; },
       copiedOther: () => forgetCopy(),
       lastCopyStamp: () => lastCopyStamp(),
       copyPicture: (src, crop, turn, shown) => copyImage(src, crop, turn, shown),
@@ -11604,7 +11611,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     await (await siFiles()).discard(w).catch(() => {});
     return null;
   }
-  const st: SiFileState = { working: w, counter, stamp: opts.stamp ?? (file ? await stampOf({ kind: 'path', path: file }) : null), saving: null, notedDirty: false, discarded: false, autoPaused: false };
+  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false };
   // what opening changed (the Spectra section added) is part of what the file holds, unless it has unsaved changes already
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
@@ -12003,7 +12010,8 @@ async function recoverSiCopies(): Promise<void> {
   if (pick !== 'open') return;
   for (const o of offer) {
     const file = o.src.file && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, o.src.file!)) ? o.src.file : null;
-    await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp ?? null, suggest: o.src.file ? baseName(o.src.file) : undefined });
+    // (the stamp kept with the copy, null when none could be taken then: never one taken now, after the file may have changed)
+    await openSiWorking(o.w, file, { unsaved: true, recovered: true, stamp: o.src.stamp, suggest: o.src.file ? baseName(o.src.file) : undefined });
   }
 }
 
@@ -15586,7 +15594,7 @@ const feedback = new FeedbackDialog({
   copyText,
   about: () => ({
     Version: versionText || 'desktop app',
-    Computer: computerName(navigator.userAgent),
+    Computer: computerName(navigator.userAgent, navigator.maxTouchPoints ?? 0),
     Mode: ws.active.mode,
   }),
   pagePicture: () => {
@@ -17326,9 +17334,9 @@ async function findCasChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
   const { r: whole } = await weighed(f);
-  if (whole?.partial) { flash('Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.', 6000); return; }
-  const r = whole;
-  if (!r?.smiles) { flash('Couldn\'t read that structure to look it up.'); return; }
+  const problem = lookUpProblem(chem, whole);
+  if (problem) { flash(problem, 6000); return; }
+  const r = whole!;
   showAnalysisList();
   const got = await findCas(r.smiles, casStates.get(r.smiles)?.kind === 'none' || casStates.get(r.smiles)?.kind === 'error');
   $('#analysis-body .an-cas')?.scrollIntoView({ block: 'nearest' });
@@ -17360,9 +17368,9 @@ async function lookUpChosen(): Promise<void> {
   const f = chosenStructures()[0];
   if (!f) { flash(WHY.structure); return; }
   const { r: whole } = await weighed(f);
-  if (whole?.partial) { flash('Part of the structure is undefined (an R group or a list of elements), so there is no one compound to look up.', 6000); return; }
-  const r = whole;
-  if (!r?.smiles) { flash('Couldn\'t read that structure to look it up.'); return; }
+  const problem = lookUpProblem(chem, whole);
+  if (problem) { flash(problem, 6000); return; }
+  const r = whole!;
   showAnalysisList();
   await lookUpOnPubChem(r.smiles);
   $('#analysis-body .pubchem')?.scrollIntoView({ block: 'nearest' });
@@ -17631,7 +17639,12 @@ function saySelection(results: FragmentResult[]): void {
 
 let analysisHadSel = false, clearedAt = -1;
 async function runAnalysis(force: boolean): Promise<void> {
-  if (!chem.ready) return;
+  if (!chem.ready) {
+    // (an engine that failed for good never fills the panel in: it says why, rather than nothing)
+    const down = analysisDownText(chem);
+    if (down && showEngineDown($('#analysis-body'), down)) { analysisSeq++; lastAnalysis = null; analysisKey = ''; }
+    return;
+  }
   // Analyse the selected structures, or else the one last drawn on.
   let roots: number[] = [];
   // clearing the selection clears the panel, until something is drawn again
@@ -19457,7 +19470,7 @@ function withoutRetired(saved: ToolboxState): ToolboxState {
   const isTool = (n: string) => n.startsWith('cmd:') || ALL_TOOLS.has(n) || ownTemplates().some((t) => `tpl-${t.id}` === n);
   const ownFly = (n: string) => !!saved.ownFlyouts?.some((f) => f.id === n);
   const item = (k: string) => (k.startsWith('tool:') ? isTool(k.slice(5)) : k.startsWith('pal:') ? PALETTES.has(k.slice(4)) || ownFly(k.slice(4)) : true);
-  return withoutGoneItems(st, item, (pal, n) => (PALETTES.has(pal) || ownFly(pal)) && (pal === 'tpl-own' || isTool(n)));
+  return withoutGoneItems(st, item, (pal, n) => (PALETTES.has(pal) || ownFly(pal)) && (pal === 'tpl-own' || isTool(n)), (pal) => PALETTES.has(pal) || ownFly(pal));
 }
 
 function toolButton(name: string): HTMLButtonElement | null {

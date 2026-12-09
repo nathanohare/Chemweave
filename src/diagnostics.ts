@@ -7,6 +7,7 @@
 // ending it): each running app keeps a small marker file up to date, and a normal close deletes
 // it. A Rust panic is written to "diagnostics/panic-<time>.txt" by src-tauri/src/lib.rs.
 
+import { cutAt } from './feedback';
 import type { KeepStore } from './keep/store';
 import { getText, putText, keyPart } from './keep/store';
 import type { Feedback } from './feedback';
@@ -154,8 +155,8 @@ export class Diagnostics {
 
   /** Write something to the log. The same message again straight after only counts up. */
   record(level: LogLevel, message: string, detail?: string): LogEntry {
-    message = redact(message).slice(0, 2000);
-    detail = detail ? redact(detail).slice(0, 4000) : undefined;
+    message = cutAt(redact(message), 2000);
+    detail = detail ? cutAt(redact(detail), 4000) : undefined;
     const last = this.entries[this.entries.length - 1];
     let e: LogEntry;
     if (last && last.level === level && last.message === message && last.detail === detail) {
@@ -296,7 +297,7 @@ export function errorReport(d: Diagnostics, about: { entry?: LogEntry; closed?: 
   }
   const e = about.entry;
   const msg = (e?.message.split('\n')[0] ?? '').replace(/^(?:Uncaught )?Error:\s*/, '') || 'Error';
-  return { title: `Error: ${msg.length > 80 ? `${msg.slice(0, 79)}…` : msg}`, extra: d.reportText(2500, e) };
+  return { title: `Error: ${msg.length > 80 ? `${cutAt(msg, 79)}…` : msg}`, extra: d.reportText(2500, e) };
 }
 
 export interface CatchHost {

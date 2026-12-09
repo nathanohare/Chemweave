@@ -94,7 +94,7 @@ export const SYMBOL_TABLE: [string, string, string][] = [
   ['↙', 'south west arrow', 'arrows'],
   ['↖', 'north west arrow', 'arrows'],
   ['↻', 'clockwise open circle arrow', 'arrows'],
-  ['↺', 'counterclockwise open circle arrow counterclockwise', 'arrows'],
+  ['↺', 'counterclockwise open circle arrow', 'arrows'],
   ['⟳', 'clockwise gapped circle arrow', 'arrows'],
   ['⟲', 'counterclockwise gapped circle arrow', 'arrows'],
   ['↝', 'rightwards wave arrow', 'arrows'],
