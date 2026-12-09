@@ -35,7 +35,7 @@ const SYMBOL_NAMES: Record<string, string> = {
 /** How the text the bar works on looks now. */
 export interface TextBarState {
   style: rt.RunStyle;
-  align: Justify;
+  align?: Justify;
   list?: 'bullet' | 'number';
   /** Line spacing (1 = single). */
   line: number;
@@ -143,6 +143,8 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     b.title = title;
     b.setAttribute('aria-label', title);
     b.setAttribute('aria-pressed', 'false');
+    // (these two open a panel of their own: a ribbon group dropped down around them stays down)
+    if (id === 'spacing' || id === 'symbols') b.setAttribute('aria-haspopup', 'dialog');
     // keep the caret in the text while clicking
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', () => { on(); after(); });
