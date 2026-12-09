@@ -247,7 +247,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -3880,6 +3880,8 @@ interface StepSpecies {
   /** Its atoms on the drawing (none for conditions written as text). */
   atoms: number[];
   molblock?: string;
+  /** Its molfile as V3000 with the drawn and/or stereo groups, for an RXN file that needs them (Copy Reaction as RXN). */
+  molblockV3000?: string;
   formula?: string;
   charge?: number;
   mw?: number;
@@ -3992,7 +3994,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
@@ -4005,7 +4007,9 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     at.push(rows.length);
     mols.push({ molblock: engine.molblock, map: engine.map });
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock });
+    const group = new Set(w.atoms);
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock,
+      ...(v3000 ? { molblockV3000: toMolfile(doc, group, name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, enhanced: true, v3000: true }).molblock } : {}) });
   }
   const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
@@ -4395,7 +4399,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles');
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn');
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
   // be written safely is read all the same, and goes in as its molfile)
   const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
@@ -4413,9 +4417,16 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const shared = !rows.some((r) => r.asDrawnFailed);
   // (an RXN file's counts line has room for 999 molecules in each part of a reaction: more is said, not written over itself)
   let text: string;
-  try { text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared) : rxnBlock(parts((r) => r.molblock!)); } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
+  // (RXN V2000 has no and/or stereo groups: a step with any is written as RXN V3000, which has them, and the message says so;
+  // BIOVIA CTfile Formats, Rxnfile format V3000)
+  const groups = as === 'rxn' && rows.some((r) => r.molblockV3000?.includes('MDLV30/STERAC') || r.molblockV3000?.includes('MDLV30/STEREL'));
+  try {
+    text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared)
+      : groups ? rxnBlockV3000(parts((r) => r.molblockV3000!)) : rxnBlock(parts((r) => r.molblock!));
+  } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
-  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}` : `Copied the reaction as an RXN file.${left}`);
+  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
+    : groups ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold AND and OR stereo groups.${left}` : `Copied the reaction as an RXN file.${left}`);
 }
 
 /**

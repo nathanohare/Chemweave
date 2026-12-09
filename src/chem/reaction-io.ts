@@ -270,6 +270,57 @@ export function rxnBlock(parts: ReactionParts<string>, name = ''): string {
   return `$RXN\n${name}\n      Chemweave\n\n${counts}\n` + [...parts.reactants, ...parts.products, ...parts.agents].map(mol).join('');
 }
 
+const BEGIN_CTAB = 'M  V30 BEGIN CTAB', END_CTAB = 'M  V30 END CTAB';
+
+/** Does this molfile hold a V3000 connection table? */
+export const isV3000Molfile = (molblock: string): boolean => (molblock.split('\n')[3] ?? '').includes('V3000');
+
+/**
+ * An RXN V3000 file from V3000 molfiles (BIOVIA CTfile Formats, "Rxnfile format V3000"): after the
+ * `$RXN V3000` header and the counts line, each part's connection tables stand one after another
+ * between `BEGIN REACTANT` and `END REACTANT` (and PRODUCT, AGENT). Unlike V2000 it can hold what
+ * V2000 can't, the enhanced stereo collections (MDLV30/STERACn, MDLV30/STERELn) among them.
+ */
+export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
+  const ctab = (m: string): string[] => {
+    const lines = m.replace(/\r\n?/g, '\n').split('\n');
+    const from = lines.findIndex((l) => l.startsWith(BEGIN_CTAB)), to = lines.findIndex((l) => l.startsWith(END_CTAB));
+    if (!isV3000Molfile(m) || from < 0 || to < from) throw new Error('An RXN V3000 file is made of V3000 molfiles.');
+    return lines.slice(from, to + 1);
+  };
+  const block = (tag: string, ms: string[]) => (ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap(ctab), `M  V30 END ${tag}`] : []);
+  return ['$RXN V3000', name, '      Chemweave', '',
+    `M  V30 COUNTS ${parts.reactants.length} ${parts.products.length}${parts.agents.length ? ` ${parts.agents.length}` : ''}`,
+    ...block('REACTANT', parts.reactants), ...block('PRODUCT', parts.products), ...block('AGENT', parts.agents), 'M  END', ''].join('\n');
+}
+
+/** The molfiles (V3000) of an RXN V3000 file, or null when it can't be read. */
+function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | null {
+  const counts = lines.slice(at + 1).find((l) => l.startsWith('M  V30 COUNTS'));
+  if (!counts) return null;
+  const n = counts.slice('M  V30 COUNTS'.length).trim().split(/\s+/).map((x) => parseInt(x, 10));
+  if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
+  const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
+  let into: string[] | null = null;
+  for (let i = at + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith('M  V30 BEGIN REACTANT')) into = parts.reactants;
+    else if (l.startsWith('M  V30 BEGIN PRODUCT')) into = parts.products;
+    else if (l.startsWith('M  V30 BEGIN AGENT')) into = parts.agents;
+    else if (l.startsWith('M  V30 END REACTANT') || l.startsWith('M  V30 END PRODUCT') || l.startsWith('M  V30 END AGENT')) into = null;
+    else if (into && l.startsWith(BEGIN_CTAB)) {
+      let j = i;
+      while (j < lines.length && !lines[j].startsWith(END_CTAB)) j++;
+      if (j >= lines.length) return null;
+      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...lines.slice(i, j + 1), 'M  END', ''].join('\n'));
+      i = j;
+    }
+  }
+  // (every species the counts line names: a file cut short is not read as a smaller reaction)
+  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || parts.agents.length !== (n[2] || 0)) return null;
+  return parts;
+}
+
 /** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
 export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
@@ -278,11 +329,12 @@ export function rxnV2000Counts(counts: string): { nr: number; np: number; na: nu
   return { nr, np, na };
 }
 
-/** The molfiles of an RXN file (V2000), or null when it can't be read. */
+/** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   let i = lines.findIndex((l) => l.startsWith('$RXN'));
-  if (i < 0 || lines[i].includes('V3000')) return null;
+  if (i < 0) return null;
+  if (lines[i].includes('V3000')) return parseRxnV3000(lines, i);
   const counts = rxnV2000Counts(lines[i + 4] ?? '');
   if (!counts) return null;
   const { nr, np, na } = counts;
