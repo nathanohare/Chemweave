@@ -29,6 +29,7 @@ import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
 import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, queryNotes, readMolfile } from '../src/io/chem-formats';
+import { batchSummary } from '../src/io/batch-convert';
 import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
@@ -663,7 +664,7 @@ describe('Batch Convert writes nothing when every input failed', () => {
       pickFolder: async () => null, saveFileDialog: async () => ({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
       smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', uniqueName: () => 'x',
-      writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts,
+      writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts, batchSummary,
     });
     await batchConvert();
     expect(written).toHaveLength(0);

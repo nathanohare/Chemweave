@@ -157,7 +157,7 @@ const hfFields = (hf: NotesHF) => [
   { name: 'header', label: 'Header', value: hf.header, placeholder: 'Top left of every page', ...(hf.headerOff && hf.header.trim() ? { help: OFF_HELP } : {}) },
   { name: 'footer', label: 'Footer', value: hf.footer, placeholder: 'Bottom left of every page', ...(hf.footerOff && hf.footer.trim() ? { help: OFF_HELP } : {}) },
   { name: 'date', label: 'Date at the top right', value: String(hf.date), type: 'checkbox' as const },
-  { name: 'dateFormat', label: 'Date as', value: hf.dateFormat ?? 'datetime1', options: DATE_FORMATS.map((f) => ({ value: f.id, label: f.name })) },
+  { name: 'dateFormat', label: 'Date as', value: hf.dateFormat ?? 'datetime1', options: DATE_FORMATS.map((f) => ({ value: f.id, label: f.name })), disabledWhen: (v: Record<string, string>) => v.date !== 'true' },
   { name: 'pageNumbers', label: 'Page number at the bottom right', value: String(hf.pageNumbers), type: 'checkbox' as const },
 ];
 const hfOf = (v: Record<string, string>, was: NotesHF): NotesHF => {
@@ -172,17 +172,22 @@ const hfOf = (v: Record<string, string>, was: NotesHF): NotesHF => {
 export async function editNotesMaster(m: Master): Promise<Master | null> {
   const s: NotesPageSetup = m.notesPage ?? {};
   const hf = m.notesHF ?? defaultNotesHF();
+  const bodyFont = m.bodyFont || 'Arial';
+  const shownFont = s.font || bodyFont;
+  // a font typed in is kept, even the body font's own name; left as shown, the notes follow the body font
+  let fontEdited = false;
   const v = await ask('Notes Master', [
     { name: 'way', label: 'Page', value: s.landscape ? 'landscape' : 'portrait', options: [{ value: 'portrait', label: 'Portrait (7.5 × 10 in)' }, { value: 'landscape', label: 'Landscape (10 × 7.5 in)' }] },
     { name: 'slide', label: 'Slide picture', value: String(Math.round((s.slide ?? 0.42) * 100)), type: 'number', unit: '% of the page', help: 'How far down the page the slide\'s picture reaches; the notes fill the rest.' },
-    { name: 'font', label: 'Notes font', value: s.font ?? '', placeholder: `The slides' body font (${m.bodyFont})` },
+    { name: 'font', label: 'Notes font', value: shownFont, help: 'Leave blank to use the slides’ body font.' },
     { name: 'size', label: 'Notes size', value: String(s.size ?? 12), type: 'number', unit: 'pt' },
     ...hfFields(hf),
-  ], { ok: 'Apply', note: 'Notes pages show this way in View ▸ Notes Page and when printed (File ▸ Print ▸ Notes Pages). The header and footer are shared with handouts. Saved as PowerPoint\'s own notes master.' });
+  ], { ok: 'Apply', note: 'Notes pages show this way in View ▸ Notes Page and when printed (File ▸ Print ▸ Notes Pages). The header and footer are shared with handouts. Saved as PowerPoint\'s own notes master.', onInput: (vals) => { if (vals.font !== shownFont) fontEdited = true; } });
   if (!v) return null;
   const slide = Math.max(20, Math.min(75, Number(v.slide) || 42)) / 100;
   const size = Math.max(6, Math.min(48, Number(v.size) || 12));
-  const notesPage: NotesPageSetup = { ...(v.way === 'landscape' ? { landscape: true } : {}), ...(Math.abs(slide - 0.42) > 0.001 ? { slide } : {}), ...(v.font.trim() ? { font: v.font.trim() } : {}), ...(size !== 12 ? { size } : {}) };
+  const font = v.font.trim();
+  const notesPage: NotesPageSetup = { ...(v.way === 'landscape' ? { landscape: true } : {}), ...(Math.abs(slide - 0.42) > 0.001 ? { slide } : {}), ...(font && (s.font || fontEdited || font !== bodyFont) ? { font } : {}), ...(size !== 12 ? { size } : {}) };
   return { ...m, notesPage: Object.keys(notesPage).length ? notesPage : undefined, notesHF: hfOf(v, hf) };
 }
 

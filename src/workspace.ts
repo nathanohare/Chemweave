@@ -114,7 +114,8 @@ export interface WorkspaceHooks {
   /** Reading and writing sheet files (.xlsx, .csv, .sdf). */
   sheets: {
     read(bytes: Uint8Array, name: string): Promise<{ book: Workbook; warnings: string[] }>;
-    write(book: Workbook, name: string): Promise<Uint8Array | string>;
+    /** `notes`, when given, is told in sentences what the file couldn't keep (an SD file's structures). */
+    write(book: Workbook, name: string, notes?: string[]): Promise<Uint8Array | string>;
   };
   /** Reading and writing Word files. */
   documents: {
@@ -1128,11 +1129,12 @@ export class Workspace {
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
-      const data = await this.hooks.sheets.write(book, name);
+      const told: string[] = [];
+      const data = await this.hooks.sheets.write(book, name, told);
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : '') };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows
@@ -1146,7 +1148,10 @@ export class Workspace {
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    return ext === 'cdx' ? { data: cdxmlToCdx(text), type: CDX, note: '' } : { data: text, type: CDXML, note: '' };
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
+    const told: string[] = [];
+    const data = cdxmlToCdx(text, told);
+    return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
   }
 
   /** Said once per tab after a Word or PowerPoint save that holds structures. */

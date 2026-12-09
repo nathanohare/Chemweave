@@ -77,6 +77,34 @@ describe('sections', () => {
     expect(d.sections[1].name).toBe('Scope');
   });
 
+  it('Add Section cancelled leaves no section and no undo step; added and named, it is one step', () => {
+    const d = deck(4);
+    d.addSection(0, 'Intro');
+    const before = spans(d);
+    const length = d.historyLength;
+    const edits = d.edits;
+    d.addSection(2);
+    expect(d.dropStep(d.topStep)).toBe(true);
+    expect(spans(d)).toEqual(before);
+    expect(d.historyLength).toBe(length);
+    expect(d.canRedo()).toBe(false);
+    expect(d.edits).toBe(edits);
+    // a step that is not the newest is left alone
+    const old = d.topStep;
+    d.addSection(2);
+    expect(d.dropStep(old)).toBe(false);
+    d.undo();
+    // Add, then the name typed in the window: Undo takes both back at once
+    const len2 = d.historyLength;
+    const id = d.addSection(2);
+    d.renameSection(id, 'Scope');
+    d.joinSince(len2, 'Add Section');
+    expect(spans(d)).toEqual(['Intro:2', 'Scope:2']);
+    expect(d.historyLength).toBe(len2 + 1);
+    d.undo();
+    expect(spans(d)).toEqual(before);
+  });
+
   it('moves a section with all its slides as one step', () => {
     const d = deck(6);
     d.addSection(0, 'A');

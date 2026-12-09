@@ -101,4 +101,10 @@ describe('Tabs window', () => {
     button('Cancel').click();
     expect(await got).toBeNull();
   });
+  it('the stops list is as tall as its six rows, not cut by a set height', () => {
+    void editTabStops([]);
+    expect(q<HTMLSelectElement>('.tabs-list').size).toBe(6);
+    const rule = /^\.tabs-list \{[^}]*\}/m.exec(readFileSync(join(__dirname, '..', 'src/app.css'), 'utf8'))![0];
+    expect(rule).not.toMatch(/(^|[ ;{])(min-|max-)?height:/);
+  });
 });

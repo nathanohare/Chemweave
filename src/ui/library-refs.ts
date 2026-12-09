@@ -119,6 +119,7 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   const picked = (): LibReference[] => ctx.picked().map((r) => lib.now.references.find((x) => x.id === r.id)).filter((x): x is LibReference => !!x);
   const pdfOpen = button('Open PDF', 'Open the PDF of the reference selected', () => void openPdf());
   const pdfAttach = button('Attach PDF…', 'Keep a PDF with the reference selected (in your library\'s folder)', () => void attachPdf());
+  const tagButton = button('Tags and Collections…', 'Give the references selected tags, and put them in collections', () => void tagAndFile());
 
   const update = () => {
     const data = lib.now;
@@ -134,6 +135,11 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     const p = picked();
     pdfOpen.disabled = !(p.length === 1 && p[0].pdf);
     pdfAttach.disabled = p.length !== 1;
+    tagButton.disabled = !p.length;
+    tagButton.title = p.length ? 'Give the selected references tags and collections' : 'Select references to tag or add to collections.';
+    pdfAttach.title = p.length === 1 ? 'Keep a PDF with the selected reference' : 'Select one reference to attach a PDF.';
+    pdfOpen.title = p.length !== 1 ? 'Select one reference to open its PDF.'
+      : !p[0].pdf ? 'The selected reference has no PDF.' : 'Open the selected reference’s PDF.';
     problem.textContent = lib.problem;
     problem.hidden = !lib.problem;
   };
@@ -278,13 +284,13 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
   };
 
   const panel = el('div', { className: 'refs-library' },
-    el('div', { className: 'refs-filter' }, el('span', { textContent: 'Show' }), colSel, tagSel,
-      button('Collections…', 'Make, rename, nest or delete collections', () => void manageCollections())),
+    el('div', { className: 'refs-filter' }, el('span', { textContent: 'Show' }), colSel, tagSel),
     el('div', { className: 'refs-library-tools' },
-      button('Tags and Collections…', 'Give the references selected tags, and put them in collections', () => void tagAndFile()),
-      pdfAttach, pdfOpen,
-      button('Sync with Zotero…', 'Bring your Zotero library\'s references, tags and collections in (Zotero\'s web API)', () => void zotero()),
-      button('Library Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void host.location())),
+      tagButton, pdfAttach, pdfOpen,
+      el('details', { className: 'compact-actions' }, el('summary', { textContent: 'Library Options' }),
+        button('Collections…', 'Make, rename, nest or delete collections', () => void manageCollections()),
+        button('Sync with Zotero…', 'Bring your Zotero library\'s references, tags and collections in (Zotero\'s web API)', () => void zotero()),
+        button('Library Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void host.location()))),
     problem);
   update();
   return { el: panel, update };

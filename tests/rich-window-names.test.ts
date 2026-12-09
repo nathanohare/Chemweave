@@ -22,6 +22,25 @@ afterEach(() => { for (const d of document.querySelectorAll('dialog')) d.remove(
 const captionsOf = (doc: Doc) => [...doc.captions.values()].map((c) => c.runs);
 
 describe('TLC Plate window', () => {
+  it('identifies each delete control and explains what the formatting bar applies to', async () => {
+    const d: PlateData = { ...newPlate('tlc', 14.4), lanes: [
+      { label: 'A', marks: '0.5, 0.3' },
+      { label: 'B', marks: '0.5' },
+    ] };
+    const got = askPlate('tlc', d, 14.4);
+    const dlg = document.querySelector('dialog.plate-dialog')!;
+    const lane = dlg.querySelector<HTMLButtonElement>('[title="Delete lane 1"]')!;
+    const spot = dlg.querySelector<HTMLButtonElement>('[title="Delete lane 1 spot 2"]')!;
+    expect(lane.getAttribute('aria-label')).toBe(lane.title);
+    expect(spot.getAttribute('aria-label')).toBe(spot.title);
+    expect(lane.closest('.plate-lane-box')?.querySelector('.plate-name')).toBeTruthy();
+    expect(spot.closest('.plate-spot-box')?.querySelector('.plate-desc')).toBeTruthy();
+    expect(dlg.querySelector<HTMLElement>('.plate-format-label .info-icon')!.dataset.tip).toContain('lane name or the eluent');
+    spot.click();
+    dlg.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect((await got)!.lanes.map((l) => l.marks)).toEqual(['0.5', '0.5']);
+  });
+
   it('shows lane names and the eluent in rich boxes with a formatting bar, and keeps their looks', async () => {
     const d: PlateData = { ...newPlate('tlc', 14.4), lanes: [{ label: 'SM', marks: '0.5', labelRich: [{ text: 'SM', bold: true }] }], note: 'CH2Cl2', noteRich: [{ text: 'CH' }, { text: '2', sub: true }, { text: 'Cl' }, { text: '2', sub: true }] };
     const got = askPlate('tlc', d, 14.4);
