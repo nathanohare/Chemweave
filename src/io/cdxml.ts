@@ -320,6 +320,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const pictureBudget = unpackBudget();
   /** Frames' drawings with the texts they drew as written (see takeFrameTexts). */
   const frameTexts = new Map<number, string[]>();
+  /** Torsional energy charts whose name is as saved (TORSION_NAMED): not renamed from the old name. */
+  const namedCharts = new Set<number>();
   /** Chiral flags kept inside a structure's fragment, as ChemDraw keeps them: the flag and the fragment. */
   const flagHomes: [number, Element][] = [];
 
@@ -1540,6 +1542,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             // the group's box as saved: in the tag, or (older files) an attribute of ours
             const savedBox = typeof saved?.savedBox === 'string' ? saved.savedBox : null;
             if (saved) delete saved.savedBox;
+            // (a torsional energy chart saved since charts had that name: its name is as it was saved)
+            const named = (saved as Record<string, unknown> | null)?.[TORSION_NAMED] === true;
+            if (saved) delete (saved as Record<string, unknown>)[TORSION_NAMED];
             if (saved) saved = geoFromTag(saved);
             const bb = pts(ch.getAttribute('BoundingBox'));
             // what we wrote natively beside it: moved in ChemDraw (every point by the same offset) moves
@@ -1579,6 +1584,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
                 const { dx, dy } = move;
                 doc.updateShape(sh.id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
               }
+              if (named) namedCharts.add(sh.id);
               from('s', sh.id, ch);
               stats.shapes++;
               break;
@@ -1859,7 +1865,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
   // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
-  renameOldTorsionCharts(doc.shapes.values());
+  renameOldTorsionCharts([...doc.shapes.values()].filter((s) => !namedCharts.has(s.id)));
   const orig = new Map<string, Entity>();
   // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
   const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };
@@ -2381,6 +2387,11 @@ export const BOND_LOOK_TAG = 'Chem Illustrator bond look';
 export const TURN_TAG = 'Chem Illustrator turn';
 /** The tag on the group that draws a design shape in ChemDraw: the shape as it is here. */
 export const GEO_TAG = 'Chem Illustrator shape';
+/**
+ * Written in a torsional energy chart's GEO_TAG by versions that call it a chart: such a file's name
+ * is the one chosen (an older file's "Torsional energy diagram" is renamed as it is read).
+ */
+export const TORSION_NAMED = 'torsionNamed';
 
 /** Two colours further apart than ChemDraw's rounding of a colour table can make them. */
 function colorsFar(a: string, b: string): boolean {

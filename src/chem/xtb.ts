@@ -8,7 +8,10 @@ import type { Conformer, Model3d } from './model3d-build';
 import { withPopulations } from './conformer-rank';
 import { chargeAndMultiplicity, xyzFile } from './qm-input';
 
-/** kcal/mol per hartree. */
+/**
+ * kcal/mol per hartree: CODATA 2018's 2625.4996394799 kJ/mol over the thermochemical calorie (4.184 J),
+ * as the energy diagram's hartree factors (HARTREE in chem/qm-output.ts, where the values are cited).
+ */
 export const KCAL_PER_HARTREE = 627.509474;
 
 /** ALPB solvents xtb knows, as it spells them. */
