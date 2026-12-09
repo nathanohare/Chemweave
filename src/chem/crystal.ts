@@ -118,6 +118,8 @@ export interface GrownAtom {
   u: M3;
   anisotropic: boolean;
   part: string;
+  /** Its site's occupancy (_atom_site_occupancy), 1 when the file gives none. */
+  occupancy: number;
   molecule: number;
   /** The asymmetric unit's own atom (not a copy): the one labelled. */
   own: boolean;
@@ -301,7 +303,7 @@ export function grow(s: Structure): Grown {
     if (placed.length >= MAX_ATOMS) return null;
     const rc = mmul(mmul(s.orth, ops[op][0]), orthInv);
     const at = s.atoms[i];
-    placed.push({ site: i, label: at.label, element: at.element, xyz: mvec(s.orth, f), u: mmul(mmul(rc, at.u), mT(rc)), anisotropic: at.anisotropic, part: at.part, molecule: 0, own: false });
+    placed.push({ site: i, label: at.label, element: at.element, xyz: mvec(s.orth, f), u: mmul(mmul(rc, at.u), mT(rc)), anisotropic: at.anisotropic, part: at.part, occupancy: at.occupancy, molecule: 0, own: false });
     where.set(k, placed.length - 1);
     return placed.length - 1;
   };

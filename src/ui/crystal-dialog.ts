@@ -168,7 +168,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         box.append(l);
       };
       if (mols.length > 1) for (const m of mols) {
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m).map((a) => a.el))}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m))}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
         });
       }
@@ -471,10 +471,35 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
   });
 }
 
-/** A molecule's formula for the list of what is shown (Hill order). */
-function formulaOf(els: string[]): string {
+/**
+ * A molecule's formula for the list of what is shown (Hill order), counting what is really there once.
+ *
+ * Each atom counts as much as its site is occupied, and the sums are rounded (CIF core dictionary,
+ * _atom_site_occupancy: "the fraction of the atom type present at this site"). So the alternate positions of a
+ * disordered atom (parts 1 and 2 of _atom_site_disorder_group, occupancies 0.6 and 0.4) count once together, every
+ * disordered region of a molecule counts (parts 1 and 2, then 3 and 4), and a molecule disordered about a special
+ * position (a negative part, whose copy made by symmetry is the other orientation, each half occupied) counts once.
+ *
+ * A figure made before occupancies were kept has none on its disordered atoms. Then, as the dictionary gives no
+ * other way to tell the alternatives apart (_atom_site_disorder_assembly isn't kept either), the atoms with no
+ * part, those of a negative part (all of them: they aren't an alternative to parts 1 and 2), and those of the
+ * lowest positive part (in number order: 9 before 10) are counted: one region's alternatives once, though a
+ * second region's are then left out. A heavy hydrogen (D) is counted as H here, as it was before (left as it
+ * was: whether to show D separately is for the maintainer to decide).
+ */
+export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]): string {
+  const grouped = (p: string | undefined): p is string => !!p && p !== '0';
+  const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
+  const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
   const n = new Map<string, number>();
-  for (const e of els) n.set(e === 'D' ? 'H' : e, (n.get(e === 'D' ? 'H' : e) ?? 0) + 1);
+  for (const a of atoms) {
+    let w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
+    if (old && grouped(a.part)) { const k = Number(a.part); w = Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    const e = a.el === 'D' ? 'H' : a.el;
+    n.set(e, (n.get(e) ?? 0) + w);
+  }
+  // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
+  for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
   const order = [...n.keys()].sort((a, b) => (n.has('C') ? (a === 'C' ? -1 : b === 'C' ? 1 : a === 'H' ? -1 : b === 'H' ? 1 : 0) : 0) || a.localeCompare(b));
   return order.map((e) => e + (n.get(e)! > 1 ? n.get(e) : '')).join('');
 }

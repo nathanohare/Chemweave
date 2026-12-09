@@ -11,6 +11,7 @@ import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundShapeField } from './clip-check';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
@@ -2412,6 +2413,7 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
     }
     const want = GEO_KINDS[k];
     if (want && (typeof v !== want || (want === 'number' && !Number.isFinite(v as number)))) continue;
+    if (!soundShapeField(k, v)) continue;
     if (k === 'poly' && !(Array.isArray(v) && v.every((p) => p && typeof p.x === 'number' && typeof p.y === 'number'))) continue;
     out[k] = v;
   }

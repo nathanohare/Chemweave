@@ -107,6 +107,9 @@ async function downloadReader(): Promise<boolean> {
     return true;
   } catch (e) {
     if (cancelled) return false;
+    // (the progress window closed first: `finally` runs only after the error window is answered, which would leave it open behind)
+    d.close();
+    d.remove();
     await ask('Import Structures', [], { noCancel: true, note: 'The structure reader could not be downloaded: ' + (e instanceof Error ? e.message : String(e)) });
     return false;
   } finally {

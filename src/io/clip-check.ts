@@ -318,6 +318,30 @@ export function soundContents(c: unknown): Contents | null {
   return got as unknown as Contents;
 }
 
+/** The parts of a shape's effect fields that must be there to draw it (a glow without its colour would stop the drawing painting); the others may be left out, as the drawing code takes a missing size or opacity as none. */
+const SHAPE_FX_NEEDS: Record<string, string[]> = { glow: ['color'], bevel: [], reflection: [], picFill: ['src'], math: ['tex'] };
+/** A shape's colours, and the fields holding a colour of their own (`color` inside them): each drawn from #rrggbb, as a fill tag's are (fillExtras). */
+const SHAPE_COLOURS = new Set(['color', 'fill2', 'fillColor', 'patternColor', 'shadowColor']);
+const HOLDS_COLOUR = new Set(['glow', 'math', 'repeatLook']);
+const hexColour = (v: unknown) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
+/**
+ * Whether one field of a shape read from a file's tag is sound: of the type and range a new shape's is (the specimen
+ * the clipboard check uses), each colour #rrggbb ("red" would be drawn black: the drawing code reads the digits), and
+ * an effect's needed parts there (a hand-edited file could leave a glow without its colour). A field the specimen
+ * doesn't know is kept, as on a paste. `pattern` is kept whatever its word: one this program has no fill for (a
+ * PowerPoint preset carried in a Format Favorite) draws as no pattern, and is saved back as it was read.
+ */
+export function soundShapeField(key: string, v: unknown): boolean {
+  if (!own(shape, key)) return true;
+  if (key === 'pattern') return typeof v === 'string';
+  if (SHAPE_COLOURS.has(key) && !hexColour(v)) return false;
+  if (!fits(v, (shape as Record<string, Spec>)[key], key, 0)) return false;
+  if (HOLDS_COLOUR.has(key) && obj(v) && v.color !== undefined && !hexColour(v.color)) return false;
+  const need = SHAPE_FX_NEEDS[key];
+  return !need || (obj(v) && needs(v, need));
+}
+
 /**
  * Whether a chart's box (a document picture's chart, ChartBox) is sound: its chart and its data
  * sheet's cells there, and every value of the kind a new chart's is, as a canvas chart is checked.

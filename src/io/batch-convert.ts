@@ -11,7 +11,7 @@ import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
-import { addQueryCounts, chemFormatOf, molfileToSave, readScene, sceneToDoc, type QueryCounts } from './chem-formats';
+import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
@@ -200,8 +200,9 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
  * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
  * `notes`: given what had to change for the format to hold the drawing (a CDX file's positions, for one).
+ * `mols`: given each molfile written, so what it holds differently from the drawing can be said (molNoteSentences).
  */
-export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void, notes?: string[]): Promise<Uint8Array | string | null> {
+export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat, 'smi'>, dpi = 300, keep = false, missed?: (n: number) => void, notes?: string[], mols?: MolNoteSource[]): Promise<Uint8Array | string | null> {
   const d = it.doc;
   // (a drawing with a cropped picture is left out of the picture: it keeps the picture whole)
   const own = () => { const part = embedDrawingOf(d); if (holdsCroppedPicture(part)) return null; const t = writeCdxml(part, { name: `${it.name}.cdxml`, own: true }); return fitsInside(t) ? t : null; };
@@ -211,7 +212,12 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
     case 'cdxml': return writeCdxml(d);
     case 'cdx': return cdxmlToCdx(writeCdxml(d, { cdx: true }), notes);
     // (as Save As MOL writes it)
-    case 'mol': return d.atoms.size ? molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) }).molblock : null;
+    case 'mol': {
+      if (!d.atoms.size) return null;
+      const ex = molfileToSave(d, [...d.atoms.keys()], it.name, { species: allSpecies(d) });
+      mols?.push(ex);
+      return ex.molblock;
+    }
     case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)
@@ -238,4 +244,36 @@ export async function smilesLine(it: BatchItem, deps: BatchDeps): Promise<string
   if (unknownLabels.length) return null;
   const smi = await deps.molToSmiles(molblock).catch(() => null);
   return smi ? `${smi}\t${it.name}` : null;
+}
+
+/** What Batch Convert counted, for the message when it is done. */
+export interface BatchTally {
+  /** The structures converted, and where they went (a zip's, a SMILES file's or a folder's name). */
+  done: number;
+  where: string;
+  format: BatchFormat;
+  failed: number;
+  empty: number;
+  flatFailed: number;
+  missedPictures: number;
+  /** Atoms left out because the file gave them no place (no coordinates). */
+  leftOut: number;
+  /** What had to change for the format to hold a drawing, with how many structures it happened to. */
+  changed: Map<string, number>;
+  /** Each molfile written (format 'mol'). */
+  mols: MolNoteSource[];
+  query: QueryCounts;
+}
+
+/** The message after Batch Convert: what was converted, and what was missed or written differently, in sentences; `notes` when there is more than the count to read. */
+export function batchSummary(t: BatchTally): { text: string; notes: boolean } {
+  const { failed, empty, flatFailed, missedPictures, leftOut } = t;
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
+    leftOut ? `${leftOut} atom${leftOut === 1 ? '' : 's'} with no place in the file (no coordinates) ${leftOut === 1 ? 'was' : 'were'} left out` : '',
+    ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...queryNotes(t.query)].filter(Boolean).join('; ');
+  // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)
+  if (!t.done) return { text: `Nothing was converted${notes ? ` (${notes})` : ''}, so no file was saved.`, notes: true };
+  // (what the molfiles hold differently from the drawings: sentences after it, counted in structures as the first one is)
+  const mol = molNoteSentences(t.mols);
+  return { text: `Converted ${t.done} structure${t.done === 1 ? '' : 's'} into ${t.where}${notes ? ` (${notes})` : ''}.${mol.length ? ` ${mol.join(' ')}` : ''}`, notes: !!notes || mol.length > 0 };
 }
