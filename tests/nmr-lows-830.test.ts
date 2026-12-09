@@ -693,6 +693,22 @@ describe('SI Project', () => {
     const ws = allWarnings(p, c, p.idReport(), null);
     expect(ws.some((w) => w.check === 'impurity' && w.message.includes('7.26'))).toBe(true);
   });
+  it('a report with no id and one whose id is "0" keep their warnings apart; a lone report with no id keeps SI Assistant\'s key', async () => {
+    // (CHCl3 at δ 7.26, as above)
+    const { p } = await openProject();
+    const c = p.compounds[0];
+    c.data.fields = [{ key: 'nmr' }];
+    c.data.values = { nmr: [
+      { nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H)' },
+      { id: '0', nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 2.17 (s, 3H)' },
+    ] };
+    const keys = allWarnings(p, c, p.idReport(), null).filter((w) => w.check === 'impurity' && w.message.includes('7.26')).map((w) => w.key);
+    expect(keys).toHaveLength(2);
+    expect(new Set(keys).size).toBe(2);
+    // (with no report whose id is "0", the place is the key, as SI Assistant writes it)
+    c.data.values = { nmr: [{ nucleus: '1H', text: '1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H)' }] };
+    expect(allWarnings(p, c, p.idReport(), null).find((w) => w.check === 'impurity')!.key).toBe('impurity:0:7.26');
+  });
   it('a decimal integration of 10 or more is no coupling constant', () => {
     expect(couplings('7.20 (m, J = 7.0 Hz, 21.5H)').map((c) => c.value)).toEqual([7]);
     // (and the usual lists still read)
