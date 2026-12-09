@@ -710,8 +710,11 @@ export function gaussianTheory(route: string): string {
   let solv = '';
   if (scrf !== null) {
     const model = /\bsmd\b/i.test(scrf) ? 'SMD' : /\bcpcm\b/i.test(scrf) ? 'CPCM' : 'PCM';
-    const s = /solvent\s*=\s*([^,)\s]+)/i.exec(scrf)?.[1] ?? 'water';
-    solv = `${model}(${solventName(s)})`;
+    const s = /solvent\s*=\s*([^,)\s]+)/i.exec(scrf)?.[1];
+    // scrf=check takes the model and solvent from the checkpoint file and scrf=read from the input
+    // after the molecule, so neither is water unless it says so: the model named, if one is
+    if (s === undefined && /\b(?:check|read)\b/i.test(scrf)) solv = /\b(?:smd|cpcm|iefpcm|pcm)\b/i.test(scrf) ? model : '';
+    else solv = `${model}(${solventName(s ?? 'water')})`;
   }
   return [method && basis ? `${method}/${basis}` : method, solv].filter(Boolean).join(', ');
 }
@@ -809,6 +812,8 @@ function orcaLevel(input: string[]): OrcaLevel {
     if (/^d4$/.test(l)) { disp = '-D4'; continue; }
     const s = /^c?pcm\((.+)\)$/.exec(l) ?? /^smd\((.+)\)$/.exec(l);
     if (s) { solv = `${l.startsWith('smd') ? 'SMD' : 'CPCM'}(${solventName(s[1])})`; continue; }
+    // a bare ! CPCM or ! SMD names the model only (its solvent, if any, is in a %cpcm block)
+    if (/^(c?pcm|smd)$/.test(l)) { if (!solv) solv = l === 'smd' ? 'SMD' : 'CPCM'; continue; }
     if (/^(def2|ma-def2|(aug-)?cc-p|6-31|6-311|sto-|pcseg|x2c-|sarc)/.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }

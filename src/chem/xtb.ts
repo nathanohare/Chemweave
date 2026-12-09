@@ -23,6 +23,8 @@ export interface XtbOptions {
   opt: boolean;
   /** How many of the lowest conformers to refine. */
   count: number;
+  /** Spin multiplicity (2S+1) to run at; left out, the lowest for the electron count (1 or 2). */
+  multiplicity?: number;
 }
 
 export const DEFAULT_XTB: XtbOptions = { exe: 'xtb', solvent: '', opt: true, count: 5 };
@@ -53,7 +55,9 @@ export function readXyz(text: string, m: Model3d): number[] | null {
  * gives the conformers refined so far (the model itself if none were).
  */
 export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner, progress?: (done: number, total: number) => void, stopped?: () => boolean): Promise<Model3d> {
-  const { charge, multiplicity } = chargeAndMultiplicity(m);
+  const { charge, multiplicity: lowest } = chargeAndMultiplicity(m);
+  // (a multiplicity chosen, such as 3 for a triplet carbene or O2, over the lowest one)
+  const multiplicity = opts.multiplicity !== undefined && Number.isInteger(opts.multiplicity) && opts.multiplicity >= 1 ? opts.multiplicity : lowest;
   const n = Math.max(1, Math.min(opts.count, m.conformers.length));
   const out: Conformer[] = [];
   for (let k = 0; k < n; k++) {

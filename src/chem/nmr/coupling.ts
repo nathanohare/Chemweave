@@ -123,6 +123,8 @@ export function predictCouplings(g: JGraph): Coupling[] {
       // H-C(p)...C(q)-H through x (meta in rings)
       const a = p.n, b = q.n;
       if (!at[a].h || !at[b].h || !isC(a) || !isC(b)) continue;
+      // (two carbons bonded to each other as well, as in cyclopropene, already have their 3-bond coupling)
+      if (nbs[a].some((y) => y.n === b)) continue;
       if (at[a].arom && at[b].arom && at[x].arom) {
         const r = ring.atom[x];
         const nextToN = (y: number) => nbs[y].some((z) => at[z.n].arom && at[z.n].el === 'N');

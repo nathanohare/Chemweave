@@ -216,7 +216,8 @@ export class KnowledgeBaseWindow {
   private structureText: string | null = null;
   /** Builds more rows of the table showing (as it is scrolled down). */
   private moreRows: ((n?: number) => void) | null = null;
-  private loaded = false;
+  /** The big and imported tables being added (or added): a second Open waits for the same one, not a partial list. */
+  private loading: Promise<void> | null = null;
   /** The PubChem compound a CAS number typed belongs to, for rows that carry no CAS number. */
   private casCid: number | null = null;
   /** The Draw window, while it is open, and its box (where the drawing tools work). */
@@ -244,7 +245,7 @@ export class KnowledgeBaseWindow {
   get isOpen(): boolean { return !!this.d; }
 
   async open(query = ''): Promise<void> {
-    if (!this.loaded) await this.loadImported();
+    await (this.loading ??= this.loadImported());
     if (this.d) { if (query) { this.search.value = query; this.searchChanged(); } this.search.focus(); return; }
     // a new window starts with an empty search: nothing is left of the last one's structure or CAS search
     this.searchToken++;
@@ -335,7 +336,6 @@ export class KnowledgeBaseWindow {
   get allTables(): KbTable[] { return this.tables; }
 
   private async loadImported(): Promise<void> {
-    this.loaded = true;
     // the big built-in tables go before the glossary, which stays last of the built-in ones
     for (const later of LATER_TABLES) {
       try {
@@ -877,11 +877,8 @@ export class KnowledgeBaseWindow {
         button('Expand All', 'Expand all groups', () => all(false))));
     }
     this.filters.hidden = !this.filters.childElementCount;
-    let rows = this.matches(t);
-    const sortCol = this.sort && t.columns.find((c) => c.key === this.sort!.key);
-    // a structure search (not on a table read whole) keeps the same compound above the ones containing it, each sorted
+    const rows = this.sortedMatches(t);
     const structure = !!this.queryCanon && !t.noSearch;
-    if (sortCol) rows = structure ? [...sortRows(rows.filter((m) => m.same), sortCol, this.sort!.down), ...sortRows(rows.filter((m) => !m.same), sortCol, this.sort!.down)] : sortRows(rows, sortCol, this.sort!.down);
     const id = layoutId(t);
     // compact rows: no picture column (the structure shows beside the name instead)
     const cols = this.shownColumns(t, t.columns, id).filter((c) => !(this.compact && c.picture));
@@ -1133,9 +1130,22 @@ export class KnowledgeBaseWindow {
     });
   }
 
+  /** The rows a table shows, in the order shown (sorted by the column clicked). */
+  private sortedMatches(t: KbTable): RowMatch[] {
+    const rows = this.matches(t);
+    const sortCol = this.sort && t.columns.find((c) => c.key === this.sort!.key);
+    if (!sortCol) return rows;
+    // a structure search (not on a table read whole) keeps the same compound above the ones containing it, each sorted
+    const structure = !!this.queryCanon && !t.noSearch;
+    return structure ? [...sortRows(rows.filter((m) => m.same), sortCol, this.sort!.down), ...sortRows(rows.filter((m) => !m.same), sortCol, this.sort!.down)] : sortRows(rows, sortCol, this.sort!.down);
+  }
+
   private async copy(): Promise<void> {
-    const rows = this.matches(this.current);
-    await this.host.copyText(tableTsv(this.current, rows));
+    const t = this.current;
+    // the rows in the order shown and the columns in the order the user put them (Look up left out)
+    const rows = this.sortedMatches(t);
+    const order = (columns: KbColumn[], part?: string) => this.shownColumns({ ...t, columns, parts: undefined }, columns, layoutId(t, part)).filter((c) => c !== LOOK_UP);
+    await this.host.copyText(tableTsv(t, rows, order));
     this.host.flash(`Copied ${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}: paste into a sheet or a table.`);
   }
 

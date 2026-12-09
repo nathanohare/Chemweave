@@ -683,6 +683,9 @@ export class LabCalculatorPane {
       const lim = read(limiting);
       if (lim && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
+      } else if (!lim && !equivTyped && document.activeElement !== equiv.input) {
+        // (equivalents worked out from a limiting amount that is now cleared are no longer true)
+        write(equiv, undefined);
       }
       aNote.textContent = '';
       aNote.hidden = true;

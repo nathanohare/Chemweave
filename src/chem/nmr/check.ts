@@ -116,10 +116,11 @@ const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
  *  CDCl3)", as Copy as SI Text in the NMR pane writes it (src/si/nmr.ts plainChars reads
  *  subscripts the same way). */
 export const plainDigits = (t: string): string => t
-  // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter (CDCl₃, d₆): a
-  // superscript footnote mark after a shift, as in "7.26¹", must not run into the number)
+  // (only a mass number before an element (¹³C, ³¹P, ²H) and a count after a letter or a bracket
+  // (CDCl₃, d₆, (CD₃)₂SO): a superscript footnote mark after a shift, as in "7.26¹", must not run
+  // into the number)
   .replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+(?=[A-Z])/g, (r) => [...r].map((c) => String(SUPER_DIGITS.indexOf(c))).join(''))
-  .replace(/([A-Za-z-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
+  .replace(/([A-Za-z)-])([₀-₉]+)/g, (_match, prefix: string, digits: string) => prefix + [...digits].map((c) => String(c.charCodeAt(0) - 0x2080)).join(''));
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
@@ -323,7 +324,7 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal };
 }
 
-const f2 = (v: number, nuc: CheckNucleus) => v.toFixed(nuc === '1H' ? 2 : 1);
+const f2 = (v: number, nuc: CheckNucleus) => v.toFixed(nuc === '1H' ? 2 : 1).replace('-', '−');
 
 function peakName(p: MeasuredPeak, nuc: CheckNucleus): string {
   const where = p.hi > p.lo ? `${f2(p.hi, nuc)}–${f2(p.lo, nuc)}` : f2(p.value, nuc);
@@ -411,7 +412,7 @@ function minCostAssign(units: number[], cap: number[], cost: number[][], unmatch
 // ---------------------------------------------------------------------------------------------
 // Drawing a measured list
 
-const SPLIT: Record<string, number> = { s: 0, d: 1, t: 2, q: 3, p: 4, sext: 5, sept: 6 };
+const SPLIT: Record<string, number> = { s: 0, d: 1, t: 2, q: 3, p: 4, sext: 5, sept: 6, oct: 7, non: 8 };
 
 /** Line positions for a measured 1H list as written (first order: each letter of the multiplicity
  *  splits by its J), Hz from 0 ppm at sf MHz; ranges and m become an even spread of lines. */
@@ -430,7 +431,8 @@ export function measuredLines(list: MeasuredList, sf: number, width = 0.9): { hz
       for (let i = 0; i < k; i++) { HZ.push((lo + ((hi - lo) * i) / (k - 1)) * sf); I.push(n / k); W.push(w); }
       continue;
     }
-    const letters = w === 'sext' || w === 'sept' ? [w] : w.split('');
+    // (each part of the multiplicity in turn: "dsept" is d then sept, as the predicted multiplets write it)
+    const letters = w.match(/sext|sept|oct|non|[dtqps]/g) ?? [];
     let lines: [number, number][] = [[p.value * sf, n]];
     letters.forEach((l, i) => {
       const k = SPLIT[l] ?? 0, j = p.j?.[i] ?? p.j?.[p.j.length - 1] ?? 7;

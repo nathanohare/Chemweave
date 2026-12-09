@@ -44,9 +44,11 @@ export function methodFor(program: QmProgram, typed: string): string {
   if (!m) return QM_METHODS[program][0];
   // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
   // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
-  if (program === 'orca') return m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w)) ? QM_METHODS.orca[0] : m;
-  // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods) have no slash
-  const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!m.includes('/') && /\bD3BJ\b|\bdef2-|-3c\b/i.test(m));
+  const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w));
+  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m;
+  // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods)
+  // have no slash but in an auxiliary basis set (def2/J), which is no Gaussian method/basis
+  const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!gaussianSlash && /\bD3BJ\b|\bdef2-|-3c\b/i.test(m));
   return orcaStyle ? QM_METHODS.gaussian[0] : m;
 }
 

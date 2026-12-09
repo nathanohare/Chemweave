@@ -66,6 +66,9 @@ export function hasStereoisomers(g: EnvGraph): boolean {
   const twoKinds = (x: number, other: number) => {
     const subs = nb[x].filter((y) => y !== other).map((y) => cls[y]);
     const h = g.atoms[x].h;
+    // (a neutral sp2 N with one group, the N of an oxime, imine or azo compound, has its lone pair
+    // as the other: acetophenone oxime is E or Z)
+    if (g.atoms[x].el === 'N' && !g.atoms[x].q && subs.length === 1 && h === 0) return true;
     if (subs.length + h !== 2) return false;
     return h === 1 ? subs.length === 1 : subs.length === 2 && subs[0] !== subs[1];
   };

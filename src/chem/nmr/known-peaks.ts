@@ -4,6 +4,7 @@
 
 import { cellNumbers, type Cell, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
+import { subscriptFormula } from '../lab-calc';
 
 /** Residual 1H and 13C peaks and the water (HDO/H2O) peak of the common deuterated solvents, ppm
  *  (Fulmer et al., Organometallics 2010, 29, 2176; Gottlieb et al., J. Org. Chem. 1997, 62, 7512). */
@@ -30,7 +31,7 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
   const out: KnownPeak[] = [];
   const row = SOLVENT_PEAKS[key];
   if (row) {
-    for (const v of nums(nuc === '1H' ? row.h : row.c)) out.push({ name: `Residual ${key}`, shift: v });
+    for (const v of nums(nuc === '1H' ? row.h : row.c)) out.push({ name: `Residual ${subscriptFormula(key)}`, shift: v });
     if (nuc === '1H') for (const v of nums(row.water)) out.push({ name: 'Water', shift: v });
   }
   out.push(...importedPeaks(imported, key, nuc));

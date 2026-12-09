@@ -655,7 +655,9 @@ export function joback(json: string): JobackResult {
   // groups of several atoms first
   for (let a = 0; a < n; a++) {
     if (z[a] === 6 && !arom.has(a) && !chg[a]) {
-      const dO = nb[a].find(([b, bo]) => bo === 2 && z[b] === 8 && terminal(b) && !chg[b]);
+      // (a cumulated carbon, =C=O of a ketene, isocyanate or CO2, is no carbonyl: Joback's =C= and =O)
+      const cumulated = nb[a].filter(([, bo]) => bo === 2).length > 1;
+      const dO = cumulated ? undefined : nb[a].find(([b, bo]) => bo === 2 && z[b] === 8 && terminal(b) && !chg[b]);
       if (dO) {
         const sO = nb[a].filter(([b, bo]) => bo === 1 && z[b] === 8 && !chg[b] && !done.has(b)).map(([b]) => b);
         const acid = sO.find((b) => terminal(b) && hs[b] === 1);
@@ -730,6 +732,8 @@ export function joback(json: string): JobackResult {
       case 'S':
         if (deg === 1 && h === 1 && !doubles) add('-SH', a);
         else if (deg === 2 && !doubles) add(ring || arom.has(a) ? '-S- (ring)' : '-S-', a);
+        else if (deg === 0) return fail('Joback\'s method has no group for hydrogen sulfide or an S with no other heavy atom.');
+        else if (doubles && nb[a].some(([b, bo]) => bo === 2 && z[b] === 6)) return fail('Joback\'s method has no group for a C=S sulfur (thioketones, thioamides, isothiocyanates).');
         else return fail('Joback\'s method has no group for S with more than two bonds (sulfoxides, sulfones).');
         break;
       default:
@@ -739,7 +743,7 @@ export function joback(json: string): JobackResult {
         add('-' + sym, a);
     }
   }
-  if (!Object.keys(groups).length) return fail('No groups.');
+  if (!Object.keys(groups).length) return fail('Joback\'s method has no groups for this structure.');
   // each property's sum over the groups, null when a group has no value for it
   const sum = (key: (typeof JOBACK_KEYS)[number]): number | null => {
     const k = JOBACK_KEYS.indexOf(key);

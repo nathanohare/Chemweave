@@ -150,6 +150,8 @@ export function estimatePka(json: string): PkaSite[] {
       case 15: return 'P';
       case 8:
         if (hs[x]) return 'OH';
+        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is a carbonyl group, not an ether O
+        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'COR';
         if (others.some(isCarbonyl)) return 'OCOR';
         if (others.some((b) => arom.has(b))) return 'OAr';
         return 'OR';
@@ -255,7 +257,8 @@ export function estimatePka(json: string): PkaSite[] {
     for (const c of ring) {
       const d = dist.get(c)!;
       if (d === 0) continue;
-      if (z[c] === 7) sum += d === 1 && z[r] === 7 ? 0.5 : sigma(SIGMA.aza, d);
+      // (a pyrrole-type ring N, the NH or N-R of a 2- or 4-pyridone, is no pyridine-type aza N)
+      if (z[c] === 7 && !(chg[c] === 0 && (hs[c] > 0 || deg(c) === 3))) sum += d === 1 && z[r] === 7 ? 0.5 : sigma(SIGMA.aza, d);
       for (const x of heavy(c)) {
         if (ring.includes(x) || x === skip) continue;
         // at a ring N (quinoline, isoquinoline, acridine), a ring fused on (naphthalene type: x in
