@@ -8,7 +8,7 @@ Fixed: Copy and paste: Text such as Menu>Edit>Settings is pasted as text without
 Fixed: Chemistry: Add ID Label and Add Caption no longer leave a caption in the corner when the structure was deleted while it was working.
 Fixed: Canvas: The Map Atoms message reads plainly when numbers or highlights you added were kept.
 Fixed: Canvas: The Chain window note is worded as an instruction, and says toolbar everywhere.
-Fixed: Animation: 3-D Rotation key views are not set when you move to another slide while the real shape is made.
+Fixed: Animation: 3-D Rotation key views, and the real 3-D shape, are not set on another slide you move to while the shape is made, and a message says so.
 Fixed: Canvas: Changing the axial chirality style repaints the labels at once.
 Fixed: Canvas: Changing hapto delocalization, the atom map number style or loading settings repaints the drawing at once.
 Fixed: Canvas: Aligning, flipping, rotating or scaling a ring fill that is not on its ring moves its outline with it.

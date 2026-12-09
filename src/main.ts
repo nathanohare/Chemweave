@@ -6734,9 +6734,9 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
     if (!got) return null;
     if (same.left()) return null;
     if (got.real) {
-      const why = await editor.realShape(atom);
-      // (another slide may have come up while the shape was made: the views are not set on it)
-      if (same.left()) return null;
+      // (another slide may have come up while the shape was made: neither the shape nor the views are set on it, and that is said)
+      const why = await editor.realShape(atom, undefined, () => !same.left());
+      if (same.left()) { flash('The key views were not set: another slide came up while the 3-D shape was being built.', 6000); return null; }
       if (why) flash(`${why} It turns as a flat sheet.`, 6000);
     }
     return { views: got.views, dur: got.dur };

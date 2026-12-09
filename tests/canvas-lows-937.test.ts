@@ -314,6 +314,25 @@ describe('3-D Rotation key views', () => {
     expect(await keyViews(atom, [], 1)).toBeNull();
     expect(leftChecks).toBeGreaterThanOrEqual(2);
   });
+
+  it('3-D Rotation key views ▸ the real shape is not made on another slide that came up meanwhile, and the person is told', async () => {
+    const at = mainText.indexOf('  keyViews: async (atom, views, dur) => {');
+    const src = 'const keyViews = ' + mainText.slice(at + '  keyViews: '.length, mainText.indexOf('\n  },\n});', at) + 4);
+    const doc = new Doc();
+    const atom = doc.edit('build', () => doc.addAtom(0, 0, 6).id);
+    let slideChanged = false;
+    const flashes: string[] = [];
+    let made = 0;
+    // (realShape as the editor has it: the shape is built while the engine works, then put on the drawing unless told not to)
+    const realShape = async (_a: number, _d?: Doc, still: () => boolean = () => true) => { slideChanged = true; if (!still()) return 'gone'; made++; return null; };
+    const keyViews = runnable<(a: number, v: unknown[], d: number) => Promise<unknown>>(src, 'keyViews', {
+      doc, Doc, flash: (m: string) => flashes.push(m), sameDrawing: () => ({ left: () => slideChanged }),
+      askKeyViews: async () => ({ views: [{}], dur: 1, real: true }), editor: { perspectiveHost: null, realShape },
+    });
+    expect(await keyViews(atom, [], 1)).toBeNull();
+    expect(made).toBe(0);
+    expect(flashes.join(' ')).toMatch(/another slide came up/);
+  });
 });
 
 describe('Settings that change how labels are drawn', () => {

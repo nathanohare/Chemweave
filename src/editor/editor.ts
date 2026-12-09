@@ -5711,9 +5711,11 @@ export class Editor {
    * move), so it can turn as the molecule does (Turn in 3-D). `doc` defaults to the drawing; a
    * copy can be given to try it first. Returns why not when it can't.
    */
-  async realShape(atom: number, doc: Doc = this.doc): Promise<string | null> {
+  async realShape(atom: number, doc: Doc = this.doc, still: () => boolean = () => true): Promise<string | null> {
     if (!structuresOf(doc, [atom]).length) return 'There is no structure there.';
     const prep = await this.prepareSelectionTurn(doc, true, [atom]);
+    // (`still`: whether what it was asked for is still shown, as another slide may have come up meanwhile)
+    if (!still()) return 'Another slide came up while the 3-D shape was being built, so nothing was changed.';
     if (!prep) return doc.atoms.has(atom) ? 'The structure changed while its 3-D shape was being built. Try again.' : 'There is no structure there.';
     if (prep.notes.length) return prep.notes[0];
     doc.edit('Real 3-D Shape', () => {
