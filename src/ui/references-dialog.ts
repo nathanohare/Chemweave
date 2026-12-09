@@ -398,8 +398,8 @@ export interface RefHolder {
   uses(): Map<string, number>;
   /** "cited 2 times", "on 1 slide", "not cited". */
   useText(n: number): string;
-  /** Deleting a used reference: what happens to its uses. */
-  deleteNote(n: number): string;
+  /** Deleting these references: what happens to their uses ('' when none is used). */
+  deleteNote(ids: string[]): string;
   /** A warning about the file's references (citations of deleted ones). */
   warning?(): string | null;
   /** Documents: which reference manager the citations are saved for in the Word file. */
@@ -1003,8 +1003,8 @@ export class ReferencesDialog {
       const h = this.holder(key);
       if (!h) continue;
       const uses = h.uses();
-      const used = [...ids].reduce((n, id) => n + (uses.get(id) ?? 0), 0);
-      if (used) notes.push(`In ${h.name}: ${h.deleteNote(used)}`);
+      const note = [...ids].some((id) => (uses.get(id) ?? 0) > 0) ? h.deleteNote([...ids]) : '';
+      if (note) notes.push(`In ${h.name}: ${note}`);
     }
     const one = picked.length === 1 ? this.current() : null;
     const ok = await ask(picked.length === 1 ? 'Delete Reference' : 'Delete References', [], {

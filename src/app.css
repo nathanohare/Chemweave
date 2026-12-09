@@ -4197,6 +4197,8 @@ dialog.import-pick .ask-buttons .grow { flex: 1; }
 
 /* View > Focus View: the page gets the whole window */
 body.focus-view .ribbon, body.focus-view .dock, body.focus-view > aside, body.focus-view .toolbox.floating { display: none !important; }
+/* Slide Sorter fills the canvas area: the floating Drawing Tools would cover its slides with nothing to draw on */
+body.sorter-view .toolbox[data-id='main'].floating { display: none !important; }
 
 /* Mode colours "Buttons and highlights" (the default, src/ui/mode-colours.ts): every mode marks itself the same
    way. The ribbon's tabs sit on the panel colour with an accent line under the chosen one, and the open file's

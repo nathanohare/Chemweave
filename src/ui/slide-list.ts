@@ -66,15 +66,41 @@ export interface SlideListOptions {
 const ids = new WeakMap<object, number>();
 let lastId = 0;
 /**
- * JSON.stringify's replacer for a stamp: a long text (a picture background's data URL) stands for
- * itself by its length, its ends and a sample of the characters between, not whole (a stamp is
- * made for every slide on every rebuild).
+ * Each long text's hash, kept on the object that holds it (a background, a picture) under its key,
+ * so a text is hashed once while its object lasts, however many rebuilds stamp it, and is let go
+ * with it.
  */
-function shortLong(_k: string, v: unknown): unknown {
+const longHashes = new WeakMap<object, Map<string, { text: string; hash: string }>>();
+
+/** Two 32-bit hashes of every character (FNV-1a and multiply-by-31), with the length. */
+function hashLong(v: string): string {
+  let a = 0x811c9dc5, b = 0;
+  for (let k = 0; k < v.length; k++) {
+    const c = v.charCodeAt(k);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = (Math.imul(b, 31) + c) | 0;
+  }
+  return `${v.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
+}
+
+/**
+ * JSON.stringify's replacer for a stamp: a long text (a picture background's data URL) stands for
+ * itself by its length and a hash of every character, not whole (a stamp is made for every slide
+ * on every rebuild). Two hashes of the whole text, so two pictures alike in their ends and most
+ * of their middle still differ.
+ */
+function shortLong(this: unknown, key: string, v: unknown): unknown {
   if (typeof v !== 'string' || v.length <= 200) return v;
-  let mid = 0;
-  for (let k = 64; k < v.length - 64; k += 997) mid = (mid * 31 + v.charCodeAt(k)) | 0;
-  return `${v.length}:${v.slice(0, 64)}:${mid}:${v.slice(-64)}`;
+  const holder = typeof this === 'object' && this !== null ? this : null;
+  const kept = holder ? longHashes.get(holder)?.get(key) : undefined;
+  if (kept && kept.text === v) return kept.hash;
+  const hash = hashLong(v);
+  if (holder) {
+    let m = longHashes.get(holder);
+    if (!m) longHashes.set(holder, (m = new Map()));
+    m.set(key, { text: v, hash });
+  }
+  return hash;
 }
 
 function identity(o: object): number {

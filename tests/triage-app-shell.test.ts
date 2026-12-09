@@ -206,7 +206,9 @@ describe('what a show keeps goes into the presentation it played', () => {
   it('present() notes the deck, and the show\'s keepers use it, not whichever tab shows now', () => {
     // (the show itself names the presentation it played, with its slides: see present-mediums-b2-show.test.ts)
     const w = body('wireShows', 'function wireShows(');
-    expect(w).toContain('const d = shown.deck;');
+    // (rehearsal timings and narration are kept by keepRehearsal, src/ui/keep-rehearsal.ts, from the show's deck)
+    expect(w).toContain('return keepRehearsal(rec, shown, {');
+    expect(readFileSync(join(__dirname, '..', 'src/ui/keep-rehearsal.ts'), 'utf8')).toContain('const d = shown.deck;');
     expect(w).toContain('const d = shown?.deck;');
     expect(w.split('const d = deckNow();').length - 1).toBe(0);
     // the show's end only moves the slide of the presentation that is showing
