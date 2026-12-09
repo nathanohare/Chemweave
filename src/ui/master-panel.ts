@@ -228,14 +228,15 @@ export class MasterPanel {
         const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
         edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH }));
       };
-      const num = (label: string, get: () => number, set: (v: number) => void) => {
-        const i = this.input('number', 'mp-num mp-pct', (v) => { const n = parseFloat(v); if (Number.isFinite(n)) set(n / 100); }, { step: '0.5', 'aria-label': label });
+      // (a width or height must be within its box's limits, 0.5% to 1000% of the slide; a box can start off the slide, so X and Y can be anything)
+      const num = (label: string, get: () => number, set: (v: number) => void, size = false) => {
+        const i = this.input('number', 'mp-num mp-pct', (v) => { const n = parseFloat(v); if (Number.isFinite(n) && (!size || (n >= 0.5 && n <= 1000))) set(n / 100); else i.value = pct(get()); }, { step: '0.5', 'aria-label': label, ...(size ? { min: '0.5', max: '1000' } : {}) });
         this.fills.push(() => { if (first()) i.value = pct(get()); });
         return i;
       };
       const tag = (t: string) => this.unit(t);
       this.row('Position', [tag('X'), num('Left, % of the slide width', () => rect().x1 / sw, (v) => place({ x: v * sw })), tag('Y'), num('Top, % of the slide height', () => rect().y1 / sh, (v) => place({ y: v * sh })), this.unit('%')]);
-      this.row('Size', [tag('W'), num('Width, % of the slide width', () => (rect().x2 - rect().x1) / sw, (v) => place({ w: v * sw })), tag('H'), num('Height, % of the slide height', () => (rect().y2 - rect().y1) / sh, (v) => place({ h: v * sh })), this.unit('%')]);
+      this.row('Size', [tag('W'), num('Width, % of the slide width', () => (rect().x2 - rect().x1) / sw, (v) => place({ w: v * sw }), true), tag('H'), num('Height, % of the slide height', () => (rect().y2 - rect().y1) / sh, (v) => place({ h: v * sh }), true), this.unit('%')]);
     }
 
     if (isLayout) {

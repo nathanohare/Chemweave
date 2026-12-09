@@ -112,6 +112,9 @@ let highlightPick: Selection | null = null;
 /** Remember that this selection is a highlight picked as an object (to animate it rather than its structure). */
 export function pickHighlight(sel: Selection): void { highlightPick = sel; }
 
+/** A number box's value; NaN when it is emptied (Number('') would be 0: no time, no turn, fully see-through), so the box goes back to what it was. */
+const typed = (i: HTMLInputElement): number => (i.value.trim() ? Number(i.value) : NaN);
+
 export class AnimationUI {
   /** The animation picked in the pane (its place in the slide's list), or null. */
   private picked: number | null = null;
@@ -153,7 +156,7 @@ export class AnimationUI {
     trDur.addEventListener('change', () => { const v = Number(trDur.value); if (v > 0) this.setTransition({ dur: v }); else this.refresh(); });
     const afterOn = this.$<HTMLInputElement>('#tr-after-on'), after = this.$<HTMLInputElement>('#tr-after');
     afterOn.addEventListener('change', () => this.setTransition({ advanceAfter: afterOn.checked ? Number(after.value) || 5 : undefined }));
-    after.addEventListener('change', () => { const v = Number(after.value); this.setTransition({ advanceAfter: v > 0 ? v : undefined }); });
+    after.addEventListener('change', () => { const v = typed(after); if (Number.isNaN(v)) this.refresh(); else this.setTransition({ advanceAfter: v > 0 ? v : undefined }); });
     ribbon.querySelector('[data-tr="apply-all"]')!.addEventListener('click', () => {
       const deck = hooks.deck();
       if (!deck) return;
@@ -184,7 +187,7 @@ export class AnimationUI {
         b.className = 'an-effect';
         const name = animName(newAnim({ kind: 'shape', id: 0 }, e.id, !!exit));
         b.innerHTML = `<span style="color: ${exit === null ? EMPHASIS : exit ? EXIT : ENTRANCE}">${EFFECT_ICONS[e.id]}</span>${name}`;
-        b.title = exit === null ? `${name} (emphasis): ${EMPH_TIPS[e.id]}` : `${name}: ${exit ? 'the selected objects go' : 'the selected objects come in'}${e.id === 'appear' ? ' at once' : e.id === 'fade' ? ' by fading' : e.id === 'wipe' ? ', uncovered from one side' : exit ? ' off the slide' : ' from off the slide'}`;
+        b.title = exit === null ? `${name} (emphasis): ${EMPH_TIPS[e.id]}` : `${name}: ${exit ? 'the selected objects go' : 'the selected objects come in'}${e.id === 'appear' ? ' at once' : e.id === 'fade' ? ' by fading' : e.id === 'wipe' ? (exit ? ', wiped away from one side' : ', uncovered from one side') : exit ? ' off the slide' : ' from off the slide'}`;
         b.dataset.effect = e.id;
         b.dataset.exit = String(!!exit);
         b.style.gridRow = exit === null ? '3' : exit ? '2' : '1';
@@ -200,7 +203,7 @@ export class AnimationUI {
     // emphasis settings: how big, how far round, how see-through, what colour
     const amount = this.$<HTMLInputElement>('#an-amount');
     amount.addEventListener('change', () => {
-      const v = Number(amount.value);
+      const v = typed(amount);
       const a = this.anims()[this.current()[0]];
       if (!a || !Number.isFinite(v)) { this.refresh(); return; }
       if (a.effect === 'grow' && v > 0) this.changePicked({ scale: v / 100 }, 'Grow/Shrink size');
@@ -226,9 +229,9 @@ export class AnimationUI {
     fillSpeeds(anSpeed);
     anSpeed.addEventListener('change', () => { if (anSpeed.value !== 'own') this.changePicked({ dur: Number(anSpeed.value) }, 'Animation speed'); });
     const anDur = this.$<HTMLInputElement>('#an-dur');
-    anDur.addEventListener('change', () => { const v = Number(anDur.value); if (v >= 0) this.changePicked({ dur: v }, 'Animation duration'); else this.refresh(); });
+    anDur.addEventListener('change', () => { const v = typed(anDur); if (v >= 0) this.changePicked({ dur: v }, 'Animation duration'); else this.refresh(); });
     const delay = this.$<HTMLInputElement>('#an-delay');
-    delay.addEventListener('change', () => { const v = Number(delay.value); if (v >= 0) this.changePicked({ delay: v }, 'Animation delay'); else this.refresh(); });
+    delay.addEventListener('change', () => { const v = typed(delay); if (v >= 0) this.changePicked({ delay: v }, 'Animation delay'); else this.refresh(); });
     // motion paths
     const pathSel = this.$<HTMLSelectElement>('#an-path');
     for (const p of PATHS) {
@@ -573,6 +576,9 @@ export class AnimationUI {
     for (const b of this.effectBtns) b.setAttribute('aria-pressed', String(!!a && cur.length === 1 && a.effect === b.dataset.effect && !!a.exit === (b.dataset.exit === 'true')));
     const from = this.$<HTMLSelectElement>('#an-from');
     from.disabled = !a || !(a.effect === 'wipe' || a.effect === 'fly');
+    // Fly Out goes to a side, as PowerPoint's Effect Options say ("To Bottom"); the others come from one
+    const to = !!a?.exit && a.effect === 'fly';
+    SIDES.forEach((sd, k) => { const o = from.options[k]; if (o) o.text = to ? sd.name.replace('From ', 'To ') : sd.name; });
     from.value = a?.from ?? 'bottom';
     const amount = this.$<HTMLInputElement>('#an-amount'), unit = this.$<HTMLElement>('#an-amount-unit'), amountBox = this.$<HTMLElement>('#an-amount-box');
     const colour = this.$<HTMLInputElement>('#an-colour'), colourBox = this.$<HTMLElement>('#an-colour-box');

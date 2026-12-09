@@ -5,7 +5,7 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
-import { citeCounts, citationWarning, citeSuper, type Reference } from '../document/references';
+import { citeCounts, citationWarning, citeSuper, fieldOrder, type Reference } from '../document/references';
 import { citeFormat } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
@@ -29,7 +29,13 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     },
     uses: () => citeCounts(file.t),
     useText: (n) => (n ? `cited ${times(n)}` : 'not cited'),
-    deleteNote: (n) => `${n === 1 ? 'a citation of it shows [?] or is omitted' : `${n} citations of them show [?] or are omitted`}, and the bibliography omits it.`,
+    deleteNote: (ids) => {
+      // (citations, not uses: one citation of two of them is 1)
+      const want = new Set(ids), t = file.t;
+      const n = fieldOrder(t).filter((o) => { const c = t.objects[o]; return c?.kind === 'cite' && (c.refs ?? []).some((id) => want.has(id)); }).length;
+      const it = ids.length === 1 ? 'it' : 'them';
+      return n ? `${n === 1 ? 'a citation' : `${n} citations`} of ${it} ${n === 1 ? 'shows [?] or is' : 'show [?] or are'} omitted, and the bibliography omits ${it}.` : '';
+    },
     warning: () => citationWarning(file.t),
     manager: {
       get: () => file.t.citeManager,
@@ -62,6 +68,12 @@ export function deckHolder(key: string, name: string, deck: Deck, design: boolea
     },
     uses: () => slideUses(deck),
     useText: (n) => (n ? `on ${n} slide${n === 1 ? '' : 's'}` : design ? 'not shown' : 'on no slide'),
-    deleteNote: (n) => `its lines come off the ${n === 1 ? 'slide' : `${n} slides`} that show ${n === 1 ? 'it' : 'them'}.`,
+    deleteNote: (ids) => {
+      // (slides, not uses: two references on one slide are on 1 slide)
+      const want = new Set(ids);
+      const n = deck.slides.filter((s) => (s.refs ?? []).some((id) => want.has(id))).length;
+      const one = ids.length === 1;
+      return n ? `${one ? 'its' : 'their'} lines come off the ${n === 1 ? 'slide' : `${n} slides`} that ${n === 1 ? 'shows' : 'show'} ${one ? 'it' : 'them'}.` : '';
+    },
   };
 }

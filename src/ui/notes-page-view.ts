@@ -152,19 +152,26 @@ export class NotesPageView {
   }
 }
 
+const FIXED_HELP = 'A fixed date is set in Insert ▸ Header & Footer; choosing a format here shows today\'s date instead.';
+/** The form Date as shows at first (the list's first when the one kept is not in it, as a list shows). */
+const shownFormat = (hf: NotesHF): string => (DATE_FORMATS.some((f) => f.id === hf.dateFormat) ? hf.dateFormat! : DATE_FORMATS[0].id);
 const OFF_HELP = 'Turned off in Insert ▸ Header & Footer, so not shown; change the text here to show it again.';
 const hfFields = (hf: NotesHF) => [
   { name: 'header', label: 'Header', value: hf.header, placeholder: 'Top left of every page', ...(hf.headerOff && hf.header.trim() ? { help: OFF_HELP } : {}) },
   { name: 'footer', label: 'Footer', value: hf.footer, placeholder: 'Bottom left of every page', ...(hf.footerOff && hf.footer.trim() ? { help: OFF_HELP } : {}) },
   { name: 'date', label: 'Date at the top right', value: String(hf.date), type: 'checkbox' as const },
-  { name: 'dateFormat', label: 'Date as', value: hf.dateFormat ?? 'datetime1', options: DATE_FORMATS.map((f) => ({ value: f.id, label: f.name })), disabledWhen: (v: Record<string, string>) => v.date !== 'true' },
+  { name: 'dateFormat', label: 'Date as', value: shownFormat(hf), options: DATE_FORMATS.map((f) => ({ value: f.id, label: f.name })), disabledWhen: (v: Record<string, string>) => v.date !== 'true', ...(hf.dateFixed?.trim() ? { help: FIXED_HELP } : {}) },
   { name: 'pageNumbers', label: 'Page number at the bottom right', value: String(hf.pageNumbers), type: 'checkbox' as const },
 ];
 const hfOf = (v: Record<string, string>, was: NotesHF): NotesHF => {
-  const out: NotesHF = { ...was, header: v.header, footer: v.footer, date: v.date === 'true', dateFormat: v.dateFormat as NotesHF['dateFormat'], pageNumbers: v.pageNumbers === 'true' };
+  // (Date as left as it showed keeps the form kept, and a fixed date with it)
+  const picked = v.dateFormat !== shownFormat(was);
+  const out: NotesHF = { ...was, header: v.header, footer: v.footer, date: v.date === 'true', dateFormat: picked ? v.dateFormat as NotesHF['dateFormat'] : was.dateFormat, pageNumbers: v.pageNumbers === 'true' };
   // a header or footer turned off in Header & Footer stays off, unless its text is changed here
   if (!out.header.trim() || out.header !== was.header) delete out.headerOff;
   if (!out.footer.trim() || out.footer !== was.footer) delete out.footerOff;
+  // a fixed date (set in Header & Footer) gives way to today's when Date as is changed here, as it has no box of its own here
+  if (picked) delete out.dateFixed;
   return out;
 };
 

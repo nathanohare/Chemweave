@@ -1,7 +1,7 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
-import type { Bond, Doc, ParaStyle, Pin, TextRun } from '../model';
+import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
 import { TINY_BOND, typicalLength, type Vec } from '../geom';
 
@@ -69,6 +69,32 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
     // (a point on an atom with nothing to measure by is held in points)
     ...(p.on === 'atom' && p.ref.length < 2 ? { at: at(p.at) } : {}),
   });
+  // a table's columns, rows, cell margins and text grow or shrink with it (its lines keep their width, as outlines do);
+  // as with run(), a size that comes out the one it would take anyway is left to that
+  const scaleTable = (t: TableData): TableData => {
+    const size = (t.size ?? from.captionSize) * k, own = Math.abs(size - to.captionSize) < 0.01 ? undefined : size;
+    const cellRun = (r: TextRun): TextRun => {
+      if (r.size === undefined) return r;
+      const out: TextRun = { ...r, size: r.size * k };
+      if (Math.abs(r.size * k - size) < 0.01) delete out.size;
+      return out;
+    };
+    const out: TableData = {
+      ...t, cols: t.cols.map((w) => w * k),
+      rows: t.rows.map((row) => row.map((c) => ({
+        ...c, runs: c.runs.map(cellRun), ...(c.paras ? { paras: c.paras.map(para) } : {}),
+        ...(c.fig ? { fig: { w: c.fig.w * k, h: c.fig.h * k } } : {}),
+        ...(c.pad ? { pad: Object.fromEntries(Object.entries(c.pad).map(([side, v]) => [side, v * k])) } : {}),
+      }))),
+      ...(t.title ? { title: t.title.map(cellRun) } : {}),
+      ...(t.notes ? { notes: t.notes.map(cellRun) } : {}),
+      ...(t.pad ? { pad: { top: t.pad.top * k, bottom: t.pad.bottom * k, left: t.pad.left * k, right: t.pad.right * k } } : {}),
+      ...(t.rowH ? { rowH: t.rowH.map((h) => (h ? { ...h, h: h.h * k } : h)) } : {}),
+      ...(t.indent !== undefined ? { indent: t.indent * k } : {}),
+    };
+    if (own === undefined) delete out.size; else out.size = own;
+    return out;
+  };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
   src.bulk(() => {
     for (const a of [...src.atoms.values()]) {
@@ -108,6 +134,14 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
         // its text as captions' text is
         ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(run), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
         ...(s.pin ? { pin: scalePin(s.pin) } : {}),
+        // its effects and pattern, measured in points, grow or shrink with it as its box does
+        shadowBlur: len(s.shadowBlur), softEdge: len(s.softEdge), patternSize: len(s.patternSize),
+        ...(s.glow ? { glow: { ...s.glow, size: s.glow.size * k } } : {}),
+        ...(s.bevel ? { bevel: { ...s.bevel, w: s.bevel.w * k, h: s.bevel.h * k } } : {}),
+        ...(s.reflection ? { reflection: { ...s.reflection, dist: s.reflection.dist * k, blur: len(s.reflection.blur) } } : {}),
+        // a frame's room round what it holds
+        ...(s.frame ? { frame: { ...s.frame, padX: s.frame.padX * k, padY: s.frame.padY * k } } : {}),
+        ...(s.table ? { table: scaleTable(s.table) } : {}),
       });
     }
   });

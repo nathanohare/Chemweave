@@ -324,9 +324,14 @@ describe('F324: Clear Timings and Clear Narration act on the slides picked where
 });
 
 describe('F325, F326: narration recorded while rehearsing', () => {
-  const b = block('presenter.onRehearsed = (rec, shown) => {', '\n  };\n');
+  // (the show's main.ts hook hands it to keepRehearsal, src/ui/keep-rehearsal.ts)
+  it('is kept by keepRehearsal', () => {
+    expect(block('presenter.onRehearsed = (rec, shown) => {', '\n  };\n')).toContain('return keepRehearsal(rec, shown, {');
+  });
+  const kept = readFileSync(join(__dirname, '..', 'src/ui/keep-rehearsal.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const b = kept.slice(kept.indexOf('export async function keepRehearsal('));
   it('is not put in a presentation closed while the recordings were read', () => {
-    const closed = b.indexOf('if (!ws.tabs.some((t) => t.deck === d))');
+    const closed = b.indexOf('if (rec.recordings.size && !hooks.isOpen(d))');
     expect(closed).toBeGreaterThan(b.indexOf('await recordingToWav'));
     expect(closed).toBeLessThan(b.indexOf("d.editSlides('Record Narration'"));
   });

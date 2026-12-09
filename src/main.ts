@@ -161,6 +161,7 @@ import { Scrollbars, type ScrollContent } from './ui/scrollbars';
 import { installScrollbarFade } from './ui/scrollbar-fade';
 import type { Presenter, ShowOptions } from './ui/present';
 import { bySlideNow } from './deck/shown-deck';
+import { keepRehearsal } from './ui/keep-rehearsal';
 import { applyHeaderFooter, editHeaderFooter } from './ui/header-footer-dialog';
 import { ReferencesDialog, editReference, type RefHolder } from './ui/references-dialog';
 import { docHolder, deckHolder } from './ui/ref-holders';
@@ -172,8 +173,6 @@ import { citeSuper, citeText } from './document/references';
 import { fetchDoi, type Reference } from './document/references';
 import { citeFormat as citeFormatOf, preferredStyle as preferredCiteStyle } from './document/cite-styles';
 import { defaultShow, showOrder } from './deck/show-setup';
-import { recordingToWav, NARRATION_NAME } from './deck/narration';
-import { clockText } from './deck/show-link';
 import type { PresenterView } from './ui/presenter-view';
 import { editDrawingStyle } from './ui/style-dialog';
 import { usedObjects, type DocText, type SiLink } from './document/document';
@@ -6253,6 +6252,7 @@ function enterTab(tab: Tab, opened: boolean): void {
   if (sorterOn) {
     sorterOn = false;
     sorterEl.hidden = true;
+    document.body.classList.remove('sorter-view');
     sorterList.show(null);
   }
   if (outlineView.shown) outlineView.show(false);
@@ -7148,6 +7148,8 @@ function setSorter(on: boolean): void {
   finishTyping();
   sorterOn = on;
   sorterEl.hidden = !on;
+  // (the floating Drawing Tools have nothing to draw on in Slide Sorter, and would cover its slides)
+  document.body.classList.toggle('sorter-view', on);
   $('#slide-list').hidden = on || ws.active.mode !== 'slides';
   sorterList.show(on ? d : null);
   if (on) {
@@ -7467,7 +7469,8 @@ function formatNotes(f: TextFormat): boolean {
     const start = notesBox.selectionStart, end = notesBox.selectionEnd;
     const edits = bulletEdits(notesBox.value, start, end);
     if (!edits.length) return true;
-    for (const e of edits) notesBox.setRangeText(e.insert, e.at, e.at + e.remove);
+    // (one Undo step for all the lines)
+    notesBox.setRangeTexts(edits);
     // the selection stays on the same lines
     const moved = (p: number) => p + edits.filter((e) => e.at <= p).reduce((n, e) => n + e.insert.length - e.remove, 0);
     notesBox.setSelectionRange(Math.max(0, moved(start)), Math.max(0, moved(end)));
@@ -9875,51 +9878,12 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   /** Rehearse Timings and Record, kept: each slide's time, and its narration as a sound on it. */
   presenter.onRehearsed = (rec, shown) => {
     if (!shown) return;
-    const d = shown.deck;
-    // (by the slides' numbers now: slides may have been added or moved while it asked)
-    const r = { ...rec, times: bySlideNow(shown, rec.times), recordings: bySlideNow(shown, rec.recordings) };
-    // (the presentation was closed while the show played)
-    if (ws.tabs.every((t) => t.deck !== d)) { flash('The narration and timings were not kept: the presentation was closed before they were ready.', 8000); return; }
-    return (async () => {
-      let history = d.historyLength;
-      // (how many slides got narration, which is not how many were recorded: a microphone that gave no sound records nothing)
-      let narrated = 0;
-      if (r.recordings.size) {
-        const sounds = new Map<number, { src: string; seconds: number }>();
-        for (const [i, blob] of r.recordings) {
-          try {
-            const w = await recordingToWav(blob);
-            if (w.seconds > 0.2) sounds.set(i, { src: dataUrl(w.bytes, 'audio/wav'), seconds: w.seconds });
-          } catch { /* a recording this computer can't read is left out */ }
-        }
-        // the presentation was closed while the recordings were read: nothing to keep them in (review F325)
-        if (!ws.tabs.some((t) => t.deck === d)) { flash('The narration and timings were not kept: the presentation was closed before they were ready.', 8000); return; }
-        history = d.historyLength;
-        const ix = [...sounds.keys()].filter((i) => i >= 0 && i < d.slides.length);
-        narrated = ix.length;
-        if (ix.length) {
-          const poster = speakerPng(), s = 24;
-          d.editSlides('Record Narration', ix, (sd, i) => {
-            // a new recording takes the place of the slide's old one
-            for (const sh of [...sd.shapes.values()]) if (sh.video?.narration) sd.removeShape(sh.id);
-            const n = sounds.get(i)!;
-            sd.addShape({
-              kind: 'picture', x1: d.size.w - s - 12, y1: d.size.h - s - 12, x2: d.size.w - 12, y2: d.size.h - 12, px: { w: 128, h: 128 }, src: poster, name: NARRATION_NAME,
-              video: { src: n.src, audio: true, start: 'auto', once: true, hide: true, narration: true, length: +n.seconds.toFixed(3) },
-            });
-          });
-        }
-      }
-      d.setTimings(r.times, r.recordings.size ? 'Record Slide Show Timings' : 'Rehearse Timings');
-      // narration and timings: one step to undo (review F326)
-      if (r.recordings.size) d.joinSince(history, 'Record Slide Show Timings');
+    return keepRehearsal(rec, shown, {
+      isOpen: (d) => ws.tabs.some((t) => t.deck === d),
+      flash,
       // (its tab is marked unsaved, though another tab may be showing: the show keeps what it played)
-      ws.noteChange(ws.tabs.find((t) => t.deck === d));
-      // the whole show, with the times of slides not played this time (rehearsing from one slide)
-      const whole = d.slides.reduce((n, s) => n + (s.hidden ? 0 : s.transition?.advanceAfter ?? 0), 0);
-      const silent = r.recordings.size > 0 && !narrated ? ' Nothing was recorded (the microphone gave no sound).' : '';
-      flash(`Kept: the show takes ${clockText(Math.max(whole, r.total))}${narrated ? ', with narration on the slides' : ''}.${silent} Set Up Show ▸ Advance slides can turn the times off.`, silent ? 10000 : 8000);
-    })();
+      changed: (d) => ws.noteChange(ws.tabs.find((t) => t.deck === d)),
+    });
   };
 
   /** Ink drawn in the slide show, kept: shapes on its slides, as one step to undo. */
@@ -9948,12 +9912,12 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
 }
 
 /** Insert > Slides > Header & Footer (Date & Time, Slide Number): the slides', notes pages' and handouts' header and footer. */
-async function headerFooter(tab: 'slide' | 'notes' = 'slide', date = false): Promise<void> {
+async function headerFooter(tab: 'slide' | 'notes' = 'slide', date = false, number = false): Promise<void> {
   const d = deckNow();
   if (!d?.current || ws.active.mode !== 'slides') return;
   finishTyping();
   const ix = pickedSlides();
-  const got = await editHeaderFooter(d.master, d.current, ix.length, tab, date);
+  const got = await editHeaderFooter(d.master, d.current, ix.length, tab, date, number);
   if (!got || deckNow() !== d) return;
   applyHeaderFooter(d, got, ix);
 }
@@ -13677,7 +13641,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'library-location': () => void libraryLocation(),
   'find-structure-files': () => findStructureInFiles(),
   'insert-date-time': () => void headerFooter('slide', true),
-  'insert-slide-number': () => void headerFooter(),
+  'insert-slide-number': () => void headerFooter('slide', false, true),
   cut: () => cut(),
   copy: () => copy(),
   paste: () => paste(),

@@ -121,7 +121,7 @@ const MODES: Record<FontMode, ModeFont> = {
       '',
       '<select data-tx="spacing" title="Character spacing" aria-label="Character spacing"><option value="-3">Very Tight</option><option value="-1.5">Tight</option><option value="0">Normal</option><option value="3">Loose</option><option value="6">Very Loose</option><option value="more">More Spacing…</option><option value="" hidden>Other</option></select>',
     ],
-    launcher: { attr: 'data-tx', value: 'font-box', tip: 'Font settings: Change Case (Sentence case., lowercase, UPPERCASE, Capitalize Each Word, tOGGLE cASE)' },
+    launcher: { attr: 'data-tx', value: 'font-box', tip: 'Font settings: Change Case, character spacing and kerning, and text effects (fill, outline, shadow)' },
   },
   sheet: {
     controls: {
