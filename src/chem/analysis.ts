@@ -630,6 +630,25 @@ function components(nb: [number, number][][], z: number[]): number {
 }
 
 /**
+ * How many molecules or ions a structure given as parsed RDKit JSON is made of (its connected
+ * pieces of heavy atoms). The additive estimates (Joback, logP, molar refractivity, ESOL, the
+ * density estimate) are for one compound: summed over a salt's ions or a mixture's molecules they
+ * describe no real one. JSON it can't read counts as one piece, so the estimates are still tried.
+ */
+export function pieceCount(j: unknown): number {
+  try {
+    const json = j as { defaults?: { atom?: { z?: number } }; molecules: JsonMol[] };
+    const mol = json.molecules[0];
+    const z = mol.atoms.map((a) => a.z ?? json.defaults?.atom?.z ?? 6);
+    const nb: [number, number][][] = mol.atoms.map(() => []);
+    for (const b of mol.bonds) { const [p, q] = b.atoms; nb[p].push([q, 1]); nb[q].push([p, 1]); }
+    return components(nb, z);
+  } catch {
+    return 1;
+  }
+}
+
+/**
  * Joback and Reid's estimated boiling and melting points for a molecule given as RDKit JSON.
  * Each heavy atom is put in one group (carbonyls, acids, esters, nitriles and nitro groups take
  * their O and N with them); a molecule with an atom no group fits gets no estimate.
@@ -657,7 +676,7 @@ export function joback(json: string): JobackResult {
   }
   // (one compound only: the groups of a salt's ions or of several molecules drawn together would add
   // up to one large molecule's, and a mixture has no one boiling point)
-  if (components(nb, z) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
+  if (pieceCount(j) > 1) return { tb: null, tm: null, groups: {}, missing: 'Joback\'s method is for one molecule: this structure has more than one molecule or ion.' };
   const groups: Record<string, number> = {};
   const done = new Set<number>();
   const add = (g: string, ...atoms: number[]) => { groups[g] = (groups[g] ?? 0) + 1; for (const a of atoms) done.add(a); };

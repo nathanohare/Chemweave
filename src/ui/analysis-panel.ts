@@ -355,8 +355,8 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
   if (!p || p.countsOnly) return null;
   const num = (v: number, d: number) => { const t = v.toFixed(d).replace('-', '−'); return { value: t, plain: t }; };
   switch (key) {
-    case 'clogp': return { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
-    case 'molref': return { ...num(p.mr, 2), title: 'Wildman–Crippen molar refractivity' };
+    case 'clogp': return p.clogp === null ? null : { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
+    case 'molref': return p.mr === null ? null : { ...num(p.mr, 2), title: 'Wildman–Crippen molar refractivity' };
     case 'tpsa': return { value: `${p.tpsa.toFixed(1)} Å²`, plain: `${p.tpsa.toFixed(1)} Å²`, title: 'Topological polar surface area (Ertl)' };
     case 'hbd': return { ...num(p.hbd, 0), title: 'OH and NH hydrogens (Lipinski)' };
     case 'hba': return { ...num(p.hba, 0), title: 'N and O atoms (Lipinski)' };
@@ -595,8 +595,8 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
   return `<details class="props"><summary>Properties</summary><table>
-      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp.toFixed(2).replace('-', '−')}</td></tr>
-      <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr.toFixed(2)}</td></tr>
+      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp === null ? '<span class="muted">—</span>' : p.clogp.toFixed(2).replace('-', '−')}</td></tr>
+      <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr === null ? '<span class="muted">—</span>' : p.mr.toFixed(2)}</td></tr>
       <tr><th title="Topological polar surface area (Ertl), Å²">tPSA</th><td>${p.tpsa.toFixed(1)} Å²</td></tr>
       <tr><th title="OH and NH hydrogens (Lipinski)">H-bond donors</th><td>${p.hbd}</td></tr>
       <tr><th title="N and O atoms (Lipinski)">H-bond acceptors</th><td>${p.hba}</td></tr>

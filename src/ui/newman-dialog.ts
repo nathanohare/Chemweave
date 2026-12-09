@@ -59,8 +59,12 @@ export interface NewmanHost {
   hasStereo?: (reversed: boolean) => boolean;
   /** xTB can be used (the desktop app, which runs the person's xtb). */
   xtb: boolean;
-  /** Stop a search under way. */
-  stop(): void;
+  /**
+   * The window is over: end its own work. `running` is whether this window has a search or scan still
+   * going; only then are the shared 3-D model worker and xTB stopped (they are shared with every other
+   * window, whose jobs would stop too), so closing an idle window leaves another window's job alone.
+   */
+  stop(running: boolean): void;
   /** Optional molecule preset selector and canvas bond selector shown in the header. */
   presets?: NewmanPresetControls;
 }
@@ -92,7 +96,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     let confs: NewmanConformer[] = [];
     let drawnConf: NewmanConformer | null = null;
     /** Each search made (a newer one makes the answer of an older one not count), whether the newest is still running, and whether the window is over. */
-    let req = 0, loading = false, over = false;
+    let req = 0, loading = false, over = false, searches = 0;
     let chartStale = false;
     const d = el('dialog', { className: 'ask newman-dialog dlg-hero' });
     d.setAttribute('aria-label', 'Newman projection');
@@ -216,6 +220,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
     const load = async (note = '') => {
       const ask = ++req;
       loading = true;
+      searches++;
       paint();
       status.textContent = (note ? note + ' ' : '') + (choice.source === 'drawn' ? 'Building the shape the wedges draw…' : 'Searching conformers…');
       try {
@@ -249,6 +254,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
           return;
         }
       } finally {
+        searches--;
         if (ask === req) loading = false;
       }
       syncRsAvail();
@@ -353,9 +359,11 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       if (over) return;
       over = true;
       loading = false;
+      const running = searches > 0 || !!chart?.busy();
       chart?.stop();
-      // (accepted or canceled, a conformer search still running, such as xTB's, is no longer wanted)
-      host.stop();
+      // (accepted or canceled, a conformer search still running, such as xTB's, is no longer wanted;
+      // with none of this window's running, the shared workers are left to other windows' jobs)
+      host.stop(running);
       d.remove();
       resolve(v);
     };

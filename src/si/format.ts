@@ -6,6 +6,7 @@
 import type { Run, VAlign } from './markup';
 import { DEUTERATED, DEUTERATED_PREFIX, NUCLEUS, allMatches, formulaMatches, rangeMatches, type Found } from './chemtext';
 import { after, notAfter } from '../regex-behind';
+import { J_ITALIC } from '../chem/nmr/j-label';
 
 const vOf = (r: Run): VAlign => r.valign ?? 'normal';
 
@@ -58,7 +59,8 @@ function split(runs: readonly Run[], find: (text: string) => Found[], make: (m: 
   return out.filter((r) => r.text || r.ref);
 }
 
-const J = notAfter(/J(?=\s*(?:=|\d|[A-Z]?[A-Z]?\s*=))/g, /[A-Za-z]/);
+// (the J of a coupling, labeled as Check NMR Data reads one, J_ITALIC)
+const J = notAfter(J_ITALIC, /[A-Za-z]/);
 const HZ = after(/(Hz|MHz)\b/g, /\d/);
 
 /** Words to print as written (the project's dictionary.txt): formulas among them are not subscripted. */

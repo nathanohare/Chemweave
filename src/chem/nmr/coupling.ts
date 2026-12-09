@@ -230,6 +230,9 @@ export interface ProtonGroup {
   /** How far the lines reach either side of the shift, in Hz. Starts with the first-order
    *  coupling width and includes the shift offset when the simulator resolves a proton pair. */
   reach?: number;
+  /** One of the two protons of a CH2 with a predicted gap, each its own group as the NMR table
+   *  gives them its own row: 'hi' the downfield one, 'lo' the upfield one. */
+  pair?: 'hi' | 'lo';
 }
 
 /**
