@@ -273,8 +273,13 @@ interface Nominal {
 /** Entries weaker than this fraction of the strongest are dropped from the ends. */
 const PRUNE = 1e-12;
 
+/** The cells the last pattern's convolutions walked (for the tests: the work stays bounded by the
+ *  distributions' spread, not their mass range). */
+export let patternCells = 0;
+
 function convolve(a: Nominal, b: Nominal): Nominal {
   const n = a.p.length + b.p.length - 1;
+  patternCells += a.p.length * b.p.length;
   const p = new Float64Array(n), pm = new Float64Array(n);
   for (let i = 0; i < a.p.length; i++) {
     const ap = a.p[i], apm = a.pm[i];
@@ -461,6 +466,7 @@ export function tooManyForPattern(counts: Map<string, number>): boolean {
 }
 
 function computePattern(counts: Map<string, number>, z: number): IsotopePeak[] | null {
+  patternCells = 0;
   if (tooManyForPattern(counts)) return null;
   let d: Nominal = { p: Float64Array.of(1), pm: Float64Array.of(0), off: 0 };
   for (const [el, n] of counts) {

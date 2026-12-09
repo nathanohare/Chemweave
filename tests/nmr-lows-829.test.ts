@@ -36,13 +36,31 @@ describe('Knowledge Base ▸ Acids and Bases', () => {
 });
 
 describe('Isotope pattern ▸ huge formulas', () => {
-  it('works out a pattern of tens of thousands of heavy atoms quickly', () => {
-    // (the code before took about 4 s for this; the pattern itself is the same)
+  it('works out a pattern of tens of thousands of heavy atoms with work bounded by its spread', async () => {
+    // (the code before walked about 1.6e11 convolution cells for this, about 4 s, keeping every
+    // empty entry below the lightest likely mass; the pattern itself is the same)
+    const analysis = await later('chem/analysis');
+    expect(typeof analysis.patternCells).toBe('number');
     const counts = new Map(['Sn', 'Xe', 'Hg', 'W', 'Os'].map((e) => [e, 19999] as [string, number]));
-    const t = performance.now();
-    const p = isotopePattern(counts, 1, 0);
-    expect(performance.now() - t).toBeLessThan(2000);
+    const p = analysis.isotopePattern(counts, 1, 0);
+    expect(analysis.patternCells).toBeLessThan(1e9);
     expect(p?.length).toBeGreaterThan(100);
+  }, 30000);
+
+  it('gives up an SI isotope pattern past a bounded amount of work, and keeps an ordinary one', async () => {
+    const chem = await later('si/chem');
+    // (checked first: the code before has no bound, and these formulas took it minutes or all its memory)
+    expect(chem.PATTERN_MOST_WORK).toBeGreaterThan(0);
+    const info = (c: Record<string, number>) => ({ formula: '', mw: 0, exact: 0, charge: 0, counts: new Map(Object.entries(c)) });
+    for (const c of [{ Sn: 20 }, { C: 19999, H: 19999, N: 19999, O: 19999, S: 19999 }, { W: 12, Sn: 6, Br: 6, Cl: 6 }]) {
+      expect(chem.isotopePattern(info(c), '[M+H]+', 1, 12)).toEqual([]);
+      // (each step is counted before it is begun, so the bound is never passed)
+      expect(chem.patternWork).toBeLessThanOrEqual(chem.PATTERN_MOST_WORK);
+    }
+    // a formula of six or more elements with too many atoms in all, as in the Analysis panel
+    expect(chem.isotopePattern(info({ C: 19999, H: 19999, N: 19999, O: 19999, S: 19999, F: 19999 }), '[M+H]+')).toEqual([]);
+    // insulin, C254H377N65O75S6, keeps its pattern
+    expect(chem.isotopePattern(info({ C: 254, H: 377, N: 65, O: 75, S: 6 }), '[M+H]+', 1, 12).length).toBe(12);
   }, 30000);
 
   it('gives no pattern for a formula with more atoms in all than any molecule, and says why', () => {
