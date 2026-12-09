@@ -292,7 +292,17 @@ export function tokenize(label: string): Token[] {
       // (only after an atom that bonds as a group's does, C, Si, N, O or S, as in CH2PtBu2 and
       // CH2NiPr2; after a halogen or a group, ClPtBu2 or Me3PtBu, it is the metal)
       const before = lastNotH;
-      const afterMain = !!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text);
+      // (after a bracketed chain, (CH2)2NiPr2: the bracket starts with such an atom, where a ligand's,
+      // (PPh3)2NiPr2, doesn't; review of PR #1083)
+      const close = out[out.length - 1]?.kind === 'other' && out[out.length - 1].text === ')' ? out.length - 1 : -1;
+      let open = -1;
+      for (let k = close - 1, depth = 1; close >= 0 && k >= 0; k--) {
+        if (out[k].kind !== 'other') continue;
+        if (out[k].text === ')') depth++;
+        else if (out[k].text === '(' && --depth === 0) { open = k; break; }
+      }
+      const chainIn = open >= 0 && out[open + 1]?.kind === 'el' && ['C', 'Si'].includes(out[open + 1].text);
+      const afterMain = chainIn || (!!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text));
       const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic

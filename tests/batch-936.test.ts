@@ -316,3 +316,11 @@ describe('the SMILES guard reads a dative bond as a bond (review of PR #1083)', 
     expect(smilesGraph('N1CCN->[Pt]<-1').edges.length).toBe(5);
   });
 });
+
+describe('NiPr2 and PtBu2 after a bracketed chain (review of PR #1083)', () => {
+  it('(CH2)2NiPr2 is a diisopropylamino group and (CH2)3PtBu2 a di-tert-butylphosphino group, while (PPh3)2NiPr2 stays nickel', async () => {
+    const { labelGraph } = await import('../src/chem/labels');
+    for (const l of ['(CH2)2NiPr2', '(CH2)3PtBu2']) expect(labelGraph(l, 1)?.atoms.some((a) => a.z === 28 || a.z === 78 || a.z === 59), l).toBe(false);
+    expect(labelGraph('(PPh3)2NiPr2', 0)?.atoms.some((a) => a.z === 28)).toBe(true);
+  });
+});
