@@ -117,8 +117,8 @@ describe('F025, F026: Batch Convert', () => {
 describe('F027: Picture Style redraws and marks the file changed', () => {
   it('finishes typing first and calls editor.changed() after its edit', () => {
     const b = body('setPictureStyle');
-    expect(b.indexOf('finishTyping()')).toBeLessThan(b.indexOf("doc.edit('Picture style'"));
-    expect(b.indexOf('editor.changed()')).toBeGreaterThan(b.indexOf("doc.edit('Picture style'"));
+    expect(b.indexOf('finishTyping()')).toBeLessThan(b.indexOf("doc.edit('Picture Style'"));
+    expect(b.indexOf('editor.changed()')).toBeGreaterThan(b.indexOf("doc.edit('Picture Style'"));
   });
 });
 

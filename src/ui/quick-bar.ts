@@ -176,7 +176,7 @@ export class QuickBar {
     d.innerHTML = `<h2 data-info="Choose a command on the left and Add it. The bar shows them in the order on the right.">Customize Quick Access Toolbar</h2>
       <div class="qe-cols">
         <div class="qe-col"><input type="search" class="qe-filter" placeholder="Find a command" aria-label="Find a command"><select class="qe-all" size="14" aria-label="Commands"></select></div>
-        <div class="qe-mid"><button type="button" class="qe-add">Add ›</button><button type="button" class="qe-remove">‹ Remove</button></div>
+        <div class="qe-mid"><button type="button" class="qe-add">Add <span aria-hidden="true">→</span></button><button type="button" class="qe-remove"><span aria-hidden="true">←</span> Remove</button></div>
         <div class="qe-col"><div class="qe-head">Quick Access Toolbar</div><select class="qe-bar" size="14" aria-label="Buttons on the bar"></select></div>
         <div class="qe-mid"><button type="button" class="qe-up" title="Move up (left on the bar)">▲</button><button type="button" class="qe-down" title="Move down (right on the bar)">▼</button></div>
       </div>
@@ -193,15 +193,25 @@ export class QuickBar {
         if (!items.length) continue;
         const og = document.createElement('optgroup');
         og.label = g.name;
-        for (const c of items) og.append(new Option(c.label, c.cmd, false, c.cmd === keep));
+        for (const c of items) {
+          const option = new Option(c.label, c.cmd, false, c.cmd === keep);
+          option.title = c.label;
+          og.append(option);
+        }
         all.append(og);
       }
+      showSelected();
+    };
+    const showSelected = () => {
+      all.title = all.selectedOptions[0]?.textContent ?? '';
     };
     const fillBar = (pick?: string) => {
       bar.replaceChildren(...this.list().map((c) => new Option(this.hooks.label(c).replace(/^(Undo|Redo) .*/, '$1'), c, false, c === pick)));
     };
     const at = () => bar.selectedIndex;
     filter.addEventListener('input', fillAll);
+    all.addEventListener('change', showSelected);
+    all.addEventListener('focus', showSelected);
     const add = () => {
       const c = all.value;
       if (!c) return;

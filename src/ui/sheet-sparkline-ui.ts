@@ -97,7 +97,7 @@ export class SheetSparklines {
       if (typeof g === 'string') return g;
       // on the sheet the window was opened on, whichever sheet is showing now (cells can be picked on another)
       this.view.commitEdit();
-      wb.edit('Insert sparklines', () => {
+      wb.edit('Insert Sparklines', () => {
         const taken = new Set(g.items.map((it) => `${it.row},${it.col}`));
         // a cell holds one sparkline: the new one replaces any there
         const kept = home.sparklines.map((x) => ({ ...x, items: x.items.filter((it) => !taken.has(`${it.row},${it.col}`)) })).filter((x) => x.items.length);
@@ -112,11 +112,11 @@ export class SheetSparklines {
     w.show();
   }
 
-  setKind(kind: SparkKind): void { this.setGroup('Sparkline type', { kind }); }
+  setKind(kind: SparkKind): void { this.setGroup('Sparkline Type', { kind }); }
 
   /** The Show checkboxes (High Point, Markers…). */
   setOption(opt: 'high' | 'low' | 'negative' | 'first' | 'last' | 'markers', on: boolean): void {
-    this.setGroup('Sparkline points', { [opt]: on || undefined });
+    this.setGroup('Sparkline Points', { [opt]: on || undefined });
   }
 
   styleMenu(x: number, y: number): void {
@@ -134,7 +134,7 @@ export class SheetSparklines {
         b.append(sw, st.name);
         b.addEventListener('click', () => {
           close();
-          this.setGroup('Sparkline style', { color: st.color, markerColor: st.mark, highColor: st.mark, lowColor: st.mark, firstColor: st.mark, lastColor: st.mark, negColor: st.neg });
+          this.setGroup('Sparkline Style', { color: st.color, markerColor: st.mark, highColor: st.mark, lowColor: st.mark, firstColor: st.mark, lastColor: st.mark, negColor: st.neg });
         });
         m.append(b);
       }
@@ -146,9 +146,9 @@ export class SheetSparklines {
     if (!h) return;
     const w = h.group.weight ?? 0.75;
     popupMenu(x, y, [
-      ['Color…', () => colourPopup(x, y, this.view.wb, (c) => this.setGroup('Sparkline color', { color: c }))],
+      ['Color…', () => colourPopup(x, y, this.view.wb, (c) => this.setGroup('Sparkline Color', { color: c }))],
       null,
-      ...[0.25, 0.5, 0.75, 1, 1.5, 2.25, 3].map((pt) => [`${pt === w ? '✓ ' : ''}Weight ${pt} pt`, () => this.setGroup('Sparkline weight', { weight: pt === 0.75 ? undefined : pt })] as [string, () => void]),
+      ...[0.25, 0.5, 0.75, 1, 1.5, 2.25, 3].map((pt) => [`${pt === w ? '✓ ' : ''}Weight ${pt} pt`, () => this.setGroup('Sparkline Weight', { weight: pt === 0.75 ? undefined : pt })] as [string, () => void]),
     ]);
   }
 
@@ -156,7 +156,7 @@ export class SheetSparklines {
     const h = this.here();
     if (!h) return;
     const one = (label: string, key: 'negColor' | 'markerColor' | 'highColor' | 'lowColor' | 'firstColor' | 'lastColor'): [string, () => void] =>
-      [`${label}…`, () => colourPopup(x, y, this.view.wb, (c) => this.setGroup(`${label} color`, { [key]: c }))];
+      [`${label}…`, () => colourPopup(x, y, this.view.wb, (c) => this.setGroup(`${label} Color`, { [key]: c }))];
     popupMenu(x, y, [
       one('Negative Points', 'negColor'),
       one('Markers', 'markerColor'),
@@ -175,14 +175,14 @@ export class SheetSparklines {
     const limit = (which: 'minAxis' | 'maxAxis', label: string): [string, () => void][] => {
       const cur: SparkAxisLimit = g[which] ?? 'each';
       return [
-        [`${tick(cur === 'each')}${label}: Automatic for Each Sparkline`, () => this.setGroup('Sparkline axis', { [which]: undefined })],
-        [`${tick(cur === 'group')}${label}: Same for All Sparklines`, () => this.setGroup('Sparkline axis', { [which]: 'group' })],
+        [`${tick(cur === 'each')}${label}: Automatic for Each Sparkline`, () => this.setGroup('Sparkline Axis', { [which]: undefined })],
+        [`${tick(cur === 'group')}${label}: Same for All Sparklines`, () => this.setGroup('Sparkline Axis', { [which]: 'group' })],
         [`${tick(typeof cur === 'number')}${label}: Custom Value…${typeof cur === 'number' ? ` (${cur})` : ''}`, () => void this.customLimit(which, label)],
       ];
     };
     popupMenu(x, y, [
-      [`${tick(!!g.axis)}Show Axis`, () => this.setGroup('Sparkline axis', { axis: !g.axis || undefined })],
-      [`${tick(!!g.rtl)}Plot Data Right-to-Left`, () => this.setGroup('Sparkline axis', { rtl: !g.rtl || undefined })],
+      [`${tick(!!g.axis)}Show Axis`, () => this.setGroup('Sparkline Axis', { axis: !g.axis || undefined })],
+      [`${tick(!!g.rtl)}Plot Data Right-to-Left`, () => this.setGroup('Sparkline Axis', { rtl: !g.rtl || undefined })],
       null,
       ...limit('minAxis', 'Minimum'),
       null,
@@ -197,7 +197,7 @@ export class SheetSparklines {
     if (!got) return;
     const n = Number(got.v);
     if (!got.v.trim() || !Number.isFinite(n)) { this.host.flash('Give a number.'); return; }
-    this.setGroup('Sparkline axis', { [which]: n });
+    this.setGroup('Sparkline Axis', { [which]: n });
   }
 
   emptyMenu(x: number, y: number): void {
@@ -205,11 +205,11 @@ export class SheetSparklines {
     if (!h) return;
     const g = h.group, tick = (on: boolean) => (on ? '✓ ' : '');
     popupMenu(x, y, [
-      [`${tick(!g.empty)}Show Empty Cells as Gaps`, () => this.setGroup('Empty cells', { empty: undefined })],
-      [`${tick(g.empty === 'zero')}Show Empty Cells as Zero`, () => this.setGroup('Empty cells', { empty: 'zero' })],
-      [`${tick(g.empty === 'span')}Connect Data Points with Line`, () => this.setGroup('Empty cells', { empty: 'span' }), g.kind === 'line'],
+      [`${tick(!g.empty)}Show Empty Cells as Gaps`, () => this.setGroup('Empty Cells', { empty: undefined })],
+      [`${tick(g.empty === 'zero')}Show Empty Cells as Zero`, () => this.setGroup('Empty Cells', { empty: 'zero' })],
+      [`${tick(g.empty === 'span')}Connect Data Points with Line`, () => this.setGroup('Empty Cells', { empty: 'span' }), g.kind === 'line'],
       null,
-      [`${tick(!!g.hidden)}Show Data in Hidden Rows and Columns`, () => this.setGroup('Hidden cells', { hidden: !g.hidden || undefined })],
+      [`${tick(!!g.hidden)}Show Data in Hidden Rows and Columns`, () => this.setGroup('Hidden Cells', { hidden: !g.hidden || undefined })],
     ]);
   }
 
@@ -227,7 +227,7 @@ export class SheetSparklines {
     const inSel = (r: number, c: number) => areas.some((a) => r >= a.r1 && r <= a.r2 && c >= a.c1 && c <= a.c2);
     const hit = s.sparklines.filter((g) => g.items.some((it) => inSel(it.row, it.col)));
     if (!hit.length) { this.host.flash('No sparklines in the selected cells.'); return; }
-    this.host.edit(whole ? 'Clear sparkline groups' : 'Clear sparklines', (sh) => {
+    this.host.edit(whole ? 'Clear Sparkline Groups' : 'Clear Sparklines', (sh) => {
       sh.setSparklines(sh.sparklines.flatMap((g) => {
         if (!hit.includes(g)) return [g];
         if (whole) return [];
@@ -270,7 +270,7 @@ export class SheetSparklines {
       if (!wb.sheets.includes(s)) return 'The sheet this window was opened on is gone.';
       this.view.commitEdit();
       // on the sheet the group is on, whichever sheet is showing now
-      wb.edit('Edit sparklines', () => {
+      wb.edit('Edit Sparklines', () => {
         // a cell holds one sparkline: the cells the group now has are taken from any other group
         const taken = new Set(made.items.map((it) => `${it.row},${it.col}`));
         s.setSparklines(s.sparklines
@@ -293,6 +293,6 @@ export class SheetSparklines {
     const d = readRef(wb, got.d, s);
     if (!d) { this.host.flash('That isn\'t a block of cells.'); return; }
     const text = (d.sheet !== s ? `${quoteSheet(d.sheet.name)}!` : '') + absText(d.range, null).replace(/\$/g, '');
-    this.host.edit('Edit sparkline data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))));
+    this.host.edit('Edit Sparkline Data', (sh) => sh.setSparklines(sh.sparklines.map((g) => (g.id === h.group.id ? { ...g, items: g.items.map((x) => (x === it ? { ...x, data: text } : x)) } : g))));
   }
 }

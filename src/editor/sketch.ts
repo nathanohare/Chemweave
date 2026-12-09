@@ -396,7 +396,7 @@ export class Sketcher {
   private letters(strokes: Vec[][]): void {
     const doc = this.h.doc, L = this.L;
     const sym = readSymbol(strokes);
-    if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, + or − a little larger.'); return; }
+    if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, B, + or − a little larger.'); return; }
     const b = boxOf(strokes.flat()), c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);
@@ -443,7 +443,7 @@ export class Sketcher {
     // a circle inside a ring: the ring becomes aromatic
     const inside = k.corners < 3 && !this.h.locked?.() ? ringAround(doc, k.centre, k.radius) : null;
     if (inside) {
-      doc.edit('Aromatic ring', () => placeRing(doc, inside.map((id) => doc.atoms.get(id)!), { existing: inside, aromatic: true }));
+      doc.edit('Aromatic Ring', () => placeRing(doc, inside.map((id) => doc.atoms.get(id)!), { existing: inside, aromatic: true }));
       this.h.done();
       return;
     }
@@ -469,7 +469,7 @@ export class Sketcher {
       verts = on ? ringOnAtom(on, unit(sub(k.centre, on)), n, bondLength(doc, on)) : freeRing(k.centre, n, L);
     }
     let first: number | undefined;
-    doc.edit(aromatic ? 'Sketch benzene' : `Sketch ${n}-ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
+    doc.edit(aromatic ? 'Sketch Benzene' : `Sketch ${n}-ring`, () => { first = placeRing(doc, verts, { aromatic })[0]; });
     if (first !== undefined) this.h.setHot(first);
     this.h.done();
   }
@@ -477,7 +477,7 @@ export class Sketcher {
   private chain(v: Vec[]): void {
     const doc = this.h.doc;
     let last: number | null = null;
-    doc.edit('Sketch bonds', () => {
+    doc.edit('Sketch Bonds', () => {
       const L0 = this.L;
       let cur: Atom = atomAt(doc, v[0], 0.35 * L0) ?? doc.addAtom(v[0].x, v[0].y, 6);
       for (let i = 1; i < v.length; i++) {

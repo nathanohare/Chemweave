@@ -11,6 +11,8 @@ export interface CommandItem {
   label: string;
   /** Where it lives: "File menu", "Home tab", "Drawing tools". */
   place: string;
+  /** The tip on the place, when it is shortened (a recent file's full path). */
+  placeTip?: string;
   /** More words that find it (its tool tip). */
   more?: string;
   key?: string;
@@ -230,6 +232,7 @@ export class CommandSearch {
       const place = document.createElement('span');
       place.className = 'cs-place muted';
       place.textContent = c.place;
+      if (c.place) place.title = c.placeTip ?? c.place;
       li.append(icon, name, place);
       if (c.key) {
         const k = document.createElement('kbd');

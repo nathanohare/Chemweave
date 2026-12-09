@@ -255,10 +255,16 @@ export class ToolWindow {
     this.onClose?.();
   }
 
-  /** Cells were picked on a sheet: fill the range box that last had the focus. */
+  /** Send picked cells to this range box from now on, without moving the focus (a choice that turns a box on or off). */
+  pickInto(box: HTMLInputElement): void { this.lastRef = box; }
+
+  /**
+   * Cells were picked on a sheet: fill the range box that last had the focus, or that pickInto named.
+   * A box that is turned off takes nothing, and no other box takes the cells in its place.
+   */
   picked(r: Range, sheet: string | null): void {
     const box = this.lastRef;
-    if (!box || !box.isConnected) return;
+    if (!box || !box.isConnected || box.disabled) return;
     box.value = absText(r, sheet);
     box.dispatchEvent(new Event('input'));
   }

@@ -347,7 +347,9 @@ export function presetSpot(s: Pick<Sheet, 'cell' | 'cells' | 'values' | 'merges'
   // nothing below its content, and is only kept clear of)
   for (const [k, c] of s.cells) if (c.array) last = Math.max(last, Math.floor(k / MAX_COLS) + Math.max(1, c.array.rows) - 1);
   // (one row clear of it; past hidden rows or a merged range there, a little further down)
-  for (let r = last + 2; r < last + 2 + 1000 && fits(r, 0); r++) if (free(r, 0)) return { row: r, col: 0 };
+  // (free first: a hidden row is never free, and whether the chart fits below one means walking
+  // every hidden row under it; past the first free row the chart fits no better further down)
+  for (let r = last + 2; r < last + 2 + 1000; r++) if (free(r, 0)) return fits(r, 0) ? { row: r, col: 0 } : null;
   return null;
 }
 

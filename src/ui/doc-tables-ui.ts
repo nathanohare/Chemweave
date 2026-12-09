@@ -83,7 +83,7 @@ export class DocTablesUI {
         // a style picks out the heading row: at least one row is a heading
         table = { ...t.t, style: id, head: lookOfTable(t.t).header ? Math.max(1, t.t.head) : t.t.head };
       }
-      this.host.setTable(t.id, table, 'Table style');
+      this.host.setTable(t.id, table, 'Table Style');
       this.host.focus();
     };
     const section = (title: string, items: { id: string; name: string; table: TableData }[]) => {
@@ -130,7 +130,7 @@ export class DocTablesUI {
     const on = !look[key];
     const next: TableData = { ...tg.t, look: { ...tg.t.look, [key]: on } };
     if (key === 'header') next.head = on ? Math.max(1, tg.t.head) : 0;
-    this.host.setTable(tg.id, next, 'Table style options');
+    this.host.setTable(tg.id, next, 'Table Style Options');
   }
 
   // ---------------------------------------------------------------- borders
@@ -219,7 +219,7 @@ export class DocTablesUI {
     }
     // nothing changed: no step of Undo
     if (JSON.stringify(table) === JSON.stringify(t.t)) return;
-    this.host.setTable(t.id, table, 'Cell margins');
+    this.host.setTable(t.id, table, 'Cell Margins');
   }
 
   // ---------------------------------------------------------------- text and tables
@@ -248,7 +248,7 @@ export class DocTablesUI {
     const looks = got.style === 'grid' || got.style === 'acs' || got.style === 'none';
     const r = textToTable(f.t, a, b, { sep, cols, width: this.host.textW(), lines: looks ? got.style as TableData['lines'] : 'none', style: looks ? undefined : got.style });
     const at = paraRange(text, a).start;
-    ed.update(r.t, 'Convert text to table', at, at + 1);
+    ed.update(r.t, 'Convert Text to Table', at, at + 1);
     this.host.startCell(r.id, 0, 0);
   }
 
@@ -267,7 +267,7 @@ export class DocTablesUI {
     this.host.leaveCell();
     const r = tableToText(f.t, tg.id, sep);
     if (!r) { this.host.flash('Convert to Text works on a table in the text (not one inside a cell).'); return; }
-    f.ed.update(r.t, 'Convert table to text', r.start, r.end);
+    f.ed.update(r.t, 'Convert Table to Text', r.start, r.end);
   }
 
   /** Split Table: the rows from the one with the caret on become a table of their own. */
@@ -282,7 +282,7 @@ export class DocTablesUI {
     this.host.leaveCell();
     // the caret in the empty paragraph between the two, as in Word
     const at = objectOffsets(got.t.runs).get(tg.id) ?? 0;
-    f.ed.update(got.t, 'Split table', at + 2, at + 2);
+    f.ed.update(got.t, 'Split Table', at + 2, at + 2);
   }
 }
 

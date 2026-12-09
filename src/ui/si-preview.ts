@@ -2056,7 +2056,7 @@ export class SiPreview {
     const run = equationRun(id, { ...rt.typingStyle(g.t.runs, place, place, {}), link: undefined, field: undefined });
     this.equationHere = place;
     try {
-      g.ed.update({ ...g.t, objects: { ...g.t.objects, [id]: { kind: 'math', tex: got.tex } }, runs: rt.replaceRange(g.t.runs, place, place, [run]) } as DocText, 'Insert equation', place + 1, place + 1);
+      g.ed.update({ ...g.t, objects: { ...g.t.objects, [id]: { kind: 'math', tex: got.tex } }, runs: rt.replaceRange(g.t.runs, place, place, [run]) } as DocText, 'Insert Equation', place + 1, place + 1);
     } finally { this.equationHere = null; }
     // (written now, as a step of Undo of its own and with its name)
     this.writeLabel = 'Insert Equation';
@@ -2084,7 +2084,7 @@ export class SiPreview {
     const f = this.file;
     const now = f ? this.equationAt(where.src, where.index) : null;
     if (!f || now === null) { this.api.flash('The equation is gone (deleted, or taken back by Undo) while it was being changed, so the change wasn’t made.', 8000); return; }
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [now]: { kind: 'math', tex: got.tex } } } as DocText, 'Change equation');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [now]: { kind: 'math', tex: got.tex } } } as DocText, 'Change Equation');
     const span = { src: where.src };
     // (written as typing is: the piece with its equations)
     this.writeLabel = 'Change Equation';

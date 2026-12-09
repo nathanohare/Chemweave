@@ -13,6 +13,7 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
@@ -902,7 +903,10 @@ export class SheetQueries {
     w.onClose = () => { if (this.paneWin === w) this.paneWin = null; };
     const list = el('div', 'qp-list');
     const qs = this.wb.queries;
-    if (!qs.length) list.append(el('p', 'muted', 'No queries yet. Data ▸ Get Data reads a CSV, JSON, web page or workbook and makes one.'));
+    if (!qs.length) {
+      list.append(el('p', 'muted', 'No queries yet.'));
+      addInfo(w.d.querySelector('h2'), 'Data ▸ Get Data creates a query from a CSV, JSON, web page or workbook.');
+    }
     for (const q of qs) {
       const item = el('div', 'qp-item');
       const place = queryTable(this.wb, q);
@@ -920,7 +924,7 @@ export class SheetQueries {
         const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} will be deleted; its table data will remain as values.` });
         if (!ok) return;
         if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000); return; }
-        wb.edit('Delete query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
+        wb.edit('Delete Query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
         this.queriesPane();
       });
       item.append(row);

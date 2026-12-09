@@ -1,7 +1,7 @@
 // The bond styles offered for each bond order (Bond Properties' Style list), and whether a bond's
 // style is one of them: a bond given an order whose list hasn't its style goes back to plain.
 
-import type { Bond } from '../model';
+import type { Bond, Doc } from '../model';
 
 type Opt<T> = [T, string];
 export const BOND_STYLES: Opt<Bond['display']>[] = [['solid', 'Plain'], ['wedge', 'Wedge'], ['hashWedge', 'Hashed wedge'], ['hollowWedge', 'Hollow wedge'], ['wavyWedge', 'Wavy wedge'], ['hash', 'Hashed'], ['bold', 'Bold'], ['dash', 'Dashed'], ['wavy', 'Wavy'], ['dative', 'Dative (arrow to the acceptor)'], ['hydrogen', 'Hydrogen bond (dotted, from the H)'], ['ionic', 'Ionic (dashed, from the + end)']];
@@ -27,4 +27,14 @@ export function displayFitsOrder(order: number, display: Bond['display']): boole
 export function displayForOrder(order: number, display: Bond['display']): Bond['display'] {
   if (order === 0.5 && display === 'solid') return 'dash';
   return displayFitsOrder(order, display) ? display : order === 0.5 ? 'dash' : 'solid';
+}
+
+/**
+ * A second line drawn dashed, bold or hashed (Bond.line2) is a double bond's: a bond changed to
+ * another order loses it, so it doesn't come back when the bond is made double again. Call inside
+ * the edit that changed the order.
+ */
+export function dropSecondLine(doc: Doc, id: number): void {
+  const b = doc.bonds.get(id);
+  if (b?.line2 && b.order !== 2) doc.updateBond(id, { line2: undefined });
 }

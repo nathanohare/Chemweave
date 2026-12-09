@@ -58,7 +58,7 @@ export class DocIndexUI {
       const opens = await passwordOpensAsync(p, got.pw ?? '');
       if (this.host.file() !== f || f.t.protect !== p) return;
       if (!opens) { this.host.flash('That isn\'t the password. The document is still protected.', 6000); return; }
-      f.unprotected(() => f.ed.update({ ...f.t, protect: undefined } as DocText, 'Stop protection'));
+      f.unprotected(() => f.ed.update({ ...f.t, protect: undefined } as DocText, 'Stop Protection'));
       this.host.flash('The document can be changed again.');
       return;
     }
@@ -79,7 +79,7 @@ export class DocIndexUI {
       return;
     }
     const prot = protection(edit, got.pw);
-    f.ed.update({ ...f.t, protect: prot, ...(edit === 'trackedChanges' ? { track: true } : {}) } as DocText, 'Restrict editing');
+    f.ed.update({ ...f.t, protect: prot, ...(edit === 'trackedChanges' ? { track: true } : {}) } as DocText, 'Restrict Editing');
     this.host.flash(`Protected: ${edit === 'readOnly' ? 'no changes can be made' : `only ${PROTECT_NAMES[edit].toLowerCase()} can be made`}${prot.hash ? '' : ' (no password)'}. Review ▸ Restrict Editing stops it.`, 7000);
   }
 
@@ -91,7 +91,7 @@ export class DocIndexUI {
     if (!f) return;
     const o = await this.askForm({ kind: 'form', type }, 'Insert');
     if (!o || this.host.file() !== f) return;
-    this.host.insertObject(o, type === 'check' ? 'Insert check box' : type === 'drop' ? 'Insert drop-down' : 'Insert text field');
+    this.host.insertObject(o, type === 'check' ? 'Insert Check Box' : type === 'drop' ? 'Insert Drop-Down' : 'Insert Text Field');
     f.ed.setCaret(f.ed.end);
   }
 
@@ -128,7 +128,7 @@ export class DocIndexUI {
     const next = await this.askForm(o, 'Apply');
     this.host.focus();
     if (!next || this.host.file() !== f) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Form field options');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Form Field Options');
   }
 
   /** Fill in a form field: a check box is ticked or not at once; a text field or drop-down asks. */
@@ -150,7 +150,7 @@ export class DocIndexUI {
     }
     const cur = f.t.objects[id];
     if (cur?.kind !== 'form') return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...cur, value: next.value, checked: next.checked } } } as DocText, 'Fill in form field');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: { ...cur, value: next.value, checked: next.checked } } } as DocText, 'Fill in Form Field');
     const at = objectOffsets(f.t.runs).get(id);
     if (at !== undefined) f.ed.select(at, at + 1);
   }
@@ -213,7 +213,7 @@ export class DocIndexUI {
     if (got.remove === 'true') {
       let t = f.t;
       for (const x of here) t = unmark(t, para, { xe: x });
-      f.ed.update(t, 'Remove index entries');
+      f.ed.update(t, 'Remove Index Entries');
       this.host.flash(`${here.length} index entr${here.length === 1 ? 'y' : 'ies'} removed from this paragraph.`);
       return;
     }
@@ -224,7 +224,7 @@ export class DocIndexUI {
     const m = { main, ...(got.sub.trim() ? { sub: got.sub.trim() } : {}), ...(see ? { see } : {}), ...(got.bold === 'true' ? { bold: true } : {}), ...(got.italic === 'true' ? { italic: true } : {}) };
     const out = markIndex(f.t, para, m, got.all === 'true', text && got.all === 'true' && main.toLowerCase() !== text.toLowerCase() ? text : main);
     if (!out.count) { this.host.flash(got.all === 'true' ? `No paragraph with "${main}" that isn't marked already.` : 'This paragraph has that entry already.'); return; }
-    f.ed.update(out.t, 'Mark index entry');
+    f.ed.update(out.t, 'Mark Index Entry');
     const indexed = Object.values(f.t.objects).some((o) => o.kind === 'index');
     this.host.flash(`Marked ${out.count === 1 ? 'here' : `in ${out.count} paragraphs`}.${indexed ? '' : ' Insert the index with References ▸ Insert Index.'}`, 6000);
   }
@@ -330,7 +330,7 @@ export class DocIndexUI {
     const next = await this.askIndex(o, 'Apply');
     this.host.focus();
     if (!next || this.host.file() !== f) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Index options');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Index Options');
     if ((next.cols ?? 1) !== (o.cols ?? 1)) {
       const at = objectOffsets(f.t.runs).get(id);
       if (at === undefined) return;
@@ -376,7 +376,7 @@ export class DocIndexUI {
     if (had && (got.long.trim() !== had.long || cat !== had.cat)) t = setAuthority(t, had.short, { long: got.long.trim() || undefined, cat });
     const out = markAuthority(t, para, { short, long: got.long.trim(), cat }, got.all === 'true');
     if (!out.count && t === f.t) { this.host.flash('This paragraph has that citation marked already.'); return; }
-    f.ed.update(out.t, 'Mark citation');
+    f.ed.update(out.t, 'Mark Citation');
     const listed = Object.values(f.t.objects).some((o) => o.kind === 'toa');
     // nothing newly marked: only the citation's long form or category was changed
     this.host.flash(`${out.count > 1 ? `Marked in ${out.count} paragraphs under` : out.count ? 'Marked under' : 'Updated the citation under'} ${categoryName(cat)}.${listed ? '' : ' Insert the table with References ▸ Insert Table of Authorities.'}`, 6000);
@@ -411,6 +411,6 @@ export class DocIndexUI {
     const next = await this.askToa(o, 'Apply');
     this.host.focus();
     if (!next || this.host.file() !== f) return;
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Table of authorities options');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Table of Authorities Options');
   }
 }

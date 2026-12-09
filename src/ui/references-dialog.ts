@@ -10,7 +10,7 @@
 // bibliography's text for it typed over, with Reset to go back to the automatic text), and
 // References > Insert Citation's list to choose references from.
 
-import { withInfo } from './info-tip';
+import { setInfo, withInfo } from './info-tip';
 import { addCloseX } from './window-x';
 import { parsePmids } from '../library/online';
 import type { DocText } from '../document/document';
@@ -468,7 +468,8 @@ export class ReferencesDialog {
   private groupLabel!: HTMLElement;
   private copyTo!: HTMLSelectElement;
   private search!: HTMLInputElement;
-  private hint!: HTMLElement;
+  private editButton!: HTMLButtonElement;
+  private deleteButton!: HTMLButtonElement;
   /** The group's own controls (see RefHolder.panel), under the style. */
   private extra!: HTMLElement;
   private panels = new Map<string, { el: HTMLElement; update(): void }>();
@@ -514,7 +515,7 @@ export class ReferencesDialog {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
       const mod = e.ctrlKey || e.metaKey;
       // Enter and Space on a button or link are that control's own (they press it); the arrows and Delete are not
-      if (!mod && (e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.closest('button, a, [role=button]')) return;
+      if (!mod && (e.key === 'Enter' || e.key === ' ') && e.target instanceof Element && e.target.closest('button, a, summary, [role=button]')) return;
       if (e.key === 'Delete' && this.selected.size) { e.preventDefault(); void this.remove(); }
       else if (e.key === 'Enter' && this.selected.size) { e.preventDefault(); void this.edit(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); this.step(e.key === 'ArrowDown' ? 1 : -1, e.shiftKey); }
@@ -545,7 +546,6 @@ export class ReferencesDialog {
       this.searchTimer = setTimeout(() => { this.searchTimer = null; this.fill(); }, 150);
     });
     this.warning = el('p', { className: 'refs-warning', role: 'status' });
-    this.hint = el('p', { className: 'muted refs-hint' });
     this.extra = el('div', { className: 'refs-extra' });
     this.groupLabel = el('strong');
     this.copyTo = el('select', { title: 'Copy the selected references into another open file (each file keeps its own copy)' });
@@ -591,7 +591,6 @@ export class ReferencesDialog {
     });
     d.append(
       el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'References' }), 'Your library (collections, tags, PDFs) plus the references in each open file, each in its own group. Documents cite them (References ▸ Insert Citation); presentations show them on slides (Insert ▸ References on Slide). Copy between library and files with Copy To, drag and drop, or Ctrl+C/Ctrl+V.'), this.search),
-      this.hint,
       el('div', { className: 'ask-row refs-style' }, el('label', { htmlFor: 'refs-style', textContent: 'Citation style' }), this.styleSel,
         button('Style Options…', 'Change any detail of the style: authors, "and", et al., title, year, volume, issue, article numbers, DOI…', () => void this.styleOptions())),
       el('p', { className: 'refs-style-note' }, el('span', { textContent: 'For ' }), this.groupLabel, el('span', { textContent: '. ' }), this.styleNote),
@@ -602,15 +601,16 @@ export class ReferencesDialog {
       el('div', { className: 'refs-table-wrap' }, table),
       el('div', { className: 'refs-buttons' },
         el('span', { className: 'refs-add' },
-          button('Add by DOI…', 'Paste a DOI; the details are filled in from Crossref (needs the internet)', () => void this.addByDoi()),
-          ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Enter one or more PubMed IDs (PMID); details are fetched from PubMed (requires internet)', () => void this.addByPubmed())] : []),
+          button('Add by DOI…', 'Paste a DOI; the details are filled in from Crossref (needs the internet)', () => void this.addByDoi(), true),
           button('Add Manually…', 'Type the details in', () => void this.addByHand()),
           button('Import BibTeX / RIS…', 'A file exported from Zotero, EndNote, Mendeley, or a journal\'s "Export citation"', () => void this.importFile()),
-          button('Paste BibTeX / RIS…', 'Paste the text of BibTeX or RIS references', () => void this.pasteText())),
+          el('details', { className: 'compact-actions' }, el('summary', { textContent: 'More Add Options' }),
+            ...(this.host.pubmed ? [button('Add by PubMed ID…', 'Enter one or more PubMed IDs (PMID); details are fetched from PubMed (requires internet)', () => void this.addByPubmed())] : []),
+            button('Paste BibTeX / RIS…', 'Paste the text of BibTeX or RIS references', () => void this.pasteText()))),
         el('span', { className: 'refs-edit' },
           this.copyTo,
-          button('Edit…', 'Change the reference selected (or double-click it)', () => void this.edit()),
-          button('Delete…', 'Delete the selected references', () => void this.remove()))),
+          (this.editButton = button('Edit…', 'Change the reference selected (or double-click it)', () => void this.edit())),
+          (this.deleteButton = button('Delete…', 'Delete the selected references', () => void this.remove())))),
     );
     d.addEventListener('close', () => {
       if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = null; }
@@ -635,7 +635,6 @@ export class ReferencesDialog {
     const cur = this.host.current();
     const q = this.search.value.trim().toLowerCase();
     const rows: HTMLTableRowElement[] = [];
-    let saidHow = false;
     for (const g of holders) {
       const all = g.refs();
       const refs = all.filter((r) => (!q || `${describe(r)} ${r.authors.join(' ')} ${r.doi}`.toLowerCase().includes(q)) && (g.shows?.(r) ?? true));
@@ -663,8 +662,7 @@ export class ReferencesDialog {
         if (!n) tr.classList.add('uncited');
         rows.push(tr);
       }
-      // (how to add one is said once, under the first empty file)
-      if (!all.length) { rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: saidHow ? 'No references yet.' : 'No references yet. Add one by DOI, manually, or from a BibTeX or RIS file, or copy some from another file.' }))); saidHow = true; }
+      if (!all.length) rows.push(el('tr', {}, el('td', { colSpan: 4, className: 'muted', textContent: 'No references.' })));
     }
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
@@ -683,10 +681,11 @@ export class ReferencesDialog {
     this.managerRow.style.display = h?.manager ? '' : 'none';
     this.managerSel.value = h?.manager?.get() ?? '';
     const cur = this.host.current();
-    this.hint.textContent = !holders.length
+    const hint = !holders.length
       ? 'No open file keeps references yet. Open or make a document or a presentation to add references to it.'
       : !cur ? `${this.host.currentKind?.() ?? 'This file'} keeps no reference list of its own: Insert ▸ Reference… puts any of these on it as formatted text.` : '';
-    this.hint.hidden = !this.hint.textContent;
+    const info = this.d?.querySelector<HTMLElement>('.refs-head .info-icon');
+    if (info) setInfo(info, `Your library and open files each have a reference group. Add references by DOI, manually, or from BibTeX or RIS; copy them between groups with Copy To, drag and drop, or Ctrl+C/Ctrl+V. Documents cite them with References ▸ Insert Citation; presentations use Insert ▸ References on Slide. ${hint}`.trim());
     this.warning.textContent = h?.warning?.() ?? '';
     // the group's own controls
     const panel = h?.panel ? this.panelOf(h) : null;
@@ -698,6 +697,10 @@ export class ReferencesDialog {
     const others = holders.filter((g) => !from.has(g.key) || from.size > 1);
     this.copyTo.replaceChildren(new Option(this.selected.size ? `Copy ${this.selected.size === 1 ? 'it' : `${this.selected.size}`} to…` : 'Copy to…', ''), ...others.map((g) => new Option(g.name, g.key)));
     this.copyTo.disabled = !this.selected.size || !others.length;
+    this.copyTo.title = !this.selected.size ? 'Select references to copy.' : !others.length ? 'There is no other destination.' : 'Copy the selected references into another open file.';
+    this.editButton.disabled = this.deleteButton.disabled = !this.selected.size;
+    this.editButton.title = this.selected.size ? 'Change the reference selected (or double-click it)' : 'Select a reference to edit.';
+    this.deleteButton.title = this.selected.size ? 'Delete the selected references' : 'Select references to delete.';
   }
 
   /**
@@ -838,7 +841,7 @@ export class ReferencesDialog {
     const ref = taken.has(r.id) ? { ...r, id: newRefId(taken) } : r;
     this.selected = new Set([rowKey(h.key, ref.id)]);
     this.anchor = rowKey(h.key, ref.id);
-    this.setRefs(h, `Add reference ${shortLabel(ref)}`, [...list, ref]);
+    this.setRefs(h, `Add Reference ${shortLabel(ref)}`, [...list, ref]);
   }
 
   /** The style of the file picked (or, until it has one, the person's own). */
@@ -923,7 +926,7 @@ export class ReferencesDialog {
     if (added.length) {
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
-      this.setRefs(h, 'Add references from PubMed', [...list, ...added]);
+      this.setRefs(h, 'Add References from PubMed', [...list, ...added]);
     }
     const skipped = found.length - added.length;
     this.host.flash(`Added ${added.length} reference${added.length === 1 ? '' : 's'} from PubMed to ${h.name}.${skipped ? ` ${skipped} ${skipped === 1 ? 'was' : 'were'} already there.` : ''}`, 6000);
@@ -972,7 +975,7 @@ export class ReferencesDialog {
     if (added.length) {
       this.selected = new Set(added.map((r) => rowKey(h.key, r.id)));
       this.anchor = rowKey(h.key, added[0].id);
-      this.setRefs(h, 'Import references', [...list, ...added]);
+      this.setRefs(h, 'Import References', [...list, ...added]);
     }
     const skipped = found.length - added.length;
     this.host.flash(!found.length ? `No references were found in ${from} (BibTeX or RIS).`
@@ -984,7 +987,7 @@ export class ReferencesDialog {
     if (!cur) { this.host.flash('Click a reference in the list first.'); return; }
     const r = await editReference(cur.r, 'Edit Reference', this.format(), this.lookup);
     if (!r) return;
-    this.setRefs(cur.h, `Edit reference ${shortLabel(r)}`, cur.h.refs().map((x) => (x.id === cur.r.id ? { ...r, id: cur.r.id } : x)));
+    this.setRefs(cur.h, `Edit Reference ${shortLabel(r)}`, cur.h.refs().map((x) => (x.id === cur.r.id ? { ...r, id: cur.r.id } : x)));
   }
 
   private async remove(): Promise<void> {
