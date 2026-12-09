@@ -273,6 +273,16 @@ export interface OwnGroupHooks {
   run(cmd: string): void;
 }
 
+/**
+ * Run a menu command from a button of your own, or say why not: the reason the mode gives when it
+ * has one (Nothing to paste.), else that it isn't available here when the command doesn't run.
+ */
+export function runOrSay(cmd: string, h: { why(cmd: string): string | null | undefined; run(cmd: string): boolean; label(cmd: string): string; flash(msg: string): void }): void {
+  const why = h.why(cmd);
+  if (why) { h.flash(why); return; }
+  if (!h.run(cmd)) h.flash(`${h.label(cmd)} isn't available here.`);
+}
+
 /** A button for a command in a group of your own: a copy of the ribbon's own, or one made from the menus. */
 export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): HTMLElement | null {
   const [kind, ...rest] = key.split(':');
@@ -297,7 +307,7 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
   // menu commands run here (the ribbons' own buttons run through each ribbon)
   if (kind === 'cmd') {
     b.removeAttribute('data-cmd');
-    // (the copy is not greyed with the button it was copied from: with no data-cmd, nothing would
+    // (the copy is not grayed with the button it was copied from: with no data-cmd, nothing would
     // give it back when the command can run again; the command says why when it can't)
     b.removeAttribute('disabled');
     b.removeAttribute('aria-disabled');

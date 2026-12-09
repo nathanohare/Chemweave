@@ -34,10 +34,22 @@ export function tracePixels(data: Uint8ClampedArray, tint: TraceTint, opacity: n
   }
 }
 
-/** The pictures loaded for tracing, by their source (a document's pictures are drawn often while tracing). */
-const loaded = new Map<string, HTMLImageElement>();
-/** The tracings made, by a short key, each with the picture it is of (two pictures can share a key). */
-const made = new Map<string, { src: string; canvas: HTMLCanvasElement }>();
+/** A short digest of a whole picture source (two 32-bit FNV-1a hashes, differently seeded, and its length). */
+function sourceHash(src: string): string {
+  let a = 0x811c9dc5, b = 0x01000193 ^ src.length;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src.charCodeAt(i);
+    a = Math.imul(a ^ ch, 0x01000193);
+    b = Math.imul(b ^ ch, 0x5bd1e995);
+  }
+  return `${src.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
+}
+
+/** The pictures loaded for tracing, by their source, each with its digest, made once (a document's
+ *  pictures are drawn often while tracing). */
+const loaded = new Map<string, { img: HTMLImageElement; hash: string }>();
+/** The tracings made, by the picture's digest, the crop, the look and the size. */
+const made = new Map<string, HTMLCanvasElement>();
 
 /**
  * The tracing of a picture (`src`, cropped by `crop`) as a canvas, `w` × `h` pixels; null until
@@ -46,21 +58,22 @@ const made = new Map<string, { src: string; canvas: HTMLCanvasElement }>();
 export function traceImage(src: string, crop: { l: number; t: number; r: number; b: number } | undefined, look: TraceLook, w: number, h: number, ready: () => void): HTMLCanvasElement | null {
   const W = Math.max(1, Math.min(4096, Math.round(w))), H = Math.max(1, Math.min(4096, Math.round(h)));
   const c = crop ?? { l: 0, t: 0, r: 0, b: 0 };
-  const key = `${src.length}:${src.slice(-64)}|${c.l},${c.t},${c.r},${c.b}|${look.tint}|${look.opacity}|${W}x${H}`;
-  // (the key holds only the picture's length and end: the whole source is compared too, so two
-  // pictures alike there are never mixed up; the same picture is the same string, compared at once)
-  const have = made.get(key);
-  if (have && have.src === src) return have.canvas;
-  let img = loaded.get(src);
-  if (!img) {
+  let entry = loaded.get(src);
+  if (!entry) {
     const show = showableSrc(src);
     if (!show) return null;
-    img = new Image();
-    img.onload = () => ready();
-    img.src = show;
-    loaded.set(src, img);
+    const im = new Image();
+    im.onload = () => ready();
+    im.src = show;
+    entry = { img: im, hash: sourceHash(src) };
+    loaded.set(src, entry);
     if (loaded.size > 24) loaded.delete(loaded.keys().next().value!);
   }
+  // (the key holds a digest of the whole picture, so two pictures alike at the end are never mixed up)
+  const key = `${entry.hash}|${c.l},${c.t},${c.r},${c.b}|${look.tint}|${look.opacity}|${W}x${H}`;
+  const have = made.get(key);
+  if (have) return have;
+  const img = entry.img;
   if (!img.complete || !img.naturalWidth) { if (img.complete) return null; img.addEventListener('load', () => ready(), { once: true }); return null; }
   const out = document.createElement('canvas');
   out.width = W;
@@ -79,8 +92,7 @@ export function traceImage(src: string, crop: { l: number; t: number; r: number;
     g.globalAlpha = look.opacity;
     g.drawImage(img, c.l * iw, c.t * ih, Math.max(1e-3, (1 - c.l - c.r) * iw), Math.max(1e-3, (1 - c.t - c.b) * ih), 0, 0, W, H);
   }
-  made.delete(key);
-  made.set(key, { src, canvas: out });
+  made.set(key, out);
   if (made.size > 8) made.delete(made.keys().next().value!);
   return out;
 }

@@ -11,12 +11,13 @@ import type { PngOptions } from './png';
 /** A file that is there already, not replaced because replacing wasn't asked for. */
 export class FileExists extends Error {}
 
+/** A path as compared here: Windows and Mac file names don't tell upper and lower case apart. */
+const caseFolded = (p: string) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+
 /** The path as the system finds it (links followed), or as given when it isn't there yet. */
 async function real(path: string): Promise<string> {
   const p = resolve(path);
-  const r = await realpath(p).catch(() => p);
-  // (Windows and Mac file names don't tell upper and lower case apart)
-  return process.platform === 'win32' || process.platform === 'darwin' ? r.toLowerCase() : r;
+  return caseFolded(await realpath(p).catch(() => p));
 }
 
 /** The file on disk a path names (device and file number, as big integers so that none is rounded), or null when it isn't there or has no number. */
@@ -74,15 +75,15 @@ export interface Converted { wrote: string[]; notes: string[]; problems: string[
 
 /**
  * A folder's real path, links followed; for one not made yet, its nearest folder that is there,
- * followed, with the rest added on.
+ * followed, with the rest added on (compared as real() compares paths, case aside on Windows and Mac).
  */
 async function realFolder(folder: string): Promise<string> {
   let at = resolve(folder);
   const rest: string[] = [];
   for (;;) {
-    try { return join(await realpath(at), ...rest); } catch { /* not there (yet): its parent */ }
+    try { return caseFolded(join(await realpath(at), ...rest)); } catch { /* not there (yet): its parent */ }
     const up = dirname(at);
-    if (up === at) return resolve(folder);
+    if (up === at) return caseFolded(resolve(folder));
     rest.unshift(basename(at));
     at = up;
   }

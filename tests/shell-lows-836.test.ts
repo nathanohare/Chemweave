@@ -15,7 +15,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildSelectGalleries } from '../src/ui/select-gallery';
 import { installRibbonFlyouts, closeRibbonFlyout } from '../src/ui/ribbon-flyout';
-import { ownButton, type RibbonInfo } from '../src/ui/ribbon-custom';
+import { ownButton, runOrSay, type RibbonInfo } from '../src/ui/ribbon-custom';
 import { topMenuEntry } from '../src/ui/context-menu';
 import { RibbonLive, type RibbonLiveHooks } from '../src/ui/ribbon-live';
 import type { RibbonsPrefs } from '../src/ui/ribbon-custom';
@@ -29,8 +29,8 @@ import type * as rt from '../src/richtext';
 import * as richtext from '../src/richtext';
 import { traceImage } from '../src/ui/trace';
 import { checkDrawing, checkDocument } from '../src/accessibility';
-import { parseFavorites, favoriteCellLook } from '../src/favorites';
-import { feedbackIssue, issueUrl, computerName } from '../src/feedback';
+import { parseFavorites, favoriteCellLook, withFavorite, renamedFavorite } from '../src/favorites';
+import { feedbackIssue, issueUrl, mailUrl, computerName } from '../src/feedback';
 import { loadSettings, importSettings, exportText, parseSettings, settingsText, type SettingsStore } from '../src/settings';
 import { hasAiKey, rememberAiKey, aiKeyRemembered, setAiKey, type AiPrefs } from '../src/ai/link';
 import { importedPeaks } from '../src/chem/nmr/known-peaks';
@@ -41,6 +41,9 @@ import type { KbTable } from '../src/kb/tables';
 import { SiXrayPage } from '../src/ui/si-xray';
 import { readCif } from '../src/chem/cif';
 import { fetchPubmed } from '../src/library/online';
+import { keyNotSaved } from '../src/ui/ai-settings';
+import { formulaHtml } from '../src/ui/label-tooltip';
+import { buttonIcon } from '../src/ui/ribbon-editor';
 
 HTMLDialogElement.prototype.show ??= function (this: HTMLDialogElement) { this.open = true; };
 HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
@@ -96,7 +99,7 @@ describe('Custom ribbon groups ▸ a copy of a menu command', () => {
     return { id: 'doc', title: 'Document', el, plan: {} as never, tabs: new Map(), groups: new Map(), own: new Map() };
   };
 
-  it('is not greyed like the button it was copied from', () => {
+  it('is not grayed like the button it was copied from', () => {
     const run = vi.fn();
     const i = info('<button data-cmd="paste" disabled aria-disabled="true" data-cant-run="" data-can-run-title="Paste (Ctrl+V)" title="Nothing to paste.\n\nPaste (Ctrl+V)">Paste</button>');
     const b = ownButton(i, 'cmd:paste', { run } as never)! as HTMLButtonElement;
@@ -106,6 +109,20 @@ describe('Custom ribbon groups ▸ a copy of a menu command', () => {
     expect(b.title).toBe('Paste (Ctrl+V)');
     b.click();
     expect(run).toHaveBeenCalledWith('paste');
+  });
+
+  it('a copy that can\'t run says why, or that it isn\'t available here', () => {
+    const flash = vi.fn(), run = vi.fn(() => false);
+    const h = { why: (c: string) => (c === 'paste' ? 'Nothing to paste.' : null), run, label: (c: string) => (c === 'paste' ? 'Paste' : 'Find'), flash };
+    runOrSay('paste', h);
+    expect(flash).toHaveBeenLastCalledWith('Nothing to paste.');
+    expect(run).not.toHaveBeenCalled();
+    runOrSay('find', h);
+    expect(flash).toHaveBeenLastCalledWith("Find isn't available here.");
+    run.mockReturnValue(true);
+    flash.mockClear();
+    runOrSay('find', h);
+    expect(flash).not.toHaveBeenCalled();
   });
 
   it('a copy of a Spreadsheet button keeps its state (its own updaters still reach it)', () => {
@@ -123,6 +140,44 @@ describe('Custom ribbon groups ▸ a copy of a menu command', () => {
     expect(topMenuEntry('find')?.label).toBe('Find…');
     const i = info('');
     expect(() => ownButton(i, 'cmd:find\\', { run: vi.fn() } as never)).not.toThrow();
+  });
+});
+
+describe('Command selectors ▸ a command name holding a quote or a backslash', () => {
+  const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
+  const names = ['find\\', 'fi"nd', 'a\\"b', 'plain-name'];
+
+  it('finds the button for exactly that name, with CSS.escape and without it', async () => {
+    const { cmdSel } = await later('ui/escape') as { cmdSel: (cmd: string) => string };
+    const box = document.createElement('div');
+    for (const n of names) { const b = document.createElement('button'); b.dataset.cmd = n; box.append(b); }
+    document.body.append(box);
+    const check = () => {
+      for (const n of names) {
+        const found = [...box.querySelectorAll<HTMLElement>(cmdSel(n))];
+        expect(found.map((b) => b.dataset.cmd)).toEqual([n]);
+      }
+    };
+    check();
+    // (old WebKit with no CSS.escape)
+    const css = (globalThis as { CSS?: unknown }).CSS;
+    vi.stubGlobal('CSS', undefined);
+    try { check(); } finally { vi.stubGlobal('CSS', css); vi.unstubAllGlobals(); }
+  });
+});
+
+describe('Text written into HTML ▸ "&" and "<" kept, escaped', () => {
+  it('a formula in a label\'s tool tip keeps them', () => {
+    expect(formulaHtml('A&B2')).toBe('A&amp;B<sub>2</sub>');
+    expect(formulaHtml('C<2>')).toBe('C&lt;<sub>2</sub>&gt;');
+  });
+
+  it('a ribbon button\'s sign in Customize the Ribbon keeps them', () => {
+    const b = document.createElement('button');
+    b.innerHTML = '<span class="rb-icon">&amp;</span>';
+    expect(buttonIcon(b)).toBe('<span class="tbe-glyph">&amp;</span>');
+    b.innerHTML = '<span class="rb-icon">&lt;b&gt;</span>';
+    expect(buttonIcon(b)).toBe('<span class="tbe-glyph">&lt;b&gt;</span>');
   });
 });
 
@@ -175,6 +230,27 @@ describe('Quick Access Toolbar', () => {
     expect(parseQuick([...full, 'one-more'])).toEqual(full);
     // (taking one off a full bar still works)
     expect(withQuick(full, 'cmd-0', false)).toHaveLength(MOST_ON_QUICK_BAR - 1);
+  });
+
+  it('adding to a full bar says the bar is full', () => {
+    const full = Array.from({ length: MOST_ON_QUICK_BAR }, (_, i) => `cmd-${i}`);
+    let list: string[] | null = full;
+    const flash = vi.fn();
+    const el = document.createElement('div');
+    document.body.append(el);
+    const hooks: QuickHooks = {
+      get: () => list, set: (l) => { list = l; }, run: () => {}, label: (c) => c, key: () => undefined, icon: () => undefined,
+      state: () => ({ enabled: true, on: null }), all: () => [], flash,
+    };
+    const bar = new QuickBar(el, hooks);
+    bar.toggle('one-more', true);
+    expect(flash).toHaveBeenCalledWith('The Quick Access Toolbar is full.');
+    expect(list).toEqual(full);
+    // (one already on the bar, or taken off, says nothing)
+    flash.mockClear();
+    bar.toggle('cmd-0', true);
+    bar.toggle('cmd-0', false);
+    expect(flash).not.toHaveBeenCalled();
   });
 
   it('a text button keeps "&" and "<" in the command name', () => {
@@ -261,18 +337,56 @@ describe('Tracing ▸ two pictures alike at the end', () => {
     expect(traceImage(a, undefined, look, 10, 10, () => {})).toBe(traceImage(a, undefined, look, 10, 10, () => {}));
     vi.unstubAllGlobals();
   });
+
+  it('two pictures alike at the end, drawn by turns, are each traced once', () => {
+    class FakeImage {
+      complete = true; naturalWidth = 4; naturalHeight = 4; src = '';
+      onload: (() => void) | null = null;
+      addEventListener(): void {}
+    }
+    vi.stubGlobal('Image', FakeImage);
+    const ctx = { drawImage: vi.fn(), getImageData: (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: vi.fn(), clearRect: vi.fn() };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const tail = 'B'.repeat(80);
+    const a = `data:image/png;base64,UVJT${tail}`, b = `data:image/png;base64,VFVW${tail}`;
+    const look = { tint: 'gray', opacity: 0.3 } as never;
+    const frames = [a, b, a, b, a, b].map((src) => traceImage(src, undefined, look, 12, 12, () => {}));
+    expect(ctx.drawImage).toHaveBeenCalledTimes(2);
+    expect(frames[0]).not.toBe(frames[1]);
+    expect(frames[2]).toBe(frames[0]);
+    expect(frames[5]).toBe(frames[1]);
+    vi.unstubAllGlobals();
+  });
 });
 
 // ---------------------------------------------------------------- accessibility checker
 
 describe('Accessibility check ▸ fills and text colors', () => {
   it('reads text on a shape filled with its outline color (no fill color of its own)', () => {
+    // (a shape with no color of its own has the default black outline, and so a black fill)
     const d = new Doc();
+    d.background = '#ffffff';
     d.edit('draw', () => {
-      d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 200, y2: 100, filled: true, color: '#000000', z: 0 } as never);
+      d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 200, y2: 100, filled: true, z: 0 } as never);
       d.addCaption({ x: 20, y: 50, runs: [{ text: 'dark on black', size: 10, color: '#333333' } as TextRun] });
     });
-    expect(checkDrawing(d).filter((i) => i.rule === 'contrast')).toHaveLength(1);
+    const issues = checkDrawing(d).filter((i) => i.rule === 'contrast');
+    expect(issues).toHaveLength(1);
+    expect(issues[0].detail).toContain('#333333 on #000000');
+  });
+
+  it('text in a faded shape is read against what is stacked below it, not above it', () => {
+    const d = new Doc();
+    d.background = '#ffffff';
+    d.edit('draw', () => {
+      // (black at 40% transparency over white is #666666; light gray #bbbbbb on it is about 2.6 to 1)
+      d.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 200, y2: 100, filled: true, fillColor: '#000000', transparency: 0.4, z: 0, text: { runs: [{ text: 'light gray', color: '#bbbbbb' }] } } as never);
+      // (a faded black shape in front of it is not behind its text)
+      d.addShape({ kind: 'rect', x1: 50, y1: 25, x2: 150, y2: 75, filled: true, fillColor: '#000000', transparency: 0.6, z: 1 } as never);
+    });
+    const issues = checkDrawing(d).filter((i) => i.rule === 'contrast');
+    expect(issues).toHaveLength(1);
+    expect(issues[0].detail).toContain('#bbbbbb on #666666');
   });
 
   it('reads text on a faded fill as the fill mixed with what is behind it', () => {
@@ -317,6 +431,15 @@ describe('Accessibility check ▸ fills and text colors', () => {
     expect(checkDocument(docWith([{ ...n, color: undefined, text: 'plain words' } as TextRun], 1))).toEqual([]);
   });
 
+  it('text with no color of its own on a dark page color is flagged', () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const t = { ...docWith([{ ...n, color: undefined, text: 'plain words' } as TextRun], 1), pageColor: '#1f1f1f' };
+    const issues = checkDocument(t).filter((i) => i.rule === 'contrast');
+    expect(issues).toHaveLength(1);
+    expect(issues[0].detail).toContain('on #1f1f1f');
+  });
+
   it('a run across paragraphs names the paragraph the faint words are in', () => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
@@ -331,11 +454,26 @@ describe('Accessibility check ▸ fills and text colors', () => {
 // ---------------------------------------------------------------- format favorites and feedback
 
 describe('Format favorites', () => {
-  it('two names alike in their first 60 characters are one favorite', () => {
+  it('two names alike in their first 60 characters are both kept, the second as “name 2”', () => {
     const long = 'Bold blue heading for the results section of every report kept';
     expect(long.length).toBeGreaterThan(60);
-    const list = parseFavorites([{ name: `${long} A`, look: {} }, { name: `${long} B`, look: {} }, { name: 'Short', look: {} }]);
-    expect(list.map((f) => f.name)).toEqual([long.slice(0, 60), 'Short']);
+    const list = parseFavorites([{ name: `${long} A`, look: {} }, { name: `${long} B`, look: { shape: { filled: true } } }, { name: 'Short', look: {} }, { name: 'Short', look: {} }]);
+    // (the same name twice is still one favorite)
+    expect(list.map((f) => f.name)).toEqual([long.slice(0, 60), `${long.slice(0, 58).trimEnd()} 2`, 'Short']);
+    expect(list[1].look).toEqual({ shape: { filled: true } });
+    expect(list.every((f) => f.name.length <= 60)).toBe(true);
+  });
+
+  it('a name saved or renamed is cut to 60 characters as the settings keep it, never in half an emoji', () => {
+    const name = `${'a'.repeat(59)}\u{1F600} more`;
+    const saved = withFavorite([], { name, look: {} });
+    expect(saved[0].name).toBe('a'.repeat(59));
+    expect(parseFavorites(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+    const renamed = renamedFavorite([{ name: 'Short', look: {} }], 'Short', `${'b'.repeat(70)}`);
+    expect(renamed).toEqual([{ name: 'b'.repeat(60), look: {} }]);
+    // (a rename to a name that is another's once cut is refused, as for the same name)
+    const two = [{ name: 'b'.repeat(60), look: {} }, { name: 'Short', look: {} }];
+    expect(typeof renamedFavorite(two, 'Short', 'b'.repeat(65))).toBe('string');
   });
 
   it('a shape filled with its outline color fills cells with that color', () => {
@@ -351,6 +489,22 @@ describe('Send Feedback', () => {
     const issue = feedbackIssue({ kind: 'problem', title: '', details });
     expect(() => issueUrl(issue)).not.toThrow();
     expect(issue.title).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  it('half of an emoji anywhere in the title or details still opens the report', () => {
+    const issue = feedbackIssue({ kind: 'problem', title: 'Broken \uD83D title', details: 'Pasted \uDE00 text and a whole \u{1F600}' });
+    const { url } = issueUrl(issue);
+    expect(decodeURIComponent(url)).toContain('Broken \uFFFD title');
+    expect(decodeURIComponent(url)).toContain('Pasted \uFFFD text and a whole \u{1F600}');
+    expect(() => mailUrl(issue)).not.toThrow();
+    // (and where the browser has no toWellFormed, as Safari 15 hasn't)
+    const own = Object.getOwnPropertyDescriptor(String.prototype, 'toWellFormed');
+    if (own) delete (String.prototype as { toWellFormed?: unknown }).toWellFormed;
+    try {
+      expect(decodeURIComponent(issueUrl(issue).url)).toContain('Pasted \uFFFD text and a whole \u{1F600}');
+    } finally {
+      if (own) Object.defineProperty(String.prototype, 'toWellFormed', own);
+    }
   });
 
   it('an iPhone or iPad is iOS, a Mac is macOS', () => {
@@ -393,8 +547,23 @@ describe('Settings file ▸ Import Settings and the AI model', () => {
     expect(r.settings.ai.base).toBe('http://localhost:11434/v1');
     expect(r.settings.ai.model).toBe('llama3');
     expect(r.settings.ai.localOnly).toBe(true);
-    // (how the Assistant shows comes from the file)
-    expect(r.settings.ai.assistant).toBe(true);
+  });
+
+  it('keeps the Assistant off and the whole document unticked; only the look comes from the file', () => {
+    const now = { ...parseSettings(null), ai: { provider: 'anthropic' as const, model: '', base: '', localOnly: false, assistant: false } };
+    const other = { ...parseSettings(null), ai: { provider: 'anthropic' as const, model: '', base: '', localOnly: false, assistant: true, sendDocument: true, assistantLook: 'pane' as const } };
+    const r = importSettings(exportText(other), now)!;
+    expect(r.settings.ai.assistant).toBe(false);
+    expect(r.settings.ai.sendDocument).toBeUndefined();
+    expect(r.settings.ai.assistantLook).toBe('pane');
+  });
+
+  it('a file whose AI settings are not a set of settings leaves them all as they are', () => {
+    const now = { ...parseSettings(null), ai: { provider: 'anthropic' as const, model: '', base: '', localOnly: false, assistant: true, assistantLook: 'window' as const } };
+    for (const ai of ['pane', 42, ['pane'], null]) {
+      const r = importSettings(JSON.stringify({ app: 'Chem Illustrator', kind: 'settings', ai }), now)!;
+      expect(r.settings.ai).toEqual(now.ai);
+    }
   });
 
   it('a file with no AI settings leaves them as they are', () => {
@@ -442,6 +611,41 @@ describe('AI key in a browser', () => {
     expect(aiKeyRemembered(claude)).toBe(false);
   });
 
+  it('keys this browser holds in a form that can\'t be read are never written over', async () => {
+    localStorage.setItem(KEYS, '{not json');
+    await expect(setAiKey(claude, 'sk-test-3', true)).rejects.toThrow(/can’t be read/);
+    expect(localStorage.getItem(KEYS)).toBe('{not json');
+    // (a key kept for this tab leaves them as they are too)
+    await setAiKey(claude, 'sk-test-3', false);
+    expect(localStorage.getItem(KEYS)).toBe('{not json');
+    expect(await hasAiKey(claude)).toBe(true);
+  });
+
+  it('a remembered copy the browser won\'t remove is said, not taken as moved', async () => {
+    await setAiKey(claude, 'sk-test-4', true);
+    const set = Storage.prototype.setItem, remove = Storage.prototype.removeItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, k: string, v: string) {
+      if (this === localStorage) throw new DOMException('denied', 'SecurityError');
+      set.call(this, k, v);
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, k: string) {
+      if (this === localStorage) throw new DOMException('denied', 'SecurityError');
+      remove.call(this, k);
+    });
+    await expect(setAiKey(claude, 'sk-test-5', false)).rejects.toThrow('The key is kept, but this browser didn’t remove the copy remembered in this browser.');
+    await expect(setAiKey(claude, '', false)).rejects.toThrow(/didn’t forget the key/);
+  });
+
+  it('a key for Other kept before its address was recorded is not shown as remembered', () => {
+    localStorage.setItem(KEYS, JSON.stringify({ compatible: 'sk-test-legacy' }));
+    const other: AiPrefs = { provider: 'compatible', model: 'm', base: 'https://models.example.org/v1', localOnly: false, assistant: false };
+    expect(aiKeyRemembered(other)).toBe(false);
+  });
+
+  it('the AI Model window gives the reason without "Error: "', () => {
+    expect(keyNotSaved(new Error('This browser didn’t keep the key.'))).toBe('Could not save the key: This browser didn’t keep the key.');
+  });
+
   it('Remember the key moves it when storing works', async () => {
     await setAiKey(claude, 'sk-test-2', false);
     await rememberAiKey(claude, true);
@@ -459,6 +663,24 @@ describe('Check NMR Data ▸ an imported table with a column per solvent', () =>
   it('gives nothing for a solvent it has no column for', () => {
     expect(importedPeaks(JSON.stringify([t]), 'C6D6', '1H')).toEqual([]);
     expect(importedPeaks(JSON.stringify([t]), 'CDCl3', '1H')).toEqual([{ name: 'Ethyl acetate', shift: 2.05 }, { name: 'Acetone', shift: 2.17 }]);
+  });
+
+  it('a column named by the plain name or the formula is that solvent’s', () => {
+    const table = (head: string) => JSON.stringify([parseUserTable(`Compound\tProton\t1H CDCl3\t${head}\nEthyl acetate\tCH3CO\t2.05\t1.99`, 'Mine', 'user-3')!]);
+    for (const head of ['1H DMSO', '1H (CD3)2SO', '1H [D6]DMSO', '1H DMSO-d6']) {
+      expect(importedPeaks(table(head), 'DMSO-d6', '1H')).toEqual([{ name: 'Ethyl acetate', shift: 1.99 }]);
+    }
+    expect(importedPeaks(table('1H (CD3)2CO'), 'acetone-d6', '1H')).toEqual([{ name: 'Ethyl acetate', shift: 1.99 }]);
+    expect(importedPeaks(table('1H MeOD'), 'CD3OD', '1H')).toEqual([{ name: 'Ethyl acetate', shift: 1.99 }]);
+    expect(importedPeaks(table('1H chloroform-d'), 'CDCl3', '1H')).toEqual([{ name: 'Ethyl acetate', shift: 2.05 }, { name: 'Ethyl acetate', shift: 1.99 }]);
+    // (a name inside a longer word is not that solvent)
+    expect(importedPeaks(table('1H DMSOX'), 'DMSO-d6', '1H')).toEqual([]);
+  });
+
+  it('a table with a shift column per solvent by names not known gives nothing for another solvent', () => {
+    const t2 = parseUserTable('Compound\tProton\t1H solvent A\t1H solvent B\nEthyl acetate\tCH3CO\t2.05\t1.99', 'Mine', 'user-4')!;
+    expect(t2.columns.filter((c) => c.shift === '1H')).toHaveLength(2);
+    expect(importedPeaks(JSON.stringify([t2]), 'C6D6', '1H')).toEqual([]);
   });
 
   it('a table whose shift columns name no solvent still gives them all', () => {
@@ -481,6 +703,9 @@ describe('Assistant ▸ a structure proposed as a CXSMILES', () => {
   it('text that is neither a SMILES nor a CXSMILES is still left out', () => {
     expect(parseAnswer(answer('C C')).actions).toEqual([]);
     expect(parseAnswer(answer('CCO <script>')).actions).toEqual([]);
+    // (extras between the bars in characters a CXSMILES never writes)
+    for (const bad of ['C |<img src=x>|', 'C |"quoted"|', "C |'a'|", 'C |`a`|', 'C |a>b|']) expect(parseAnswer(answer(bad)).actions).toEqual([]);
+    expect(parseAnswer(answer('CC(C)O |$;R1;;$,(0,0,;1,0,;2,0,;3,0,)|')).actions).toHaveLength(1);
   });
 });
 
@@ -521,6 +746,22 @@ describe('Copy Table ▸ the clipboard refused', () => {
     fake.host.copyRich = async () => true;
     await copyTable.call(fake);
     expect(flash).toHaveBeenCalledWith(expect.stringContaining('Copied the crystal data table'));
+  });
+});
+
+describe('Assistant ▸ a proposal copied when the clipboard is refused', () => {
+  const later = (name: string) => import(/* @vite-ignore */ '../src/' + name);
+
+  it('tells the Assistant nothing was copied, and copied when it was', async () => {
+    const { copiedFor } = await later('ui/copy-text') as { copiedFor: (text: string, done: string, said: string, say: (m: string) => void, clip?: { writeText(t: string): Promise<void> }) => Promise<string> };
+    const say = vi.fn();
+    const refused = await copiedFor('CCO', 'Copied the structure as SMILES: paste it.', 'Copied the structure as SMILES.', say, { writeText: async () => { throw new DOMException('denied', 'NotAllowedError'); } });
+    expect(refused).not.toMatch(/^Copied/);
+    expect(refused).toContain('nothing was copied');
+    expect(say).toHaveBeenCalledWith('Could not use the clipboard.');
+    const ok = await copiedFor('CCO', 'Copied the structure as SMILES: paste it.', 'Copied the structure as SMILES.', say, { writeText: async () => {} });
+    expect(ok).toBe('Copied the structure as SMILES.');
+    expect(say).toHaveBeenLastCalledWith('Copied the structure as SMILES: paste it.');
   });
 });
 

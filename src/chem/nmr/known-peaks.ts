@@ -25,11 +25,40 @@ const SOLVENT_PEAKS: Record<string, { h: string; c: string | null; water: string
   'pyridine-d5': { h: '8.74, 7.58, 7.22', c: '150.35, 135.91, 123.87', water: null },
 };
 
+/** The names a column label or a solvent cell may give each solvent, as people write them (its
+ *  deuterated name, its plain name, its formula); matched as whole words, case aside. */
+const SOLVENT_NAMES: Record<string, string[]> = {
+  CDCl3: ['CDCl3', 'chloroform-d', 'deuterochloroform'],
+  'acetone-d6': ['acetone-d6', 'acetone', '(CD3)2CO', '[D6]acetone'],
+  'DMSO-d6': ['DMSO-d6', 'DMSO', '(CD3)2SO', '[D6]DMSO'],
+  C6D6: ['C6D6', 'benzene-d6', '[D6]benzene'],
+  CD3CN: ['CD3CN', 'acetonitrile-d3', '[D3]acetonitrile'],
+  CD3OD: ['CD3OD', 'methanol-d4', 'MeOD', 'MeOD-d4', '[D4]methanol'],
+  D2O: ['D2O', 'deuterium oxide'],
+  CD2Cl2: ['CD2Cl2', 'dichloromethane-d2', 'methylene chloride-d2', '[D2]dichloromethane'],
+  'THF-d8': ['THF-d8', 'THF', 'tetrahydrofuran-d8', '[D8]THF'],
+  'toluene-d8': ['toluene-d8', 'toluene', '[D8]toluene'],
+  'pyridine-d5': ['pyridine-d5', 'pyridine', '[D5]pyridine'],
+};
+
+const isWordChar = (ch: string | undefined) => ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'));
+/** Whether text holds a name as a whole word (not inside a longer word), case aside. */
+function holdsWord(text: string, name: string): boolean {
+  const t = text.toLowerCase(), n = name.toLowerCase();
+  for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
+    if (!isWordChar(t[i - 1]) && !isWordChar(t[i + n.length])) return true;
+  }
+  return false;
+}
+/** The names of a solvent as asked for: its own list when it is one of the solvents above. */
 const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '');
-/** The solvents' names as a column label may write them: CDCl3, DMSO-d6 or DMSO, THF-d8 or THF … */
-const SOLVENT_WORDS = [...new Set(Object.keys(SOLVENT_PEAKS).flatMap((k) => [squash(k), squash(k.replace(/-d\d+$/, ''))]))];
+function namesOf(solvent: string): string[] {
+  const s = squash(solvent);
+  for (const names of Object.values(SOLVENT_NAMES)) if (names.some((n) => squash(n) === s)) return names;
+  return [solvent.trim()];
+}
 /** Whether a column's label names one of the solvents (a column of one solvent's shifts). */
-const namesSolvent = (label: string) => { const l = squash(label); return SOLVENT_WORDS.some((w) => l.includes(w)); };
+const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
 
 const nums = (c: Cell | undefined) => (c === undefined || c === null ? [] : cellNumbers(c));
 
@@ -56,19 +85,21 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
   try { tables = JSON.parse(json) as KbTable[]; } catch { return []; }
   if (!Array.isArray(tables)) return [];
   const out: KnownPeak[] = [];
-  const sol = solvent.toLowerCase();
-  const sameSolvent = (v: Cell | undefined) => typeof v === 'string' && v.toLowerCase().replace(/[^a-z0-9]/g, '') === sol.replace(/[^a-z0-9]/g, '');
+  const names = namesOf(solvent);
+  const sameSolvent = (v: Cell | undefined) => typeof v === 'string' && names.some((n) => squash(n) === squash(v));
   for (const t of tables) {
     if (!t || !Array.isArray(t.rows) || !Array.isArray(t.columns)) continue;
     const shiftCols = t.columns.filter((c) => c.shift === nuc);
     if (!shiftCols.length) continue;
-    // a column per solvent ("CDCl3", "1H CDCl3" ...): use only this solvent's; a table whose columns
-    // are for other solvents only has none for this one (never another solvent's shifts)
-    const perSolvent = shiftCols.filter((c) => c.label.toLowerCase().replace(/[^a-z0-9]/g, '').includes(sol.replace(/[^a-z0-9]/g, '')));
-    if (!perSolvent.length && shiftCols.some((c) => namesSolvent(c.label))) continue;
+    // a column per solvent ("CDCl3", "1H DMSO", "(CD3)2SO" ...): use only this solvent's. A table with
+    // none for this solvent gives nothing (never another solvent's shifts) when its columns name
+    // solvents, or when it has two or more of this nucleus (one per solvent, by names not known here)
+    // and no column of solvents for its rows
+    const perSolvent = shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
+    const solventCol = t.columns.find((c) => t.rows.some((r) => sameSolvent(r[c.key])));
+    if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;
-    const solventCol = t.columns.find((c) => t.rows.some((r) => sameSolvent(r[c.key])));
     for (const r of t.rows) {
       if (!perSolvent.length && solventCol && !sameSolvent(r[solventCol.key])) continue;
       for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: String(r[nameKey] ?? t.title), shift: v });

@@ -2,6 +2,7 @@
 
 import type { ObjectLook, RunLook } from './format-painter';
 import type { Border, CellStyle, Side } from './sheet/workbook';
+import { cutAt } from './feedback';
 
 /**
  * A favorite's look. One saved from a spreadsheet's cell with borders also keeps the cell's own
@@ -14,18 +15,27 @@ export type FavoriteLook = ObjectLook & { cellBorders?: Partial<Record<Side, Bor
 export interface FormatFavorite { name: string; look: FavoriteLook }
 
 export const FAVORITES_MAX = 60;
+/** The longest a favorite's name is kept (in characters, never ending in half of an emoji). */
+export const FAVORITE_NAME_MOST = 60;
+
+/** A favorite's name as it is kept: trimmed, and cut to FAVORITE_NAME_MOST characters. */
+export const favoriteName = (name: string, most = FAVORITE_NAME_MOST): string => cutAt(name.trim(), most).trimEnd();
 
 /** Favorites read from the settings: only well-formed ones, at most FAVORITES_MAX, names unique. */
 export function parseFavorites(raw: unknown): FormatFavorite[] {
   if (!Array.isArray(raw)) return [];
   const out: FormatFavorite[] = [];
+  const seen = new Set<string>();
   for (const f of raw) {
     if (!f || typeof f !== 'object') continue;
     const { name, look } = f as { name?: unknown; look?: unknown };
     if (typeof name !== 'string' || !name.trim() || !look || typeof look !== 'object' || Array.isArray(look)) continue;
-    // (names compared as kept, cut to 60 characters: two that differ only past that are the same name)
-    const kept = name.trim().slice(0, 60);
-    if (out.some((x) => x.name === kept)) continue;
+    // (the same name twice is one favorite; a name that is another's only once cut to 60 characters
+    // is kept as "name 2", never dropped)
+    if (seen.has(name.trim())) continue;
+    seen.add(name.trim());
+    let kept = favoriteName(name);
+    for (let n = 2; out.some((x) => x.name === kept); n++) kept = `${favoriteName(name, FAVORITE_NAME_MOST - ` ${n}`.length)} ${n}`;
     out.push({ name: kept, look: JSON.parse(JSON.stringify(look)) as FavoriteLook });
     if (out.length >= FAVORITES_MAX) break;
   }
@@ -33,7 +43,9 @@ export function parseFavorites(raw: unknown): FormatFavorite[] {
 }
 
 /** A favorite added (or one of the same name replaced, keeping its place). */
-export function withFavorite(list: FormatFavorite[], f: FormatFavorite): FormatFavorite[] {
+export function withFavorite(list: FormatFavorite[], f0: FormatFavorite): FormatFavorite[] {
+  // (named as the settings keep it, so this session's list and the saved one agree)
+  const f = { ...f0, name: favoriteName(f0.name) };
   const at = list.findIndex((x) => x.name === f.name);
   if (at >= 0) return list.map((x, i) => (i === at ? f : x));
   return [...list, f].slice(-FAVORITES_MAX);
@@ -43,7 +55,8 @@ export function withFavorite(list: FormatFavorite[], f: FormatFavorite): FormatF
  * A favorite renamed, keeping its place; a message instead when another favorite already has the
  * new name (never removed in its place: there is no undo for favorites).
  */
-export function renamedFavorite(list: FormatFavorite[], from: string, to: string): FormatFavorite[] | string {
+export function renamedFavorite(list: FormatFavorite[], from: string, to0: string): FormatFavorite[] | string {
+  const to = favoriteName(to0);
   if (to !== from && list.some((x) => x.name === to)) return `There is already a favorite named “${to}”. Choose another name, or delete that one first.`;
   return list.map((x) => (x.name === from ? { ...x, name: to } : x));
 }
@@ -62,7 +75,7 @@ export function favoriteCellLook(look: FavoriteLook): { patch: CellStyle; border
   const patch: CellStyle = {};
   const sh = look.shape, run = look.text?.run;
   if (sh) {
-    // (a shape's fill with no colour of its own is its outline's colour, as the shape is drawn)
+    // (a shape's fill with no color of its own is its outline's color, as the shape is drawn)
     const fill = sh.fillColor ?? sh.color;
     if (sh.filled && fill && /^#[0-9a-f]{6}$/i.test(fill)) patch.fill = fill;
     else if (sh.filled === false) patch.fill = undefined;

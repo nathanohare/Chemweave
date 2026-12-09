@@ -605,11 +605,14 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   if (r.app !== 'Chem Illustrator' || (r.kind !== undefined && r.kind !== 'settings')) return null;
   const merged: Record<string, unknown> = { ...JSON.parse(settingsText(now)), ...r };
   for (const k of THIS_COMPUTER) merged[k] = now[k];
-  // the AI model linked here (its service, address, model and Local only) stays as it is: a key kept on
-  // this computer is for that service and address, and is never sent to one a file names; how the
-  // Assistant shows comes from the file
-  const fileAi = parseAiPrefs(r.ai === undefined ? now.ai : r.ai);
-  merged.ai = { ...fileAi, provider: now.ai.provider, model: now.ai.model, base: now.ai.base, localOnly: now.ai.localOnly };
+  // the AI settings of this computer stay as they are (its service, address, model, Local only,
+  // whether the Assistant is on and whether the whole document starts ticked to send): a key kept here
+  // is for that service and address, and a file never turns the Assistant on or sends more; only how
+  // the Assistant shows (its look) comes from the file
+  const fileAi = r.ai && typeof r.ai === 'object' && !Array.isArray(r.ai) ? parseAiPrefs(r.ai) : null;
+  const kept: AiPrefs = { ...now.ai };
+  delete kept.assistantLook;
+  merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
   return { settings: parseSettings(JSON.stringify(merged)) };
 }
 

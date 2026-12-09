@@ -6,6 +6,7 @@
 
 import { showContextMenu, type MenuItem } from './context-menu';
 import { moved } from './toolboxes';
+import { htmlText } from './escape';
 
 /** What the bar has to start with. */
 // (the same in every kind of tab, and in the web and desktop apps: the maintainer, 2026-11-26)
@@ -32,8 +33,6 @@ export function withQuick(list: readonly string[], cmd: string, on: boolean, at?
   return out;
 }
 
-/** Text written into HTML as it reads ("Find & Replace" keeps its "&"). */
-const html = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
  * Where Add puts `cmd`: just after the button selected on the bar (the place counted once `cmd`
@@ -60,7 +59,12 @@ export interface QuickHooks {
   state(cmd: string): { enabled: boolean; on: boolean | null };
   /** Every menu command, by menu, for Customize Quick Access Toolbar. */
   all(): { name: string; items: { cmd: string; label: string }[] }[];
+  /** Say something briefly (that the bar is full). */
+  flash?(msg: string): void;
 }
+
+/** What is said when a command is added to a full bar. */
+const BAR_FULL = 'The Quick Access Toolbar is full.';
 
 export class QuickBar {
   private more: HTMLButtonElement;
@@ -112,7 +116,16 @@ export class QuickBar {
 
   /** Put a command on the bar, or take it off. */
   toggle(cmd: string, on = !this.has(cmd)): void {
+    if (on && this.full(cmd)) return;
     this.put(withQuick(this.list(), cmd, on));
+  }
+
+  /** Whether `cmd` can't go on the bar because it is full (and says so). */
+  private full(cmd: string): boolean {
+    const list = this.list();
+    if (list.includes(cmd) || list.length < MOST_ON_QUICK_BAR) return false;
+    this.hooks.flash?.(BAR_FULL);
+    return true;
   }
 
   render(): void {
@@ -132,7 +145,7 @@ export class QuickBar {
       const cmd = b.dataset.qa!;
       const icon = this.hooks.icon(cmd);
       const label = this.hooks.label(cmd);
-      const draw = icon ?? `<span class="qa-text">${html(label.replace(/…$/, ''))}</span>`;
+      const draw = icon ?? `<span class="qa-text">${htmlText(label.replace(/…$/, ''))}</span>`;
       if (this.drawn.get(b) !== draw) { b.innerHTML = draw; this.drawn.set(b, draw); }
       b.classList.toggle('qa-icon', !!icon);
       const k = this.hooks.key(cmd);
@@ -222,6 +235,7 @@ export class QuickBar {
     const add = () => {
       const c = all.value;
       if (!c) return;
+      if (this.full(c)) return;
       const list = this.list();
       this.put(withQuick(list, c, true, quickInsertAt(list, c, bar.value || undefined)));
       fillBar(c);

@@ -1960,7 +1960,7 @@ function absFlag(m: FMol): boolean {
 
 /** What a format with no multicentre bond says of the hapto and variable attachment bonds left out. */
 /** The note for quadruple bonds, which molfiles (and so these files) can't hold. */
-const quadrupleNote = (n: number | undefined) => (n ? ['quadruple bonds written as single bonds (the file has no quadruple bond)'] : []);
+export const quadrupleNote = (n: number | undefined): string[] => (n ? ['quadruple bonds written as single bonds (the file has no quadruple bond)'] : []);
 /** The note for ionic and partial bonds, which molfiles (and so these files) can't hold: naming only the kinds left out. */
 const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => {
   const kinds = [got.ionicLeft ? 'ionic' : '', got.partialLeft ? 'partial' : ''].filter((k) => k);

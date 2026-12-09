@@ -65,7 +65,7 @@ export function neededContrast(size: number, bold: boolean): number {
 
 const isHex = (c: string | undefined): c is string => !!c && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
 
-/** "#rrggbb" for a colour seen `t` of the way through to the one behind it (0: only the colour, 1: only what is behind). */
+/** "#rrggbb" for a color seen `t` of the way through to the one behind it (0: only the color, 1: only what is behind). */
 function mix(c: string, behind: string, t: number): string {
   const rgb = (hex: string) => { const h = hex.replace('#', ''); const f = h.length === 3 ? h.split('').map((x) => x + x).join('') : h; return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)); };
   const a = rgb(c), b = rgb(behind);
@@ -183,7 +183,7 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!structureAlt(all)) out.push(issue('alt-smiles', `Structure ${k}${on}`, at({ atoms: atoms.map((a) => a.id) })));
   }
   // text that doesn't stand out from what is behind it
-  // (a fill with no colour of its own is drawn in its outline's, else black, as the renderer's fillInk; a
+  // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
   // faded fill (Transparency) is seen mixed with what is behind it)
   const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1)
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
@@ -193,10 +193,15 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!t) return ink;
     return isHex(ink) && isHex(under) ? mix(ink, under, t) : t < 0.5 ? ink : under;
   };
-  const bgAt = (b: Box, skip?: Shape) => {
+  // (the stacking order: by z, then as added, as drawn)
+  const stack = new Map([...doc.shapes.values()].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((s, i) => [s, i]));
+  /** What shows at the middle of a box: the background and the fills over it, or (for a shape's own
+   *  text) only those stacked below that shape. */
+  const bgAt = (b: Box, above?: Shape) => {
     const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2;
+    const top = above ? stack.get(above) ?? Infinity : Infinity;
     let bg = doc.background;
-    for (const s of filled) if (s !== skip && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
+    for (const s of filled) if ((stack.get(s) ?? 0) < top && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
     return bg;
   };
   for (const c of doc.captions.values()) {
@@ -265,7 +270,7 @@ export function repeatedTitles(titles: (string | null)[]): Issue[] {
 }
 
 /** What makes a document hard to use with a screen reader or to read. */
-export function checkDocument(t: DocText, page = '#ffffff'): Issue[] {
+export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff'): Issue[] {
   const out: Issue[] = [];
   let pics = 0, charts = 0, figs = 0, tables = 0;
   for (const id of usedObjects(t)) {
@@ -297,8 +302,8 @@ export function checkDocument(t: DocText, page = '#ffffff'): Issue[] {
   for (const r of t.runs) {
     if (r.obj === undefined && r.text) {
       const back = isHex(r.highlight) ? r.highlight : bg;
-      // (each line of the run is checked as part of its own paragraph; text with no colour of its own
-      // is its paragraph style's colour, else black, which is hard to read on a dark highlight or page too)
+      // (each line of the run is checked as part of its own paragraph; text with no color of its own
+      // is its paragraph style's color, else black, which is hard to read on a dark highlight or page too)
       r.text.split('\n').forEach((line, i) => {
         if (i) para++;
         if (!line.trim() || flagged.has(para)) return;

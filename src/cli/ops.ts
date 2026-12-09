@@ -11,7 +11,7 @@ import { ACS_1996, type DocStyle } from '../style';
 import { readCdxml } from '../io/cdxml';
 import { writeCdxml } from '../io/cdxml-write';
 import { cdxToCdxml, cdxmlToCdx } from '../io/cdx';
-import { addMolfile, chemFormatOf, queryNotes, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
+import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneToDoc, writeMolFile, writeSdfFile, writeRxnFile, writeMrvFile, writeCmlFile, writeKetFile, type ChemFormat } from '../io/chem-formats';
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { smilesMolfile } from '../chem/molfile';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
@@ -23,7 +23,6 @@ import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
-import { createHash } from 'node:crypto';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
@@ -241,21 +240,36 @@ export function sdRecords(text: string): { name: string; molblock: string; field
   return out;
 }
 
-/** The last file paged through: its name, a digest of its bytes, and its records, split once. */
-let paged: { file: string; digest: string; records: unknown } | null = null;
+/** The most text a file's records are kept for between pages (a bigger file is split again for each page). */
+export const PAGED_MOST_BYTES = 64 * 1024 * 1024;
+/** The last two files paged through: each one's name, its size and times when read, and its records. */
+const paged: { file: string; stamp: string; records: unknown }[] = [];
 
 /**
  * A file's records (an SD file's, a SMILES file's lines), for reading it a page at a time: split
- * once, and kept while the next page asked for is of the same file, byte for byte (its digest,
- * made far quicker than splitting again).
+ * once, and kept while the next page asked for is of the same file, unchanged (the same size and
+ * times, from `stat`, so a page of a kept file needs neither a read nor a pass over its bytes).
+ * `split` is only called when the records are not kept; a file over `most` bytes is never kept.
  */
-function pagedRecords<T>(file: string, bytes: Uint8Array, split: () => T): T {
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  if (paged && paged.file === file && paged.digest === digest) return paged.records as T;
+export function pagedRecords<T>(file: string, stamp: string, size: number, split: () => T, most = PAGED_MOST_BYTES): T {
+  const at = paged.findIndex((p) => p.file === file && p.stamp === stamp);
+  if (at >= 0) {
+    const [hit] = paged.splice(at, 1);
+    paged.unshift(hit);
+    return hit.records as T;
+  }
   const records = split();
-  paged = { file, digest, records };
+  if (size <= most) {
+    const old = paged.findIndex((p) => p.file === file);
+    if (old >= 0) paged.splice(old, 1);
+    paged.unshift({ file, stamp, records });
+    paged.length = Math.min(paged.length, 2);
+  }
   return records;
 }
+
+/** A file to read a page at a time: its size and times (its stamp) and a way to read it, only if needed. */
+export interface PagedInput { stamp: string; read: () => Promise<Uint8Array> }
 
 /**
  * What could not be read from a file: how many structures, and which ("line 3", "record 2"), each with
@@ -272,9 +286,16 @@ export interface Unread { count: number; which: string[]; partial?: string[] }
  * are only counted, in `total`), so a big file is read a page at a time; each drawing's `index` is
  * its record's place in the whole file.
  */
-export async function readDrawings(file: string, bytes: Uint8Array, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[]; notes?: string[] }> {
+export async function readDrawings(file: string, input: Uint8Array | PagedInput, page?: { offset: number; limit: number }): Promise<{ drawings: Drawing[]; failed: number; unread: Unread; total: number; empty?: number[]; notes?: string[] }> {
   installDom();
   const ext = extensionOf(file), stem = stemOf(file);
+  // (a page of an SD or SMILES file whose records are kept, unchanged since, is read from them alone)
+  // (bytes are any Uint8Array, a Buffer from another realm too: told apart from a PagedInput by shape)
+  const lazy = ArrayBuffer.isView(input) ? null : input;
+  const stamp = page && lazy ? lazy.stamp : null;
+  const kept = stamp !== null && (ext === 'sdf' || ext === 'sd' || ext === 'smi' || ext === 'smiles') ? paged.find((p) => p.file === file && p.stamp === stamp) : undefined;
+  const bytes = kept ? new Uint8Array(0) : lazy ? await lazy.read() : input as Uint8Array;
+  const records = <T,>(split: () => T): T => (stamp !== null ? pagedRecords(file, stamp, bytes.byteLength, split) : split());
   const text = () => new TextDecoder().decode(bytes);
   const drawings: Drawing[] = [];
   const which: string[] = [];
@@ -297,9 +318,9 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   // (a file that is one drawing has only record 0)
   else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
   else if (ext === 'sdf' || ext === 'sd') {
-    const records = page ? pagedRecords(file, bytes, () => sdRecords(text())) : sdRecords(text());
-    total = records.length;
-    for (const [i, r] of records.entries()) {
+    const sd = records(() => sdRecords(text()));
+    total = sd.length;
+    for (const [i, r] of sd.entries()) {
       if (!inPage(i)) continue;
       let d: Doc | null = null;
       try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
@@ -337,9 +358,9 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
     const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
-    const records = page ? pagedRecords(file, bytes, smilesRecords) : smilesRecords();
+    const lines = records(smilesRecords);
     let k = -1;
-    for (const { n, r } of records) {
+    for (const { n, r } of lines) {
       k++;
       if (!inPage(k)) continue;
       try {
@@ -806,9 +827,9 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const smiles = ex.unknownLabels.length ? null : (r.smiles || (await molToSmiles(ex.molblock).catch(() => null)));
     // (no InChI where a label isn't read: it would be the InChI of the structure with a dummy atom there)
     const inchi = ex.unknownLabels.length ? { inchi: null, inchiKey: null } : await inchiOf(ex.molblock);
-    // (the SMILES and InChI are made from the molfile, which has no quadruple bond: said, as every molfile export says it)
-    const quad = ex.quadrupleAsSingle ?? 0;
-    const note = quad ? `${quad === 1 ? 'Its quadruple bond was' : `Its ${quad} quadruple bonds were`} read as single, since the molfile its SMILES and InChI are made from has no quadruple bond.` : '';
+    // (the SMILES and InChI are made from the molfile, which has no quadruple bond: said where a
+    // SMILES was written, in the words every molfile export uses)
+    const [note] = smiles ? quadrupleNote(ex.quadrupleAsSingle) : [];
     out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base, ...(note ? { note } : {}) });
   }
   return out;

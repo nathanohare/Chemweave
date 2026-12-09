@@ -10,6 +10,7 @@ import { addInfo, setInfo } from './info-tip';
 import { buttonTip, findItem, groupLayout, itemKey, ITEM_BUTTONS, tabOrder, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import { dragTile, inside } from './tile-drag';
 import { initials } from './toolbox-editor';
+import { htmlText } from './escape';
 
 export interface RibbonEditorHooks {
   ribbons(): RibbonInfo[];
@@ -32,12 +33,12 @@ function buttonLabel(b: HTMLElement): string {
 }
 
 /** A ribbon button's picture, if it has one. */
-function buttonIcon(b: Element | null | undefined): string | undefined {
+export function buttonIcon(b: Element | null | undefined): string | undefined {
   if (!b) return undefined;
   const svg = b.querySelector('svg');
   if (svg) return svg.outerHTML;
   const ic = b.querySelector('.rb-icon, .rb-lead');
-  return ic?.textContent?.trim() ? `<span class="tbe-glyph">${ic.textContent.trim().replace(/[&<>]/g, '')}</span>` : undefined;
+  return ic?.textContent?.trim() ? `<span class="tbe-glyph">${htmlText(ic.textContent.trim())}</span>` : undefined;
 }
 
 /** A ribbon button's command key (not a copy in a group of your own: those are "own" commands). */
