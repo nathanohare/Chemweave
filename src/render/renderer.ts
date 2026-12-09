@@ -367,9 +367,16 @@ export class Renderer {
     if (rects.length) this.dropTiles(doc, rects);
   }
 
-  /** The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`. */
+  /**
+   * The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`:
+   * as they are now and as they were at the last paint, so a highlight that lost the atom (switched
+   * off on it, or moved to another colour) still has the rest of its old area painted again.
+   */
   private wholeFxRects(doc: Doc, touched: ReadonlySet<number>, rects: Rect[]): void {
     const fx = (hl: HighlightStyle | undefined) => needsFx(fullStyle(hl));
+    // (taken before the groups are worked out again for this version)
+    const was = this.wholeCache.get(doc);
+    const before = was && was.doc === doc && was.version !== doc.version ? was.groups : null;
     let any = false;
     for (const id of touched) {
       const a = doc.atoms.get(id);
@@ -377,16 +384,18 @@ export class Renderer {
       for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid); if (b?.highlight && fx(b.hl)) { any = true; break; } }
       if (any) break;
     }
-    if (!any) return;
-    for (const g of this.wholeHighlights(doc).values()) {
-      if (!needsFx(g.style)) continue;
-      if (!g.atoms.some((a) => touched.has(a.id)) && !g.lit.some((b) => touched.has(b.a1) || touched.has(b.a2))) continue;
+    if (!any && !before) return;
+    const reached = (g: HighlightGroup) => g.atoms.some((a) => touched.has(a.id)) || g.lit.some((b) => touched.has(b.a1) || touched.has(b.a2));
+    const boxOf = (g: HighlightGroup) => {
       let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
       const take = (p: Vec) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); };
       for (const a of g.atoms) take(a);
       for (const [p, q] of g.bonds) { take(p); take(q); }
       if (x1 <= x2) rects.push({ x1, y1, x2, y2 });
-    }
+    };
+    if (before) for (const g of before.values()) if (needsFx(g.style) && reached(g)) boxOf(g);
+    if (!any) return;
+    for (const g of this.wholeHighlights(doc).values()) if (needsFx(g.style) && reached(g)) boxOf(g);
   }
 
   /** The font list atom labels are set in (after useStyle). */
@@ -1152,8 +1161,8 @@ export class Renderer {
           // underlined by hand (Ctrl+U on part of the label)
           if (r.underline) ctx.fillRect(a.x + r.dx, a.y + r.dy + r.size * 0.12, ctx.measureText(r.text).width, Math.max(0.5, r.size * 0.06));
         }
-      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge) {
-        // (a labelled carbon whose label is being typed shows its charge in the label, not beside a bare carbon)
+      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge && a.id !== this.hiddenLabel) {
+        // (a carbon whose label is being typed, bare or labelled, shows no charge of its own beside the box)
         curFont = this.drawCarbonCharge(ctx, doc, a);
       }
       if (a.hDot && !info.layout) this.drawHDot(ctx, doc, a);

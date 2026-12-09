@@ -53,6 +53,12 @@ export function schemeItems(doc: Doc, m: Measure): Item[] {
   return out;
 }
 
+/** Move a scheme item's shape (a picture, table or holder) by `d`, with its outline points if it has them (a ring fill's corners). Call inside an edit. */
+export function moveItemShape(doc: Doc, id: number, d: Vec): void {
+  const s = doc.shapes.get(id);
+  if (s) doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}) });
+}
+
 const isPlus = (t: string) => t === '+' || t === '＋';
 
 /** The item a reference names (a structure is found by any of its atoms). */

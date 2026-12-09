@@ -102,12 +102,43 @@ const UNIT_TEXT: Record<string, RegExp> = {
  */
 export function numberText(t: string): { text: string; unit?: string } | null {
   const marks = /\s*[*‡†]+$/;
-  const s = t.trim().replace(marks, '');
+  // (a value in brackets, "(12.5)", as a table gives a value that is not a main one: just the number)
+  const bracketed = /^\(([^()]*)\)$/.exec(t.trim());
+  const s = (bracketed ? bracketed[1] : t).trim().replace(marks, '');
   const unit = Object.keys(UNIT_TEXT).find((u) => UNIT_TEXT[u].test(s));
   if (!unit) return { text: s };
   const text = s.replace(UNIT_TEXT[unit], '').replace(marks, '').trim();
   // (a unit needs a number before it: "12.5 eV", "12.5eV")
   return /\d$/.test(text) ? { text, unit } : null;
+}
+
+/** Where the ‡ that mark a transition state are in a label: not one between two letters or digits ("a‡b"), which is part of a name. */
+function tsMarks(text: string): number[] {
+  const at: number[] = [];
+  const word = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+  const cs = [...text];
+  cs.forEach((c, i) => { if (c === '‡' && !(word(cs[i - 1]) && word(cs[i + 1]))) at.push(i); });
+  return at;
+}
+export const hasTsMark = (text: string): boolean => tsMarks(text).length > 0;
+/** A label's parts without its transition-state marks (the other ‡ stay). */
+export function withoutTsMarks<P extends { text: string }>(parts: P[]): P[] {
+  const gone = new Set(tsMarks(parts.map((p) => p.text).join('')));
+  let k = 0;
+  return parts.map((p) => ({ ...p, text: [...p.text].filter(() => !gone.has(k++)).join('') })).filter((p) => p.text);
+}
+
+/**
+ * A value typed with a unit that is not `to` ("52 kJ/mol" when the diagram is in kcal/mol), as the
+ * plain number in `to`; null when it names no other unit (nothing to convert) or is no number.
+ */
+export function convertTypedUnit(t: string, to: string): string | null {
+  const bare = numberText(t);
+  if (!bare?.unit || bare.unit === to) return null;
+  const v = energyNumber(t);
+  const from = HARTREE[bare.unit], toK = HARTREE[to];
+  if (v === null || !from || !toK) return null;
+  return String(Math.round(v * (toK / from) * 1000) / 1000);
 }
 
 /**
@@ -418,7 +449,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
           rows[activeCol][lastJ].label = n.label;
           if (n.rich) rows[activeCol][lastJ].rich = n.rich; else delete rows[activeCol][lastJ].rich;
         }
-        const isTs = /‡/.test(n.label);
+        const isTs = hasTsMark(n.label);
         ddaggerBtn.setAttribute('aria-pressed', String(isTs));
         ddaggerBtn.classList.toggle('active', isTs);
         renderSpanChips();
@@ -759,7 +790,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
             syncingMirror = true;
             try {
               if (document.activeElement !== selNameField.el) selNameField.setParts(f.parts());
-              const isTs = /‡/.test(f.text());
+              const isTs = hasTsMark(f.text());
               ddaggerBtn.setAttribute('aria-pressed', String(isTs));
               ddaggerBtn.classList.toggle('active', isTs);
             } finally {
@@ -911,7 +942,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
         selXInput.value = xs[activeCol] ?? '';
       }
       selXInput.dataset.synced = xs[activeCol] ?? '';
-      const isTs = /‡/.test(cell?.label ?? '');
+      const isTs = hasTsMark(cell?.label ?? '');
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       if (structure) {
@@ -1951,9 +1982,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       const plain = curParts.map((p) => p.text).join('');
 
       let nextParts: LabelPart[];
-      // the same test the button's pressed state uses: a ‡ anywhere (TS‡ (syn)) is taken out
-      if (/‡/.test(plain)) {
-        nextParts = curParts.map((p) => ({ ...p, text: p.text.replace(/‡/g, '') })).filter((p) => p.text);
+      // the same test the button's pressed state uses: a mark anywhere (TS‡ (syn)) is taken out, but not a ‡ inside a name (a‡b)
+      if (hasTsMark(plain)) {
+        nextParts = withoutTsMarks(curParts);
       } else if (!plain.trim()) {
         nextParts = [{ text: 'TS‡' }];
       } else {
@@ -1972,7 +2003,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
       } finally {
         syncingMirror = false;
       }
-      const isTs = /‡/.test(updated.label);
+      const isTs = hasTsMark(updated.label);
       ddaggerBtn.setAttribute('aria-pressed', String(isTs));
       ddaggerBtn.classList.toggle('active', isTs);
       renderSpanChips();
@@ -1997,6 +2028,12 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
 
     $<HTMLSelectElement>('select[name=unit]').addEventListener('change', () => {
       read();
+      // a value typed with its own unit ("52 kJ/mol") is turned into the new unit, not blanked because it no longer reads
+      const to = $<HTMLSelectElement>('select[name=unit]').value;
+      for (const c of rows.flat()) {
+        const v = c && convertTypedUnit(c.g, to);
+        if (c && v !== null && v !== undefined) { c.g = v; delete c.eh; }
+      }
       relative();
       draw();
       const cells = rows.flat();

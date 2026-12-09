@@ -43,6 +43,20 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     if (!r.pin || (pin(r.pin.tail) === r.pin.tail && pin(r.pin.head) === r.pin.head)) continue;
     doc.updateArrow(r.id, { pin: { ...(r.pin.tail ? { tail: pin(r.pin.tail) } : {}), ...(r.pin.head ? { head: pin(r.pin.head) } : {}) } });
   }
+  // the other things that name `drop` by its id name `keep` instead (a ring fill's corner, a frame's
+  // atom, a reaction step's 'a<id>' role for a structure), so they are not left naming an atom that is gone
+  for (const s of [...doc.shapes.values()]) {
+    if (s.ring?.includes(drop) && !s.ring.includes(keep)) doc.updateShape(s.id, { ring: s.ring.map((m) => (m === drop ? keep : m)) });
+    if (s.frame?.atoms.includes(drop)) doc.updateShape(s.id, { frame: { ...s.frame, atoms: swap(s.frame.atoms) } });
+  }
+  const roleDrop = 'a' + drop, roleKeep = 'a' + keep;
+  const role = (l: string[] | undefined) => (l?.includes(roleDrop) ? [...new Set(l.map((x) => (x === roleDrop ? roleKeep : x)))] : l);
+  for (const r of [...doc.arrows.values()]) {
+    const st = r.step;
+    if (!st) continue;
+    const next = { ...st, reactants: role(st.reactants)!, products: role(st.products)!, above: role(st.above)!, below: role(st.below)!, ...(st.plusses ? { plusses: role(st.plusses) } : {}), ...(st.inside ? { inside: role(st.inside) } : {}) };
+    if (JSON.stringify(next) !== JSON.stringify(st)) doc.updateArrow(r.id, { step: next });
+  }
   doc.removeAtom(drop);
 }
 

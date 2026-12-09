@@ -2016,6 +2016,14 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
   const all = boxes.reduce((a, b) => ({ x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1), x2: Math.max(a.x2, b.x2), y2: Math.max(a.y2, b.y2) }));
   const centre = mid(all);
   const cycle = s.smart?.layout === 'cycle';
+  // (a + is clear where no arrow passes close by, no species is under it and no other + is beside it:
+  // in a tight snake turn the next row's arrow or species can be where the first choice falls)
+  const segs = read.links.map((l) => ({ a: l.arrow.tail, b: l.arrow.head }));
+  const clear = (p: Vec) => !segs.some((q) => {
+    const d = { x: q.b.x - q.a.x, y: q.b.y - q.a.y }, n2 = d.x * d.x + d.y * d.y || 1;
+    const t = Math.max(0, Math.min(1, ((p.x - q.a.x) * d.x + (p.y - q.a.y) * d.y) / n2));
+    return Math.hypot(p.x - q.a.x - d.x * t, p.y - q.a.y - d.y * t) < 0.7 * L - 1e-6;
+  }) && !boxes.some((b) => p.x > b.x1 - 0.3 * L && p.x < b.x2 + 0.3 * L && p.y > b.y1 - 0.3 * L && p.y < b.y2 + 0.3 * L) && !adds.some((x) => Math.hypot(x.at.x - p.x, x.at.y - p.y) < 0.9 * L);
   read.links.forEach((l, k) => {
     const p = arrowMid(l.arrow);
     // past the step's conditions, away from the middle of a cycle, or beside the arrow (as the tree
@@ -2025,8 +2033,14 @@ export function smartMarks(doc: Doc, m: Measure, frameId: number): SmartMarks | 
     const len = Math.hypot(dir.x, dir.y) || 1;
     dir = { x: dir.x / len, y: dir.y / len };
     // (close to the arrow, unless its conditions are in the way: then past them, in a cycle too)
-    const t = clearOfConditions(p, dir, l, L, 0.7 * L);
-    adds.push({ at: { x: p.x + dir.x * t, y: p.y + dir.y * t }, after: k });
+    const at = (d: Vec) => { const t = clearOfConditions(p, d, l, L, 0.7 * L); return { t, at: { x: p.x + d.x * t, y: p.y + d.y * t } }; };
+    let pick = at(dir);
+    // the arrow's other side when this one is taken (a species or another arrow is there), or, off a cycle, when the
+    // conditions are only on this side and push the + far from its arrow
+    const other = at({ x: -dir.x, y: -dir.y });
+    const okOther = clear(other.at);
+    if (okOther && (!clear(pick.at) || (!cycle && other.t + 0.5 * L < pick.t))) pick = other;
+    adds.push({ at: pick.at, after: k });
   });
   if (!read.closed && read.slots.length) {
     const last = boxes[boxes.length - 1], prev = boxes[boxes.length - 2];

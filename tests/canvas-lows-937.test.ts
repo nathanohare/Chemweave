@@ -172,8 +172,26 @@ describe('Newman projection of the drawing as drawn', () => {
       '  1  2  1  0', 'M  CHG  1   2   1', 'M  END', ''].join('\n');
     const mol = poseMol([6, 7], [[0, 1]], readMolfile(mb));
     expect(mol.atoms.map((a: { charge: number }) => a.charge)).toEqual([0, 1]);
-    // and the source uses it, with no charge written as 0 on every atom
-    expect(mainBody('async drawn(rev: boolean)'.replace('async ', '    async '))).toContain('poseMol(');
+    // and the drawn pose Newman builds from the 3-D model's atoms keeps those charges (the method of newmanWork, run here)
+    const at = mainText.indexOf('    async drawn(rev: boolean): Promise<NewmanConformer | string> {');
+    const method = mainText.slice(at, mainText.indexOf('\n    },\n', at) + 7);
+    let seen: { atoms: { charge: number }[] } | null = null;
+    const src = 'const o = {\n' + method + '\n};';
+    const drawn = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
+      model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
+      depthCues: () => [], srcDoc: { style: { bondLength: 14.4 } }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
+      readMolfile, poseMol, sameAtomOrder: () => true, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1],
+      newmanView: (m: { atoms: { charge: number }[] }) => { seen = m; return {}; }, drawn: () => null,
+    }).drawn;
+    await drawn(false);
+    expect(seen!.atoms.map((a) => a.charge)).toEqual([0, 1]);
+    // a 3-D model that numbers its atoms differently is refused, as before
+    const refused = runnable<{ drawn(rev: boolean): Promise<unknown> }>(src.replace(/Promise<NewmanConformer \| string>/, 'Promise<unknown>'), 'o', {
+      model3d: { pose: async () => ({ pose: { z: [6, 7], bonds: [[0, 1]], pts: [[0, 0, 0], [1.5, 0, 0]] } }) },
+      depthCues: () => [], srcDoc: { style: {} }, ex: { molblock: mb }, stereoReady: Promise.resolve(),
+      readMolfile, poseMol, sameAtomOrder: () => false, mismatch: 'mismatch', modelFor: async () => null, ends: () => [0, 1], newmanView: () => ({}), drawn: () => null,
+    }).drawn;
+    expect(await refused(false)).toBe('mismatch');
   });
 });
 
@@ -292,15 +310,29 @@ describe('Add ID Label and Add Caption', () => {
 });
 
 describe('Small texts in main.ts', () => {
-  it('Small texts in main.ts ▸ the Map Atoms message reads plainly when numbers or highlights were kept', () => {
-    expect(mainText).not.toContain('you had put on');
-    expect(mainText).toContain("atom number${kept.keptNumbers === 1 ? ' you added was' : 's you added were'} kept");
+  it('Small texts in main.ts ▸ the Map Atoms message reads plainly when numbers or highlights were kept', async () => {
+    const { mapNotes } = await later('morph/atom-map-note');
+    const res = { numbers: new Map([[1, 1], [2, 2], [3, 2]]), steps: 1, made: [1], broken: [], unmatched: 0, errors: [] };
+    expect(mapNotes(res, { keptNumbers: 1, keptColours: 0 })).toBe('Mapped 2 atoms across 1 step. 1 bond made, 0 broken. 1 atom number you added was kept.');
+    expect(mapNotes(res, { keptNumbers: 3, keptColours: 2 })).toBe('Mapped 2 atoms across 1 step. 1 bond made, 0 broken. 3 atom numbers you added were kept. 2 highlights you added were kept.');
+    expect(mapNotes({ ...res, steps: 2, unmatched: 2, errors: ['x'] }, { keptNumbers: 0, keptColours: 1 }))
+      .toBe('Mapped 2 atoms across 2 steps. 1 bond made, 0 broken. 2 product atoms have no starting-material atom (from a reagent?). 1 highlight you added was kept. Pairs saved in Animate Reaction omitted: x.');
+    expect(mapNotes(res, { keptNumbers: 0, keptColours: 0 })).not.toContain('kept');
   });
 
-  it('Small texts in main.ts ▸ the Chain window note has no dangling phrase and says toolbar', () => {
-    expect(mainText).not.toContain('Clicked on an atom');
-    expect(mainText).toContain('Clicking an atom adds a chain of this many atoms.');
-    expect(mainText).not.toContain('on the tool bar (the last');
+  it('Small texts in main.ts ▸ the Chain window note has no dangling phrase and says toolbar', async () => {
+    const at = mainText.indexOf('editor.askChainLength = async (last) => {');
+    expect(at).toBeGreaterThan(-1);
+    const src = 'const askChainLength = ' + mainText.slice(at + 'editor.askChainLength = '.length, mainText.indexOf('\n};\n', at) + 2);
+    const asked: { note?: string; name?: string }[] = [];
+    const run = (answer: unknown) => runnable<(last: number) => Promise<number | null>>(src, 'askChainLength', {
+      ask: async (_t: string, fields: { name: string }[], o: { note: string }) => { asked.push({ note: o.note, name: fields[0].name }); return answer; },
+    });
+    expect(await run({ n: '7' })(5)).toBe(7);
+    expect(asked[0]).toEqual({ name: 'n', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
+    // a cancelled window, and a count under 1, draw nothing
+    expect(await run(null)(5)).toBeNull();
+    expect(await run({ n: '0' })(5)).toBeNull();
   });
 });
 
@@ -361,16 +393,74 @@ describe('Settings that change how labels are drawn', () => {
     expect(doc.allDirty).toBe(false);
   });
 
-  it('Settings that change how labels are drawn ▸ hapto delocalization, the map-number look and loaded settings drop the painted tiles', () => {
-    // (inside the Settings window's apply and applySettings, which need the whole app: read from the source)
-    const hapto = mainText.slice(mainText.indexOf("if ((r.haptoDeloc === 'true') !== haptoLook.delocalized)"));
-    expect(hapto.slice(0, hapto.indexOf('\n'))).toContain('doc.allDirty = true');
-    // (and the warnings and caches are brought up to date, as before)
-    expect(hapto.slice(0, hapto.indexOf('\n'))).toContain('renderer.invalidate(doc)');
-    const map = mainText.slice(mainText.indexOf("if (MAP_LOOKS.some((m) => m.value === r.mapLook)"));
-    expect(map.slice(0, 400)).toContain('doc.allDirty = true');
-    const apply = mainBody('function applySettings(');
-    expect(apply.slice(apply.indexOf('mapLookPrefs.look = s.mapLook;'), apply.indexOf('Object.assign(depthShadePrefs'))).toContain('doc.allDirty = true');
+  /**
+   * A function of main.ts run with the names it uses taken from `deps` and every other name of the app a harmless
+   * stand-in (anything read from it, called or assigned is accepted), so a settings function that touches
+   * the whole app can be run for the few things a test looks at.
+   */
+  function runWithStandIns<T>(src: string, name: string, deps: Record<string, unknown>): T {
+    const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+    const stand: unknown = new Proxy(function () {}, { get: (_t, k) => (k === 'then' ? (done?: (v: unknown) => unknown) => Promise.resolve().then(() => done?.(undefined)) : k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? () => ({ next: () => ({ done: true, value: undefined }) }) : typeof k === 'symbol' ? undefined : stand), apply: () => stand, construct: () => stand as object, set: () => true });
+    const scope = new Proxy({}, {
+      has: (_t, k) => typeof k === 'string' && (k in deps || !(k in globalThis)),
+      get: (_t, k) => (typeof k === 'string' && k in deps ? deps[k] : k === Symbol.unscopables ? undefined : stand),
+    });
+    return new Function('scope', `with (scope) { ${js}; return ${name}; }`)(scope) as T;
+  }
+  const stand: unknown = new Proxy(function () {}, { get: (_t, k) => (k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? () => ({ next: () => ({ done: true }) }) : typeof k === 'symbol' ? undefined : stand), apply: () => stand, set: () => true });
+  const looks = [{ value: 'plain' }, { value: 'boxed' }];
+
+  it('Settings that change how labels are drawn ▸ hapto delocalization and the map-number look drop the painted tiles when changed in the Settings window', async () => {
+    const doc = new Doc();
+    const haptoLook = { delocalized: false };
+    const mapLookPrefs = { look: 'plain' };
+    let invalidated = 0, scenes = 0;
+    const answer: Record<string, string> = {};
+    const run = runWithStandIns<() => Promise<void>>(mainBody('async function drawingPreferences('), 'drawingPreferences', {
+      doc, haptoLook, mapLookPrefs, MAP_LOOKS: looks, ask: async () => ({ ...answer }),
+      renderer: { invalidate: () => { invalidated++; } }, editor: new Proxy({ requestScene: () => { scenes++; }, options: {}, focalLook: '', aids: {} } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => {}) }),
+      parseFocalPrefs: () => ({}), focalPrefs: {}, bondEndPrefs: { round: 1 }, depthShadePrefs: { on: false }, chemText: {},
+    });
+    // nothing changed: the tiles are left alone
+    answer.haptoDeloc = 'false';
+    answer.mapLook = 'plain';
+    doc.allDirty = false;
+    await run();
+    expect(doc.allDirty).toBe(false);
+    expect(invalidated).toBe(0);
+    // hapto look switched on: every tile is painted again and the caches brought up to date
+    answer.haptoDeloc = 'true';
+    await run();
+    expect(haptoLook.delocalized).toBe(true);
+    expect(doc.allDirty).toBe(true);
+    expect(invalidated).toBe(1);
+    // a new map-number look
+    doc.allDirty = false;
+    answer.mapLook = 'boxed';
+    await run();
+    expect(mapLookPrefs.look).toBe('boxed');
+    expect(doc.allDirty).toBe(true);
+    // a look the list does not have is not taken
+    doc.allDirty = false;
+    answer.mapLook = 'nonsense';
+    await run();
+    expect(mapLookPrefs.look).toBe('boxed');
+    expect(doc.allDirty).toBe(false);
+  });
+
+  it('Settings that change how labels are drawn ▸ loaded settings drop the painted tiles', () => {
+    const doc = new Doc();
+    const mapLookPrefs = { look: 'plain', custom: {} };
+    const run = runWithStandIns<(s: unknown) => void>(mainBody('function applySettings('), 'applySettings', {
+      doc, mapLookPrefs, structuredClone: (v: unknown) => v, JSON: { parse: () => ({}), stringify: () => '' }, editor: { options: {}, focalLook: '', aids: {} }, bondEndPrefs: { round: 1 }, depthShadePrefs: {}, focalPrefs: {},
+    });
+    doc.allDirty = false;
+    // (every other setting is whatever the stand-in gives)
+    const own: Record<string, unknown> = { mapLook: 'boxed', mapBox: { fill: '#fff' }, bondEnds: 2, depthShade: {}, focal: {} };
+    run(new Proxy(own, { get: (t, k) => (k in t ? t[k as string] : stand) }));
+    expect(mapLookPrefs.look).toBe('boxed');
+    expect(mapLookPrefs.custom).toEqual({ fill: '#fff' });
+    expect(doc.allDirty).toBe(true);
   });
 });
 
@@ -659,6 +749,10 @@ describe('Smart Scheme gallery height', () => {
       expect(el.style.top).toBe('304px');
       for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
       el.scrollTop = 30;
+      // (as a browser has it: taking the height limit off lets the gallery grow to its content, which has nothing to scroll,
+      // so the place it was scrolled to is lost for good; the gallery has to put it back after the limit is set again)
+      let limit = el.style.maxHeight;
+      Object.defineProperty(el.style, 'maxHeight', { configurable: true, get: () => limit, set: (v: string) => { if (!v) scrolled.set(el, 0); limit = v; } });
       (el.querySelector('[data-sg-tab="cycles"]') as HTMLButtonElement).click();
       // now 640 px tall in a 600 px window: it moves up and may use the room there is
       expect(el.style.top).toBe('8px');

@@ -5,6 +5,7 @@
 //   + Species / Edit… footer) plus a top-right Gear Settings Flyout in `popupHost()`.
 // - Coordination / MO / Newman / Crystal / TLC / Gel frames: 1-click scientific quick controls.
 
+import { radioArrowKeys, rovingTabStop } from './radio-keys';
 import type { Contents, Doc, Shape } from '../model';
 import type { Rect } from '../geom';
 import { labelParts, type EnergyData, type EnergyLook, type EnergyPoint } from '../design/energy';
@@ -818,6 +819,7 @@ export class DiagramPane {
         b.addEventListener('click', () => change({ spin: v }));
         seg.append(b);
       }
+      radioArrowKeys(seg, () => [...seg.querySelectorAll<HTMLButtonElement>('button[data-spin]')]);
       spinRow.append(spinLabel, seg);
       body.append(spinRow);
 
@@ -1320,6 +1322,9 @@ export class DiagramPane {
           if (reason) b.title = reason;
           else b.removeAttribute('title');
         }
+        // one tab stop for the two buttons (the drawn spin's, else the chosen one), the arrow keys moving between them
+        const spinBtns = [...seg.querySelectorAll<HTMLButtonElement>('button[data-spin]')];
+        rovingTabStop(spinBtns, spinBtns.find((b) => b.dataset.spin === (r.spin || ds.spin)));
       }
       const warn = dSplitChemWarning(mo);
       const warnBox = this.el.querySelector<HTMLElement>('.dp-warn');

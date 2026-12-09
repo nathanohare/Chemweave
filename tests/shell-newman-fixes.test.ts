@@ -56,7 +56,7 @@ describe('cancelling a torsion chart scan with xTB', () => {
 
   it('the Newman window\'s cancel ends the work in hand and the xtb running, and the work in hand checks it', () => {
     const np = fn('async function newmanProjection(');
-    expect(np).toContain('stop: () => { w.end(); model3d.stop(); stopXtb(); },');
+    expect(np).toContain('stop: (running) => { w.end(); if (running) { model3d.stop(); stopXtb(); } },');
     expect(fn('function stopXtb(')).toContain("invoke('xtb_stop')");
     const work = fn('function newmanWork(');
     expect(work).toContain('() => ended)');
