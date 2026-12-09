@@ -125,12 +125,12 @@ function panelSetup() {
   const nmr = new NmrPanel(host);
   return { nmr, host };
 }
-function attach(nmr: NmrPanel, molblock: string) {
+function attach(nmr: NmrPanel, molblock: string, map = [0, 1, 2]) {
   const root = document.createElement('div');
   root.id = 'analysis-section';
   root.innerHTML = '<div class="frag"><div class="an-buttons"></div></div>';
   document.body.append(root);
-  nmr.attach(root, [{ molblock, map: [0, 1, 2] }]);
+  nmr.attach(root, [{ molblock, map }]);
   return { root, details: root.querySelector<HTMLDetailsElement>('details.nmr')! };
 }
 async function check(details: HTMLElement, text: string) {
@@ -176,6 +176,23 @@ describe('NMR panel ▸ Check Data', () => {
     const other = attach(nmr, ethanolMol(0, 'N'));
     await settle();
     expect(other.details.querySelector('.ck-tools')).toBeNull();
+  });
+  it('a second drawn copy of the same molecule has no share in the first one\'s pasted report', async () => {
+    const { nmr } = panelSetup();
+    const first = attach(nmr, ethanolMol());
+    await settle();
+    await check(first.details, ETHANOL_1H);
+    expect(first.details.querySelector('.ck-tools')).not.toBeNull();
+    // the same molfile, made of other atoms on the drawing
+    document.body.innerHTML = '';
+    const copy = attach(nmr, ethanolMol(), [3, 4, 5]);
+    await settle();
+    expect(copy.details.querySelector('.ck-tools')).toBeNull();
+    // and the first copy, moved, still has its own
+    document.body.innerHTML = '';
+    const back = attach(nmr, ethanolMol(-0.5));
+    await settle();
+    expect(back.details.querySelector('.ck-tools')).not.toBeNull();
   });
 });
 
@@ -237,6 +254,27 @@ describe('3-D Model', () => {
     expect(out.getAllAtoms()).toBe(4);
     for (let i = 0; i < 4; i++) for (const v of [out.getAtomX(i), out.getAtomY(i), out.getAtomZ(i)]) expect(Number.isFinite(v)).toBe(true);
   });
+  it('a salt of lone ions only, and an ion that must share an atom, are placed by the charge rule', () => {
+    // (made-up counts and places: what is checked is where the ions go)
+    // ions only (Na⁺ and Cl⁻ with nothing else): each at a real place, 3 Å apart or more
+    const salt = new Molecule(2, 0);
+    salt.setAtomCharge(salt.addAtom(11), 1);
+    salt.setAtomCharge(salt.addAtom(17), -1);
+    const two = putBackIons(new Molecule(0, 0), salt, [0, 1]);
+    expect(two.getAllAtoms()).toBe(2);
+    for (let i = 0; i < 2; i++) for (const v of [two.getAtomX(i), two.getAtomY(i), two.getAtomZ(i)]) expect(Number.isFinite(v)).toBe(true);
+    // C, C⁻, C in a row with four Na⁺: once every atom has one, the fourth goes to the C⁻ again, as
+    // the first did, not to the outermost C
+    const mol = new Molecule(7, 0);
+    mol.addAtom(6); mol.setAtomCharge(mol.addAtom(6), -1); mol.addAtom(6);
+    for (let k = 0; k < 4; k++) mol.setAtomCharge(mol.addAtom(11), 1);
+    const core = new Molecule(3, 2);
+    [0, 1.5, 2.5].forEach((x, k) => { const a = core.addAtom(6); core.setAtomX(a, x); if (k === 1) core.setAtomCharge(a, -1); });
+    const out = putBackIons(core, mol, [3, 4, 5, 6]);
+    const from = (i: number, x: number) => Math.hypot(out.getAtomX(i) - x, out.getAtomY(i), out.getAtomZ(i));
+    expect(from(3, 1.5)).toBeCloseTo(3, 6);
+    expect(from(6, 1.5)).toBeCloseTo(3, 6);
+  });
 
   // three carbons, no H: the shape is all that matters (made-up geometries and energies)
   const c3 = (): Model3d => ({
@@ -259,6 +297,31 @@ describe('3-D Model', () => {
     // 0.0016 hartree is 1.0 kcal/mol (1 hartree = 627.509 kcal/mol, CODATA 2018)
     const higher: XtbRunner = async () => ({ xyz: xyz(2.0, 1.4), energy: -10 + 0.0016 * m++ });
     expect((await refineWithXtb(c3(), { exe: 'xtb', solvent: '', opt: true, count: 2 }, higher)).conformers).toHaveLength(2);
+  });
+  it('xTB Refine counts a conformer that optimized to the mirror image of another once, with its forms in its degeneracy', async () => {
+    // four carbons, the last one 1.3 Å above or below the plane of the other three: mirror images,
+    // which no turn lays on each other (0.64 Å apart at best, more than the search's 0.5 Å; made-up
+    // geometries and energies)
+    const c4 = (): Model3d => ({
+      atoms: [0, 1, 2, 3].map(() => ({ z: 6, charge: 0 })),
+      bonds: [0, 1, 2].map((a) => ({ a, b: a + 1, order: 1, aromatic: false })),
+      conformers: [{ xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0, 3.5, 1.4, 0], energy: 1, degeneracy: 1 }, { xyz: [0, 0, 0, 1.5, 0, 0, 2.0, 1.4, 0, 1.5, 2.8, 0], energy: 2, degeneracy: 1 }],
+    });
+    const end = (sign: number) => `C 2.5 0.9 ${sign * 1.3}`;
+    let n = 0;
+    // (readXyz turns y and z over, as OpenChemLib's frame has them: a mirror either way)
+    const mirror: XtbRunner = async () => ({ xyz: `4\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n${end(n++ ? -1 : 1)}\n`, energy: -10 });
+    const r = await refineWithXtb(c4(), { exe: 'xtb', solvent: '', opt: true, count: 2 }, mirror);
+    expect(r.conformers).toHaveLength(1);
+    expect(r.conformers[0].degeneracy).toBe(2);
+    // the same form twice: once, with the larger of the two degeneracies the search gave (not their sum)
+    const twice = c4();
+    twice.conformers[0].degeneracy = 2;
+    const same: XtbRunner = async () => ({ xyz: `4\n\nC 0 0 0\nC 1.5 0 0\nC 2.0 1.4 0\n${end(1)}\n`, energy: -10 });
+    const s = await refineWithXtb(twice, { exe: 'xtb', solvent: '', opt: true, count: 2 }, same);
+    expect(s.conformers).toHaveLength(1);
+    expect(s.conformers[0].degeneracy).toBe(2);
+    expect(s.conformers[0].population).toBeCloseTo(1, 9);
   });
 });
 

@@ -147,11 +147,18 @@ export function multSi(r: { mult?: string; j?: number[] }): string {
 }
 
 /**
- * The key Check Data's pasted list is kept under: the molfile without its header lines and atom
- * coordinates, so moving an atom (which changes only the coordinates) keeps the pasted report,
- * while a change of element, charge or bond starts a new one.
+ * The key Check Data's pasted list is kept under: the structure's atoms on the drawing (`map`, their
+ * ids), so two drawn copies of one molecule, or E- and Z-2-butene drawn with no stereo marks, each
+ * keep their own, and the molfile without its header lines and atom coordinates, so moving an atom
+ * (which changes only the coordinates) keeps the pasted report, while a change of element, charge,
+ * bond or stereo mark starts a new one.
  */
-export function checkKey(molblock: string): string {
+export function checkKey(molblock: string, map: readonly number[] = []): string {
+  return `${map.join(',')}|${chemistryOf(molblock)}`;
+}
+
+/** A molfile without its header lines and atom coordinates. */
+function chemistryOf(molblock: string): string {
   const lines = molblock.split(/\r?\n/);
   const v3 = lines.findIndex((l) => l.includes('V30 BEGIN ATOM'));
   if (v3 >= 0) {
@@ -557,7 +564,7 @@ export class NmrPanel {
       d.querySelector('.nmr-check')!.addEventListener('click', () => {
         const st = this.checkState(i, true)!;
         st.editing = !st.editing;
-        if (!st.editing && !st.results.size) this.checks.delete(checkKey(item.molblock));
+        if (!st.editing && !st.results.size) this.checks.delete(checkKey(item.molblock, item.map));
         if (!d.open) d.open = true;
         this.render(i, d);
         if (st.editing) d.querySelector<HTMLTextAreaElement>('.ck-box textarea')?.focus();
@@ -613,9 +620,9 @@ export class NmrPanel {
         const t = e.target as HTMLElement;
         if (t.closest('.ck-run')) { void this.runCheck(i, d); return; }
         if (t.closest('.ck-lib')) { void this.fromLibrary(i, d); return; }
-        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(checkKey(item.molblock)); } this.render(i, d); return; }
+        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(checkKey(item.molblock, item.map)); } this.render(i, d); return; }
         if (t.closest('.ck-edit')) { const st = this.checkState(i, false); if (st) st.editing = true; this.render(i, d); return; }
-        if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
+        if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock, item.map)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
@@ -706,9 +713,9 @@ export class NmrPanel {
 
   /** Check Data state for a structure (made when asked). */
   private checkState(i: number, make: boolean): CheckState | null {
-    const mol = this.items[i]?.molblock;
-    if (mol === undefined) return null;
-    const key = checkKey(mol);
+    const item = this.items[i];
+    if (!item) return null;
+    const key = checkKey(item.molblock, item.map);
     let st = this.checks.get(key) ?? null;
     if (!st && make) this.checks.set(key, (st = { text: '', editing: false, results: new Map() }));
     return st;
