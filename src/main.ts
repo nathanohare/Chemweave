@@ -378,7 +378,7 @@ import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templ
 import { unitPrefs } from './sheet/template-units';
 import { smilesPrefs } from './sheet/smiles-cells';
 import { showTemplateWindow, closeTemplateWindow } from './ui/template-window';
-import type { PastedRows } from './io/table-clip';
+import { rowsLeftOutNote, type PastedRows } from './io/table-clip';
 import { Keeper } from './keep/keeper';
 import { WebUpdates } from './ui/web-update';
 import { choose as chooseButtons, notice } from './ui/keep-ui';
@@ -1575,7 +1575,9 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
 function pasteTable(rows: PastedRows): void {
   const t = tableFromCells(rows, textMeasure, doc.style.captionSize);
   placeTable(t, 'Paste Table');
-  flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns. Double-click a cell to type; the Style panel has its rows, columns and lines.`, 7000);
+  // (rows left out to stay within the paste's limits are said; review of PR #1085)
+  const cut = rowsLeftOutNote(rows);
+  flash(`Pasted a table of ${t.rows.length} rows and ${t.cols.length} columns.${cut ? ` ${cut}` : ''} Double-click a cell to type; the Style panel has its rows, columns and lines.`, cut ? 10000 : 7000);
 }
 
 const textMeasure = (t: string, size: number, family: string, style: string) => measureText(t, size, family, style);
