@@ -3883,8 +3883,10 @@ interface StepSpecies {
   /** Its atoms on the drawing (none for conditions written as text). */
   atoms: number[];
   molblock?: string;
-  /** Its molfile as V3000 with the drawn and/or stereo groups, for an RXN file that needs them (Copy Reaction as RXN). */
-  molblockV3000?: string;
+  /** Why its molfile can't go in an RXN V2000 file (and/or stereo groups, more than 999 atoms), when it can't (Copy Reaction as RXN). */
+  v3000Because?: string;
+  /** Its molfile as V3000 with the drawn and/or stereo groups, made only when the RXN file is to be V3000. */
+  molblockV3000?: () => string;
   formula?: string;
   charge?: number;
   mw?: number;
@@ -4010,9 +4012,12 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     at.push(rows.length);
     mols.push({ molblock: engine.molblock, map: engine.map });
-    const group = new Set(w.atoms);
+    // (for an RXN file: why this species needs V3000, and its V3000 molfile, made only if the file is to be V3000)
+    const andOr = v3000 && w.atoms.some((id) => { const e = doc.atoms.get(id)?.enhStereo; return !!e && e.type !== 'abs'; });
+    const because = andOr ? 'AND and OR stereo groups' : ex.v3000Because;
+    const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
     rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock,
-      ...(v3000 ? { molblockV3000: toMolfile(doc, group, name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, enhanced: true, v3000: true }).molblock } : {}) });
+      ...(v3000 ? { ...(because ? { v3000Because: because } : {}), molblockV3000: () => toMolfile(doc, group, title, { species: w.species, maps, enhanced: true, v3000: true }).molblock } : {}) });
   }
   const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
@@ -4420,16 +4425,20 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const shared = !rows.some((r) => r.asDrawnFailed);
   // (an RXN file's counts line has room for 999 molecules in each part of a reaction: more is said, not written over itself)
   let text: string;
-  // (RXN V2000 has no and/or stereo groups: a step with any is written as RXN V3000, which has them, and the message says so;
-  // BIOVIA CTfile Formats, Rxnfile format V3000)
-  const groups = as === 'rxn' && rows.some((r) => r.molblockV3000?.includes('MDLV30/STERAC') || r.molblockV3000?.includes('MDLV30/STEREL'));
+  // (what RXN V2000 can't hold: and/or stereo groups, a species V2000 can't hold, more than 999 molecules in a part of
+  // the reaction; such a step is written as RXN V3000, which holds them, and the message says why; BIOVIA CTfile Formats, V3000 Rxnfile)
+  const counted = parts(() => 1);
+  const why = as !== 'rxn' ? '' : [...new Set([
+    ...rows.flatMap((r) => (r.v3000Because ? [r.v3000Because] : [])),
+    ...(Math.max(counted.reactants.length, counted.agents.length, counted.products.length) > 999 ? ['more than 999 molecules in one part of a reaction'] : []),
+  ])].join(' or ');
   try {
     text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared)
-      : groups ? rxnBlockV3000(parts((r) => r.molblockV3000!)) : rxnBlock(parts((r) => r.molblock!));
+      : why ? rxnBlockV3000(parts((r) => r.molblockV3000!())) : rxnBlock(parts((r) => r.molblock!));
   } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
   await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
-    : groups ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold AND and OR stereo groups.${left}` : `Copied the reaction as an RXN file.${left}`);
+    : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${left}` : `Copied the reaction as an RXN file.${left}`);
 }
 
 /**
@@ -4482,13 +4491,19 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
   // species stays one group and two groups stay two, numbered once for the whole paste: each
   // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
-  // RXN file's species each have their own)
+  // RXN V2000 file's species have none)
   const byPlace: ((type: 'and' | 'or', group: number) => number)[] = [];
   if (split) {
     const local = reactionGroupNames([...split.reactants, ...split.agents, ...split.products],
       [...mols.reactants, ...mols.agents, ...mols.products].map((mb) => readMolfile(mb)?.atoms ?? []));
     const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
     for (const m of local) byPlace.push((t, g) => shared(t, m.get(t + g) ?? g));
+  } else if (rxnFile && /^\s*\$RXN V3000/.test(text)) {
+    // (an RXN V3000 file from one drawing, as Copy Reaction as RXN writes, numbers its and/or groups across the
+    // reaction: a group spanning two species stays one group, numbered once for the whole paste)
+    const species = [...mols.reactants, ...mols.agents, ...mols.products];
+    const shared = enhancedGroupsFor(doc, species.flatMap((mb) => (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)));
+    for (const _ of species) byPlace.push(shared);
   }
   // (the species are placed in the order read: reactants, agents, products)
   let placing = 0;

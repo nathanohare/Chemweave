@@ -294,25 +294,38 @@ export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
     ...block('REACTANT', parts.reactants), ...block('PRODUCT', parts.products), ...block('AGENT', parts.agents), 'M  END', ''].join('\n');
 }
 
-/** The molfiles (V3000) of an RXN V3000 file, or null when it can't be read. */
+/** A V3000 line's text after "M  V30" (any spaces after it allowed), or null for a line that isn't one. */
+const v30 = (l: string): string | null => (l.startsWith('M  V30 ') ? l.slice(7).trimStart() : null);
+/** A V3000 keyword line's words, one space apart ("BEGIN REACTANT"). */
+const v30Words = (l: string): string | null => v30(l)?.trim().split(/\s+/).join(' ') ?? null;
+
+/**
+ * The molfiles (V3000) of an RXN V3000 file, or null when it can't be read (BIOVIA CTfile Formats,
+ * V3000 Rxnfile: the `$RXN V3000` line, the reaction's name, the program line and a comment, then on
+ * the fifth line the counts, `M  V30 COUNTS` with the reactants, products and agents; each part's
+ * connection tables between `M  V30 BEGIN REACTANT` and `M  V30 END REACTANT`, and so on).
+ */
 function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | null {
-  const counts = lines.slice(at + 1).find((l) => l.startsWith('M  V30 COUNTS'));
-  if (!counts) return null;
-  const n = counts.slice('M  V30 COUNTS'.length).trim().split(/\s+/).map((x) => parseInt(x, 10));
+  const counts = v30Words(lines[at + 4] ?? '');
+  if (!counts?.startsWith('COUNTS ')) return null;
+  const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
+  const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
-  for (let i = at + 1; i < lines.length; i++) {
-    const l = lines[i];
-    if (l.startsWith('M  V30 BEGIN REACTANT')) into = parts.reactants;
-    else if (l.startsWith('M  V30 BEGIN PRODUCT')) into = parts.products;
-    else if (l.startsWith('M  V30 BEGIN AGENT')) into = parts.agents;
-    else if (l.startsWith('M  V30 END REACTANT') || l.startsWith('M  V30 END PRODUCT') || l.startsWith('M  V30 END AGENT')) into = null;
-    else if (into && l.startsWith(BEGIN_CTAB)) {
+  for (let i = at + 5; i < lines.length; i++) {
+    const w = v30Words(lines[i]);
+    if (w === null) continue;
+    const [verb, what] = w.split(' ');
+    if (verb === 'BEGIN' && what in blocks) into = blocks[what];
+    else if (verb === 'END' && what in blocks) into = null;
+    else if (into && w === 'BEGIN CTAB') {
       let j = i;
-      while (j < lines.length && !lines[j].startsWith(END_CTAB)) j++;
+      while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;
       if (j >= lines.length) return null;
-      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...lines.slice(i, j + 1), 'M  END', ''].join('\n'));
+      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more spaces)
+      const ctab = lines.slice(i, j + 1).map((l) => { const t = v30(l); return t === null ? l : 'M  V30 ' + t; });
+      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
       i = j;
     }
   }

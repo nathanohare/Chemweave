@@ -16,7 +16,7 @@ Fixed: Canvas: Snapping to both major and minor guide ticks takes a nearer major
 Fixed: Canvas: Fill Rings finds a selected ring when an unselected bond cuts across it.
 Fixed: Canvas: Aligning or spacing out a hapto ligand and its metal moves them as one structure even when the point at the ring's middle isn't selected.
 Fixed: Canvas: After a ring key acts on a ring picked with Tab, the message no longer says Tab or Shift+Tab act on the ring.
-Fixed: Copy and paste: Copy Reaction as RXN keeps AND and OR stereo groups by writing an RXN V3000 file, says so, and Paste reads it back.
+Fixed: Copy and paste: Copy Reaction as RXN writes an RXN V3000 file when RXN V2000 can't hold the step (AND and OR stereo groups, more than 999 molecules in one part), says why, and Paste reads RXN V3000 files back, keeping an AND or OR group that spans two species as one group.
 Fixed: Canvas: The Smart Scheme gallery is fitted to the window again as its pictures make it taller.
 Fixed: Canvas: Drawing Style with Redraw Everything clears the bond widths and spacings that an earlier style for new work only had left on each bond.
 Fixed: Canvas: A Control-click on a Mac no longer starts a drag on the ruler, the toolbox edge, the Selection Pane or the side sections.

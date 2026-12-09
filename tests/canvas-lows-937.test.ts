@@ -505,15 +505,16 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     });
     return { doc, ...ids };
   }
-  async function run(doc: Doc, groups: number[][]) {
+  const roles = ['Starting material', 'Product'];
+  async function run(doc: Doc, groups: number[][], roleOf = (i: number) => roles[i]) {
     const { toMolfile, speciesMolfiles } = await import('../src/chem/molfile');
     const reaction = await import('../src/chem/reaction-io');
+    let v3000Builds = 0;
     const said: string[] = [];
     const copied: string[] = [];
-    const roles = ['Starting material', 'Product'];
     const stepSpecies = runnable<(got: unknown, maps?: boolean, enhanced?: boolean, v3000?: boolean) => Promise<unknown[]>>(mainBody('async function stepSpecies('), 'stepSpecies', {
-      doc, speciesMolfiles, toMolfile, plainText: (await import('../src/richtext')).plainText, hasWildcard: () => false,
-      stepMembers: () => groups.map((atoms, i) => ({ role: roles[i], atoms, cap: null, species: undefined })),
+      doc, speciesMolfiles, toMolfile: (...a: Parameters<typeof toMolfile>) => { if (a[3]?.v3000) v3000Builds++; return toMolfile(...a); }, plainText: (await import('../src/richtext')).plainText, hasWildcard: () => false,
+      stepMembers: () => groups.map((atoms, i) => ({ role: roleOf(i), atoms, cap: null, species: undefined })),
       chem: { analyze: async (mols: unknown[]) => ({ results: mols.map(() => ({ formula: 'C4H10O', charge: 0, mw: 74.12, smiles: 'CCO' })) }) },
     });
     const copyReaction = runnable<(as: 'smiles' | 'rxn') => Promise<void>>(mainBody('async function copyReaction('), 'copyReaction', {
@@ -521,7 +522,7 @@ describe('Copy as RXN keeps AND and OR groups', () => {
       reactionSmiles: reaction.reactionSmiles, rxnBlock: reaction.rxnBlock, rxnBlockV3000: reaction.rxnBlockV3000, copyText: async (t: string, m: string) => { copied.push(t); said.push(m); },
     });
     await copyReaction('rxn');
-    return { text: copied[0], said, reaction };
+    return { text: copied[0], said, reaction, v3000Builds };
   }
 
   it('Copy as RXN keeps AND and OR groups ▸ a step with an AND group is copied as RXN V3000 with its collection, and says why', async () => {
@@ -539,11 +540,74 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     expect(readMolfile(back.reactants[0])!.atoms).toHaveLength(4);
   });
 
+  // An RXN V3000 file laid out as BIOVIA's "CTfile Formats" (V3000 Rxnfile) gives it: "$RXN V3000", the
+  // reaction's name, the program line and a comment, then the counts on line 5 (M  V30 COUNTS reactants
+  // products), each part's connection tables between M  V30 BEGIN REACTANT and END REACTANT (and PRODUCT),
+  // and M  END. Written by hand here (not by this program), with more spaces after "M  V30" on some lines.
+  // Butan-2-ol to 2-chlorobutane, the stereocentre (C2) in AND group 1 in both (a textbook substitution).
+  const ctab = (x: string) => [
+    'M  V30 BEGIN CTAB', 'M  V30 COUNTS 5 4 0 0 0', 'M  V30 BEGIN ATOM',
+    'M  V30 1 C 0 0 0 0', 'M  V30 2 C 0.866 0.5 0 0', `M  V30 3 ${x} 0.866 1.5 0 0`, 'M  V30 4 C 1.732 0 0 0', 'M  V30 5 C 2.598 0.5 0 0',
+    'M  V30 END ATOM', 'M  V30 BEGIN BOND', 'M  V30 1 1 1 2', 'M  V30 2 1 2 3 CFG=1', 'M  V30 3 1 2 4', 'M  V30 4 1 4 5', 'M  V30 END BOND',
+    'M  V30  BEGIN COLLECTION', 'M  V30   MDLV30/STERAC1 ATOMS=(1 2)', 'M  V30 END COLLECTION', 'M  V30  END CTAB',
+  ];
+  const handWritten = ['$RXN V3000', 'Example substitution', '      Example', 'Written by hand',
+    'M  V30 COUNTS 1 1', 'M  V30  BEGIN REACTANT', ...ctab('O'), 'M  V30 END REACTANT', 'M  V30 BEGIN PRODUCT', ...ctab('Cl'), 'M  V30  END PRODUCT', 'M  END', ''].join('\n');
+
+  it('Copy as RXN keeps AND and OR groups ▸ Paste reads an RXN V3000 file laid out as the CTfile documentation gives it', async () => {
+    const reaction = await later('chem/reaction-io');
+    const { readMolfile } = await later('io/chem-formats');
+    const back = reaction.parseRxn(handWritten);
+    expect(back).not.toBeNull();
+    expect(back.reactants).toHaveLength(1);
+    expect(back.products).toHaveLength(1);
+    for (const [mb, x] of [[back.reactants[0], 'O'], [back.products[0], 'Cl']] as const) {
+      const m = readMolfile(mb)!;
+      expect(m.atoms.map((a: { sym: string }) => a.sym)).toEqual(['C', 'C', x, 'C', 'C']);
+      expect(m.atoms[1].enh).toEqual({ type: 'and', group: 1 });
+    }
+  });
+
+  it('Copy as RXN keeps AND and OR groups ▸ an AND group named in two species of an RXN V3000 file is pasted as one group', async () => {
+    const reaction = await later('chem/reaction-io');
+    const chemFormats = await later('io/chem-formats');
+    const model = await later('model');
+    const doc = new Doc();
+    // the drawing already has an AND group 1 of its own, so the pasted group is numbered anew
+    doc.edit('build', () => { doc.addAtom(-200, 0, 6, { enhStereo: { type: 'and', group: 1 } } as never); });
+    const said: string[] = [];
+    const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
+      countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,
+      enhancedGroupsFor: model.enhancedGroupsFor, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
+      finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
+      editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
+      placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {},
+    });
+    expect(await pasteReaction(handWritten, { x: 0, y: 0 })).toBe(true);
+    expect(said).toEqual([]);
+    const groups = [...doc.atoms.values()].filter((a) => a.enhStereo && a.x !== -200).map((a) => a.enhStereo!.group);
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toBe(groups[1]);
+    expect(groups[0]).not.toBe(1);
+  });
+
+  it('Copy as RXN keeps AND and OR groups ▸ a step of more than 999 starting materials is copied as RXN V3000', async () => {
+    const doc = new Doc();
+    const species = doc.edit('build', () => Array.from({ length: 1001 }, (_, i) => [doc.addAtom(i * 30, 0, 6).id]));
+    const { text, said } = await run(doc, species, () => 'Starting material');
+    expect(text.startsWith('$RXN V3000')).toBe(true);
+    expect(text).toContain('M  V30 COUNTS 1001 0');
+    expect(said.join(' ')).toMatch(/RXN V3000.*V2000 can't hold more than 999 molecules/);
+  });
+
   it('Copy as RXN keeps AND and OR groups ▸ a step with none is still copied as RXN V2000', async () => {
     const doc = new Doc();
     const ids = doc.edit('build', () => { const x = doc.addAtom(0, 0, 6).id, y = doc.addAtom(20, 0, 8).id; doc.addBond(x, y, 1); const p = doc.addAtom(200, 0, 6).id, q = doc.addAtom(220, 0, 8).id; doc.addBond(p, q, 2); return [[x, y], [p, q]]; });
-    const { text, said } = await run(doc, ids);
+    const { text, said, v3000Builds } = await run(doc, ids);
     expect(text.startsWith('$RXN\n')).toBe(true);
+    // (no V3000 molfile is made for a step that doesn't need one)
+    expect(v3000Builds).toBe(0);
     expect(said.join(' ')).toBe('Copied the reaction as an RXN file.');
   });
 });
