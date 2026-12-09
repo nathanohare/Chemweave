@@ -20,6 +20,9 @@ export function absText(r: Range, sheet: string | null): string {
   return `${sheet ? `${quoteSheet(sheet)}!` : ''}${a === b ? a : `${a}:${b}`}`;
 }
 
+/** The grey example in a reference box that takes a single cell (ToolWindow.ref). */
+export const ONE_CELL = 'Select a cell, or type $A$1';
+
 /** The window open now (one at a time, as Excel's tools are). */
 let current: ToolWindow | null = null;
 
@@ -128,12 +131,15 @@ export class ToolWindow {
     return r;
   }
 
-  /** A box for a reference: filled by picking cells while it (or nothing else) has the focus. */
-  ref(label: string, value = '', into?: HTMLElement): HTMLInputElement {
+  /**
+   * A box for a reference: filled by picking cells while it (or nothing else) has the focus. Its grey
+   * example is a range, or ONE_CELL for a box that takes a single cell.
+   */
+  ref(label: string, value = '', into?: HTMLElement, placeholder = 'Select cells, or type $A$1:$B$9'): HTMLInputElement {
     const inp = el('input', 'ref-box');
     inp.value = value;
     inp.spellcheck = false;
-    inp.placeholder = 'Select cells, or type $A$1:$B$9';
+    inp.placeholder = placeholder;
     inp.addEventListener('focus', () => { this.lastRef = inp; });
     this.row(label, inp, into);
     if (!this.lastRef) this.lastRef = inp;
@@ -249,10 +255,16 @@ export class ToolWindow {
     this.onClose?.();
   }
 
-  /** Cells were picked on a sheet: fill the range box that last had the focus. */
+  /** Send picked cells to this range box from now on, without moving the focus (a choice that turns a box on or off). */
+  pickInto(box: HTMLInputElement): void { this.lastRef = box; }
+
+  /**
+   * Cells were picked on a sheet: fill the range box that last had the focus, or that pickInto named.
+   * A box that is turned off takes nothing, and no other box takes the cells in its place.
+   */
   picked(r: Range, sheet: string | null): void {
     const box = this.lastRef;
-    if (!box || !box.isConnected) return;
+    if (!box || !box.isConnected || box.disabled) return;
     box.value = absText(r, sheet);
     box.dispatchEvent(new Event('input'));
   }

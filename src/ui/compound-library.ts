@@ -16,6 +16,9 @@ import {
 import type { Library } from '../library/library-store';
 import type { Contents } from '../model';
 import { ask } from './ask';
+import { molfileToSave, molNoteSentences } from '../io/chem-formats';
+import { structureDoc } from '../sheet/structure-doc';
+import { ACS_1996 } from '../style';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -69,8 +72,11 @@ export interface CompoundLibraryHost {
   findInFiles?(c: LibCompound): void;
   /** Asks for an SD file; null when none is picked. Rejects when it can't be read. */
   pickSdf(): Promise<{ name: string; text: string } | null>;
-  /** Saves an SD file after asking where. Rejects, with the reason, when it can't be written (the window says so). */
-  saveSdf(name: string, text: string): Promise<void>;
+  /**
+   * Saves an SD file after asking where. Rejects, with the reason, when it can't be written (the window says so).
+   * `notes`: sentences on what its molfiles hold differently from the compounds' drawings, for the message after it.
+   */
+  saveSdf(name: string, text: string, notes?: string[]): Promise<void>;
   /** The file showing's path or name (to say which file a structure was added from). */
   fileName(): string;
   /** Library Location… */
@@ -135,6 +141,21 @@ export function compoundSdf(c: LibCompound): string {
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', c.tags.join(', '))}${item('Notes', c.notes)}$$$$\n`;
 }
 
+/**
+ * What the molfiles of these compounds hold differently from their kept drawings, in sentences (molNoteSentences): the
+ * molfile kept with a compound was written for files when it was added, which writes quadruple bonds single and leaves
+ * ionic and partial bonds out, so an SD file of them says so, as Export Molfile does. Labels and V3000 aren't said:
+ * the kept molfile has its labels as groups, and an SD file takes either version.
+ */
+export function compoundSdfNotes(list: LibCompound[]): string[] {
+  return molNoteSentences(list.flatMap((c) => {
+    if (!c.drawing?.atoms.length) return [];
+    const d = structureDoc(c.drawing, ACS_1996);
+    const { quadrupleAsSingle, ionicLeft, partialLeft } = molfileToSave(d, [...d.atoms.keys()]);
+    return [{ quadrupleAsSingle, ionicLeft, partialLeft }];
+  }));
+}
+
 /** A path's file name. */
 const fileOf = (p: string) => splitPath(p).name;
 
@@ -173,6 +194,7 @@ export class CompoundLibraryWindow {
   private problem!: HTMLElement;
   private count!: HTMLElement;
   private insertBtn!: HTMLButtonElement;
+  private selectionButtons: HTMLButtonElement[] = [];
   private selected = new Set<string>();
   private anchor: string | null = null;
   /** A drawn structure the list is cut down to (compounds containing it): its SMILES, and the ids that match. */
@@ -223,6 +245,12 @@ export class CompoundLibraryWindow {
       else if (e.detail < 2) this.pick(tr.dataset.id, e.ctrlKey || e.metaKey, e.shiftKey);
     });
     this.insertBtn = button('Insert', 'Insert the selected compound into the active file as drawn (Enter)', () => this.insert(), true);
+    const edit = button('Edit…', 'The number, names, CAS number, tags and notes of the compound selected, and the files it appears in (or double-click it)', () => void this.edit());
+    const find = this.host.findInFiles
+      ? button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); })
+      : null;
+    const remove = button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove());
+    this.selectionButtons = [edit, ...(find ? [find] : []), remove];
     d.append(
       el('div', { className: 'refs-head' }, withInfo(el('h2', { textContent: 'Compound Library' }), 'Your compounds, shared across all files: number, structure, names, notes, and the files each appears in. Insert adds one to the current drawing, slide, document or cell.'), this.search),
       el('div', { className: 'refs-filter' }, el('span', { textContent: 'Show' }), this.tagSel,
@@ -241,11 +269,11 @@ export class CompoundLibraryWindow {
           button('Export SD File…', 'The compounds selected (or all of them) as an SD file, with their numbers, names and notes', () => void this.exportSdf())),
         el('span', { className: 'refs-edit' },
           this.count,
-          button('Edit…', 'The number, names, CAS number, tags and notes of the compound selected, and the files it appears in (or double-click it)', () => void this.edit()),
-          ...(this.host.findInFiles ? [button('Find in Files…', 'Search a folder for files containing the selected compound', () => { const c = this.current(); if (c) this.host.findInFiles!(c); else this.host.flash('Select a compound first.'); })] : []),
-          button('Delete…', 'Delete the compounds selected from your library (the files they are in are not changed)', () => void this.remove()),
-          button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location()),
-          this.insertBtn)),
+          edit,
+          ...(find ? [find] : []),
+          remove,
+          button('Location…', 'Where your library is kept: on this computer, or in a folder such as OneDrive to use it on other computers or share it', () => void this.host.location())),
+        el('span', { className: 'refs-insert' }, this.insertBtn)),
     );
     d.addEventListener('close', () => { d.remove(); this.d = null; this.off?.(); this.off = null; this.seen?.disconnect(); this.seen = null; this.rowCache.clear(); });
     this.off = this.lib.onChange(() => this.fill());
@@ -318,9 +346,15 @@ export class CompoundLibraryWindow {
   }
 
   private setInsert(): void {
+    for (const b of this.selectionButtons) {
+      b.dataset.enabledTitle ??= b.title;
+      b.disabled = this.selected.size === 0;
+      b.title = b.disabled ? 'Select a compound first' : b.dataset.enabledTitle;
+    }
     const into = this.host.insertsInto();
     this.insertBtn.disabled = !into || this.selected.size !== 1;
-    this.insertBtn.title = into ? `Insert the selected compound into ${into} as drawn (Enter)` : 'Show a drawing, slide, document or spreadsheet to insert into';
+    this.insertBtn.title = !into ? 'Show a drawing, slide, document or spreadsheet to insert into'
+      : this.selected.size !== 1 ? 'Select one compound first' : `Insert the selected compound into ${into} as drawn (Enter)`;
   }
 
   fill(): void {
@@ -368,7 +402,7 @@ export class CompoundLibraryWindow {
       this.rowCache.set(c.id, { sig, tr });
       return tr;
     });
-    if (!data.compounds.length) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet. Select structures in a drawing and click Add Selected, or add one by name or SMILES, every numbered structure in a file, or an SD file.' })));
+    if (!data.compounds.length) rows.push(el('tr', {}, withInfo(el('td', { colSpan: 6, className: 'muted', textContent: 'No compounds yet.' }), 'Add selected structures, a name or SMILES, numbered structures from a file, or compounds from an SD file using the buttons below.')));
     else if (!list.length) rows.push(el('tr', {}, el('td', { colSpan: 6, className: 'muted', textContent: 'No compound matches.' })));
     this.body.replaceChildren(...rows);
     this.body.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
@@ -448,7 +482,7 @@ export class CompoundLibraryWindow {
 
   private async addByText(): Promise<void> {
     const got = await ask('Add by Name or SMILES', [
-      { name: 'text', label: 'Name, SMILES or CAS RN', value: '' },
+      { name: 'text', label: 'Name, SMILES, or CAS RN', value: '' },
       { name: 'label', label: 'Number', value: '', placeholder: 'its compound number, if it has one' },
     ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string or a CAS RN (50-78-2). Names are read on this computer; CAS RNs are looked up on PubChem.' });
     if (!got?.text.trim()) return;
@@ -532,7 +566,7 @@ export class CompoundLibraryWindow {
     if (!list.length) { this.host.flash('There are no compounds to export.'); return; }
     // (a file that can't be written is said, not left as a failed promise that nothing waits for)
     try {
-      await this.host.saveSdf('Compound Library.sdf', list.map(compoundSdf).join(''));
+      await this.host.saveSdf('Compound Library.sdf', list.map(compoundSdf).join(''), compoundSdfNotes(list));
     } catch (e) {
       this.host.flash(`Could not save the SD file: ${e instanceof Error ? e.message : String(e)}`, 8000);
     }

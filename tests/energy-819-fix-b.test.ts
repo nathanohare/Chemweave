@@ -2,6 +2,8 @@
 //
 // Review fixes for batch 819 (B) in the Diagram and Energy Diagram windows, and the desktop lock check. Some tests
 // fail on the code before batch 819 (paths it had not fixed); the others cover gaps in the batch's own fixes.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 
 vi.mock('../src/fonts', () => ({ FONT_GROUPS: [] }));
@@ -183,5 +185,17 @@ describe('a lock file that is there but cannot be read (desktop)', () => {
     // (a file with no lock file beside it is held by no one)
     expect(await keeper.heldBy('/w/b.cdxml')).toBeNull();
     vi.doUnmock('@tauri-apps/api/core');
+  });
+});
+
+// The windows' look, checked in the style sheet's text (jsdom does not work out which rule wins).
+describe('Insert Diagram and Energy Diagram window styles', () => {
+  const css = readFileSync(resolve('src/app.css'), 'utf8');
+  it('lets Insert Diagram grow past the usual 760px cap so its three panes fit', () => {
+    expect(css).toMatch(/dialog\.diagram-dialog\.dlg-hero\.diagram-studio \{[^}]*max-width: min\(920px, calc\(100vw - 24px\)\)/);
+  });
+  it('marks the selected energy level on the plot (pill and drag dot), not only on hover', () => {
+    expect(css).toMatch(/\.energy-level-handle\.is-selected \.energy-sel-pill,[^{]*\{ fill: color-mix/);
+    expect(css).toMatch(/\.energy-level-handle\.is-selected \.energy-drag-dot,[^{]*\{ opacity: 1; \}/);
   });
 });

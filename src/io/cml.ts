@@ -85,6 +85,11 @@ function moleculeOf(el: Element): Element | null {
 
 const ORDERS: Record<string, number> = { S: 1, D: 2, T: 3, A: 1.5, partial01: PARTIAL, partial12: 1.5, partial23: 2, hbond: PARTIAL, other: PARTIAL };
 
+/** A CML bond order as the number it is read as (S, D, T, A, partial01, hbond, or a number; 1 when it is none of them). */
+function orderValue(o: string): number {
+  return ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
+}
+
 /**
  * The atoms and bonds of a CML document, at its own coordinates (y down, as Chem4Word keeps
  * them); null when it has none. Atoms that are a group (Chem4Word's functional groups: OMe, Ph,
@@ -168,7 +173,7 @@ export function readCml(text: string): Contents | null {
     const a1 = look(r1), a2 = look(r2);
     if (a1 === undefined || a2 === undefined || a1 === a2) continue;
     const o = cmlOrder(b);
-    const order = ORDERS[o] ?? (Number.isFinite(Number(o)) && Number(o) > 0 ? Math.min(4, Number(o)) : 1);
+    const order = orderValue(o);
     const stereo = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
     let display: Bond['display'] = stereo === 'W' ? 'wedge' : stereo === 'H' ? 'hashWedge' : stereo === 'S' ? 'wavy' : stereo === 'Thick' ? 'bold' : order === PARTIAL ? 'dash' : 'solid';
     // our own look for it, while its stereo mark is still the one written beside it
@@ -453,9 +458,12 @@ function copyEl(el: Element, d: Document): Element {
 /** The namespaces the written CML document's root declares (prefix, URI). */
 const ROOT_NS: [string, string][] = [['conventions', 'http://www.xml-cml.org/convention/'], ['cml', CML_NS], ['cmlDict', 'http://www.xml-cml.org/dictionary/cml/'], ['nameDict', 'http://www.xml-cml.org/dictionary/cml/name/'], ['c4w', C4W_NS]];
 
-/** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels), by the molecule's chemistry. */
-function keptNames(text: string | undefined): Map<string, string[][]> {
-  const out = new Map<string, string[][]>();
+/** A molecule of the CML being replaced: its Chem4Word names, formulae and labels, and the middle of its atoms (x2, y2). */
+interface KeptMolecule { names: string[]; x: number; y: number }
+
+/** Chem4Word's own data on each molecule of a CML document (its names, formulae and labels, and where it is), by the molecule's chemistry. */
+function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
+  const out = new Map<string, KeptMolecule[]>();
   const root = text ? parse(text) : null;
   if (!root || !isCml(root)) return out;
   const ser = new XMLSerializer();
@@ -466,20 +474,31 @@ function keptNames(text: string | undefined): Map<string, string[][]> {
   for (const m of all(root, 'molecule')) {
     const arr = kids(m).find((k) => k.localName === 'atomArray');
     if (!arr) continue;
-    const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => ({
-      key: a.getAttribute('id') ?? '', type: a.getAttribute('elementType') ?? 'C',
-      charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0, iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || 0,
-      x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
-    }));
+    // (each atom's type and isotope as this program reads it and writes it again, as writeCml's are: D is hydrogen of mass 2, and a group's name is its label)
+    const atoms = kids(arr).filter((k) => k.localName === 'atom').map((a) => {
+      const type = a.getAttribute('elementType') ?? 'C';
+      const z = elementNumber(type);
+      return {
+        key: a.getAttribute('id') ?? '', type: cmlElementType({ z: z ?? 6, label: z === undefined ? type : null } as Atom),
+        charge: Math.round(Number(a.getAttribute('formalCharge') ?? 0)) || 0,
+        iso: Math.round(Number(a.getAttribute('isotopeNumber') ?? 0)) || (type === 'D' ? 2 : type === 'T' ? 3 : 0),
+        x: Number(a.getAttribute('x2')) || 0, y: Number(a.getAttribute('y2')) || 0,
+      };
+    });
     const bondArr = kids(m).find((k) => k.localName === 'bondArray');
     const bonds = bondArr ? kids(bondArr).filter((k) => k.localName === 'bond').map((b) => {
       const [a, z] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
-      const o = cmlOrder(b);
-      return { a, b: z, order: ({ '1': 'S', '2': 'D', '3': 'T' } as Record<string, string>)[o] ?? o, stereo: all(b, 'bondStereo')[0]?.textContent?.trim() ?? '' };
+      // (the order as this program reads it and writes it again: a hydrogen bond is partial01, partial12 is A)
+      const mark = all(b, 'bondStereo')[0]?.textContent?.trim() ?? '';
+      return { a, b: z, order: orderOut(orderValue(cmlOrder(b))), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '' };
     }) : [];
     const names = kids(m).filter((k) => k.localName === 'name' || k.localName === 'formula' || k.localName === 'label').map(written);
-    // (each molecule's own: two of the same chemistry keep theirs, in order)
-    if (names.length) { const sig = chemSig(atoms, bonds); const list = out.get(sig); if (list) list.push(names); else out.set(sig, [names]); }
+    // (an entry for every molecule, named or not, with where it is: of two of the same chemistry, each keeps its own, found by place, so a later copy's names never land on an earlier one)
+    const sig = chemSig(atoms, bonds);
+    const n = atoms.length || 1;
+    const entry = { names, x: atoms.reduce((t, a) => t + a.x, 0) / n, y: atoms.reduce((t, a) => t + a.y, 0) / n };
+    const list = out.get(sig);
+    if (list) list.push(entry); else out.set(sig, [entry]);
   }
   return out;
 }
@@ -507,7 +526,8 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   for (const a of kept) { const r = find(a.id); let g = groups.get(r); if (!g) groups.set(r, g = { atoms: [], bonds: [] }); g.atoms.push(a); }
   for (const b of keptBonds) groups.get(find(b.a1))!.bonds.push(b);
   const stats = bondStats(c.atoms, c.bonds);
-  const out: string[] = [];
+  /** Each molecule written: its chemistry, the middle of its atoms as written, and its atoms and bonds as CML. */
+  const mols: { sig: string; x: number; y: number; body: string }[] = [];
   let m = 0;
   const atomId = new Map<number, string>();
   for (const { atoms, bonds } of groups.values()) {
@@ -539,10 +559,40 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
     // (worked out only when the earlier CML kept names to give back)
     const sig = names.size ? chemSig(atoms.map((a) => ({ key: atomId.get(a.id)!, type: cmlElementType(a), charge: a.charge || 0, iso: a.isotope || 0, x: a.x, y: a.y })),
       bonds.map((b) => ({ a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '' }))) : '';
-    const own = (sig && names.get(sig)?.shift()) || [];
-    out.push(`<cml:molecule id="m${m}">${own.join('')}<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}</cml:molecule>`);
+    const n = atoms.length || 1;
+    mols.push({ sig, x: atoms.reduce((t, a) => t + a.x * k, 0) / n, y: atoms.reduce((t, a) => t + a.y * k, 0) / n,
+      body: `<cml:atomArray>${atomXml.join('')}</cml:atomArray>${bondXml.length ? `<cml:bondArray>${bondXml.join('')}</cml:bondArray>` : ''}` });
   }
+  const own = keptFor(mols, names);
+  const out = mols.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}${w.body}</cml:molecule>`);
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
+}
+
+/**
+ * The kept names of each molecule written: from a molecule of the old CML with the same chemistry,
+ * the nearest pairs first (by the middles of their atoms), so each of two identical structures keeps
+ * its own, and one deleted or changed takes only its own names with it.
+ */
+function keptFor(mols: { sig: string; x: number; y: number }[], kept: Map<string, KeptMolecule[]>): string[][] {
+  const own: string[][] = mols.map(() => []);
+  const bySig = new Map<string, number[]>();
+  mols.forEach((w, i) => { if (kept.has(w.sig)) { const l = bySig.get(w.sig); if (l) l.push(i); else bySig.set(w.sig, [i]); } });
+  for (const [sig, written] of bySig) {
+    const old = kept.get(sig)!;
+    // (thousands of copies of one molecule: paired in order, as measuring every pair would take too long)
+    if (written.length * old.length > 250_000) { written.forEach((i, j) => { if (j < old.length) own[i] = old[j].names; }); continue; }
+    const pairs: [number, number, number][] = [];
+    for (const i of written) for (let j = 0; j < old.length; j++) pairs.push([Math.hypot(mols[i].x - old[j].x, mols[i].y - old[j].y), i, j]);
+    // (the order of the file breaks a tie, as before)
+    pairs.sort((p, q) => p[0] - q[0] || p[1] - q[1] || p[2] - q[2]);
+    const doneW = new Set<number>(), doneO = new Set<number>();
+    for (const [, i, j] of pairs) {
+      if (doneW.has(i) || doneO.has(j)) continue;
+      doneW.add(i); doneO.add(j);
+      own[i] = old[j].names;
+    }
+  }
+  return own;
 }
 
 /** A fingerprint of a drawing's contents, to tell later whether it was changed. */

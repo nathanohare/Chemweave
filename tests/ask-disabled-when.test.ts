@@ -36,3 +36,16 @@ describe('a field with disabledWhen', () => {
     expect(await got).toEqual({ mode: 'table', r: 'Me, Et', other: 'x' });
   });
 });
+
+describe('a compact single-field window', () => {
+  it('uses the compact layout and returns the selected value', async () => {
+    const got = ask('Compound Number', [{
+      name: 'which', label: 'Compound', value: 'new', compact: true,
+      options: [{ value: 'new', label: 'A new compound (1)' }],
+    }]);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ask-compact')!;
+    expect(d).not.toBeNull();
+    d.querySelector('form')!.requestSubmit();
+    expect(await got).toEqual({ which: 'new' });
+  });
+});
