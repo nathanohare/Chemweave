@@ -13,11 +13,13 @@ vi.mock('../src/ui/keep-ui', async (orig) => ({
   choose: vi.fn(async (title: string) => { ui.asked.push(title); return ui.answer; }),
 }));
 // the file on disk: its stamp and bytes as each test sets them (`onRead`: what happens just after it is read)
-const disk = vi.hoisted(() => ({ stamp: null as { modified: number; size: number } | null, bytes: null as Uint8Array | null, onRead: null as null | (() => void) }));
+// (`exists`: whether it is there, when that is all that can be told; by default, when it has a stamp or bytes)
+const disk = vi.hoisted(() => ({ stamp: null as { modified: number; size: number } | null, bytes: null as Uint8Array | null, onRead: null as null | (() => void), exists: null as boolean | null }));
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
   stampOf: async () => disk.stamp,
   readRef: async () => { const b = disk.bytes; const f = disk.onRead; disk.onRead = null; f?.(); return b; },
+  pathExists: async () => disk.exists ?? (disk.stamp !== null || disk.bytes !== null),
 }));
 
 import { Keeper } from '../src/keep/keeper';
@@ -28,7 +30,7 @@ import type { Tab, Workspace } from '../src/workspace';
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const text = (b: Uint8Array | null) => (b ? new TextDecoder().decode(b) : null);
-afterEach(() => { disk.stamp = null; disk.bytes = null; disk.onRead = null; ui.answer = 1; ui.asked.length = 0; closeNotice('autosave-1'); document.body.replaceChildren(); });
+afterEach(() => { disk.stamp = null; disk.bytes = null; disk.onRead = null; disk.exists = null; ui.answer = 1; ui.asked.length = 0; closeNotice('autosave-1'); document.body.replaceChildren(); });
 
 function keeperFor(tab: Tab, ws: Partial<Workspace> = {}, store: KeepStore = memoryStore()) {
   const w = { tabs: [tab], fileTabs: [tab], ...ws } as unknown as Workspace;
@@ -55,6 +57,31 @@ describe('Restore Version ▸ the tab as it is now, kept first', () => {
     const kept = (await keeper.versions.list('/w/Data.csv')).find((v) => v.how === 'restored')!;
     expect(kept.file.endsWith('.xlsx')).toBe(true);
     expect(text(await keeper.versions.read('/w/Data.csv', kept))).toBe('the whole workbook');
+  });
+});
+
+describe('Restore Version ▸ a tab with no changes since it was saved', () => {
+  it('keeps no second copy of what is kept already, so the oldest version isn’t pushed out', async () => {
+    const tab = { id: 1, name: 'Data.csv', mode: 'sheet', ref: { kind: 'path', path: '/w/Data.csv' }, stamp: null, dirty: false } as unknown as Tab;
+    const keeper = keeperFor(tab, {
+      copyOf: async () => ({ name: 'Data.xlsx', data: bytes('the whole workbook') }),
+      openAs: async () => tab,
+      canAutoSave: () => false,
+    } as unknown as Partial<Workspace>);
+    let t = 1_700_000_000_000;
+    (keeper.versions as unknown as { now: () => number }).now = () => (t += 60_000);
+    await keeper.versions.add('/w/Data.csv', bytes('a,b'), 'saved', { keep: 30, days: 0, ext: 'csv' });
+    await keeper.versions.add('/w/Data.csv', bytes('a,b,c'), 'saved', { keep: 30, days: 0, ext: 'csv' });
+    const [, old] = await keeper.versions.list('/w/Data.csv');
+    // the file on disk is the newest version saved
+    disk.bytes = bytes('a,b,c');
+    const restore = (keeper as unknown as { restoreVersion(t: Tab, k: string, v: unknown): Promise<boolean> }).restoreVersion.bind(keeper);
+    expect(await restore(tab, '/w/Data.csv', old)).toBe(true);
+    expect((await keeper.versions.list('/w/Data.csv')).map((v) => v.how)).toEqual(['saved', 'saved']);
+    // with changes not saved, what it has now is kept first as before
+    (tab as unknown as { dirty: boolean }).dirty = true;
+    expect(await restore(tab, '/w/Data.csv', old)).toBe(true);
+    expect((await keeper.versions.list('/w/Data.csv')).map((v) => v.how)).toEqual(['restored', 'saved', 'saved']);
   });
 });
 
@@ -92,6 +119,15 @@ describe('AutoSave ▸ the file as it was couldn’t be kept before the first sa
     disk.stamp = { modified: 1, size: 120 };
     disk.bytes = null;
     expect(await keeper.beforeWrite(tab, tab.ref, tab.name, 'autosaved')).toBe('stop');
+  });
+
+  it('doesn’t write over a file that is there when neither it nor its size can be read', async () => {
+    const tab = tabOf();
+    disk.exists = true;
+    expect(await keeperFor(tab).beforeWrite(tab, tab.ref, tab.name, 'autosaved')).toBe('stop');
+    ui.answer = 0;
+    expect(await keeperFor(tab).beforeWrite(tab, tab.ref, tab.name, 'saved')).toBe('stop');
+    expect(ui.asked).toEqual(['Save Without a Copy?']);
   });
 
   it('asks first when saved by hand, and saves when told to', async () => {

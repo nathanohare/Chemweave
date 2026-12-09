@@ -9,10 +9,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 const disk = vi.hoisted(() => new Map<string, Uint8Array>());
 const asked = vi.hoisted(() => [] as { path: string; session?: string }[]);
+// lock files that are there but can't be read here just now (another program has them open)
+const unreadable = vi.hoisted(() => new Set<string>());
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (cmd: string, args: Record<string, string>) => {
     if (cmd === 'read_binary_file') {
+      if (unreadable.has(args.path)) throw new Error('in use by another program');
       const b = disk.get(args.path);
       if (!b) throw new Error('not found');
       return b.slice().buffer;
@@ -36,6 +39,7 @@ const LOCK = 'C:/w/.~lock.a.cdxml#';
 
 async function openOne() {
   disk.clear();
+  unreadable.clear();
   asked.length = 0;
   const tab = { id: 1, name: 'a.cdxml', ref: { kind: 'path', path: 'C:/w/a.cdxml' } } as unknown as Tab;
   const fileTabs = [tab];
@@ -65,6 +69,14 @@ describe('Closing a tab ▸ its lock file', () => {
     keeper.dropped(tab);
     await vi.waitFor(() => expect(disk.has(LOCK)).toBe(false));
     expect(asked).toEqual([{ path: LOCK, session: keeper.recovery.session }]);
+  });
+
+  it('is left to the shell, with whose it must be, when it can’t be read here', async () => {
+    const { keeper, tab, fileTabs } = await openOne();
+    unreadable.add(LOCK);
+    fileTabs.length = 0;
+    keeper.dropped(tab);
+    await vi.waitFor(() => expect(asked).toEqual([{ path: LOCK, session: keeper.recovery.session }]));
   });
 
   it('stays at closing the app when it is no longer this app’s own', async () => {

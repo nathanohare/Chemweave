@@ -87,7 +87,7 @@ function blank(size: SlideSize | null): HTMLCanvasElement {
   return c;
 }
 
-/** Pictures already drawn, so going back to a category is instant. */
+/** Pictures already drawn, so going back to a category is instant (one each, for one screen's pixel size). */
 const drawn = new Map<string, HTMLCanvasElement>();
 
 /** A small picture of the page a template makes. */
@@ -106,6 +106,8 @@ function thumb(t: DesignTemplate): HTMLCanvasElement {
       const keep = document.createElement('canvas');
       keep.width = c.width; keep.height = c.height;
       keep.getContext('2d')?.drawImage(c, 0, 0);
+      // (only the pictures for one pixel size are kept: those for the screen left behind go)
+      for (const k of [...drawn.keys()]) if (!k.endsWith(`|${devicePixelRatio}`)) drawn.delete(k);
       drawn.set(at, keep);
     } catch {
       // a picture that can't be drawn here (no canvas) leaves the card plain

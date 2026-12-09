@@ -268,7 +268,7 @@ export function versionDialog(fileName: string, place: string, versions: Version
   button('Delete', 'Delete this kept version (the file itself is not changed)', () => {
     const v = picked;
     if (!v) return;
-    void act.remove(v).then(() => { versions = versions.filter((x) => x !== v); render(); });
+    void act.remove(v).then(() => { versions = versions.filter((x) => x !== v); render(); }, () => { /* said already; it stays listed */ });
   });
   const spacer = document.createElement('span');
   spacer.className = 'spacer';

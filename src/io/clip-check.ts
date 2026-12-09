@@ -234,12 +234,15 @@ function runsSound(runs: unknown): boolean {
   return Array.isArray(runs) && runs.every((r) => obj(r) && typeof r.text === 'string');
 }
 
+/** A pin that holds nothing (null, or {}: an arrow whose ends were both let go is left with one): no pin. */
+const noPin = (p: unknown): boolean => p === undefined || p === null || (obj(p) && !Object.keys(p).length);
+
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
 function inner(o: Obj, kind: string): boolean {
   if (!runsSound(o.runs ?? [])) return false;
   // an arrow's pins are on its ends (each a whole pin, and at least one of them); anything else's is one pin
-  const pins = o.pin === undefined ? [] : kind === 'arrows' ? (obj(o.pin) ? [o.pin.tail, o.pin.head].filter((p) => p !== undefined) : [null]) : [o.pin];
-  if (o.pin !== undefined && !pins.length) return false;
+  const pins = noPin(o.pin) ? [] : kind === 'arrows' ? (obj(o.pin) ? [o.pin.tail, o.pin.head].filter((p) => p !== undefined) : [null]) : [o.pin];
+  if (!noPin(o.pin) && !pins.length) return false;
   for (const p of pins) if (!obj(p) || !needs(p, ['on', 'ref', 'at', 'hand', 'was'])) return false;
   // an arrow's ends, and the points of its curve, each a place
   if (kind === 'arrows') {
@@ -290,7 +293,12 @@ export function soundContents(c: unknown): Contents | null {
       if (!obj(o) || !needs(o, need) || seen.has(o.id) || !fits(o, spec, k, 0) || !inner(o, k)) return null;
       seen.add(o.id);
     }
-    got[k] = v as Obj[];
+    // (a pin that holds nothing is left off, as the app reads it: no pin)
+    got[k] = (v as Obj[]).map((o) => {
+      if (o.pin === undefined || !noPin(o.pin)) return o;
+      const { pin: _, ...rest } = o;
+      return rest;
+    });
   }
   if (!got.atoms.length && !got.captions.length && !got.arrows.length && !got.shapes.length) return null;
   // a metal's electron count set by hand: only what is sound kept (whole numbers in range, type codes that read)

@@ -9,7 +9,7 @@ import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensi
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
-import { Versions, type Version } from './versions';
+import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
 import { sameStamp, lockPath, lockText, lockSession, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
@@ -211,7 +211,7 @@ export class Keeper {
     if (this.ended) return;
     this.ended = true;
     clearInterval(this.timer);
-    await Promise.all([...new Set(this.locks.values())].map((p) => this.removeLock(p)));
+    await Promise.all([...new Set(this.locks.values())].map((p) => this.removeLock(p, this.recovery.session)));
     this.locks.clear();
     await this.recovery.end().catch(() => {});
   }
@@ -375,7 +375,12 @@ export class Keeper {
       if (was && was.length) {
         failed = await this.versions.add(key, was, 'before', { keep: p.versionsKeep, days: p.versionsDays, ext: extensionOf(name) })
           .then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)) || 'it couldn’t be written');
-      } else if (p.versionsKeep > 0 && !was && ((await stampOf(ref))?.size ?? 0) > 0) failed = 'the file couldn’t be read';
+      } else if (p.versionsKeep > 0 && !was) {
+        // (and when even its size can't be looked at, it may be there with something in it: asked too,
+        // unless it is plainly not there)
+        const st = await stampOf(ref);
+        if (st ? st.size > 0 : await this.mayBeThere(ref)) failed = 'the file couldn’t be read';
+      }
       if (failed !== null && !(await this.overwriteUnkept(tab, name, how, failed))) return 'stop';
       if (failed === null && !(was && was.length)) this.versions.saw(key);
     }
@@ -383,6 +388,12 @@ export class Keeper {
     this.writing.set(tab.id, (this.writing.get(tab.id) ?? 0) + 1);
     this.writes.set(tab.id, (this.writes.get(tab.id) ?? 0) + 1);
     return 'go';
+  }
+
+  /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
+  private async mayBeThere(ref: FileRef): Promise<boolean> {
+    if (ref.kind !== 'path') return ref.kind === 'handle';
+    return pathExists(ref.path).catch(() => true);
   }
 
   /**
@@ -597,7 +608,7 @@ export class Keeper {
         const mine = h.by === 'app' && h.session === this.recovery.session;
         // left behind by a copy of this app on this computer that has stopped: it goes
         const stale = h.by === 'app' && h.user === this.me.user && h.host === this.me.host && !!h.session && !(await this.recovery.running(h.session));
-        if (stale && !this.hasLock(lock)) await this.removeLock(lock, h.session);
+        if (stale && h.session && !this.hasLock(lock)) await this.removeLock(lock, h.session);
         if (!mine && !stale) return h;
       }
     }
@@ -722,19 +733,20 @@ export class Keeper {
     const other = this.ended ? undefined : this.ws.fileTabs.find((o) => o !== t && o.ref.kind === 'path' && samePath(o.ref.path, ref.path));
     // the other tab takes the lock under its own spelling, as it will ask for it when it closes
     if (other && other.ref.kind === 'path') { this.locks.set(other.id, lockPath(other.ref.path)); return; }
-    if (!this.hasLock(lock)) await this.removeLock(lock);
+    if (!this.hasLock(lock)) await this.removeLock(lock, this.recovery.session);
     this.noteLocks();
   }
 
   /**
-   * Take a lock file away, only when it is still the one `session` (this app's, by default) wrote:
-   * a sync tool may have put a colleague's lock in its place meanwhile, which says the file is open
-   * on their computer. One that is gone or can't be read is left; the desktop shell checks again.
+   * Take a lock file away, only when it is still the one `session` wrote: a sync tool may have put a
+   * colleague's lock in its place meanwhile, which says the file is open on their computer. One that
+   * can't be read here is left to the desktop shell, which reads it again and removes it only when
+   * it is that session's.
    */
-  private async removeLock(path: string, session = this.recovery.session): Promise<void> {
-    let owner: string | null = null;
-    try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { return; }
-    if (owner !== session) return;
+  private async removeLock(path: string, session: string): Promise<void> {
+    let owner: string | null | undefined;
+    try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
+    if (owner !== undefined && owner !== session) return;
     await invoke('remove_lock_file', { path, session }).catch(() => {});
   }
 
@@ -829,7 +841,11 @@ export class Keeper {
     versionDialog(tab.name, place, list, note, {
       open: (v) => void this.openVersion(tab, key, v),
       restore: (v) => this.restoreVersion(tab, key, v),
-      remove: (v) => this.versions.remove(key, v),
+      // (a list that couldn't be read is left as it is: said, and the version stays listed)
+      remove: (v) => this.versions.remove(key, v).catch((e: unknown) => {
+        this.host.flash(`That version couldn’t be deleted: ${e instanceof Error ? e.message : String(e)}`, 8000);
+        throw e;
+      }),
     });
   }
 
@@ -849,14 +865,22 @@ export class Keeper {
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
     try {
-      // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
-      // only pictures of structures, so the tab's own file kind would lose part of what it has now)
-      const now = await this.ws.copyOf(tab);
-      // Version History switched off: keep this one too, but leave every version kept before as it is
-      const limits = p.versionsKeep > 0
-        ? { keep: p.versionsKeep, days: p.versionsDays }
-        : { keep: (await this.versions.list(key)).length + 1, days: 0 };
-      await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
+      // a tab with no changes since it was saved, whose file is kept as a version already, has
+      // nothing more to keep (a copy of it in the tab's own kind, below, would never match that
+      // version, and each restore would add one, pushing out the oldest real version)
+      const kept = await this.versions.list(key);
+      const disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      const hash = disk ? contentHash(disk) : null;
+      if (!hash || !kept.some((k) => k.hash === hash)) {
+        // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
+        // only pictures of structures, so the tab's own file kind would lose part of what it has now)
+        const now = await this.ws.copyOf(tab);
+        // Version History switched off: keep this one too, but leave every version kept before as it is
+        const limits = p.versionsKeep > 0
+          ? { keep: p.versionsKeep, days: p.versionsDays }
+          : { keep: kept.length + 1, days: 0 };
+        await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
+      }
     } catch (e) {
       // what the tab has now couldn't be kept, so restoring would lose it: the tab stays as it is
       this.host.flash(`The version wasn’t restored: what ${tab.name} has now couldn’t be kept as a version first (${e instanceof Error ? e.message : String(e)}). Save it, or save a copy with Save As, and try again.`, 10000);

@@ -276,16 +276,25 @@ export class Library {
       try {
         // what is there now; if it can't be read (a cloud folder not synced, a file half written),
         // nothing is written over it: the changes wait here, and are saved with the next change
-        const text = await this.place.read();
-        const problem = text?.trim() ? libraryTextProblem(text) : null;
-        if (problem) throw new Error(problem);
-        const there: LibraryData | null = text ? parseLibrary(text) : null;
+        let text = await this.place.read();
         const mine = this.data;
-        let merged = pruneDeleted(there ? mergeLibraries(there, mine) : mine);
-        let text2 = libraryText(merged);
+        let merged: LibraryData, text2: string;
+        for (let i = 0; ; i++) {
+          const problem = text?.trim() ? libraryTextProblem(text) : null;
+          if (problem) throw new Error(problem);
+          const there: LibraryData | null = text ? parseLibrary(text) : null;
+          merged = pruneDeleted(there ? mergeLibraries(there, mine) : mine);
+          text2 = libraryText(merged);
+          // another computer sharing the folder may have written since the read: read it again just
+          // before writing, and if it changed, merge what is there now (a few times at most)
+          const now = await this.place.read().catch(() => text);
+          if (now === text || i >= 3) break;
+          text = now;
+        }
         await this.place.write(text2);
-        // another computer sharing the folder may have written between the read and the write here:
-        // read it back, and what it wrote is merged in and written again (a few times at most)
+        // and one may write between that last read and the write here: read it back, and what it
+        // wrote is merged in and written again (a few times at most). Without a lock on the file
+        // (which a cloud folder can't give) this makes a lost change much less likely, not impossible
         for (let i = 0; i < 3; i++) {
           const back = await this.place.read().catch(() => null);
           if (!back?.trim() || back === text2 || libraryTextProblem(back)) break;

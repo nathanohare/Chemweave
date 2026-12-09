@@ -5980,7 +5980,7 @@ const ws: Workspace = new Workspace(doc, {
     open: async (path) => { await openSiProject(false, path); },
     // (the web version: a file opened or dropped is unpacked into memory, and saved back through its handle or as a download)
     ...(isTauri() ? {} : {
-      openBytes: async (bytes: Uint8Array, name: string, ref: FileRef) => !!(await openSiWeb(bytes, name, ref)),
+      openBytes: async (bytes: Uint8Array, name: string, ref: FileRef, stamp?: FileStamp | null) => !!(await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp)),
       isProjectZip: async (bytes: Uint8Array) => (await import('./si/unpack-memory')).isProjectZip(bytes),
     }),
     discarded: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.discarded = true; },
@@ -10097,7 +10097,7 @@ async function labCalculator(): Promise<void> {
     });
   }
   const picture = r && last ? fragmentPicture(last.frags[rIdx], last.molblocks[rIdx]) : undefined;
-  labCalcPane.toggle(r ? { mw: r.mw, label: r.formula, ...(picture ? { picture } : {}) } : null, anchor);
+  labCalcPane.toggle(r ? { mw: r.mw, label: r.formula, ...(picture ? { picture } : {}), ...(r.smiles ? { key: r.smiles } : {}) } : null, anchor);
 }
 
 async function exportMolfile(): Promise<void> {
@@ -11641,7 +11641,7 @@ async function openSiProject(create: boolean, at?: string): Promise<SiProjectT |
     }
     // (nothing awaited before the file picker: a browser shows it only straight after the click)
     const got = await openBytesDialog('SI projects', [CHEMSI], ['zip']).catch(async (e) => { await showError(String(e)); return null; });
-    return got ? openSiWeb(got.bytes, got.name, got.ref) : null;
+    return got ? openSiWeb(got.bytes, got.name, got.ref, undefined, false, undefined, got.stamp) : null;
   }
   finishTab();
   const [{ safeFilename }, packed] = await Promise.all([import('./si/ids'), import('./si/packed')]);
@@ -11849,8 +11849,9 @@ async function reloadSiFile(p: SiProjectT): Promise<void> {
   // the file is read first: if it can't be (gone, offline, damaged), the tab stays as it is
   const files = await siFiles();
   let w: SiWorkingT;
-  try { w = await files.unpack(file); } catch (e) { st.autoPaused = paused; await showError(`${baseName(file)} could not be opened again, so the project was left as it is: ${e instanceof Error ? e.message : String(e)}`); return; }
+  // (stamped before it is read: a change written meanwhile is then seen at the next save)
   const stamp = await stampOf({ kind: 'path', path: file });
+  try { w = await files.unpack(file); } catch (e) { st.autoPaused = paused; await showError(`${baseName(file)} could not be opened again, so the project was left as it is: ${e instanceof Error ? e.message : String(e)}`); return; }
   const saved = st.counter.saved;
   st.discarded = true;
   // (closed without asking again: the changes were dropped above)
@@ -12042,7 +12043,7 @@ async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
  * The web version: an SI project opened from a file's bytes (null with `create`: a new project
  * of that title), unpacked into memory. `ref` is the file's handle where the browser gave one.
  */
-async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string): Promise<SiProjectT | null> {
+async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string, stamp?: FileStamp | null): Promise<SiProjectT | null> {
   // the same file again (Chrome and Edge can tell): its tab
   const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
   if (open) { ws.activate(open); return open.si ?? null; }
@@ -12080,7 +12081,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
   project.authorName = reviewAuthor;
   const fileName = projectFile ? name : create !== undefined ? name : asSiFile(name);
-  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? await stampOf(ref) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? (stamp !== undefined ? stamp : await stampOf(ref)) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
@@ -12340,6 +12341,8 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
     await siSavesDone(st);
     // the file is read first: if it can't be, the tab stays as it is
     const ref = st.ref;
+    // (stamped before it is read: a change written meanwhile is then seen at the next save)
+    const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
     if (!bytes) { await showError(`${st.name} could not be read again, so the project was left as it is.`); return; }
     const name = st.name;
@@ -12348,7 +12351,7 @@ async function reloadSiWeb(p: SiProjectT): Promise<void> {
     st.counter.saved = st.counter.changes;
     ws.noteChange(tab);
     if (!(await ws.close(tab))) { st.discarded = false; st.counter.saved = saved; ws.noteChange(tab); return; }
-    await openSiWeb(bytes, name, ref);
+    await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp);
   } finally {
     st.autoPaused = paused;
     siWebReloading.delete(st);
@@ -15358,7 +15361,7 @@ async function openRecent(path: string): Promise<void> {
       flash(`${name} can't be opened from here anymore (moved, deleted, or access was denied), so it was removed from Recent. Use File ▸ Open to find it.`, 8000);
       return;
     }
-    await ws.openBytes(new Uint8Array(await file.arrayBuffer()), file.name, { kind: 'handle', handle });
+    await ws.openBytes(new Uint8Array(await file.arrayBuffer()), file.name, { kind: 'handle', handle }, file.name, { modified: file.lastModified, size: file.size });
     return;
   }
   // an SI project file opens by where it is (unpacked, not read here)
@@ -15366,6 +15369,8 @@ async function openRecent(path: string): Promise<void> {
     if (await invoke<boolean>('path_exists', { path }).catch(() => true)) { await openSiProject(false, path); return; }
   }
   let bytes: Uint8Array;
+  // (stamped before it is read, so a change written meanwhile is seen at the next save)
+  const stamp = await stampOf({ kind: 'path', path });
   try {
     bytes = await readPath(path);
   } catch (err) {
@@ -15378,7 +15383,7 @@ async function openRecent(path: string): Promise<void> {
     flash(`${baseName(path)} isn't there any more (moved, renamed or deleted?), so it has come off the recent list.`, 8000);
     return;
   }
-  await ws.openBytes(bytes, baseName(path), { kind: 'path', path });
+  await ws.openBytes(bytes, baseName(path), { kind: 'path', path }, baseName(path), stamp);
 }
 
 // Workspaces (desktop app): every open tab saved together, with a list file to open them all again
@@ -15461,7 +15466,7 @@ async function reopenTabsAfterUpdate(): Promise<number | null> {
   if (!r) return null;
   if (r.gaveUp) {
     const where = await keepStore().where().catch(() => 'the app’s data folder');
-    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}.`, 20000);
+    flash(`The tabs open before the update couldn’t be reopened (tried ${MAX_TRIES} times). Their unsaved changes are kept in ${r.aside ? `the folder ${r.aside}` : 'the restart folder'} of ${where}${r.aside && r.asideLeft ? ' (those that couldn’t be read just now stay in the restart folder)' : ''}.`, 20000);
     return r.made;
   }
   const notes = [
@@ -17676,7 +17681,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   if (labCalcPane) {
     const usable = first && !first.partial && first.mw > 0;
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
-    labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}) } : null);
+    labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }
   panel.innerHTML = results.map((r, i) => {
     const p = polymers[i], ex = exports[i], ids = frags[i];

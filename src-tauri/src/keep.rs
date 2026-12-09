@@ -61,26 +61,47 @@ pub fn keep_put(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Resu
 #[tauri::command]
 pub fn keep_get(app: tauri::AppHandle, key: String) -> Result<tauri::ipc::Response, String> {
     let path = key_path(&app, &key)?;
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("Could not read {key}: {e}"))
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| read_error(&key, &e))
 }
 
-/// What a folder of kept copies holds (nothing when it isn't there).
+/// Why a kept copy couldn't be read: one that isn't there starts with "not kept: " (the app's store
+/// reads that as nothing kept, and any other failure as a copy there that couldn't be read).
+fn read_error(key: &str, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound { format!("not kept: {key}") } else { format!("Could not read {key}: {e}") }
+}
+
+/// What a folder of kept copies holds (nothing when it isn't there). Any other failure to read it
+/// (no permission, a network folder gone) is an error, never an empty list: the app deletes kept
+/// copies only when a folder lists none, so a folder it couldn't read must not look empty.
 #[tauri::command]
 pub fn keep_list(app: tauri::AppHandle, key: String) -> Result<Vec<serde_json::Value>, String> {
     let path = key_path(&app, &key)?;
-    let Ok(entries) = std::fs::read_dir(&path) else { return Ok(vec![]) };
-    Ok(entries
-        .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            Some(serde_json::json!({
-                "name": e.file_name().to_string_lossy(),
-                "size": meta.len(),
-                "modified": modified_ms(&meta),
-                "folder": meta.is_dir(),
-            }))
-        })
-        .collect())
+    list_kept(&path).map_err(|e| format!("Could not list {key}: {e}"))
+}
+
+/// The entries of `path` (nothing when it isn't there); an entry gone while it is listed is left out.
+fn list_kept(path: &std::path::Path) -> std::io::Result<Vec<serde_json::Value>> {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for e in entries {
+        let e = e?;
+        let meta = match e.metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        out.push(serde_json::json!({
+            "name": e.file_name().to_string_lossy(),
+            "size": meta.len(),
+            "modified": modified_ms(&meta),
+            "folder": meta.is_dir(),
+        }));
+    }
+    Ok(out)
 }
 
 /// Delete a kept copy, or a folder of them.
@@ -323,8 +344,34 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, lock_session, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
+    use super::{is_lock_file, list_kept, lock_session, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
+
+    #[test]
+    fn a_copy_not_there_is_told_from_one_that_could_not_be_read() {
+        use std::io::{Error, ErrorKind};
+        // (src/keep/store.ts reads the first as nothing kept, the second as a failure)
+        assert_eq!(read_error("versions/a/index.json", &Error::from(ErrorKind::NotFound)), "not kept: versions/a/index.json");
+        assert!(read_error("versions/a/index.json", &Error::from(ErrorKind::PermissionDenied)).starts_with("Could not read versions/a/index.json: "));
+    }
+
+    #[test]
+    fn a_kept_folder_that_cannot_be_read_is_an_error_not_empty() {
+        let dir = std::env::temp_dir().join(format!("ci-keep-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // not there: nothing in it
+        assert!(list_kept(&dir).unwrap().is_empty());
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.cdxml"), b"x").unwrap();
+        let mut names: Vec<String> = list_kept(&dir).unwrap().iter().map(|v| v["name"].as_str().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["a.cdxml", "sub"]);
+        // a file where the folder should be can't be listed: an error, not an empty folder
+        // (Unix says so; Windows reports such a path as not found)
+        #[cfg(unix)]
+        assert!(list_kept(&dir.join("a.cdxml")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_lock_is_removed_only_by_the_session_that_wrote_it() {

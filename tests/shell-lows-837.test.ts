@@ -26,7 +26,7 @@ import { Versions } from '../src/keep/versions';
 import { memoryStore, type KeepStore } from '../src/keep/store';
 import { Recovery } from '../src/keep/recovery';
 import { reopenAfterRestart, MAX_TRIES } from '../src/keep/restart';
-import { emptyLibrary, isLibraryText, libraryText, parseLibrary, type LibReference } from '../src/library/library';
+import { emptyLibrary, isLibraryText, libraryText, libraryTextProblem, parseLibrary, type LibReference } from '../src/library/library';
 import { Library, type LibraryPlace } from '../src/library/library-store';
 import { blankRef } from '../src/document/references';
 import { libraryHolder, type LibraryRefsHost } from '../src/ui/library-refs';
@@ -87,6 +87,15 @@ describe('Knowledge Base ▸ Esc in the Draw window', () => {
     expect(document.querySelector('.kb-draw')).toBeNull();
     expect(kb.isOpen).toBe(true);
     kb.close();
+  }, 30000);
+
+  it('does what it did before when pressed outside the Draw window, as in the search box', async () => {
+    const { kb } = kbWith();
+    await kb.open();
+    button('Draw…').click();
+    expect(document.querySelector('.kb-draw')).not.toBeNull();
+    esc(document.querySelector('.kb-window input[type=search]')!);
+    expect(kb.isOpen).toBe(false);
   }, 30000);
 
   it('still closes the Knowledge Base when the Draw window isn’t open', async () => {
@@ -182,6 +191,30 @@ describe('Lab Calculator ▸ a structure picked after another', () => {
     expect(density.value).toBe('0.789');
   });
 
+  it('tells isomers of one formula and weight apart', () => {
+    const { p, rows, type } = pane();
+    // ethanol and dimethyl ether, both C2H6O, 46.07 g/mol (CRC Handbook of Chemistry and Physics)
+    p.setStructure({ label: 'C2H6O', mw: 46.07, key: 'CCO' });
+    const [density] = rows('Density');
+    type(density, '0.789');
+    p.setStructure({ label: 'C2H6O', mw: 46.07, key: 'COC' });
+    expect(density.value).toBe('');
+  });
+
+  it('keeps a density typed before any structure, and clears one when a weight is typed over the structure’s', () => {
+    const { p, rows, type } = pane();
+    const [density] = rows('Density'), [mw] = rows('Mol. wt.');
+    type(density, '0.789');
+    p.setStructure({ label: 'C2H6O', mw: 46.07, key: 'CCO' });
+    expect(density.value).toBe('0.789');
+    type(mw, '60.1');
+    expect(density.value).toBe('');
+    // (typing on in the same box is the same compound: what is typed for it stays)
+    type(density, '0.80');
+    type(mw, '60.10');
+    expect(density.value).toBe('0.80');
+  });
+
   it('puts a molecular weight typed in one tab in the other tab’s box too', () => {
     const { rows, type } = pane();
     const [mw, sMw] = rows('Mol. wt.');
@@ -244,9 +277,18 @@ describe('Lab calculation preview ▸ why nothing is shown', () => {
     expect(labCalc(calc({ unit: 'mg', amount: 5, mass: true }), water)).toEqual([]);
     expect(labCalcEmptyWhy(calc({ unit: 'mg', amount: 5, mass: true }), water)).toMatch(/nothing to show/);
     expect(labCalcEmptyWhy(calc({ amount: 0, mass: true }), water)).toMatch(/amount/);
+    // glucose, 180.16 g/mol, density 1.54 g/cm³ (CRC Handbook of Chemistry and Physics, Physical
+    // Constants of Organic Compounds), a solid
     expect(labCalcEmptyWhy(calc({ volume: true }), { mw: 180.16, density: 1.54, liquid: false })).toMatch(/solid/);
     expect(labCalcEmptyWhy(calc({ unit: 'mL', mass: true }), { ...water, density: null })).toMatch(/density/);
     expect(labCalcEmptyWhy(calc({ mass: true }), { ...water, mw: 0 })).toMatch(/molecular weight/);
+  });
+  it('says when nothing is checked to show, apart from a part that shows nothing', async () => {
+    const { labCalcEmptyWhy } = await later('chem/bench');
+    const why = labCalcEmptyWhy(calc({}), water);
+    expect(why).toMatch(/nothing is checked/);
+    expect(why).not.toMatch(/other than the unit/);
+    expect(labCalcEmptyWhy(calc({ solution: 2 }), water)).not.toMatch(/nothing is checked/);
   });
 });
 
@@ -261,6 +303,13 @@ describe('Read Structure ▸ an AI model’s answer that isn’t strict JSON', (
   it('reads the first object when words with braces follow it', () => {
     const got = parseAiAnswer('{"smiles": "CCO", "note": "see {1}"} The {other} part.');
     expect(got).toEqual({ smiles: 'CCO', note: 'see {1}' });
+  });
+  it('passes over an object with no SMILES in it for the one after', () => {
+    expect(parseAiAnswer('{"thought": "a ring {6}"}\n{"smiles": "CCO", "note": ""}')).toEqual({ smiles: 'CCO', note: '' });
+  });
+  it('reads every escape in a note when the answer isn’t strict JSON', () => {
+    const got = parseAiAnswer('{"smiles": "C/C=C\\C", "note": "caf\\u00e9\\r\\nsee \\"Ph\\""}');
+    expect(got).toEqual({ smiles: 'C/C=C\\C', note: 'café\r\nsee "Ph"' });
   });
   it('still reads strict JSON as before', () => {
     expect(parseAiAnswer('```json\n{"smiles": "c1ccccc1", "note": "benzene"}\n```')).toEqual({ smiles: 'c1ccccc1', note: 'benzene' });
@@ -289,10 +338,17 @@ describe('Paste ▸ the whole-drawing clipboard check', () => {
     expect(soundContents({ arrows: [arrow({ tail: {} })] })).toBeNull();
     expect(soundContents({ arrows: [arrow({ head: { x: 1 } })] })).toBeNull();
   });
-  it('refuses an empty pin, on an arrow or a shape', () => {
-    expect(soundContents({ arrows: [arrow({ pin: {} })] })).toBeNull();
+  it('refuses an arrow end’s pin that holds nothing', () => {
     expect(soundContents({ arrows: [arrow({ pin: { tail: {} } })] })).toBeNull();
-    expect(soundContents({ shapes: [{ id: 2, kind: 'oval', x1: 0, y1: 0, x2: 5, y2: 5, pin: {} }] })).toBeNull();
+    expect(soundContents({ arrows: [arrow({ pin: { head: null } })] })).toBeNull();
+  });
+  it('takes a pin that holds nothing at all as no pin, on an arrow or a shape', () => {
+    const a = soundContents({ arrows: [arrow({ pin: {} })] });
+    expect(a).not.toBeNull();
+    expect('pin' in (a!.arrows[0] as object)).toBe(false);
+    const got = soundContents({ shapes: [{ id: 2, kind: 'oval', x1: 0, y1: 0, x2: 5, y2: 5, pin: {} }] });
+    expect(got).not.toBeNull();
+    expect('pin' in (got!.shapes[0] as object)).toBe(false);
   });
   it('refuses a shape’s text run with no text', () => {
     expect(soundContents({ shapes: [{ id: 2, kind: 'rect', x1: 0, y1: 0, x2: 5, y2: 5, text: { runs: [{}] } }] })).toBeNull();
@@ -327,7 +383,69 @@ describe('Version History ▸ changes to one file’s list at the same moment', 
   });
 });
 
+describe('Version History ▸ the same file’s list kept by two parts of the app at once', () => {
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  const opts = { keep: 10, days: 0, ext: 'cdxml' };
+  it('keeps both versions when two keepers of the same folder save at once', async () => {
+    let t = 1_700_000_000_000;
+    const store = memoryStore();
+    const a = new Versions(store, () => (t += 61_000)), b = new Versions(store, () => (t += 61_000));
+    await Promise.all([a.add('/w/a.cdxml', bytes('one'), 'saved', opts), b.add('/w/a.cdxml', bytes('two'), 'saved', opts)]);
+    expect(await a.list('/w/a.cdxml')).toHaveLength(2);
+  });
+  it('goes on with the next save when one never ends', async () => {
+    const was = Versions.waitMs;
+    Versions.waitMs = 30;
+    try {
+      const mem = memoryStore();
+      let hang = true;
+      // the first copy's write never finishes (a store that stopped answering)
+      const store: KeepStore = { ...mem, put: (k, d) => (hang && !k.endsWith('index.json') ? (hang = false, new Promise<void>(() => {})) : mem.put(k, d)) };
+      const v = new Versions(store);
+      const first = v.add('/w/b.cdxml', bytes('one'), 'saved', opts);
+      await expect(first).rejects.toThrow(/too long/);
+      expect(await v.add('/w/b.cdxml', bytes('two'), 'saved', opts)).toBe(true);
+    } finally { Versions.waitMs = was; }
+  });
+});
+
+describe('Version History ▸ a list that is there but can’t be read just now', () => {
+  const bytes = (s: string) => new TextEncoder().encode(s);
+  const opts = { keep: 10, days: 0, ext: 'cdxml' };
+  it('isn’t written again as empty by a save or a removal, so no version is lost', async () => {
+    const mem = memoryStore();
+    let t = 1_700_000_000_000;
+    await new Versions(mem, () => (t += 61_000)).add('/w/c.cdxml', bytes('one'), 'saved', opts);
+    await new Versions(mem, () => (t += 61_000)).add('/w/c.cdxml', bytes('two'), 'saved', opts);
+    const key = [...mem.files.keys()].find((k) => k.endsWith('index.json'))!;
+    const list = new TextDecoder().decode(mem.files.get(key)!.data);
+    // as the desktop app's store reads it: nothing for a plain read, a failure for a checked one
+    const store: KeepStore = {
+      ...mem,
+      get: async (k) => (k === key ? null : mem.get(k)),
+      getChecked: async (k) => { if (k === key) throw new Error('Could not read it: in use'); return mem.get(k); },
+    };
+    const v = new Versions(store, () => (t += 61_000));
+    await expect(v.add('/w/c.cdxml', bytes('three'), 'saved', opts)).rejects.toThrow(/in use/);
+    const [first] = await new Versions(mem).list('/w/c.cdxml');
+    await expect(v.remove('/w/c.cdxml', first)).rejects.toThrow(/in use/);
+    expect(new TextDecoder().decode(mem.files.get(key)!.data)).toBe(list);
+    expect(await new Versions(mem).list('/w/c.cdxml')).toHaveLength(2);
+  });
+});
+
 describe('Version History ▸ tidying a list that names nothing', () => {
+  it('leaves the folder as it is when it can’t be listed', async () => {
+    const mem = memoryStore();
+    const v = new Versions(mem);
+    await v.add('/w/d.cdxml', new TextEncoder().encode('one'), 'saved', { keep: 10, days: 0, ext: 'cdxml' });
+    const key = [...mem.files.keys()].find((k) => k.endsWith('index.json'))!;
+    const folder = key.slice(0, -'/index.json'.length);
+    mem.files.set(key, { data: new TextEncoder().encode(JSON.stringify({ path: '/w/d.cdxml', versions: [] })), modified: 0 });
+    const store: KeepStore = { ...mem, list: async (k) => (k === folder ? Promise.reject(new Error('no permission')) : mem.list(k)) };
+    await new Versions(store).tidy({ keep: 10, days: 0 });
+    expect([...mem.files.keys()].filter((k) => k.startsWith(folder + '/'))).toHaveLength(2);
+  });
   it('leaves the copies a list doesn’t name, and removes a list with nothing beside it', async () => {
     const store = memoryStore();
     const v = new Versions(store);
@@ -363,6 +481,24 @@ describe('Recover Unsaved Work ▸ a stopped session whose list can’t be read'
     expect(await r.leftOver(7)).toEqual([]);
     expect(store.files.has('recovery/old-1/tab-1.cdxml')).toBe(true);
   });
+  it('keeps its copies when the folder can’t be listed, and goes by its newest copy’s time', async () => {
+    const now = 100 * day;
+    const mem = memoryStore(() => now);
+    void mem.put('recovery/old-1/tab-1.cdxml', new TextEncoder().encode('work'));
+    void mem.put('recovery/old-1/session.json', new TextEncoder().encode('{"half written'));
+    // the folder's own time is old (as a desktop folder's is when a file in it is written again);
+    // its copy was written just now
+    const failing: KeepStore = { ...mem, list: async (k) => (k === 'recovery/old-1' ? Promise.reject(new Error('no permission')) : mem.list(k)) };
+    const r1 = new Recovery(failing, 'me', () => now);
+    r1.oneCopy = true;
+    expect(await r1.leftOver(7)).toEqual([]);
+    expect(mem.files.has('recovery/old-1/tab-1.cdxml')).toBe(true);
+    const oldFolder: KeepStore = { ...mem, list: async (k) => (await mem.list(k)).map((f) => (f.folder ? { ...f, modified: now - 30 * day } : f)) };
+    const r2 = new Recovery(oldFolder, 'me', () => now);
+    r2.oneCopy = true;
+    expect(await r2.leftOver(7)).toEqual([]);
+    expect(mem.files.has('recovery/old-1/tab-1.cdxml')).toBe(true);
+  });
   it('removes it when nothing but the list is there, or it is older than the days copies are kept', async () => {
     const bare = setUp(false);
     await bare.r.leftOver(7);
@@ -389,6 +525,25 @@ describe('Update restart ▸ a list tried too often, with a copy that can’t be
     expect(r?.gaveUp).toBe(true);
     expect(new TextDecoder().decode(mem.files.get('restart/tab-1.cdxml')!.data)).toBe('unsaved work');
   });
+  it('sets aside the copies it can read, leaves one it never can, and says so only once', async () => {
+    const tab = (n: number) => ({ name: `Scheme ${n}.cdxml`, mode: 'drawing', path: null, stamp: null, copy: `tab-${n}.cdxml` });
+    const mem = memoryStore();
+    void mem.put('restart/tabs.json', new TextEncoder().encode(JSON.stringify({ kind: 'restart', made: 1_700_000_000_000, tabs: [tab(1), tab(2)], active: 0, tries: MAX_TRIES })));
+    void mem.put('restart/tab-1.cdxml', new TextEncoder().encode('unsaved work'));
+    void mem.put('restart/tab-2.cdxml', new TextEncoder().encode('never readable'));
+    // (the desktop store reads a file it can't read as missing)
+    const store: KeepStore = { ...mem, get: async (k) => (k === 'restart/tab-2.cdxml' ? null : mem.get(k)) };
+    const r = await reopenAfterRestart({} as Workspace, store, {} as RestartHooks);
+    expect(r?.gaveUp).toBe(true);
+    expect(r?.asideLeft).toBe(true);
+    expect(new TextDecoder().decode(mem.files.get(`${r!.aside}/tab-1.cdxml`)!.data)).toBe('unsaved work');
+    expect(mem.files.has('restart/tab-1.cdxml')).toBe(false);
+    // later starts try the one left quietly, MAX_TRIES times in all, then leave it alone
+    for (let i = 0; i < MAX_TRIES + 2; i++) expect(await reopenAfterRestart({} as Workspace, store, {} as RestartHooks)).toBeNull();
+    expect(JSON.parse(new TextDecoder().decode(mem.files.get('restart/tabs.json')!.data)).asideTries).toBe(MAX_TRIES);
+    expect(new TextDecoder().decode(mem.files.get('restart/tab-2.cdxml')!.data)).toBe('never readable');
+    expect(JSON.parse(new TextDecoder().decode(mem.files.get(`${r!.aside}/tabs.json`)!.data)).tabs.map((t: { copy: string }) => t.copy)).toEqual(['tab-1.cdxml']);
+  });
   it('sets a readable one aside as before', async () => {
     const { mem, store } = setUp(false);
     const r = await reopenAfterRestart({} as Workspace, store, {} as RestartHooks);
@@ -403,8 +558,8 @@ describe('Update restart ▸ a list tried too often, with a copy that can’t be
 const ref = (id: string, over: Partial<LibReference> = {}): LibReference => ({ ...blankRef('article', id), title: id, added: 1, modified: 1, ...over });
 function memPlace(text: string | null = null) {
   const p = {
-    text, writes: 0, failWrite: false, onWrite: null as null | (() => void),
-    async read() { return p.text; },
+    text, writes: 0, failWrite: false, onWrite: null as null | (() => void), onRead: null as null | (() => void),
+    async read() { const t = p.text; const f = p.onRead; p.onRead = null; f?.(); return t; },
     async write(t: string) { if (p.failWrite) throw new Error('the folder is read-only'); p.text = t; p.writes++; const f = p.onWrite; p.onWrite = null; f?.(); },
     async readFile() { return null; }, async writeFile() {}, async removeFile() {},
     async where() { return 'memory'; }, async filePath() { return null; },
@@ -426,6 +581,16 @@ describe('Library ▸ a shared folder written by another computer at the same mo
     await lib.saveNow();
     expect(parseLibrary(place.text).references.map((r) => r.id).sort()).toEqual(['mine', 'theirs']);
     expect(lib.now.references.map((r) => r.id).sort()).toEqual(['mine', 'theirs']);
+  });
+  it('keeps what both saved when the other computer writes between this one’s read and its write', async () => {
+    const place = memPlace(libraryText(emptyLibrary()));
+    const lib = new Library(place, 60_000);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: [ref('mine')] }));
+    // both read the same file; the other computer writes first, then this one writes
+    place.onRead = () => { place.text = libraryText({ ...emptyLibrary(), references: [ref('theirs')] }); };
+    await lib.saveNow();
+    expect(parseLibrary(place.text).references.map((r) => r.id).sort()).toEqual(['mine', 'theirs']);
   });
   it('writes once when nobody else wrote', async () => {
     const place = memPlace(libraryText(emptyLibrary()));
@@ -449,6 +614,22 @@ describe('Library ▸ a file there that this version can’t read whole', () => 
       expect(lib.problem).toMatch(/left as it is/);
       stop(lib);
     }
+  });
+  it('says a file whose version isn’t a number is damaged, not from a newer version', () => {
+    for (const version of ['1', null]) expect(libraryTextProblem(JSON.stringify({ version, references: [] }))).toMatch(/damaged/);
+    expect(libraryTextProblem(JSON.stringify({ version: 2, references: [] }))).toMatch(/newer version/);
+  });
+  it('keeps the parts of a library file it doesn’t know when it saves over it', async () => {
+    const text = JSON.stringify({ version: 1, references: [], newField: [1], note: { a: 'b' } });
+    const place = memPlace(text);
+    const lib = new Library(place, 60_000);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: [ref('mine')] }));
+    await lib.saveNow();
+    const saved = JSON.parse(place.text!) as Record<string, unknown>;
+    expect(saved.newField).toEqual([1]);
+    expect(saved.note).toEqual({ a: 'b' });
+    expect(parseLibrary(place.text).references.map((r) => r.id)).toEqual(['mine']);
   });
   it('is saved over when it is a library of this version', async () => {
     const text = libraryText({ ...emptyLibrary(), references: [ref('theirs')] });
