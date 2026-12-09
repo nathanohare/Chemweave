@@ -624,3 +624,30 @@ describe('Hotkeys after the hovered item is deleted', () => {
     expect([...doc.atoms.values()].every((a) => a.z === 6 && a.charge === 0)).toBe(true);
   });
 });
+
+describe('Flip with a partly selected pin', () => {
+  it('Flip with a partly selected pin ▸ an arrow pinned to a flipped and an unflipped atom keeps the first pin and lets the other go', async () => {
+    const { snapshot, transform } = await import('../src/editor/arrange');
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const { a, b, arrow } = doc.edit('build', () => {
+      const a = doc.addAtom(0, 0, 8, { charge: -1 }).id, b = doc.addAtom(60, 0, 6).id;
+      const p = pushArrow(doc, m, { kind: 'atom', id: a }, { kind: 'atom', id: b })!;
+      const arrow = doc.addArrow({ tail: p.tail, head: p.head, sweep: p.sweep, ...(p.bez ? { bez: p.bez } : {}), pin: pushPins(doc, p), headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }).id;
+      return { a, b, arrow };
+    });
+    const before = structuredClone(doc.arrows.get(arrow)!.pin!);
+    expect(before.tail?.ref).toEqual([a]);
+    expect(before.head?.ref).toEqual([b]);
+    // only the first atom and the arrow are chosen, and flipped left to right about x = 30
+    const chosen = { ...sel(), atoms: new Set([a]), arrows: new Set([arrow]) };
+    doc.edit('Flip', () => transform(doc, snapshot(doc, chosen, m), (p) => ({ x: 60 - p.x, y: p.y }), true));
+    const pin = doc.arrows.get(arrow)!.pin!;
+    // the atom that moved: its pin's remembered place went with it. The atom that stayed is no longer
+    // under the arrow's flipped head, so that pin is let go (as when an end is dragged off by hand),
+    // not left naming an atom the head is far from
+    expect(pin.tail!.ref).toEqual([a]);
+    expect(pin.tail!.was.x).toBeCloseTo(60 - before.tail!.was.x, 6);
+    expect(pin.head).toBeUndefined();
+  });
+});
