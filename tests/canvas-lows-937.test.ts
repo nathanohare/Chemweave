@@ -313,6 +313,57 @@ describe('Aligning a detached ring fill', () => {
     expect([s.x1, s.y1, s.x2, s.y2]).toEqual([110, 85, 140, 95]);
     expect(s.poly).toEqual([{ x: 110, y: 95 }, { x: 125, y: 85 }, { x: 140, y: 95 }]);
   });
+
+  // (a fill read from a file with no ring under its corners keeps only its outline)
+  const detachedFill = (doc: Doc) => doc.edit('build', () => doc.addShape({ kind: 'ring', x1: 100, y1: 90, x2: 130, y2: 100, filled: true, poly: [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }] } as never).id);
+
+  it('Aligning a detached ring fill ▸ Flip Horizontal mirrors its outline points with its box', async () => {
+    const { mirrorX, snapshot, transform } = await later('editor/arrange');
+    const doc = new Doc();
+    const id = detachedFill(doc);
+    const picked = { ...sel(), shapes: new Set([id]) };
+    // mirrored about x = 150: x goes to 300 - x
+    doc.edit('flip', () => transform(doc, snapshot(doc, picked, plainMeasure(doc)), mirrorX(150), true));
+    const s = doc.shapes.get(id)!;
+    expect(s.poly).toEqual([{ x: 200, y: 100 }, { x: 185, y: 90 }, { x: 170, y: 100 }]);
+    expect([s.x1, s.y1, s.x2, s.y2]).toEqual([170, 90, 200, 100]);
+  });
+
+  it('Aligning a detached ring fill ▸ Rotate turns its outline points with its box', async () => {
+    const { rotation, snapshot, transform } = await later('editor/arrange');
+    const doc = new Doc();
+    const id = detachedFill(doc);
+    const picked = { ...sel(), shapes: new Set([id]) };
+    // a quarter turn about (100, 100): (x, y) goes to (100 - (y - 100), 100 + (x - 100))
+    doc.edit('rotate', () => transform(doc, snapshot(doc, picked, plainMeasure(doc)), rotation({ x: 100, y: 100 }, Math.PI / 2), false));
+    const s = doc.shapes.get(id)!;
+    const want = [{ x: 100, y: 100 }, { x: 110, y: 115 }, { x: 100, y: 130 }];
+    s.poly!.forEach((p, i) => { expect(p.x).toBeCloseTo(want[i].x, 6); expect(p.y).toBeCloseTo(want[i].y, 6); });
+    expect(s.x1).toBeCloseTo(100, 6); expect(s.x2).toBeCloseTo(110, 6); expect(s.y1).toBeCloseTo(100, 6); expect(s.y2).toBeCloseTo(130, 6);
+  });
+
+  it('Aligning a detached ring fill ▸ Scale grows its outline points with its box', async () => {
+    const { Editor } = await later('editor/editor');
+    const { Renderer } = await later('render/renderer');
+    window.requestAnimationFrame = () => 0;
+    const doc = new Doc();
+    const id = detachedFill(doc);
+    const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+    host.append(scene, overlay); document.body.append(host);
+    const ed = new Editor(doc, new Renderer(scene, overlay), host);
+    ed.paused = true;
+    Object.assign(ed, { measure: () => plainMeasure(doc), fullMeasure: () => plainMeasure(doc) });
+    ed.sel.shapes = new Set([id]);
+    const b = ed.selBox();
+    const c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    expect(ed.scaleSelection(2)).toBe(true);
+    const s = doc.shapes.get(id)!;
+    // doubled about the middle of the selection, as its box is
+    const at = (p: { x: number; y: number }) => ({ x: c.x + (p.x - c.x) * 2, y: c.y + (p.y - c.y) * 2 });
+    const want = [{ x: 100, y: 100 }, { x: 115, y: 90 }, { x: 130, y: 100 }].map(at);
+    s.poly!.forEach((p, i) => { expect(p.x).toBeCloseTo(want[i].x, 6); expect(p.y).toBeCloseTo(want[i].y, 6); });
+    expect(s.x1).toBeCloseTo(at({ x: 100, y: 90 }).x, 6);
+  });
 });
 
 describe('Guide snapping', () => {

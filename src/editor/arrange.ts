@@ -404,6 +404,12 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
       // a bracket's lips are on the right of its direction, so a mirror image runs the other way
       if (mirror && s.kind === 'bracket') [p, q] = [q, p];
       doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...pinned(s) });
+    } else if (s.poly?.length) {
+      // a ring fill keeps its own outline (one left off its ring): the outline is turned or
+      // mirrored with the drawing, and its box is round it again
+      const poly = s.poly.map(f);
+      const xs = poly.map((p) => p.x), ys = poly.map((p) => p.y);
+      doc.updateShape(s.id, { poly, x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys), ...pinned(s) });
     } else {
       const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
       const d = sub(f(mid), mid);

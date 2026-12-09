@@ -553,7 +553,7 @@ function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   doc.moveAtoms([...mem.atoms], dx, dy);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
-  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy }); }
+  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
 }
 
 /** The scheme's text: species typed as text, and the conditions on its arrows. */
@@ -1692,7 +1692,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
     } else if (it.shape !== undefined) {
       const h = doc.shapes.get(it.shape);
-      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y });
+      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}) });
     }
   }
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });

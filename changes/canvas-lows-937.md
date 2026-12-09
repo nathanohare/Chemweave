@@ -11,7 +11,7 @@ Fixed: Canvas: The Chain window note is worded as an instruction, and says toolb
 Fixed: Animation: 3-D Rotation key views are not set when you move to another slide while the real shape is made.
 Fixed: Canvas: Changing the axial chirality style repaints the labels at once.
 Fixed: Canvas: Changing hapto delocalization, the atom map number style or loading settings repaints the drawing at once.
-Fixed: Canvas: Aligning a ring fill that is not on its ring moves its outline with it.
+Fixed: Canvas: Aligning, flipping, rotating or scaling a ring fill that is not on its ring moves its outline with it.
 Fixed: Canvas: Snapping to both major and minor guide ticks takes a nearer major tick even when the two spacings do not divide evenly.
 Fixed: Canvas: Fill Rings finds a selected ring when an unselected bond cuts across it.
 Fixed: Canvas: Aligning or spacing out a hapto ligand and its metal moves them as one structure even when the point at the ring's middle isn't selected.
