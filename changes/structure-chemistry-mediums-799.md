@@ -7,7 +7,6 @@ Fixed: Canvas: labels with abbreviations that look like formulas (OSEM, Rh(COD)C
 Fixed: Canvas: NiPr2 and PtBu2 after a carbon in a longer label (CH2NiPr2, CH2PtBu2) are the amino N and the phosphine P, not nickel or platinum.
 Fixed: Canvas: MeSO2, MeS(O)2 and MeSO2NH written on the left of a structure are a sulfonyl group, not a chain of oxygens.
 Fixed: Canvas: HSCH2, H2PCH2 and HSiCH2 written on the left join the structure by their carbon, as HOCH2 does.
-Fixed: Canvas: an alkylidenecyclohexane with a group on one side of its ring shows E or Z on its double bond, not Ra or Sa.
 Fixed: Canvas: Expand Label on a nickname with one bond, defined by a SMILES with stereochemistry, draws its wedges, so the expanded structure keeps its configuration.
 Fixed: Canvas: a numbered repeat bracket inside another numbered bracket (or two inside one, or brackets of one height) gives the right formula and mass, whichever bracket was drawn first.
 Fixed: Canvas: Map Atoms and Animate Reaction put a mass number written before a label (¹⁸O2NCH2CH2O) on the atoms of the first element written, not on the atom the label joins by.
