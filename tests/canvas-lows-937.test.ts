@@ -317,3 +317,22 @@ describe('Fill Rings', () => {
     expect(made).toHaveLength(1);
   });
 });
+
+describe('Aligning a hapto ligand', () => {
+  it('Aligning a hapto ligand ▸ a ligand, its centre point and its metal are one unit when all are selected', async () => {
+    const { units } = await import('../src/editor/arrange');
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ids = doc.edit('build', () => {
+      const r = [doc.addAtom(0, 0, 6).id, doc.addAtom(L, 0, 6).id, doc.addAtom(L / 2, L * 0.8, 6).id];
+      for (let i = 0; i < 3; i++) doc.addBond(r[i], r[(i + 1) % 3]);
+      const c = doc.addAtom(L / 2, L * 0.27, 0, { multi: [...r], ringOf: [...r] }).id;
+      const fe = doc.addAtom(L / 2, -L, 26).id;
+      doc.addBond(fe, c);
+      return [...r, c, fe];
+    });
+    const m = plainMeasure(doc);
+    const all = { ...sel(), atoms: new Set(ids) };
+    expect(units(doc, all, m)).toHaveLength(1);
+  });
+});
