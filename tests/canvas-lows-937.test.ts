@@ -245,3 +245,32 @@ describe('3-D Rotation key views', () => {
     expect(leftChecks).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('Settings that change how labels are drawn', () => {
+  it('Settings that change how labels are drawn ▸ the axial chirality style drops the painted tiles', () => {
+    const doc = new Doc();
+    const axialStyle = { helicity: false };
+    let scenes = 0;
+    const showHelicity = runnable<(on: boolean) => void>(mainBody('function showHelicity('), 'showHelicity', { axialStyle, doc, editor: { requestScene: () => { scenes++; } } });
+    doc.allDirty = false;
+    showHelicity(true);
+    expect(axialStyle.helicity).toBe(true);
+    expect(doc.allDirty).toBe(true);
+    expect(scenes).toBe(1);
+    // an unchanged choice leaves the tiles alone
+    doc.allDirty = false;
+    showHelicity(true);
+    expect(doc.allDirty).toBe(false);
+  });
+
+  it('Settings that change how labels are drawn ▸ hapto delocalization, the map-number look and loaded settings drop the painted tiles', () => {
+    // (inside the Settings window's apply and applySettings, which need the whole app: read from the source)
+    const hapto = mainText.slice(mainText.indexOf("if ((r.haptoDeloc === 'true') !== haptoLook.delocalized)"));
+    expect(hapto.slice(0, hapto.indexOf('\n'))).toContain('doc.allDirty = true');
+    expect(hapto.slice(0, hapto.indexOf('\n'))).not.toContain('renderer.invalidate(doc)');
+    const map = mainText.slice(mainText.indexOf("if (MAP_LOOKS.some((m) => m.value === r.mapLook)"));
+    expect(map.slice(0, 400)).toContain('doc.allDirty = true');
+    const apply = mainBody('function applySettings(');
+    expect(apply.slice(apply.indexOf('mapLookPrefs.look = s.mapLook;'), apply.indexOf('Object.assign(depthShadePrefs'))).toContain('doc.allDirty = true');
+  });
+});

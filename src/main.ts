@@ -15237,6 +15237,8 @@ async function toggleTerminalMethyls(): Promise<void> {
 function showHelicity(on: boolean): void {
   if (axialStyle.helicity === on) return;
   axialStyle.helicity = on;
+  // (painted tiles keep the old labels until they are dropped)
+  doc.allDirty = true;
   editor.requestScene();
 }
 
@@ -15794,12 +15796,17 @@ async function drawingPreferences(): Promise<void> {
     doc.allDirty = true;
     editor.requestScene();
   }
-  if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; renderer.invalidate(doc); editor.requestScene(); }
+  if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; doc.allDirty = true; editor.requestScene(); }
   showHelicity(r.axial === 'PM');
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
   showGroupTips(r.groupTips === 'true');
-  if (MAP_LOOKS.some((m) => m.value === r.mapLook)) mapLookPrefs.look = r.mapLook as MapLook;
+  if (MAP_LOOKS.some((m) => m.value === r.mapLook) && mapLookPrefs.look !== r.mapLook) {
+    mapLookPrefs.look = r.mapLook as MapLook;
+    // (the numbers of a drawing with no look of its own are painted again)
+    doc.allDirty = true;
+    editor.requestScene();
+  }
   if ((r.depthShade === 'true') !== depthShadePrefs.on) {
     depthShadePrefs.on = r.depthShade === 'true';
     depthShadingChanged();
@@ -16692,6 +16699,8 @@ function applySettings(s: Settings): void {
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
   mapLookPrefs.custom = { ...s.mapBox };
+  // (loaded settings change how labels are drawn: no painted tile keeps the old look)
+  doc.allDirty = true;
   Object.assign(depthShadePrefs, s.depthShade);
   Object.assign(focalPrefs, s.focal);
   editor.focalLook = focalPrefs.look;
