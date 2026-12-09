@@ -34,9 +34,11 @@ export interface Amounts {
 
 const ok = (x: number | undefined): x is number => x !== undefined && Number.isFinite(x) && x > 0;
 
-/** Every quantity from the one typed. Null when it can't be worked out (no MW for a mass, say). */
+/** Every quantity from the one typed. Null when it can't be worked out (no MW for a mass, say, or a
+ *  purity of 0 % or less, which no amount makes up; a purity left out is 100 %). */
 export function amounts(a: AmountInput): Amounts | null {
-  const purity = ok(a.purity) ? Math.min(a.purity, 100) / 100 : 1;
+  if (a.purity !== undefined && !ok(a.purity)) return null;
+  const purity = a.purity !== undefined ? Math.min(a.purity, 100) / 100 : 1;
   if (!Number.isFinite(a.value) || a.value < 0) return null;
   let mmol: number;
   switch (a.given) {

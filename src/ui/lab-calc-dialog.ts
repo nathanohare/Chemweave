@@ -657,7 +657,9 @@ export class LabCalculatorPane {
       });
       if (!r) {
         for (const [b] of sources) if (b !== src) write(b, undefined);
-        aNote.textContent = given === 'volume'
+        aNote.textContent = !((read(purity) ?? 100) > 0)
+          ? 'A purity of 0% or less makes up no amount.'
+          : given === 'volume'
           ? 'A volume of the neat liquid needs its molecular weight and density.'
           : given === 'solution'
             ? 'A volume of solution needs its concentration.'
@@ -799,7 +801,7 @@ export class LabCalculatorPane {
 
     let lastSolMg: number | undefined;
     const solveSolution = () => {
-      const c = read(sConc), v = read(sVol), m = read(sMw), p = read(sPurity) || 100;
+      const c = read(sConc), v = read(sVol), m = read(sMw), p = read(sPurity) ?? 100;
       const mg = c !== undefined && v !== undefined && m ? solutionMass(c, v, m, p) : undefined;
       lastSolMg = mg !== undefined && Number.isFinite(mg) ? mg : undefined;
       write(sMass, lastSolMg);

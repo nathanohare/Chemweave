@@ -195,6 +195,32 @@ describe('Lab Calculator', () => {
     expect(Number.isFinite(solutionMass(0.1, 10, 100, 0))).toBe(false);
     expect(Number.isFinite(solutionMass(0.1, 10, 100, -5))).toBe(false);
   });
+  it('a purity typed as 0 in the window gives no mass to weigh, on Make a Solution and for an amount', async () => {
+    const { LabCalculatorPane } = await later('ui/lab-calc-dialog');
+    const pane = new LabCalculatorPane({ look: 'standard' });
+    const root: HTMLElement = pane.box.el;
+    const rows = (label: string) => [...root.querySelectorAll<HTMLElement>('label.calc-row')]
+      .filter((r) => r.querySelector('span')!.firstChild?.textContent === label).map((r) => r.querySelector('input')!);
+    const type = (input: HTMLInputElement, v: string) => { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); };
+    try {
+      // Make a Solution: 0.1 M, 100 mL, 58.44 g/mol (plumbing: any numbers do); its Purity box is the second
+      const [conc] = rows('Concentration'), [vol] = rows('Volume'), [, sMw] = rows('Mol. wt.'), [, sPur] = rows('Purity'), [weigh] = rows('Weigh out');
+      type(conc, '0.1'); type(vol, '100'); type(sMw, '58.44'); type(sPur, '100');
+      expect(weigh.value).not.toBe('');
+      type(sPur, '0');
+      expect(weigh.value).toBe('');
+      // an amount: 1 mmol at 100 g/mol with a purity of 0: no mass (it was taken for 100 %)
+      const [mw] = rows('Mol. wt.'), [pur] = rows('Purity');
+      type(mw, '100'); type(pur, '0');
+      const known = rows('Known amount')[0] ?? rows('Amount')[0];
+      type(known, '1');
+      expect(rows('Mass')[0].value).toBe('');
+      type(pur, '50');
+      expect(rows('Mass')[0].value).toBe('200');
+    } finally {
+      pane.box.el.remove();
+    }
+  });
 });
 
 // ---------------------------------------------------------------- 3-D models
