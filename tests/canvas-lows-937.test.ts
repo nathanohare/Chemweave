@@ -298,3 +298,22 @@ describe('Guide snapping', () => {
     expect(tickNear(10.4, 0, { ...g, major: 12, minor: 6 })).toBe(12);
   });
 });
+
+describe('Fill Rings', () => {
+  it('Fill Rings ▸ a selected ring is found when a bond that was not selected cuts across it', async () => {
+    const { ringsIn, fillRings } = await import('../src/chem/ring-fill');
+    const doc = new Doc();
+    const { perimeter, ids } = doc.edit('build', () => {
+      // a four-membered ring A-B-C-D with a diagonal A-C (cyclobutane drawn with a cross bond, a bicyclo[1.1.0]butane skeleton)
+      const a = doc.addAtom(0, 0, 6).id, b = doc.addAtom(30, 0, 6).id, c = doc.addAtom(30, 30, 6).id, d = doc.addAtom(0, 30, 6).id;
+      const perimeter = [doc.addBond(a, b, 1).id, doc.addBond(b, c, 1).id, doc.addBond(c, d, 1).id, doc.addBond(d, a, 1).id];
+      doc.addBond(a, c, 1);
+      return { perimeter, ids: [a, b, c, d] };
+    });
+    const rings = ringsIn(doc, perimeter);
+    expect(rings).toHaveLength(1);
+    expect([...rings[0]].sort()).toEqual([...ids].sort());
+    const made = doc.edit('fill', () => fillRings(doc, perimeter));
+    expect(made).toHaveLength(1);
+  });
+});
