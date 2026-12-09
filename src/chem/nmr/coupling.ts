@@ -1,7 +1,8 @@
 // Proton coupling constants (J, Hz) from the 2D structure, by bond path and the atoms along it:
 // geminal, vicinal (free rotation, alkene cis/trans, aromatic ortho), meta/para and allylic
-// long-range couplings, and H-F couplings. Values are textbook typical values (Pretsch et al.,
-// Structure Determination of Organic Compounds; Reich's tables), refined on the SI test set.
+// long-range couplings, and H-F couplings. Values are textbook typical values (Structure
+// Determination of Organic Compounds; the coupling tables at organicchemistrydata.org), refined on
+// the SI test set.
 // Phase 4 replaces the free-rotation average with Karplus values from 3D conformers.
 
 import { groupKeys, ringInfo, type EnvGraph } from './env';

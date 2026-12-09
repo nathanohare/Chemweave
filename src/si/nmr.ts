@@ -8,7 +8,7 @@
 // Best-effort readings: anything unexpected is simply not counted, and the checks that use
 // them say they are approximate.
 //
-// Solvent and impurity shifts: G. R. Fulmer et al., "NMR Chemical Shifts of Trace Impurities:
+// Solvent and impurity shifts: "NMR Chemical Shifts of Trace Impurities:
 // Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the
 // Organometallic Chemist", Organometallics 2010, 29, 2176–2179. Only ¹H singlets are listed (a
 // reported singlet at exactly one of these shifts is suspicious) and only distinctive ¹³C peaks.
@@ -186,7 +186,9 @@ export function couplings(text: string): Coupling[] {
     if (which.length > 12 || /[A-Za-z]{4,}/.test(which)) continue;
     // (a label that closes a bracket it never opened, or holds an integration, runs on past the
     // peak's details: "(d, J 8, 2H), dr = 95")
-    const bare = which.replace(/\([^()]*\)/g, '');
+    // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
+    const bare = which.replace(/\([^()]*\)/g, '')
+      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
     if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
     for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
@@ -200,7 +202,8 @@ export const protonCount = (text: string): number => peaks(text).reduce((n, p) =
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 
-/** ¹H singlets, by solvent. (The CD₃OD and CD₂Cl₂ rows checked against Fulmer et al. 2010, Table 1:
+/** ¹H singlets, by solvent. (The CD₃OD and CD₂Cl₂ rows checked against Table 1 of "NMR Chemical Shifts of Trace
+ * Impurities…Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176:
  * chloroform CH 7.90 in CD₃OD and 7.32 in CD₂Cl₂; in CD₂Cl₂ water 1.52, acetone 2.12, ethyl acetate CH₃CO 2.00,
  * methanol CH₃ 3.42.) */
 const PROTON_SINGLETS: Record<string, [number, string][]> = {

@@ -49,6 +49,8 @@ export interface Model3d {
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
   method?: string;
+  /** The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine); left out, the lowest for the electron count. */
+  multiplicity?: number;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */

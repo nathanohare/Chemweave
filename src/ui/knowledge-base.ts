@@ -72,10 +72,15 @@ function withSigma(text: string): DocumentFragment | string {
 
 /**
  * Text with a minus sign for each hyphen before a number that is a sign ("-94.3", "(-0.17)",
- * "< -1", "≈-2", "ca. -40") or an exponent's ("1.2e-5"), not a range ("5-10"), a CAS RN
- * ("64-17-5") or a name's hyphen ("(-)-menthol").
+ * "< -1", "≈-2", "ca. -40", "4.2 -1.3", "1 -2 -3") or an exponent's ("1.2e-5"), not a range
+ * ("5-10", or "5 -10": two whole numbers, the second the larger, with a space before the hyphen
+ * only, and no other number in the cell), a CAS RN ("64-17-5") or a name's hyphen ("(-)-menthol").
  */
-const signed = (text: string): string => text.replace(/(^|[\s(~<>=:;,/≈≤≥])-(?=\.?\d)/g, '$1−').replace(/(\d[eE])-(?=\d)/g, '$1−');
+const signed = (text: string): string => {
+  const range = /^\s*(\d+)\s+-(\d+)(?![.,]?\d)\D*$/.exec(text);
+  if (range && Number(range[2]) > Number(range[1])) return text;
+  return text.replace(/(^|[\s(~<>=:;,/≈≤≥])-(?=\.?\d)/g, '$1−').replace(/(\d[eE])-(?=\d)/g, '$1−');
+};
 
 /**
  * A text cell with minus signs for its negative numbers when it reads as a number or numbers
@@ -1165,13 +1170,20 @@ export class KnowledgeBaseWindow {
     const t = this.current;
     // the rows in the order shown and the columns in the order the user put them (Look up left out)
     const sorted = this.sortedMatches(t);
-    // (a table in groups is copied group by group, as the window shows it, folded groups too)
-    const rows = !t.group || (!!this.queryCanon && !t.noSearch) ? sorted
-      : t.groupInline ? inlineGroups(t, sorted, () => false).filter((x): x is RowMatch => 'row' in x)
-      : groupRows(t, sorted).flatMap((g) => g.rows);
+    // (a table in groups is copied group by group, as the window shows it: the rows of a folded
+    // group are hidden, so they are left out, as the window shows them while searching; with every
+    // group folded, nothing shows, and every row is copied)
+    const marked = this.folded.get(t.id) ?? new Set<string>();
+    const searching = !!this.search.value.trim();
+    const isFolded = (g: string) => !searching && (t.groupInline ? !marked.has(g) : marked.has(g));
+    const grouped = (closed: (g: string) => boolean) => (t.groupInline ? inlineGroups(t, sorted, closed).filter((x): x is RowMatch => 'row' in x)
+      : groupRows(t, sorted).flatMap((g) => (closed(g.name) ? [] : g.rows)));
+    const shown = !t.group || (!!this.queryCanon && !t.noSearch) ? sorted : grouped(isFolded);
+    const all = !shown.length && sorted.length > 0;
+    const rows = all ? grouped(() => false) : shown;
     const order = (columns: KbColumn[], part?: string) => this.shownColumns({ ...t, columns, parts: undefined }, columns, layoutId(t, part)).filter((c) => c !== LOOK_UP);
     if (await this.host.copyText(tableTsv(t, rows, order)) === false) return;
-    this.host.flash(`Copied ${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}: paste into a sheet or a table.`);
+    this.host.flash(`Copied ${all ? 'all ' : ''}${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}${all ? ' (every group is folded)' : ''}: paste into a sheet or a table.`);
   }
 
   private async importTable(): Promise<void> {

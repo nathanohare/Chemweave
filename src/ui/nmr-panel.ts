@@ -100,7 +100,7 @@ function dropPartner(ps: [number, number][], j: number): void {
  * - an sp3 CH2: its partner's geminal coupling, once: the one the couplings already give a
  *   diastereotopic CH2 (coupling.ts gem-sp3), else about 12.5 Hz, as the spectrum takes it;
  * - a terminal =CH2: no geminal coupling to speak of (2J of an sp2 CH2 is about 0 to 3 Hz,
- *   Pretsch et al., Structure Determination of Organic Compounds, 4th ed., 2009, 1H NMR alkenes),
+ *   Structure Determination of Organic Compounds, 4th ed., 2009, 1H NMR alkenes),
  *   and only one of the two couplings across the double bond: the downfield proton the trans one
  *   and the upfield proton the cis one, as the spectrum simulates them (spectrum.ts).
  */

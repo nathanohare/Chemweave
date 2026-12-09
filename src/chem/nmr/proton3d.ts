@@ -1,7 +1,7 @@
 // The two protons of a CH2 next to a stereocentre or in a ring (diastereotopic protons) sit in
 // different surroundings and so at different shifts. The shift networks give one shift per carbon;
-// this splits it from 3-D conformers. Each proton gets terms in the spirit of Abraham's CHARGE
-// model (Abraham & Mobli, Magn. Reson. Chem. 2006, 44, S1; Abraham et al. 1999): ring currents
+// this splits it from 3-D conformers. Each proton gets terms in the spirit of the CHARGE model
+// (Magn. Reson. Chem. 2006, 44, S1, and the earlier papers it builds on): ring currents
 // (point dipole), the anisotropy of C=O, C=C and triple bonds (McConnell), the electric field of
 // polar groups along the C–H bond (linear and quadratic, Buckingham), steric compression, and how
 // electronegative groups on the next carbon sit relative to the proton (gauche or anti). Terms are
