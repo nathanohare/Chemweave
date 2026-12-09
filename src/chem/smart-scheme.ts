@@ -20,7 +20,7 @@ import { applyArrange, planArrange, readScheme, schemeNet, schemeTree, type Arra
 import { crowdedLinks, type NetJoin } from './cycle-net';
 import { arrowFrame, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, prefsOf, spacing } from './scheme-layout';
-import { cleanFormat, formatPrefs, restyleSmart, type SmartFormat } from './smart-format';
+import { cleanFormat, formatDefaults, formatPrefs, restyleSmart, SPACING_FORMAT, type SmartFormat } from './smart-format';
 import { arrowMid, bezPathAt } from '../objects';
 import { bezFrom, pathPoints } from '../arrow-path';
 import { alongCurve, cycleCurves, fitEllipse, ontoEllipse, type Ellipse } from './cycle-path';
@@ -553,7 +553,7 @@ function moveFrameBy(doc: Doc, f: Frame, dx: number, dy: number): void {
   doc.moveAtoms([...mem.atoms], dx, dy);
   for (const id of mem.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
   for (const id of mem.arrows) { const a = doc.arrows.get(id); if (a) doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
-  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy }); }
+  for (const id of mem.shapes) { const h = doc.shapes.get(id); if (h) doc.updateShape(id, { x1: h.x1 + dx, y1: h.y1 + dy, x2: h.x2 + dx, y2: h.y2 + dy, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
 }
 
 /** The scheme's text: species typed as text, and the conditions on its arrows. */
@@ -588,7 +588,7 @@ export function formatSmart(doc: Doc, m: Measure, frameId: number, fmt: SmartFor
   if (was?.textSize !== undefined && clean?.textSize === undefined) back.textSize = st.arrowTextSize ?? prefsOf(doc).textSize ?? st.captionSize;
   if (was?.arrowWidth !== undefined && clean?.arrowWidth === undefined) back.arrowWidth = st.arrowWidth ?? st.lineWidth;
   if (was?.headType !== undefined && clean?.headType === undefined) back.headType = 'solid';
-  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.lineWidth * 10;
+  if (was?.headLength !== undefined && clean?.headLength === undefined) back.headLength = st.arrowHeadLength ?? st.lineWidth * 10;
   if (Object.keys(back).length) {
     const resultsSize = back.textSize === undefined ? undefined : st.resultsTextSize ?? back.textSize;
     restyleSmart(doc, frameId, back, smartParts(read), resultsSize);
@@ -669,7 +669,7 @@ const EQUILIBRIUM: Partial<Arrow> = { headStyle: 'halfLeft', tailStyle: 'halfLef
 function arrowLike(doc: Doc, like: Arrow | undefined): Partial<Arrow> {
   return like
     ? { headStyle: like.equilibrium ? 'full' : like.headStyle, tailStyle: like.equilibrium ? 'none' : like.tailStyle, headType: like.headType, line: like.line, headLength: like.headLength, headWidth: like.headWidth, ...(like.color ? { color: like.color } : {}), ...(like.lineWidth ? { lineWidth: like.lineWidth } : {}) }
-    : { headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5 };
+    : { headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5 };
 }
 
 /** A new species to type over, as a slot (not yet in any step). */
@@ -1585,9 +1585,20 @@ export function resizeSmart(doc: Doc, m: Measure, id: number, targetW: number, t
     padY: Math.round(s.frame.padY * k * 100) / 100,
   };
   let nextSmart: SmartData | undefined;
-  if (s.smart.fmt) {
+  {
+    // Spacing the scheme doesn't set itself follows the drawing's style and settings, which the
+    // next layout would read at their old size, so it is written out, scaled (with or without a
+    // format of its own). A drawing style's own gap below the arrows is kept apart from the gap
+    // above, and isn't written when it only follows it.
     const fmt: SmartFormat = { ...s.smart.fmt };
-    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const) {
+    const d = formatDefaults(doc);
+    const ownBelow = prefsOf(doc).textGapBelow;
+    for (const key of SPACING_FORMAT) {
+      if (fmt[key] !== undefined) continue;
+      if (key === 'textGapBelow' && (s.smart.fmt?.textGap !== undefined || ownBelow === null || ownBelow === undefined)) continue;
+      fmt[key] = d[key];
+    }
+    for (const key of ['speciesSize', 'textSize', 'arrowWidth', 'headLength', ...SPACING_FORMAT] as const) {
       if (fmt[key] !== undefined) fmt[key] = Math.round(fmt[key]! * k * 100) / 100;
     }
     nextSmart = { ...s.smart, fmt: cleanFormat(fmt) };
@@ -1681,7 +1692,7 @@ function refitLink(doc: Doc, read: SmartRead, l: SmartLink, gap: number, before:
       if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
     } else if (it.shape !== undefined) {
       const h = doc.shapes.get(it.shape);
-      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y });
+      if (h) doc.updateShape(h.id, { x1: h.x1 + d.x, y1: h.y1 + d.y, x2: h.x2 + d.x, y2: h.y2 + d.y, ...(h.poly ? { poly: h.poly.map((p) => ({ x: p.x + d.x, y: p.y + d.y })) } : {}) });
     }
   }
   for (const x of [...doc.arrows.values()]) if (x.reagentFor === r.id && !before.has('r' + x.id)) doc.updateArrow(x.id, { tail: { x: x.tail.x + d.x, y: x.tail.y + d.y }, head: { x: x.head.x + d.x, y: x.head.y + d.y } });

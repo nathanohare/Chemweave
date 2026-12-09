@@ -2881,6 +2881,12 @@ export class Editor {
     });
     this.changed();
     const subs = vr.subs.length > 0;
+    // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)
+    if (this.tabPickedNow()) {
+      if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. ] goes on, [ goes back.`;
+      if (view === 'flat') return 'Drawn flat. \\: chair.';
+      return `${RING_VIEW_NAMES[view]}. ${subs ? '] walks the ring round, [ goes back, ' : ''}\\ draws it flat.`;
+    }
     if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. Tab goes on, [ goes back, Shift+Tab flips the chair.`;
     if (view === 'flat') return 'Drawn flat. Tab or \\: chair.';
     const name = RING_VIEW_NAMES[view];
@@ -2894,7 +2900,7 @@ export class Editor {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
     // a structure picked with Tab: Tab and Shift+Tab go on to the next or previous structure
     // (Select the Previous Structure); [, ] and \ still act on its ring
-    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPickedNow()) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;
@@ -2909,6 +2915,8 @@ export class Editor {
   }
   /** The structure Tab last picked (its atoms, sorted), so Tab again goes on to the next. */
   private tabPicked: string | null = null;
+  /** Is the selection still the structure Tab last picked? */
+  private tabPickedNow(): boolean { return this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(','); }
 
   /** The selected labels Expand Label can draw out: ligands on a metal (by template) and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {
@@ -3984,7 +3992,7 @@ export class Editor {
     const dx = head.x + sp.gap - pb.x1, dy = dy0 + shift.y;
     out.bulk(() => {
       for (const a of [...out.atoms.values()]) out.updateAtom(a.id, { x: a.x + dx, y: a.y + dy });
-      for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
       const lw = doc.style.lineWidth;
       out.addArrow({ tail, head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
     });
@@ -5703,9 +5711,11 @@ export class Editor {
    * move), so it can turn as the molecule does (Turn in 3-D). `doc` defaults to the drawing; a
    * copy can be given to try it first. Returns why not when it can't.
    */
-  async realShape(atom: number, doc: Doc = this.doc): Promise<string | null> {
+  async realShape(atom: number, doc: Doc = this.doc, still: () => boolean = () => true): Promise<string | null> {
     if (!structuresOf(doc, [atom]).length) return 'There is no structure there.';
     const prep = await this.prepareSelectionTurn(doc, true, [atom]);
+    // (`still`: whether what it was asked for is still shown, as another slide may have come up meanwhile)
+    if (!still()) return 'Another slide came up while the 3-D shape was being built, so nothing was changed.';
     if (!prep) return doc.atoms.has(atom) ? 'The structure changed while its 3-D shape was being built. Try again.' : 'There is no structure there.';
     if (prep.notes.length) return prep.notes[0];
     doc.edit('Real 3-D Shape', () => {
@@ -7760,7 +7770,7 @@ export class Editor {
         const sh = doc.shapes.get(id);
         if (!sh) continue;
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });
-        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}) });
+        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}) });
       }
     });
     this.changed();

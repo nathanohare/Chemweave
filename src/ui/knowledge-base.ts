@@ -22,6 +22,7 @@ import { prettyChem } from '../kb/pretty';
 import type { Template } from '../chem/templates';
 import type { Contents } from '../model';
 import { ICONS } from '../icons';
+import { dragPress } from './drag-press';
 
 /** A structure picture in a table cell, in pixels. */
 const PIC = 48;
@@ -754,7 +755,7 @@ export class KnowledgeBaseWindow {
     g.addEventListener('click', (e) => e.stopPropagation());
     g.addEventListener('dblclick', (e) => { e.stopPropagation(); this.setWidth(id, key, null); this.showTable(); });
     g.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       e.preventDefault();
       e.stopPropagation();
       const table = th.closest('table');
@@ -786,7 +787,7 @@ export class KnowledgeBaseWindow {
   private dragToMove(th: HTMLTableCellElement, c: KbColumn, id: string, keys: string[]): void {
     const key = c.key;
     th.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || (e.target as Element).closest('.kb-col-grip, .info-icon')) return;
+      if (!dragPress(e) || (e.target as Element).closest('.kb-col-grip, .info-icon')) return;
       const row = th.parentElement as HTMLTableRowElement;
       const host = th.closest('dialog') ?? document.body;
       const x0 = e.clientX, y0 = e.clientY;

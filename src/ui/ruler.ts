@@ -10,6 +10,7 @@ import { DEFAULT_TAB } from '../text/layout';
 import type { DocFile } from '../document/doc-file';
 import { defaultTabOf } from '../document/document';
 import type { DocView } from './doc-view';
+import { dragPress } from './drag-press';
 
 /** Where the paragraph the caret is in sits on screen. */
 export interface RulerGeometry {
@@ -175,7 +176,8 @@ export class Ruler {
   // ---------------------------------------------------------------- dragging
 
   private down(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    // (the main button only, as for every drag: Control-click on a Mac is its right-click)
+    if (!dragPress(e)) return;
     this.geo = this.host.geometry();
     if (!this.geo) return;
     e.preventDefault();

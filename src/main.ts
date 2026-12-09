@@ -248,7 +248,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -307,7 +307,7 @@ import type { ConformerTools, Viewer3d } from './ui/viewer3d';
 import { DEFAULT_XTB, refineWithXtb, xtbScanEnergies, type XtbOptions } from './chem/xtb';
 import type { Model3d } from './chem/model3d-build';
 import { withBondRotamers } from './chem/bond-rotamers';
-import { groupLabel, neighbours, newmanConformers, newmanView, norm360, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
+import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol, sameAtomOrder, torsion, type NewmanConformer, type NewmanGroup } from './chem/newman';
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
@@ -1676,8 +1676,11 @@ function pastePoint(): { x: number; y: number } {
 async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!chem.ready) { flash(engineDownText('')); return true; }
   const c = pastePoint();
-  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c);
+  if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet);
   let mb: string | null = text.includes('M  END') ? text : null;
+  // (a real molfile, its fourth line the V2000 or V3000 counts line, or SD records, is answered even
+  // on a quiet paste when it can't be read; other text that only contains "M  END" is left for a text box)
+  const molfileText = !!mb && (/^\$\$\$\$/m.test(mb) || /V[23]000\s*$/.test(mb.split(/\r?\n/)[3] ?? ''));
   const here = sameDrawing('The pasted structure');
   // (an SD file's text: every record, in a row, as File ▸ Open reads them all)
   const sd = mb ? pastedRecords(mb) : null;
@@ -1729,8 +1732,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (here.left()) return true;
   if (sdNote) notes.push(sdNote);
 
+  let ids: number[] = [];
   try {
-    let ids: number[] = [];
     // (atom lists and query bonds in a molfile, which a drawing can't hold, counted as it is read for the paste)
     const query: QueryCounts = {};
     doc.edit('Paste', () => {
@@ -1738,12 +1741,16 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
+    // (a molfile with no atoms adds nothing: the text is pasted as text instead)
+    if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
     selectNewAtoms(ids);
     const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
     if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
     if (notes.length) flash(notes.join(' '), 8000);
     await keepPasteInside();
   } catch (err) {
+    // (prose that only contains "M  END" isn't a molfile: on a quiet paste, with nothing placed, it is left for a text box, said nothing of)
+    if (quiet && !ids.length && !molfileText) return false;
     flash([...notes, String(err)].join(' '), 8000);
   }
   return true;
@@ -2997,8 +3004,7 @@ function newmanWork(frontId: number, backId: number, srcDoc: Doc = doc) {
       if ('problem' in r) return r.message;
       const p = r.pose;
       const fmol = readMolfile(ex.molblock);
-      const orderOf = (a: number, b: number) => fmol?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
-      const mol = { atoms: p.z.map((z) => ({ z, charge: 0 })), bonds: p.bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
+      const mol = poseMol(p.z, p.bonds, fmol);
       if (!sameAtomOrder(mol, ex.molblock)) return mismatch;
       // bond orders from the molfile (the pose keeps the molfile's atoms first, in order)
       const m = await modelFor('mmff', () => {}).catch(() => null);
@@ -3884,6 +3890,10 @@ interface StepSpecies {
   /** Its atoms on the drawing (none for conditions written as text). */
   atoms: number[];
   molblock?: string;
+  /** Why its molfile can't go in an RXN V2000 file (and/or stereo groups, more than 999 atoms), when it can't (Copy Reaction as RXN). */
+  v3000Because?: string;
+  /** Its molfile as V3000 with the drawn and/or stereo groups, made only when the RXN file is to be V3000. */
+  molblockV3000?: () => string;
   formula?: string;
   charge?: number;
   mw?: number;
@@ -3996,7 +4006,7 @@ function whyCannotRun(cmd: string, lazy = false): string | null | undefined {
  * and its products, each read by the chemistry engine; text that isn't a compound (a solvent and
  * temperature, a yield) comes back as the conditions.
  */
-async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false): Promise<StepSpecies[]> {
+async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps = false, enhanced = false, v3000 = false): Promise<StepSpecies[]> {
   const { step, items, m } = got;
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
@@ -4009,7 +4019,12 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const { file: ex, engine } = speciesMolfiles(doc, new Set(w.atoms), name.replace(/\s+/g, ' ').slice(0, 80), { species: w.species, maps, smiles: enhanced });
     at.push(rows.length);
     mols.push({ molblock: engine.molblock, map: engine.map });
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock });
+    // (for an RXN file: why this species needs V3000, and its V3000 molfile, made only if the file is to be V3000)
+    const andOr = v3000 && w.atoms.some((id) => { const e = doc.atoms.get(id)?.enhStereo; return !!e && e.type !== 'abs'; });
+    const because = andOr ? 'AND and OR stereo groups' : ex.v3000Because;
+    const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock,
+      ...(v3000 ? { ...(because ? { v3000Because: because } : {}), molblockV3000: () => toMolfile(doc, group, title, { species: w.species, maps, enhanced: true, v3000: true }).molblock } : {}) });
   }
   const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
@@ -4399,7 +4414,7 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   if (!chem.ready) { flash(engineDownText('')); return; }
   const got = pickedStep('copy');
   if (!got) return;
-  const rows = await stepSpecies(got, true, as === 'smiles');
+  const rows = await stepSpecies(got, true, as === 'smiles', as === 'rxn');
   // (an RXN file needs each species read, not its SMILES: one too deeply branched for a SMILES to
   // be written safely is read all the same, and goes in as its molfile)
   const deep = as === 'smiles' ? rows.filter((r) => r.role !== 'Conditions' && !r.smiles && r.tooDeep) : [];
@@ -4417,16 +4432,27 @@ async function copyReaction(as: 'smiles' | 'rxn'): Promise<void> {
   const shared = !rows.some((r) => r.asDrawnFailed);
   // (an RXN file's counts line has room for 999 molecules in each part of a reaction: more is said, not written over itself)
   let text: string;
-  try { text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared) : rxnBlock(parts((r) => r.molblock!)); } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
+  // (what RXN V2000 can't hold: and/or stereo groups, a species V2000 can't hold, more than 999 molecules in a part of
+  // the reaction; such a step is written as RXN V3000, which holds them, and the message says why; BIOVIA CTfile Formats, V3000 Rxnfile)
+  const counted = parts(() => 1);
+  const why = as !== 'rxn' ? '' : [...new Set([
+    ...rows.flatMap((r) => (r.v3000Because ? [r.v3000Because] : [])),
+    ...(Math.max(counted.reactants.length, counted.agents.length, counted.products.length) > 999 ? ['more than 999 molecules in one part of a reaction'] : []),
+  ])].join(' or ');
+  try {
+    text = as === 'smiles' ? reactionSmiles(parts((r) => (shared ? r.smilesAsDrawn : undefined) ?? r.smiles!), shared)
+      : why ? rxnBlockV3000(parts((r) => r.molblockV3000!())) : rxnBlock(parts((r) => r.molblock!));
+  } catch (e) { flash(`Not copied: ${e instanceof Error ? e.message : String(e)}`, 8000); return; }
   const left = rows.some((r) => r.role === 'Conditions') ? ' Conditions written as text are omitted.' : '';
-  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}` : `Copied the reaction as an RXN file.${left}`);
+  await copyText(text, as === 'smiles' ? `Copied reaction SMILES: ${text}${left}`
+    : why ? `Copied the reaction as an RXN V3000 file, since RXN V2000 can't hold ${why}.${left}` : `Copied the reaction as an RXN file.${left}`);
 }
 
 /**
  * Paste a reaction (reaction SMILES or an RXN file): its starting materials in a row with + signs,
  * an arrow with the agents over it, and its products, tidied by Clean Up Reaction.
  */
-async function pasteReaction(text: string, c: { x: number; y: number }): Promise<boolean> {
+async function pasteReaction(text: string, c: { x: number; y: number }, quiet = false): Promise<boolean> {
   let mols: { reactants: string[]; agents: string[]; products: string[] } | null = null;
   const rxnFile = isRxn(text);
   // (a reaction CXSMILES: its enhanced stereo goes back to each species; other fields are said)
@@ -4437,9 +4463,13 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
     const p = split = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
-    const r = await read(p.reactants).catch(() => null), a = await read(p.agents).catch(() => null), q = await read(p.products).catch(() => null);
+    // (an engine that stopped is said even on a quiet paste, as for a single SMILES, and the text isn't pasted instead)
+    let engineDown: string | null = null;
+    const failed = (e: unknown) => { const msg = e instanceof Error ? e.message : String(e); if (/chemistry engine/.test(msg)) engineDown ??= msg; return null; };
+    const r = await read(p.reactants).catch(failed), a = await read(p.agents).catch(failed), q = await read(p.products).catch(failed);
     if (here.left()) return true;
     mols = r && a && q ? { reactants: r, agents: a, products: q } : null;
+    if (!mols && engineDown) { flash(engineDown, 8000); return true; }
   }
   // every species is read before any is placed: one that can't be read leaves the page as it was,
   // not the species before it pasted in a step of their own
@@ -4448,7 +4478,8 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   const readable = (mb: string) => { try { const m = readMolfile(mb); if (m && rxnFile) countQueries(m, query); return !!m; } catch { return false; } };
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
-  if (!mols) { flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
+  // (on a quiet paste, text that only looks like a reaction SMILES, such as Menu>Edit>Settings, is left for a text box without a message)
+  if (!mols) { if (!quiet || rxnFile) flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000 or V3000).', 6000); return rxnFile; }
   // (what was left out and what was narrowed in one message, so neither replaces the other)
   const narrowed = queryNotes(query);
   const told = [
@@ -4467,13 +4498,19 @@ async function pasteReaction(text: string, c: { x: number; y: number }): Promise
   // (a reaction CXSMILES names its and/or groups across the reaction, so one group spanning two
   // species stays one group and two groups stay two, numbered once for the whole paste: each
   // species' molfile numbers its groups from 1, so they are matched to the reaction's by atom; an
-  // RXN file's species each have their own)
+  // RXN V2000 file's species have none)
   const byPlace: ((type: 'and' | 'or', group: number) => number)[] = [];
   if (split) {
     const local = reactionGroupNames([...split.reactants, ...split.agents, ...split.products],
       [...mols.reactants, ...mols.agents, ...mols.products].map((mb) => readMolfile(mb)?.atoms ?? []));
     const shared = enhancedGroupsFor(doc, local.flatMap((m) => [...m.entries()].map(([k, n]) => ({ type: k.startsWith('and') ? 'and' as const : 'or' as const, group: n }))));
     for (const m of local) byPlace.push((t, g) => shared(t, m.get(t + g) ?? g));
+  } else if (rxnFile && /^\s*\$RXN V3000/.test(text)) {
+    // (an RXN V3000 file from one drawing, as Copy Reaction as RXN writes, numbers its and/or groups across the
+    // reaction: a group spanning two species stays one group, numbered once for the whole paste)
+    const species = [...mols.reactants, ...mols.agents, ...mols.products];
+    const shared = enhancedGroupsFor(doc, species.flatMap((mb) => (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)));
+    for (const _ of species) byPlace.push(shared);
   }
   // (the species are placed in the order read: reactants, agents, products)
   let placing = 0;
@@ -4814,13 +4851,16 @@ async function numberCompounds(): Promise<void> {
  * the structure already has).
  */
 async function addTiedText(role: 'label' | 'caption'): Promise<void> {
-  const frags = chosenStructures();
-  if (!frags.length) { flash(WHY.structure); return; }
+  const chosen = chosenStructures();
+  if (!chosen.length) { flash(WHY.structure); return; }
   const m = editor.measure();
   // copies already labelled keep their ID
   const here = sameDrawing(role === 'label' ? 'The ID label' : 'The caption');
   const keys = role === 'label' && numbering.same ? await structureKeys() : new Map<number, string>();
   if (here.left()) return;
+  // (a structure deleted while the chemistry engine worked is left out: its caption would sit at the page's corner)
+  const frags = chosen.filter((f) => [...f].every((a) => doc.atoms.has(a)));
+  if (!frags.length) return;
   const known = new Map<string, string>();
   if (keys.size) {
     for (const c of doc.captions.values()) {
@@ -5013,7 +5053,7 @@ async function checkLabels(): Promise<void> {
 
 editor.askChainLength = async (last) => {
   const got = await ask('Chain', [{ name: 'n', label: 'Number of atoms', value: String(last), type: 'number' }],
-    { ok: 'Draw', note: 'Clicked on an atom, the chain adds this many atoms to it. Alt+click draws the same number again without asking.' });
+    { ok: 'Draw', note: 'Clicking an atom adds a chain of this many atoms. Alt+click draws the same number again without asking.' });
   const n = got ? Math.round(Number(got.n)) : NaN;
   return n >= 1 ? n : null;
 };
@@ -5038,7 +5078,7 @@ async function saveTemplate(): Promise<void> {
   const ids = editor.sel.atoms.size === 1 && !editor.sel.bonds.size ? chosenStructures().flatMap((f) => [...f]) : [...editor.sel.atoms];
   if (!ids.length) { flash('Select a structure first, then save it as a template.'); return; }
   const got = await ask('Save as Template', [{ name: 'name', label: 'Name', value: '' }],
-    { ok: 'Save', note: 'The selected structure goes into My templates on the tool bar (the last template palette). It is kept in your settings file, so it is there every time.' });
+    { ok: 'Save', note: 'The selected structure goes into My templates on the toolbar (the last template palette). It is kept in your settings file, so it is there every time.' });
   const name = got?.name.trim();
   if (!name) return;
   const t = templateFromAtoms(doc, ids, name, `own-${Date.now().toString(36)}`);
@@ -5285,8 +5325,8 @@ async function mapAtomsCommand(): Promise<void> {
     `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
     `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,
     res.unmatched ? `${res.unmatched} product atom${res.unmatched === 1 ? ' has' : 's have'} no starting-material atom (from a reagent?)` : '',
-    kept.keptNumbers ? `${kept.keptNumbers} atom number${kept.keptNumbers === 1 ? '' : 's'} you had put on kept` : '',
-    kept.keptColours ? `${kept.keptColours} highlight${kept.keptColours === 1 ? '' : 's'} you had put on kept` : '',
+    kept.keptNumbers ? `${kept.keptNumbers} atom number${kept.keptNumbers === 1 ? ' you added was' : 's you added were'} kept` : '',
+    kept.keptColours ? `${kept.keptColours} highlight${kept.keptColours === 1 ? ' you added was' : 's you added were'} kept` : '',
     ...res.errors.map((e) => `Pairs saved in Animate Reaction omitted: ${e}`),
   ].filter(Boolean);
   flash(notes.join('. ') + '.', 8000);
@@ -6713,7 +6753,9 @@ animUi = new AnimationUI($('#ribbon'), $('#anim-section'), {
     if (!got) return null;
     if (same.left()) return null;
     if (got.real) {
-      const why = await editor.realShape(atom);
+      // (another slide may have come up while the shape was made: neither the shape nor the views are set on it, and that is said)
+      const why = await editor.realShape(atom, undefined, () => !same.left());
+      if (same.left()) { flash('The key views were not set: another slide came up while the 3-D shape was being built.', 6000); return null; }
       if (why) flash(`${why} It turns as a flat sheet.`, 6000);
     }
     return { views: got.views, dur: got.dur };
@@ -15256,6 +15298,8 @@ async function toggleTerminalMethyls(): Promise<void> {
 function showHelicity(on: boolean): void {
   if (axialStyle.helicity === on) return;
   axialStyle.helicity = on;
+  // (painted tiles keep the old labels until they are dropped)
+  doc.allDirty = true;
   editor.requestScene();
 }
 
@@ -15813,12 +15857,17 @@ async function drawingPreferences(): Promise<void> {
     doc.allDirty = true;
     editor.requestScene();
   }
-  if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; renderer.invalidate(doc); editor.requestScene(); }
+  if ((r.haptoDeloc === 'true') !== haptoLook.delocalized) { haptoLook.delocalized = r.haptoDeloc === 'true'; doc.allDirty = true; renderer.invalidate(doc); editor.requestScene(); }
   showHelicity(r.axial === 'PM');
   chiralPrefs.unflagged = r.unflagged === 'absolute' ? 'absolute' : 'racemic';
   setWarnLook(r.warnLook as Settings['warnLook']);
   showGroupTips(r.groupTips === 'true');
-  if (MAP_LOOKS.some((m) => m.value === r.mapLook)) mapLookPrefs.look = r.mapLook as MapLook;
+  if (MAP_LOOKS.some((m) => m.value === r.mapLook) && mapLookPrefs.look !== r.mapLook) {
+    mapLookPrefs.look = r.mapLook as MapLook;
+    // (the numbers of a drawing with no look of its own are painted again)
+    doc.allDirty = true;
+    editor.requestScene();
+  }
   if ((r.depthShade === 'true') !== depthShadePrefs.on) {
     depthShadePrefs.on = r.depthShade === 'true';
     depthShadingChanged();
@@ -16717,6 +16766,8 @@ function applySettings(s: Settings): void {
   bondEndPrefs.round = s.bondEnds;
   mapLookPrefs.look = s.mapLook;
   mapLookPrefs.custom = { ...s.mapBox };
+  // (loaded settings change how labels are drawn: no painted tile keeps the old look)
+  doc.allDirty = true;
   Object.assign(depthShadePrefs, s.depthShade);
   Object.assign(focalPrefs, s.focal);
   editor.focalLook = focalPrefs.look;

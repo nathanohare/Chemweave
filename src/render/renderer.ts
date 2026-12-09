@@ -1753,8 +1753,26 @@ export class Renderer {
     // the bond is neither (or its hash spacing is no length: two plain lines then).
     const centredStereoLine = (a: Vec, c: Vec): boolean => {
       const dv = sub(c, a), lv = len(dv);
-      if (lv < 1e-6 || (b.display !== 'wedge' && b.display !== 'hashWedge' && b.display !== 'hash' && b.display !== 'hollowWedge')) return false;
+      if (lv < 1e-6 || (b.display !== 'wedge' && b.display !== 'hashWedge' && b.display !== 'hash' && b.display !== 'hollowWedge' && b.display !== 'wavyWedge')) return false;
       const lw = st.lineWidth, wide = wedgeWidth(st) / 2;
+      if (b.display === 'wavyWedge') {
+        // (a wave that widens from nothing at a1 to a wedge's width at a2, as the single bond's is: kept clear of
+        // a2's label as that one is, and narrow enough that its swings stay off the plain line a gap away, a
+        // quadratic curve reaching half its control point's offset)
+        const dirv = mul(dv, 1 / lv);
+        const run = this.atomInfo(doc, q).boxes.length ? lv - Math.min(wide + lw, lv * 0.3) : lv;
+        const most = Math.min(wide * 2, Math.max(lw, 2 * (gap - lw * 1.5)));
+        const waves = Math.min(MAX_HASHES, Math.max(3, Math.round(run / (st.bondLength * 0.075))));
+        const step = run / waves;
+        thin.moveTo(a.x, a.y);
+        for (let i = 0; i < waves; i++) {
+          const to = add(a, mul(dirv, step * (i + 1)));
+          const amp = most * (i + 1) / waves;
+          const m = add(add(a, mul(dirv, step * (i + 0.5))), mul(nrm, (i % 2 ? -1 : 1) * amp));
+          thin.quadraticCurveTo(m.x, m.y, to.x, to.y);
+        }
+        return true;
+      }
       if (b.display === 'hollowWedge') {
         // (its outline, as the single bond's is stroked)
         thin.moveTo(a.x + nrm.x * lw / 2, a.y + nrm.y * lw / 2);
