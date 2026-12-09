@@ -82,6 +82,8 @@ function figureShapes(doc: Doc, s: Shape): number[] {
 export class LayersPanel {
   private list: HTMLDivElement;
   private key = '';
+  /** Counts each show() for another drawing or panel, so a name typed for one drawing isn't put on another (renameWith). */
+  private shown = 0;
   private doc: Doc | null = null;
   private heading: HTMLHeadingElement;
   private note: HTMLParagraphElement;
@@ -124,6 +126,8 @@ export class LayersPanel {
 
   /** Show the panel for a drawing: Design's Layers, or (with `pane`) Slides' Selection Pane. */
   show(doc: Doc | null, pane = false): void {
+    // (shown again for the same drawing, as each time the tab's ribbon is set up: a name being typed stays)
+    if (doc !== this.doc || pane !== this.pane) this.shown++;
     this.doc = doc;
     this.pane = pane;
     this.section.hidden = !doc;
@@ -283,7 +287,7 @@ export class LayersPanel {
   }
 
   private renameText(c: Caption, name: HTMLElement): void {
-    this.renameWith(c.name ?? textBoxName(c), name, (v) => { if (v !== (c.name ?? '') && !(v === textBoxName(c) && !c.name)) this.hooks.edit('Rename', () => this.doc!.updateCaption(c.id, { name: v || undefined })); else this.refresh(); });
+    this.renameWith(c.name ?? textBoxName(c), name, (d) => d.captions.has(c.id), (v) => { if (v !== (c.name ?? '') && !(v === textBoxName(c) && !c.name)) this.hooks.edit('Rename', () => this.doc!.updateCaption(c.id, { name: v || undefined })); else this.refresh(); });
   }
 
   private row(s: Shape, index: number, order: Shape[], picked: Set<number>): HTMLElement {
@@ -335,11 +339,18 @@ export class LayersPanel {
   }
 
   private rename(s: Shape, name: HTMLElement): void {
-    this.renameWith(s.name ?? layerName(s), name, (v) => { if (v !== (s.name ?? '') && !(v === layerName(s) && !s.name)) this.hooks.edit('Rename', () => this.doc!.updateShape(s.id, { name: v || undefined })); else this.refresh(); });
+    this.renameWith(s.name ?? layerName(s), name, (d) => d.shapes.has(s.id), (v) => { if (v !== (s.name ?? '') && !(v === layerName(s) && !s.name)) this.hooks.edit('Rename', () => this.doc!.updateShape(s.id, { name: v || undefined })); else this.refresh(); });
   }
 
-  /** Rename in place: a box over the name; Enter or leaving it keeps the new name (blank for the usual one), Esc doesn't. */
-  private renameWith(value: string, name: HTMLElement, keep: (v: string) => void): void {
+  /**
+   * Rename in place: a box over the name; Enter or leaving it keeps the new name (blank for the
+   * usual one), Esc doesn't. Nor is it kept when the panel was shown for another drawing meanwhile,
+   * or the drawing's contents were swapped for another tab's or slide's (a tab or slide switched
+   * from the keyboard), or the object is gone (`has`): the name was for an object of the drawing
+   * that was showing, which the panel's drawing (the one shared Doc) may no longer hold.
+   */
+  private renameWith(value: string, name: HTMLElement, has: (d: Doc) => boolean, keep: (v: string) => void): void {
+    const at = this.shown, contents = this.doc?.contentsKey;
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'layer-rename';
@@ -355,7 +366,7 @@ export class LayersPanel {
       const v = input.value.trim();
       input.remove();
       this.key = '';
-      if (ok) keep(v);
+      if (ok && at === this.shown && this.doc && this.doc.contentsKey === contents && has(this.doc)) keep(v);
       else this.refresh();
     };
     input.addEventListener('keydown', (e) => {

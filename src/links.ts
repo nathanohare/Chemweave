@@ -69,17 +69,31 @@ export function describeLink(link: string, places?: (place: string) => string | 
   if (doi) return `DOI ${doi}`;
   if (/^mailto:/i.test(link)) return link.slice(7);
   if (link.startsWith('#')) return places?.(link) ?? link.slice(1);
-  if (/^file:\/\//i.test(link)) return filePath(link);
+  if (/^file:/i.test(link)) return filePath(link);
   return link;
 }
 
-/** A file link's path on this computer (file:///C:/x.pdf → C:/x.pdf). */
+/**
+ * A file link's path on this computer: file:///C:/x.pdf and file:/C:/x.pdf → C:/x.pdf;
+ * file:/home/x.pdf, with one slash, → /home/x.pdf; file://server/share/x.pdf (a host other than
+ * localhost) → //server/share/x.pdf, a network path; file:\\server\share and file:/\\server\share
+ * → \\server\share; file:C:/x.pdf → C:/x.pdf; file:x.pdf, with no slash, → x.pdf, beside the file.
+ */
 export function filePath(link: string): string {
-  if (!/^file:\/\//i.test(link)) return link;
-  let p = link.replace(/^file:\/\/(localhost)?/i, '');
+  if (!/^file:/i.test(link)) return link;
+  let p = link.slice(5);
+  if (p.startsWith('//')) {
+    // file://host/path: no host (file:///…) or localhost is this computer; another is a network path
+    const rest = p.slice(2);
+    const host = /^[^/\\]*/.exec(rest)![0];
+    if (!host || /^localhost$/i.test(host)) p = rest.slice(host.length);
+    // (file://C:/x.pdf, as some programs write it: the "host" is the drive)
+    else if (/^[a-z]:$/i.test(host)) p = rest;
+    else p = `//${rest}`;
+  }
   try { p = decodeURIComponent(p); } catch { /* left as written */ }
-  // file:///C:/… is C:/… on Windows
-  if (/^\/[a-z]:/i.test(p)) p = p.slice(1);
+  // file:///C:/… is C:/… on Windows; file:/\\server\share is \\server\share
+  if (/^\/([a-z]:|\\\\)/i.test(p)) p = p.slice(1);
   return p;
 }
 

@@ -38,6 +38,8 @@ export function pickDesignSize(title: string, current?: SlideSize): Promise<Slid
     const d = document.createElement('dialog');
     d.className = 'ask design-size';
     const form = document.createElement('form');
+    // (the custom size is checked when it is read, with a message of its own)
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = title;
     const list = document.createElement('div');

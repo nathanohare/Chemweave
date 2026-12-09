@@ -188,6 +188,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       </div>`;
 
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Insert or Apply without a word)
+    form.noValidate = true;
     form.method = 'dialog';
     if (isEditing) {
       const layoutLabel = DIAGRAM_BY_ID.get(editing.layout)?.name ?? 'Diagram';
@@ -1050,7 +1053,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         accent: accent.value,
         rounded: rounded.checked,
         shadow: shadow.checked,
-        ...(Number(size.value) > 0 ? { size: Number(size.value) } : {}),
+        ...(Number(size.value) > 0 ? { size: Math.min(96, Math.max(4, Number(size.value))) } : {}),
         ...sizeBox.getPt(),
       };
       const structs = currentStructures();
@@ -1198,10 +1201,11 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       if (!target) return;
       const hit = target.closest('[data-item]');
       if (hit) {
-        const raw = Number(hit.getAttribute('data-item'));
-        const idx = Number.isInteger(raw)
-          ? (raw >= 0 && raw < fields.length ? raw : raw >= 1 && raw <= fields.length ? raw - 1 : -1)
-          : -1;
+        // (the shape's line of the diagram's text, counted without blank cards, which have no line:
+        // the card is the one holding that line)
+        const line = Number(hit.getAttribute('data-line') ?? Number(hit.getAttribute('data-item')) + 1);
+        let n = 0;
+        const idx = Number.isInteger(line) ? effectiveRows().findIndex((r) => !!r.label.trim() && ++n === line) : -1;
         if (idx >= 0 && fields[idx]) {
           fields[idx].el.focus();
           fields[idx].select(fields[idx].text().length);

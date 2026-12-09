@@ -107,5 +107,6 @@ function openPalette(btn: HTMLElement, doc: Doc, value: string | undefined, on: 
     if (!pop.contains(e.target as Node) && e.target !== btn && !btn.contains(e.target as Node)) closePalette();
   };
   document.addEventListener('pointerdown', away, true);
-  pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closePalette(); btn.focus(); } });
+  // (Esc puts the palette away, not a window it was opened in: the dialog's own cancel is stopped too)
+  pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePalette(); btn.focus(); } });
 }

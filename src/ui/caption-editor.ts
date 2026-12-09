@@ -164,6 +164,9 @@ export class CaptionEditor {
     ta.addEventListener('paste', (e) => this.paste(e));
     // touch mode: the field covers the text so Apple Pencil's Scribble can write into it
     for (const t of ['pointerdown', 'pointerup', 'pointercancel'] as const) ta.addEventListener(t, (e) => this.padPointer(e));
+    // (and a right-click or the wheel over it goes to the drawing under it: its menu, zoom and scrolling)
+    ta.addEventListener('contextmenu', (e) => this.padPass(e, () => new MouseEvent(e.type, e)));
+    ta.addEventListener('wheel', (e) => this.padPass(e, () => new WheelEvent(e.type, e)), { passive: false });
     for (const el of [ta, this.bar] as HTMLElement[]) {
       el.addEventListener('focusout', (e) => {
         const to = e.relatedTarget as Node | null;
@@ -304,6 +307,16 @@ export class CaptionEditor {
     e.preventDefault();
     e.stopPropagation();
     under.dispatchEvent(new PointerEvent(e.type, e));
+  }
+
+  /** In touch mode, an event on the field over the text (`e`) sent on, as a copy, to what is under it. */
+  private padPass(e: MouseEvent, copy: () => MouseEvent): void {
+    if (!this.ta.classList.contains('scribble-pad') || this.closed) return;
+    const under = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el !== this.ta);
+    if (!under) return;
+    e.preventDefault();
+    e.stopPropagation();
+    under.dispatchEvent(copy());
   }
 
   pointerMove(p: Vec): void {

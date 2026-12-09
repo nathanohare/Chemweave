@@ -370,7 +370,7 @@ export function preflight(items: Item[], box: Rect, journal: JournalRules, sizeI
       detail: 'A figure this narrow goes in one column.',
     });
   } else {
-    issues.push({ rule: 'width', level: 'ok', title: `Width ${cmText(pw)}${scale !== 1 ? ` (printed at ${Math.round(scale * 100)} %)` : ''}: fits ${size.name.replace(/ \(.*/, '').toLowerCase()} (${cmText(size.w)})` });
+    issues.push({ rule: 'width', level: 'ok', title: `Width ${cmText(pw)}${scale !== 1 ? ` (printed at ${Math.round(scale * 100)}%)` : ''}: fits ${size.name.replace(/ \(.*/, '').toLowerCase()} (${cmText(size.w)})` });
   }
   if (Number.isFinite(maxH)) {
     if (how === 'drawn' && h * Math.min(1, w > size.w + FIT_SLACK ? size.w / w : 1) > maxH + FIT_SLACK) {
