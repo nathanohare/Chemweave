@@ -115,13 +115,26 @@ export class ShowInk {
   /** The laser where the presenter's is (audience window). */
   showLaser(p: Vec | null): void { this.laserAt = p; this.paint(); }
 
+  private covered = false;
+  /**
+   * A black or white screen, or the end of the show, is over the slide: its ink hides with it, and
+   * the pen takes no clicks there (they go to the show, which takes the screen off).
+   */
+  cover(on: boolean): void {
+    if (on === this.covered) return;
+    this.covered = on;
+    this.drawing = null;
+    this.overlay.style.visibility = on ? 'hidden' : '';
+    this.use(this.tool);
+  }
+
   /** Pick a tool (as the bar or the keys do). */
   use(tool: InkTool): void {
     this.tool = tool;
     this.drawing = null;
     if (tool !== 'laser') this.setLaser(null);
     const drawing = tool === 'pen' || tool === 'highlighter' || tool === 'eraser';
-    this.overlay.style.pointerEvents = drawing ? 'auto' : 'none';
+    this.overlay.style.pointerEvents = drawing && !this.covered ? 'auto' : 'none';
     this.overlay.style.cursor = tool === 'eraser' ? 'cell' : drawing ? 'crosshair' : '';
     this.root.classList.toggle('laser-on', tool === 'laser');
     for (const [k, b] of this.buttons) b.setAttribute('aria-pressed', String(k === tool));
