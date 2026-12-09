@@ -532,6 +532,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
     }
   }
+  // (the bonds of the η⁵ rings and η³ chains written out above)
+  const hapticWritten = new Set(kekule.keys());
   // 1½ bonds where no aromatic ring can be (in no ring, or a ring with no Kekulé structure, such
   // as a pyranose from an old file) are single bonds, as ChemDraw draws them
   const bonds15: number[] = [];
@@ -551,7 +553,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // Carbon labels can also use valence that would otherwise go to a ring double bond.
     const needsKekule = a.label
       ? !a.group && (a.z === 6 || labelHydrogens(a.label, 7) === 1 || labelHydrogens(a.label, 15) === 1)
-      : a.charge || ((a.z === 7 || a.z === 15) && doc.hasRingNH(id));
+      : a.charge || ((a.z === 7 || a.z === 15) && doc.hasRingNH(id))
+        // (an atom of a ring fused to an η⁵ ring written out above: the drawing's own NH test sees
+        // the shared bond as 1½, so a fused pyrrole's N is written out here from the bonds as written)
+        || (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
     if (charged.has(id) || !needsKekule) continue;
     const start = (doc.adj.get(id) ?? []).filter((bid) => doc.bonds.get(bid)!.order === 1.5 && !kekule.has(bid) && !seen15.has(bid));
     if (!start.length) continue;

@@ -307,8 +307,9 @@ interface End { atom: number; groups: [number, number] }
 /**
  * A flat atom next to the axis end `end`: a carbon or nitrogen with a double bond (not a
  * sulfoxide's S or a phosphine oxide's P, which are tetrahedral), or a neutral N, O, S or Se with
- * a lone pair in a ring of sp2 atoms beside another sp2 C or N than the end (pyrrole's N or NH,
- * furan's O, thiophene's S). A dialkylamino N beside the end is not flat.
+ * a lone pair beside another sp2 C or N than the end, in a ring or not (pyrrole's N or NH, furan's
+ * O, thiophene's S; also a diaryl ether's O, conjugated and near planar). A dialkylamino N beside
+ * the end is not flat.
  */
 function flat(m: Mol, g: number, end: number): boolean {
   const a = m.atoms[g];

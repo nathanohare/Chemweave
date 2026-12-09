@@ -6,10 +6,11 @@
 //   (4-methylphenyl)methanamine C8H11N (CID 66035); 4-methylbenzonitrile C8H7N (CID 7724);
 //   stannolane C4H10Sn (CID 57375639); 6H-cyclopenta[b]thiophene C7H6S (CID 12702664);
 //   4H-cyclopenta[b]furan C7H6O (CID 58099153); 5H-cyclopenta[b]pyridine C8H7N (CID 575987);
+//   1,4-dihydrocyclopenta[b]pyrrole C7H7N (CID 23571381);
 //   1,2,3,5,5-pentamethylcyclopenta-1,3-diene C10H16 (CID 142539); ferrocene C10H10Fe (CID 10219726).
 //   An η⁵ ligand is the anion of its parent, one H fewer (Elschenbroich, Organometallics, 3rd ed.,
 //   Wiley-VCH 2006, ch. 15): with a Cp (C5H5) on Fe, (cyclopenta[b]thienyl)FeCp is C12H10FeS,
-//   the furyl one C12H10FeO, (cyclopenta[b]pyridinyl)FeCp C13H11FeN and Cp*FeCp C15H20Fe.
+//   the furyl one C12H10FeO, the pyrrolyl one C12H11FeN, (cyclopenta[b]pyridinyl)FeCp C13H11FeN and Cp*FeCp C15H20Fe.
 //   Azaferrocene, (η⁵-pyrrolyl)(η⁵-Cp)Fe, is C9H9FeN (same chapter).
 // - Chelating ligands bond to the metal through donor atoms (N, O, P, S): Housecroft and Sharpe,
 //   Inorganic Chemistry, 5th ed., ch. 7. A (CH2)n closed through Sn is a metallacycle ring.
@@ -101,6 +102,26 @@ describe('chelate brackets follow-ups', () => {
     }
   });
 
+  it('draws out a cyclometalated C,N ligand (an aryl C and an N) as copies on the metal', () => {
+    // a bracketed C=C–C=N unit, its C and N ends on one Ir, as a 2-phenylpyridine drawn short
+    const doc = new Doc();
+    const { m } = doc.edit('d', () => {
+      const m = doc.addAtom(290, 96, 77);
+      const c1 = doc.addAtom(325, 86), c2 = doc.addAtom(337, 86), c3 = doc.addAtom(337, 106), n = doc.addAtom(325, 106, 7);
+      doc.addBond(c1.id, c2.id, 2);
+      doc.addBond(c2.id, c3.id, 1);
+      doc.addBond(c3.id, n.id, 2);
+      doc.addBond(m.id, c1.id, 1);
+      doc.addBond(m.id, n.id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 76, x2: 343, y2: 116 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '2' });
+      return { m: m.id };
+    });
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.doc.adj.get(m)!.length).toBe(4);
+  });
+
   it('draws out a bracketed (CH2)n closed through Sn as one bigger ring (stannolane), not two', () => {
     const { doc, m } = bracketed([50, undefined], 6);
     const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
@@ -165,12 +186,14 @@ describe('descriptor signature follow-ups', () => {
     expect(sig(chain(50))).not.toBe(sig(chain(55)));
   });
 
-  it('work out a very large structure quickly', () => {
-    const big = graph(30000, Array.from({ length: 29999 }, (_, i) => [i, i + 1] as [number, number]));
-    const t0 = performance.now();
-    sig(big);
-    expect(performance.now() - t0).toBeLessThan(4000);
-  }, 60000);
+  it('work out a very large structure in time that grows about with its size, not its square', () => {
+    const chain = (n: number) => graph(n, Array.from({ length: n - 1 }, (_, i) => [i, i + 1] as [number, number]));
+    const time = (n: number) => { const g = chain(n); const t0 = performance.now(); sig(g); return performance.now() - t0; };
+    time(3000);
+    const small = Math.min(time(3000), time(3000)), large = time(30000);
+    // ten times the atoms: about ten times the time when linear, a hundred when quadratic
+    expect(large / small).toBeLessThan(40);
+  }, 120000);
 });
 
 describe('η⁵ ligands in molfiles follow-ups', () => {
@@ -205,6 +228,11 @@ describe('η⁵ ligands in molfiles follow-ups', () => {
   it('keep the double bond of a thiophene or furan fused to an η⁵ ring', () => {
     expect(molFormula(fusedOnFe([16, 6, 6]))).toBe('C12H10FeS');
     expect(molFormula(fusedOnFe([8, 6, 6]))).toBe('C12H10FeO');
+  });
+
+  it('keep a pyrrole fused to an η⁵ ring readable, its N written NH', () => {
+    // cyclopenta[b]pyrrolyl: 1,4-dihydrocyclopenta[b]pyrrole C7H7N (PubChem CID 23571381), less one H
+    expect(molFormula(fusedOnFe([7, 6, 6]))).toBe('C12H11FeN');
   });
 
   it('write an aza-indenyl (a pyridine N in the six-ring) with no five-bonded carbon', () => {

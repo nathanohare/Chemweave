@@ -3,14 +3,26 @@
 // times, ChemDraw's "Multiple Group"). Which atoms are inside and which bonds cross the brackets
 // are worked out from where things are drawn, so moving atoms in or out changes the unit.
 
-import { Doc, isMetalAtom, type Atom, type Shape, type Bond } from '../model';
+import { Doc, isMetalAtom, type Shape, type Bond } from '../model';
 import type { Vec } from '../geom';
 import { perp, norm, sub, add, mul } from '../geom';
 
-/** A ligand's donor atom: N, O, P, S, As or Se, drawn as the element or a label starting with it (NH, PPh2). */
-function donor(a: Atom | undefined): boolean {
+/**
+ * A ligand's donor atom, the end of a chelate on a metal: N, O, P, S, As or Se, drawn as the
+ * element or a label with it first or last (NH, PPh2, HN, Ph2P), or a carbon that isn't a plain
+ * saturated one (an aryl or carbene C of a cyclometalated or bis-carbene ligand). A CH2 is not: a
+ * bracketed (CH2)n closed through a metal is a metallacycle, one bigger ring.
+ */
+function donor(doc: Doc, id: number): boolean {
+  const a = doc.atoms.get(id);
   if (!a) return false;
-  return a.label ? /^(?:N|O|P|S|As|Se)(?![a-z])/.test(a.label) : [7, 8, 15, 16, 33, 34].includes(a.z);
+  if (a.label) return /^(?:N|O|P|S|As|Se)(?![a-z])/.test(a.label) || /(?:N|O|P|S|As|Se)(?:H\d*)?$/.test(a.label);
+  if (a.z !== 6) return [7, 8, 15, 16, 33, 34].includes(a.z);
+  // (a double or aromatic bond, or an N, O or S beside it as at a carbene C between two N)
+  return (doc.adj.get(id) ?? []).some((bid) => {
+    const b = doc.bonds.get(bid)!;
+    return b.order !== 1 || [7, 8, 16].includes(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)?.z ?? 0);
+  });
 }
 
 export interface RepeatGroup {
@@ -248,9 +260,9 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
         if (a1 === c.inner) tmp.addBond(from, to, o, display, rest); else tmp.addBond(to, from, o, display, rest);
       };
       const outer = (c: RepeatGroup['crossing'][number]) => { const b = bondOf(c); return b.a1 === c.inner ? b.a2 : b.a1; };
-      if (chain && outer(left0) === outer(right0) && isMetalAtom(doc.atoms.get(outer(left0))) && donor(doc.atoms.get(left0.inner)) && donor(doc.atoms.get(right0.inner))) {
+      if (chain && outer(left0) === outer(right0) && isMetalAtom(doc.atoms.get(outer(left0))) && donor(doc, left0.inner) && donor(doc, right0.inner)) {
         // (both bonds go to the same metal outside (an element or a label for one: M, [Pd], L2PdCl2)
-        // from donor atoms, a chelating ligand's two: each copy is bonded to it the same way, not
+        // from donor atoms (see donor), a chelating ligand's two: each copy is bonded to it the same way, not
         // joined to the next copy as a chain. A ring closed through one carbon with a bracketed
         // (CH2)n is still a chain, a bigger ring, and so is a metallacycle's (CH2)n on Sn or Pt)
         for (let k = 1; k < unit.length; k++) for (const c of [left0, right0]) join(c, unit[k].get(c.inner)!, outer(c));

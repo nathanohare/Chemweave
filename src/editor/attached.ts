@@ -153,8 +153,9 @@ function atomRanks(doc: Doc, atoms: Set<number>): Map<number, string> {
   return rank;
 }
 
-/** The most atoms distanceSig works out for; above it only atomRanks tells structures apart. */
-export const DISTANCE_MAX_ATOMS = 1500;
+/** The most atoms, and bonds counted from both ends, distanceSig works out for; above them only atomRanks tells structures apart. */
+const DISTANCE_MAX_ATOMS = 1500;
+const DISTANCE_MAX_LINKS = 8 * DISTANCE_MAX_ATOMS;
 
 /**
  * How far apart the atoms of a structure are: for each atom, its own bonds' orders, the sum of
@@ -164,7 +165,8 @@ export const DISTANCE_MAX_ATOMS = 1500;
  * such as decalin and bicyclopentyl, a methyl or a double bond moved along a chain further than
  * RANK_ROUNDS bonds from anything else, or cages with three bonds to every atom; the distances
  * and walks can (#605). Some cages still look the same to it. It walks the structure once from
- * each atom, so its time grows with the square of the atoms: above DISTANCE_MAX_ATOMS it gives
+ * each atom, so its time grows with the square of the atoms: above DISTANCE_MAX_ATOMS (or a
+ * structure with very many bonds to each atom) it gives
  * nothing, and it is kept for the drawing as it is (by its change counter), for the last few
  * structures asked about, so a click that changes nothing costs nothing.
  */
@@ -194,6 +196,8 @@ function distanceSig(doc: Doc, atoms: Set<number>): string {
     own.push(orders.sort().join(','));
   });
   start[n] = to.length;
+  // (a hostile file with many bonds to each atom: the walks grow with the bonds too)
+  if (to.length > DISTANCE_MAX_LINKS) { kept.set(key, 'big'); return 'big'; }
   const next = Int32Array.from(to);
   const dist = new Int32Array(n);
   const queue = new Int32Array(n);

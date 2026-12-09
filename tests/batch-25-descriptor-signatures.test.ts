@@ -24,6 +24,8 @@ const sig = (g: { doc: Doc; atoms: Set<number> }) => descriptorSig(g.doc, g.atom
 
 describe('descriptor signatures', () => {
   it('tell apart structures in which every atom looks alike from close by', () => {
+    // (two cyclopropanes against a cyclohexane: two atom sets, not one attached fragment, but still told apart)
+    expect(sig(graph(6, [...ring(0, 3), ...ring(3, 3)]))).not.toBe(sig(graph(6, ring(0, 6))));
     // decalin: two six-rings sharing the 0-5 bond; bicyclopentyl: two five-rings joined by a bond
     const decalin = graph(10, [...ring(0, 6), [5, 6], [6, 7], [7, 8], [8, 9], [9, 0]]);
     const bicyclopentyl = graph(10, [...ring(0, 5), ...ring(5, 5), [0, 5]]);
