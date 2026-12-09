@@ -421,3 +421,29 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     expect(said.join(' ')).toBe('Copied the reaction as an RXN file.');
   });
 });
+
+describe('Smart Scheme gallery height', () => {
+  it('Smart Scheme gallery height ▸ the gallery is fitted again when its pictures make it taller', async () => {
+    const { showSmartGallery, closeSmartGallery } = await import('../src/ui/smart-gallery');
+    const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    // (jsdom has no layout: the gallery is 200 px tall and grows 40 px with each picture drawn)
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.classList.contains('smart-gallery') ? 200 + 40 * this.querySelectorAll('img').length : 0; } });
+    const was = innerHeight;
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+    try {
+      void showSmartGallery({ anchor: { getBoundingClientRect: () => ({ bottom: 300 }) } as unknown as HTMLElement, work: { left: 0, top: 0, right: 800 }, preview: () => '<svg xmlns="http://www.w3.org/2000/svg"/>', selected: 0, canConvert: false, styleKey: 'test-937', initialTab: 'cycles' });
+      const el = document.querySelector('.smart-gallery') as HTMLElement;
+      expect(el.style.top).toBe('304px');
+      for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+      expect(el.querySelectorAll('img').length).toBeGreaterThan(5);
+      // now about 640 px tall in a 600 px window: it moves up and may use the room there is
+      expect(el.style.top).toBe('8px');
+      expect(el.style.maxHeight).toBe('584px');
+    } finally {
+      closeSmartGallery();
+      document.body.innerHTML = '';
+      if (real) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', real); else delete (HTMLElement.prototype as unknown as Record<string, unknown>).offsetHeight;
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: was });
+    }
+  });
+});

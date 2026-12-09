@@ -109,6 +109,8 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Smart Scheme');
 
+    // (set once the gallery is on the page; a tab chosen before then has nothing to fit)
+    let refit = () => {};
     let over = false;
     const done = (v: GalleryPick | null) => {
       if (over) return;
@@ -630,6 +632,7 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       tabCycles.setAttribute('aria-selected', String(tab === 'cycles'));
       pageLayouts.hidden = tab !== 'layouts';
       pageCycles.hidden = tab !== 'cycles';
+      refit();
     };
     tabLayouts.addEventListener('click', () => setTab('layouts'));
     tabCycles.addEventListener('click', () => setTab('cycles'));
@@ -650,15 +653,23 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
     el.append(foot);
 
     document.body.append(backdrop, el);
-    const w = el.offsetWidth || 720, h = el.offsetHeight || 480;
+    const w = el.offsetWidth || 720;
     const a = o.anchor?.getBoundingClientRect();
     const left = (o.work.left + o.work.right - w) / 2;
     const top = a ? Math.max(8, a.bottom + 4) : o.work.top + 16;
     el.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - w - 8, left)))}px`;
-    // (moved up to fit when opened near the bottom of the window: its height is what room is left under where it ends up)
-    const at = Math.max(8, Math.min(innerHeight - Math.min(h, innerHeight - 16) - 8, top));
-    el.style.top = `${Math.round(at)}px`;
-    el.style.maxHeight = `${Math.round(innerHeight - at - 8)}px`;
+    // (moved up to fit when opened near the bottom of the window: its height is what room is left under where it ends up.
+    // Measured again when what it holds changes, a tab or the pictures coming in, so growing content is not cut off
+    // by the room under the first spot)
+    const fit = () => {
+      el.style.maxHeight = '';
+      const h = el.offsetHeight || 480;
+      const at = Math.max(8, Math.min(innerHeight - Math.min(h, innerHeight - 16) - 8, top));
+      el.style.top = `${Math.round(at)}px`;
+      el.style.maxHeight = `${Math.round(innerHeight - at - 8)}px`;
+    };
+    fit();
+    refit = fit;
 
     // Render preset thumbnails asynchronously one at a time so the Studio opens immediately
     const show = (host: HTMLElement, url: string) => {
@@ -667,6 +678,7 @@ export function showSmartGallery(o: GalleryOptions): Promise<GalleryPick | null>
       img.draggable = false;
       img.src = url;
       host.replaceChildren(img);
+      fit();
     };
     const next = () => {
       if (over) return;
