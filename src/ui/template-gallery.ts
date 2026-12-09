@@ -93,7 +93,9 @@ const drawn = new Map<string, HTMLCanvasElement>();
 /** A small picture of the page a template makes. */
 function thumb(t: DesignTemplate): HTMLCanvasElement {
   const c = sizeCanvas();
-  const had = drawn.get(t.id);
+  // (drawn for the screen's pixel size: a window moved to another screen draws them again, not stretched)
+  const at = `${t.id}|${devicePixelRatio}`;
+  const had = drawn.get(at);
   if (had) { c.getContext('2d')?.drawImage(had, 0, 0); return c; }
   void readyTemplate(t).then(() => {
     const size = templateSize(t);
@@ -104,7 +106,7 @@ function thumb(t: DesignTemplate): HTMLCanvasElement {
       const keep = document.createElement('canvas');
       keep.width = c.width; keep.height = c.height;
       keep.getContext('2d')?.drawImage(c, 0, 0);
-      drawn.set(t.id, keep);
+      drawn.set(at, keep);
     } catch {
       // a picture that can't be drawn here (no canvas) leaves the card plain
     }

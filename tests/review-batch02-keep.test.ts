@@ -24,7 +24,8 @@ const fileStamp = vi.hoisted(() => ({ now: { modified: 1, size: 10 } as { modifi
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
   stampOf: async () => fileStamp.now,
-  readRef: async () => null,
+  // (the file as it is on disk, kept as the "before" version at its first save here)
+  readRef: async () => new TextEncoder().encode('on disk'),
 }));
 
 import { Keeper } from '../src/keep/keeper';

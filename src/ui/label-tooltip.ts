@@ -27,8 +27,12 @@ export class LabelTooltip {
   private key = '';
   private pictures = new Map<string, Promise<HTMLCanvasElement | null>>();
 
-  /** @param draw makes the drawing of a group from its SMILES (null when it can't). */
-  constructor(private draw: (tip: LabelTip) => Promise<HTMLCanvasElement | null>) {
+  /**
+   * @param draw makes the drawing of a group from its SMILES (null when it can't).
+   * @param look what else the drawing depends on (the document's drawing style): a drawing made in
+   * another look, or for another screen's pixel size, is made again.
+   */
+  constructor(private draw: (tip: LabelTip) => Promise<HTMLCanvasElement | null>, private look: () => string = () => '') {
     this.el = document.createElement('div');
     this.el.className = 'label-tip';
     this.el.hidden = true;
@@ -58,14 +62,18 @@ export class LabelTooltip {
   }
 
   private async show(tip: LabelTip, t: TipTarget, key: string): Promise<void> {
-    let pic = this.pictures.get(tip.smiles);
+    // (a ligand's drawing is not the plain group's of the same SMILES; the style and the screen's pixel size change it too)
+    const at = [tip.ligand ?? '', tip.smiles, window.devicePixelRatio || 1, this.look()].join('|');
+    let pic = this.pictures.get(at);
     if (!pic) {
       pic = this.draw(tip).catch(() => null);
-      this.pictures.set(tip.smiles, pic);
+      this.pictures.set(at, pic);
+      // (a few dozen kept: one style's drawings are let go as another's are made)
+      if (this.pictures.size > 64) this.pictures.delete(this.pictures.keys().next().value!);
     }
     const canvas = await pic;
     // (a drawing that couldn't be made, as the chemistry engine was not ready yet, is tried again next time)
-    if (!canvas && this.pictures.get(tip.smiles) === pic) this.pictures.delete(tip.smiles);
+    if (!canvas && this.pictures.get(at) === pic) this.pictures.delete(at);
     if (this.key !== key) return; // the mouse moved on while it was drawn
     this.el.replaceChildren();
     const head = document.createElement('div');

@@ -10,7 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -334,6 +334,11 @@ export function calcParts(c: LabCalc, r: FragmentResult, b: Bench): string[] {
   return labCalc(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
 }
 
+/** Why calcParts gives nothing for a compound, in a few words. */
+export function calcEmptyWhy(c: LabCalc, r: FragmentResult, b: Bench): string {
+  return labCalcEmptyWhy(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
+}
+
 const BENCH_TIPS: Record<string, string> = {
   density: 'Estimated by Girolami\'s method (J. Chem. Educ. 1994, 71, 962), typical error 0.05 g/mL',
   bp: 'Estimated by Joback–Reid group contributions; typical error 10–25 °C',
@@ -515,7 +520,8 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const c = calcOf(prefs, key);
         if (!c || core) return '';
         const parts = calcParts(c, r, bench);
-        const why = !parts.length ? (c.unit === 'uL' || c.unit === 'mL' ? 'Needs a density' : '') : '';
+        const why0 = parts.length ? '' : calcEmptyWhy(c, r, bench);
+        const why = why0.charAt(0).toUpperCase() + why0.slice(1);
         return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Settings ▸ Analysis)');
       }
     }

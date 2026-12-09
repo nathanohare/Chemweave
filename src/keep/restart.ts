@@ -232,10 +232,14 @@ async function clear(store: KeepStore): Promise<void> {
  */
 async function setAside(store: KeepStore, list: RestartList): Promise<string> {
   const to = `${FOLDER}/${GIVEN_UP}/${keyPart(stemOf(list.made))}`;
+  let there: Set<string> | null = null;
   for (const t of list.tabs) {
     if (!t.copy) continue;
     const b = await store.get(`${FOLDER}/${t.copy}`);
-    if (b) await store.put(`${to}/${t.copy}`, b);
+    if (b) { await store.put(`${to}/${t.copy}`, b); continue; }
+    // a copy that is there but couldn't be read this time: nothing is deleted (it is set aside at the next start)
+    there ??= new Set((await store.list(FOLDER)).filter((f) => !f.folder).map((f) => f.name));
+    if (there.has(t.copy)) throw new Error(`${t.name} couldn’t be read to set it aside`);
   }
   await putText(store, `${to}/${LIST}`, JSON.stringify(list));
   await clear(store);

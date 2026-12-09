@@ -280,24 +280,80 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
     }
 }
 
-/// Take a lock file away when the file is closed.
+/// Take a lock file away when the file is closed. With `session`, only a lock that this app's
+/// session wrote is taken: a lock file swapped in meanwhile (a sync tool bringing a colleague's
+/// lock) stays, as does one that can't be read.
 #[tauri::command]
-pub fn remove_lock_file(path: String) -> Result<(), String> {
+pub fn remove_lock_file(path: String, session: Option<String>) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !is_lock_file(&p) {
         return Err(format!("not a lock file: {path}"));
     }
-    match std::fs::remove_file(&p) {
+    remove_own_lock(&p, session.as_deref())
+}
+
+/// The session a lock file of this app names (the text after "chem-illustrator:" in its fifth
+/// field, as src/keep/shared.ts parseLock reads it), or None for anyone else's lock.
+fn lock_session(text: &str) -> Option<&str> {
+    let is_space = |c: char| c.is_whitespace() || c == '\u{feff}';
+    let t = text.trim_end_matches(is_space);
+    let t = t.strip_suffix(';').unwrap_or(t);
+    let mut f = t.splitn(5, ',');
+    for _ in 0..4 {
+        f.next()?;
+    }
+    f.next()?.trim_matches(is_space).strip_prefix("chem-illustrator:")
+}
+
+fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
+    if let Some(s) = session {
+        match std::fs::read_to_string(p) {
+            Ok(text) if lock_session(&text) == Some(s) => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Could not read {}: {e}", p.display())),
+        }
+    }
+    match std::fs::remove_file(p) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Could not delete {path}: {e}")),
+        Err(e) => Err(format!("Could not delete {}: {e}", p.display())),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, names_a_holder, names_no_one, new_lock_file, new_lock_file_after};
+    use super::{is_lock_file, lock_session, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
+
+    #[test]
+    fn a_lock_is_removed_only_by_the_session_that_wrote_it() {
+        let dir = std::env::temp_dir().join(format!("ci-lock-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join(".~lock.Scheme 3.cdxml#");
+        assert_eq!(lock_session("Researcher,Researcher,Example Lab,30.11.2026 10:00,chem-illustrator:s1;\n"), Some("s1"));
+        assert_eq!(lock_session("Researcher,Researcher,Example Lab,30.11.2026 10:00,file:///x;"), None);
+        assert_eq!(lock_session("a,b;"), None);
+        // a colleague's lock swapped in by a sync tool stays, as does a LibreOffice one
+        let theirs = "Other,Other,Other Lab,30.11.2026 10:00,chem-illustrator:s2;";
+        std::fs::write(&lock, theirs).unwrap();
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), theirs);
+        std::fs::write(&lock, "Other,Other,Other Lab,30.11.2026 10:00,file:///x;").unwrap();
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        assert!(lock.exists());
+        // this session's own goes
+        std::fs::write(&lock, "Researcher,Researcher,Example Lab,30.11.2026 10:00,chem-illustrator:s1;").unwrap();
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        assert!(!lock.exists());
+        // gone already: nothing to do; no session given: removed as before
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        std::fs::write(&lock, theirs).unwrap();
+        remove_own_lock(&lock, None).unwrap();
+        assert!(!lock.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_second_opener_does_not_take_the_lock() {

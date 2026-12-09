@@ -226,14 +226,34 @@ export function parseLibrary(text: string | null | undefined): LibraryData {
   };
 }
 
-/** Whether a library file's text can be read (JSON holding an object), so that saving over it can't lose what it holds. */
-export function isLibraryText(text: string): boolean {
-  try {
-    const raw = JSON.parse(text) as unknown;
-    return !!raw && typeof raw === 'object' && !Array.isArray(raw);
-  } catch {
-    return false;
+/** The library file version this app reads and writes (parseLibrary keeps only what it knows of it). */
+const LIBRARY_VERSION = 1;
+
+/**
+ * Why a library file's text can't be saved over (merged with this computer's library and written
+ * again), or null when it can: it must be JSON holding a library of a version this app knows, as
+ * reading anything else would drop what it holds that the app doesn't know.
+ */
+export function libraryTextProblem(text: string): string | null {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return 'the file there is damaged, so it was left as it is'; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'the file there is damaged, so it was left as it is';
+  const o = raw as Record<string, unknown>;
+  if (o.version !== undefined && !(typeof o.version === 'number' && o.version <= LIBRARY_VERSION)) {
+    return 'the file there was saved by a newer version of Chemweave, so it was left as it is (update Chemweave to use it)';
   }
+  const lists = ['references', 'compounds', 'collections'];
+  if (lists.some((k) => o[k] !== undefined && !Array.isArray(o[k])) || (o.deleted !== undefined && (!o.deleted || typeof o.deleted !== 'object'))) {
+    return 'the file there is damaged, so it was left as it is';
+  }
+  // (an object with none of a library's parts is some other file, not an empty library)
+  if (Object.keys(o).length && o.version === undefined && !lists.some((k) => k in o)) return 'the file there is not a library, so it was left as it is';
+  return null;
+}
+
+/** Whether a library file's text can be read and saved over without losing what it holds (libraryTextProblem). */
+export function isLibraryText(text: string): boolean {
+  return libraryTextProblem(text) === null;
 }
 
 export function libraryText(lib: LibraryData): string {

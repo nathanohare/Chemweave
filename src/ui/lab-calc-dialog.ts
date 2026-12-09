@@ -143,7 +143,8 @@ export class LabCalculatorPane {
   private copyAllBtn!: HTMLButtonElement;
 
   private updateView!: () => void;
-  private applyMolMw!: (mw: number) => void;
+  /** Put a compound's molecular weight in both tabs (`other`: a different compound, so the density and molarity typed for the last one go). */
+  private applyMolMw!: (mw: number, other?: boolean) => void;
   private currentEntry!: () => Omit<CalcHistoryItem, 'id'> | null;
   private clearCurrent!: () => void;
   private focusFirst!: () => void;
@@ -335,8 +336,11 @@ export class LabCalculatorPane {
       return;
     }
     if (clean?.mw) {
+      // another compound: the density and solution molarity typed for the last one are not this one's
+      const was = this.activeMol;
+      const other = !!was.mw && (was.mw.toFixed(2) !== clean.mw.toFixed(2) || (was.label ?? '') !== (clean.label ?? ''));
       this.activeMol = { label: clean.label, mw: clean.mw, picture: clean.picture, fromCanvas: true };
-      this.applyMolMw(clean.mw);
+      this.applyMolMw(clean.mw, other);
     } else if (opening && !this.open) {
       // Opening fresh with no structure selected keeps any manual entry clear of a stale compound badge.
       this.activeMol = { ...(this.activeMol.mw ? { mw: this.activeMol.mw } : {}), fromCanvas: false };
@@ -399,8 +403,10 @@ export class LabCalculatorPane {
     this.freezeBtn.addEventListener('click', () => {
       this.frozen = !this.frozen;
       if (!this.frozen && this.latestCanvas?.mw) {
-        this.activeMol = { label: this.latestCanvas.label, mw: this.latestCanvas.mw, picture: this.latestCanvas.picture, fromCanvas: true };
-        this.applyMolMw(this.latestCanvas.mw);
+        const was = this.activeMol, now = this.latestCanvas;
+        const other = !!was.mw && (was.mw.toFixed(2) !== now.mw!.toFixed(2) || (was.label ?? '') !== (now.label ?? ''));
+        this.activeMol = { label: now.label, mw: now.mw, picture: now.picture, fromCanvas: true };
+        this.applyMolMw(now.mw!, other);
       }
       this.renderMolBar();
     });
@@ -736,6 +742,9 @@ export class LabCalculatorPane {
           const typedMw = read(mw);
           this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
           this.renderMolBar();
+          // (one compound in both tabs: Make a Solution's box follows)
+          sMw.input.value = mw.input.value;
+          solveSolution();
         }
         solveAmounts();
       });
@@ -832,6 +841,8 @@ export class LabCalculatorPane {
           const typedMw = read(sMw);
           this.activeMol = { ...(typedMw ? { mw: typedMw } : {}), fromCanvas: false };
           this.renderMolBar();
+          mw.input.value = sMw.input.value;
+          solveAmounts();
         }
         solveSolution();
       });
@@ -884,6 +895,8 @@ export class LabCalculatorPane {
       for (const [k, b] of dlSegBtns) b.classList.toggle('on', k === dlTarget);
       for (const [k, b] of Object.entries(dBoxes) as [DilutionKey, Box][]) {
         b.row.classList.toggle('calc-dl-target', this.look === 'guided' && k === dlTarget);
+        // (in Guided view the box to find is the answer: typing in it would be wiped by the next sum)
+        b.input.readOnly = this.look === 'guided' && k === dlTarget;
       }
     };
 
@@ -1005,10 +1018,11 @@ export class LabCalculatorPane {
       this.refreshSaveState();
     };
 
-    this.applyMolMw = (val: number) => {
+    this.applyMolMw = (val: number, other = false) => {
       const formatted = val.toFixed(2);
       mw.input.value = formatted;
       sMw.input.value = formatted;
+      if (other) { density.input.value = ''; molarity.input.value = ''; }
       solveAmounts();
       solveSolution();
     };

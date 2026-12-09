@@ -18877,7 +18877,7 @@ const labelTips = new LabelTooltip(async (tip) => {
   const pic = recordPicture(d, 3);
   if (!pic) return null;
   return pictureCanvas(d, pic, 72 * 1.4 * (window.devicePixelRatio || 1)).canvas;
-});
+}, () => JSON.stringify(editor.doc.style));
 
 function groupTipTarget(e: PointerEvent) {
   if (e.buttons) return null;

@@ -204,13 +204,39 @@ export async function readWithAi(prefs: AiPrefs, png: string): Promise<ReadResul
 }
 
 const count = (w: string, c: string) => w.split(c).length - 1;
+
+/** The JSON object that starts at the first "{" of `text`, to its matching "}" (null when it never closes). */
+function firstObject(text: string): string | null {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inString = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inString) {
+      if (c === '\\') i++;
+      else if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return text.slice(start, i + 1);
+  }
+  return null;
+}
+
+/** A note's text as JSON escapes it (\" \\ \/ \n \t), read by hand when the answer isn't JSON the parser takes. */
+function unescapeNote(s: string): string {
+  return s.replace(/\\(["\\/nt])/g, (_, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c));
+}
+
 /** JSON's control-character escapes, by the character they make. */
 const CONTROL: Record<string, string> = { '\n': 'n', '\t': 't', '\r': 'r', '\b': 'b', '\f': 'f' };
 
 /** The SMILES and note in a model's answer (JSON, perhaps in a code block or with words round it). */
 export function parseAiAnswer(text: string): { smiles: string; note: string } {
-  const json = /\{[\s\S]*\}/.exec(text)?.[0];
-  if (json) {
+  // the object that starts at the first brace (strings and their escaped quotes skipped, so a brace
+  // in the note doesn't end it), then everything to the last brace as before
+  const whole = /\{[\s\S]*\}/.exec(text)?.[0];
+  for (const json of new Set([firstObject(text), whole])) {
+    if (!json) continue;
     try {
       const o = JSON.parse(json) as { smiles?: unknown; note?: unknown };
       // a single backslash before n, t, r, b or f is JSON's control character, but in a SMILES it
@@ -219,11 +245,12 @@ export function parseAiAnswer(text: string): { smiles: string; note: string } {
       return { smiles, note: typeof o.note === 'string' ? o.note.trim() : '' };
     } catch { /* not JSON after all */ }
   }
-  // JSON the parser refuses, most often a stereo bond's backslash not doubled ("C/C=C\C")
-  const raw = /"smiles"\s*:\s*"([^"]*)"/.exec(text);
+  // JSON the parser refuses, most often a stereo bond's backslash not doubled ("C/C=C\C"): each
+  // value read up to its closing quote, an escaped quote (\") kept inside it
+  const raw = /"smiles"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text);
   if (raw) {
-    const note = /"note"\s*:\s*"([^"]*)"/.exec(text)?.[1] ?? '';
-    return { smiles: raw[1].replace(/\\\\/g, '\\').trim(), note: note.replace(/\\\\/g, '\\').trim() };
+    const note = /"note"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(text)?.[1] ?? '';
+    return { smiles: raw[1].replace(/\\(["\\])/g, '$1').trim(), note: unescapeNote(note).trim() };
   }
   // words round a SMILES: a word that only a SMILES would be (brackets, bonds, ring numbers, or
   // organic atoms only: CCO), never a plain English word ("The", "Here")

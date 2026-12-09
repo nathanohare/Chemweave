@@ -295,6 +295,9 @@ export class Recovery {
       const s = parseSession(await getText(this.store, `${FOLDER}/${e.name}/${MANIFEST}`));
       const last = s?.beat ?? e.modified;
       if (this.alive(s ?? { session: e.name, beat: last }, now, held)) continue; // still running (another window of the app)
+      // a list that can't be read (a read that failed this once, or a session that stopped before
+      // it wrote one) says nothing about the copies beside it: they stay until they are `days` old
+      if (!s && now - last <= days * 86_400_000 && (await this.store.list(`${FOLDER}/${e.name}`)).some((f) => f.name !== MANIFEST)) continue;
       if (!s || !s.tabs.length || now - last > days * 86_400_000) {
         await this.store.remove(`${FOLDER}/${e.name}`);
         continue;

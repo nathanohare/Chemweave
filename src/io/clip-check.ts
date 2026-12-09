@@ -223,20 +223,32 @@ const needs = (o: Obj, keys: string[]) => keys.every((k) => o[k] !== undefined);
 function soundTableShape(t: Obj): boolean {
   const { rows, cols } = t;
   if (!Array.isArray(rows) || !Array.isArray(cols) || !rows.length || !cols.length) return false;
-  if (!rows.every((row) => Array.isArray(row) && row.length === cols.length && row.every((c) => obj(c) && Array.isArray(c.runs)))) return false;
+  if (!rows.every((row) => Array.isArray(row) && row.length === cols.length && row.every((c) => obj(c) && runsSound(c.runs)))) return false;
   if (!(typeof t.head === 'number' && Number.isInteger(t.head) && t.head >= 0 && t.head <= rows.length)) return false;
   const within = (v: unknown, room: number) => v === undefined || (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= room);
   return (rows as Obj[][]).every((row, r) => row.every((c, k) => within(c.span, cols.length - k) && within(c.rowSpan, rows.length - r)));
 }
 
+/** Every run of a text an object with its text. */
+function runsSound(runs: unknown): boolean {
+  return Array.isArray(runs) && runs.every((r) => obj(r) && typeof r.text === 'string');
+}
+
 /** The fields the parts inside an object must have: a run its text, a pin its atoms and place, a frame its lists, a table its rows. */
-function inner(o: Obj): boolean {
-  for (const r of (o.runs ?? []) as Obj[]) if (!obj(r) || typeof r.text !== 'string') return false;
-  const pins = [o.pin, ...(obj(o.pin) && !('on' in o.pin) ? [o.pin.tail, o.pin.head] : [])].filter((p) => obj(p) && 'on' in p) as Obj[];
-  if (obj(o.pin) && !('on' in o.pin) && !('tail' in o.pin) && !('head' in o.pin) && Object.keys(o.pin).length) return false;
-  for (const p of pins) if (!needs(p, ['on', 'ref', 'at', 'hand', 'was'])) return false;
+function inner(o: Obj, kind: string): boolean {
+  if (!runsSound(o.runs ?? [])) return false;
+  // an arrow's pins are on its ends (each a whole pin, and at least one of them); anything else's is one pin
+  const pins = o.pin === undefined ? [] : kind === 'arrows' ? (obj(o.pin) ? [o.pin.tail, o.pin.head].filter((p) => p !== undefined) : [null]) : [o.pin];
+  if (o.pin !== undefined && !pins.length) return false;
+  for (const p of pins) if (!obj(p) || !needs(p, ['on', 'ref', 'at', 'hand', 'was'])) return false;
+  // an arrow's ends, and the points of its curve, each a place
+  if (kind === 'arrows') {
+    const place = (p: unknown) => obj(p) && num(p.x) && num(p.y);
+    if (!place(o.tail) || !place(o.head)) return false;
+    if (o.bez !== undefined && !(Array.isArray(o.bez) && o.bez.every(place))) return false;
+  }
   if (o.frame !== undefined && !(obj(o.frame) && needs(o.frame, ['atoms', 'captions', 'arrows', 'shapes']))) return false;
-  if (obj(o.text) && !Array.isArray(o.text.runs)) return false;
+  if (obj(o.text) && !(Array.isArray(o.text.runs) && runsSound(o.text.runs))) return false;
   if (obj(o.stereoLabel) && !needs(o.stereoLabel, ['text', 'dx', 'dy', 'size'])) return false;
   if (obj(o.numberLabel) && !needs(o.numberLabel, ['dx', 'dy', 'size'])) return false;
   if (obj(o.table) && !needs(o.table, ['cols', 'rows', 'head', 'lines'])) return false;
@@ -275,7 +287,7 @@ export function soundContents(c: unknown): Contents | null {
     const seen = new Set<unknown>();
     for (const o of v) {
       // (each object once: two with one id would be one object pasted twice)
-      if (!obj(o) || !needs(o, need) || seen.has(o.id) || !fits(o, spec, k, 0) || !inner(o)) return null;
+      if (!obj(o) || !needs(o, need) || seen.has(o.id) || !fits(o, spec, k, 0) || !inner(o, k)) return null;
       seen.add(o.id);
     }
     got[k] = v as Obj[];

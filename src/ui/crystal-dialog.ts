@@ -143,6 +143,11 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
       for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input[name=labelSize], select[name=labelPlace], input[name=labelGap], select[name=labelStyle], input[name=leaders], [data-act=labels]')) el.disabled = !v.labels;
+      atomControls(unavailable || !v.labels);
+    };
+    /** The atom list's boxes, All and None: unavailable with Atom labels off (they say which atoms are labeled, and where). */
+    const atomControls = (off: boolean) => {
+      for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.crystal-atom-list input, .crystal-atom-list select, [data-act=atoms-all], [data-act=atoms-none]')) control.disabled = off;
     };
     const read = () => {
       if (!spec) return;
@@ -164,6 +169,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
       for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input[name=labelSize], select[name=labelPlace], input[name=labelGap], select[name=labelStyle], input[name=leaders], [data-act=labels]')) el.disabled = !v.labels;
+      atomControls(!v.labels);
     };
 
     // ---- molecules and disorder parts shown
@@ -195,7 +201,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     };
 
     // ---- the atom list: label each atom or not, and where
-    const SIDES: [LabelPlace | '', string][] = [['', 'Default'], ['auto', 'Auto'], ['right', 'Right'], ['left', 'Left'], ['above', 'Above'], ['below', 'Below'], ['center', 'On atom']];
+    const SIDES: [LabelPlace | '', string][] = [['', 'Default'], ['auto', 'Auto'], ['open', 'Open side'], ['right', 'Right'], ['left', 'Left'], ['above', 'Above'], ['below', 'Below'], ['center', 'On atom']];
     let hot: string | null = null;
     const fillAtoms = () => {
       const list = $<HTMLElement>('.crystal-atom-list');
@@ -246,6 +252,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         row.addEventListener('pointerleave', () => { if (hot === a.label) { hot = null; draw(); } });
         list.append(row);
       }
+      atomControls(!s.view.labels);
     };
     /** All: every atom shown labelled (hydrogens too, when shown). None: no labels. */
     const setAllLabels = (on: boolean) => {
