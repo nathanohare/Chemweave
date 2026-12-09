@@ -781,7 +781,7 @@ export class Keeper {
     const key = versionKey(tab.ref, tab.name);
     const p = this.prefs;
     if (!key) {
-      await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close']);
+      await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
       return;
     }
     const list = await this.versions.list(key).catch(() => [] as Version[]);

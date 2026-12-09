@@ -5575,7 +5575,7 @@ export class DocumentMode {
     const here = f.box?.cell ? at.get(f.box.id) ?? ed.start : ed.start;
     const next = compounds.filter(([, off]) => off < here).length + 1;
     const got = await ask('Compound Number', [{
-      name: 'which', label: 'Compound', value: 'new',
+      name: 'which', label: 'Compound', value: 'new', compact: true,
       options: [{ value: 'new', label: `A new compound (${next})` }, ...options],
     }], {
       ok: 'Insert',

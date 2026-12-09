@@ -7,6 +7,8 @@ import { addInfo } from './info-tip';
 export interface Field {
   name: string;
   label: string;
+  /** Use a compact window when this is the only field. */
+  compact?: boolean;
   value: string;
   /** Text after the box, such as a unit. */
   unit?: string;
@@ -70,6 +72,7 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask';
+    if (fields.length === 1 && fields[0].compact) d.classList.add('ask-compact');
     const form = document.createElement('form');
     form.className = 'ask-form';
     form.noValidate = true;
