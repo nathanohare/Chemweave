@@ -3,6 +3,7 @@
 // window and the same way of following a link; what "a place in this file" means (a bookmark,
 // a slide, a cell) comes from the mode, through the LinkHost the app sets up.
 
+import { radioGroup } from './radio-keys';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 import { baseName, joinPath, sepOf, trimEndSep, windowsPath } from '../io/path-name';
@@ -214,6 +215,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const bar = document.createElement('div');
     bar.className = 'link-kinds';
     bar.setAttribute('role', 'radiogroup');
+    radioGroup(bar);
     bar.setAttribute('aria-label', 'Link to');
     const panes = new Map<LinkKind, HTMLElement>();
     const buttons = new Map<LinkKind, HTMLButtonElement>();

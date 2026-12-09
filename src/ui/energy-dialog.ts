@@ -39,6 +39,7 @@ import { qmBonds, skeletonMolfile } from '../chem/qm-bonds';
 import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
+import { nameFromField } from './rich-names';
 import { ask } from './ask';
 import { bindSizeInputs } from './size-units';
 import { isCellBlock } from './paste-cells';
@@ -204,6 +205,9 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     d.setAttribute('aria-label', 'Energy diagram');
     const form = document.createElement('form');
     form.method = 'dialog';
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Insert or Redraw without a word)
+    form.noValidate = true;
     form.innerHTML = `<div class="dlg-hero-head">
         <h2>${editing ? 'Edit Energy Diagram' : 'Energy Diagram'} <span class="energy-info" tabindex="0" role="img" aria-label="${HELP}" title="${HELP}"><svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg></span></h2>
         <label class="ask-row"${editing ? ' hidden' : ''}><span>Start from <span class="energy-info energy-blurb" tabindex="0" role="img"><svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><circle cx="7" cy="7" r="5.9"/><path d="M7 6.2v3.9" stroke-width="1.5" stroke-linecap="round"/><circle cx="7" cy="4.1" r=".85" fill="currentColor" stroke="none"/></svg></span></span><select name="preset"></select></label>
@@ -391,9 +395,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const nameOf = (el: Element | null, was: { label: string; rich?: LabelPart[] }): { label: string; rich?: LabelPart[] } => {
       const f = el ? fields.get(el) : undefined;
       if (!f) return was;
-      const parts = f.parts().map((p) => ({ ...p }));
-      if (parts.length) { parts[0].text = parts[0].text.replace(/^\s+/, ''); parts[parts.length - 1].text = parts[parts.length - 1].text.replace(/\s+$/, ''); }
-      return labelFromParts(parts.filter((p) => p.text));
+      return nameFromField(f);
     };
 
     bar.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });

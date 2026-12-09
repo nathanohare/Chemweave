@@ -3,7 +3,7 @@
 // the picture of a drawing shown to the assistant.
 
 import { readFile, stat } from 'node:fs/promises';
-import { OUT_FORMATS, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing } from './ops';
+import { OUT_FORMATS, formatOfName, isOutFormat, readDrawings, unreadNote, type OutFormat, type Drawing, type PagedInput } from './ops';
 import { picturePng, checkColor, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { recordPicture, type Picture } from '../render/picture';
@@ -105,6 +105,20 @@ export async function readInput(path: string): Promise<Uint8Array> {
   }
 }
 
+/**
+ * A file to read a page at a time: its size and times now (so a page of a file whose records are
+ * kept, unchanged since, needs no read) and a way to read it, as readInput does.
+ */
+export async function pagedInput(path: string): Promise<PagedInput> {
+  let st;
+  try {
+    st = await stat(path);
+  } catch (e) {
+    throw fileError(path, e);
+  }
+  return { stamp: `${st.size}:${st.mtimeMs}:${st.ctimeMs}:${st.ino}`, read: () => readInput(path) };
+}
+
 /** Says (as readInput does) when a file a tool will read isn't there, without reading it. */
 export async function needFile(path: string): Promise<void> {
   try {
@@ -136,7 +150,7 @@ export const indexGiven = (args: Args, key = 'index') => args[key] !== undefined
  */
 export async function recordAt(path: string, args: Args, key = 'index'): Promise<{ d: Drawing; i: number; total: number; notes: string[] }> {
   const i = indexArg(args, key);
-  const { drawings, unread, total, empty, notes } = await readDrawings(path, await readInput(path), { offset: i, limit: 1 });
+  const { drawings, unread, total, empty, notes } = await readDrawings(path, await pagedInput(path), { offset: i, limit: 1 });
   const d = drawings[0];
   // (with what the reader noted: what was left out of the drawing, and a Word or PowerPoint reader's notes)
   const left = unreadNote(path, { count: 0, which: [], ...(unread.partial ? { partial: unread.partial } : {}) });

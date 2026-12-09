@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { cssEscape, tickMenuItems } from './escape';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
 import { installFontGroups } from './font-group';
@@ -26,7 +27,7 @@ import { DEFAULT_TAB, offsetAt, placeAt, caretPos, selectionRects, wordAt } from
 import type { Rect } from '../geom';
 import { htmlToRich, richToHtml, richToPlain } from '../text/html';
 import { checkedOwn, type OwnCopy } from '../document/own-clip';
-import { isStructureText, pastedTable, tableHtml, tableTsv } from '../io/table-clip';
+import { isStructureText, pastedTable, rowsLeftOutNote, tableHtml, tableTsv } from '../io/table-clip';
 import { afterTyping, finishWord, leftAsWritten, typingPrefs, setTypingPrefs } from '../text/typing';
 import { findIssues, type CharLook, type Issue } from '../text/chemtext';
 import { loadSpeller, SPELLER_RETRY_MS, type Speller } from '../text/spelling';
@@ -151,6 +152,8 @@ export interface DocModeHost {
   editDiagram?(contents: Contents | null): Promise<Contents | null>;
   /** Put a drawing on the clipboard, for ChemDraw and Word. */
   copyDrawing(contents: Contents, style: DocStyle): Promise<string>;
+  /** copyDrawing, also saying whether the system clipboard took it (a browser may refuse): Cut deletes the figure only then. */
+  copyDrawingTold?(contents: Contents, style: DocStyle): Promise<{ message: string; onClipboard: boolean }>;
   /** Something other than a drawing was copied (so a paste elsewhere doesn't fall back on an old drawing). */
   copiedOther?(): void;
   /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves, turned and flipped as shown. */
@@ -2249,12 +2252,19 @@ export class DocumentMode {
         for (const r of sel.runs) if (r.obj !== undefined) add(r.obj);
         const clip: OwnCopy = { runs: sel.runs.map((r) => { if (!r.cmt) return r; const { cmt: _, ...rest } = r; return rest; }), paras: sel.paras, objects, references: [], from: this.docKey(f) };
         this.clipFigure = null;
-        void this.host.copyDrawing(o.contents, f.t.drawingStyle).then((m) => {
-          const stamp = this.host.lastCopyStamp?.() ?? 0;
+        const host = this.host;
+        const told = host.copyDrawingTold ? host.copyDrawingTold(o.contents, f.t.drawingStyle) : host.copyDrawing(o.contents, f.t.drawingStyle).then((message) => ({ message, onClipboard: true }));
+        void told.then(({ message, onClipboard }) => {
+          const stamp = host.lastCopyStamp?.() ?? 0;
           if (stamp) this.clipFigure = { stamp, clip };
-          this.host.flash(m);
-        }, (err) => this.host.flash('Could not copy: ' + String(err) + (cut ? ' Undo restores the figure.' : '')));
-        if (cut) ed.replaceSelection([], undefined, 'cut');
+          if (!cut) { host.flash(message); return; }
+          // Cut deletes the figure once the copy is made, and only when the clipboard took it and the
+          // figure is still the one picked, as it was (else it stays, and the message says why)
+          if (!onClipboard) { host.flash('Not cut: this browser would not put the figure on the clipboard, so it was left in place. Paste in this window still gives it.', 6000); return; }
+          if (this.file !== f || f.textEd !== ed || this.pickedObject() !== picked || f.t.objects[picked] !== o) { host.flash('Not cut: the figure or the selection changed while it was being copied, so it was left in place. Cut again to cut it as it is now.', 6000); return; }
+          ed.replaceSelection([], undefined, 'cut');
+          host.flash(message.replace(/^Copied/, 'Cut'));
+        }, (err) => host.flash('Could not copy: ' + String(err) + (cut ? ' The figure was left in place.' : '')));
         return;
       }
     }
@@ -2396,6 +2406,9 @@ export class DocumentMode {
         last = nextObjectId(f.t);
         this.insertTableObject({ ...t0, cols: t0.cols.map((w) => Math.floor(w * k * 100) / 100), lines: 'grid', head: 0, align: Array(t0.cols.length).fill('left') }, i ? null : 'Paste table', false);
       });
+      // (rows left out to stay within the paste's limits are said; review of PR #1085)
+      const cut = grids.map((g) => rowsLeftOutNote(g!)).filter(Boolean);
+      if (cut.length) this.host.flash(cut.join(' '), 10000);
       return;
     }
     const rich = h ? htmlToRich(h) : null;
@@ -2545,10 +2558,10 @@ export class DocumentMode {
     if (!f) return;
     const kind = f.view.kind;
     const set = (cmd: string, on: boolean) => {
-      for (const b of document.querySelectorAll<HTMLElement>(`[data-doc="${cmd}"]`)) if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(on));
+      for (const b of document.querySelectorAll<HTMLElement>(`[data-doc="${cssEscape(cmd)}"]`)) if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(on));
       // the menus' radio items; a button elsewhere that runs a command of the same name (Presentation's
       // View ▸ Outline View) is not this view's, and aria-checked is not allowed on a button
-      for (const b of document.querySelectorAll<HTMLElement>(`[data-cmd="${cmd}"]:is([role="menuitemradio"], [role="menuitemcheckbox"])`)) b.setAttribute('aria-checked', String(on));
+      tickMenuItems(document, { [cmd]: on }, ':is([role="menuitemradio"], [role="menuitemcheckbox"])');
     };
     for (const [cmd, k] of Object.entries(VIEW_COMMANDS)) set(cmd, k === kind);
     const pages = !continuous(kind) && kind !== 'read';
@@ -3140,7 +3153,8 @@ export class DocumentMode {
 
   private pointerDown(e: PointerEvent): void {
     const f = this.file;
-    if (!f || e.button !== 0) return;
+    // (not Control-click on a Mac, that system's right-click: its menu, not a caret or a selection drag)
+    if (!f || !dragPress(e)) return;
     // the scroll bars are part of the scrolling area: leave clicks on them alone
     const s = this.view.scroller;
     const r = s.getBoundingClientRect();
@@ -3712,7 +3726,7 @@ export class DocumentMode {
               ctx.setLineDash([]);
             }
             // tracing: the picture faintly where it was, under what is drawn
-            this.paintTrace(ctx, id, s * v.zoom, () => v.redraw());
+            this.paintTrace(ctx, id, s * v.zoom, this.redrawOf(v));
             paint(ctx);
             ctx.restore();
           },
@@ -5221,6 +5235,14 @@ export class DocumentMode {
     this.comments.update();
   }
 
+  /** Each window's redraw, made once, so a picture still loading redraws each window once when it has loaded. */
+  private redraws = new WeakMap<DocView, () => void>();
+  private redrawOf(v: DocView): () => void {
+    let f = this.redraws.get(v);
+    if (!f) { f = () => v.redraw(); this.redraws.set(v, f); }
+    return f;
+  }
+
   /** The picture a structure is drawn from, faintly where it was, while it is drawn with Trace on (ctx in the drawing's points, `px` pixels to the point). */
   private paintTrace(ctx: CanvasRenderingContext2D, id: number, px: number, again: () => void): void {
     const o = this.file?.t.objects[id];
@@ -6523,7 +6545,7 @@ export class DocumentMode {
     const para = ed.currentPara();
     const st = f.box ? styleOf(f.t, {}) : styleOf(f.t, para);
     const press = (cmd: string, on: boolean) => {
-      for (const b of this.ribbon.querySelectorAll<HTMLElement>(`[data-doc="${cmd}"]`)) { if (b instanceof HTMLInputElement) b.checked = on; else b.setAttribute('aria-pressed', String(on)); }
+      for (const b of this.ribbon.querySelectorAll<HTMLElement>(`[data-doc="${cssEscape(cmd)}"]`)) { if (b instanceof HTMLInputElement) b.checked = on; else b.setAttribute('aria-pressed', String(on)); }
     };
     press('doc-bold', !!s.bold);
     press('doc-italic', !!s.italic);

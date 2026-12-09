@@ -34,8 +34,21 @@ export function tracePixels(data: Uint8ClampedArray, tint: TraceTint, opacity: n
   }
 }
 
-/** The pictures loaded for tracing, by their source (a document's pictures are drawn often while tracing). */
-const loaded = new Map<string, HTMLImageElement>();
+/** A short digest of a whole picture source (two 32-bit FNV-1a hashes, differently seeded, and its length). */
+function sourceHash(src: string): string {
+  let a = 0x811c9dc5, b = 0x01000193 ^ src.length;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src.charCodeAt(i);
+    a = Math.imul(a ^ ch, 0x01000193);
+    b = Math.imul(b ^ ch, 0x5bd1e995);
+  }
+  return `${src.length}:${(a >>> 0).toString(36)}:${(b >>> 0).toString(36)}`;
+}
+
+/** The pictures loaded for tracing, by their source, each with its digest, made once (a document's
+ *  pictures are drawn often while tracing). */
+const loaded = new Map<string, { img: HTMLImageElement; hash: string; ready: Set<() => void> }>();
+/** The tracings made, by the picture's digest, the crop, the look and the size. */
 const made = new Map<string, HTMLCanvasElement>();
 
 /**
@@ -45,20 +58,27 @@ const made = new Map<string, HTMLCanvasElement>();
 export function traceImage(src: string, crop: { l: number; t: number; r: number; b: number } | undefined, look: TraceLook, w: number, h: number, ready: () => void): HTMLCanvasElement | null {
   const W = Math.max(1, Math.min(4096, Math.round(w))), H = Math.max(1, Math.min(4096, Math.round(h)));
   const c = crop ?? { l: 0, t: 0, r: 0, b: 0 };
-  const key = `${src.length}:${src.slice(-64)}|${c.l},${c.t},${c.r},${c.b}|${look.tint}|${look.opacity}|${W}x${H}`;
-  const have = made.get(key);
-  if (have) return have;
-  let img = loaded.get(src);
-  if (!img) {
+  let entry = loaded.get(src);
+  if (!entry) {
     const show = showableSrc(src);
     if (!show) return null;
-    img = new Image();
-    img.onload = () => ready();
-    img.src = show;
-    loaded.set(src, img);
+    const im = new Image();
+    const e = { img: im, hash: sourceHash(src), ready: new Set<() => void>() };
+    // (one load callback per picture: it calls each redraw asked for while the picture decoded
+    // once, however many times each was asked for (every window of the document showing it
+    // redraws), then lets them go)
+    im.onload = () => { const all = [...e.ready]; e.ready.clear(); for (const f of all) f(); };
+    im.src = show;
+    entry = e;
+    loaded.set(src, entry);
     if (loaded.size > 24) loaded.delete(loaded.keys().next().value!);
   }
-  if (!img.complete || !img.naturalWidth) { if (img.complete) return null; img.addEventListener('load', () => ready(), { once: true }); return null; }
+  // (the key holds a digest of the whole picture, so two pictures alike at the end are never mixed up)
+  const key = `${entry.hash}|${c.l},${c.t},${c.r},${c.b}|${look.tint}|${look.opacity}|${W}x${H}`;
+  const have = made.get(key);
+  if (have) return have;
+  const img = entry.img;
+  if (!img.complete || !img.naturalWidth) { if (!img.complete) entry.ready.add(ready); return null; }
   const out = document.createElement('canvas');
   out.width = W;
   out.height = H;

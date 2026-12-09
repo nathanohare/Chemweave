@@ -10,7 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -334,6 +334,11 @@ export function calcParts(c: LabCalc, r: FragmentResult, b: Bench): string[] {
   return labCalc(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
 }
 
+/** Why calcParts gives nothing for a compound, in a few words. */
+export function calcEmptyWhy(c: LabCalc, r: FragmentResult, b: Bench): string {
+  return labCalcEmptyWhy(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
+}
+
 const BENCH_TIPS: Record<string, string> = {
   density: 'Estimated by Girolami\'s method (J. Chem. Educ. 1994, 71, 962), typical error 0.05 g/mL',
   bp: 'Estimated by Joback–Reid group contributions; typical error 10–25 °C',
@@ -355,8 +360,8 @@ function propertyCell(key: string, r: FragmentResult): { value: string; plain: s
   if (!p || p.countsOnly) return null;
   const num = (v: number, d: number) => { const t = v.toFixed(d).replace('-', '−'); return { value: t, plain: t }; };
   switch (key) {
-    case 'clogp': return { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
-    case 'molref': return { ...num(p.mr, 2), title: 'Wildman–Crippen molar refractivity' };
+    case 'clogp': return p.clogp === null ? null : { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
+    case 'molref': return p.mr === null ? null : { ...num(p.mr, 2), title: 'Wildman–Crippen molar refractivity' };
     case 'tpsa': return { value: `${p.tpsa.toFixed(1)} Å²`, plain: `${p.tpsa.toFixed(1)} Å²`, title: 'Topological polar surface area (Ertl)' };
     case 'hbd': return { ...num(p.hbd, 0), title: 'OH and NH hydrogens (Lipinski)' };
     case 'hba': return { ...num(p.hba, 0), title: 'N and O atoms (Lipinski)' };
@@ -515,8 +520,9 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const c = calcOf(prefs, key);
         if (!c || core) return '';
         const parts = calcParts(c, r, bench);
-        const why = !parts.length ? (c.unit === 'uL' || c.unit === 'mL' ? 'Needs a density' : '') : '';
-        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Settings ▸ Analysis)');
+        const why0 = parts.length ? '' : calcEmptyWhy(c, r, bench);
+        const why = why0.charAt(0).toUpperCase() + why0.slice(1);
+        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Edit ▸ Settings ▸ Analysis)');
       }
     }
   };
@@ -595,8 +601,8 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
   return `<details class="props"><summary>Properties</summary><table>
-      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp.toFixed(2).replace('-', '−')}</td></tr>
-      <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr.toFixed(2)}</td></tr>
+      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp === null ? '<span class="muted">—</span>' : p.clogp.toFixed(2).replace('-', '−')}</td></tr>
+      <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr === null ? '<span class="muted">—</span>' : p.mr.toFixed(2)}</td></tr>
       <tr><th title="Topological polar surface area (Ertl), Å²">tPSA</th><td>${p.tpsa.toFixed(1)} Å²</td></tr>
       <tr><th title="OH and NH hydrogens (Lipinski)">H-bond donors</th><td>${p.hbd}</td></tr>
       <tr><th title="N and O atoms (Lipinski)">H-bond acceptors</th><td>${p.hba}</td></tr>

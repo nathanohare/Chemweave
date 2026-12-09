@@ -3,7 +3,7 @@
 // are single lines; larger coupled groups are split into clusters that fit the quality setting's
 // size limit, with the couplings between clusters kept to first order.
 
-import { MULT_OPTS, isVinylCH2, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
+import { MULT_OPTS, isVinylCH2, multiplet, partnerCount, predictCouplings, protonGroups, protonPartners, type JGraph, type ProtonGroup } from './coupling';
 import { lorentzian, mergeLines, transitions, type LineList } from './spin';
 import type { ProtonJ } from './karplus';
 
@@ -149,9 +149,8 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     // a CH2 with a predicted gap: its two protons each at its own shift (as the table's two rows),
     // in the fast simulation too; proton 0 the downfield one
     // (the group's mean gap, as the table takes it, so the plot and the rows agree)
-    const gaps = gr.atoms.map((a) => gap[a]);
-    const d = gaps.every((x) => x !== undefined) ? gaps.reduce((t, x) => t + x, 0) / gaps.length : 0;
-    const apart = split.has(rep) && d >= MIN_GAP && g.atoms[rep].h === 2;
+    const d = split.has(rep) ? ch2Gap(g, gr.atoms, gap) : 0;
+    const apart = d > 0;
     const at = (k: number) => (apart ? gr.shift + (k === 0 ? 1 : -1) * d / 2 : gr.shift) * sf;
     if (isVinylCH2(g, cs, rep, same)) {
       // (proton 0, the downfield one, is the one trans to the CH: see `alkene` above)
@@ -177,10 +176,37 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
     }
     push(firstOrder(gr.shift * sf, partners, n, width));
   };
+  // The groups as the table lists them: a CH2 drawn at two shifts is two groups, one per proton
+  // (the downfield one first), each with its own multiplet, so the plot's tips, labels and signal
+  // steps have one signal per row
+  // (each with lines drawn for it: a group the plot draws nothing for gets no tip or label)
+  const shownGroups = (drawn: ProtonGroup[]): ProtonGroup[] => drawn.flatMap((gr): ProtonGroup[] => {
+    const rep = gr.atoms[0], same = new Set(gr.atoms);
+    // (split as the table splits its row: the same test, ch2Gap)
+    const d = split.has(rep) ? ch2Gap(g, gr.atoms, gap) : 0;
+    if (!d) return [gr];
+    const vinyl = isVinylCH2(g, cs, rep, same);
+    const own = (k: 0 | 1): ProtonGroup => {
+      const shift = gr.shift + (k === 0 ? 1 : -1) * d / 2, pair = k === 0 ? 'hi' as const : 'lo' as const;
+      let ps: [number, number][];
+      if (vinyl) ps = protonPartners(g, cs, rep, same, k === 0 ? 'trans' : 'cis');
+      else {
+        ps = protonPartners(g, cs, rep, same);
+        // (an sp3 CH2 with no geminal coupling of its own takes the usual one, as the table does)
+        if (!cs.some((c) => c.a === rep && c.b === rep) && g.atoms[rep].el === 'C' && !g.bonds.some((b) => (b.u === rep || b.v === rep) && b.o === 2)) ps.push([GEM_SP3, 1]);
+      }
+      const m = multiplet(ps, MULT_OPTS.merge, MULT_OPTS.min);
+      // (a multiplet stays one, as the table keeps it)
+      const mult = !vinyl && gr.mult === 'm' ? 'm' : m.mult;
+      return { atoms: gr.atoms, shift, n: gr.n / 2, mult, j: mult === 'm' ? [] : m.j, reach: m.reach, pair };
+    };
+    return [own(0), own(1)];
+  });
   if (cap <= 1) {
     // fast: each group as its first-order multiplet
-    for (const gr of groups) if (!gr.atoms.some(isF)) firstOrderGroup(gr);
-    return { sf, lines: sorted(HZ, INT, W, sf), groups };
+    const drawn = groups.filter((gr) => !gr.atoms.some(isF));
+    for (const gr of drawn) firstOrderGroup(gr);
+    return { sf, lines: sorted(HZ, INT, W, sf), groups: shownGroups(drawn) };
   }
   // The resolved CH2 shifts extend the displayed multiplet beyond the coupling width alone.
   for (const gr of groups) {
@@ -352,7 +378,7 @@ export function predictSpectrum(g: JGraph, h1: number[], codes: string[], sf = 4
       for (const a of atoms) { const gr = groups.find((x) => x.atoms.includes(a)); if (gr) firstOrderGroup(gr, g.atoms[a].h); }
     }
   }
-  return { sf, lines: sorted(HZ, INT, W, sf), groups };
+  return { sf, lines: sorted(HZ, INT, W, sf), groups: shownGroups(groups) };
 }
 
 function sorted(hz: number[], int: number[], w: number[], sf: number): LineList {
@@ -368,6 +394,21 @@ export function sampleSpectrum(s: PredictedSpectrum, hi: number, lo: number, n: 
 /** Smallest predicted gap (ppm) between a CH2's two protons that is used (shown as two rows, and
  *  simulated as two shifts). */
 export const MIN_GAP = 0.02;
+
+/**
+ * The gap, ppm, a CH2's two protons are drawn and listed apart by (0: drawn and listed as one): a
+ * carbon with two hydrogens whose atoms all have a predicted gap, their mean at least MIN_GAP.
+ * The NMR table's rows (nmr-panel.ts splitRows) and the spectrum's groups both split by it, so
+ * the plot's tips, labels and signal steps have one signal per row.
+ */
+export function ch2Gap(g: { atoms: { el: string; h: number }[] }, atoms: number[], gap: Record<number, number>): number {
+  const a = g.atoms[atoms[0]];
+  if (!a || a.el !== 'C' || a.h !== 2) return 0;
+  const ds = atoms.map((x) => gap[x]);
+  if (!ds.every((x) => x !== undefined)) return 0;
+  const d = ds.reduce((t, x) => t + x, 0) / ds.length;
+  return d >= MIN_GAP ? d : 0;
+}
 
 /** The predicted CH2 gaps (ppm by atom) the simulation takes, from the predicted shifts. */
 export function predictedGaps(g: JGraph, shifts: { atom: number; h1gap?: number }[], h1: number[]): Record<number, number> {

@@ -2,6 +2,8 @@
 // (drawings, slides, sheets, documents and designs), so a figure set keeps the same colours.
 // They are kept with the settings, not in any one file.
 
+import { cutAt } from './feedback';
+
 export interface Palette {
   name: string;
   /** Colours as #rrggbb, lower case, in the order shown. */
@@ -36,7 +38,7 @@ export function parsePalettes(raw: unknown): Palette[] {
   for (const p of raw) {
     if (!p || typeof p !== 'object') continue;
     const r = p as Record<string, unknown>;
-    const name = typeof r.name === 'string' && r.name.trim() ? americanName(r.name.trim().slice(0, 60)) : `Palette ${out.length + 1}`;
+    const name = typeof r.name === 'string' && r.name.trim() ? americanName(cutAt(r.name.trim(), 60)) : `Palette ${out.length + 1}`;
     const colors = Array.isArray(r.colors) ? r.colors.map(cleanColour).filter((c): c is string => !!c).slice(0, PALETTE_MAX) : [];
     out.push({ name, colors });
     if (out.length >= PALETTES_MAX) break;

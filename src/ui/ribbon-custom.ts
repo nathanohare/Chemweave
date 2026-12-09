@@ -3,8 +3,10 @@
 // or hidden, with groups of your own holding the commands you choose. Kept with the settings;
 // the ribbons in the page are rearranged to match when the program starts and on each change.
 
+import { cutAt } from '../feedback';
 import { commandIcon } from './command-icons';
 import { topMenuEntry } from './context-menu';
+import { cmdSel, cssEscape } from './escape';
 
 /** What is changed in one ribbon. Groups are named "g:<name>" (the ribbon's) or "own:<id>" (yours). */
 export interface RibbonPrefs {
@@ -30,27 +32,35 @@ export type RibbonsPrefs = Record<string, RibbonPrefs>;
 export const RIBBON_IDS = ['slides', 'doc', 'sheet', 'design', 'si'] as const;
 /**
  * The kinds of command a ribbon button carries, each the data attribute that names it: "cmd" is a
- * menu command (data-cmd), "sh" a Spreadsheet one, "doc" a Document one; SI Project mode's buttons
+ * menu command (data-cmd), "sh" a Spreadsheet one, "doc" a Document one, "sl-fmt" a Presentation or
+ * Design text format (Bold, Grow Font); SI Project mode's buttons
  * carry data-si, or data-si-<kind> for the commands of a page or a contextual tab.
  */
-const ITEM_KINDS = ['cmd', 'sh', 'doc', 'si', 'si-para', 'si-pv', 'si-tbl', 'si-place', 'si-fig', 'si-figplace', 'si-attach', 'si-xray', 'si-ms', 'si-dash', 'si-spectrum', 'si-scheme', 'si-fmt', 'si-font', 'si-paint', 'si-paste-menu'] as const;
+const ITEM_KINDS = ['cmd', 'sh', 'doc', 'sl-fmt', 'si', 'si-para', 'si-pv', 'si-tbl', 'si-place', 'si-fig', 'si-figplace', 'si-attach', 'si-xray', 'si-ms', 'si-dash', 'si-spectrum', 'si-scheme', 'si-fmt', 'si-font', 'si-paint', 'si-paste-menu'] as const;
 /** (SI kinds only) the key of a button whose attribute is there with no value, as Format Painter's */
 const BARE = '_';
 const NAME = /^[\w-]{1,60}$/;
 const GROUP = /^(?:g:[\w-]{1,60}|own:[a-z0-9]{1,16})$/;
 // (the kinds as ITEM_KINDS lists them; tests/si-ribbon-custom.test.ts checks the two agree)
-const ITEM = /^(?:cmd|sh|doc|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
-const GROUP_ITEM = /^g:[\w-]{1,60} (?:cmd|sh|doc|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
+const ITEM = /^(?:cmd|sh|doc|sl-fmt|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
+const GROUP_ITEM = /^g:[\w-]{1,60} (?:cmd|sh|doc|sl-fmt|si|si-para|si-pv|si-tbl|si-place|si-fig|si-figplace|si-attach|si-xray|si-ms|si-dash|si-spectrum|si-scheme|si-fmt|si-font|si-paint|si-paste-menu):[^\s"'<>`]{1,80}$/;
 /** (for the test that ITEM, GROUP_ITEM and ITEM_KINDS list the same kinds) */
 export const ITEM_PATTERNS = { kinds: ITEM_KINDS, item: ITEM, groupItem: GROUP_ITEM };
 /** Every button that runs a command a ribbon can be customized with (see itemKey). */
+/** The most commands a group of your own holds (more are dropped when the settings are read, so none can be added past it). */
+export const OWN_GROUP_MAX = 60;
+/** Said when a command is added to a group of your own that is full. */
+export const OWN_GROUP_FULL = `This group is full: it holds ${OWN_GROUP_MAX} commands at most. Take one out first, or make a New Group.`;
+/** Whether a group of your own holding `items` has room for one more command. */
+export const ownGroupRoom = (items: readonly string[]): boolean => items.length < OWN_GROUP_MAX;
+
 export const ITEM_BUTTONS = ITEM_KINDS.map((k) => `button[data-${k}]`).join(', ');
 const camel = (k: string): string => k.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
 
 const strings = (v: unknown, ok: RegExp, max = 200): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ok.test(x)))].slice(0, max) : []);
 const names = (v: unknown, ok: RegExp): Record<string, string> => {
   const out: Record<string, string> = {};
-  if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, t] of Object.entries(v as Record<string, unknown>)) if (ok.test(k) && typeof t === 'string' && t.trim()) out[k] = t.trim().slice(0, 40);
+  if (v && typeof v === 'object' && !Array.isArray(v)) for (const [k, t] of Object.entries(v as Record<string, unknown>)) if (ok.test(k) && typeof t === 'string' && t.trim()) out[k] = cutAt(t.trim(), 40);
   return out;
 };
 
@@ -88,7 +98,7 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       for (const [id, g] of Object.entries(v.own as Record<string, unknown>)) {
         if (!/^[a-z0-9]{1,16}$/.test(id) || !g || typeof g !== 'object') continue;
         const { title, items } = g as Record<string, unknown>;
-        own[id] = { title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 40) : 'My Commands', items: strings(items, ITEM, 60) };
+        own[id] = { title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 40) : 'My Commands', items: strings(items, ITEM, OWN_GROUP_MAX) };
       }
       if (Object.keys(own).length) p.own = own;
     }
@@ -273,6 +283,16 @@ export interface OwnGroupHooks {
   run(cmd: string): void;
 }
 
+/**
+ * Run a menu command from a button of your own, or say why not: the reason the mode gives when it
+ * has one (Nothing to paste.), else that it isn't available here when the command doesn't run.
+ */
+export function runOrSay(cmd: string, h: { why(cmd: string): string | null | undefined; run(cmd: string): boolean; label(cmd: string): string; flash(msg: string): void }): void {
+  const why = h.why(cmd);
+  if (why) { h.flash(why); return; }
+  if (!h.run(cmd)) h.flash(`${h.label(cmd)} isn't available here.`);
+}
+
 /** A button for a command in a group of your own: a copy of the ribbon's own, or one made from the menus. */
 export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): HTMLElement | null {
   const [kind, ...rest] = key.split(':');
@@ -294,13 +314,44 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
     b.append(label);
     b.title = label;
   } else return null;
+  // a Presentation text format's copy starts plain: its ribbon sets its pressed and grayed state
+  // as it does the button's (a copy keeping the button's would keep it until the next change)
+  if (kind === 'sl-fmt') {
+    b.removeAttribute('aria-disabled');
+    b.removeAttribute('aria-pressed');
+    b.classList.remove('on');
+  }
   // menu commands run here (the ribbons' own buttons run through each ribbon)
   if (kind === 'cmd') {
     b.removeAttribute('data-cmd');
+    // (the copy is not grayed with the button it was copied from: with no data-cmd, nothing would
+    // give it back when the command can run again; the command says why when it can't)
+    b.removeAttribute('disabled');
+    b.removeAttribute('aria-disabled');
+    if (b.dataset.cantRun !== undefined) {
+      const tip = b.dataset.canRunTitle ?? '';
+      delete b.dataset.cantRun;
+      delete b.dataset.canRunTitle;
+      if (tip) b.title = tip; else b.removeAttribute('title');
+    }
     b.dataset.ownCmd = name;
     b.addEventListener('click', (e) => { e.stopPropagation(); hooks.run(name); });
   }
   return b;
+}
+
+/**
+ * Where a ribbon command's drop-down opens: under the button just pressed when it runs the command
+ * (a copy in a group of your own, which has no data-cmd, included), else under a button for it
+ * that is showing, else under the tabs of the ribbon showing. Null when no ribbon is showing.
+ */
+export function dropAnchorFor(cmd: string, pressed: Element | null, also = ''): HTMLElement | null {
+  const shows = (x: Element | null): x is HTMLElement => x instanceof HTMLElement && x.isConnected && !!x.offsetParent;
+  // (`also`: the other buttons that run it, as a Document ribbon's data-doc button and its copies)
+  const sel = `${cmdSel(cmd)}, [data-own-cmd="${cssEscape(cmd)}"]${also ? `, ${also}` : ''}`;
+  if (shows(pressed) && pressed.matches(sel)) return pressed;
+  const b = [...document.querySelectorAll<HTMLElement>(sel)].find(shows);
+  return b ?? [...document.querySelectorAll<HTMLElement>('.ribbon .rb-tabs')].find(shows) ?? null;
 }
 
 /** A group of your own, as the ribbon shows it: its buttons in columns of three, its name under them. */
@@ -381,4 +432,25 @@ export function applyRibbon(info: RibbonInfo, p: RibbonPrefs = {}, hooks: OwnGro
   // a hidden tab that was open gives way to the first one showing
   const open = buttons.find((b) => b.getAttribute('aria-selected') === 'true');
   if (open?.classList.contains('rb-user-hidden')) buttons.find((b) => !b.hidden && !b.classList.contains('rb-user-hidden'))?.click();
+}
+
+/**
+ * Keep the copies of ribbon buttons in groups of your own pressed as their buttons are (Selection
+ * Pane, Hide Slide): whatever sets a button's aria-pressed sets its copies' too, so the many places
+ * that update a command's button need not know of the copies. Watches `root` until disconnected.
+ */
+export function mirrorPressed(root: Node = document.body): MutationObserver {
+  const mo = new MutationObserver((records) => {
+    for (const r of records) {
+      const cmd = (r.target as HTMLElement).dataset?.cmd;
+      if (!cmd) continue;
+      const v = (r.target as HTMLElement).getAttribute('aria-pressed');
+      for (const c of document.querySelectorAll<HTMLElement>(`[data-own-cmd="${cssEscape(cmd)}"]`)) {
+        if (v === null) c.removeAttribute('aria-pressed');
+        else if (c.getAttribute('aria-pressed') !== v) c.setAttribute('aria-pressed', v);
+      }
+    }
+  });
+  mo.observe(root, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
+  return mo;
 }

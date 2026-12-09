@@ -12,6 +12,7 @@
 import type { Vec, Rect } from '../geom';
 import type { Shape } from '../model';
 import { inkId } from '../design/geo';
+import { dragPress } from './drag-press';
 
 export type InkTool = 'arrow' | 'laser' | 'pen' | 'highlighter' | 'eraser';
 
@@ -226,7 +227,8 @@ export class ShowInk {
   }
 
   private down(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    // (the main button only, and not Control-click on a Mac, that system's right-click)
+    if (!dragPress(e)) return;
     e.preventDefault();
     e.stopPropagation();
     this.overlay.setPointerCapture?.(e.pointerId);

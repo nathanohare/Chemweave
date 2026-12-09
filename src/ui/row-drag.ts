@@ -3,13 +3,16 @@
 // moves it there. Pointer events rather than the browser's drag and drop, which the desktop app
 // takes for dropping files.
 
+import { dragPress } from './drag-press';
+
 /**
  * Start dragging `row`, one of `rows()` (in order down the page), from a press on its grip. On
  * letting go, `drop(from, to)` gets its old place and the place it goes (both in that list, `to`
  * counted before the row is taken out); a press that doesn't move does nothing.
  */
 export function dragRow(e: PointerEvent, row: HTMLElement, rows: () => HTMLElement[], drop: (from: number, to: number) => void): void {
-  if (e.button !== 0) return;
+  // (the main button only: Control-click on a Mac is its right-click)
+  if (!dragPress(e)) return;
   e.preventDefault();
   const grip = e.currentTarget as HTMLElement | null;
   grip?.setPointerCapture?.(e.pointerId);

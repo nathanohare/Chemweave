@@ -3,6 +3,7 @@
 // and units; the lab calculations; what the ribbon's Analysis box shows; and what Attach
 // Descriptors writes under a structure.
 
+import { cutAt } from '../feedback';
 import { newCalc, type LabCalc, type CalcUnit } from './bench';
 
 /** A row of the panel. Rows of the table and the sections under it (isotope pattern, properties…) share one order. */
@@ -95,7 +96,7 @@ function parseCalc(v: unknown): LabCalc | null {
   const o = v as Record<string, unknown>;
   if (typeof o.id !== 'string' || !o.id) return null;
   const c = newCalc(o.id);
-  if (typeof o.name === 'string') c.name = o.name.slice(0, 40);
+  if (typeof o.name === 'string') c.name = cutAt(o.name, 40);
   if (typeof o.amount === 'number' && o.amount > 0 && isFinite(o.amount)) c.amount = o.amount;
   if (UNITS.includes(o.unit as CalcUnit)) c.unit = o.unit as CalcUnit;
   if (typeof o.scale === 'number' && o.scale > 0 && isFinite(o.scale)) c.scale = o.scale;
@@ -160,7 +161,7 @@ export function parseAnalysisPrefs(v: unknown): AnalysisPrefs {
       if (!isDesc(x?.key, out.calcs) || list.some((y) => y.key === x.key)) continue;
       // a line saved without its decimal places takes the line's own default (4 for m/z), not 2
       const def = DEFAULT_ANALYSIS.descriptors.find((d) => d.key === x.key)?.dp;
-      list.push({ key: x.key, on: x.on === true, label: typeof x.label === 'string' ? x.label.slice(0, 40) : DESC_LABELS[x.key] ?? '', dp: x.dp === null || (x.dp === undefined && def === null) ? null : dp(x.dp, def ?? 2) });
+      list.push({ key: x.key, on: x.on === true, label: typeof x.label === 'string' ? cutAt(x.label, 40) : DESC_LABELS[x.key] ?? '', dp: x.dp === null || (x.dp === undefined && def === null) ? null : dp(x.dp, def ?? 2) });
     }
     // lines added to the program since: after the default line before them
     DEFAULT_ANALYSIS.descriptors.forEach((d, i) => {

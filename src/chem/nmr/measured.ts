@@ -43,7 +43,17 @@ export function hasStereoisomers(g: EnvGraph): boolean {
   // or a hydrogen or one other group at a ring fusion (9-methyldecalin, a steroid's angular methyl).
   // A fusion atom is one of two bonded atoms that both have three ring bonds (the bond the two rings
   // share); the bridgeheads of a bridged ring (norbornane, bicyclo[2.2.2]octane, adamantane) are not
-  // bonded to each other and are held in one configuration by the bridge, so they don't count
+  // bonded to each other and are held in one configuration by the bridge, so they don't count.
+  // In a cage (cubane, prismane, dodecahedrane) neighbours with three ring bonds are
+  // bonded too, but every atom is held in one configuration. The rule used: an atom with three
+  // ring bonds is fused at a neighbour with three ring bonds unless its other two ring neighbours
+  // are joined, avoiding both, by a path of at most four bonds (in a cage, the rest of a face of
+  // three to six atoms: one bond in prismane, two in cubane, three in dodecahedrane). Across a
+  // fusion that path goes round a whole ring of at least five atoms besides the shared bond
+  // (decalin, hydrindane, a steroid), so is longer. Perhydrophenalene's central atom does have
+  // such a path, four bonds round a six-membered ring, so it does not count as fused at its
+  // neighbours; but each of those neighbours is fused at the central atom, and they give its
+  // cis and trans isomers
   const multiple = new Set<number>();
   g.bonds.forEach((b) => { if (b.o > 1) { multiple.add(b.u); multiple.add(b.v); } });
   const root = g.atoms.map((_, i) => i);
@@ -51,6 +61,28 @@ export function hasStereoisomers(g: EnvGraph): boolean {
   const ringBond = new Map<string, boolean>();
   g.bonds.forEach((b, i) => { ringBond.set(`${b.u},${b.v}`, ri.bond[i] > 0); ringBond.set(`${b.v},${b.u}`, ri.bond[i] > 0); if (ri.bond[i] > 0) root[find(b.u)] = find(b.v); });
   const ringDegree = (i: number) => nb[i].filter((n) => ringBond.get(`${i},${n}`)).length;
+  // whether ring atoms a and b are joined by a path of at most `most` ring bonds that avoids i and n
+  const nearBy = (a: number, b: number, i: number, n: number, most: number): boolean => {
+    let front = [a];
+    const seenP = new Set([a, i, n]);
+    for (let d = 0; d < most && front.length; d++) {
+      const next: number[] = [];
+      for (const x of front) for (const y of nb[x]) {
+        if (seenP.has(y) || !ringBond.get(`${x},${y}`)) continue;
+        if (y === b) return true;
+        seenP.add(y);
+        next.push(y);
+      }
+      front = next;
+    }
+    return false;
+  };
+  // i and its neighbour n, both with three ring bonds, at a ring fusion (not a cage's corner)
+  const fusedAt = (i: number, n: number): boolean => {
+    if (ringDegree(n) !== 3) return false;
+    const [a, b] = nb[i].filter((x) => x !== n && ringBond.get(`${i},${x}`));
+    return !nearBy(a, b, i, n, 4);
+  };
   const seen = new Set<number>();
   for (let i = 0; i < g.atoms.length; i++) {
     const a = g.atoms[i];
@@ -58,7 +90,7 @@ export function hasStereoisomers(g: EnvGraph): boolean {
     const inRing = ringDegree(i);
     const off = nb[i].filter((n) => !ringBond.get(`${i},${n}`)).map((n) => cls[n]);
     if (a.h) off.push('H');
-    if (!((inRing === 2 && off.length === 2 && off[0] !== off[1]) || (inRing === 3 && off.length === 1 && nb[i].some((n) => ringBond.get(`${i},${n}`) && ringDegree(n) === 3)))) continue;
+    if (!((inRing === 2 && off.length === 2 && off[0] !== off[1]) || (inRing === 3 && off.length === 1 && nb[i].some((n) => ringBond.get(`${i},${n}`) && fusedAt(i, n))))) continue;
     if (seen.has(find(i))) return true;
     seen.add(find(i));
   }

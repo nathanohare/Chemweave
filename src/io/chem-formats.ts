@@ -34,6 +34,8 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, 
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
 import { placeSpecies, readSpecies } from '../chem/species';
+import { v2000Counts, v2000Lines } from '../chem/engine-guard';
+import { withoutDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
 import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
@@ -242,8 +244,17 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
   // written here (the header's program field): every abbreviation group in it is a label drawn here
   const ours = OUR_HEADER.test(lines[start + 1] ?? '');
   if (/V3000/.test(counts)) return v3000At(lines, start + 4, lines[start]?.trim(), keepSup, ours);
-  const na = parseInt(counts.slice(0, 3), 10), nb = parseInt(counts.slice(3, 6), 10);
-  if (!Number.isFinite(na) || !Number.isFinite(nb) || na < 0) return null;
+  // (counts read as every reader reads them, v2000Counts: a bond count that isn't a whole number
+  // reads the bond lines there are, as the engine's guard does)
+  const na = parseInt(counts.slice(0, 3), 10);
+  const c = v2000Counts(counts);
+  if (!c || !Number.isFinite(na) || na < 0) return null;
+  // (with a damaged bond count, an atom count that isn't a plain whole number, 2.5 or 1e2, is read
+  // differently by each reader: not read at all; review of PR #1085)
+  if (c.bonds === null && !/^ *\d+ *$/.test(counts.slice(0, 3))) return null;
+  const guess = c.bonds === null ? v2000Lines(lines, start) : null;
+  // (the bond lines there are, those skipped for naming an atom past the count among them)
+  const nb = c.bonds ?? (guess ? guess.bonds.length + guess.skipped : 0);
   const atoms: FAtom[] = [];
   const vals = new Map<number, number>();
   // (the atoms given a mass by the atom block's mass difference)
@@ -815,7 +826,9 @@ export function readRxnFile(text: string): FScene | null {
 
 function parseXml(text: string): Document | null {
   try {
-    const doc = new DOMParser().parseFromString(text, 'application/xml');
+    // (its DOCTYPE cut out, and one declaring entities refused, as the other XML readers do: an
+    // entity swelling into a huge text would hang the app)
+    const doc = new DOMParser().parseFromString(withoutDoctype(text), 'application/xml');
     if (doc.getElementsByTagName('parsererror').length) return null;
     return doc;
   } catch {
@@ -1960,7 +1973,7 @@ function absFlag(m: FMol): boolean {
 
 /** What a format with no multicentre bond says of the hapto and variable attachment bonds left out. */
 /** The note for quadruple bonds, which molfiles (and so these files) can't hold. */
-const quadrupleNote = (n: number | undefined) => (n ? ['quadruple bonds written as single bonds (the file has no quadruple bond)'] : []);
+export const quadrupleNote = (n: number | undefined): string[] => (n ? ['quadruple bonds written as single bonds (the file has no quadruple bond)'] : []);
 /** The note for ionic and partial bonds, which molfiles (and so these files) can't hold: naming only the kinds left out. */
 const ionicPartialNote = (got: { ionicLeft?: number; partialLeft?: number }) => {
   const kinds = [got.ionicLeft ? 'ionic' : '', got.partialLeft ? 'partial' : ''].filter((k) => k);

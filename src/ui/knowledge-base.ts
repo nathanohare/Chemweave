@@ -71,6 +71,23 @@ function withSigma(text: string): DocumentFragment | string {
 }
 
 /**
+ * Text with a minus sign for each hyphen before a number that is a sign ("-94.3", "(-0.17)",
+ * "< -1", "≈-2", "ca. -40") or an exponent's ("1.2e-5"), not a range ("5-10"), a CAS RN
+ * ("64-17-5") or a name's hyphen ("(-)-menthol").
+ */
+const signed = (text: string): string => text.replace(/(^|[\s(~<>=:;,/≈≤≥])-(?=\.?\d)/g, '$1−').replace(/(\d[eE])-(?=\d)/g, '$1−');
+
+/**
+ * A text cell with minus signs for its negative numbers when it reads as a number or numbers
+ * ("-94.3", "-0.17", "~-2", "-1.7 (approx.)", "ca. -40"): the solvents', Hammett and pKa tables keep their
+ * values as text. Other text (a name, a CAS RN) is left as it is.
+ */
+export function minusSigns(text: string): string {
+  // (after a word or two first, "ca. -40" or "approx. -1.7", too)
+  return /^(?:[A-Za-z]{1,8}\.?\s+){0,2}[~<>≈≤≥(]?\s*-?\.?\d/.test(text.trim()) ? signed(text) : text;
+}
+
+/**
  * A cell's text with its abbreviations explained. A short list cell (multiplicities "sept, s")
  * is explained piece by piece, so a lone "s" or "t" gets its tooltip there and nowhere else.
  */
@@ -129,7 +146,8 @@ export interface KnowledgeBaseHost {
   keepDamaged?(text: string): Promise<string>;
   /** A text file the user picks (CSV or tab-separated), or null. */
   pickTable(): Promise<{ name: string; text: string } | null>;
-  copyText(text: string): Promise<void>;
+  /** Copy text; false when the clipboard couldn't be used (the host has said so). */
+  copyText(text: string): Promise<boolean | void>;
   openUrl(url: string): void;
   /** PubChem's compound number for a CAS number (the big tables carry no CAS numbers). */
   cidForCas?(cas: string): Promise<number | null>;
@@ -259,6 +277,9 @@ export class KnowledgeBaseWindow {
     d.addEventListener('keydown', (e) => {
       e.stopPropagation();
       if (e.key === 'Escape' && this.structurePop) { e.preventDefault(); this.hideStructurePop(); }
+      // (Esc on a button of the Draw window, Clear or Cancel, closes that window, as its own Esc does,
+      // not the Knowledge Base; pressed anywhere else, as in the search box, it does what it did before)
+      else if (e.key === 'Escape' && this.drawWin?.isConnected && this.drawWin.contains(e.target as Node) && this.host.drawing) { e.preventDefault(); this.host.drawing.finish(false); }
       else if (e.key === 'Escape' && !this.sources.hidden) { e.preventDefault(); this.sources.hidden = true; this.sourcesBtn.setAttribute('aria-expanded', 'false'); }
     });
     // a structure card never outlives the pointer resting on its name: a click, a dropdown or a key
@@ -1020,14 +1041,14 @@ export class KnowledgeBaseWindow {
       if (t.pictureSize) td.style.width = td.style.minWidth = `${t.pictureSize}px`;
       return td;
     }
-    // (a negative number shows a minus sign, not a hyphen; it is copied as a plain number)
-    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(v, !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
+    // (a negative number shows a minus sign, not a hyphen, also one kept as text such as "-94.3"; it is copied as written)
+    if (v !== null && v !== undefined && v !== '') td.append(typeof v === 'number' ? String(v).replace(/^-/, '−') : c.key === 'atom' ? v : cellExplained(minusSigns(v), !!c.narrow, c.key === 'nucleus')); // atom labels (H2, C3) are not formulas
     // the source's own words on the value (a pressure, "decomposes", a value given in °F) behind an "i"
     if (c.note) td.classList.add('kb-has-notes');
     if (c.estimate && m.row[c.estimate]) td.classList.add('kb-est');
     const note = c.note ? m.row[c.note] : null;
     // (shown with minus signs for negative values, S27; searched as the source wrote it)
-    if (typeof note === 'string' && note) td.append(infoIcon(note.replace(/(^|[\s(~<>=:;,/])-(?=\d)/g, '$1−'), 'kb-cell-info'));
+    if (typeof note === 'string' && note) td.append(infoIcon(signed(note), 'kb-cell-info'));
     if (c.key === 'name' && t.structure) this.structureOnHover(td, () => t.structure!(m.row));
     return td;
   }
@@ -1149,7 +1170,7 @@ export class KnowledgeBaseWindow {
       : t.groupInline ? inlineGroups(t, sorted, () => false).filter((x): x is RowMatch => 'row' in x)
       : groupRows(t, sorted).flatMap((g) => g.rows);
     const order = (columns: KbColumn[], part?: string) => this.shownColumns({ ...t, columns, parts: undefined }, columns, layoutId(t, part)).filter((c) => c !== LOOK_UP);
-    await this.host.copyText(tableTsv(t, rows, order));
+    if (await this.host.copyText(tableTsv(t, rows, order)) === false) return;
     this.host.flash(`Copied ${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}: paste into a sheet or a table.`);
   }
 

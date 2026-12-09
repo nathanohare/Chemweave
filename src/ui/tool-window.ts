@@ -3,6 +3,7 @@
 // Clicking or dragging over cells fills the last range box that had the focus (Excel's RefEdit),
 // with absolute references ($A$1:$B$9), and the sheet's name when the cells are on another sheet.
 
+import { dragPress } from './drag-press';
 import { addInfo } from './info-tip';
 import type { Range } from '../sheet/refs';
 import { colName, quoteSheet } from '../sheet/refs';
@@ -86,7 +87,7 @@ export class ToolWindow {
     // the window can be moved by its title
     h.addEventListener('pointerdown', (e) => {
       // (the main button only: a right-click on the title doesn't carry the window along)
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };

@@ -191,6 +191,8 @@ interface State {
   said: boolean;
   known: Known | null;
   closed: boolean;
+  /** Closed with its unsaved changes thrown away: no snapshot is made of them, not even one waiting its turn. */
+  discard: boolean;
 }
 
 const STRENGTH: Record<SnapshotWhy, number> = { timer: 0, close: 1, manual: 2 };
@@ -203,6 +205,12 @@ export class SnapshotKeeper {
   /** Spectrum pages drawn for a snapshot, by the PDF's bytes and how many pages, with their size (oldest first). */
   private pages = new Map<string, { got: PagePicture[]; chars: number }>();
   private pageChars = 0;
+  /**
+   * Where projects closed without their changes left a snapshot that may be behind what was saved
+   * (saved changes were waiting for the timer): their snapshot is made again once they are next
+   * opened, from what was saved, as the project then reads it.
+   */
+  private dueOnOpen = new Set<string>();
 
   constructor(private host: SnapshotHost, readonly every = SNAPSHOT_EVERY_MS) {}
 
@@ -236,7 +244,7 @@ export class SnapshotKeeper {
   private state(p: SiProject): State {
     let s = this.states.get(p);
     if (!s) {
-      s = { gen: 0, done: 0, timer: null, waiting: null, want: 'timer', running: null, runningGen: 0, said: false, known: null, closed: false };
+      s = { gen: 0, done: 0, timer: null, waiting: null, want: 'timer', running: null, runningGen: 0, said: false, known: null, closed: false, discard: false };
       this.states.set(p, s);
     }
     return s;
@@ -246,8 +254,10 @@ export class SnapshotKeeper {
   async opened(p: SiProject): Promise<void> {
     const s = this.state(p);
     if (p.readOnly) return;
+    const where = snapshotFolder(p).where;
+    const due = this.dueOnOpen.delete(where);
     const there = await snapshotFolder(p).exists(snapshotDocxName(p.title)).catch(() => true);
-    if (!there && s.gen === s.done) { s.gen++; this.arm(p, s); }
+    if ((!there || due) && s.gen === s.done) { s.gen++; this.arm(p, s); }
   }
 
   /** The project changed (a step of its history ended, or was undone or redone). */
@@ -288,6 +298,7 @@ export class SnapshotKeeper {
   private async make(p: SiProject, s: State): Promise<SnapshotOutcome> {
     const why = s.want;
     s.waiting = null;
+    if (s.discard) return 'up-to-date';
     if (p.readOnly) return 'read-only';
     if (s.gen === s.done) {
       if (why !== 'manual') return 'up-to-date';
@@ -341,13 +352,24 @@ export class SnapshotKeeper {
     return out;
   }
 
-  /** The project is closing: its snapshot is made if it changed since the last one; then it is forgotten. */
-  async closing(p: SiProject): Promise<SnapshotOutcome> {
+  /**
+   * The project is closing: its snapshot is made if it changed since the last one; then it is
+   * forgotten. `keep` false: its unsaved changes were thrown away (Don't Save, Reload Project), so
+   * no snapshot of them is made (one already being made finishes); when the snapshot was behind
+   * (changes saved before them may not be in it), it is made again when the project next opens.
+   */
+  async closing(p: SiProject, keep = true): Promise<SnapshotOutcome> {
     const s = this.states.get(p);
     if (!s) return 'up-to-date';
     s.closed = true;
     if (s.timer) { clearTimeout(s.timer); s.timer = null; }
     try {
+      if (!keep) {
+        s.discard = true;
+        if (s.running) await s.running.catch(() => {});
+        if (s.gen !== s.done && !p.readOnly) this.dueOnOpen.add(snapshotFolder(p).where);
+        return 'up-to-date';
+      }
       return s.gen !== s.done || s.waiting || s.running ? await this.snapshot(p, 'close') : 'up-to-date';
     } finally {
       if (this.states.get(p) === s) this.states.delete(p);
@@ -356,13 +378,16 @@ export class SnapshotKeeper {
     }
   }
 
-  /** The app is quitting: each project's snapshot, waited for at most `ms` (what isn't done by then is left). */
-  async closingAll(ps: SiProject[], ms: number): Promise<void> {
-    const todo = ps.filter((p) => this.isChanged(p) && !p.readOnly);
+  /**
+   * The app is quitting: each project's snapshot, waited for at most `ms` (what isn't done by then
+   * is left); none of a project whose changes were thrown away (`keep` false for it: Don't Save).
+   */
+  async closingAll(ps: SiProject[], ms: number, keep: (p: SiProject) => boolean = () => true): Promise<void> {
+    const todo = ps.filter((p) => this.isChanged(p) && !p.readOnly && keep(p));
     if (todo.length) this.host.flash(`Saving the Word snapshot${todo.length === 1 ? '' : 's'} of the SI project${todo.length === 1 ? '' : 's'}…`, ms);
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
-      Promise.all(ps.map((p) => this.closing(p).catch(() => 'failed'))),
+      Promise.all(ps.map((p) => this.closing(p, keep(p)).catch(() => 'failed'))),
       new Promise((r) => { timer = setTimeout(r, ms); }),
     ]);
     clearTimeout(timer);

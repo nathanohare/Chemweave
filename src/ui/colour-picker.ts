@@ -41,6 +41,8 @@ function paint(el: HTMLElement, colour: string | undefined): void {
 
 let open: HTMLElement | null = null;
 let owner: HTMLElement | null = null;
+/** The windows that close the palette when they close. */
+const closesPalettes = new WeakSet<Element>();
 
 function closePalette(): void {
   // forget it before taking it out: taking it out blurs the colour box inside it, which can
@@ -93,8 +95,15 @@ function openPalette(btn: HTMLElement, doc: Doc, value: string | undefined, on: 
 
   pop.append(autoBtn, grid, paletteRows(value, pick, closePalette), more);
   // a modal dialog sits above the page, so a menu opened from inside one must live in that dialog to be seen
-  const host = btn.closest('dialog') ?? document.body;
-  host.append(pop);
+  const dlg = btn.closest('dialog');
+  (dlg ?? document.body).append(pop);
+  // a window closed with the palette open (Esc, a keyboard shortcut) takes the palette with it, so
+  // the next click on the button opens it again rather than closing a palette no one can see
+  // (heard once per window, however often the palette opens in it)
+  if (dlg && !closesPalettes.has(dlg)) {
+    closesPalettes.add(dlg);
+    dlg.addEventListener('close', () => { if (open && dlg.contains(open)) closePalette(); });
+  }
   const r = btn.getBoundingClientRect();
   const w = pop.offsetWidth;
   pop.style.left = `${Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w))}px`;
@@ -107,5 +116,6 @@ function openPalette(btn: HTMLElement, doc: Doc, value: string | undefined, on: 
     if (!pop.contains(e.target as Node) && e.target !== btn && !btn.contains(e.target as Node)) closePalette();
   };
   document.addEventListener('pointerdown', away, true);
-  pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); closePalette(); btn.focus(); } });
+  // (Esc puts the palette away, not a window it was opened in: the dialog's own cancel is stopped too)
+  pop.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePalette(); btn.focus(); } });
 }

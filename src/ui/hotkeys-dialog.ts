@@ -25,6 +25,12 @@ export interface HotkeysOptions {
 
 interface Recording { ctx: KeyContext; action: string; button: HTMLButtonElement }
 
+/**
+ * The action each row of the table stands for, kept beside the row rather than in its attributes:
+ * a label key's action holds the label typed ("label OTBS"), which stays out of the page.
+ */
+const ROW_ACTION = new WeakMap<Element, string>();
+
 export class HotkeysDialog {
   private d: HTMLDialogElement;
   private body: HTMLDivElement;
@@ -49,6 +55,8 @@ export class HotkeysDialog {
     const d = (this.d = document.createElement('dialog'));
     d.className = 'hotkeys';
     d.setAttribute('aria-label', 'Keyboard Shortcuts');
+    // every change is kept as it is made (Close takes nothing back): a click outside just closes it
+    d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
       <div class="hk-head">
         <h2>Keyboard Shortcuts</h2>
@@ -351,14 +359,15 @@ export class HotkeysDialog {
     this.body.scrollTop = scroll;
     this.applyFilter();
     if (keep) {
-      const btn = this.body.querySelector<HTMLButtonElement>(`section[data-ctx="${keep.ctx}"] tr[data-action="${CSS.escape(keep.action)}"] button.hk-add`);
+      const row = [...this.body.querySelectorAll<HTMLTableRowElement>(`section[data-ctx="${keep.ctx}"] tr`)].find((tr) => ROW_ACTION.get(tr) === keep.action);
+      const btn = row?.querySelector<HTMLButtonElement>('button.hk-add');
       if (btn) { this.recording = { ...keep, button: btn }; btn.textContent = 'Press a key…'; btn.classList.add('recording'); }
     }
   }
 
   private row(ctx: KeyContext, action: string): HTMLTableRowElement {
     const tr = document.createElement('tr');
-    tr.dataset.action = action;
+    ROW_ACTION.set(tr, action);
     const changed = !keymap.actionIsDefault(ctx, action);
     if (changed) tr.className = 'changed';
     const name = tr.insertCell();
@@ -421,7 +430,7 @@ export class HotkeysDialog {
       for (const tr of sec.querySelectorAll<HTMLTableRowElement>('tr')) {
         let hit = !q;
         if (q) {
-          const keys = keymap.keysFor(ctx, tr.dataset.action!);
+          const keys = keymap.keysFor(ctx, ROW_ACTION.get(tr) ?? '');
           // one character is a key ("k", "F"); longer text also matches names
           hit = keys.includes(q) || (q.length > 1 && (tr.cells[0].textContent!.toLowerCase().includes(lower)
             || keys.some((k) => displayChord(k, this.opts.mac).toLowerCase() === lower)));
@@ -449,7 +458,8 @@ export class HotkeysDialog {
       this.startRecording(ctx, `label ${text}`, btn);
       return;
     }
-    const action = btn.closest<HTMLTableRowElement>('tr')?.dataset.action;
+    const tr = btn.closest<HTMLTableRowElement>('tr');
+    const action = tr ? ROW_ACTION.get(tr) : undefined;
     if (!action) return;
     if (btn.classList.contains('hk-add')) {
       if (this.recording?.button === btn) this.stopRecording('Canceled: no key changed.');

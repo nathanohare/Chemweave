@@ -133,6 +133,8 @@ export function makeCombo(input: HTMLInputElement): void {
       e.preventDefault();
     } else if (e.key === 'Escape' && open?.input === input) {
       close();
+      // (only the list closes: not the window it is in, whose cancel Esc would otherwise start)
+      e.preventDefault();
       e.stopPropagation();
     } else if (e.key === 'Enter' || e.key === 'Tab') close();
   });
