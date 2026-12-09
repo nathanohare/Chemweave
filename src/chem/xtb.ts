@@ -4,7 +4,7 @@
 // Energies come back in hartree and are kept in kcal/mol, like MMFF's, and the conformers are
 // ranked again, as the order often changes.
 
-import { distinctRefined, type Conformer, type Model3d } from './model3d-build';
+import type { Conformer, Model3d } from './model3d-build';
 import { withPopulations } from './conformer-rank';
 import { chargeAndMultiplicity, xyzFile } from './qm-input';
 
@@ -81,7 +81,9 @@ export async function refineWithXtb(m: Model3d, opts: XtbOptions, run: XtbRunner
   // search's RMSD after fitting, its mirror image, or with equivalent atoms swapped, the search's own
   // test) are one conformer, listed once with its lowest energy and its degeneracy kept, so its
   // population isn't counted twice
-  const kept = opts.opt ? distinctRefined(m, out) : out;
+  // (the model builder is loaded only when needed: importing it here pulls the 3-D engine into the
+  // main bundle, where the build's import analysis cannot read it)
+  const kept = opts.opt ? (await import('./model3d-build')).distinctRefined(m, out) : out;
   return { ...m, conformers: opts.opt ? kept : withPopulations(kept), method: `GFN2-xTB${opts.solvent ? ` (ALPB ${opts.solvent})` : ''}${opts.opt ? '' : ' single points'}` };
 }
 
