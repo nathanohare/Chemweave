@@ -39,6 +39,7 @@ import {
   type MoSpec,
 } from '../design/mo';
 import { newDSplitPlate, newPlate, type PlateData } from '../design/plates';
+import { radioArrowKeys, rovingTabStop } from './radio-keys';
 
 export interface MoDiatomicPreset {
   id: string;
@@ -311,8 +312,8 @@ export function askDSplit(
         const v = b.dataset.spin as 'low' | 'high';
         b.disabled = !matters;
         b.setAttribute('aria-checked', String(matters && drawn === v));
-        b.tabIndex = matters && (drawn === v || (!drawn && v === ds.spin)) ? 0 : -1;
       }
+      rovingTabStop(spinBtns, spinBtns.find((b) => b.dataset.spin === (drawn || ds.spin)));
       const grp = spinBtns[0]?.parentElement;
       if (grp) grp.title = matters ? '' : `High and low spin fill these levels the same way for d${supText(`^{${ds.d}}`)}`;
     };
@@ -445,16 +446,8 @@ export function askDSplit(
         syncWarn();
         redraw();
       });
-      b.addEventListener('keydown', (e) => {
-        if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
-        e.preventDefault();
-        const next = spinBtns.find((other) => other !== b && !other.disabled);
-        if (next) {
-          next.click();
-          next.focus();
-        }
-      });
     }
+    if (spinBtns[0]?.parentElement) radioArrowKeys(spinBtns[0].parentElement, () => spinBtns);
 
     deltaInp.addEventListener('input', () => {
       spec = setDSplit(spec, { label: deltaMarkup(deltaInp.value) });

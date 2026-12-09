@@ -86,6 +86,7 @@ import type { Rect, Vec } from './geom';
 import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf } from './chem/engine-down';
+import { mapNotes } from './morph/atom-map-note';
 import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
@@ -3147,7 +3148,7 @@ async function newmanProjection(bondId: number | null, frontId: number | null, e
     list: (rev, method, progress) => w.list(rev, method, progress),
     drawn: (rev) => w.drawn(rev),
     paint: (choice, conf, canvas, kind) => paintNewmanPreview(newmanData(w, choice, conf, front, back, old?.look, kind, srcDoc), canvas, kind === 'sawhorse' ? old?.mark?.color ?? newmanPrefs.markColor : undefined),
-    stop: () => { w.end(); model3d.stop(); stopXtb(); },
+    stop: (running) => { w.end(); if (running) { model3d.stop(); stopXtb(); } },
     ...(!old && (activePreset || canPick) ? {
       presets: {
         list: NEWMAN_PRESETS,
@@ -5320,16 +5321,7 @@ async function mapAtomsCommand(): Promise<void> {
   });
   editor.changed();
   // (atoms followed through the scheme: one map number each; numbers no longer run from 1 when one step is mapped again)
-  const top = new Set(res.numbers.values()).size;
-  const notes = [
-    `Mapped ${top} atom${top === 1 ? '' : 's'} across ${res.steps} step${res.steps === 1 ? '' : 's'}`,
-    `${res.made.length} bond${res.made.length === 1 ? '' : 's'} made, ${res.broken.length} broken`,
-    res.unmatched ? `${res.unmatched} product atom${res.unmatched === 1 ? ' has' : 's have'} no starting-material atom (from a reagent?)` : '',
-    kept.keptNumbers ? `${kept.keptNumbers} atom number${kept.keptNumbers === 1 ? ' you added was' : 's you added were'} kept` : '',
-    kept.keptColours ? `${kept.keptColours} highlight${kept.keptColours === 1 ? ' you added was' : 's you added were'} kept` : '',
-    ...res.errors.map((e) => `Pairs saved in Animate Reaction omitted: ${e}`),
-  ].filter(Boolean);
-  flash(notes.join('. ') + '.', 8000);
+  flash(mapNotes(res, kept), 8000);
 }
 
 /**

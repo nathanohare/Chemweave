@@ -367,9 +367,17 @@ export class Renderer {
     if (rects.length) this.dropTiles(doc, rects);
   }
 
-  /** The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`. */
+  /**
+   * The boxes of the highlights with effects that reach any of these atoms (see invalidate), added to `rects`:
+   * as they are now and as they were last painted, so a highlight that lost the atom (switched off on
+   * it, or moved to another color) still has the rest of its old area painted again. The old and new
+   * box of one highlight go in as one. A change that reaches no such highlight looks at no highlight.
+   */
   private wholeFxRects(doc: Doc, touched: ReadonlySet<number>, rects: Rect[]): void {
     const fx = (hl: HighlightStyle | undefined) => needsFx(fullStyle(hl));
+    const was = this.paintedFx.get(doc);
+    let hitOld = false;
+    if (was?.ids.size) for (const id of touched) if (was.ids.has(id)) { hitOld = true; break; }
     let any = false;
     for (const id of touched) {
       const a = doc.atoms.get(id);
@@ -377,17 +385,60 @@ export class Renderer {
       for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid); if (b?.highlight && fx(b.hl)) { any = true; break; } }
       if (any) break;
     }
-    if (!any) return;
-    for (const g of this.wholeHighlights(doc).values()) {
+    if (!any && !hitOld) return;
+    const boxes = new Map<string, Rect>();
+    if (hitOld && was) {
+      const gone = this.fxBoxes(was.groups, touched, boxes);
+      // (their tiles are painted again, which puts them back as they are then)
+      for (const k of gone) was.groups.delete(k);
+      was.ids = new Set([...was.groups.values()].flatMap((g) => groupIds(g.group)));
+    }
+    if (any) this.fxBoxes(new Map([...this.wholeHighlights(doc)].map(([k, g]) => [k, { key: k, group: g }])), touched, boxes);
+    rects.push(...boxes.values());
+  }
+
+  /**
+   * The boxes of these highlights with effects that reach any of `touched`, merged into `boxes` by the
+   * highlight's own key (its color, look and size); returns the keys in `groups` of those reached.
+   */
+  private fxBoxes(groups: ReadonlyMap<string, { key: string; group: HighlightGroup }>, touched: ReadonlySet<number>, boxes: Map<string, Rect>): string[] {
+    const hit: string[] = [];
+    for (const [k, { key, group: g }] of groups) {
       if (!needsFx(g.style)) continue;
       if (!g.atoms.some((a) => touched.has(a.id)) && !g.lit.some((b) => touched.has(b.a1) || touched.has(b.a2))) continue;
+      hit.push(k);
       let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
       const take = (p: Vec) => { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); };
       for (const a of g.atoms) take(a);
       for (const [p, q] of g.bonds) { take(p); take(q); }
-      if (x1 <= x2) rects.push({ x1, y1, x2, y2 });
+      if (x1 > x2) continue;
+      const o = boxes.get(key);
+      boxes.set(key, o ? { x1: Math.min(o.x1, x1), y1: Math.min(o.y1, y1), x2: Math.max(o.x2, x2), y2: Math.max(o.y2, y2) } : { x1, y1, x2, y2 });
     }
+    return hit;
   }
+
+  /**
+   * The highlights with effects as they were last painted, by layer and key, with the ids of the atoms
+   * they cover (and the ends of their bonds), so that a change to one of those atoms finds them (see
+   * wholeFxRects) and a change to any other atom looks at none.
+   */
+  private paintedFx = new WeakMap<Doc, { groups: Map<string, { key: string; group: HighlightGroup }>; ids: Set<number> }>();
+  /** A number for each layer whose highlights were painted on their own (see paintedFx). */
+  private layerTags = new WeakMap<ReadonlySet<number>, number>();
+
+  /** Note a highlight with effects as painted (see paintedFx). */
+  private notePainted(doc: Doc, key: string, g: HighlightGroup, layer?: ReadonlySet<number>): void {
+    let rec = this.paintedFx.get(doc);
+    if (!rec) this.paintedFx.set(doc, (rec = { groups: new Map(), ids: new Set() }));
+    let tag = 0;
+    if (layer) { tag = this.layerTags.get(layer) ?? 0; if (!tag) this.layerTags.set(layer, (tag = ++this.layerCount)); }
+    const k = tag + '|' + key;
+    if (rec.groups.get(k)?.group === g) return;
+    rec.groups.set(k, { key, group: g });
+    for (const id of groupIds(g)) rec.ids.add(id);
+  }
+  private layerCount = 0;
 
   /** The font list atom labels are set in (after useStyle). */
   labelFontStack(): string {
@@ -1152,15 +1203,17 @@ export class Renderer {
           // underlined by hand (Ctrl+U on part of the label)
           if (r.underline) ctx.fillRect(a.x + r.dx, a.y + r.dy + r.size * 0.12, ctx.measureText(r.text).width, Math.max(0.5, r.size * 0.06));
         }
-      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge) {
-        // (a labelled carbon whose label is being typed shows its charge in the label, not beside a bare carbon)
+      } else if (!info.layout && a.charge && a.z === 6 && !a.hideCharge && a.id !== this.hiddenLabel) {
+        // (a carbon whose label is being typed, bare or labelled, shows no charge of its own beside the box)
         curFont = this.drawCarbonCharge(ctx, doc, a);
       }
-      if (a.hDot && !info.layout) this.drawHDot(ctx, doc, a);
-      if (a.radical) this.drawRadicalDots(ctx, doc, a, info);
-      if (a.showNumber && a.atomNumber) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
-      if (hasAttachDiamond(a)) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
-      if (a.attach === 'Star') this.drawAttachStar(ctx, doc, a);
+      // (nor its H dot, radical dots, atom number or attachment mark, which sit beside the label and so under or by the box)
+      const typing = a.id === this.hiddenLabel;
+      if (a.hDot && !info.layout && !typing) this.drawHDot(ctx, doc, a);
+      if (a.radical && !typing) this.drawRadicalDots(ctx, doc, a, info);
+      if (a.showNumber && a.atomNumber && !typing) curFont = this.drawAtomNumber(ctx, doc, a, curFont);
+      if (hasAttachDiamond(a) && !typing) curFont = this.drawAttachDiamond(ctx, doc, a, curFont);
+      if (a.attach === 'Star' && !typing) this.drawAttachStar(ctx, doc, a);
       if (checks?.forAtom(a)) warns.push(this.warningBox(doc, a, info));
     }
     curFont = this.drawStereoLabels(ctx, doc, atoms, bondSet, curFont);
@@ -2537,7 +2590,10 @@ export class Renderer {
     const groups = [...near].map(([k, g]) => {
       if (!needsFx(g.style)) return g;
       whole ??= this.wholeHighlights(doc, layer);
-      return whole.get(k) ?? g;
+      const got = whole.get(k) ?? g;
+      // (kept as painted, for the repaint when part of it changes: see wholeFxRects)
+      this.notePainted(doc, k, got, layer);
+      return got;
     });
     const fill = (ps: Piece[], colour: string) => {
       ctx.fillStyle = colour;
@@ -3321,6 +3377,11 @@ function traceRegion(ctx: { moveTo(x: number, y: number): void; lineTo(x: number
 }
 
 type HighlightGroup = { colour: string; style: Required<HighlightStyle>; scale: number; atoms: Atom[]; bonds: [Atom, Atom][]; lit: Bond[]; at?: Map<Vec, Vec> };
+
+/** The atoms a highlight covers, and the ends of its bonds. */
+function groupIds(g: HighlightGroup): number[] {
+  return [...g.atoms.map((a) => a.id), ...g.lit.flatMap((b) => [b.a1, b.a2])];
+}
 
 /**
  * The part of an oval's shadow that sticks out below and to the right: the oval (centre cx, cy,

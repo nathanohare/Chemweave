@@ -1919,6 +1919,18 @@ export interface AtomWatch { ids: Set<number>; all: boolean }
 /** Everything in a drawing, as plain lists (see Doc.contents). */
 export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
 
+/** What a torsional energy chart was called before it was a chart. */
+const OLD_TORSION_NAME = 'Torsional energy diagram';
+
+/**
+ * A torsional energy chart in a file saved before it was called a chart gets the chart's name in the
+ * Layers list. Run once on a drawing just read from a file (readCdxml): never on an edit, so a chart
+ * renamed to the old name by hand keeps it.
+ */
+export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
+  for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
+}
+
 export interface Frame {
   atoms: number[];
   captions: number[];
