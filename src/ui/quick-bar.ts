@@ -15,18 +15,25 @@ export const QUICK_OFFERED: readonly string[] = ['new', 'open', 'save', 'print',
 
 const CMD = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+/** The most commands the bar holds: what is added past it would be lost when the settings are read again. */
+export const MOST_ON_QUICK_BAR = 200;
+
 /** The bar's commands from the settings file: null (as it comes) unless it is a list of command names. */
 export function parseQuick(v: unknown): string[] | null {
   if (!Array.isArray(v)) return null;
-  return [...new Set(v.filter((c): c is string => typeof c === 'string' && CMD.test(c)))].slice(0, 40);
+  return [...new Set(v.filter((c): c is string => typeof c === 'string' && CMD.test(c)))].slice(0, MOST_ON_QUICK_BAR);
 }
 
-/** The list with `cmd` put on (at the end, or at `at`) or taken off. */
+/** The list with `cmd` put on (at the end, or at `at`) or taken off; a full bar (MOST_ON_QUICK_BAR) takes no more. */
 export function withQuick(list: readonly string[], cmd: string, on: boolean, at?: number): string[] {
   const out = list.filter((c) => c !== cmd);
+  if (on && out.length >= MOST_ON_QUICK_BAR) return [...list];
   if (on) out.splice(at ?? out.length, 0, cmd);
   return out;
 }
+
+/** Text written into HTML as it reads ("Find & Replace" keeps its "&"). */
+const html = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /**
  * Where Add puts `cmd`: just after the button selected on the bar (the place counted once `cmd`
@@ -125,7 +132,7 @@ export class QuickBar {
       const cmd = b.dataset.qa!;
       const icon = this.hooks.icon(cmd);
       const label = this.hooks.label(cmd);
-      const draw = icon ?? `<span class="qa-text">${label.replace(/…$/, '').replace(/[&<>]/g, '')}</span>`;
+      const draw = icon ?? `<span class="qa-text">${html(label.replace(/…$/, ''))}</span>`;
       if (this.drawn.get(b) !== draw) { b.innerHTML = draw; this.drawn.set(b, draw); }
       b.classList.toggle('qa-icon', !!icon);
       const k = this.hooks.key(cmd);

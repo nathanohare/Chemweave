@@ -23,8 +23,10 @@ export function parseFavorites(raw: unknown): FormatFavorite[] {
     if (!f || typeof f !== 'object') continue;
     const { name, look } = f as { name?: unknown; look?: unknown };
     if (typeof name !== 'string' || !name.trim() || !look || typeof look !== 'object' || Array.isArray(look)) continue;
-    if (out.some((x) => x.name === name.trim())) continue;
-    out.push({ name: name.trim().slice(0, 60), look: JSON.parse(JSON.stringify(look)) as FavoriteLook });
+    // (names compared as kept, cut to 60 characters: two that differ only past that are the same name)
+    const kept = name.trim().slice(0, 60);
+    if (out.some((x) => x.name === kept)) continue;
+    out.push({ name: kept, look: JSON.parse(JSON.stringify(look)) as FavoriteLook });
     if (out.length >= FAVORITES_MAX) break;
   }
   return out;
@@ -60,7 +62,9 @@ export function favoriteCellLook(look: FavoriteLook): { patch: CellStyle; border
   const patch: CellStyle = {};
   const sh = look.shape, run = look.text?.run;
   if (sh) {
-    if (sh.filled && sh.fillColor && /^#[0-9a-f]{6}$/i.test(sh.fillColor)) patch.fill = sh.fillColor;
+    // (a shape's fill with no colour of its own is its outline's colour, as the shape is drawn)
+    const fill = sh.fillColor ?? sh.color;
+    if (sh.filled && fill && /^#[0-9a-f]{6}$/i.test(fill)) patch.fill = fill;
     else if (sh.filled === false) patch.fill = undefined;
   }
   if (run) {

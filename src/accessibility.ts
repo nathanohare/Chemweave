@@ -9,7 +9,7 @@ import type { Doc, Atom, Caption, Shape, Contents } from './model';
 
 const isEmptyText = (c: Pick<Caption, 'runs'>): boolean => !c.runs.some((r) => r.text.trim());
 import type { DocText } from './document/document';
-import { usedObjects, floatOf } from './document/document';
+import { usedObjects, floatOf, styleOf } from './document/document';
 import { headingsOf } from './document/navigation';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
@@ -64,6 +64,13 @@ export function neededContrast(size: number, bold: boolean): number {
 }
 
 const isHex = (c: string | undefined): c is string => !!c && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
+
+/** "#rrggbb" for a colour seen `t` of the way through to the one behind it (0: only the colour, 1: only what is behind). */
+function mix(c: string, behind: string, t: number): string {
+  const rgb = (hex: string) => { const h = hex.replace('#', ''); const f = h.length === 3 ? h.split('').map((x) => x + x).join('') : h; return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)); };
+  const a = rgb(c), b = rgb(behind);
+  return '#' + a.map((v, i) => Math.round(v * (1 - t) + b[i] * t).toString(16).padStart(2, '0')).join('');
+}
 
 // ---------------------------------------------------------------- the checker
 
@@ -176,12 +183,20 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!structureAlt(all)) out.push(issue('alt-smiles', `Structure ${k}${on}`, at({ atoms: atoms.map((a) => a.id) })));
   }
   // text that doesn't stand out from what is behind it
-  const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 0.5)
+  // (a fill with no colour of its own is drawn in its outline's, else black, as the renderer's fillInk; a
+  // faded fill (Transparency) is seen mixed with what is behind it)
+  const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1)
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
-  const bgAt = (b: Box) => {
+  const fillOver = (s: Shape, under: string): string => {
+    const ink = s.fillColor ?? s.color ?? '#000000';
+    const t = Math.max(0, Math.min(1, s.transparency ?? 0));
+    if (!t) return ink;
+    return isHex(ink) && isHex(under) ? mix(ink, under, t) : t < 0.5 ? ink : under;
+  };
+  const bgAt = (b: Box, skip?: Shape) => {
     const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2;
     let bg = doc.background;
-    for (const s of filled) if (holds(boxOf(s), mx, my)) bg = s.fillColor ?? s.color ?? bg;
+    for (const s of filled) if (s !== skip && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
     return bg;
   };
   for (const c of doc.captions.values()) {
@@ -200,7 +215,8 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   }
   for (const s of doc.shapes.values()) {
     if (!s.text?.runs.some((r) => r.text.trim()) || s.hidden) continue;
-    const bg = s.filled ? s.fillColor ?? s.color : bgAt(boxOf(s));
+    const under = bgAt(boxOf(s), s);
+    const bg = s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under;
     if (!isHex(bg)) continue;
     for (const r of s.text.runs) {
       const fg = r.color ?? '#000000';
@@ -281,14 +297,19 @@ export function checkDocument(t: DocText, page = '#ffffff'): Issue[] {
   for (const r of t.runs) {
     if (r.obj === undefined && r.text) {
       const back = isHex(r.highlight) ? r.highlight : bg;
-      if (isHex(r.color) && r.text.trim() && !flagged.has(para)) {
-        const ratio = contrastRatio(r.color, back), need = neededContrast(r.size ?? 11, !!r.bold);
+      // (each line of the run is checked as part of its own paragraph; text with no colour of its own
+      // is its paragraph style's colour, else black, which is hard to read on a dark highlight or page too)
+      r.text.split('\n').forEach((line, i) => {
+        if (i) para++;
+        if (!line.trim() || flagged.has(para)) return;
+        const fg = r.color === undefined ? styleOf(t, t.paras[para]).color ?? '#000000' : r.color;
+        if (!isHex(fg)) return;
+        const ratio = contrastRatio(fg, back), need = neededContrast(r.size ?? 11, !!r.bold);
         if (ratio < need) {
           flagged.add(para);
-          out.push(issue('contrast', `Text "${r.text.trim().slice(0, 28)}${r.text.trim().length > 28 ? '…' : ''}"`, { kind: 'doc-para', para }, `${r.color} on ${back}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
+          out.push(issue('contrast', `Text "${line.trim().slice(0, 28)}${line.trim().length > 28 ? '…' : ''}"`, { kind: 'doc-para', para }, `${fg} on ${back}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
         }
-      }
-      para += (r.text.match(/\n/g) ?? []).length;
+      });
     }
   }
   return out;

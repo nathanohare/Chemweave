@@ -233,12 +233,41 @@ function readKeys(remember: boolean): Record<string, WebKey> {
   try { return JSON.parse(store(remember)?.getItem(WEB_KEYS) ?? '{}') ?? {}; } catch { return {}; }
 }
 
-function writeKeys(remember: boolean, k: Record<string, WebKey>): void {
+/** Keep the keys in one store; false when the browser refused (full, or turned off) and they aren't kept as given. */
+function writeKeys(remember: boolean, k: Record<string, WebKey>): boolean {
   try {
     const st = store(remember);
-    if (!st) return;
-    if (Object.keys(k).length) st.setItem(WEB_KEYS, JSON.stringify(k)); else st.removeItem(WEB_KEYS);
-  } catch { /* storage refused: the key isn't kept */ }
+    if (!st) return false;
+    const text = Object.keys(k).length ? JSON.stringify(k) : null;
+    if (text) st.setItem(WEB_KEYS, text); else st.removeItem(WEB_KEYS);
+    // (read back: a store that takes the write without keeping it hasn't kept the key either)
+    return st.getItem(WEB_KEYS) === text;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * In a browser: tie each key kept before its address was recorded (a bare string) to the address in
+ * the settings as they were saved, before anything (such as Import Settings) can change it, so the
+ * key is never sent to an address it wasn't typed for. Called as the settings load.
+ */
+export function settleAiKeys(p: AiPrefs): void {
+  if (isTauri()) return;
+  for (const where of [false, true]) {
+    const k = readKeys(where);
+    let changed = false;
+    for (const [provider, v] of Object.entries(k)) {
+      if (typeof v !== 'string') continue;
+      // (Other's key goes with the address Other has in the settings; with none there, its address
+      // can't be known, so it is left as it is and webKey never sends it)
+      const base = provider === 'compatible' ? aiBase({ ...p, provider: 'compatible' }) : provider in PROVIDERS ? PROVIDERS[provider as Exclude<AiProvider, 'none'>].base : '';
+      if (!base) continue;
+      k[provider] = { key: v, base };
+      changed = true;
+    }
+    if (changed) writeKeys(where, k);
+  }
 }
 
 /** Whether a key kept in a browser is for this address (only "Other" has an address of its own; a bare string is from before it was recorded). */
@@ -261,6 +290,9 @@ function webKey(p: AiPrefs): string {
     const v = k[p.provider];
     if (!v) continue;
     if (typeof v === 'string') {
+      // (one settleAiKeys couldn't tie to its address, because the browser didn't keep the change:
+      // only a service with one address of its own may have it; for Other its address isn't known)
+      if (p.provider === 'compatible') continue;
       k[p.provider] = { key: v, base };
       writeKeys(where, k);
       return v;
@@ -283,12 +315,19 @@ export async function setAiKey(p: AiPrefs, key: string, remember = false): Promi
     await invoke('ai_key_set', { provider: p.provider, key, base: key || base ? base : 'http://localhost' });
     return;
   }
+  // the key is kept where it goes first, and only once the browser has kept it is the copy in the
+  // other place taken away (a store that is full or turned off never costs the key it already has)
+  if (key) {
+    const k = readKeys(remember);
+    k[p.provider] = { key, base };
+    if (!writeKeys(remember, k)) throw new Error('This browser didn’t keep the key: its storage is full or turned off. The key kept before is unchanged.');
+  }
   for (const where of [true, false]) {
+    if (key && where === remember) continue;
     const k = readKeys(where);
     const v = k[p.provider];
-    if (key && where === remember) k[p.provider] = { key, base };
-    else if (v && (!base || forAddress(p, v, base))) delete k[p.provider];
-    else continue;
+    if (!v || !(!base || forAddress(p, v, base))) continue;
+    delete k[p.provider];
     writeKeys(where, k);
   }
 }

@@ -37,7 +37,7 @@ import { DEFAULT_STYLE, cleanOptions, knownStyle, type CiteFormat } from './docu
 import { DEFAULT_KEEP, parseKeepPrefs, type KeepPrefs } from './keep/prefs';
 import { parseThemes, type SlideTemplate } from './deck/templates';
 import { parseRecent } from './text/symbols';
-import { DEFAULT_AI, parseAiPrefs, type AiPrefs } from './ai/link';
+import { DEFAULT_AI, parseAiPrefs, settleAiKeys, type AiPrefs } from './ai/link';
 import { DEFAULT_LIVE, parseLivePrefs, type LivePrefs } from './live/link';
 import { clampUiScale } from './ui/ui-scale';
 import { wellFormed } from './io/xml';
@@ -605,6 +605,11 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   if (r.app !== 'Chem Illustrator' || (r.kind !== undefined && r.kind !== 'settings')) return null;
   const merged: Record<string, unknown> = { ...JSON.parse(settingsText(now)), ...r };
   for (const k of THIS_COMPUTER) merged[k] = now[k];
+  // the AI model linked here (its service, address, model and Local only) stays as it is: a key kept on
+  // this computer is for that service and address, and is never sent to one a file names; how the
+  // Assistant shows comes from the file
+  const fileAi = parseAiPrefs(r.ai === undefined ? now.ai : r.ai);
+  merged.ai = { ...fileAi, provider: now.ai.provider, model: now.ai.model, base: now.ai.base, localOnly: now.ai.localOnly };
   return { settings: parseSettings(JSON.stringify(merged)) };
 }
 
@@ -655,6 +660,14 @@ const browserSettings: SettingsStore = {
  * templates, nicknames and keys aren't lost to the defaults. `notice` is told what happened.
  */
 export async function loadSettings(notice: (msg: string) => void = () => {}, store: SettingsStore = isTauri() ? desktopSettings : browserSettings): Promise<Settings> {
+  const s = await readSettings(notice, store);
+  // (a browser's AI keys kept before their address was recorded are tied to the address in these
+  // settings now, before Import Settings or anything else can change it)
+  settleAiKeys(s.ai);
+  return s;
+}
+
+async function readSettings(notice: (msg: string) => void, store: SettingsStore): Promise<Settings> {
   let text: string | null;
   try {
     text = await store.read();
@@ -664,7 +677,18 @@ export async function loadSettings(notice: (msg: string) => void = () => {}, sto
     keepOff = true;
     return parseSettings(null);
   }
-  if (text === null || !text.trim()) return parseSettings(text);
+  if (text === null) return parseSettings(text);
+  // an empty file (cut short as it was written, or emptied by a full disk) is lost settings, not new
+  // ones: the backup is used when there is one (there is nothing in it to keep aside)
+  if (!text.trim()) {
+    let backup: string | null = null;
+    try { backup = await store.readBackup(); } catch { /* none */ }
+    if (backup && settingsReadable(backup)) {
+      notice('Your settings file was empty, so the last good copy was restored.');
+      return parseSettings(backup);
+    }
+    return parseSettings(text);
+  }
   if (settingsReadable(text)) {
     void store.writeBackup(text).catch(() => {});
     return parseSettings(text);

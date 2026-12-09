@@ -59,7 +59,8 @@ export function feedbackIssue(f: Feedback): Issue {
 function firstWords(s: string, max = 60): string {
   const line = s.trim().split(/\r?\n/)[0] ?? '';
   if (line.length <= max) return line;
-  const cut = line.slice(0, max);
+  // (never between the two halves of a surrogate pair: the title goes into an address, and encodeURIComponent throws on half of one)
+  const cut = cutAt(line, max);
   const sp = cut.lastIndexOf(' ');
   return `${(sp > 30 ? cut.slice(0, sp) : cut).trimEnd()}…`;
 }
@@ -102,9 +103,10 @@ export function feedbackText(issue: Issue): string {
 export function computerName(userAgent: string): string {
   if (/Windows NT 10/.test(userAgent)) return 'Windows 10 or 11';
   if (/Windows/.test(userAgent)) return 'Windows';
+  // (an iPhone or iPad says "like Mac OS X", so it is looked for before macOS)
+  if (/iPhone|iPad|iPod/.test(userAgent)) return 'iOS';
   if (/Mac OS X|Macintosh/.test(userAgent)) return 'macOS';
   if (/Android/.test(userAgent)) return 'Android';
-  if (/iPhone|iPad/.test(userAgent)) return 'iOS';
   if (/Linux/.test(userAgent)) return 'Linux';
   return 'unknown';
 }

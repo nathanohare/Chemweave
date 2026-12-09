@@ -23,6 +23,7 @@ import { cxSmiles } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
+import { createHash } from 'node:crypto';
 import { flatten3D as flatten3DWith, hasDataFields, is3D, molfileAtomCount } from '../io/molfile-3d';
 import { installDom, smilesToMol, molToSmiles, flattenMol, inchiOf, parseName, ask, EngineBrokeError } from './engine';
 import { OFFICE_FORMATS, OFFICE_OUT_FORMATS, isOffice, readOffice, writeOffice, type OfficeFormat } from './office';
@@ -240,6 +241,22 @@ export function sdRecords(text: string): { name: string; molblock: string; field
   return out;
 }
 
+/** The last file paged through: its name, a digest of its bytes, and its records, split once. */
+let paged: { file: string; digest: string; records: unknown } | null = null;
+
+/**
+ * A file's records (an SD file's, a SMILES file's lines), for reading it a page at a time: split
+ * once, and kept while the next page asked for is of the same file, byte for byte (its digest,
+ * made far quicker than splitting again).
+ */
+function pagedRecords<T>(file: string, bytes: Uint8Array, split: () => T): T {
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  if (paged && paged.file === file && paged.digest === digest) return paged.records as T;
+  const records = split();
+  paged = { file, digest, records };
+  return records;
+}
+
 /**
  * What could not be read from a file: how many structures, and which ("line 3", "record 2"), each with
  * why when known; and `partial`, what was left out of structures that were read (atoms with no
@@ -280,7 +297,7 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
   // (a file that is one drawing has only record 0)
   else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
   else if (ext === 'sdf' || ext === 'sd') {
-    const records = sdRecords(text());
+    const records = page ? pagedRecords(file, bytes, () => sdRecords(text())) : sdRecords(text());
     total = records.length;
     for (const [i, r] of records.entries()) {
       if (!inPage(i)) continue;
@@ -319,11 +336,10 @@ export async function readDrawings(file: string, bytes: Uint8Array, page?: { off
     }
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
-    const lines = text().split(/\r?\n/);
+    const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
+    const records = page ? pagedRecords(file, bytes, smilesRecords) : smilesRecords();
     let k = -1;
-    for (const [n, line] of lines.entries()) {
-      const [r] = splitSmilesList(line);
-      if (!r) continue;
+    for (const { n, r } of records) {
       k++;
       if (!inPage(k)) continue;
       try {
@@ -539,7 +555,11 @@ export async function smilesLines(drawings: Drawing[]): Promise<Written> {
   for (const d of drawings) {
     const all = await structures(d);
     for (const [i, s] of all.entries()) {
-      if (s.smiles) lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+      if (s.smiles) {
+        lines.push(`${s.smiles}\t${partName(d, i, all.length)}`);
+        // (what the SMILES holds differently from the drawing: its quadruple bonds written single)
+        if (s.note) notes.push(`${partName(d, i, all.length)}: ${s.note}`);
+      }
       // (with the reason, where there is one: a numbered repeat group, a structure the engine can't read)
       else notes.push(`${partName(d, i, all.length)}: ${s.error || s.note ? `left out: ${s.error ?? s.note}` : 'a structure SMILES can\'t show was left out'}`);
     }
@@ -728,7 +748,8 @@ export interface StructureInfo {
   /** Labels the chemistry engine can't read (abbreviations it doesn't know), so the numbers leave them out. */
   unreadLabels: string[];
   error?: string;
-  /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit). */
+  /** Why some facts are missing though the formula and masses are given (a numbered repeat group counted unit by unit),
+   *  or what its SMILES holds differently from the drawing (quadruple bonds read as single). */
   note?: string;
 }
 
@@ -785,7 +806,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const smiles = ex.unknownLabels.length ? null : (r.smiles || (await molToSmiles(ex.molblock).catch(() => null)));
     // (no InChI where a label isn't read: it would be the InChI of the structure with a dummy atom there)
     const inchi = ex.unknownLabels.length ? { inchi: null, inchiKey: null } : await inchiOf(ex.molblock);
-    out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base });
+    // (the SMILES and InChI are made from the molfile, which has no quadruple bond: said, as every molfile export says it)
+    const quad = ex.quadrupleAsSingle ?? 0;
+    const note = quad ? `${quad === 1 ? 'Its quadruple bond was' : `Its ${quad} quadruple bonds were`} read as single, since the molfile its SMILES and InChI are made from has no quadruple bond.` : '';
+    out.push({ smiles, formula: r.formula, mw: round(r.mw, 3), exactMass: round(r.exact, 5), charge: r.charge, ...inchi, ...base, ...(note ? { note } : {}) });
   }
   return out;
 }

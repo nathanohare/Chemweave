@@ -129,7 +129,8 @@ export interface KnowledgeBaseHost {
   keepDamaged?(text: string): Promise<string>;
   /** A text file the user picks (CSV or tab-separated), or null. */
   pickTable(): Promise<{ name: string; text: string } | null>;
-  copyText(text: string): Promise<void>;
+  /** Copy text; false when the clipboard couldn't be used (the host has said so). */
+  copyText(text: string): Promise<boolean | void>;
   openUrl(url: string): void;
   /** PubChem's compound number for a CAS number (the big tables carry no CAS numbers). */
   cidForCas?(cas: string): Promise<number | null>;
@@ -1149,7 +1150,7 @@ export class KnowledgeBaseWindow {
       : t.groupInline ? inlineGroups(t, sorted, () => false).filter((x): x is RowMatch => 'row' in x)
       : groupRows(t, sorted).flatMap((g) => g.rows);
     const order = (columns: KbColumn[], part?: string) => this.shownColumns({ ...t, columns, parts: undefined }, columns, layoutId(t, part)).filter((c) => c !== LOOK_UP);
-    await this.host.copyText(tableTsv(t, rows, order));
+    if (await this.host.copyText(tableTsv(t, rows, order)) === false) return;
     this.host.flash(`Copied ${rows.length} row${rows.length === 1 ? '' : 's'} of ${prettyChem(this.current.title)}: paste into a sheet or a table.`);
   }
 

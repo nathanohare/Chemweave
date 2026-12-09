@@ -13,6 +13,7 @@
 
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
+import { cxSmiles } from '../chem/reaction-io';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
 export interface SendItem {
@@ -144,7 +145,8 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
     if (r.type === 'structure' && typeof r.smiles === 'string') {
       const smiles = r.smiles.trim();
-      if (!smiles || smiles.length > 2000 || !SMILES_CHARS.test(smiles)) continue;
+      // (a CXSMILES, with its extras between bars after a space, as "C[C@H](N)C(=O)O |&1:1|", is a SMILES too)
+      if (!smiles || smiles.length > 2000 || !(SMILES_CHARS.test(smiles) || cxSmiles(smiles))) continue;
       actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: r.name.trim().slice(0, 300) } : {}), replace: r.replace === true });
     } else if (r.type === 'check' && Array.isArray(r.findings)) {
       const findings: Finding[] = [];

@@ -36,7 +36,8 @@ export function tracePixels(data: Uint8ClampedArray, tint: TraceTint, opacity: n
 
 /** The pictures loaded for tracing, by their source (a document's pictures are drawn often while tracing). */
 const loaded = new Map<string, HTMLImageElement>();
-const made = new Map<string, HTMLCanvasElement>();
+/** The tracings made, by a short key, each with the picture it is of (two pictures can share a key). */
+const made = new Map<string, { src: string; canvas: HTMLCanvasElement }>();
 
 /**
  * The tracing of a picture (`src`, cropped by `crop`) as a canvas, `w` × `h` pixels; null until
@@ -46,8 +47,10 @@ export function traceImage(src: string, crop: { l: number; t: number; r: number;
   const W = Math.max(1, Math.min(4096, Math.round(w))), H = Math.max(1, Math.min(4096, Math.round(h)));
   const c = crop ?? { l: 0, t: 0, r: 0, b: 0 };
   const key = `${src.length}:${src.slice(-64)}|${c.l},${c.t},${c.r},${c.b}|${look.tint}|${look.opacity}|${W}x${H}`;
+  // (the key holds only the picture's length and end: the whole source is compared too, so two
+  // pictures alike there are never mixed up; the same picture is the same string, compared at once)
   const have = made.get(key);
-  if (have) return have;
+  if (have && have.src === src) return have.canvas;
   let img = loaded.get(src);
   if (!img) {
     const show = showableSrc(src);
@@ -76,7 +79,8 @@ export function traceImage(src: string, crop: { l: number; t: number; r: number;
     g.globalAlpha = look.opacity;
     g.drawImage(img, c.l * iw, c.t * ih, Math.max(1e-3, (1 - c.l - c.r) * iw), Math.max(1e-3, (1 - c.t - c.b) * ih), 0, 0, W, H);
   }
-  made.set(key, out);
+  made.delete(key);
+  made.set(key, { src, canvas: out });
   if (made.size > 8) made.delete(made.keys().next().value!);
   return out;
 }

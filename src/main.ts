@@ -2042,8 +2042,10 @@ function crystalOptions(file?: { name: string; text: string }) {
     async copy(text: string, html: string) {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([text], { type: 'text/plain' }), 'text/html': new Blob([html], { type: 'text/html' }) })]);
+        return true;
       } catch {
-        await navigator.clipboard.writeText(text).catch(() => flash('Could not use the clipboard.'));
+        // (false: nothing was copied, so the window doesn't say it was)
+        return navigator.clipboard.writeText(text).then(() => true, () => { flash('Could not use the clipboard.'); return false; });
       }
     },
   };
@@ -5540,7 +5542,12 @@ async function saveAiGuide(): Promise<void> {
 }
 
 function copyText(text: string, done: string): Promise<void> {
-  return navigator.clipboard.writeText(text).then(() => flash(done), () => flash('Could not use the clipboard.'));
+  return copiedText(text, done).then(() => {});
+}
+
+/** Copy text, then say `done`, or that the clipboard couldn't be used; true when it was copied. */
+function copiedText(text: string, done: string): Promise<boolean> {
+  return navigator.clipboard.writeText(text).then(() => { flash(done); return true; }, () => { flash('Could not use the clipboard.'); return false; });
 }
 
 /** Copy the selected structures (or all of them) as molfile text. */
@@ -8586,7 +8593,7 @@ const knowledgeBaseHost = {
     const f = await openBytesDialog('Tables (CSV or tab-separated)', [CSV], ['tsv', 'txt']).catch(async (e) => { await showError(String(e)); return null; });
     return f ? { name: f.name, text: new TextDecoder().decode(f.bytes) } : null;
   },
-  copyText: (text) => copyText(text, 'Copied the table: paste it into a sheet, a Word table or Excel.'),
+  copyText: (text) => copiedText(text, 'Copied the table: paste it into a sheet, a Word table or Excel.'),
   openUrl: (url) => openWebPage(url),
   layout: {
     get: (id: string) => kbColumns[id],

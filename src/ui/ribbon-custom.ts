@@ -297,6 +297,16 @@ export function ownButton(info: RibbonInfo, key: string, hooks: OwnGroupHooks): 
   // menu commands run here (the ribbons' own buttons run through each ribbon)
   if (kind === 'cmd') {
     b.removeAttribute('data-cmd');
+    // (the copy is not greyed with the button it was copied from: with no data-cmd, nothing would
+    // give it back when the command can run again; the command says why when it can't)
+    b.removeAttribute('disabled');
+    b.removeAttribute('aria-disabled');
+    if (b.dataset.cantRun !== undefined) {
+      const tip = b.dataset.canRunTitle ?? '';
+      delete b.dataset.cantRun;
+      delete b.dataset.canRunTitle;
+      if (tip) b.title = tip; else b.removeAttribute('title');
+    }
     b.dataset.ownCmd = name;
     b.addEventListener('click', (e) => { e.stopPropagation(); hooks.run(name); });
   }
