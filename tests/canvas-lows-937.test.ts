@@ -910,4 +910,41 @@ describe('Centered wavy wedge double bonds', () => {
     const swing = (from: number, to: number) => Math.max(...wavy.filter((s) => s.k === 'C' && s.x >= from && s.x <= to).map((s) => Math.max(Math.abs(s.y1 ?? 0), Math.abs(s.y2 ?? 0))));
     expect(swing(15, 30)).toBeGreaterThan(swing(0, 15));
   });
+
+  it('Centered wavy wedge double bonds ▸ the wave stops short of a label at the second atom and keeps off the plain line', async () => {
+    const { Renderer } = await later('render/renderer');
+    const { VecPath } = await later('render/vector');
+    // (a canvas whose text is measured 5 px a letter, 10 px tall, so the O's label has a box)
+    const ctx: unknown = new Proxy({}, {
+      get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 8, actualBoundingBoxDescent: 2 })
+        : k === 'getTransform' ? () => new DOMMatrix() : () => ({ addColorStop: () => {} })),
+      set: () => true,
+    });
+    const noCanvas = { getContext: () => ctx } as unknown as HTMLCanvasElement;
+    (HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
+    // C=O with the wavy wedge's wide end at the oxygen, which shows its label
+    const d = new Doc();
+    const id = d.edit('build', () => d.addBond(d.addAtom(0, 0, 6).id, d.addAtom(30, 0, 8).id, 2, 'wavyWedge' as never, { dpos: 'center' }).id);
+    const r = new Renderer(noCanvas, noCanvas);
+    r.makePath = () => new VecPath() as unknown as Path2D;
+    const bb = { thin: new VecPath(), bold: new VecPath(), dashed: new VecPath(), fills: new VecPath(), tips: new VecPath() };
+    const bond = d.bonds.get(id)!;
+    (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(d, bond, d.atoms.get(bond.a1), d.atoms.get(bond.a2), bb);
+    const segs = bb.thin.segs as { k: string; x: number; y: number; x1?: number; y1?: number; x2?: number; y2?: number }[];
+    const starts = segs.flatMap((sg, i) => (sg.k === 'M' ? [i] : []));
+    expect(starts).toHaveLength(2);
+    const wave = segs.slice(starts[0], starts[1]), plain = segs.slice(starts[1]);
+    const waveEnd = Math.max(...wave.map((sg) => sg.x)), plainEnd = Math.max(...plain.map((sg) => sg.x));
+    // the wave ends before the plain line does, clear of the O
+    expect(waveEnd).toBeLessThan(plainEnd - 1);
+    // and no swing of the wave reaches the plain line: each curve's middle (a cubic's, t = 1/2) stays on the wave's side
+    const base = wave[0].y, other = plain[0].y, side = Math.sign(base - other);
+    let at = wave[0];
+    for (const c of wave.slice(1)) {
+      if (c.k !== 'C') { at = c; continue; }
+      const mid = (at.y + 3 * c.y1! + 3 * c.y2! + c.y) / 8;
+      expect(side * (mid - other)).toBeGreaterThan(d.style.lineWidth / 2);
+      at = c;
+    }
+  });
 });

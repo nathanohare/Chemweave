@@ -20,4 +20,4 @@ Fixed: Copy and paste: Copy Reaction as RXN writes an RXN V3000 file when RXN V2
 Fixed: Canvas: The Smart Scheme gallery is fitted to the window again when a taller tab is shown, and stays where it was scrolled to.
 Fixed: Canvas: Drawing Style with Redraw Everything clears the bond widths and spacings, and the atom label fonts and bold, that an earlier style for new work only had left on each bond and atom.
 Fixed: Canvas: A Control-click on a Mac no longer starts a drag on the ruler, a toolbox's title or edge, the Selection Pane, the side sections, the Smart Scheme pane, the AI assistant window, the slide guides, the annotation window, Knowledge Base columns, dashboard tiles or spreadsheet cells.
-Fixed: Canvas: Wavy wedge double bonds drawn through the middle show the wave instead of two plain lines.
+Fixed: Canvas: Wavy wedge double bonds drawn through the middle show the wave instead of two plain lines, stopped short of a label and clear of the other line.
