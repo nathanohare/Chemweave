@@ -482,7 +482,7 @@ export class CompoundLibraryWindow {
 
   private async addByText(): Promise<void> {
     const got = await ask('Add by Name or SMILES', [
-      { name: 'text', label: 'Name, SMILES or CAS RN', value: '' },
+      { name: 'text', label: 'Name, SMILES, or CAS RN', value: '' },
       { name: 'label', label: 'Number', value: '', placeholder: 'its compound number, if it has one' },
     ], { ok: 'Add', note: 'A systematic or common name (4-bromoanisole, caffeine), a SMILES string or a CAS RN (50-78-2). Names are read on this computer; CAS RNs are looked up on PubChem.' });
     if (!got?.text.trim()) return;
