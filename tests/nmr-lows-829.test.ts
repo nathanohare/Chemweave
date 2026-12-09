@@ -89,12 +89,29 @@ describe('Measured NMR shifts ▸ stereoisomers', () => {
 });
 
 describe('pKa estimate ▸ fused aromatic rings', () => {
-  it('counts the benzo ring of quinoline and isoquinoline once', () => {
-    // CRC Handbook of Chemistry and Physics, Dissociation Constants of Organic Bases in Aqueous
-    // Solution: quinoline pKa 4.90, isoquinoline 5.40 (conjugate acids, 20-25 °C)
-    const base = (smiles: string) => estimatePka(jsonOf(smiles)).find((s) => s.kind === 'base')!.pka;
-    expect(Math.abs(base('c1ccc2ncccc2c1') - 4.90)).toBeLessThan(0.2);
-    expect(Math.abs(base('c1ccc2cnccc2c1') - 5.40)).toBeLessThan(0.2);
+  const base = (smiles: string) => estimatePka(jsonOf(smiles)).find((s) => s.kind === 'base')!.pka;
+  const acid = (smiles: string) => estimatePka(jsonOf(smiles)).find((s) => s.kind === 'acid')!.pka;
+
+  it('counts the benzo ring of quinoline, isoquinoline and acridine once', () => {
+    // conjugate acids in water: quinoline 4.90 (CRC Handbook of Chemistry and Physics, 66th ed.,
+    // 1985, as quoted by PubChem); isoquinoline 5.42 at 20 °C and acridine 5.45 at 15 °C (IUPAC
+    // Chemical Data Series, Dissociation Constants of Organic Bases in Aqueous Solution, 1965, as
+    // quoted by PubChem). The estimate is good to about a tenth for the first two; acridine, with
+    // two benzo rings, only comes nearer (counted twice it was 3.1)
+    expect(Math.abs(base('c1ccc2ncccc2c1') - 4.90)).toBeLessThan(0.15);
+    expect(Math.abs(base('c1ccc2cnccc2c1') - 5.42)).toBeLessThan(0.15);
+    expect(Math.abs(base('c1ccc2nc3ccccc3cc2c1') - 5.45)).toBeLessThan(1.0);
+  });
+
+  it('keeps the naphthols and naphthylamines near their measured values', () => {
+    // 1-naphthol 9.34 at 25 °C (IUPAC Chemical Data Series No. 23, Ionisation Constants of Organic
+    // Acids in Aqueous Solution, 1979); 2-naphthol 9.51 at 25 °C (Hazardous Waste and Hazardous
+    // Materials 1986, 3, 405); 1-naphthylamine 3.92 at 25 °C (CRC Handbook, 69th ed., p. D-160);
+    // 2-naphthylamine 4.16 (CRC Handbook, 81st ed., p. 8-53), each as quoted by PubChem
+    expect(Math.abs(acid('Oc1cccc2ccccc12') - 9.34)).toBeLessThan(0.4);
+    expect(Math.abs(acid('Oc1ccc2ccccc2c1') - 9.51)).toBeLessThan(0.25);
+    expect(Math.abs(base('Nc1cccc2ccccc12') - 3.92)).toBeLessThan(0.3);
+    expect(Math.abs(base('Nc1ccc2ccccc2c1') - 4.16)).toBeLessThan(0.3);
   });
 });
 

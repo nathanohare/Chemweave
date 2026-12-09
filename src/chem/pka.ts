@@ -245,6 +245,7 @@ export function estimatePka(json: string): PkaSite[] {
       for (const b of heavy(a)) if (ring.includes(b) && !dist.has(b)) { dist.set(b, dist.get(a)! + 1); queue.push(b); }
     }
     let sum = 0, ortho = 0;
+    const atN = z[r] === 7;
     const sigma = (s: [number, number, number], d: number) => {
       if (d === 2) return s[0];
       const p = opts.minus ? s[2] : s[1];
@@ -257,12 +258,17 @@ export function estimatePka(json: string): PkaSite[] {
       if (z[c] === 7) sum += d === 1 && z[r] === 7 ? 0.5 : sigma(SIGMA.aza, d);
       for (const x of heavy(c)) {
         if (ring.includes(x) || x === skip) continue;
-        // a ring fused on (naphthalene type: x in another ring with c and with a second atom of
-        // this ring, the other fusion atom) counts once: its σ from the fusion atom farther from the
-        // site, and still as a group beside the site when the nearer one is ortho (as in 1-naphthoic acid)
-        if (arom.has(x)) {
+        // at a ring N (quinoline, isoquinoline, acridine), a ring fused on (naphthalene type: x in
+        // another ring with c and with the other fusion atom of this ring) counts once, from the
+        // fusion atom farther from the N, and still as a group beside the N when the nearer one is
+        // ortho. Counting it from both fusion atoms put quinoline (measured 4.90) at 4.2 and
+        // acridine (5.45) at 3.1 (values: tests/nmr-lows-829.test.ts); for a naphthol counting it
+        // once moved the estimate away from the measured value, so other sites keep the older rule
+        if (!atN && arom.has(x) && sameRing(x, c) && heavy(x).some((y) => y !== c && ring.includes(y))) continue;
+        if (atN && arom.has(x)) {
           const twin = rings.find((rg) => rg !== ring && rg.includes(x) && rg.includes(c) && rg.some((y) => y !== c && ring.includes(y)))?.find((y) => y !== c && ring.includes(y));
-          if (twin !== undefined && (dist.get(twin)! > d || (dist.get(twin) === d && twin < c))) { if (d === 1) ortho++; continue; }
+          // (in a six-membered ring two bonded atoms are never the same distance from the N)
+          if (twin !== undefined && dist.get(twin)! > d) { if (d === 1) ortho++; continue; }
         }
         const k = key(x, c);
         sum += k === 'unsatN' ? NaN : sigma(SIGMA[k] ?? [0, 0, 0], d);
