@@ -469,7 +469,7 @@ describe('Fill Rings', () => {
 });
 
 describe('Aligning a hapto ligand', () => {
-  it('Aligning a hapto ligand ▸ a ligand and its metal are one unit when its centre point is not selected', async () => {
+  it('Aligning a hapto ligand ▸ a ligand and its metal are one unit when its center point is not selected', async () => {
     const { units } = await import('../src/editor/arrange');
     const doc = new Doc();
     const L = doc.style.bondLength;
