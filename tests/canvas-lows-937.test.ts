@@ -651,3 +651,29 @@ describe('Flip with a partly selected pin', () => {
     expect(pin.head).toBeUndefined();
   });
 });
+
+describe('Centered wavy wedge double bonds', () => {
+  it('Centered wavy wedge double bonds ▸ a centered double bond with a wavy wedge is drawn as a wave, not two plain lines', async () => {
+    const { Renderer } = await import('../src/render/renderer');
+    const { VecPath } = await import('../src/render/vector');
+    const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
+    const draw = (display: string) => {
+      const d = new Doc();
+      const id = d.edit('build', () => d.addBond(d.addAtom(0, 0, 6).id, d.addAtom(30, 0, 6).id, 2, display as never, { dpos: 'center' }).id);
+      const r = new Renderer(noCanvas, noCanvas);
+      r.makePath = () => new VecPath() as unknown as Path2D;
+      const bb = { thin: new VecPath(), bold: new VecPath(), dashed: new VecPath(), fills: new VecPath(), tips: new VecPath() };
+      const bond = d.bonds.get(id)!;
+      (r as unknown as { bondPaths: (...a: unknown[]) => void }).bondPaths(d, bond, d.atoms.get(bond.a1), d.atoms.get(bond.a2), bb);
+      return bb.thin.segs as { k: string; x: number; y: number; y1?: number; y2?: number }[];
+    };
+    const plain = draw('solid'), wavy = draw('wavyWedge');
+    // two plain lines have no curves; the wave is curves that widen toward the second atom
+    expect(plain.some((s) => s.k === 'C')).toBe(false);
+    expect(wavy.some((s) => s.k === 'C')).toBe(true);
+    // (one line is the wave, the other the plain line, as for a centered wedge)
+    expect(wavy.filter((s) => s.k === 'M')).toHaveLength(2);
+    const swing = (from: number, to: number) => Math.max(...wavy.filter((s) => s.k === 'C' && s.x >= from && s.x <= to).map((s) => Math.max(Math.abs(s.y1 ?? 0), Math.abs(s.y2 ?? 0))));
+    expect(swing(15, 30)).toBeGreaterThan(swing(0, 15));
+  });
+});
