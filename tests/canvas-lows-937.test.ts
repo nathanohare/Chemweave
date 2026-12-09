@@ -447,3 +447,22 @@ describe('Smart Scheme gallery height', () => {
     }
   });
 });
+
+describe('Highlight effects in the CDXML writer', () => {
+  it('Highlight effects in the CDXML writer ▸ a glowing highlight adds no shape of its own to the file', async () => {
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const make = (glow: boolean) => {
+      const doc = new Doc();
+      doc.edit('build', () => {
+        const a = doc.addAtom(0, 0, 6).id, b = doc.addAtom(30, 0, 8).id;
+        doc.addBond(a, b, 1);
+        doc.updateAtom(a, { highlight: '#ffd966', hl: { glow, shadow: glow } });
+      });
+      return writeCdxml(doc);
+    };
+    const shapes = (x: string) => (x.match(/<(graphic|curve|arrow|rectangle|oval|polygon)\b/g) ?? []).length;
+    // (ChemDraw draws the highlight from highlightColor itself; the look rides in a hidden tag, so nothing is drawn twice)
+    expect(shapes(make(true))).toBe(shapes(make(false)));
+    expect(make(true)).toContain('highlightColor=');
+  });
+});
