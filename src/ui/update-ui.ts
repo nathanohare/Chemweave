@@ -13,7 +13,7 @@ export interface UpdateHost {
   /** The version the user chose not to hear about again, if any. */
   skipped(): string | null;
   skip(version: string | null): void;
-  /** Stable or Latest (Edit > Settings > Online). */
+  /** Stable or Latest (Edit > Settings > General). */
   channel(): UpdateChannel;
   /** Open a web page in the computer's browser. */
   openPage(url: string): void;
@@ -53,7 +53,7 @@ export class UpdateUI {
   async check(): Promise<void> {
     const mine = await appVersion();
     const stable = this.host.channel() === 'stable';
-    const where = 'Edit ▸ Settings ▸ Online chooses between Stable and Latest updates.';
+    const where = 'Edit ▸ Settings ▸ General chooses between Stable and Latest updates.';
     let r: Release | null;
     try {
       r = await findRelease(this.host.channel());

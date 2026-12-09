@@ -120,6 +120,19 @@ export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Foun
   return foundIn(structureDoc(c, style), spot);
 }
 
+/**
+ * The structures on a presentation's slides (`docOf` gives each slide's drawing). A slide with no
+ * atoms is passed over before its drawing is copied: a long deck of text slides costs nothing.
+ */
+export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'contents' | 'style'>): Found[] {
+  const out: Found[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = docOf(i);
+    if (d.atoms.size) out.push(...foundInContents(d.contents(), { kind: 'slide', slide: i }, d.style));
+  }
+  return out;
+}
+
 /** How the other kinds of file are read (the app's own readers, loaded when needed). */
 export interface FileReaders {
   document(bytes: Uint8Array, name: string): Promise<DocText>;

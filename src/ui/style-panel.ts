@@ -1852,7 +1852,7 @@ export class StylePanel {
     this.heading('Electron Count');
     const method = electronPrefs.method;
     const neutralOn = method !== 'ionic', ionicOn = method !== 'neutral';
-    this.help('Two ways of counting that give the same total. Neutral: the metal atom\'s own electrons, two from each L ligand and one from each X, then the charge taken away (or added for an anion). Ionic: the metal ion\'s d electrons (after its oxidation state), two from each L and two from each X counted as an anion. L gives a lone pair, X shares one electron, Z takes two (Green\'s classes). Change a ligand\'s type below when the automatic one is wrong. Settings ▸ Analysis ▸ Electron counting shows only one of the two.');
+    this.help('Two ways of counting that give the same total. Neutral: the metal atom\'s own electrons, two from each L ligand and one from each X, then the charge taken away (or added for an anion). Ionic: the metal ion\'s d electrons (after its oxidation state), two from each L and two from each X counted as an anion. L gives a lone pair, X shares one electron, Z takes two (Green\'s classes). Change a ligand\'s type below when the automatic one is wrong. Edit ▸ Settings ▸ Analysis ▸ Electron counting shows only one of the two.');
     const box = document.createElement('div');
     box.className = 'ec-panel';
     const head = document.createElement('p');

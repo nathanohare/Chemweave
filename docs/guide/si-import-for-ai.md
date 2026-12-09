@@ -47,7 +47,7 @@ Chemweave older than 0.1.257 (**Help ▸ About Chemweave**) keeps projects as fo
 
 | You can… | Do this |
 |---|---|
-| Use Chemweave's MCP server while the project is open in Chemweave with **Edit ▸ Settings ▸ Live Link** on | Use the live tools, not the files (see [Working in the open project](#working-in-the-open-project)) |
+| Use Chemweave's MCP server while the project is open in Chemweave with **Edit ▸ Settings ▸ AI and Online ▸ Live Link** on | Use the live tools, not the files (see [Working in the open project](#working-in-the-open-project)) |
 | Read and write files and run scripts | Write the project's files directly, as described here |
 | Run code and exchange files, but not reach the chemist's disk | Have the chemist upload the sources and the `.chemsi` file (it is a zip). Build the project, run the [checks](#check-your-work), and return a new `.chemsi` file. The chemist opens it and sends you the Warnings page's text |
 | Only write text | See [Text-only assistants](#text-only-assistants) |

@@ -46,6 +46,11 @@ export function parseFocalPrefs(r: unknown): FocalPrefs {
 let dflt: FocalDefault = 'box';
 /** Preferences ▸ Default focal point: how structures without their own are centered. */
 export const focalDefault = (): FocalDefault => dflt;
+
+/** What the status bar says when a structure's focal point went with what it was on: what it aligns by now (`d`, the default). */
+export function focalLostText(d: FocalDefault): string {
+  return `A focal point's atom, bond or ring was removed, so that structure aligns by ${d === 'ring' ? 'its largest ring (or its center, without a ring)' : 'its center'} again.`;
+}
 export function setFocalDefault(d: FocalDefault): void { dflt = d; }
 
 /**

@@ -150,7 +150,7 @@ export function askNewman<S = never>(start: NewmanChoice, host: NewmanHost, edit
       ${offer ? '<div class="np-page" data-page="chart" hidden></div>' : ''}
       <p class="ask-buttons"><button type="button" data-act="cancel">Cancel</button> <button type="submit" class="primary">${editing ? 'Redraw' : 'Insert'}</button></p>`;
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
-    addInfo(form.querySelector('h2'), `${editing ? 'Select the Newman projection or the sawhorse, then click Redraw.' : 'Drag the Newman projection or the sawhorse onto the canvas, or select one and click Insert, then click on the canvas to place it.'} The eye on the sawhorse shows which end you are looking from. Groups are colored by size on each atom (largest, middle, smallest by A-value): change this in Settings ▸ Newman Projections.`);
+    addInfo(form.querySelector('h2'), `${editing ? 'Select the Newman projection or the sawhorse, then click Redraw.' : 'Drag the Newman projection or the sawhorse onto the canvas, or select one and click Insert, then click on the canvas to place it.'} The eye on the sawhorse shows which end you are looking from. Groups are colored by size on each atom (largest, middle, smallest by A-value): change this in Edit ▸ Settings ▸ Newman Projections.`);
     const listInfo = infoIcon('Conformers looking down this bond, most stable first. Tab in a preview: next conformer. Shift+Tab: previous.');
     $<HTMLElement>('.np-th-torsion').append(' ', listInfo);
     const views = [...form.querySelectorAll<HTMLElement>('.np-view')];

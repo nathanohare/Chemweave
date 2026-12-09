@@ -60,7 +60,7 @@ async function cdxmlOf(d: Drawing): Promise<string> {
   return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
 }
 
-const LIVE_NOTE = 'Needs the Chemweave desktop app open with Edit ▸ Settings ▸ Live Link on; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
+const LIVE_NOTE = 'Needs the Chemweave desktop app open with Live Link on in Edit ▸ Settings ▸ AI and Online; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
 
 /** How many drawings read_drawing describes when not told (a big SD file would fill the assistant's context). */
 const READ_LIMIT = 50;

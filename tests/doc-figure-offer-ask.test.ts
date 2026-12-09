@@ -65,7 +65,7 @@ describe('the Convert to Figures offer', () => {
     expect(o.bar.hidden).toBe(true);
     expect(o.applied).toHaveLength(1);
     expect(o.applied[0].t.noFigureOffer).toBe(true);
-    expect(o.flashes[0]).toMatch(/Settings ▸ Preferences/);
+    expect(o.flashes[0]).toMatch(/Settings ▸ Documents, Sheets and Export/);
     const again = offerOn();
     again.offer.opened(new DocFile(o.applied[0].t));
     expect(again.bar.hidden).toBe(true);

@@ -88,7 +88,7 @@ describe('the wording check ▸ menu paths and the desktop app', () => {
   it('finds a menu path written with ">" instead of ▸ (S70)', () => {
     const found = lint.checkText('Add one in Edit > Settings > AI Model.').map((p: { rule: string }) => p.rule);
     expect(found).toContain('S70');
-    expect(lint.checkText('Add one in Edit ▸ Settings ▸ AI Model.')).toEqual([]);
+    expect(lint.checkText('Add one in Edit ▸ Settings ▸ AI and Online.')).toEqual([]);
     expect(lint.checkText('Turn it on in Chemistry > Stereo Labels.').map((p: { rule: string }) => p.rule)).toContain('S70');
     expect(lint.checkText('See References > Bibliography.').map((p: { rule: string }) => p.rule)).toContain('S70');
   });

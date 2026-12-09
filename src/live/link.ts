@@ -228,7 +228,7 @@ function askAbout(who: string, host: LiveHost, s: LiveSession): void {
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 
-const OFF = 'The live link is off in Chemweave (Edit ▸ Settings ▸ Live Link).';
+const OFF = 'The live link is off in Chemweave (Edit ▸ Settings ▸ AI and Online ▸ Live Link).';
 
 /** The answer to a request from an assistant Chemweave is asking about now (sent with `waiting: true`; src/cli/live.ts). */
 export const waitingFor = (who: string): string => `Waiting for approval: Chemweave is asking the person whether to allow ${who}, and nothing was done. Tell them to switch to the Chemweave window and allow this assistant, then to ask you to try again.`;
@@ -237,7 +237,7 @@ export const waitingFor = (who: string): string => `Waiting for approval: Chemwe
 export const waitingSoon = (who: string): string => `Waiting for approval: Chemweave hasn't asked the person yet whether to allow ${who} (it is asking about another assistant, or the question was just closed), and nothing was done. Tell them to switch to the Chemweave window, then try again in a few seconds so that the question appears.`;
 
 /** The answer to a request from an assistant the person didn't allow (sent with `refused: true`). */
-export const refusedFor = (who: string): string => `The person using Chemweave didn't allow ${who} to use the open window, so nothing was done. Don't send it again unless they ask: to allow it later, they turn Edit ▸ Settings ▸ Live Link off and on again.`;
+export const refusedFor = (who: string): string => `The person using Chemweave didn't allow ${who} to use the open window, so nothing was done. Don't send it again unless they ask: to allow it later, they turn Live Link off and on again in Edit ▸ Settings ▸ AI and Online.`;
 
 /** A request let through, to be carried out in its turn. */
 export interface Admitted { call: Record<string, unknown>; who: string; round: number }

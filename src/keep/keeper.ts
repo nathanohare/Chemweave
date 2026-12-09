@@ -577,7 +577,7 @@ export class Keeper {
       return false;
     }
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
-    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still });
+    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
     return !!n;
   }
 

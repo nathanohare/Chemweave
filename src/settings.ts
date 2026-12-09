@@ -277,7 +277,7 @@ export interface Settings {
   rulerFrom: 'centre' | 'corner';
   /** Look for a newer version when the desktop app starts (Edit > Settings). */
   updateCheck: boolean;
-  /** Stable (versions tried on a real computer first) or Latest (every build) (Edit > Settings > Online). */
+  /** Stable (versions tried on a real computer first) or Latest (every build) (Edit > Settings > General). */
   updateChannel: UpdateChannel;
   /** Names the name reader can't read are looked up on PubChem (Edit > Settings). */
   pubchemNames: boolean;
