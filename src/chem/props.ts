@@ -159,6 +159,10 @@ export interface PanelProps {
   density: number | null;
   /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
   unknownAtoms?: boolean;
+  /** Only the counts and weights are the whole structure's: it has a numbered repeat group counted
+   *  unit by unit, so the values worked out from the drawn graph (logP, tPSA, H-bond counts, Joback,
+   *  ESOL, pKa, density) are of one unit and are not shown. */
+  countsOnly?: boolean;
 }
 
 const weightCache = new Map<string, number>();

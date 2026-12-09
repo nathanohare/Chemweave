@@ -34,10 +34,10 @@ function foldButton(g: HTMLElement): HTMLButtonElement {
   // the group's first picture over its name, like a big button, so a folded group is never a bare word
   const pic = g.querySelector('.rb-icon, button svg');
   // a group picked a picture of its own on the icon redesign pages (icon-picks.ts) shows that one
-  const own = GROUP_ICONS[name];
+  const own = GROUP_ICONS[name] ?? (name === 'Paragraph' ? GROUP_ICONS['Paragraph (indent and spacing)'] : undefined);
   const icon = `<span class="rb-icon">${own ? `<svg class="ci-ic" viewBox="0 0 24 24" aria-hidden="true">${own}</svg>` : !pic ? GENERIC_GROUP : pic.classList.contains('rb-icon') ? pic.innerHTML : pic.outerHTML}</span>`;
-  // (the name shows under the group, as every group's does; the button itself shows it only where
-  // groups have no names under them, the Canvas's Simplified ribbon)
+  // The button carries the name beneath its picture, like a large ribbon command (two lines at most),
+  // except on the Canvas Simplified ribbon, where it sits beside the picture.
   b.innerHTML = `${icon}<span class="rb-fold-name"><span class="rb-fold-text">${name.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]!)} </span><span aria-hidden="true">▾</span></span>`;
   b.title = `${name}: show this group's buttons`;
   b.setAttribute('aria-label', name);
@@ -55,6 +55,8 @@ function foldButton(g: HTMLElement): HTMLButtonElement {
     // kept inside the window
     const box = g.querySelector<HTMLElement>(':scope > .rb-row')?.getBoundingClientRect();
     if (box && box.right > innerWidth - 4) g.style.setProperty('--pop-x', `${Math.max(4, innerWidth - 4 - box.width)}px`);
+    // (and above the window's bottom edge in a short window)
+    if (box && box.bottom > innerHeight - 4) g.style.setProperty('--pop-y', `${Math.max(4, innerHeight - 4 - box.height)}px`);
   });
   g.prepend(b);
   return b;
@@ -64,8 +66,12 @@ function closePopped(): void {
   for (const g of document.querySelectorAll<HTMLElement>('.rb-group.rb-popped')) {
     // (a flyout open inside it goes with it, rather than staying "open" with nowhere to show)
     if (g.querySelector('.rb-fly-menu:not([hidden])')) closeRibbonFlyout();
+    // (the keyboard focus inside it goes back to the button it dropped down from)
+    const hadFocus = g.contains(document.activeElement) && document.activeElement !== g.querySelector(':scope > .rb-fold-btn');
     g.classList.remove('rb-popped');
-    g.querySelector(':scope > .rb-fold-btn')?.setAttribute('aria-expanded', 'false');
+    const btn = g.querySelector<HTMLElement>(':scope > .rb-fold-btn');
+    btn?.setAttribute('aria-expanded', 'false');
+    if (hadFocus) btn?.focus({ preventScroll: true });
   }
 }
 
@@ -108,7 +114,10 @@ export function fitRow(row: HTMLElement): void {
   // a group dropped down from its folded button, with one of its flyouts open, stays as it is until
   // that list is put away: fitting again now would fold it back up from under the list
   if (groups.some((g) => g.classList.contains('rb-popped') && g.querySelector('.rb-fly-menu:not([hidden])'))) return;
-  for (const g of groups) g.classList.remove('rb-small', 'rb-compact', 'rb-folded', 'rb-popped', 'rb-bare');
+  for (const g of groups) {
+    g.classList.remove('rb-small', 'rb-compact', 'rb-folded', 'rb-popped', 'rb-bare');
+    g.querySelector(':scope > .rb-fold-btn')?.setAttribute('aria-expanded', 'false');
+  }
   // the Canvas's tabs other than Home (Classic look): each button's name beside its picture where
   // the tab has room, pictures only where it has not (UI audit U10)
   // (group by group from the left, so a full tab still names what it can)
@@ -154,7 +163,10 @@ export function fitRow(row: HTMLElement): void {
     if (overflows(row)) g.classList.add('rb-folded');
   }
   // folding can free more room than it needed: give the words back where they fit, from the left
-  for (const g of groups) {
+  // (a group whose words come back last, Presentation's Slides, waits until the others have theirs:
+  // New Slide and Canvas Slide keep their pictures and tooltips, and Drawing keeps Shapes and Shape Styles)
+  const wordsLate = (g: HTMLElement) => g.classList.contains('rb-words-late');
+  for (const g of [...groups.filter((x) => !wordsLate(x)), ...groups.filter(wordsLate)]) {
     if (!g.classList.contains('rb-compact') || g.classList.contains('rb-folded')) continue;
     g.classList.remove('rb-compact');
     // (one that doesn't fit stays as it is; the next may still fit)
@@ -216,11 +228,14 @@ export function repaintArrows(): void {
   for (const b of document.querySelectorAll<HTMLElement>('.rb-collapse')) paintArrow(b);
 }
 
+const COLLAPSE_ICON = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5L6 4l3.5 3.5"/></svg>';
+
 /** The ▴ does the same in every mode, Canvas included: it collapses the ribbon to its tabs (G5-36, S17). */
 function paintArrow(b: HTMLElement): void {
-  b.textContent = collapsed ? '▾' : '▴';
+  if (!b.querySelector('svg')) b.innerHTML = COLLAPSE_ICON;
   b.title = collapsed ? 'Pin the ribbon open (Ctrl+F1)' : 'Collapse the ribbon to its tabs, for more room (Ctrl+F1). Click a tab to use its buttons';
   b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-expanded', String(!collapsed));
 }
 
 /** Whether the ribbon must stay folded now (a window too short for it whole): main.ts says. */
@@ -328,7 +343,7 @@ export function watchRibbons(collapseChanged: (on: boolean) => void = () => {}):
     }
     // a click on a dropped-down group's button closes it, as a click anywhere else does; one that
     // opens a menu (Position ▾) keeps it down, so pointing at the next (Rotate ▾) opens that one
-    if (!t.closest?.('.rb-fold-btn') && !t.closest?.('.rb-popped input, .rb-popped select, .rb-popped button[aria-haspopup]')) closePopped();
+    if (!t.closest?.('.rb-fold-btn') && !t.closest?.('.rb-popped input, .rb-popped select, .rb-popped button[aria-haspopup], .cb-pop')) closePopped();
   });
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {

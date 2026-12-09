@@ -120,7 +120,8 @@ export class DocSiUI {
     const cur = f.t.siLink;
     const open = si.open();
     const options = [
-      ...(cur ? [{ value: 'keep', label: `${short(cur.title || cur.path)} (linked now)` }] : []),
+      // (with where it is: the place came with the document, and could be another computer's share)
+      ...(cur ? [{ value: 'keep', label: `${cur.title ? `${short(cur.title)}, ${short(cur.path)}` : short(cur.path)} (linked now)` }] : []),
       ...open.filter((l) => l.path !== cur?.path).map((l) => ({ value: 'open:' + l.path, label: short(l.title || l.path) })),
       { value: 'other', label: 'Other SI Project…' },
       ...(cur ? [{ value: 'unlink', label: 'Unlink (SI fields keep their text)' }] : []),
@@ -140,7 +141,9 @@ export class DocSiUI {
     if (got.which === 'other') link = await si.pick();
     else if (got.which.startsWith('open:')) link = open.find((l) => 'open:' + l.path === got.which) ?? null;
     if (!link) return;
-    allowSiRead(link.path);
+    // the link the document brought is asked about first, as Update from SI does; one picked here is the person's own
+    if (got.which === 'keep') { if (!(await this.mayRead(link)) || this.f !== f) return; }
+    else allowSiRead(link.path);
     const linkedNow = link.path !== cur?.path || link.title !== cur?.title;
     if (linkedNow) f.ed.update({ ...f.t, siLink: link } as DocText, 'Link SI');
     const linkedAs = f.t;
@@ -450,7 +453,7 @@ export class DocSiPanel {
     // a link the document came with is read only when the person asks (see allowedSi)
     if (!siReadAllowed(link, si)) {
       const p = el('p', 'muted', `Linked to the SI project at ${short(link.path, 80)}, not read yet. `);
-      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { allowSiRead(link.path); void this.ui.update(false, false, true).then(() => this.refresh()); }));
+      p.append(button('Read SI', 'Read the linked SI project and bring the SI fields up to date', () => { void this.ui.mayRead(link).then((ok) => (ok ? this.ui.update(false, false, true) : undefined)).then(() => this.refresh()); }));
       this.body.replaceChildren(p);
       return;
     }

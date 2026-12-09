@@ -103,6 +103,13 @@ export function parseRibbons(raw: unknown): RibbonsPrefs {
       }
       if (Object.keys(extra).length) p.extra = extra;
     }
+    // The Spreadsheet's Number group used to repeat Formula Style (the Font group's button). Someone who
+    // took the Font copy off still saw the Number one: put it back there as an added button, so the
+    // layout they saw keeps its one Formula Style button.
+    if (id === 'sheet' && p.hiddenItems?.includes('g:font sh:format-chem') && !p.hiddenItems.includes('g:number sh:format-chem')
+      && !Object.values(p.extra ?? {}).some((l) => l.includes('sh:format-chem'))) {
+      p.extra = { ...p.extra, 'g:number': [...(p.extra?.['g:number'] ?? []), 'sh:format-chem'] };
+    }
     if (Object.keys(p).length) out[id] = p;
   }
   return out;

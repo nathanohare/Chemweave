@@ -13,7 +13,7 @@ import { FontBox } from './font-box';
 
 export interface TextLook {
   style: rt.RunStyle;
-  align: Justify;
+  align?: Justify;
   list?: 'bullet' | 'number';
   line: number;
   defaultSize: number;

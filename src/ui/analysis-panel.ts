@@ -76,18 +76,26 @@ function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   // a structure that is already charged is its own ion
   if (r.charge !== 0) adduct = { n: 1, parts: [], z: r.charge, label: '[M]' + (Math.abs(r.charge) > 1 ? Math.abs(r.charge) : '') + (r.charge > 0 ? '+' : '-') };
   const base = r.props ? new Map(Object.entries(r.props.counts)) : null;
-  const counts = base ? ionCounts(base, adduct) : null;
-  if (!counts) return null;
+  if (!base) return null;
   // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
   // alone would start the pattern at the unlabeled mass; a label that can't be placed (no SMILES,
   // for a run of atoms too long for it or a numbered repeat group) or that the table doesn't know
   // gives no pattern rather than a wrong one; and when such an ion loses atoms, which of them
   // leave can't be told, so it gets no m/z either (as the sheet's HRMS)
-  const lab = labeledIon(base!, adduct, r.smiles, r.labeled);
+  // (an adduct that takes away a labeled atom, [M+H-H2[18O]]+, is checked against the labels
+  // placed, so it isn't turned down for the unlabeled counts' want of [18O])
+  const lab = labeledIon(base, adduct, r.smiles, r.labeled);
   if (!lab || lab.loss === null) return null;
   const ionLabeled = lab.counts;
-  // (with its labels, ¹³C apart from C, when they can be placed)
-  const formula = ionLabeled ? labeledHill(ionLabeled) : hillFormula(Object.fromEntries(counts));
+  const counts = ionLabeled ?? ionCounts(base, adduct);
+  if (!counts) return null;
+  // (with its labels, ¹³C apart from C, when they can be placed; a radionuclide such as ¹⁴C has no
+  // isotope pattern but has a mass, so it is still written apart in the formula, as the m/z has it)
+  const named = ionLabeled ?? (() => {
+    const placed = r.smiles ? labeledCounts(base, r.smiles, (l) => nuclideMass(l) !== undefined) : null;
+    return placed ? ionCounts(placed, adduct) : null;
+  })();
+  const formula = named ? labeledHill(named) : hillFormula(Object.fromEntries(counts));
   // m/z from the same masses the rest of the panel uses, less what a loss takes from labeled atoms
   // beyond the unlabeled masses it is worked out with (C[18OH] losing water loses 18O)
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)
@@ -126,11 +134,19 @@ export function analysisPercents(r: FragmentResult): { el: string; pct: number }
   return analysisOf(r)?.ea ?? null;
 }
 
-/** Elements an elemental analysis reports: C, H and N, and S or a halogen when present. */
+/** Elements an elemental analysis reports: every element of the compound but oxygen (left out, as
+ *  in the ACS-style line that tests/analysis.test.ts pins: caffeine's gives C, H and N), so S, P, Si,
+ *  B, a halogen or a metal too; a labeled nuclide under its element ([13C] as C; D and T as H, as a
+ *  combustion analysis finds them), in the order given. Oxygen alone is kept when nothing else is. */
 function reported(ea: { el: string; pct: number }[]): { el: string; pct: number }[] {
-  const keep = new Set(['C', 'H', 'N', 'S']);
-  const out = ea.filter((x) => keep.has(x.el));
-  return out.length ? out : ea;
+  const by = new Map<string, number>();
+  for (const x of ea) {
+    const el = x.el === 'D' || x.el === 'T' ? 'H' : /^\[\d+([A-Z][a-z]?)\]$/.exec(x.el)?.[1] ?? x.el;
+    by.set(el, (by.get(el) ?? 0) + x.pct);
+  }
+  const all = [...by].map(([el, pct]) => ({ el, pct }));
+  const out = all.filter((x) => x.el !== 'O');
+  return out.length ? out : all;
 }
 
 /** A small bar picture of an isotope pattern. */
@@ -214,7 +230,9 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
 /** Every site, when there are more than the two rows show. */
 function pkaSitesHtml(sites: PkaSite[]): string {
-  if (sites.length <= 2) return '';
+  // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
+  // acid sites, or two base sites, need the list too)
+  if (sites.length <= new Set(sites.map((s) => s.kind)).size) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
   return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
 }
@@ -295,7 +313,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   }
   const p = r.props;
   const e = (k: keyof Bench, v: number | null | undefined) => { if (!out[k] && v !== null && v !== undefined && isFinite(v)) out[k] = { v, measured: false }; };
-  if (p) {
+  if (p && !p.countsOnly) {
     e('density', p.density);
     e('bp', p.joback.tb === null ? null : p.joback.tb - 273.15);
     e('mp', p.joback.tm === null ? null : p.joback.tm - 273.15);
@@ -334,7 +352,7 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
 /** A property as a row of its own: its value (HTML) and the note behind its name; null when the structure has none. */
 function propertyCell(key: string, r: FragmentResult): { value: string; plain: string; title: string } | null {
   const p = r.props;
-  if (!p) return null;
+  if (!p || p.countsOnly) return null;
   const num = (v: number, d: number) => { const t = v.toFixed(d).replace('-', '−'); return { value: t, plain: t }; };
   switch (key) {
     case 'clogp': return { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
@@ -520,7 +538,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p ? wrap(propsHtml(r, p)) : '';
+      case 'props': return !core && p && !p.countsOnly ? wrap(propsHtml(r, p)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
@@ -713,7 +731,10 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   if (!letters.length) {
     counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
     const formula = hillFormula(counts, charge);
-    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts } } };
+    // (a group counted more than once makes the graph's own values (logP, tPSA, Joback, pKa …)
+    // those of one unit: only the counts are the whole structure's)
+    const repeated = units.some((u) => u.count !== null && u.count !== 1);
+    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts, ...(repeated ? { countsOnly: true } : {}) } } };
   }
   // a polymer: the end groups, then each unit in brackets with its letter
   // (a charged unit's charge goes with its own formula, not the end groups', and a numbered group's is counted)

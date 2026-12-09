@@ -161,6 +161,21 @@ export class SlideList {
     this.list.addEventListener('dragleave', (e) => {
       if (!this.list.contains(e.relatedTarget as Node)) this.dropMark.hidden = true;
     });
+    // (the blank part of the pane under the last slide and New Slide acts as the list's own end:
+    // right-click there for the slide menu, drop a slide there to move it to the end)
+    if (!this.grid) {
+      el.addEventListener('contextmenu', (e) => {
+        if (e.target !== el) return;
+        e.preventDefault();
+        this.list.focus();
+        hooks.menu(e.clientX, e.clientY);
+      });
+      el.addEventListener('dragover', (e) => { if (e.target === el) this.onDragOver(e, true); });
+      el.addEventListener('drop', (e) => { if (e.target === el) this.onDrop(e, true); });
+      el.addEventListener('dragleave', (e) => {
+        if (!el.contains(e.relatedTarget as Node)) this.dropMark.hidden = true;
+      });
+    }
   }
 
   /** Show this deck's slides (or none). */
@@ -675,10 +690,16 @@ export class SlideList {
    * Where a drop at this point goes: before slide `at` (counted in the full list), or onto a
    * section's heading (its slides then go at the start of that section).
    */
-  private dropAt(x: number, y: number): { at: number; section?: number; mark: { x: number; y: number; vertical: boolean } } {
+  private dropAt(x: number, y: number, end = false): { at: number; section?: number; mark: { x: number; y: number; vertical: boolean } } {
     const deck = this.deck!;
     const lr = this.list.getBoundingClientRect();
     const local = (px: number, py: number) => ({ x: px - lr.left + this.list.scrollLeft, y: py - lr.top + this.list.scrollTop });
+    // (the blank pane under the list: the very end of the deck, after any folded section too)
+    if (end) {
+      const last = [...this.list.querySelectorAll<HTMLElement>('.sl-item')].at(-1);
+      const r = last?.getBoundingClientRect();
+      return { at: deck.slides.length, mark: { ...local(r ? r.left : lr.left, r ? r.bottom + 4 : lr.top), vertical: false } };
+    }
     // (in a narrow window the list beside the page runs across, as a row: app.css)
     const across = !this.grid && getComputedStyle(this.list).flexDirection === 'row';
     for (const h of this.heads) {
@@ -703,11 +724,11 @@ export class SlideList {
     return { at: after ? i + 1 : i, mark: { ...local(r.left, after ? r.bottom + 4 : r.top - 4), vertical: false } };
   }
 
-  private onDragOver(e: DragEvent): void {
+  private onDragOver(e: DragEvent, end = false): void {
     if (!this.dragFrom && this.dragSection === null) return;
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    const d = this.dropAt(e.clientX, e.clientY);
+    const d = this.dropAt(e.clientX, e.clientY, end);
     const m = this.dropMark;
     m.classList.toggle('vertical', d.mark.vertical);
     if (d.mark.vertical) {
@@ -722,14 +743,14 @@ export class SlideList {
     m.hidden = false;
   }
 
-  private onDrop(e: DragEvent): void {
+  private onDrop(e: DragEvent, end = false): void {
     const deck = this.deck;
     const from = this.dragFrom;
     const sec = this.dragSection;
     this.dropMark.hidden = true;
     if (!deck || (!from && sec === null)) return;
     e.preventDefault();
-    const d = this.dropAt(e.clientX, e.clientY);
+    const d = this.dropAt(e.clientX, e.clientY, end);
     this.dragFrom = null;
     this.dragSection = null;
     if (sec !== null) {

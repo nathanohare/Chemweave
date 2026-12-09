@@ -86,11 +86,18 @@ const SOLUTION_PH: [string, string, number][] = [
   ['Salicylic acid', 'Saturated', 2.4], ['Succinic acid', '0.1 M', 2.7], ['Potassium hydrogen oxalate (bioxalate)', '0.1 M', 2.7],
   ['Benzoic acid', 'Saturated', 2.8], ['Ammonium dihydrogen phosphate (primary)', '0.1 M', 4.0], ['Potassium alum', '0.1 M', 4.2],
   ['Potassium dihydrogen phosphate (primary)', '0.1 M', 4.5], ['Sodium dihydrogen phosphate (primary)', '0.1 M', 4.5],
-  ['Ammonium alum', '0.05 M', 4.6], ['Ammonium chloride', '0.1 M', 4.6], ['Boric acid', '0.1 M', 5.3],
-  ['Ammonium sulfate', '0.1 M', 5.5], ['Ammonium oxalate', '0.1 M', 6.4], ['Diammonium hydrogen phosphate (secondary)', '0.1 M', 7.9],
-  ['Sodium benzoate', '0.1 M', 8.0], ['Potassium bicarbonate', '0.1 M', 8.2], ['Sodium bicarbonate', '0.1 M', 8.3],
-  ['Sodium acetate', '0.1 M', 8.9], ['Borax', '0.1 M', 9.2], ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2],
-  ['Sodium barbital', '0.1 M', 9.4], ['Potassium acetate', '0.1 M', 9.7], ['Ammonia (aqueous)', '0.1 M', 11.3],
+  // (the salt of a weak acid or base from that acid's pKa at 25 °C, CRC Handbook of Chemistry and
+  // Physics, Dissociation Constants of Organic Acids and Bases and of Inorganic Acids and Bases:
+  // acetic acid 4.756, benzoic acid 4.204, ammonium ion 9.25. A weak acid's salt at concentration c
+  // gives pH = 7 + (pKa + log c) / 2: acetate 8.88 (either cation), benzoate 8.60; an ammonium salt
+  // pH = (pKa - log c) / 2, c the ammonium's: chloride 5.13, sulfate (0.2 M ammonium) 4.97. The
+  // earlier potassium acetate 9.7, sodium benzoate 8.0, ammonium chloride 4.6 and ammonium sulfate
+  // 5.5 were wrong)
+  ['Ammonium alum', '0.05 M', 4.6], ['Ammonium sulfate', '0.1 M', 5.0], ['Ammonium chloride', '0.1 M', 5.1],
+  ['Boric acid', '0.1 M', 5.3], ['Ammonium oxalate', '0.1 M', 6.4], ['Diammonium hydrogen phosphate (secondary)', '0.1 M', 7.9],
+  ['Potassium bicarbonate', '0.1 M', 8.2], ['Sodium bicarbonate', '0.1 M', 8.3], ['Sodium benzoate', '0.1 M', 8.6],
+  ['Sodium acetate', '0.1 M', 8.9], ['Potassium acetate', '0.1 M', 8.9], ['Borax', '0.1 M', 9.2],
+  ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2], ['Sodium barbital', '0.1 M', 9.4], ['Ammonia (aqueous)', '0.1 M', 11.3],
   ['Potassium carbonate', '0.1 M', 11.5], ['Sodium carbonate', '0.1 M', 11.5], ['Calcium hydroxide', 'Saturated', 12.4],
   ['Sodium hydroxide', '0.1 M', 12.9],
 ];

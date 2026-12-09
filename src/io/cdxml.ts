@@ -11,13 +11,14 @@ import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundShapeField } from './clip-check';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -30,7 +31,7 @@ import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, MAX_NESTING, MAX_OBJECT_ID } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
@@ -156,6 +157,11 @@ export class DamagedCdxml extends Error {
   }
 }
 
+/** The most an object's id in a CDXML file may be: ids are 32-bit whole numbers (CDX gives each object a UINT32), as MAX_OBJECT_ID. */
+const MAX_FILE_ID = MAX_OBJECT_ID;
+/** Whether a file's id is one that can be kept as it is: a whole number from 1 to MAX_FILE_ID. A larger or non-finite one would stall the numbers new objects take (nextId past 2^53 stops counting). */
+const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
+
 /**
  * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
  * XML, or a closing tag that doesn't match, ends it), with the elements still open closed. It is
@@ -250,6 +256,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const t1 = performance.now();
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
+  // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
+  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();
@@ -261,7 +269,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const el = all[i];
     ordOf.set(el, i);
     const v = Number(el.getAttribute('id'));
-    if (v > maxId) maxId = v;
+    if (isFileId(v) && v > maxId) maxId = v;
   }
   const ord = new Map<string, number>();
   /** A structure in a table cell is read from a copy: each copied element's original, and what each read from one became. */
@@ -445,7 +453,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const usedIds = new Set<number>();
   const idFor = (el: Element): number => {
     const v = Number(el.getAttribute('id'));
-    if (Number.isInteger(v) && v > 0 && !usedIds.has(v)) { usedIds.add(v); return v; }
+    if (isFileId(v) && !usedIds.has(v)) { usedIds.add(v); return v; }
     const n = doc.newId();
     usedIds.add(n);
     return n;
@@ -1849,10 +1857,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const things: Partial<Record<Kind, Map<number, { piece?: number }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
+  // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
+  renameOldTorsionCharts(doc.shapes.values());
   const orig = new Map<string, Entity>();
-  // (a shallow copy, as an undo step keeps: edits replace an entity's parts rather than change them)
+  // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
+  const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };
+  // (a deep copy, as document-file.ts keeps: an edit that changes an entity's nested parts in place still shows)
   const loaded = new WeakSet<Entity>();
-  const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, { ...e }); loaded.add(e); } } };
+  const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, copyOf(e)); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
   doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]) };
   doc.allDirty = true;
@@ -2403,6 +2415,7 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
     }
     const want = GEO_KINDS[k];
     if (want && (typeof v !== want || (want === 'number' && !Number.isFinite(v as number)))) continue;
+    if (!soundShapeField(k, v)) continue;
     if (k === 'poly' && !(Array.isArray(v) && v.every((p) => p && typeof p.x === 'number' && typeof p.y === 'number'))) continue;
     out[k] = v;
   }
@@ -2615,7 +2628,7 @@ export function lowerOwnTags(root: Element): void {
     const tags = STEP_TAGS.map((name) => ownTagOf(st, name)).filter((t): t is Element => !!t);
     if (!tags.length) continue;
     byId ??= idMap(root);
-    const arrow = stepArrows(st, byId).find((a) => a.nodeName === 'arrow' || (a.nodeName === 'graphic' && ok(a)));
+    const arrow = stepArrows(st, byId).find((a) => a.nodeName === 'arrow' || ((a.nodeName === 'graphic' || a.nodeName === 'curve') && ok(a)));
     if (arrow) for (const tag of tags) arrow.appendChild(tag);
   }
 }

@@ -41,6 +41,8 @@ export class ArrangeDialog {
   constructor(private hooks: ArrangeHooks) {}
 
   open(): void {
+    const welcome = document.querySelector<HTMLElement>('#welcome');
+    if (welcome && !welcome.hidden) welcome.querySelector<HTMLButtonElement>('#welcome-close')?.click();
     const d = document.createElement('dialog');
     d.className = 'ask arrange-dialog';
     const form = document.createElement('form');

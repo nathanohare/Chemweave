@@ -20,7 +20,7 @@ export interface HeaderFooterResult {
 }
 
 /** Show the window for a deck with this master; `slide` is the slide being edited (its layout and own say). */
-export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: SlideHF }, picked: number, tab: 'slide' | 'notes' = 'slide'): Promise<HeaderFooterResult | null> {
+export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: SlideHF }, picked: number, tab: 'slide' | 'notes' = 'slide', date = false): Promise<HeaderFooterResult | null> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
     d.className = 'ask hf-dialog';
@@ -96,7 +96,7 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     // slide's hidden number, date and footer would otherwise come back unticked and turn off on Apply to All)
     const plain: Master = { ...m, numberTitleSlides: true };
     delete plain.footerOffTitle;
-    const sd = dateBlock('hf-date', showsDate(plain, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
+    const sd = dateBlock('hf-date', date || showsDate(plain, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
     const num = check('Slide number', showsNumber(plain, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
     const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text centered at the bottom');
     const footText = textBox(footerText(m, slide.hf), 'e.g. Example Lab · Example University');

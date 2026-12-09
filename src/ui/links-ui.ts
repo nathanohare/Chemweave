@@ -321,7 +321,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const ok = document.createElement('button');
     ok.type = 'submit';
     ok.className = 'primary';
-    ok.textContent = 'OK';
+    ok.textContent = q.link ? 'OK' : 'Insert';
     if (q.link) buttonsRow.append(remove, spacer);
     buttonsRow.append(cancel, ok);
     form.append(buttonsRow);

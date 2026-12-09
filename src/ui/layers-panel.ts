@@ -16,6 +16,7 @@ import { isFigureFrame } from '../editor/frames';
 import { energyDrawn } from '../design/energy';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
+import { dragPress } from './drag-press';
 
 const icon = (body: string) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICONS = {
@@ -367,7 +368,7 @@ export class LayersPanel {
 
   /** Drag a row up or down: the picked shapes (or this one) move to where it is dropped. */
   private drag(e: PointerEvent, row: HTMLElement, s: Shape, from: number, order: Shape[]): void {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     e.preventDefault();
     // (the shapes' rows only: the Selection Pane's text, structure and arrow rows above them are not in `order`)
     const rows = [...this.list.querySelectorAll<HTMLElement>('.layer[data-id]')];

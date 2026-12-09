@@ -27,7 +27,8 @@ export function ringGeometry(doc: Doc, ring: number[]): Pick<Shape, 'poly' | 'x1
 /** The rings wholly among these bonds (every ring in the drawing when none are given), up to `maxSize` atoms. */
 export function ringsIn(doc: Doc, bonds: Iterable<number>, maxSize = 8): number[][] {
   const set = new Set(bonds);
-  return ringsAmong(doc, set, maxSize).filter((r) => !set.size || ringBonds(doc, r).every((b) => set.has(b)));
+  // (only the chosen bonds are walked, so an unchosen bond that shortcuts a ring, a diagonal, doesn't hide it)
+  return ringsAmong(doc, set, maxSize, set.size ? (b) => set.has(b.id) : undefined).filter((r) => !set.size || ringBonds(doc, r).every((b) => set.has(b)));
 }
 
 /** The largest ring Fill Rings looks for: macrocycles too (a crown ether, a porphyrin's inner ring). */
