@@ -1381,7 +1381,8 @@ dialog.typing-dialog p { margin: 2px 0 6px; }
 .ribbon .rb-col.rb-paste > .rb-paste-more { align-self: stretch; text-align: center; }
 :is([data-sh-panel='home'], [data-sl-panel='home']) .rb-col:has(> :is([data-sh='cut'], [data-cmd='cut'])) > button,
 [data-sh-panel='home'] .rb-col:has(> [data-sh='conditional-formatting']) > button { text-align: left; }
-:is([data-doc-panel='home'], [data-sh-panel='home'], [data-sl-panel='home']) > .rb-group:not(:has(> .rb-launch)) { padding: 0 3px; }
+/* (Standard and Large density keep their wider group spacing) */
+html:not([data-density]) :is([data-doc-panel='home'], [data-sh-panel='home'], [data-sl-panel='home']) > .rb-group:not(:has(> .rb-launch)) { padding: 0 3px; }
 .rb-label { margin-top: 1px; font-size: var(--fs-xs); line-height: 14px; color: var(--muted); white-space: nowrap; }
 /* compact, as Office's ribbons are: small buttons stack three or four to a column */
 .ribbon button { padding: 2px 5px; line-height: 17px; border-color: transparent; background: transparent; font-size: var(--fs-sm); white-space: nowrap; }
@@ -4504,7 +4505,7 @@ dialog.crystal-dialog { width: min(96vw, 1060px); max-width: min(96vw, 1060px); 
 /* a button whose words always show, even when its group is short of room (Lock Structures) */
 .rb-group.rb-compact button.rb-big.rb-keep-words { font-size: var(--fs-sm); gap: 2px; }
 /* Keep the two slide commands labeled without taking a full line of ribbon width. */
-.ribbon [data-sl-panel='home'] .rb-group:not(.rb-compact) button.rb-big:is([data-cmd='new-slide'], [data-cmd='new-canvas-slide']) { width: 54px; min-width: 0; white-space: normal; text-align: center; font-size: var(--fs-sm); line-height: 1.05; gap: 0; }
+.ribbon [data-sl-panel='home'] .rb-group:not(.rb-compact) button.rb-big:is([data-cmd='new-slide'], [data-cmd='new-canvas-slide']) { width: min-content; min-width: 0; white-space: normal; text-align: center; font-size: var(--fs-sm); line-height: 1.05; gap: 0; }
 .rb-ctx-tab { color: var(--accent); font-weight: 600; }
 .rb-ctx-tab::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 1px; background: var(--accent); vertical-align: 1px; }
 /* the text box's direction, columns and AutoFit sit beside the alignment buttons, kept narrow */

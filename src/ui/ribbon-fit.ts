@@ -154,7 +154,10 @@ export function fitRow(row: HTMLElement): void {
     if (overflows(row)) g.classList.add('rb-folded');
   }
   // folding can free more room than it needed: give the words back where they fit, from the left
-  for (const g of groups) {
+  // (a group whose words come back last, Presentation's Slides, waits until the others have theirs:
+  // New Slide and Canvas Slide keep their pictures and tooltips, and Drawing keeps Shapes and Shape Styles)
+  const wordsLate = (g: HTMLElement) => g.classList.contains('rb-words-late');
+  for (const g of [...groups.filter((x) => !wordsLate(x)), ...groups.filter(wordsLate)]) {
     if (!g.classList.contains('rb-compact') || g.classList.contains('rb-folded')) continue;
     g.classList.remove('rb-compact');
     // (one that doesn't fit stays as it is; the next may still fit)
