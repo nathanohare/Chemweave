@@ -27,6 +27,8 @@ const CORNERS: [Corner, string][] = [['top-left', 'Top left'], ['top-right', 'To
 /** The kinds of box a value is typed into (the others show their value at once, however they were changed). */
 const TYPED = new Set(['text', 'number', 'search', 'url', 'email', 'tel', 'password']);
 const pct = (v: number) => String(Math.round(v * 1000) / 10);
+/** Is `n` a number within the box's own min and max? */
+const inBox = (i: HTMLInputElement, n: number) => Number.isFinite(n) && n >= Number(i.min || -Infinity) && n <= Number(i.max || Infinity);
 
 export class MasterPanel {
   /** What the panel shows now (its controls are made again only when this changes). */
@@ -108,7 +110,14 @@ export class MasterPanel {
     i.type = type;
     i.className = cls;
     for (const [k, v] of Object.entries(attrs)) i.setAttribute(k, v);
-    i.addEventListener('change', () => onChange(i.value));
+    // (then every box shows what is set: a value that couldn't be taken, as 0 for Size, isn't kept in the
+    // box; one taken as typed stays as typed, 19.25 not shown rounded to 19.3)
+    i.addEventListener('change', () => {
+      const typed = i.value;
+      onChange(typed);
+      for (const f of this.fills) f();
+      if (i.value !== typed && typed.trim() && Math.abs(Number(i.value) - Number(typed)) <= 0.05 + 1e-9) i.value = typed;
+    });
     return i;
   }
 
@@ -179,7 +188,7 @@ export class MasterPanel {
     this.fills.push(() => { font.value = String(text('font') ?? ''); });
     looks(font, () => !ownText('font'));
     this.row('Font', [font], isLayout ? { own: () => ownText('font'), run: () => setRuns('Font', 'font', undefined) } : undefined);
-    const size = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (n > 0) setRuns('Font Size', 'size', n); }, { min: '4', max: '400', step: '1', 'aria-label': 'Size' });
+    const size = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (inBox(size, n)) setRuns('Font Size', 'size', n); }, { min: '4', max: '400', step: '1', 'aria-label': 'Size' });
     this.fills.push(() => { size.value = String(+(Number(text('size') ?? 18)).toFixed(1)); });
     looks(size, () => !ownText('size'));
     this.row('Size', [size, this.unit('pt')], isLayout ? { own: () => ownText('size'), run: () => setRuns('Font Size', 'size', undefined) } : undefined);
@@ -281,7 +290,7 @@ export class MasterPanel {
       this.fills.push(() => { s.textContent = summary(ph); });
       this.row(PH_NAME[ph], [s]);
     }
-    const sub = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (n > 0) set({ subtitleSize: n }); }, { min: '4', max: '200', 'aria-label': 'Subtitle size' });
+    const sub = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (inBox(sub, n)) set({ subtitleSize: n }); }, { min: '4', max: '200', 'aria-label': 'Subtitle size' });
     this.fills.push(() => { sub.value = String(m().subtitleSize); });
     this.row('Subtitle', [sub, this.unit('pt')]);
 

@@ -504,6 +504,8 @@ html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute;
 .info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: none; }
 /* help text lives in an "i" beside its header or label (src/ui/info-tip.ts) */
 .has-info > .info-icon { display: inline-flex; margin-left: 4px; vertical-align: 0.1em; }
+/* (an "i" with nothing to say is hidden: its own display would otherwise keep it showing) */
+:is(.info-icon, .info-i)[hidden], .has-info > .info-icon[hidden] { display: none; }
 :is(h2, h3).has-info > .info-icon { vertical-align: 0.15em; }
 .info-pop { position: fixed; z-index: 2147483000; max-width: 320px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: var(--fs-sm)/1.4 var(--ui-font); font-style: normal; font-weight: normal; text-align: left; white-space: normal; box-shadow: var(--sh-float, 0 4px 14px rgb(0 0 0 / 0.18)); pointer-events: auto; }
 .tb-head > .tb-title { flex: 0 1 auto; }

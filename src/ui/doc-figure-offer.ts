@@ -32,14 +32,14 @@ export function plainStructures(t: DocText): number[] {
   });
 }
 
-/** How the structures would be grouped into figures: one figure for structures side by side in one line (with only spaces between). */
+/** How the structures would be grouped into figures: one figure for structures side by side in one line (with only spaces between, and on the same line of the page: one wrapped onto the next line is a figure of its own). */
 export function proposeFigures(f: DocFile): Proposal[] {
   const t = f.t;
   const lay = f.layout();
   const at = objectOffsets(t.runs);
   const text = rt.plainText(t.runs);
   const out: Proposal[] = [];
-  let last: { id: number; end: number; para: number; scale: number } | null = null;
+  let last: { id: number; end: number; para: number; scale: number; line: number } | null = null;
   for (const id of plainStructures(t)) {
     const o = t.objects[id] as Extract<DocObject, { kind: 'drawing' }>;
     const placed = lay.objects.find((x) => x.id === id);
@@ -51,13 +51,15 @@ export function proposeFigures(f: DocFile): Proposal[] {
     const para = paraAt(text, off);
     const prev = out[out.length - 1];
     const besides = last && prev && !o.float && !(t.objects[last.id] as { float?: unknown }).float && last.para === para
-      && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim();
+      && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim()
+      // (side by side: on the same line of the page, so one wrapped onto the next line is not beside it)
+      && placed.line === last.line;
     if (besides) {
       prev.ids.push(id);
       prev.min = union(prev.min, r);
       prev.rect = pad(prev.min);
     } else out.push({ ids: [id], rect: pad(r), min: r, page: placed.page, on: true });
-    last = { id, end: off + 1, para, scale };
+    last = { id, end: off + 1, para, scale, line: placed.line };
   }
   return out;
 }

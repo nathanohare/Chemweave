@@ -161,8 +161,16 @@ export class DocPanel {
 
   private row(sec: HTMLElement, label: string, el: HTMLElement, title?: string): void { this.kit.row(sec, label, el, title); }
   private check(sec: HTMLElement, key: string, label: string, on: (v: boolean) => void, title?: string): void { this.kit.check(sec, key, label, on, title); }
-  /** A text field that acts on Enter or when left; Escape goes back to the document. */
-  private input(key: string, on: (v: string) => void, opts: { list?: string; placeholder?: string } = {}): HTMLInputElement { return this.kit.input(key, on, opts); }
+  /**
+   * A text field that acts on Enter or when left; Escape goes back to the document. After a value
+   * is typed the field shows what the document now has: a value it can't take (0 for Size, "abc")
+   * is not kept in the box, and one taken in part (-5 for Space before, which is 0) shows what was taken.
+   */
+  private input(key: string, on: (v: string) => void, opts: { list?: string; placeholder?: string } = {}): HTMLInputElement {
+    return this.kit.input(key, (v) => {
+      try { on(v); } finally { this.kit.reshow(key, () => this.update()); }
+    }, opts);
+  }
   private select(key: string, options: [string, string][], on: (v: string) => void): HTMLSelectElement { return this.kit.select(key, options, on); }
   private buttons(sec: HTMLElement, list: [string, string, () => void][]): HTMLElement { return this.kit.buttons(sec, list); }
 
@@ -184,7 +192,8 @@ export class DocPanel {
     this.row(s, 'Size (%)', this.input('fig-scale', (v) => {
       const id = this.host.picked();
       const n = Number(v.replace('%', ''));
-      if (id !== null && n > 0) this.host.setScale(id, n / 100);
+      // (not a number, or too large to be one, isn't taken; below 5%, the least dragging its handles gives, is 5%)
+      if (id !== null && Number.isFinite(n) && n > 0) this.host.setScale(id, Math.max(5, n) / 100);
     }), 'Its own size is 100%. A figure wider than the space between the margins is made to fit.');
     this.row(s, 'Width (in)', this.input('fig-width', (v) => {
       const id = this.host.picked();
@@ -479,13 +488,8 @@ export class DocPanel {
     if (!f) return;
     const t = f.t;
     const ed = f.textEd;
-    const active = document.activeElement;
-    const put = (key: string, v: string | boolean) => {
-      const el = this.fields.get(key);
-      if (!el || el === active) return;
-      if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v;
-      else if (el.value !== String(v)) el.value = String(v);
-    };
+    // (not the field being typed in, unless it is being shown again after a value typed in it)
+    const put = (key: string, v: string | boolean) => this.kit.put(key, v);
     // the figure picked
     const id = this.host.picked();
     this.sections.figure.hidden = id === null;
