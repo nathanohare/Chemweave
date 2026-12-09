@@ -62,7 +62,7 @@ export class SheetObjects {
     // as large as it is, up to about half a screen of cells
     const k = Math.min(1, 480 / size.w, 360 / size.h);
     const o: SheetObject = { id: newObjectId(), kind: 'picture', at: this.view.newObjectPlace(), w: Math.round(size.w * k), h: Math.round(size.h * k), src: dataUrl(bytes, mime), name: pic.name.replace(/\.[^.]+$/, '') };
-    this.add(o, 'Insert picture');
+    this.add(o, 'Insert Picture');
     this.host.flash('Drag the picture to move it, its corners to size it. Right-click for Alt Text.');
   }
 
@@ -76,7 +76,7 @@ export class SheetObjects {
 
   insertTextBox(): void {
     const o: SheetObject = { id: newObjectId(), kind: 'text', shape: 'rect', at: this.view.newObjectPlace(), w: 180, h: 60, text: '' };
-    this.add(o, 'Insert text box');
+    this.add(o, 'Insert Text Box');
     this.editText(o.id);
   }
 
@@ -151,7 +151,7 @@ export class SheetObjects {
       if (this.typing === ta) this.typing = null;
       const cur = this.view.sheet?.objects.find((x) => x.id === id);
       const text = ta.value.replace(/\s+$/, '');
-      if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in text box' : 'Type in shape');
+      if (keep && cur && text !== (cur.text ?? '')) this.view.replaceObject({ ...cur, text: text || undefined }, o.kind === 'text' ? 'Type in Text Box' : 'Type in Shape');
       this.view.focus();
     };
     ta.addEventListener('keydown', (e) => {
@@ -222,7 +222,7 @@ export class SheetObjects {
     if ('rot' in got) put('rot', ((n(got.rot, 0, -3600, 3600) % 360) + 360) % 360 || undefined);
     put('placement', got.placement as SheetObject['placement'], pic ? 'oneCell' : 'twoCell');
     put('descr', got.descr.trim() || undefined);
-    this.view.replaceObject(next, pic ? 'Format picture' : 'Format shape');
+    this.view.replaceObject(next, pic ? 'Format Picture' : 'Format Shape');
   }
 
   async altText(o = this.picked): Promise<void> {
@@ -230,14 +230,14 @@ export class SheetObjects {
     const got = await askAltText(o.kind === 'picture' ? 'picture' : 'shape', o.descr);
     const cur = this.view.sheet?.objects.find((x) => x.id === o.id);
     if (got === null || !cur) return;
-    this.view.replaceObject({ ...cur, descr: got || undefined }, 'Alt text');
+    this.view.replaceObject({ ...cur, descr: got || undefined }, 'Alt Text');
   }
 
   /** Bring to Front (+1) or Send to Back (−1). */
   restack(dir: 1 | -1): void {
     const o = this.picked;
     if (!o) return;
-    this.host.edit(dir > 0 ? 'Bring to front' : 'Send to back', (s) => {
+    this.host.edit(dir > 0 ? 'Bring to Front' : 'Send to Back', (s) => {
       const rest = s.objects.filter((x) => x.id !== o.id);
       s.setObjects(dir > 0 ? [...rest, o] : [o, ...rest]);
     });

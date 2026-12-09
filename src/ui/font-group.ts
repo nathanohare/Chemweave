@@ -92,7 +92,7 @@ const MODES: Record<FontMode, ModeFont> = {
     extra: [
       '<button class="rb-sq" data-doc="show-marks" aria-pressed="false" title="Show/Hide ¶ (Ctrl+Shift+8): show paragraph marks, spaces and tabs. They show on screen only, never in print or a saved file">¶</button>',
       '<button class="rb-sq" data-doc="doc-small-caps" aria-pressed="false" title="Small Caps (Ctrl+Shift+K): lower-case letters as smaller capitals">A<small>BC</small></button>'
-      + '<span class="rb-split"><button class="rb-sq rb-hl" data-doc="doc-highlight" aria-pressed="false" title="Highlight the selected text in the color under the letters (click again to remove it)"><span class="hl-ab">ab</span><span id="doc-hl-bar" class="hl-bar"></span></button>'
+      + '<span class="rb-split"><button class="rb-sq rb-hl" data-doc="doc-highlight" aria-pressed="false" title="Highlight the selected text in the color under the letters (choose it again to remove it)"><span class="hl-ab">ab</span><span id="doc-hl-bar" class="hl-bar"></span></button>'
       + '<button class="rb-sq rb-drop" data-doc="doc-highlight-menu" title="Highlight colors">▾</button></span>',
     ],
     launcher: { attr: 'data-doc', value: 'font-box', tip: 'Font settings: Change Case, All Caps, character spacing and kerning, and text effects (fill, outline, shadow)' },
@@ -164,7 +164,7 @@ const MODES: Record<FontMode, ModeFont> = {
     extra: [
       '',
       '<button class="rb-sq" data-si-fmt="small-caps" aria-label="Small Caps" title="Small Caps: lowercase letters as smaller capitals (selected text in the Live Preview)">A<small>BC</small></button>'
-      + '<button class="rb-sq rb-hl" data-si-fmt="highlight" title="Highlight: a yellow background behind the selected text in the Live Preview (click again to remove it)" aria-label="Highlight"><span class="hl-ab">ab</span></button>'
+      + '<button class="rb-sq rb-hl" data-si-fmt="highlight" title="Highlight: a yellow background behind the selected text in the Live Preview (choose it again to remove it)" aria-label="Highlight"><span class="hl-ab">ab</span></button>'
       + '<button class="rb-sq" data-si="symbol" title="Symbol: type °, Å, ±, Greek letters, arrows… where you are typing" aria-label="Symbol">Ω</button>',
     ],
     launcher: { attr: 'data-si-font', value: 'settings', tip: 'Font settings for the selected text in the Live Preview: Change Case, All Caps, character spacing, and kerning. On the SI page: Project Settings ▸ Output, where the journal style sets the font and size of SI text' },

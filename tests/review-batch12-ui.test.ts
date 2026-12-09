@@ -67,7 +67,7 @@ describe('F249: the totals row', () => {
     expect(s.cell(5, 0)?.input).toBeUndefined();
     expect(s.cell(7, 0)?.input).toBe('below');
     expect(s.tables[0].range.r2).toBe(4);
-    expect(wb.undoLabel).toBe('No totals row');
+    expect(wb.undoLabel).toBe('No Totals Row');
     wb.undo();
     expect(s.cell(5, 0)?.input).toBe('Total');
   });
@@ -247,7 +247,7 @@ describe('F1031: Manage Rules, moving a rule up', () => {
     rows[1].click();
     [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((x) => x.textContent === '▲')!.click();
     expect(s.condFormats.map((x) => x.id)).toEqual([a.id, c.id, b.id]);
-    expect(s.wb.undoLabel).toBe('Reorder rules');
+    expect(s.wb.undoLabel).toBe('Reorder Rules');
   });
 });
 

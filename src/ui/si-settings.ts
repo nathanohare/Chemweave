@@ -326,6 +326,8 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     del.className = 'si-imp-del';
     del.textContent = '×';
     del.title = 'Remove this row';
+    // (named, so a click outside the window counts the removal as a change and asks first)
+    del.setAttribute('aria-label', 'Remove this row');
     del.addEventListener('click', () => { tr.remove(); choices(); });
     for (const [el, cell] of [[on, 'use'], [solvent, ''], [nucleus, ''], [shift, ''], [what, 'what'], [del, '']] as const) {
       const td = tr.insertCell();

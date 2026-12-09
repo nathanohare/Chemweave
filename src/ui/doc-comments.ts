@@ -250,18 +250,18 @@ export class DocComments {
           const replies = [...(c.replies ?? [])];
           replies[reply] = now!;
           return { ...c, replies };
-        }, 'Edit comment');
+        }, 'Edit Comment');
         this.update();
         this.h.focus();
       },
       reply: async (text, runs) => {
         if (!reviewAuthor() && !(await this.h.askName())) return;
-        this.setThread(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to comment');
+        this.setThread(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
         this.active = id;
         this.update();
       },
-      removeReply: (i) => this.setThread(id, (c) => ({ ...c, replies: (c.replies ?? []).filter((_, k) => k !== i) }), 'Delete reply'),
-      resolve: (done) => this.setThread(id, (c) => ({ ...c, done: done || undefined }), done ? 'Resolve comment' : 'Reopen comment'),
+      removeReply: (i) => this.setThread(id, (c) => ({ ...c, replies: (c.replies ?? []).filter((_, k) => k !== i) }), 'Delete Reply'),
+      resolve: (done) => this.setThread(id, (c) => ({ ...c, done: done || undefined }), done ? 'Resolve Comment' : 'Reopen Comment'),
       remove: () => this.remove(id),
       focus: () => this.goTo(id),
       // a new comment left empty goes as if never made (one step with its making, for Undo)
@@ -283,12 +283,12 @@ export class DocComments {
     this.shown = true;
     this.active = id;
     this.editing = id;
-    this.change(t, 'New comment');
+    this.change(t, 'New Comment');
     this.update();
   }
 
   /** Delete a comment (the one looked at, when none is named). `kind` null joins the last Undo step. */
-  remove(id = this.active, kind: string | null = 'Delete comment'): void {
+  remove(id = this.active, kind: string | null = 'Delete Comment'): void {
     const f = this.file;
     if (!f || id === null || !f.t.comments?.[id]) { if (id === null) this.h.flash('Click in commented text, or on a comment card, first.'); return; }
     const { [id]: _, ...rest } = f.t.comments;
@@ -304,7 +304,7 @@ export class DocComments {
     let runs = f.t.runs;
     for (const id of Object.keys(f.t.comments)) runs = unmarkComment(runs, Number(id));
     this.active = null;
-    this.change({ ...f.t, runs, comments: undefined }, 'Delete all comments');
+    this.change({ ...f.t, runs, comments: undefined }, 'Delete All Comments');
     this.update();
   }
 
@@ -313,7 +313,7 @@ export class DocComments {
     const id = this.active;
     const c = id !== null ? this.file?.t.comments?.[id] : undefined;
     if (id === null || !c) { this.h.flash('Click in commented text, or on a comment card, first.'); return; }
-    this.setThread(id, (x) => ({ ...x, done: !x.done || undefined }), c.done ? 'Reopen comment' : 'Resolve comment');
+    this.setThread(id, (x) => ({ ...x, done: !x.done || undefined }), c.done ? 'Reopen Comment' : 'Resolve Comment');
     this.update();
   }
 

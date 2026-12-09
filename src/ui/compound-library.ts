@@ -16,6 +16,9 @@ import {
 import type { Library } from '../library/library-store';
 import type { Contents } from '../model';
 import { ask } from './ask';
+import { molfileToSave, molNoteSentences } from '../io/chem-formats';
+import { structureDoc } from '../sheet/structure-doc';
+import { ACS_1996 } from '../style';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
   const e = Object.assign(document.createElement(tag), props);
@@ -69,8 +72,11 @@ export interface CompoundLibraryHost {
   findInFiles?(c: LibCompound): void;
   /** Asks for an SD file; null when none is picked. Rejects when it can't be read. */
   pickSdf(): Promise<{ name: string; text: string } | null>;
-  /** Saves an SD file after asking where. Rejects, with the reason, when it can't be written (the window says so). */
-  saveSdf(name: string, text: string): Promise<void>;
+  /**
+   * Saves an SD file after asking where. Rejects, with the reason, when it can't be written (the window says so).
+   * `notes`: sentences on what its molfiles hold differently from the compounds' drawings, for the message after it.
+   */
+  saveSdf(name: string, text: string, notes?: string[]): Promise<void>;
   /** The file showing's path or name (to say which file a structure was added from). */
   fileName(): string;
   /** Library Location… */
@@ -133,6 +139,21 @@ export function compoundSdf(c: LibCompound): string {
   // (each item's lines as SD export writes them: no blank line, none starting $$$$; sheet-files.ts sdValue)
   const item = (k: string, v: string) => (sdValue(v) ? `> <${k}>\n${sdValue(v)}\n\n` : '');
   return `${lines.join('\n')}\n${item('ID', c.label)}${item('Name', c.name)}${item('Synonyms', c.synonyms.join('\n'))}${item('CAS', c.cas)}${item('SMILES', c.smiles)}${item('Formula', c.formula)}${item('MW', c.mw ? c.mw.toFixed(2) : '')}${item('Tags', c.tags.join(', '))}${item('Notes', c.notes)}$$$$\n`;
+}
+
+/**
+ * What the molfiles of these compounds hold differently from their kept drawings, in sentences (molNoteSentences): the
+ * molfile kept with a compound was written for files when it was added, which writes quadruple bonds single and leaves
+ * ionic and partial bonds out, so an SD file of them says so, as Export Molfile does. Labels and V3000 aren't said:
+ * the kept molfile has its labels as groups, and an SD file takes either version.
+ */
+export function compoundSdfNotes(list: LibCompound[]): string[] {
+  return molNoteSentences(list.flatMap((c) => {
+    if (!c.drawing?.atoms.length) return [];
+    const d = structureDoc(c.drawing, ACS_1996);
+    const { quadrupleAsSingle, ionicLeft, partialLeft } = molfileToSave(d, [...d.atoms.keys()]);
+    return [{ quadrupleAsSingle, ionicLeft, partialLeft }];
+  }));
 }
 
 /** A path's file name. */
@@ -513,11 +534,18 @@ export class CompoundLibraryWindow {
     // what is selected: a search may hide some of them)
     const ids = new Set(got ? [...got.added, ...got.known].map((c) => c.id) : []);
     const now = Date.now();
-    this.lib.change((l) => ({ ...l, compounds: l.compounds.map((c) => {
-      const x = extra.get(c.smiles);
-      if (!x || !ids.has(c.id)) return c;
-      return fillDetails(c, x, now);
-    }) }));
+    // (the library as it was when nothing is filled in, so an import that adds nothing new is no change: nothing saved, nothing marked modified)
+    this.lib.change((l) => {
+      let changed = false;
+      const compounds = l.compounds.map((c) => {
+        const x = extra.get(c.smiles);
+        if (!x || !ids.has(c.id)) return c;
+        const filled = fillDetails(c, x, now);
+        if (filled !== c) changed = true;
+        return filled;
+      });
+      return changed ? { ...l, compounds } : l;
+    });
   }
 
   private async exportSdf(): Promise<void> {
@@ -525,7 +553,7 @@ export class CompoundLibraryWindow {
     if (!list.length) { this.host.flash('There are no compounds to export.'); return; }
     // (a file that can't be written is said, not left as a failed promise that nothing waits for)
     try {
-      await this.host.saveSdf('Compound Library.sdf', list.map(compoundSdf).join(''));
+      await this.host.saveSdf('Compound Library.sdf', list.map(compoundSdf).join(''), compoundSdfNotes(list));
     } catch (e) {
       this.host.flash(`Could not save the SD file: ${e instanceof Error ? e.message : String(e)}`, 8000);
     }

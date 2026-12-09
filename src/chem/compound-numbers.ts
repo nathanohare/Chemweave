@@ -6,7 +6,7 @@ import type { Doc } from '../model';
 import type { Vec } from '../geom';
 import type { Measure } from '../editor/arrange';
 import { itemFinder, reactionSteps, schemeItems, type Item } from './reaction';
-import { labelsOf } from './scheme-layout';
+import { compoundLabels } from './scheme-layout';
 import { readingOrder } from './scheme-arrange';
 import { plainText } from '../richtext';
 import { toMolfile } from './molfile';
@@ -137,7 +137,7 @@ export function planNumbers(doc: Doc, m: Measure, atoms: Set<number>, opts: Numb
     done.add(next);
   }
 
-  const labels = labelsOf(items, new Set(), doc, bond);
+  const labels = compoundLabels(items, doc, bond);
   const out: NumberPlan['labels'] = [];
   const style: IdStyle = opts.style ?? (opts.letters ? 'letters' : 'numbers');
   const key = (it: Item) => opts.keyOf?.(it.atoms);
@@ -229,7 +229,7 @@ export function labelNumber(text: string): number | null {
 export function nextNumber(doc: Doc, m: Measure): number {
   const items = schemeItems(doc, m);
   let max = 0;
-  for (const caps of labelsOf(items, new Set(), doc, doc.style.bondLength).values()) {
+  for (const caps of compoundLabels(items, doc, doc.style.bondLength).values()) {
     for (const c of caps) { const k = labelNumber(plainText(doc.captions.get(c.caption!)!.runs)); if (k !== null) max = Math.max(max, k); }
   }
   return max + 1;
@@ -238,7 +238,7 @@ export function nextNumber(doc: Doc, m: Measure): number {
 /** Each compound label in a drawing with the structures (their atoms) it is under; captions marked to ignore warnings are left out. */
 function labelledStructures(doc: Doc, m: Measure): Map<string, number[][]> {
   const out = new Map<string, number[][]>();
-  for (const [it, caps] of labelsOf(schemeItems(doc, m), new Set(), doc, doc.style.bondLength)) {
+  for (const [it, caps] of compoundLabels(schemeItems(doc, m), doc, doc.style.bondLength)) {
     for (const c of caps) {
       const cap = c.caption === undefined ? undefined : doc.captions.get(c.caption);
       const text = cap && !cap.ignoreWarnings ? plainText(cap.runs).trim() : '';
