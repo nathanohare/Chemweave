@@ -27,10 +27,11 @@ const jsonOf = (smiles: string): string => { const m = RDKit.get_mol(smiles); tr
 describe('Knowledge Base ▸ Acids and Bases', () => {
   it('gives 0.1 M potassium acetate the pH of 0.1 M sodium acetate', () => {
     // CRC Handbook of Chemistry and Physics, Dissociation Constants of Organic Acids and Bases:
-    // acetic acid pKa 4.756, so 0.1 M acetate is pH 7 + (4.756 + log 0.1) / 2 = 8.88; the cation
-    // (Na+ or K+) takes no part
+    // acetic acid pKa 4.756, so 0.1 M acetate is pH 7 + (4.756 + log 0.1) / 2 = 8.88 with
+    // concentrations for activities; the cation (Na+ or K+) takes no part. (The table now gives
+    // the activity-corrected value, 8.77: tests/nmr-lows-1032.test.ts checks it)
     const ph = (name: string) => ACIDS_TABLE.rows.find((r) => r.part === 'ph' && r.name === name)?.ph;
-    expect(ph('Potassium acetate')).toBe('8.9');
+    expect(ph('Potassium acetate')).toBe('8.8');
     expect(ph('Potassium acetate')).toBe(ph('Sodium acetate'));
   });
 
@@ -38,11 +39,13 @@ describe('Knowledge Base ▸ Acids and Bases', () => {
     // CRC Handbook of Chemistry and Physics, Dissociation Constants of Organic Acids and Bases and
     // of Inorganic Acids and Bases (25 °C): benzoic acid 4.204, ammonium ion 9.25.
     // benzoate: 7 + (4.204 + log 0.1) / 2 = 8.60; ammonium chloride: (9.25 - log 0.1) / 2 = 5.13;
-    // ammonium sulfate, 0.2 M ammonium: (9.25 - log 0.2) / 2 = 4.97
+    // ammonium sulfate, 0.2 M ammonium: (9.25 - log 0.2) / 2 = 4.97 if the sulfate took up no
+    // protons. (The table now gives the activity-corrected values from the full charge balance,
+    // HSO4- included: 8.50, 5.23 and 5.40; tests/nmr-lows-1032.test.ts checks them)
     const ph = (name: string) => ACIDS_TABLE.rows.find((r) => r.part === 'ph' && r.name === name)?.ph;
-    expect(ph('Sodium benzoate')).toBe('8.6');
-    expect(ph('Ammonium chloride')).toBe('5.1');
-    expect(ph('Ammonium sulfate')).toBe('5.0');
+    expect(ph('Sodium benzoate')).toBe('8.5');
+    expect(ph('Ammonium chloride')).toBe('5.2');
+    expect(ph('Ammonium sulfate')).toBe('5.4');
   });
 });
 

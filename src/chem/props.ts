@@ -39,7 +39,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     try { pka = estimatePka(json); } catch { pka = []; }
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
     // (logP and ESOL are for one compound, as Joback is: none for a salt or a mixture)
-    const one = pieceCount(json) <= 1;
+    const one = pieceCount(parsed) <= 1;
     return {
       formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: one ? d.CrippenClogP : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
@@ -144,7 +144,8 @@ export interface PanelProps {
   /** Null for a structure of more than one molecule or ion (a salt, a mixture), as for the other
    *  estimates that add up one compound's atoms or groups (ESOL, density, Joback). */
   clogp: number | null;
-  mr: number;
+  /** Null for a structure of more than one molecule or ion, as for logP (the same atom sums). */
+  mr: number | null;
   tpsa: number;
   hbd: number;
   hba: number;
@@ -202,9 +203,10 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   } catch (e) {
     jb = { tb: null, tm: null, groups: {}, missing: String(e) };
   }
-  // (logP, ESOL and the density estimate add up one compound's atoms or groups, as Joback
-  // does: none for a salt's ions or a mixture drawn as one structure, whose sum is no real compound)
-  const one = pieceCount(json) <= 1;
+  // (logP, molar refractivity, ESOL and the density estimate add up one compound's atoms or
+  // groups, as Joback does: none for a salt's ions or a mixture drawn as one structure, whose sum
+  // is no real compound)
+  const one = pieceCount(parsedJson) <= 1;
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
   const vp = jb.tb === null ? null : vapourPressure(jb.tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];
@@ -222,7 +224,7 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   return {
     density,
     ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
-    counts, weights, clogp: one ? d.CrippenClogP : null, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
+    counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
   };

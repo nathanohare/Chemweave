@@ -9,7 +9,7 @@ import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../che
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
-import { GEM_SP3, MIN_GAP, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
+import { GEM_SP3, MIN_GAP, ch2Gap, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
 import { exchangeRange, type ExchangeRange } from '../chem/nmr/exchange';
 import { spectrumInBackground } from '../chem/nmr/spectrum-client';
 import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
@@ -108,10 +108,10 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
   const out: NmrRow[] = [];
   const cs = predictCouplings(g);
   for (const r of rows) {
-    const i = r.atoms[0], a0 = g.atoms[i];
-    const ds = r.atoms.map((a) => gap[a]);
-    const d = ds.every((x) => x !== undefined) ? ds.reduce((t, x) => t + x, 0) / ds.length : 0;
-    if (!r.h1 || r.exch || a0.el !== 'C' || a0.h !== 2 || !(d >= MIN_GAP)) { out.push(r); continue; }
+    const i = r.atoms[0];
+    // (the same test as the spectrum's groups, so each row is one signal there)
+    const d = ch2Gap(g, r.atoms, gap);
+    if (!r.h1 || r.exch || !d) { out.push(r); continue; }
     const sp2 = g.bonds.some((b) => (b.u === i || b.v === i) && b.o === 2);
     const gem = cs.some((c) => c.a === i && c.b === i && c.kind === 'gem-sp3');
     // across the double bond to a CH: proton 0 (downfield) trans, proton 1 cis

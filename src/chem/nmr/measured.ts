@@ -45,10 +45,15 @@ export function hasStereoisomers(g: EnvGraph): boolean {
   // share); the bridgeheads of a bridged ring (norbornane, bicyclo[2.2.2]octane, adamantane) are not
   // bonded to each other and are held in one configuration by the bridge, so they don't count.
   // In a cage (cubane, prismane, dodecahedrane) neighbours with three ring bonds are
-  // bonded too, but every atom is held in one configuration: there the atom's other two ring
-  // neighbours are joined by a short path (a face of the cage) that goes round both atoms, while
-  // across a real fusion (decalin, hydrindane, a steroid, perhydrophenalene) they are joined only
-  // through a ring of seven or more atoms
+  // bonded too, but every atom is held in one configuration. The rule used: an atom with three
+  // ring bonds is fused at a neighbour with three ring bonds unless its other two ring neighbours
+  // are joined, avoiding both, by a path of at most four bonds (in a cage, the rest of a face of
+  // three to six atoms: one bond in prismane, two in cubane, three in dodecahedrane). Across a
+  // fusion that path goes round a whole ring of at least five atoms besides the shared bond
+  // (decalin, hydrindane, a steroid), so is longer. Perhydrophenalene's central atom does have
+  // such a path, four bonds round a six-membered ring, so it does not count as fused at its
+  // neighbours; but each of those neighbours is fused at the central atom, and they give its
+  // cis and trans isomers
   const multiple = new Set<number>();
   g.bonds.forEach((b) => { if (b.o > 1) { multiple.add(b.u); multiple.add(b.v); } });
   const root = g.atoms.map((_, i) => i);

@@ -17,6 +17,7 @@
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { compactMultiplicity, peakCount } from '../chem/nmr/peak-details';
+import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -160,11 +161,13 @@ export function peaks(text: string): Peak[] {
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",
-// "J(H,F) = 47.6 Hz", "JH–F: 47.6 Hz", "JHF ≈ 47.6 Hz", decimal commas. A number followed by "H" is an integration, not a J; and
-// never only the whole part of one: "21.5H" is no J of 21 Hz (a number without its decimals
-// matches only when no decimals follow it).
-const J_VALUE = '\\d+(?:[.,]\\d+(?!\\d)|(?![.,]?\\d))(?!\\s*H(?![a-z]))';
-const COUPLING = notAfter(new RegExp(`J([^=:≈;\\n]{0,15}?)\\s*[=:≈]\\s*(${J_VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${J_VALUE}(?:\\s*Hz)?)*)`, 'g'), /[A-Za-z]/);
+// "J(H,F) = 47.6 Hz", decimal commas (each value as J_VALUE reads it). Before "=" the label may be
+// any short one ("Jgem", "Jcis", "JAB"); before a colon, ≈ or ~ only a position or nuclei label, as
+// Check NMR Data reads ("JH–F: 47.6 Hz", "JHF ≈ 47.6 Hz"), so "dr: 95:5" after a peak is none.
+// A value followed by ":" and a digit is a ratio ("30:1"), not a coupling.
+// (J_LABEL, J_SPACE and J_VALUE are literals: this joins their fixed sources, nothing from text)
+const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
+const COUPLING = notAfter(new RegExp(`J(?:([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*Hz)?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */
@@ -179,9 +182,13 @@ export interface Coupling {
 export function couplings(text: string): Coupling[] {
   const out: Coupling[] = [];
   for (const m of text.matchAll(COUPLING)) {
-    const which = m[1].trim();
+    const which = (m[1] ?? m[2]).trim();
     if (which.length > 12 || /[A-Za-z]{4,}/.test(which)) continue;
-    for (const v of m[2].matchAll(new RegExp(J_VALUE, 'g'))) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    // (a label that closes a bracket it never opened, or holds an integration, runs on past the
+    // peak's details: "(d, J 8, 2H), dr = 95")
+    const bare = which.replace(/\([^()]*\)/g, '');
+    if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
+    for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;
 }

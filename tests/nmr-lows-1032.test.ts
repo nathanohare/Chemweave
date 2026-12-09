@@ -8,8 +8,11 @@ import { hasStereoisomers } from '../src/chem/nmr/measured';
 import { namerGraph } from '../src/chem/namer-graph';
 import { parsePeakLists } from '../src/chem/nmr/check';
 import { couplings } from '../src/si/nmr';
+import { formatNmr } from '../src/si/format';
 import { predictSpectrum } from '../src/chem/nmr/spectrum';
-import type { JGraph } from '../src/chem/nmr/coupling';
+import { protonGroups, type JGraph } from '../src/chem/nmr/coupling';
+import { envCodes } from '../src/chem/nmr/env';
+import type { NamerGraph } from '../src/chem/namer-graph';
 import { molProps, panelProps } from '../src/chem/props';
 import { propertyValue, type MolProps } from '../src/sheet/properties';
 import { estimatePka } from '../src/chem/pka';
@@ -32,10 +35,24 @@ describe('Measured NMR shifts ▸ stereoisomers of cages', () => {
     for (const smiles of ['C12C3C4C1C5C2C3C45', 'CC12C3C4C1C5C2C3C45']) expect(stereo(smiles), smiles).toBe(false);
   });
 
-  it('still sees cis and trans at a real ring fusion', () => {
+  it('sees no cis/trans isomers in prismane', () => {
+    // (prismane, tetracyclo[2.2.0.0²,⁶.0³,⁵]hexane, is one compound, its corners held by the cage
+    // as cubane's are: IUPAC Recommendations 2013, P-93)
+    expect(stereo('C12C3C1C4C2C34')).toBe(false);
+  });
+
+  it('(guard) still sees cis and trans at a real ring fusion', () => {
     // cis- and trans-decalin, -hydrindane and -9-methyldecalin are distinct compounds, as are the
     // isomers of perhydrophenalene (IUPAC Recommendations 2013, P-93)
-    for (const smiles of ['C1CCC2CCCCC2C1', 'C1CCC2CCCC2C1', 'CC12CCCCC1CCCC2', 'C1CC2CCCC3CCCC(C1)C23']) expect(stereo(smiles), smiles).toBe(true);
+    for (const smiles of ['C1CCC2CCCCC2C1', 'C1CCC2CCCC2C1', 'CC12CCCCC1CCCC2']) expect(stereo(smiles), smiles).toBe(true);
+  });
+
+  it('(guard) still sees cis and trans in perhydrophenalene, whose central atom has a short path round it', () => {
+    // perhydrophenalene (dodecahydro-1H-phenalene) has cis and trans isomers at its ring fusions
+    // (IUPAC Recommendations 2013, P-93); its central atom's other two ring neighbours are joined
+    // by four bonds round a six-membered ring, as a cage's are, and the outer fusion atoms still
+    // give it its stereoisomers
+    expect(stereo('C1CC2CCCC3CCCC(C1)C23')).toBe(true);
   });
 });
 
@@ -56,6 +73,51 @@ describe('Check NMR Data ▸ C-F coupling labels', () => {
     expect(h.peaks.map((p) => p.j)).toEqual([[7.0], [7.0]]);
     // (a J value needs its Hz, and a plain count is no coupling)
     expect(jOf('2C')).toBeUndefined();
+  });
+
+  it('reads a position label after the J as a label, and only the value after it', () => {
+    // (carbohydrate reports label a coupling by the positions of its protons: "J1,2 3.6 Hz")
+    for (const [label, j] of [['J1,2 3.6 Hz', [3.6]], ['J2,3 = 9.8 Hz', [9.8]], ['J₂ = 3.6 Hz', [3.6]]] as const) expect(jOf(label), label).toEqual(j);
+  });
+
+  it('reads J_{CF}, a single nucleus and a decimal comma', () => {
+    for (const label of ['J_{CF} = 245.3 Hz', 'JF = 245.3 Hz', 'J = 245,3 Hz']) expect(jOf(label), label).toEqual([245.3]);
+  });
+
+  it('(guard) reads nucleus letters as element symbols, with Hz in any case', () => {
+    for (const label of ['J ca 7 Hz', 'jcf 245.3 Hz']) expect(jOf(label), label).toBeUndefined();
+    expect(jOf('J = 7.0 HZ')).toEqual([7]);
+  });
+
+  it('(guard) reads a J followed by a long run of spaces quickly', () => {
+    // (each part of the label allows a few spaces only, so the reader does not try every split of the run)
+    const t0 = performance.now();
+    expect(jOf(`J${' '.repeat(3000)}x`)).toBeUndefined();
+    expect(couplings(`J${' '.repeat(3000)}: 7`)).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+
+  it('italicizes the J of a coupling written with a colon, ≈ or no sign in an SI report', () => {
+    const italic = (text: string) => formatNmr([{ text }]).filter((r) => r.italic).map((r) => r.text);
+    for (const text of ['(d, JC–F: 245.3 Hz)', '(d, J(C,F) ≈ 245.3 Hz)', '(d, JCF 245.3 Hz)']) expect(italic(text), text).toEqual(['J']);
+    // (a J with a label and no sign or Hz is no coupling)
+    expect(italic('JOC 2010')).toEqual([]);
+  });
+
+  it('reads one J label pattern in Check NMR Data, the SI Project checks and the SI formatting', async () => {
+    // (the readers' patterns are literals: each holds the shared label, spacing and value as written)
+    const j = await later('chem/nmr/j-label');
+    for (const name of ['J_LABEL', 'J_SPACE', 'J_VALUE']) expect(j[name], name).toBeInstanceOf(RegExp);
+    for (const reader of [j.J_READ, j.J_ITALIC]) expect(reader.source).toContain(j.J_LABEL.source);
+    expect(j.J_READ.source).toContain(`(${j.J_VALUE.source}(?:${j.J_SPACE.source}(?:,|and|&)${j.J_SPACE.source}${j.J_VALUE.source})*)`);
+    // (so the SI Project checks read the labels Check NMR Data reads)
+    for (const label of ['JC-F: 245.3 Hz', 'J_{CF}: 245.3 Hz', 'J1,2: 3.6 Hz', 'JF ≈ 245.3 Hz']) expect(couplings(`δ 162.4 (d, ${label})`).map((c) => c.value), label).toEqual([Number(label.match(/[\d.]+(?= Hz)/)![0])]);
+  });
+
+  it('reads no coupling from a ratio or from text past the peak\'s details in an SI report', () => {
+    for (const text of ['δ 7.20 (d, J 8, 2H), dr = 95', 'δ 7.20 (d, J 8, 2H), dr: 95:5', 'ratio 1J: 30:1']) expect(couplings(text), text).toEqual([]);
+    // (labels read before are still read)
+    expect(couplings('J(1H,19F) = 47.6 Hz, Jgem = 14.0 Hz').map((c) => [c.value, c.which])).toEqual([[47.6, '(1H,19F)'], [14, 'gem']]);
   });
 
   it('reads an H–F coupling written with a colon in an SI report, and keeps JHH apart from it', () => {
@@ -91,6 +153,54 @@ describe('NMR panel ▸ a CH2 drawn at two shifts', () => {
   });
 });
 
+describe('NMR panel ▸ a split CH2 in the table and the spectrum', () => {
+  const atom = (el: string, h: number, legacy: string | null = null) => ({ el, q: 0, iso: 0, legacy, cip: legacy, tag: null, arom: false, xh: 0, h, rad: 0, deg: 0 });
+  const bond = (u: number, v: number, o = 1) => ({ u, v, o, ez: null, ring: false });
+  const hit = (value: number) => ({ value, spread: 0.1, radius: 3, n: 12 });
+  // (the table's rows as the panel makes them, then split as it splits them, beside the spectrum's
+  // groups for the same gap: each proton's multiplet and couplings the same in both)
+  const both = async (g: NamerGraph, h1: number[], gap: Record<number, number>, at: number) => {
+    const { nmrRows, splitRows } = await later('ui/nmr-panel');
+    const codes = envCodes(g).map((c) => c[c.length - 1]);
+    const rows = nmrRows(g, g.atoms.map((a, i) => ({ atom: i, c13: a.el === 'C' ? hit(30) : null, h1: a.h ? hit(h1[i]) : null, hCount: a.h })));
+    const rowOf = g.atoms.map(() => -1);
+    rows.forEach((r: { atoms: number[] }, k: number) => { for (const a of r.atoms) rowOf[a] = k; });
+    for (const gr of protonGroups(g, h1, codes)) { const r = rows[rowOf[gr.atoms[0]]]; if (r && g.atoms[gr.atoms[0]].el === 'C') { r.mult = gr.mult; r.j = gr.j; } }
+    const table = splitRows(rows, gap, g).filter((r: { atoms: number[] }) => r.atoms[0] === at).map((r: { pair?: string; mult?: string; j?: number[] }) => [r.pair, r.mult, (r.j ?? []).map((x) => Number(x.toFixed(1)))]);
+    const out: unknown[][] = [];
+    for (const q of ['fast', 'balanced'] as const) {
+      const spec = predictSpectrum(g, h1, codes, 400, q, 0.9, [], gap);
+      out.push(spec.groups.filter((x) => x.atoms[0] === at).map((x) => [x.pair, x.mult, x.j.map((v) => Number(Math.abs(v).toFixed(1)))]));
+    }
+    return { table, spectrum: out };
+  };
+
+  it('gives a terminal =CH2\'s two protons the same multiplets in the table and the spectrum', async () => {
+    // but-1-ene, CH2=CH-CH2-CH3, placeholder shifts with a 0.06 ppm gap at the =CH2
+    const g: NamerGraph = { atoms: [atom('C', 2), atom('C', 1), atom('C', 2), atom('C', 3)], bonds: [bond(0, 1, 2), bond(1, 2), bond(2, 3)] };
+    const { table, spectrum } = await both(g, [4.95, 5.8, 2.05, 1.0], { 0: 0.06 }, 0);
+    expect(table.map((r) => r[0])).toEqual(['hi', 'lo']);
+    for (const s of spectrum) expect(s).toEqual(table);
+  });
+
+  it('gives a diastereotopic CH2\'s two protons the same multiplets in the table and the spectrum', async () => {
+    // (R)-butan-2-ol, CH3-CH2-CH(OH)-CH3, placeholder shifts with a 0.1 ppm gap at the CH2
+    const g: NamerGraph = { atoms: [atom('C', 3), atom('C', 2), atom('C', 1, 'R'), atom('O', 1), atom('C', 3)], bonds: [bond(0, 1), bond(1, 2), bond(2, 3), bond(2, 4)] };
+    const { table, spectrum } = await both(g, [0.93, 1.48, 3.72, 2.0, 1.18], { 1: 0.1 }, 1);
+    expect(table.map((r) => r[0])).toEqual(['hi', 'lo']);
+    for (const s of spectrum) expect(s).toEqual(table);
+  });
+
+  it('(guard) keeps an NH2 with a gap one group, as the table keeps it one row', () => {
+    // ethylamine, CH3-CH2-NH2: the table splits only a carbon's CH2
+    const g: JGraph = { atoms: [{ el: 'C', arom: false, h: 3 }, { el: 'C', arom: false, h: 2 }, { el: 'N', arom: false, h: 2 }], bonds: [{ u: 0, v: 1, o: 1 }, { u: 1, v: 2, o: 1 }] };
+    for (const q of ['fast', 'balanced'] as const) {
+      const spec = predictSpectrum(g, [1.1, 2.7, 1.3], ['a', 'b', 'c'], 400, q, 0.9, [], { 2: 0.2 });
+      expect(spec.groups.filter((x) => x.atoms[0] === 2).map((x) => x.n), q).toEqual([2]);
+    }
+  });
+});
+
 describe('Analysis panel ▸ estimates of a salt or a mixture', () => {
   const props = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return panelProps(RDKit, m); } finally { m.delete(); } };
 
@@ -108,22 +218,39 @@ describe('Analysis panel ▸ estimates of a salt or a mixture', () => {
     }
   });
 
+  it('gives no molar refractivity for a structure of more than one molecule or ion', () => {
+    // (Crippen molar refractivity adds up atom contributions as Crippen logP does, J. Chem. Inf.
+    // Comput. Sci. 1999, 39, 868)
+    expect(props('CC(=O)O').mr).not.toBeNull();
+    for (const smiles of ['CC(=O)[O-].[Na+]', 'CCO.CCO']) expect(props(smiles).mr, smiles).toBeNull();
+  });
+
+  it('counts a structure it can\'t read as one piece, so the estimates are still tried', async () => {
+    const { pieceCount } = await later('chem/analysis');
+    expect(typeof pieceCount).toBe('function');
+    for (const bad of [{}, null, { molecules: [{ atoms: [{}], bonds: [{ atoms: [0, 5] }] }] }]) expect(pieceCount(bad)).toBe(1);
+    const parsed = (smiles: string) => { const m = RDKit.get_mol(smiles); try { return JSON.parse(m.get_json()); } finally { m.delete(); } };
+    expect([pieceCount(parsed('CC(=O)O')), pieceCount(parsed('CC(=O)[O-].[Na+]'))]).toEqual([1, 2]);
+  });
+
   it('gives a sheet no CLOGP or LOGS for a salt', () => {
     const salt = molProps(RDKit, 'CC(=O)[O-].[Na+]') as MolProps;
     expect(salt.clogp).toBeNull();
     expect(salt.logS).toBeUndefined();
-    expect(typeof propertyValue('CLOGP', salt)).toBe('object');
+    expect(propertyValue('CLOGP', salt)).toMatchObject({ detail: expect.stringContaining('more than one molecule or ion') });
     expect(typeof (molProps(RDKit, 'CC(=O)O') as MolProps).clogp).toBe('number');
   });
 });
 
 describe('Knowledge Base ▸ Acids and Bases salt rows', () => {
-  // pKa at 25 °C, CRC Handbook of Chemistry and Physics, 84th ed. (2004), Dissociation Constants
-  // of Inorganic Acids and Bases and of Organic Acids and Bases: phosphoric acid 2.16, 7.21, 12.32;
-  // carbonic acid 6.35, 10.33; HSO4- 1.99; oxalic acid 1.25, 3.81; ammonium ion 9.25.
+  // pKa, CRC Handbook of Chemistry and Physics, 84th ed. (2004), Dissociation Constants of
+  // Inorganic Acids and Bases and of Organic Acids and Bases (25 °C; boric acid 20 °C): phosphoric
+  // acid 2.16, 7.21, 12.32; carbonic acid 6.35, 10.33; HSO4- 1.99; oxalic acid 1.25, 3.81; boric
+  // acid 9.27; acetic acid 4.756; benzoic acid 4.204; ammonium ion 9.25 (ammonia's pKb 4.75);
+  // 5,5-diethylbarbituric acid 7.98 (J. Res. Natl. Bur. Stand. 1952, 48, 84).
   // The pH from the full charge balance, with concentrations for activities and with activity
-  // coefficients log γ = −0.51 z² (√I / (1 + √I) − 0.3 I) (Ion Association, Butterworths, 1962);
-  // the true pH lies between the two.
+  // coefficients log γ = −0.51 z² (√I / (1 + √I) − 0.3 I) (Ion Association, Butterworths, 1962).
+  // The table gives the activity-corrected value, rounded to 0.1.
   type Sys = { c: number; pka: number[]; z: number };
   const pH = (systems: Sys[], strong: number, strongSq: number, activity: boolean): number => {
     let I = 0.1, ph = 7;
@@ -147,42 +274,84 @@ describe('Knowledge Base ▸ Acids and Bases salt rows', () => {
     }
     return ph;
   };
-  const P = [2.16, 7.21, 12.32], CO3 = [6.35, 10.33], OX = [1.25, 3.81], NH4 = [9.25];
-  // name: acid systems (z the charge of the most protonated form), net charge and Σcz² of the strong ions
+  const P = [2.16, 7.21, 12.32], CO3 = [6.35, 10.33], OX = [1.25, 3.81], NH4 = [9.25], SO4 = [-3, 1.99];
+  // name: acid systems (z the charge of the most protonated form; H2SO4's first proton is strong:
+  // a pKa of −3 stands for it), net charge and Σcz² of the strong ions; all 0.1 M
   const cases: [string, Sys[], number, number][] = [
-    ['Disodium hydrogen phosphate (secondary)', [{ c: 0.1, pka: P, z: 0 }], 0.2, 0.2],
+    ['Sodium hydrogen sulfate (bisulfate)', [{ c: 0.1, pka: SO4, z: 0 }], 0.1, 0.1],
+    ['Potassium hydrogen oxalate (bioxalate)', [{ c: 0.1, pka: OX, z: 0 }], 0.1, 0.1],
     ['Ammonium dihydrogen phosphate (primary)', [{ c: 0.1, pka: P, z: 0 }, { c: 0.1, pka: NH4, z: 1 }], 0, 0],
+    ['Potassium dihydrogen phosphate (primary)', [{ c: 0.1, pka: P, z: 0 }], 0.1, 0.1],
+    ['Sodium dihydrogen phosphate (primary)', [{ c: 0.1, pka: P, z: 0 }], 0.1, 0.1],
+    ['Boric acid', [{ c: 0.1, pka: [9.27], z: 0 }], 0, 0],
+    ['Ammonium chloride', [{ c: 0.1, pka: NH4, z: 1 }], -0.1, 0.1],
+    ['Ammonium sulfate', [{ c: 0.2, pka: NH4, z: 1 }, { c: 0.1, pka: SO4, z: 0 }], 0, 0],
     ['Ammonium oxalate', [{ c: 0.1, pka: OX, z: 0 }, { c: 0.2, pka: NH4, z: 1 }], 0, 0],
-    // (H2SO4's first proton is strong: a pKa of −3 stands for it)
-    ['Sodium hydrogen sulfate (bisulfate)', [{ c: 0.1, pka: [-3, 1.99], z: 0 }], 0.1, 0.1],
-    ['Sodium carbonate', [{ c: 0.1, pka: CO3, z: 0 }], 0.2, 0.2],
+    ['Diammonium hydrogen phosphate (secondary)', [{ c: 0.1, pka: P, z: 0 }, { c: 0.2, pka: NH4, z: 1 }], 0, 0],
+    ['Potassium bicarbonate', [{ c: 0.1, pka: CO3, z: 0 }], 0.1, 0.1],
+    ['Sodium bicarbonate', [{ c: 0.1, pka: CO3, z: 0 }], 0.1, 0.1],
+    ['Sodium benzoate', [{ c: 0.1, pka: [4.204], z: 0 }], 0.1, 0.1],
+    ['Sodium acetate', [{ c: 0.1, pka: [4.756], z: 0 }], 0.1, 0.1],
+    ['Potassium acetate', [{ c: 0.1, pka: [4.756], z: 0 }], 0.1, 0.1],
+    ['Disodium hydrogen phosphate (secondary)', [{ c: 0.1, pka: P, z: 0 }], 0.2, 0.2],
+    ['Sodium barbital', [{ c: 0.1, pka: [7.98], z: 0 }], 0.1, 0.1],
     ['Ammonia (aqueous)', [{ c: 0.1, pka: NH4, z: 1 }], 0, 0],
+    ['Potassium carbonate', [{ c: 0.1, pka: CO3, z: 0 }], 0.2, 0.2],
+    ['Sodium carbonate', [{ c: 0.1, pka: CO3, z: 0 }], 0.2, 0.2],
   ];
   const row = (name: string) => ACIDS_TABLE.rows.find((r) => r.part === 'ph' && r.name === name);
 
-  it('gives each salt and ammonia a pH between the values worked out with and without activities', () => {
+  it('gives each salt, boric acid and ammonia the activity-corrected pH from its pKa, rounded to 0.1', () => {
     for (const [name, systems, strong, sq] of cases) {
       const a = pH(systems, strong, sq, false), b = pH(systems, strong, sq, true);
-      const v = Number(row(name)?.ph);
-      expect(v, name).toBeGreaterThanOrEqual(Math.min(a, b) - 0.05);
-      expect(v, name).toBeLessThanOrEqual(Math.max(a, b) + 0.05);
+      expect(row(name)?.ph, name).toBe(b.toFixed(1));
+      // (and inside the range between the two ends)
+      expect(Number(row(name)?.ph), name).toBeGreaterThanOrEqual(Math.min(a, b) - 0.05);
+      expect(Number(row(name)?.ph), name).toBeLessThanOrEqual(Math.max(a, b) + 0.05);
     }
   });
 
-  it('leaves out the alums and sodium barbital, whose values can\'t be checked', () => {
-    // (aluminum ion hydrolysis has no one pKa; barbital's pKa, 7.98 at 25 °C, J. Res. Natl. Bur.
-    // Stand. 1952, 48, 1, gives 0.1 M sodium barbital a pH near 10.4, not the 9.4 printed)
-    for (const name of ['Potassium alum', 'Ammonium alum', 'Sodium barbital']) expect(row(name), name).toBeUndefined();
+  it('prints the calculated values of the rows that changed', () => {
+    const changed: [string, string][] = [
+      ['Sodium hydrogen sulfate (bisulfate)', '1.5'], ['Potassium hydrogen oxalate (bioxalate)', '2.5'], ['Ammonium dihydrogen phosphate (primary)', '4.5'],
+      ['Boric acid', '5.1'], ['Ammonium chloride', '5.2'], ['Ammonium sulfate', '5.4'], ['Ammonium oxalate', '6.2'], ['Potassium bicarbonate', '8.1'],
+      ['Sodium bicarbonate', '8.1'], ['Sodium benzoate', '8.5'], ['Sodium acetate', '8.8'], ['Potassium acetate', '8.8'], ['Sodium barbital', '10.4'],
+      ['Ammonia (aqueous)', '11.1'], ['Potassium carbonate', '11.4'], ['Sodium carbonate', '11.4'],
+    ];
+    expect(changed.map(([name]) => [name, row(name)?.ph])).toEqual(changed);
+  });
+
+  it('leaves out the alums, whose pH can\'t be calculated from one pKa', () => {
+    // (the aluminum ion's first hydrolysis constant, pKa 4.97 (The Hydrolysis of Cations, Wiley,
+    // 1976), leaves out its pairing with sulfate, and 0.1 M alum's ionic strength is past where
+    // the activity equation holds)
+    for (const name of ['Potassium alum', 'Ammonium alum']) expect(row(name), name).toBeUndefined();
   });
 });
 
-describe('pKa estimate ▸ naphthoic acids', () => {
-  it('keeps 2-naphthoic acid near its measured pKa', () => {
-    // 2-naphthoic acid 4.18 in water (Pharmaceutical Research 2014, 31, 1082, as quoted by PubChem)
-    const m = RDKit.get_mol('OC(=O)c1ccc2ccccc2c1');
-    try {
-      const acid = estimatePka(m.get_json()).find((s) => s.kind === 'acid')!;
-      expect(Math.abs(acid.pka - 4.18)).toBeLessThan(0.2);
-    } finally { m.delete(); }
+describe('pKa estimate ▸ naphthoic acids and phenanthridine', () => {
+  const site = (smiles: string, kind: 'acid' | 'base') => {
+    const m = RDKit.get_mol(smiles);
+    try { return estimatePka(m.get_json()).find((s) => s.kind === kind)!; } finally { m.delete(); }
+  };
+
+  it('(test only) keeps 1- and 2-naphthoic acid near their measured pKa', () => {
+    // pKa in water at 25 °C, Ionisation Constants of Organic Acids in Aqueous Solution (IUPAC
+    // Chemical Data Series 23, Pergamon, 1979), entries 5329 and 5330, as digitized in the IUPAC
+    // Digitized pKa Dataset (doi:10.5281/zenodo.7236452): 1-naphthoic acid 3.597, 2-naphthoic
+    // acid 4.141. (The estimate already gives these; the test keeps it there)
+    expect(Math.abs(site('OC(=O)c1cccc2ccccc12', 'acid').pka - 3.597)).toBeLessThan(0.2);
+    expect(Math.abs(site('OC(=O)c1ccc2ccccc2c1', 'acid').pka - 4.141)).toBeLessThan(0.2);
+  });
+
+  it('(test only) keeps phenanthridine within its known gap of the measured pKa', () => {
+    // pKa of the conjugate acid at 20 °C, Dissociation Constants of Organic Bases in Aqueous
+    // Solution (IUPAC, Butterworths, 1965), entry 2723: 4.61 (J. Chem. Soc. 1956, 1294,
+    // doi:10.1039/jr9560001294) and 4.48 (J. Chem. Soc. 1956, 4191), as digitized in the IUPAC
+    // Digitized pKa Dataset (doi:10.5281/zenodo.7236452). The estimate, 5.0, adds the effect of
+    // each fused ring as for quinoline (4.90) and isoquinoline (5.40), which together give about
+    // 5.05; phenanthridine is about half a unit weaker than that sum, which the rules don't
+    // capture. A known gap, left for a follow-up: this keeps it from growing
+    expect(Math.abs(site('c1ccc2c(c1)cnc1ccccc12', 'base').pka - 4.55)).toBeLessThanOrEqual(0.5);
   });
 });
