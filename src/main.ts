@@ -1663,6 +1663,9 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   const c = pastePoint();
   if (isRxn(text) || isReactionSmiles(text)) return pasteReaction(text.trim(), c, quiet);
   let mb: string | null = text.includes('M  END') ? text : null;
+  // (a real molfile, its fourth line the V2000 or V3000 counts line, or SD records, is answered even
+  // on a quiet paste when it can't be read; other text that only contains "M  END" is left for a text box)
+  const molfileText = !!mb && (/^\$\$\$\$/m.test(mb) || /V[23]000\s*$/.test(mb.split(/\r?\n/)[3] ?? ''));
   const here = sameDrawing('The pasted structure');
   // (an SD file's text: every record, in a row, as File ▸ Open reads them all)
   const sd = mb ? pastedRecords(mb) : null;
@@ -1699,8 +1702,6 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && told) return true;
   if (!mb) { if (!quiet) flash('Paste a SMILES string or a molfile.'); return false; }
   const molblocks = records ?? [mb];
-  // (prose that only contains "M  END" holds no record: on a quiet paste it is left for a text box, with nothing said)
-  if (quiet && !molblocks.length) return false;
   const leftOut = cx ? cxSmilesLeftOut(cx.extras) : [];
   // (a V3000 or CXSMILES stereo group number the drawing already uses: renumber it or keep it, as the person picks)
   let keep = false;
@@ -1725,6 +1726,8 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
+    // (a molfile with no atoms adds nothing: the text is pasted as text instead)
+    if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
     selectNewAtoms(ids);
     const told = [...(leftOut.length ? [`its CXSMILES ${leftOut.join(', ')} were omitted, as a drawing cannot represent them`] : []), ...queryNotes(query)];
     if (told.length) notes.push(`Pasted the structure; ${told.join('; ')}.`);
@@ -1732,7 +1735,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
     await keepPasteInside();
   } catch (err) {
     // (prose that only contains "M  END" isn't a molfile: on a quiet paste, with nothing placed, it is left for a text box, said nothing of)
-    if (quiet && !ids.length) return false;
+    if (quiet && !ids.length && !molfileText) return false;
     flash([...notes, String(err)].join(' '), 8000);
   }
   return true;
@@ -4444,9 +4447,13 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
     const p = split = splitReactionSmiles(text, leftOut);
     const read = async (xs: string[]) => { const out: string[] = []; for (const x of xs) { const mb = await chem.smilesToMol(x); if (!mb) return null; out.push(mb); } return out; };
     const here = sameDrawing('The reaction');
-    const r = await read(p.reactants).catch(() => null), a = await read(p.agents).catch(() => null), q = await read(p.products).catch(() => null);
+    // (an engine that stopped is said even on a quiet paste, as for a single SMILES, and the text isn't pasted instead)
+    let engineDown: string | null = null;
+    const failed = (e: unknown) => { const msg = e instanceof Error ? e.message : String(e); if (/chemistry engine/.test(msg)) engineDown ??= msg; return null; };
+    const r = await read(p.reactants).catch(failed), a = await read(p.agents).catch(failed), q = await read(p.products).catch(failed);
     if (here.left()) return true;
     mols = r && a && q ? { reactants: r, agents: a, products: q } : null;
+    if (!mols && engineDown) { flash(engineDown, 8000); return true; }
   }
   // every species is read before any is placed: one that can't be read leaves the page as it was,
   // not the species before it pasted in a step of their own
@@ -4456,7 +4463,7 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   if (mols && ![...mols.reactants, ...mols.agents, ...mols.products].every(readable)) mols = null;
   // (an RXN file that can't be read is answered here, and never pasted as a text box of its lines)
   // (on a quiet paste, text that only looks like a reaction SMILES, such as Menu>Edit>Settings, is left for a text box without a message)
-  if (!mols) { if (!quiet || rxnFile) flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000).', 6000); return rxnFile; }
+  if (!mols) { if (!quiet || rxnFile) flash('This reaction could not be read (each species must be valid SMILES, or the RXN file V2000 or V3000).', 6000); return rxnFile; }
   // (what was left out and what was narrowed in one message, so neither replaces the other)
   const narrowed = queryNotes(query);
   const told = [
@@ -5356,6 +5363,8 @@ const nameDialog = new NameDialog(async (name, closed) => {
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
+    // (a molfile with no atoms adds nothing: the text is pasted as text instead)
+    if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
     selectNewAtoms(ids);
   } catch (err) {
     return { error: String(err) };
@@ -5374,6 +5383,8 @@ const sequenceDialog = new SequenceDialog((t) => {
       editor.sel = { atoms: new Set(ids), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() };
       editor.placeClear(placingPage());
     });
+    // (a molfile with no atoms adds nothing: the text is pasted as text instead)
+    if (!ids.length) { if (!quiet) flash('The molfile has no atoms to paste.'); return false; }
     selectNewAtoms(ids);
   } catch (err) {
     return String(err);

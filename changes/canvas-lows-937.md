@@ -3,8 +3,8 @@ Fixed: Smart Scheme: The format window and Use Drawing Style give arrow heads th
 Fixed: Curved arrows: The message about arrows into a bond that can't be read now names partial, dative, hydrogen and ionic bonds, not hapto bonds.
 Fixed: Curved arrows: The message for a bond without enough electrons is in plainer words.
 Fixed: Newman projection: A structure turned to its drawn view keeps its charges, so charged groups keep their signs.
-Fixed: Copy and paste: Text that only contains the line M  END is pasted as text, not swallowed.
-Fixed: Copy and paste: Text such as Menu>Edit>Settings is pasted as text without a false reaction error.
+Fixed: Copy and paste: Text that only contains the line M  END, or a molfile with no atoms, is pasted as text, not swallowed, while a molfile that can't be read still says why.
+Fixed: Copy and paste: Text such as Menu>Edit>Settings is pasted as text without a false reaction error, and a reaction pasted while the chemistry engine is stopped says so.
 Fixed: Chemistry: Add ID Label and Add Caption no longer leave a caption in the corner when the structure was deleted while it was working.
 Fixed: Canvas: The Map Atoms message reads plainly when numbers or highlights you added were kept.
 Fixed: Canvas: The Chain window note is worded as an instruction, and says toolbar everywhere.

@@ -190,6 +190,32 @@ describe('Pasting text that only looks like chemistry', () => {
     // not quiet (the Paste Chemistry command): the error is still said
     expect(await pasteChemistry(prose, false)).toBe(true);
     expect(flashes.join(' ')).toMatch(/could not be read/);
+    // a real molfile (its fourth line the counts line) cut short is answered even on a quiet paste
+    flashes.length = 0;
+    const cut = 'Example\n  Chemweave\n\n  2  1  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
+    expect(await pasteChemistry(cut, true)).toBe(true);
+    expect(flashes.length).toBe(1);
+    expect(doc.atoms.size).toBe(0);
+  });
+
+  it('Pasting text that only looks like chemistry ▸ a molfile with no atoms is pasted as text', async () => {
+    const sd = await import('../src/io/sd-paste');
+    const chemFormats = await import('../src/io/chem-formats');
+    const flashes: string[] = [];
+    const doc = new Doc();
+    const pasteChemistry = runnable<(t: string, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteChemistry('), 'pasteChemistry', {
+      chem: { ready: true }, engineDownText: () => '', pastePoint: () => ({ x: 0, y: 0 }), isRxn: () => false, isReactionSmiles: () => false,
+      pasteReaction: async () => true, sameDrawing: () => ({ left: () => false }), pastedRecords: sd.pastedRecords, pastedRecordsNote: sd.pastedRecordsNote,
+      is3D: () => false, flatten3D: async () => ({}), flattenNote: () => '', cxSmiles: () => null, cxSmilesLeftOut: () => [], Doc, addMolfile: chemFormats.addMolfile,
+      askStereoGroups: async () => 'renumber', addMolfileRow: sd.addMolfileRow, doc, editor: { placeClear: () => {} }, selectNewAtoms: () => {},
+      queryNotes: chemFormats.queryNotes, molfileQueryNotes: chemFormats.molfileQueryNotes, keepPasteInside: async () => {}, placingPage: () => undefined,
+      flash: (m: string) => flashes.push(m),
+    });
+    const empty = 'Example\n  Chemweave\n\n  0  0  0  0  0  0  0  0  0  0999 V2000\nM  END\n';
+    // quiet: nothing was added, so the text is pasted as text (false), with nothing said
+    expect(await pasteChemistry(empty, true)).toBe(false);
+    expect(flashes).toEqual([]);
+    expect(doc.atoms.size).toBe(0);
   });
 
   it('Pasting text that only looks like chemistry ▸ A>B>C style text is pasted without a false reaction error', async () => {
@@ -210,6 +236,22 @@ describe('Pasting text that only looks like chemistry', () => {
     expect(flashes).toEqual([]);
     // the paste command passes its quiet flag on
     expect(mainBody('async function pasteChemistry(')).toContain('pasteReaction(text.trim(), c, quiet)');
+  });
+
+  it('Pasting text that only looks like chemistry ▸ a reaction SMILES pasted while the engine is down says so, even quietly', async () => {
+    const reaction = await import('../src/chem/reaction-io');
+    const chemFormats = await import('../src/io/chem-formats');
+    const flashes: string[] = [];
+    const doc = new Doc();
+    const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
+      isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
+      countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc,
+      chem: { smilesToMol: async () => { throw new Error('The chemistry engine stopped.'); } }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => flashes.push(m),
+      finishTyping: () => {}, renderer: { useStyle: () => {} }, editor: {}, placingPage: () => null,
+    });
+    // ethene and hydrogen to ethane (a textbook hydrogenation)
+    expect(await pasteReaction('C=C.[H][H]>>CC', { x: 0, y: 0 }, true)).toBe(true);
+    expect(flashes).toEqual(['The chemistry engine stopped.']);
   });
 });
 
