@@ -147,6 +147,29 @@ describe('Check NMR Data ▸ reading peak lists', () => {
     expect(l.peaks.map((p) => [p.mult, p.n])).toEqual([['d', 2], ['d', 2], ['s', 3]]);
   });
 
+  it('reads the multiplicity wherever it comes in the brackets', () => {
+    const [l] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.80 (2H, ArH, d, J = 8.0 Hz), 7.10 (H-3, d, J = 7 Hz, 1H), 2.60 (2H, J = 7.0 Hz, t), 1.30 (t-Bu, 9H, s)');
+    expect(l.peaks.map((p) => p.mult)).toEqual(['d', 'd', 't', 's']);
+  });
+
+  it('stops a 13C list at the other ways an elemental analysis starts', () => {
+    for (const tail of ['anal. calcd for C4H8O2: C, 54.53; H, 9.15.', 'Elemental analysis: C, 54.53; H, 9.15.', 'EA calcd for C4H8O2: C, 54.53; H, 9.15.', 'Calcd for C4H8O2: C, 54.53; H, 9.15.']) {
+      const [l] = parsePeakLists(`13C NMR (101 MHz, CDCl3) δ 170.1, 21.0. ${tail}`);
+      expect(l.peaks.map((p) => p.value), tail).toEqual([170.1, 21.0]);
+    }
+  });
+
+  it('reads a spectrometer frequency with a decimal comma, 125,75 MHz', () => {
+    const [l] = parsePeakLists('13C NMR (125,75 MHz, CDCl3) δ 170.1, 21.0');
+    expect(l.sf).toBe(125.75);
+  });
+
+  it('reads C-F couplings labelled by their nuclei and a count written "2 × C"', () => {
+    const [l] = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 162.4 (d, JCF = 245.3 Hz), 130.2 (d, 3JC–F = 8.1 Hz), 128.5 (2 × C)');
+    expect(l.peaks.map((p) => p.j)).toEqual([[245.3], [8.1], undefined]);
+    expect(l.peaks[2].n).toBe(2);
+  });
+
   it('counts the carbons of a "(2C)" peak left after one is matched', () => {
     const [l] = parsePeakLists('13C NMR (101 MHz, CDCl3) δ 128.5 (2C), 21.0');
     const r = checkData(l, [{ shift: 128.4, spread: 1, n: 1, label: 'C2' }, { shift: 21.1, spread: 1, n: 1, label: 'C7' }]);
