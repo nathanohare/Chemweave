@@ -3,7 +3,7 @@
 //
 // Sources of the chemistry:
 // - Formulas from PubChem: 4-methyldiphenyl ether C13H12O (also CRC Handbook, 97th ed.);
-//   (4-methylphenyl)methanamine C8H11N (CID 66035); 4-methylbenzonitrile C8H7N (CID 7724);
+//   (4-methylphenyl)methanamine C8H11N (CID 66035); (4-methylphenyl)methanimine C8H9N (CID 221056); 4-methylbenzonitrile C8H7N (CID 7724);
 //   stannolane C4H10Sn (CID 57375639); 6H-cyclopenta[b]thiophene C7H6S (CID 12702664);
 //   4H-cyclopenta[b]furan C7H6O (CID 58099153); 5H-cyclopenta[b]pyridine C8H7N (CID 575987);
 //   1,4-dihydrocyclopenta[b]pyrrole C7H7N (CID 23571381);
@@ -23,7 +23,7 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-import { Doc } from '../src/model';
+import { Doc, type Attachment } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { bondHapto } from '../src/chem/hapto';
 import { formulaFromJson } from '../src/chem/formula';
@@ -31,7 +31,7 @@ import * as rgroup from '../src/chem/rgroup';
 import { bracketsAround } from '../src/objects';
 import { repeatGroups, expandNumbered } from '../src/chem/polymer';
 import { axialTags } from '../src/chem/axial';
-import { descriptorSig } from '../src/editor/attached';
+import { descriptorSig, descriptorSigNow } from '../src/editor/attached';
 import { kekuleDoubles } from '../src/chem/aromatic';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -69,6 +69,11 @@ describe('R-Group Table follow-ups', () => {
   it('brackets a one-letter group that would join into another label (CR with N is not cyano)', () => {
     const t = core('CR');
     expect(formulaOf(rgroup.substituted(t.doc, t.ids, { R: 'N' }).molblock)).toBe('C8H11N');
+  });
+
+  it('writes a one-letter group right after a bond sign bare (C=R with N is C=N, an imine)', () => {
+    const t = core('C=R');
+    expect(formulaOf(rgroup.substituted(t.doc, t.ids, { R: 'N' }).molblock)).toBe('C8H9N');
   });
 });
 
@@ -122,6 +127,25 @@ describe('chelate brackets follow-ups', () => {
     expect(x.doc.adj.get(m)!.length).toBe(4);
   });
 
+  it('draws out a C,N chelate with a saturated CH2 end (Pt–CH2CH2CH2–NMe2) as copies on the metal', () => {
+    const doc = new Doc();
+    const { m } = doc.edit('d', () => {
+      const m = doc.addAtom(290, 96, 78);
+      const c1 = doc.addAtom(325, 86), c2 = doc.addAtom(337, 86), c3 = doc.addAtom(337, 106), n = doc.addAtom(325, 106, 7, { label: 'NMe2' });
+      doc.addBond(c1.id, c2.id, 1);
+      doc.addBond(c2.id, c3.id, 1);
+      doc.addBond(c3.id, n.id, 1);
+      doc.addBond(m.id, c1.id, 1);
+      doc.addBond(m.id, n.id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 76, x2: 343, y2: 116 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '2' });
+      return { m: m.id };
+    });
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.doc.adj.get(m)!.length).toBe(4);
+  });
+
   it('draws out a bracketed (CH2)n closed through Sn as one bigger ring (stannolane), not two', () => {
     const { doc, m } = bracketed([50, undefined], 6);
     const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
@@ -158,6 +182,19 @@ describe('axial chirality follow-ups', () => {
       [['C', 0, 0], ['S', -0.5, 0.866], ['C', -0.5, -0.866], ['C', -1.5, -0.7], ['C', -1.5, 0.7], ['C', 1, 0], ['C', 1.5, 0.866], ['C', 1.5, -0.866]],
       [[1, 2, 1], [1, 3, 2], [3, 4, 1], [4, 5, 2], [2, 5, 1, 1], [1, 6, 1], [6, 7, 2], [6, 8, 1]]);
     expect(axialTags(m).bonds).toHaveLength(1);
+    // the same thiophene written with aromatic bonds (bond type 4)
+    const aromatic = mol(
+      [['C', 0, 0], ['S', -0.5, 0.866], ['C', -0.5, -0.866], ['C', -1.5, -0.7], ['C', -1.5, 0.7], ['C', 1, 0], ['C', 1.5, 0.866], ['C', 1.5, -0.866]],
+      [[1, 2, 4], [1, 3, 4], [3, 4, 4], [4, 5, 4], [2, 5, 4, 1], [1, 6, 1], [6, 7, 2], [6, 8, 1]]);
+    expect(axialTags(aromatic).bonds).toHaveLength(1);
+  });
+
+  it('gives no Ra/Sa for a wedge on an open-chain ether O beside the axis (the O–C bond turns freely)', () => {
+    // CH2=C(O–CH=CH2)–C(=CH2)CH3, the O–vinyl bond wedged from O
+    const m = mol(
+      [['C', 0, 0], ['C', 1, 0], ['C', -0.5, 0.866], ['O', -0.5, -0.866], ['C', 1.5, 0.866], ['C', 1.5, -0.866], ['C', -1.5, -0.866], ['C', -2, -1.732]],
+      [[1, 2, 1], [1, 3, 2], [1, 4, 1], [2, 5, 2], [2, 6, 1], [4, 7, 1, 1], [7, 8, 2]]);
+    expect(axialTags(m).bonds.map(String)).toEqual([]);
   });
 });
 
@@ -172,6 +209,7 @@ describe('descriptor signature follow-ups', () => {
     return { doc, atoms: new Set(ids) };
   }
   const sig = (g: { doc: Doc; atoms: Set<number> }) => descriptorSig(g.doc, g.atoms);
+  const ring = (start: number, size: number): [number, number][] => Array.from({ length: size }, (_, i) => [start + i, start + ((i + 1) % size)]);
   /** Generalized Petersen graph G(n, k): outer cycle 0..n-1, spokes to n..2n-1, inner steps of k. */
   const petersen = (n: number, k: number) => graph(2 * n, Array.from({ length: n }, (_, i) => [[i, (i + 1) % n], [i, n + i], [n + i, n + ((i + k) % n)]] as [number, number][]).flat());
 
@@ -184,6 +222,15 @@ describe('descriptor signature follow-ups', () => {
   it('tell apart a double bond moved along a long chain, far from both ends', () => {
     const chain = (at: number) => graph(121, Array.from({ length: 120 }, (_, i) => [i, i + 1, i === at ? 2 : 1] as [number, number, number]));
     expect(sig(chain(50))).not.toBe(sig(chain(55)));
+  });
+
+  it('take a signature saved with the first distance part as current while the structure is as it was', () => {
+    const g = graph(6, ring(0, 6));
+    const first = descriptorSig(g.doc, g.atoms, undefined, undefined, false, false, false, 'v1');
+    expect(first).not.toBe(sig(g));
+    const a = { sig: first, role: 'descriptor', show: ['formula'] } as unknown as Attachment;
+    expect(descriptorSigNow(g.doc, a, g.atoms).current).toBe(true);
+    expect(a.sig).toBe(sig(g));
   });
 
   it('work out a very large structure in time that grows about with its size, not its square', () => {

@@ -307,17 +307,35 @@ interface End { atom: number; groups: [number, number] }
 /**
  * A flat atom next to the axis end `end`: a carbon or nitrogen with a double bond (not a
  * sulfoxide's S or a phosphine oxide's P, which are tetrahedral), or a neutral N, O, S or Se with
- * a lone pair beside another sp2 C or N than the end, in a ring or not (pyrrole's N or NH, furan's
- * O, thiophene's S; also a diaryl ether's O, conjugated and near planar). A dialkylamino N beside
- * the end is not flat.
+ * a lone pair in a ring with another sp2 C or N than the end (pyrrole's N or NH, furan's O,
+ * thiophene's S, written Kekulé or aromatic). A dialkylamino N, or an open-chain ether O, beside
+ * the end is not flat: the bond from it turns freely.
  */
 function flat(m: Mol, g: number, end: number): boolean {
   const a = m.atoms[g];
-  if (multiple(m, g)) return sp2(m, g);
+  if (sp2(m, g)) return true;
   if (a.charge) return false;
-  const valence = m.nbrs[g].length + a.h;
+  // (an S, O or Se of a ring written with aromatic bonds still has two neighbours and a lone pair)
+  // (its H counted from aromatic bonds as 1½ each are not real: thiophene's S has none)
+  const valence = m.nbrs[g].length + (m.nbrs[g].some((x) => x.order === 4) ? 0 : a.h);
   const lonePair = (a.z === 7 && valence === 3) || ((a.z === 8 || a.z === 16 || a.z === 34) && valence === 2);
-  return lonePair && m.nbrs[g].some((n) => n.to !== end && sp2(m, n.to));
+  return lonePair && m.nbrs[g].some((n) => n.to !== end && sp2(m, n.to) && ringBond(m, g, n.to, n.bond));
+}
+
+/** Whether the bond `bond` from `a` to `b` is in a ring: `b` reached from `a` without it. */
+function ringBond(m: Mol, a: number, b: number, bond: number): boolean {
+  const seen = new Set([a]);
+  const stack = [a];
+  while (stack.length) {
+    const x = stack.pop()!;
+    for (const n of m.nbrs[x]) {
+      if (n.bond === bond || seen.has(n.to)) continue;
+      if (n.to === b) return true;
+      seen.add(n.to);
+      stack.push(n.to);
+    }
+  }
+  return false;
 }
 
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
