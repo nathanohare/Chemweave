@@ -31,14 +31,14 @@ function benzeneWith(label: string): Doc {
 }
 
 describe('generic structures: no masses for element lists and R groups (#642)', () => {
-  it('the command line gives no formula or masses for a structure with an element list or an R group', async () => {
+  it('the command line gives no masses for a structure with an element list or an R group', async () => {
     const { structures } = await import('../src/cli/ops');
     // (also a label the engine can't weigh, Alk, which genericNamesOf doesn't name)
     for (const label of ['[Cl, Br]', 'R1', 'Alk']) {
       const [s] = await structures(benzeneWith(label));
       expect(s.mw, label).toBeNull();
-      expect(s.formula, label).toBe('');
-      expect(s.note, label).toMatch(/no formula or masses/);
+      expect(s.exactMass, label).toBeNull();
+      expect(s.note, label).toMatch(/no molecular weight or exact mass/);
       // (its SMILES, with * where the group is, is still given)
       if (label !== 'Alk') expect(s.smiles, label).toContain('*');
     }
@@ -302,7 +302,7 @@ describe('#799 fixes from the outside review of PR #1080', () => {
     const bonded = benzeneWith('TEA');
     expect(genericNamesOf(bonded, bonded.atoms.keys())).not.toEqual([]);
   });
-  it('the command line gives a generic structure\'s charge, and no SMILES when a numbered group is left undrawn', async () => {
+  it('the command line gives a generic structure\'s charge, and no SMILES or one unit's charge when a numbered group is left undrawn', async () => {
     const { structures } = await import('../src/cli/ops');
     const { bracketsAround } = await import('../src/objects');
     const { REPEAT_ATOM_CAP } = await import('../src/chem/polymer');
@@ -318,7 +318,7 @@ describe('#799 fixes from the outside review of PR #1080', () => {
       q.addBond(n.id, r.id);
     });
     const [s] = await structures(q);
-    expect(s.formula).toBe('');
+    expect(s.mw).toBeNull();
     expect(s.charge).toBe(1);
     // R–CH2–[CH2–CH2]big–CH3: the numbered group too big to draw out, so the SMILES would be of one unit
     const p = new Doc();
@@ -331,9 +331,9 @@ describe('#799 fixes from the outside review of PR #1080', () => {
       p.addShape({ ...r, repeat: String(REPEAT_ATOM_CAP) });
     });
     const [g] = await structures(p);
-    expect(g.formula).toBe('');
+    expect(g.mw).toBeNull();
     expect(g.smiles).toBeNull();
-    // with a charged atom in the undrawn unit, the engine's charge would be of one unit: none is given
+    // with a charged atom in the undrawn unit, the charge is counted unit by unit, as the formula is
     const c = new Doc();
     c.edit('d', () => {
       const a = [0, 1, 2, 3].map((i) => c.addAtom(312 + i * 12.47, i % 2 ? 92.8 : 100));
@@ -346,7 +346,9 @@ describe('#799 fixes from the outside review of PR #1080', () => {
     });
     const [h] = await structures(c);
     expect(h.smiles).toBeNull();
-    expect(h.charge).toBe(0);
+    expect(h.mw).toBeNull();
+    // (its charge is counted unit by unit too, one N+ in each unit: never the one unit's +1)
+    expect(h.charge).toBe(Number(REPEAT_ATOM_CAP));
   });
   it('SI checks read an atom alias only after the counts line, never a title that reads "A  1"', () => {
     // a * atom with no alias in a molfile whose title line is "A  1": the next header line is no alias

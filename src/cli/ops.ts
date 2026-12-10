@@ -816,19 +816,19 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // added that many times; its SMILES and InChI would be of one unit, so none are given
     const left = (x ? x.left : groups).filter((g) => g.count !== null && g.count !== 1 && g.inner.some((id) => ids.has(id)));
     // (a generic structure, with R groups or an element list such as [Cl, Br, I], stands for several
-    // compounds: no formula or masses at all, as the Analysis panel gives none, coordinators #656)
+    // compounds: its core formula only and no masses, as the Analysis panel gives, coordinators #656)
     const names = genericNamesOf(doc, ids);
     const [r0] = (await ask<'analyze'>({ type: 'analyze', mols: [{ molblock: ex.molblock, map: ex.map }] })).results;
     if (!r0 || r0.error) { out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: r0?.error ?? 'Could not read this structure.' }); continue; }
     // (also an atom the engine can't weigh, a * or a label such as Alk or Hal, as the Analysis panel's "undefined")
-    if (names.length || r0.partial || ex.generic.length || (r0.smiles ?? '').includes('*')) {
+    // (a numbered group left undrawn is counted unit by unit below, which says the same of such atoms)
+    if (!left.length && (names.length || r0.partial || ex.generic.length || (r0.smiles ?? '').includes('*'))) {
       const lists = names.some((g) => isElementList(g)), every = names.every((g) => isElementList(g));
       const what = names.length ? `${names.join(', ')} could be ${lists && every ? 'more than one element' : 'anything'}` : 'Part of this structure is undefined';
-      // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong; but
-      // not when a numbered group is left undrawn, whose SMILES would be of one unit, as below)
-      // (and its charge, as the SMILES shows it, R-N+(CH3)3, with a generic atom's own, X- or M+;
-      // none when a numbered group is left undrawn, whose engine charge is of one unit)
-      out.push({ smiles: ex.unknownLabels.length || left.length ? null : r0.smiles || null, formula: '', mw: null, exactMass: null, charge: left.length ? 0 : r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: `${what}, so this structure has no formula or masses. Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.` });
+      // (its SMILES, with * for each such atom, is still given: only the numbers would be wrong)
+      // (and its charge, as the SMILES shows it, R-N+(CH3)3, with a generic atom's own, X- or M+)
+      const expand = names.length ? 'Expand it in the app (Chemistry ▸ Polymers and R-Groups) to weigh each compound.' : '';
+      out.push({ smiles: ex.unknownLabels.length ? null : r0.smiles || null, formula: r0.formula ?? '', mw: null, exactMass: null, charge: r0.charge ?? 0, inchi: null, inchiKey: null, ...base, note: [names.length ? `${what}.` : '', WILDCARD_NOTE, expand].filter(Boolean).join(' ') });
       continue;
     }
     if (left.length) {
