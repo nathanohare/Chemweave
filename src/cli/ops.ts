@@ -127,9 +127,18 @@ const leftOutOf = new WeakMap<Doc, number>();
 /** What a file's atom lists and query bonds became in the drawing read from it (a drawing has neither), as notes. */
 const narrowedOf = new WeakMap<Doc, string[]>();
 
-/** A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this engine. */
-// (keepHs: an SD record with data fields is read once more with its hydrogen atoms, so its atom numbers hold)
-const flatten3D = async (molblock: string, keepHs = false): Promise<string> => (await flatten3DWith(molblock, { flatten3D: flattenMol }, keepHs)).molblock;
+/**
+ * A 3-D molfile laid out flat with its stereochemistry kept (src/io/molfile-3d.ts), through this
+ * engine; `failed`: the engine couldn't, so it is read as its x-y projection (said in a note, as
+ * the app says it). keepHs: an SD record with data fields is read once more with its hydrogen
+ * atoms, so its atom numbers hold.
+ */
+const flatten3D = async (molblock: string, keepHs = false): Promise<{ molblock: string; failed: boolean }> => {
+  const f = await flatten3DWith(molblock, { flatten3D: flattenMol }, keepHs);
+  return { molblock: f.molblock, failed: f.failed && is3D(molblock) };
+};
+/** The note for 3-D structures the engine couldn't lay out flat (the app's Batch Convert says the same). */
+const flatFailedNote = (n: number, where: string): string => `${where}: ${n} 3-D structure${n === 1 ? '' : 's'} couldn't be laid out flat, so ${n === 1 ? 'its' : 'their'} stereochemistry may be lost`;
 
 /** The smallest and largest of numbers (a loop, so a very large drawing can't overflow the stack). */
 function range(values: Iterable<number>): [number, number] {
@@ -320,11 +329,13 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
   else if (ext === 'cdx' || ext === 'cdxml') { if (inPage(0)) drawings.push({ name: stem, doc: readCdxml(ext === 'cdx' ? cdxToCdxml(bytes) : text()).doc, index: 0 }); }
   else if (ext === 'sdf' || ext === 'sd') {
     const sd = records(() => sdRecords(text()));
+    let flatFailed = 0;
     total = sd.length;
     for (const [i, r] of sd.entries()) {
       if (!inPage(i)) continue;
       let d: Doc | null = null;
-      try { d = r.molblock ? sceneDoc('mol', await flatten3D(r.molblock)) : null; } catch { d = null; }
+      // (a record that can't be read is said once, as unreadable, not also as not laid out flat)
+      try { const f = r.molblock ? await flatten3D(r.molblock) : null; d = f ? sceneDoc('mol', f.molblock) : null; if (d && f?.failed) flatFailed++; } catch { d = null; }
       // (data fields can be numbered by atom: for an SD file the record's own atoms are read once more,
       // with the hydrogens a 3-D record would lose, so that numbering holds; the drawing itself is as before)
       let numbered: Drawing['numbered'];
@@ -356,6 +367,7 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
       if (d) drawings.push({ name: r.name || `${stem}_${i + 1}`, doc: d, record: true, index: i, ...(r.fields ? { fields: r.fields } : {}), ...(numbered ? { numbered } : {}), ...(numbering ? { numbering } : {}) });
       else which.push(`record ${i + 1}${r.name ? ` (${r.name})` : ''}`);
     }
+    if (flatFailed) notes.push(flatFailedNote(flatFailed, file));
   } else if (ext === 'smi' || ext === 'smiles') {
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
     const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
@@ -376,8 +388,10 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     const t = text();
     const fmt = chemFormatOf(file, t);
     if (!fmt) throw new Error(`${file}: this kind of file is not read here (read: ${IN_EXTENSIONS.join(', ')}).`);
+    const f = fmt === 'mol' ? await flatten3D(t) : null;
     const placeless = { atoms: 0 };
-    const d = sceneDoc(fmt, fmt === 'mol' ? await flatten3D(t) : t, placeless);
+    const d = sceneDoc(fmt, f ? f.molblock : t, placeless);
+    if (d && f?.failed) notes.push(flatFailedNote(1, file));
     const lost = d ? leftOutOf.get(d) : placeless.atoms;
     if (lost) partial.push(`${lost} atom${lost === 1 ? '' : 's'} with no place in the file (no coordinates) ${lost === 1 ? 'was' : 'were'} left out`);
     if (d) {
