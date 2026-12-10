@@ -67,7 +67,8 @@ async function run(job: Model3dJob, limit: number): Promise<Model3dAnswer & { ok
   const w = new Worker(await workerFile(), { workerData: { resources, job } });
   try {
     const answer = await new Promise<Model3dAnswer>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`The 3-D model took longer than ${Math.round(limit / 1000)} s and was stopped. Try a smaller structure, a larger "step", or give the energies as "points".`)), limit);
+      // (the whole structure's limit is named: `limit` is what was left of it for this step)
+      const timer = setTimeout(() => reject(new Error(`The 3-D model took longer than ${Math.round(MODEL3D_LIMIT_MS / 1000)} s and was stopped. Try a smaller structure, a larger "step", or give the energies as "points".`)), limit);
       w.once('message', (m: Model3dAnswer) => { clearTimeout(timer); resolve(m); });
       w.once('error', (e: Error) => { clearTimeout(timer); reject(new Error(`The 3-D model builder failed: ${e.message}`)); });
       w.once('exit', (code) => { clearTimeout(timer); reject(new Error(`The 3-D model builder stopped (exit code ${code}).`)); });

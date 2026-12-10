@@ -66,6 +66,13 @@ fn plain(p: &Path) -> bool {
     !p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir))
 }
 
+/// Whether a path in a zip has a Windows device name ("NUL", "COM1", "aux.cdxml") as one of its
+/// folders or its file name: on Windows such a file can't be made (File::create would open the
+/// device), so `unpack` leaves it out there.
+fn has_device_name(rel: &Path) -> bool {
+    rel.components().any(|c| matches!(c, Component::Normal(n) if crate::windows_device_path(&n.to_string_lossy())))
+}
+
 /// A name for a new working folder: when, and which run of the app, so two never meet.
 fn fresh_id() -> String {
     let t = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
@@ -76,8 +83,16 @@ fn fresh_id() -> String {
 /// (its name is the project's name where project.json gives no title).
 fn safe_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
-    let s = s.trim().trim_end_matches('.').trim().to_string();
-    if s.is_empty() { "SI Project".to_string() } else { s.chars().take(120).collect() }
+    // (no space or dot at either end, also after the cut to 120 characters)
+    let tidy = |s: &str| s.trim_end_matches(|c: char| c == '.' || c.is_whitespace()).trim_start().to_string();
+    let cut: String = tidy(&s).chars().take(120).collect();
+    let s = tidy(&cut);
+    if s.is_empty() {
+        return "SI Project".to_string();
+    }
+    // (a Windows device name, "CON" or "aux.data", can't be a folder's name there, on any system
+    // the project was made on: it gets a "_" in front)
+    if crate::windows_device_path(&s) { format!("_{s}") } else { s }
 }
 
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
@@ -108,6 +123,11 @@ pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
         // (a name that would leave the folder, "../x" or "/etc/x", is left out)
         let Some(rel) = entry.enclosed_name() else { continue };
         if !plain(&rel) || rel.as_os_str().is_empty() {
+            continue;
+        }
+        // (a file or folder named like a Windows device, "NUL" or "aux.cdxml", is left out there:
+        // writing it would write to the device, or fail, and the project would not open)
+        if cfg!(windows) && has_device_name(&rel) {
             continue;
         }
         let out = into.join(&rel);
@@ -614,6 +634,38 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_windows_device_name_anywhere_in_a_zipped_path() {
+        for p in ["NUL", "sections/COM1", "sections/aux.cdxml", "con/text.md", "a/Lpt3.txt/b.md", "nul "] {
+            assert!(has_device_name(Path::new(p)), "{p}");
+        }
+        for p in ["project.json", "sections/01_general/text.md", "console/a.md", "auxiliary.cdxml", "COM0", "sections/com10.md"] {
+            assert!(!has_device_name(Path::new(p)), "{p}");
+        }
+    }
+
+    /// On Windows a zip entry named like a device is left out, and the rest opens.
+    #[cfg(windows)]
+    #[test]
+    fn unpacks_a_project_leaving_out_device_names() {
+        let base = tmp("devices");
+        let file = base.join("SI.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in ["project.json", "sections/aux.cdxml", "NUL", "sections/text.md"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(b"{}").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let out = base.join("open");
+        let root = unpack(&file, &out).unwrap();
+        assert!(root.join("sections/text.md").is_file());
+        let names: Vec<String> = std::fs::read_dir(root.join("sections")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names, vec!["text.md".to_string()]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn packs_and_unpacks_a_project() {
         let base = tmp("pack");
         let p = base.join("NaBH4 SI");
@@ -777,5 +829,19 @@ mod tests {
         assert!(!is_working(&root, &root.join("123/x")));
         assert!(!is_working(&root, &root.join("..")));
         assert!(!is_working(&root, Path::new("/home/me/Documents")));
+    }
+
+    #[test]
+    fn safe_names_avoid_windows_device_names() {
+        for (name, want) in [("CON", "_CON"), ("aux", "_aux"), ("nul.data", "_nul.data"), ("COM1", "_COM1"), ("lpt9 ", "_lpt9"), ("Console", "Console"), ("COM10", "COM10"), ("Example Lab", "Example Lab")] {
+            assert_eq!(safe_name(name), want, "{name}");
+        }
+        assert_eq!(safe_name(" . "), "SI Project");
+        assert_eq!(safe_name("a. ."), "a");
+        // (cut at 120 characters, then no space or dot left at its end)
+        let long = format!("{}. x", "a".repeat(118));
+        let s = safe_name(&long);
+        assert_eq!(s, "a".repeat(118));
+        assert!(!s.ends_with('.') && !s.ends_with(' '));
     }
 }

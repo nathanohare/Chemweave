@@ -3,6 +3,7 @@
 // and commands. Unlocked, a toolbox is dragged by its title to float anywhere, or to an edge of
 // the drawing to dock there. Where each one is, and what is in your own, is kept with the settings.
 
+import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import { enter } from './motion';
 import { BOX_COLS, fullCols } from './toolbox-defaults';
@@ -11,6 +12,7 @@ import { commandIcon } from './command-icons';
 import { COMMAND_NAMES } from '../editor/keymap';
 import { parseSideLayouts, type SideLayout } from './side-sections';
 import { listToGrid, narrowed, parseGrid, withoutGone, type Grid } from './toolbox-grid';
+import { dragPress } from './drag-press';
 
 export type Dock = 'left' | 'right' | 'top' | 'bottom' | 'float';
 export const DOCKS: Dock[] = ['left', 'right', 'top', 'bottom', 'float'];
@@ -228,7 +230,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
       const { id, title } = b as Record<string, unknown>;
       if (typeof id !== 'string' || !OWN_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
-      s.own.push({ id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 60) : 'Custom Toolbox' });
+      s.own.push({ id, title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 60) : 'Custom Toolbox' });
     }
     if (!s.own.length) delete s.own;
   }
@@ -240,7 +242,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
   }
   if (r.titles && typeof r.titles === 'object') {
     const by: Record<string, string> = {};
-    for (const [id, v] of Object.entries(r.titles as Record<string, unknown>)) if ((TOOLBOX_IDS as readonly string[]).includes(id) && typeof v === 'string' && v.trim()) by[id] = v.trim().slice(0, 60);
+    for (const [id, v] of Object.entries(r.titles as Record<string, unknown>)) if ((TOOLBOX_IDS as readonly string[]).includes(id) && typeof v === 'string' && v.trim()) by[id] = cutAt(v.trim(), 60);
     if (Object.keys(by).length) s.titles = by;
   }
   const removed = list(r.removed)?.filter((id) => (TOOLBOX_IDS as readonly string[]).includes(id) && !KEEP.includes(id));
@@ -257,7 +259,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
   }
   if (Array.isArray(r.ownFlyouts)) {
     const own = (r.ownFlyouts as unknown[]).filter((x): x is OwnBox => !!x && typeof x === 'object' && isOwnFlyout(String((x as OwnBox).id)) && typeof (x as OwnBox).title === 'string')
-      .map((x) => ({ id: x.id, title: x.title.slice(0, 60) })).filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i).slice(0, 100);
+      .map((x) => ({ id: x.id, title: cutAt(x.title, 60) })).filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i).slice(0, MAX_OWN_FLYOUTS);
     if (own.length) s.ownFlyouts = own;
   }
   if (r.jiggle === false) s.jiggle = false;
@@ -306,22 +308,27 @@ export function boxItems(st: ToolboxState, id: string, given: readonly string[] 
 /**
  * The toolboxes without buttons, palettes and fly-out tools the app no longer has (a palette taken
  * off the tool bar, a template hidden): kept in old settings, they would show as empty cells.
- * `item` says whether a toolbox button is still there, `tool` whether a fly-out still has a tool.
+ * `item` says whether a toolbox button is still there, `tool` whether a fly-out still has a tool,
+ * `palette` whether the app still has a fly-out palette.
  */
-export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean, tool: (palette: string, name: string) => boolean): ToolboxState {
+export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean, tool: (palette: string, name: string) => boolean, palette: (id: string) => boolean = () => true): ToolboxState {
   const keep = (k: string) => k === 'sep' || item(k);
   const lists = (by: Record<string, string[]> | undefined, ok: (id: string, k: string) => boolean) =>
     by && Object.fromEntries(Object.entries(by).map(([id, l]) => [id, l.filter((k) => ok(id, k))]));
   const grids = (by: Record<string, Grid> | undefined, ok: (id: string, k: string) => boolean) =>
     by && Object.fromEntries(Object.entries(by).map(([id, g]) => [id, withoutGone(g, (k) => ok(id, k))]));
-  // a fly-out left with nothing (its palette gone) goes back to what it comes with
-  const some = <T extends string[] | Grid>(by: Record<string, T> | undefined) =>
-    by && Object.fromEntries(Object.entries(by).filter(([, v]) => (Array.isArray(v) ? v : v.cells).some((k) => k)));
+  // a fly-out left with nothing (its palette gone) goes back to what it comes with; one emptied on
+  // purpose (Customize Toolboxes, every tool taken off) stays empty
+  const full = (v: string[] | Grid) => (Array.isArray(v) ? v : v.cells).some((k) => k);
+  // (and an empty entry of a palette the app no longer has goes, emptied on purpose or not: kept, it
+  // would stay for good. One with tools still in it is left alone)
+  const some = <T extends string[] | Grid>(by: Record<string, T> | undefined, before: Record<string, T> | undefined) =>
+    by && Object.fromEntries(Object.entries(by).filter(([id, v]) => full(v) || (palette(id) && (!before || !full(before[id])))));
   const out: ToolboxState = { ...st, custom: st.custom.filter(keep) };
   if (st.items) out.items = lists(st.items, (_, k) => keep(k));
   if (st.grids) out.grids = grids(st.grids, (_, k) => keep(k));
-  if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool));
-  if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool));
+  if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool), st.flyouts);
+  if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool), st.flyGrids);
   return out;
 }
 
@@ -351,23 +358,28 @@ export function withFlyout(st: ToolboxState, palette: string, tools: string[] | 
   return { ...st, flyouts, flyGrids };
 }
 
+/** The most fly-outs of your own there can be (more are dropped when the settings are read). */
+export const MAX_OWN_FLYOUTS = 100;
+/** Whether another fly-out of your own can be made (no more than are kept when the settings are read again). */
+export const ownFlyoutRoom = (st: ToolboxState): boolean => (st.ownFlyouts?.length ?? 0) < MAX_OWN_FLYOUTS;
+
 /**
  * A new fly-out of your own holding `cells` (tool names, or "cmd:name" for a command), named
- * "Fly-out N" unless a title is given.
+ * "Fly-out N" unless a title is given. Check ownFlyoutRoom first.
  */
 export function withNewFlyout(st: ToolboxState, cells: readonly string[] = [], title?: string, id = `fly-${Date.now().toString(36)}`): { state: ToolboxState; id: string } {
   const own = st.ownFlyouts ?? [];
   const names = new Set(own.map((f) => f.title));
   let n = own.length + 1;
   while (names.has(`Fly-out ${n}`)) n++;
-  const state: ToolboxState = { ...st, ownFlyouts: [...own, { id, title: (title ?? `Fly-out ${n}`).slice(0, 60) }] };
+  const state: ToolboxState = { ...st, ownFlyouts: [...own, { id, title: cutAt(title ?? `Fly-out ${n}`, 60) }] };
   if (cells.length) state.flyouts = { ...st.flyouts, [id]: [...cells] };
   return { state, id };
 }
 
 /** A fly-out of your own renamed. */
 export function withFlyoutTitle(st: ToolboxState, id: string, title: string): ToolboxState {
-  const t = title.trim().slice(0, 60);
+  const t = cutAt(title.trim(), 60);
   if (!t || !st.ownFlyouts?.some((f) => f.id === id)) return st;
   return { ...st, ownFlyouts: st.ownFlyouts.map((f) => (f.id === id ? { ...f, title: t } : f)) };
 }
@@ -402,7 +414,7 @@ export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 12
   while (st.own?.some((b) => b.id === id)) id += 'a';
   const state: ToolboxState = {
     ...st,
-    own: [...(st.own ?? []), { id, title: title.trim().slice(0, 60) || 'Custom Toolbox' }],
+    own: [...(st.own ?? []), { id, title: cutAt(title.trim(), 60) || 'Custom Toolbox' }],
     items: { ...st.items, [id]: [] },
     places: { ...st.places, [id]: { shown: true, dock: 'float', x: at.x, y: at.y, locked: false } },
     ...(st.order ? { order: [...st.order, id] } : {}),
@@ -412,7 +424,7 @@ export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 12
 
 /** A toolbox renamed (one of the app's keeps the new name in `titles`). */
 export function withTitle(st: ToolboxState, id: string, title: string): ToolboxState {
-  const t = title.trim().slice(0, 60);
+  const t = cutAt(title.trim(), 60);
   if (!t) return st;
   if (isOwnBox(id)) return { ...st, own: st.own?.map((b) => (b.id === id ? { ...b, title: t } : b)) };
   return { ...st, titles: { ...st.titles, [id]: t } };
@@ -781,7 +793,7 @@ export class Toolboxes {
     // (the header's buttons drag it too once the pointer moves, so a narrow header full of buttons,
     // the upright Drawing Tools, can still be moved; a press that doesn't move is the button's click)
     head.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       const onButton = !!(e.target as Element).closest('button');
       if (onButton && boxLocked(this.hooks.get(), def.id)) return;
       this.drag(def.id, f, e, onButton);
@@ -814,7 +826,7 @@ export class Toolboxes {
       f.style.setProperty('--strip-h', `${stripHeight(this.hooks.get(), innerHeight)}px`);
     };
     edge.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !docked()) return;
+      if (!dragPress(e) || !docked()) return;
       e.preventDefault();
       const from = e.clientY;
       const start = body.getBoundingClientRect().height;

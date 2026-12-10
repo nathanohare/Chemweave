@@ -107,8 +107,14 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   page.querySelector('[data-act="swap"]')?.addEventListener('click', reverse);
 
   const paint = () => { if (scan) { try { host.paint(reversed(), c, scan, canvas); } catch { /* next change */ } } };
+  /** Scans started and not yet answered, stopped or not (what Stop would have to end). */
+  let inFlight = 0;
   const run = async () => {
     const ask = ++asked;
+    inFlight++;
+    try { await scanOnce(ask); } finally { inFlight--; }
+  };
+  const scanOnce = async (ask: number) => {
     scan = null;
     changed();
     const ctx = canvas.getContext('2d');
@@ -152,6 +158,8 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
     /** Start (or start again, after the end looked from changed). */
     open(again = false) { if (again) { pairs = []; c.a = -1; } if (again || (!scan && asked === 0)) void run(); else paint(); },
     stop() { asked++; },
+    /** A scan of this tab is still running (so stopping the shared workers would end its work, not just another window's). */
+    busy() { return inFlight > 0; },
     result(): { chart: ChartChoice; scan: S } | null {
       return scan ? { chart: { ...c, ...sizeBox.getPt() }, scan } : null;
     },

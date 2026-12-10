@@ -88,3 +88,95 @@ export function pasteTarget(o: { typing: boolean; inDialog: boolean; taken: bool
   if (o.typing || o.inDialog || o.taken || o.si) return 'none';
   return o.sheet ? 'sheet' : o.document ? 'document' : 'drawing';
 }
+
+/**
+ * A modal window is open (not one shown inside the Settings window's pages): files dropped on the
+ * page behind it are neither opened nor placed, as nothing behind a modal window takes a click.
+ * The window's own drop boxes have taken theirs before this is asked.
+ */
+export function modalWindowOpen(root: ParentNode = document): boolean {
+  return [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].some((d) => !d.classList.contains('embedded') && isModal(d));
+}
+/** What the window says to files dropped (or dragged) over the page while a modal window is open. */
+export const DROP_BEHIND_WINDOW = 'Files aren’t opened while a dialog box is open: close it first, then drop the file again.';
+
+/**
+ * A file dragged over the page while a modal window is open, where no drop box in it took the
+ * drag (it would have cancelled the event first): the pointer shows that a drop does nothing,
+ * not "copy". True when so.
+ */
+export function refuseDropBehindWindow(e: DragEvent, root: ParentNode = document): boolean {
+  if (e.defaultPrevented || !modalWindowOpen(root)) return false;
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  return true;
+}
+
+/** The open modal windows, the one on top last. */
+const modalWindows = (root: ParentNode): HTMLDialogElement[] =>
+  [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => !d.classList.contains('embedded') && isModal(d));
+
+/**
+ * A drag is over the page behind the modal windows, or over a window's backdrop or frame, not
+ * over what a window holds (where it may be on its way to a drop box): only then is it told that
+ * the page doesn't take files.
+ */
+export function dragBehindWindow(e: Event, root: ParentNode = document): boolean {
+  const t = e.target;
+  if (!(t instanceof Node)) return true;
+  return !modalWindows(root).some((d) => d !== t && d.contains(t));
+}
+
+const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+/**
+ * Say something in the modal window on top, where it can be seen (the window's own message line is
+ * under the window's backdrop): a line at the foot of the window, gone after a while.
+ */
+export function sayInTopWindow(text: string, root: ParentNode = document, ms = 5000): void {
+  const d = modalWindows(root).pop();
+  if (!d) return;
+  let note = [...d.children].find((c) => c.classList.contains('window-note'));
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'window-note';
+    note.setAttribute('role', 'status');
+    d.append(note);
+  }
+  note.textContent = text;
+  clearTimeout(noteTimers.get(note));
+  const n = note;
+  noteTimers.set(n, setTimeout(() => n.remove(), ms));
+}
+/** (a browser that doesn't know :modal: an open window is taken to be modal) */
+const isModal = (d: Element): boolean => { try { return d.matches(':modal'); } catch { return true; } };
+
+/**
+ * Where a point of the window is in `el`, measured now (a file dropped before may have opened a tab
+ * and moved it), or null when the point is outside it.
+ */
+export function pointIn(el: Element, at: { x: number; y: number }): { x: number; y: number } | null {
+  const r = el.getBoundingClientRect();
+  return at.x >= r.left && at.x <= r.right && at.y >= r.top && at.y <= r.bottom ? { x: at.x - r.left, y: at.y - r.top } : null;
+}
+
+/**
+ * The files of a drop, one at a time, until a modal window is open: a file opened earlier in the
+ * drop may have opened one (a damaged file's question, say), and the files after it wait for no
+ * answer: they are left alone, as a drop on a modal window is.
+ */
+export function* whileNoModalWindow<T>(items: Iterable<T>, root: ParentNode = document): Generator<T> {
+  for (const x of items) {
+    if (modalWindowOpen(root)) return;
+    yield x;
+  }
+}
+
+/**
+ * Resolves once no modal window is open (asked every `every` ms): a file the computer asks the app
+ * to open (double-clicked, Open With) is opened then, never under a question being asked.
+ */
+export function afterModalWindows(root: ParentNode = document, every = 250): Promise<void> {
+  return new Promise((done) => {
+    const look = (): void => { if (modalWindowOpen(root)) setTimeout(look, every); else done(); };
+    look();
+  });
+}

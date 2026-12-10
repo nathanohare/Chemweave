@@ -3,6 +3,7 @@
 // place of the pink smart guides canvases had. The Select tool drags a guide; one dropped outside
 // the drawing goes. Each drawing has its own guides.
 
+import { radioGroup } from './radio-keys';
 import { infoIcon } from './toolboxes';
 import { DEFAULT_GUIDES, MAX_GUIDES, GUIDE_COLOURS, parseGuideLength, showGuideLength, GUIDE_SNAPS, type CanvasGuides, type Guide, type GuideKind, type GuideSnap } from '../editor/guides';
 
@@ -164,6 +165,7 @@ export function buildGuidesToolbox(body: HTMLElement, vertical: boolean, h: Guid
   const snap = d.createElement('div');
   snap.className = 'gt-row gt-snap';
   snap.setAttribute('role', 'radiogroup');
+  radioGroup(snap);
   snap.setAttribute('aria-label', 'Snap the atom or bond grabbed to');
   const snapLabel = d.createElement('span');
   snapLabel.className = 'gt-label';

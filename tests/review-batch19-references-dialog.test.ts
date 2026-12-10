@@ -195,7 +195,7 @@ describe('Insert Citation with no references', () => {
     const insert = d.querySelector<HTMLButtonElement>('button[type=submit]')!;
     expect(insert.disabled).toBe(true);
     expect(manage.classList.contains('primary')).toBe(true);
-    expect(d.querySelector('.muted')?.textContent).toContain('No references yet');
+    expect(d.querySelector('.muted')?.textContent).toContain('No references.');
     manage.click();
     await tick(5);
     expect(manage.classList.contains('primary')).toBe(false);

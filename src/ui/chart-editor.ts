@@ -7,6 +7,7 @@
 // the page's Undo: there is one list of steps). The ▸ folds the pane to a strip along the right;
 // × closes it.
 
+import { radioGroup } from './radio-keys';
 import { SheetView } from './sheet-view';
 import { SheetCharts } from './sheet-chart-ui';
 import { addInfo } from './info-tip';
@@ -210,6 +211,7 @@ class ChartPane {
     this.el = el;
     this.body = q('.cpane-body');
     this.kinds = q('.cpane-kinds');
+    radioGroup(this.kinds);
     this.gridEl = q('.cpane-grid');
     this.settings = q('.cpane-settings');
     this.presetMenu = q('.cpane-menu');

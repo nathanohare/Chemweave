@@ -10,12 +10,14 @@ import { ICON_SET, applyIconSet, buttonKey } from '../src/ui/icon-set';
 import { SI_ICONS, SI_ICON_SAME } from '../src/ui/si-icons';
 import { TEXT_ICONS } from '../src/ui/icon-picks';
 import { RIBBON_ICONS } from '../src/ui/ribbon-icons';
+import { DIALOG_LAUNCHER_ICON } from '../src/ui/font-group';
 
 const src = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
 const siSrc = src('src/ui/si-mode.ts');
 const RIBBON_SRC = siSrc.slice(siSrc.indexOf('const RIBBON = `') + 16, siSrc.indexOf('`;', siSrc.indexOf('const RIBBON = `')));
 // (the template as the app makes it: Document's paragraph pictures put in)
-const RIBBON = RIBBON_SRC.replace(/\$\{RIBBON_ICONS\['([a-z-]+)'\]\}/g, (_, k: string) => RIBBON_ICONS[k]);
+const RIBBON = RIBBON_SRC.replace(/\$\{RIBBON_ICONS\['([a-z-]+)'\]\}/g, (_, k: string) => RIBBON_ICONS[k])
+  .replace(/\$\{DIALOG_LAUNCHER_ICON\}/g, DIALOG_LAUNCHER_ICON);
 
 describe('SI ribbon', () => {
   let ribbon: HTMLElement;

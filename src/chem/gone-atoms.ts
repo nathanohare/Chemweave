@@ -1,0 +1,149 @@
+// What names atoms by id (a ring fill's corners, a frame's atoms, an attached caption's structure, a
+// reaction step's 'a<id>' roles, an arrow's animation pairing) after a change has taken some of those
+// atoms away: Delete, the Eraser, erasing in the Sketch tool, a structure replaced by the Assistant or
+// the live link, Contract Label. Run as each change finishes (Doc.commit, Doc.amend), after the
+// editor's own tidying, so it only lets go of the ids nothing else has seen to (Join names the atom
+// kept itself: chem/join.ts).
+//
+// Not run for Doc.bulk: a bulk change keeps no record of what it changed (so a big file opens fast),
+// and its callers build or copy drawings (reading a file, previews, putting back a slide's contents)
+// rather than take atoms out of a person's drawing; the one that does (the command line's chemistry
+// file writer, cli/ops.ts) takes a figure's atoms out of a throwaway copy whose figures are not
+// written. A Smart Scheme's frame (SmartData) keeps no atom ids: its species are read from its arrows'
+// roles each time (chem/smart-scheme.ts), which are let go of here.
+
+import type { Bond, Doc, Entity, Frame, MorphStep, StepRoles } from '../model';
+import { turnMorphFor } from '../morph/turn-pairing';
+
+const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
+
+/** A structure left after the change: how many atoms it has and its lowest atom id. */
+interface Piece { size: number; lowest: number }
+
+/**
+ * At the end of a change (`before` holds how the changed things were): ids of atoms the change
+ * took away are let go. A reaction step's role or an attached label naming a structure by one of
+ * them names it by an atom of what is left of it (the largest piece, by its lowest id, as reaction
+ * steps name structures); a label whose structure is gone altogether goes with it, as it does in
+ * the editor (editor/attached.ts, refitAttached). A frame only lets go of the atoms that are gone:
+ * it never takes in atoms it didn't hold (a frame round part of a structure, or one drawn again
+ * from its data, which deletes the atoms it holds). A ring fill that lost a corner goes, as its
+ * ring is broken. Call inside the edit, so it is undone with it.
+ */
+export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | null>): void {
+  const gone = new Set<number>();
+  for (const [key, was] of before) {
+    if (key[0] !== 'a' || !was) continue;
+    const id = Number(key.slice(1));
+    if (!doc.atoms.has(id)) gone.add(id);
+  }
+  if (!gone.size) return;
+  // what joined a gone atom to the rest of its structure (taken away with it): its bonds, and a
+  // multicentre point's atoms (η-bonded rings), as fragmentOf follows them
+  const was = new Map<number, number[]>();
+  const link = (a: number, b: number) => { const l = was.get(a); if (l) l.push(b); else was.set(a, [b]); };
+  for (const [key, e] of before) {
+    if (!e) continue;
+    if (key[0] === 'b') {
+      const { a1, a2 } = e as Bond;
+      if (gone.has(a1) || gone.has(a2)) { link(a1, a2); link(a2, a1); }
+    } else if (key[0] === 'a') {
+      const id = Number(key.slice(1)), multi = (e as { multi?: number[] }).multi;
+      if (multi) for (const m of multi) if (gone.has(id) || gone.has(m)) { link(id, m); link(m, id); }
+    }
+  }
+  // (bonds made and taken away again in the same change were never in `before`: nothing names them)
+  /** Each atom left in a structure a gone atom was in: the piece it is in (worked out once a piece). */
+  const pieceOf = new Map<number, Piece>();
+  const piece = (a: number): Piece => {
+    const known = pieceOf.get(a);
+    if (known) return known;
+    const f = doc.fragmentOf(a);
+    let lowest = Infinity;
+    for (const x of f) if (x < lowest) lowest = x;
+    const p: Piece = { size: f.size, lowest };
+    for (const x of f) pieceOf.set(x, p);
+    return p;
+  };
+  const memo = new Map<number, number[]>();
+  /** The pieces left of the structure atom `id` was in: each by its lowest atom id, the largest first. */
+  const heirs = (id: number): number[] => {
+    const known = memo.get(id);
+    if (known) return known;
+    const seen = new Set<number>([id]), pieces = new Set<Piece>(), todo = [id];
+    while (todo.length) {
+      const x = todo.pop()!;
+      for (const y of was.get(x) ?? []) {
+        if (seen.has(y)) continue;
+        seen.add(y);
+        if (doc.atoms.has(y)) pieces.add(piece(y));
+        else if (gone.has(y)) todo.push(y);
+      }
+    }
+    const out = [...pieces].sort((p, q) => q.size - p.size || p.lowest - q.lowest).map((p) => p.lowest);
+    // (every gone atom of the same structure has the same heirs)
+    for (const x of seen) if (gone.has(x)) memo.set(x, out);
+    return out;
+  };
+  /** A list of atom ids with each gone one swapped for an atom of what is left of its structure. */
+  const swap = (ids: number[]): number[] => {
+    const out: number[] = [], has = new Set<number>();
+    for (const id of ids) {
+      const x = gone.has(id) ? heirs(id)[0] : id;
+      if (x !== undefined && !has.has(x)) { has.add(x); out.push(x); }
+    }
+    return out;
+  };
+  const names = (ids: number[]) => ids.some((id) => gone.has(id));
+  /** Whether two step references name the same thing (two atoms of one structure do). */
+  const sameStructure = (x: string, y: string): boolean => {
+    if (x === y) return true;
+    if (!/^a\d+$/.test(x) || !/^a\d+$/.test(y)) return false;
+    const a = Number(x.slice(1)), b = Number(y.slice(1));
+    return doc.atoms.has(a) && doc.atoms.has(b) && piece(a) === piece(b);
+  };
+
+  /** Labels that went with their structures, let go of by the frames round them too. */
+  const goneLabels = new Set<number>();
+  for (const c of [...doc.captions.values()]) {
+    const a = c.attach;
+    if (!a || !names(a.atoms)) continue;
+    const atoms = swap(a.atoms);
+    // (a label whose structure is gone altogether goes too, in the same undo step)
+    if (atoms.length) doc.updateCaption(c.id, { attach: { ...a, atoms } });
+    else { doc.removeCaption(c.id); goneLabels.add(c.id); }
+  }
+  for (const s of [...doc.shapes.values()]) {
+    // (a ring fill goes when one of its corners does: Fill Rings, chem/ring-fill.ts)
+    if (s.kind === 'ring' && s.ring && names(s.ring)) { doc.removeShape(s.id); continue; }
+    const f = s.frame;
+    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)))) {
+      const frame: Frame = { ...f, atoms: f.atoms.filter((id) => !gone.has(id)), captions: f.captions.filter((id) => !goneLabels.has(id)) };
+      doc.updateShape(s.id, { frame });
+    }
+  }
+  const left = (id: number) => (gone.has(id) ? undefined : id);
+  const morphNames = (m: MorphStep) =>
+    m.pairs?.some((p) => names(p)) || m.shifts?.some((p) => names(p)) || m.slides?.some(([p, q]) => names(p) || names(q));
+  for (const r of [...doc.arrows.values()]) {
+    // (an animation's pairs, shifts and slides that lose an atom go: Animate Reaction)
+    if (r.morph && morphNames(r.morph)) doc.updateArrow(r.id, { morph: turnMorphFor(r.morph, left) });
+    const st = r.step;
+    if (!st || !ROLE_LISTS.some((k) => st[k]?.some((x) => /^a\d+$/.test(x) && gone.has(Number(x.slice(1)))))) continue;
+    const next: StepRoles = { ...st };
+    for (const k of ROLE_LISTS) {
+      const l = st[k];
+      if (!l) continue;
+      const out: string[] = [];
+      for (const x of l) {
+        const id = /^a\d+$/.test(x) ? Number(x.slice(1)) : NaN;
+        const ref = gone.has(id) ? (heirs(id).length ? 'a' + heirs(id)[0] : null) : x;
+        // (a structure named twice once a piece of it is gone, by its old and its new name, is named once)
+        if (ref !== null && !out.some((y) => sameStructure(y, ref))) out.push(ref);
+      }
+      (next as unknown as Record<string, string[]>)[k] = out;
+    }
+    doc.updateArrow(r.id, { step: next });
+  }
+}
+

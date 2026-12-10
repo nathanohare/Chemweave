@@ -58,7 +58,7 @@ const rows: Record<string, Row[]> = {
     ['src/ui/analysis-settings.ts', 'on PubChem by themselves', 'on PubChem automatically'],
   ],
   'F668 Arrange Scheme check box keeps its label short': [['src/ui/arrange-dialog.ts', "label('Reagents in and by-products out on small arrows (conditions above go in, below come out)', reagents)", "label('Reagents on Small Arrows', reagents)"]],
-  'F669 menu path uses ▸': [['src/ui/assistant-bar.ts', "'Edit > Settings > AI Model'", "'Edit ▸ Settings ▸ AI Model'"]],
+  'F669 menu path uses ▸': [['src/ui/assistant-bar.ts', "'Edit > Settings > AI Model'", "'Edit ▸ Settings ▸ AI and Online'"]],
   'F683 rotate, not turn': [['src/ui/cleanup-picker.ts', 'Turn or flip them all first', 'Rotate or flip them all first']],
   'F684 More Colors…': [['src/ui/colour-picker.ts', "'More colors…'", "'More Colors…'"], ['src/ui/palette-ui.ts', "'More colors…'", "'More Colors…'"]],
   'F721 Standard Key': [['src/ui/key-board.ts', "'Standard key'", "'Standard Key'"]],

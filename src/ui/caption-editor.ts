@@ -113,6 +113,10 @@ export class CaptionEditor {
   private asking = false;
   /** Places in the file a link can go to (slides in a deck), set up by the app. */
   static linkPlaces: (() => { places: LinkPlace[]; title?: string } | null) | null = null;
+  /** Touch mode: the kind of pointer last pressed on the field over the text (a pen's double-tap is Scribble's). */
+  private padPressed = '';
+  /** Touch mode: the latest hover move over the field, sent on to the drawing at the next frame. */
+  private padMove: PointerEvent | null = null;
   private readonly closeMenuOutside = (e: Event) => { if (this.menu && !this.menu.contains(e.target as Node)) this.closeMenu(); };
 
   constructor(
@@ -164,6 +168,15 @@ export class CaptionEditor {
     ta.addEventListener('paste', (e) => this.paste(e));
     // touch mode: the field covers the text so Apple Pencil's Scribble can write into it
     for (const t of ['pointerdown', 'pointerup', 'pointercancel'] as const) ta.addEventListener(t, (e) => this.padPointer(e));
+    // (and a right-click or the wheel over it goes to the drawing under it: its menu, zoom and scrolling;
+    // a right-click on the text itself, with no spelling or chemistry menu of ours, gives the field's own menu)
+    ta.addEventListener('contextmenu', (e) => { if (!this.ownMenuHere(e)) this.padPass(e, () => new MouseEvent(e.type, e)); });
+    // (a double-click goes there too, but not a pen's double-tap, which Scribble uses to select a
+    // word; and the pointer moving over it, a mouse's or a finger's, but not a pen pressed on it,
+    // which is writing: the system has that)
+    ta.addEventListener('dblclick', (e) => { if (this.padPressed !== 'pen') this.padPass(e, () => new MouseEvent(e.type, e)); });
+    ta.addEventListener('pointermove', (e) => { if (e.pointerType !== 'pen' || !e.buttons) this.padHover(e); });
+    ta.addEventListener('wheel', (e) => this.padPass(e, () => new WheelEvent(e.type, e)), { passive: false });
     for (const el of [ta, this.bar] as HTMLElement[]) {
       el.addEventListener('focusout', (e) => {
         const to = e.relatedTarget as Node | null;
@@ -277,7 +290,7 @@ export class CaptionEditor {
   }
 
   /** A screen point (from a pointer event) as a point on the page. */
-  private pagePoint(e: PointerEvent): Vec {
+  private pagePoint(e: MouseEvent): Vec {
     const r = this.h.host.getBoundingClientRect(), o = this.h.toScreen({ x: 0, y: 0 }), k = this.h.view.scale;
     return { x: (e.clientX - r.left - o.x) / k, y: (e.clientY - r.top - o.y) / k };
   }
@@ -290,7 +303,15 @@ export class CaptionEditor {
    */
   private padPointer(e: PointerEvent): void {
     if (!this.ta.classList.contains('scribble-pad') || this.closed) return;
+    if (e.type === 'pointerdown') this.padPressed = e.pointerType;
     if (e.pointerType === 'pen') {
+      // (the pen's barrel button: the spelling and chemistry menu on the text, as a right-click
+      // gives; with none for that spot, the field's own menu shows, ownMenuHere)
+      if (e.type === 'pointerdown' && e.button === 2) {
+        const p = this.pagePoint(e);
+        if (this.hit(p) === 'text') this.contextMenu(p, e.clientX, e.clientY);
+        return;
+      }
       if (e.type === 'pointerdown' && e.button === 0) {
         const p = this.pagePoint(e);
         if (this.hit(p) === 'text') this.pointerDown(p, false);
@@ -304,6 +325,42 @@ export class CaptionEditor {
     e.preventDefault();
     e.stopPropagation();
     under.dispatchEvent(new PointerEvent(e.type, e));
+  }
+
+  /**
+   * In touch mode, a right-click on the text itself when no spelling or chemistry menu of ours
+   * came up for it: the field's own menu shows (Cut, Copy, Paste), as it would with no pad.
+   */
+  private ownMenuHere(e: MouseEvent): boolean {
+    if (!this.ta.classList.contains('scribble-pad') || this.closed || this.menu) return false;
+    return this.hit(this.pagePoint(e)) === 'text';
+  }
+
+  /**
+   * In touch mode, the pointer moving over the field: sent on to what is under it once a frame,
+   * the latest move only (finding what is under the pointer on every move costs too much).
+   */
+  private padHover(e: PointerEvent): void {
+    if (!this.ta.classList.contains('scribble-pad') || this.closed) return;
+    e.stopPropagation();
+    const waiting = this.padMove !== null;
+    this.padMove = e;
+    if (waiting) return;
+    requestAnimationFrame(() => {
+      const m = this.padMove;
+      this.padMove = null;
+      if (m) this.padPass(m, () => new PointerEvent(m.type, m));
+    });
+  }
+
+  /** In touch mode, an event on the field over the text (`e`) sent on, as a copy, to what is under it. */
+  private padPass(e: MouseEvent, copy: () => MouseEvent): void {
+    if (!this.ta.classList.contains('scribble-pad') || this.closed) return;
+    const under = document.elementsFromPoint(e.clientX, e.clientY).find((el) => el !== this.ta);
+    if (!under) return;
+    e.preventDefault();
+    e.stopPropagation();
+    under.dispatchEvent(copy());
   }
 
   pointerMove(p: Vec): void {

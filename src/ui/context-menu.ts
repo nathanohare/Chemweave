@@ -3,6 +3,7 @@
 // ChemDraw find them there too.
 
 import { popupHost } from './popup-host';
+import { cmdSel } from './escape';
 import { COMMAND_NAMES } from '../editor/keymap';
 import { commandIcon } from './command-icons';
 
@@ -76,7 +77,8 @@ function backToGroupRow(): void {
 
 /** The name and tick of a command as the top menus show it. */
 export function topMenuEntry(cmd: string): { label: string; checked: boolean | null } | null {
-  const b = document.querySelector<HTMLButtonElement>(`.menu-wrap [data-cmd="${cmd}"]`);
+  // (a name from a settings file can hold a quote or end in a backslash: escaped, so the selector stays one)
+  const b = document.querySelector<HTMLButtonElement>(`.menu-wrap ${cmdSel(cmd)}`);
   if (!b) return null;
   const span = b.querySelector('span');
   const text = (span ?? b).cloneNode(true) as HTMLElement;

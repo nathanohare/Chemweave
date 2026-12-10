@@ -91,6 +91,25 @@ describe('LabCalculatorPane floating pane', () => {
       .find((r) => r.querySelector('span')!.textContent === label)!
       .querySelector('input')!;
 
+  it('keeps guidance in the title and shows the compound bar only when it has status', () => {
+    const pane = new LabCalculatorPane();
+    const root = pane.box.el;
+    const bar = root.querySelector<HTMLElement>('.calc-molbar')!;
+    const freeze = root.querySelector<HTMLButtonElement>('.calc-freeze')!;
+    expect(root.querySelector<HTMLElement>('.fb-title .info-icon')!.dataset.tip).toContain('Mol. wt.');
+    expect(bar.hidden).toBe(true);
+    expect(root.querySelector('.fb-head')!.contains(freeze)).toBe(true);
+    pane.setStructure({ label: 'Example', mw: 100 });
+    expect(bar.hidden).toBe(false);
+    expect(bar.textContent).toContain('Example');
+    freeze.click();
+    pane.setStructure(null);
+    expect(bar.hidden).toBe(false);
+    expect(freeze.getAttribute('aria-pressed')).toBe('true');
+    freeze.click();
+    expect(freeze.getAttribute('aria-pressed')).toBe('false');
+  });
+
   it('auto-updates MW from canvas selection until frozen, and syncs again when unfrozen', () => {
     // Benzaldehyde: C7H6O, MW 106.12 g/mol (PubChem CID 240); Benzoic acid: C7H6O2, MW 122.12 g/mol (PubChem CID 243).
     const pane = new LabCalculatorPane({ look: 'standard' });

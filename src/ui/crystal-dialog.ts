@@ -18,7 +18,8 @@ export interface CrystalOptions {
   /** Ask for a CIF file: its name and text, or null when cancelled. */
   pickFile(): Promise<{ name: string; text: string } | null>;
   /** Put text on the clipboard (the crystal data table): plain text and HTML. */
-  copy(text: string, html: string): Promise<void>;
+  /** Copy the text and its HTML; false when the clipboard couldn't be used (the app has said so). */
+  copy(text: string, html: string): Promise<boolean | void>;
   /** A file to open straight away (a CIF dropped or opened with File ▸ Open). */
   file?: { name: string; text: string };
 }
@@ -142,6 +143,11 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
       for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input[name=labelSize], select[name=labelPlace], input[name=labelGap], select[name=labelStyle], input[name=leaders], [data-act=labels]')) el.disabled = !v.labels;
+      atomControls(unavailable || !v.labels);
+    };
+    /** The atom list's boxes, All and None: unavailable with Atom labels off (they say which atoms are labeled, and where). */
+    const atomControls = (off: boolean) => {
+      for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.crystal-atom-list input, .crystal-atom-list select, [data-act=atoms-all], [data-act=atoms-none]')) control.disabled = off;
     };
     const read = () => {
       if (!spec) return;
@@ -163,6 +169,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
       for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input[name=labelSize], select[name=labelPlace], input[name=labelGap], select[name=labelStyle], input[name=leaders], [data-act=labels]')) el.disabled = !v.labels;
+      atomControls(!v.labels);
     };
 
     // ---- molecules and disorder parts shown
@@ -194,7 +201,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     };
 
     // ---- the atom list: label each atom or not, and where
-    const SIDES: [LabelPlace | '', string][] = [['', 'Default'], ['auto', 'Auto'], ['right', 'Right'], ['left', 'Left'], ['above', 'Above'], ['below', 'Below'], ['center', 'On atom']];
+    const SIDES: [LabelPlace | '', string][] = [['', 'Default'], ['auto', 'Auto'], ['open', 'Open side'], ['right', 'Right'], ['left', 'Left'], ['above', 'Above'], ['below', 'Below'], ['center', 'On atom']];
     let hot: string | null = null;
     const fillAtoms = () => {
       const list = $<HTMLElement>('.crystal-atom-list');
@@ -245,6 +252,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         row.addEventListener('pointerleave', () => { if (hot === a.label) { hot = null; draw(); } });
         list.append(row);
       }
+      atomControls(!s.view.labels);
     };
     /** All: every atom shown labelled (hydrogens too, when shown). None: no labels. */
     const setAllLabels = (on: boolean) => {
@@ -446,8 +454,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       else if ((act === 'atoms-all' || act === 'atoms-none') && spec) setAllLabels(act === 'atoms-all');
       else if (act === 'copy-table' && spec?.table) {
         const rows = spec.table;
-        await opts.copy(rows.map(([l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
-        status.textContent = 'Copied the table: paste it into Word, Excel or a document here.';
+        const copied = await opts.copy(rows.map(([l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
+        // (false: the clipboard couldn't be used, and the app has said so)
+        if (copied !== false) status.textContent = 'Copied the table: paste it into Word, Excel or a document here.';
       } else if (view !== undefined && spec) {
         if (view === 'best') spec.view.rotation = bestRotation(spec.atoms.filter((a) => a.el !== 'H' && a.el !== 'D').map((a) => a.xyz));
         else if (spec.axes) { const n = Number(view); spec.view.rotation = axisRotation([spec.axes[0][n], spec.axes[1][n], spec.axes[2][n]]); }

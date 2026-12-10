@@ -5,7 +5,7 @@
 // (src/cli/ops.ts) and the app (opening a molfile or SD file, pasting one, Batch Convert, a
 // molfile typed into a structure cell) do the same.
 
-import { joinV3000, v2000Lines } from '../chem/engine-guard';
+import { joinV3000, v2000Counts, v2000Lines } from '../chem/engine-guard';
 
 /** The atoms' z values and whether the bonds carry wedges, as a molfile gives them. */
 function shape(mol: string): { header3D: boolean; zs: number[]; wedged: boolean } {
@@ -71,7 +71,7 @@ export function molfileAtomCount(mol: string): number {
     const m = /^M {2}V30 COUNTS (\d+)/m.exec(mol);
     return m ? Number(m[1]) : 0;
   }
-  return Number(lines[3]?.slice(0, 3)) || 0;
+  return v2000Counts(lines[3] ?? '')?.atoms ?? 0;
 }
 
 /** What flattening did: the molfile to read, and whether it was 3-D but couldn't be laid out (so its stereochemistry may be lost). */

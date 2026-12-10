@@ -247,7 +247,7 @@ export function buildCycle(doc: Doc, m: Measure, spec: CycleSpec, look: CycleLoo
     };
     const arrowLook = (): Omit<Arrow, 'id' | 'tail' | 'head'> => ({
       headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0,
-      headLength: doc.style.lineWidth * 10, headWidth: doc.style.lineWidth * 2.5,
+      headLength: doc.style.arrowHeadLength ?? doc.style.lineWidth * 10, headWidth: doc.style.arrowHeadWidth ?? doc.style.lineWidth * 2.5,
     });
     const scope: Scope = { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() };
     // short captions another arrow already holds or reads as its text (a yield, a condition):

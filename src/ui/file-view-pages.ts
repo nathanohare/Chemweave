@@ -7,6 +7,7 @@
 
 import type { BackstageEntry } from './backstage';
 import { menuAsksLazily } from './can-run';
+import { cmdSel } from './escape';
 import { addInfo } from './info-tip';
 
 export interface FileItemSpec {
@@ -242,13 +243,13 @@ export function shownIn(el: Element, mode: string): boolean {
 
 /** The menu bar's button for `cmd` that serves `mode` (a sheet has its own Print… and Page Setup…), or null. */
 export function findSource(root: ParentNode, cmd: string, mode: string): HTMLButtonElement | null {
-  const all = [...root.querySelectorAll<HTMLButtonElement>(`header .menu-wrap .menu [data-cmd="${cmd}"]`)];
+  const all = [...root.querySelectorAll<HTMLButtonElement>(`header .menu-wrap .menu ${cmdSel(cmd)}`)];
   return all.find((b) => shownIn(b, mode)) ?? null;
 }
 
 /** Whether `cmd` is in the header menus at all (in any mode). */
 export function inMenus(root: ParentNode, cmd: string): boolean {
-  return !!root.querySelector(`header .menu-wrap .menu [data-cmd="${cmd}"]`);
+  return !!root.querySelector(`header .menu-wrap .menu ${cmdSel(cmd)}`);
 }
 
 /** A menu item's own words, without its shortcut. */

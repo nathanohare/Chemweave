@@ -9,7 +9,7 @@
 
 import type { BondDisplay } from '../model';
 import type { Rect, Vec } from '../geom';
-import { doubleSide, doubleRing, alternating, type MScene, type RGB, type MNode, type Glyph } from './scene';
+import { doubleSide, doubleRing, alternating, type MScene, type RGB, type MNode, type MCharge, type Glyph } from './scene';
 import { turnAt, type TurnPlan } from './turn';
 import type { Mapping } from './mapping';
 import type { NodeMap } from './match';
@@ -566,6 +566,7 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     pushWhole(nb, PB, kb(b), fadeIn);
   }
 
+  const sameCharge = (x: MCharge, y: MCharge) => x.value === y.value && x.glyph.text === y.glyph.text;
   // ---- charges: they follow their atom, travelling from one drawing's placement to the other's
   const pushCharge = (n: MNode, P: Map<string, Vec>, alpha: number, other?: MNode) => {
     const c = n.charge;
@@ -581,14 +582,39 @@ export function frame(A: MScene, B: MScene, M: Mapping, t: number, opt: FrameOpt
     if (!na.charge) continue;
     const b = nmap.get(a);
     const nb = b !== undefined ? B.nodes.get(b)! : undefined;
-    const same = !!nb?.charge && nb.charge.value === na.charge.value;
+    // (the same charge written the same way: a radical-ion sign •+ that becomes a plain + crossfades)
+    const same = !!nb?.charge && sameCharge(na.charge, nb.charge);
     pushCharge(na, PA, same ? 1 : fadeOut, same ? nb : undefined);
   }
   for (const [b, nb] of B.nodes) {
     if (!nb.charge) continue;
     const a = inv.get(b);
-    if (a !== undefined && A.nodes.get(a)!.charge?.value === nb.charge.value) continue;
+    const ca = a !== undefined ? A.nodes.get(a)!.charge : null;
+    if (ca && sameCharge(ca, nb.charge)) continue;
     pushCharge(nb, PB, fadeIn);
+  }
+
+  // ---- radical dots: as the charges, travelling with their atom, or fading where the radical comes or goes
+  const pushDots = (n: MNode, P: Map<string, Vec>, alpha: number, other?: MNode) => {
+    if (!n.dots || alpha <= 0.01) return;
+    const at = P.get(n.key)!;
+    n.dots.forEach((d, i) => {
+      const g = other?.dots?.[i];
+      texts.push({ text: d.text, x: at.x + (g ? lerp(d.dx, g.dx, t) : d.dx), y: at.y + (g ? lerp(d.dy, g.dy, t) : d.dy), size: d.size, color: other ? lerpC(n.color, other.color, t) : n.color, alpha });
+    });
+  };
+  for (const [a, na] of A.nodes) {
+    if (!na.dots) continue;
+    const b = nmap.get(a);
+    const nb = b !== undefined ? B.nodes.get(b)! : undefined;
+    const same = nb?.dots?.length === na.dots.length;
+    pushDots(na, PA, same ? 1 : fadeOut, same ? nb : undefined);
+  }
+  for (const [b, nb] of B.nodes) {
+    if (!nb.dots) continue;
+    const a = inv.get(b);
+    if (a !== undefined && A.nodes.get(a)!.dots?.length === nb.dots.length) continue;
+    pushDots(nb, PB, fadeIn);
   }
 
   // ---- aromatic circles

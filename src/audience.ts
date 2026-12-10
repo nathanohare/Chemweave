@@ -30,6 +30,8 @@ function size(): void {
 }
 
 function paint(): void {
+  // (and the ink hides under it)
+  ink?.cover(!!blank);
   // (the player paints the black or white screen itself, so nothing moving paints the slide over it)
   if (player) {
     if (!!player.cover !== !!blank) player.cover = blank ? paintBlank : null;
@@ -74,7 +76,7 @@ const link = new ShowLink('audience', (m: ShowMessage) => {
     const p = player;
     // the presenter's show went on by itself: to where it now is, whatever this window was in the middle of
     if (m.done !== undefined) p.follow(m.i, m.done, m.transition);
-    else p.show(m.i, { atEnd: m.atEnd });
+    else p.show(m.i, { atEnd: m.atEnd, ...(m.pos !== undefined ? { pos: m.pos } : {}) });
   }
   else if (m.kind === 'blank') { blank = m.how; paint(); }
   else if (m.kind === 'zoom' && player) {
@@ -97,7 +99,8 @@ window.addEventListener('keydown', (e) => {
   e.preventDefault();
   // in a browser, F11 or F fills the screen (the projector) from here
   if (!isTauri() && (e.key === 'f' || e.key === 'F')) { void document.documentElement.requestFullscreen?.(); return; }
-  link.send({ kind: 'key', key: e.key });
+  // (with the keys held with it: Ctrl+P there picks the pen here, not P)
+  link.send({ kind: 'key', key: e.key, ...(e.ctrlKey ? { ctrl: true } : {}), ...(e.shiftKey ? { shift: true } : {}), ...(e.altKey ? { alt: true } : {}), ...(e.metaKey ? { meta: true } : {}) });
 });
 canvas.addEventListener('click', () => link.send({ kind: 'key', key: 'click' }));
 canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); link.send({ kind: 'key', key: 'ArrowLeft' }); });

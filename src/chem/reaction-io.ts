@@ -270,6 +270,70 @@ export function rxnBlock(parts: ReactionParts<string>, name = ''): string {
   return `$RXN\n${name}\n      Chemweave\n\n${counts}\n` + [...parts.reactants, ...parts.products, ...parts.agents].map(mol).join('');
 }
 
+const BEGIN_CTAB = 'M  V30 BEGIN CTAB', END_CTAB = 'M  V30 END CTAB';
+
+/** Does this molfile hold a V3000 connection table? */
+export const isV3000Molfile = (molblock: string): boolean => (molblock.split('\n')[3] ?? '').includes('V3000');
+
+/**
+ * An RXN V3000 file from V3000 molfiles (BIOVIA CTfile Formats, "Rxnfile format V3000"): after the
+ * `$RXN V3000` header and the counts line, each part's connection tables stand one after another
+ * between `BEGIN REACTANT` and `END REACTANT` (and PRODUCT, AGENT). Unlike V2000 it can hold what
+ * V2000 can't, the enhanced stereo collections (MDLV30/STERACn, MDLV30/STERELn) among them.
+ */
+export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
+  const ctab = (m: string): string[] => {
+    const lines = m.replace(/\r\n?/g, '\n').split('\n');
+    const from = lines.findIndex((l) => l.startsWith(BEGIN_CTAB)), to = lines.findIndex((l) => l.startsWith(END_CTAB));
+    if (!isV3000Molfile(m) || from < 0 || to < from) throw new Error('An RXN V3000 file is made of V3000 molfiles.');
+    return lines.slice(from, to + 1);
+  };
+  const block = (tag: string, ms: string[]) => (ms.length ? [`M  V30 BEGIN ${tag}`, ...ms.flatMap(ctab), `M  V30 END ${tag}`] : []);
+  return ['$RXN V3000', name, '      Chemweave', '',
+    `M  V30 COUNTS ${parts.reactants.length} ${parts.products.length}${parts.agents.length ? ` ${parts.agents.length}` : ''}`,
+    ...block('REACTANT', parts.reactants), ...block('PRODUCT', parts.products), ...block('AGENT', parts.agents), 'M  END', ''].join('\n');
+}
+
+/** A V3000 line's text after "M  V30" (any spaces after it allowed), or null for a line that isn't one. */
+const v30 = (l: string): string | null => (l.startsWith('M  V30 ') ? l.slice(7).trimStart() : null);
+/** A V3000 keyword line's words, one space apart ("BEGIN REACTANT"). */
+const v30Words = (l: string): string | null => v30(l)?.trim().split(/\s+/).join(' ') ?? null;
+
+/**
+ * The molfiles (V3000) of an RXN V3000 file, or null when it can't be read (BIOVIA CTfile Formats,
+ * V3000 Rxnfile: the `$RXN V3000` line, the reaction's name, the program line and a comment, then on
+ * the fifth line the counts, `M  V30 COUNTS` with the reactants, products and agents; each part's
+ * connection tables between `M  V30 BEGIN REACTANT` and `M  V30 END REACTANT`, and so on).
+ */
+function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | null {
+  const counts = v30Words(lines[at + 4] ?? '');
+  if (!counts?.startsWith('COUNTS ')) return null;
+  const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
+  if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
+  const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
+  const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
+  let into: string[] | null = null;
+  for (let i = at + 5; i < lines.length; i++) {
+    const w = v30Words(lines[i]);
+    if (w === null) continue;
+    const [verb, what] = w.split(' ');
+    if (verb === 'BEGIN' && what in blocks) into = blocks[what];
+    else if (verb === 'END' && what in blocks) into = null;
+    else if (into && w === 'BEGIN CTAB') {
+      let j = i;
+      while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;
+      if (j >= lines.length) return null;
+      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more spaces)
+      const ctab = lines.slice(i, j + 1).map((l) => { const t = v30(l); return t === null ? l : 'M  V30 ' + t; });
+      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
+      i = j;
+    }
+  }
+  // (every species the counts line names: a file cut short is not read as a smaller reaction)
+  if (parts.reactants.length !== n[0] || parts.products.length !== n[1] || parts.agents.length !== (n[2] || 0)) return null;
+  return parts;
+}
+
 /** The fixed-width molecule counts of a V2000 RXN file. The agent count is optional. */
 export function rxnV2000Counts(counts: string): { nr: number; np: number; na: number } | null {
   const nr = parseInt(counts.slice(0, 3), 10), np = parseInt(counts.slice(3, 6), 10);
@@ -278,11 +342,12 @@ export function rxnV2000Counts(counts: string): { nr: number; np: number; na: nu
   return { nr, np, na };
 }
 
-/** The molfiles of an RXN file (V2000), or null when it can't be read. */
+/** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   let i = lines.findIndex((l) => l.startsWith('$RXN'));
-  if (i < 0 || lines[i].includes('V3000')) return null;
+  if (i < 0) return null;
+  if (lines[i].includes('V3000')) return parseRxnV3000(lines, i);
   const counts = rxnV2000Counts(lines[i + 4] ?? '');
   if (!counts) return null;
   const { nr, np, na } = counts;
