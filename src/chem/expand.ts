@@ -6,7 +6,7 @@
 import type { Doc, Atom, Bond } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -234,7 +234,7 @@ export function expandLigand(doc: Doc, labelId: number, full = false): number[] 
   return put(base);
 }
 
-interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number }[]; bonds: [number, number, number][] }
+interface RawMol { atoms: { x: number; y: number; sym: string; chg: number; iso?: number; val?: number }[]; bonds: [number, number, number][] }
 
 function readMolblock(mb: string): RawMol {
   const lines = mb.split(/\r?\n/);
@@ -245,9 +245,11 @@ function readMolblock(mb: string): RawMol {
   for (const l of table.atoms) {
     const sym = l.slice(31, 34).trim();
     // (D and T, which some molfiles write for deuterium and tritium, are hydrogen with a mass)
+    // vvv, the valence the engine states (its hydrogens included; 15 is none): BIOVIA CTfile Formats
+    const vvv = parseInt(l.slice(48, 51), 10);
     // (and the atom line's mass difference, read as the file reader reads it: v2000LineMass)
     const dm = v2000LineMass(l);
-    const a = { x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : dm ? { iso: dm } : {}) };
+    const a = { x: parseFloat(l.slice(0, 10)), y: -parseFloat(l.slice(10, 20)), sym: sym === 'D' || sym === 'T' ? 'H' : sym, chg: 0, ...(sym === 'D' ? { iso: 2 } : sym === 'T' ? { iso: 3 } : dm ? { iso: dm } : {}), ...(vvv > 0 && vvv < 15 ? { val: vvv } : {}) };
     atoms.push(a);
     if (dm) massDiff.push(a);
   }
@@ -313,6 +315,18 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
 }
 
 /**
+ * The SMILES the chemistry engine is asked for to expand a label: with a * where it joins when it
+ * hangs by one ordinary bond. One hanging by a dative, ionic, hydrogen or partial bond (a pyridine
+ * on a metal) has none: that bond isn't part of the group's valence, and is drawn again as it was
+ * (review of PR #1074).
+ */
+export function expandSmiles(doc: Doc, labelId: number, smiles: string): string {
+  const bonds = doc.adj.get(labelId) ?? [];
+  const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
+  return (b && !outsideValence(b) ? '*' : '') + smiles;
+}
+
+/**
  * Replace a label by the structure in a molfile (laid out from "*" + its SMILES, the * standing
  * for the atom the label hangs from): the * goes on that atom, the label's first atom where
  * the label was, the rest turned whichever way is least crowded. Call inside an edit.
@@ -332,7 +346,12 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const k = n ? L / (sum / n) : L;
   const origin = raw.atoms[f];
   // turned so the * → first atom bond lies along the drawn bond; either way over
-  const angle = nb && dummy >= 0 ? angleOf({ x: a.x - nb.x, y: a.y - nb.y }) - angleOf({ x: origin.x - raw.atoms[dummy].x, y: origin.y - raw.atoms[dummy].y }) : 0;
+  // (with no *, a group hanging by a dative or ionic bond (a pyridine on a metal), its atoms are
+  // turned to lie away from the atom it hangs from; review of PR #1074)
+  const mid = raw.atoms.length ? { x: raw.atoms.reduce((t, p) => t + p.x, 0) / raw.atoms.length, y: raw.atoms.reduce((t, p) => t + p.y, 0) / raw.atoms.length } : origin;
+  const away = Math.hypot(mid.x - origin.x, mid.y - origin.y) > 1e-6;
+  const angle = nb && dummy >= 0 ? angleOf({ x: a.x - nb.x, y: a.y - nb.y }) - angleOf({ x: origin.x - raw.atoms[dummy].x, y: origin.y - raw.atoms[dummy].y })
+    : nb && away ? angleOf({ x: a.x - nb.x, y: a.y - nb.y }) - angleOf({ x: mid.x - origin.x, y: mid.y - origin.y }) : 0;
   const placeAt = (mirror: boolean) => raw.atoms.map((p): Vec => {
     let x = p.x - origin.x, y = p.y - origin.y;
     if (mirror && dummy >= 0) {
@@ -369,6 +388,29 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     if (i === dummy || j === dummy || ids[i] < 0 || ids[j] < 0) continue;
     doc.addBond(ids[i], ids[j], o === 4 ? 1.5 : o, 'solid', extra);
   }
+  // An element with no rule for its hydrogens here (Al of LiAlH4's AlH4−) gets the ones the engine
+  // states (its valence less its bonds) drawn as atoms, so none are lost
+  const hIds: number[] = [];
+  raw.atoms.forEach((p, i) => {
+    const z = elementNumber(p.sym);
+    if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
+    const bonded = raw.bonds.filter(([u, v]) => (u === i || v === i) && u !== dummy && v !== dummy);
+    const used = bonded.reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0) + (i === f && old && !outsideValence(old) ? old.order : 0);
+    const h = Math.round(p.val - used);
+    if (h <= 0 || h > 8) return;
+    const at = doc.atoms.get(ids[i])!;
+    const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
+    if (i === f && nb) dirs.push(angleOf({ x: nb.x - at.x, y: nb.y - at.y }));
+    // (atoms close by with no bond to it, the Li⁺ of LiAlH4, take a direction too, so no hydrogen is
+    // put on top of one; review of PR #1074)
+    const bondedIds = new Set([at.id, ...doc.neighbors(at.id).map((n) => n.id), ...(i === f && nb ? [nb.id] : [])]);
+    for (const o of doc.atomsNear(at, L * 1.2)) if (!bondedIds.has(o.id) && dist(o, at) > 1e-6) dirs.push(angleOf({ x: o.x - at.x, y: o.y - at.y }));
+    for (const ang of freeAngles(dirs, h)) {
+      const hAtom = doc.addAtom(at.x + L * Math.cos(ang), at.y + L * Math.sin(ang), 1, { ...extra, ...(a.color ? { color: a.color } : {}) });
+      doc.addBond(at.id, hAtom.id, 1, 'solid', extra);
+      hIds.push(hAtom.id);
+    }
+  });
   if (old && nb) {
     // the bond the label hung from now goes to its first atom, drawn as it was
     const { id: _id, a1, a2, ...rest } = old;
@@ -383,7 +425,22 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
   }
-  return ids.filter((id) => id >= 0);
+  return [...ids.filter((id) => id >= 0), ...hIds];
+}
+
+/** `n` directions (radians) spread round an atom away from the bonds it has (`taken`, radians). */
+function freeAngles(taken: number[], n: number): number[] {
+  const total = n + taken.length;
+  const base = taken.length ? taken[0] : 0;
+  const slots = Array.from({ length: total }, (_, k) => base + (2 * Math.PI * k) / total);
+  const off = (u: number, v: number) => { const d = Math.abs(((u - v) % (2 * Math.PI) + 3 * Math.PI) % (2 * Math.PI) - Math.PI); return d; };
+  // each bond takes the slot nearest it; the hydrogens the rest
+  for (const t of taken) {
+    let best = 0;
+    slots.forEach((sl, k) => { if (off(sl, t) < off(slots[best], t)) best = k; });
+    slots.splice(best, 1);
+  }
+  return slots.slice(0, n);
 }
 
 /** Usual number of bonds for the head atom of a label with more than one bond (PPh2 in a chelate). */

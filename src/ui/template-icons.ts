@@ -73,10 +73,12 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   }
   const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o, disp]): [number, number][] => (outsideValence({ display: disp ?? 'solid', order: o }) ? [] : a === i ? [[b, o]] : b === i ? [[a, o]] : []));
   const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
+  // (a template atom's own radical, kept with it: its electrons take valence, as Doc.valenceSum counts them)
+  const radOf = (i: number) => { const r = t.atoms[i][5]?.rad; return r === 'doublet' ? 1 : r === 'singlet' || r === 'triplet' ? 2 : 0; };
   t.atoms.forEach(([, , el, charge, text], i) => {
     if (!toMetal[i] || counted.has(i)) return;
     const z = elementNumber(el) ?? 6;
-    let room = text || metal[i] ? undefined : metalBondRoom(z, order[i], charge ?? 0);
+    let room = text || metal[i] ? undefined : metalBondRoom(z, order[i], charge ?? 0, radOf(i));
     // (an ylide's carbanion next to its onium gives its lone pair, so keeps its hydrogens, as Doc.valenceSum)
     if (room !== undefined && givesPairToMetal(z, charge ?? 0, bondsOf(i).filter(([j]) => metal[j]).map(([, o]) => o), nbrs[i].some((j) => onium(j)))) room = 0;
     order[i] += room === undefined ? toMetal[i] : Math.min(toMetal[i], room);
@@ -90,10 +92,12 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
 
   // Labels in bond-length units, relative to their atom.
   const stub = new Set(t.stubs ?? []);
-  const layouts: (LabelLayout | null)[] = t.atoms.map(([x, y, el, charge, text], i) => {
+  const layouts: (LabelLayout | null)[] = t.atoms.map(([x, y, el, charge, text, more], i) => {
     if ((ringOnly && nbrs[i].length < 2) || stub.has(i)) return null;
     const z = elementNumber(el) ?? 6;
-    const spec = labelSpec(z, text ?? null, charge ?? 0, 0, order[i], nbrs[i].length + toMiddle[i].length);
+    // (its own mass number and radical, as placing the template gives the atom: a ¹³C, a CH radical)
+    const iso = typeof more?.iso === 'number' && more.iso > 0 ? more.iso : 0;
+    const spec = labelSpec(z, text ?? null, charge ?? 0, iso, order[i] + radOf(i), nbrs[i].length + toMiddle[i].length);
     if (!spec) return null;
     const dirs = [...nbrs[i].map((j) => ({ x: t.atoms[j][0], y: t.atoms[j][1] })), ...toMiddle[i]].map((o) => {
       const dx = o.x - x, dy = o.y - y, d = Math.hypot(dx, dy) || 1;
