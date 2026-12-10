@@ -1,6 +1,8 @@
 // Structure ▸ Clean Up Options…: the ways Clean Up can lay out the picked structures, side by
 // side as small pictures, with buttons to turn or flip them all before choosing one.
 
+import { radioGroup } from './radio-keys';
+
 export interface CleanUpPick {
   /** Which way (an index into the labels given). */
   option: number;
@@ -48,14 +50,8 @@ export function askCleanUpOption(labels: string[], preview: (k: number, turn: nu
     });
     const mark = () => cards.forEach((b, k) => { b.classList.toggle('on', k === chosen); b.setAttribute('aria-checked', String(k === chosen)); b.tabIndex = k === chosen ? 0 : -1; });
     const draw = () => cards.forEach((b, k) => { b.querySelector('.cleanup-pic')!.innerHTML = preview(k, turn, mirror); });
-    picks.addEventListener('keydown', (e) => {
-      const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
-      if (!step) return;
-      e.preventDefault();
-      chosen = (chosen + step + cards.length) % cards.length;
-      mark();
-      cards[chosen].focus();
-    });
+    // (the arrow keys as for other option buttons: Left goes forward in a layout right to left)
+    radioGroup(picks);
     for (const b of form.querySelectorAll<HTMLButtonElement>('[data-turn]')) b.addEventListener('click', () => { turn = (turn + Number(b.dataset.turn)) % 360; draw(); });
     for (const b of form.querySelectorAll<HTMLButtonElement>('[data-flip]')) b.addEventListener('click', () => {
       // flipping top to bottom is flipping left to right and turning half way round

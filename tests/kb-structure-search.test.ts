@@ -304,12 +304,12 @@ describe('tables read whole, without a search', () => {
     await until(() => tab('Physical Constants').lastElementChild!.textContent !== '3578');
     expect(box().hidden).toBe(false);
     expect(drawBtn().hidden).toBe(false);
-    expect(tab('Solvents').lastElementChild!.textContent).toBe('64');
+    expect(tab('Solvents').lastElementChild!.textContent).toBe('66');
     expect(tab('Solvents').classList.contains('none')).toBe(false);
     tab('Solvents').click();
     expect(box().hidden).toBe(true);
     expect(drawBtn().hidden).toBe(true);
-    expect(document.querySelector('.kb-window .refs-edit .muted')!.textContent).toBe('64 rows');
+    expect(document.querySelector('.kb-window .refs-edit .muted')!.textContent).toBe('66 rows');
     tab('Miscibility').click();
     expect(box().hidden).toBe(true);
     expect(document.querySelectorAll('.kb-window .kb-mx-row')).toHaveLength(31);

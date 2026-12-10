@@ -64,7 +64,8 @@ describe('Check Data', () => {
 
   it('checks a 13C list', () => {
     const [, c] = parsePeakLists(SI);
-    const rows: PredictedRow[] = [171.2, 158.9, 132.6, 129.6, 127.3, 120.5, 114.0, 60.7, 55.3, 38.1, 14.2].map((v, k) => ({ shift: v, spread: 1.5, n: 1, label: `C${k + 1}` }));
+    // (the para-substituted ring's two CH sets, 127.3 and 114.0, are two carbons each, as the "(2C)" peaks say)
+    const rows: PredictedRow[] = [171.2, 158.9, 132.6, 129.6, 127.3, 120.5, 114.0, 60.7, 55.3, 38.1, 14.2].map((v, k) => ({ shift: v, spread: 1.5, n: k === 4 || k === 6 ? 2 : 1, label: `C${k + 1}` }));
     const r = checkData(c, rows, [{ name: 'CDCl3', shift: 77.16 }]);
     expect(r.found).toBe(11);
     expect(r.extras.length).toBe(0);

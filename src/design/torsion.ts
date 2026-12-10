@@ -226,7 +226,7 @@ export function drawTorsion(doc: Doc, m: Measure, d: TorsionData, at: Vec): Tors
   };
   const move = (b: Block, dx: number, dy: number) => {
     for (const id of b.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
-    for (const id of b.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }); }
+    for (const id of b.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
     for (const id of b.arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
     b.x1 += dx; b.x2 += dx; b.y1 += dy; b.y2 += dy; b.dx += dx;
     out.captions.push(...b.captions); out.shapes.push(...b.shapes); out.arrows.push(...b.arrows);
@@ -313,7 +313,7 @@ function drawSawhorseBox(doc: Doc, m: Measure, d: TorsionData, at: Vec, out: Tor
   const pad = 0.3 * L;
   const dx = at.x + pad - bx1, dy = Math.min(...tops) - 0.4 * L - pad - by2;
   for (const id of ids.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
-  for (const id of ids.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }); }
+  for (const id of ids.shapes) { const sh = doc.shapes.get(id)!; doc.updateShape(id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) }); }
   for (const id of ids.arrows) { const a = doc.arrows.get(id)!; doc.updateArrow(id, { tail: { x: a.tail.x + dx, y: a.tail.y + dy }, head: { x: a.head.x + dx, y: a.head.y + dy } }); }
   for (const id of ids.atoms) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: a.x + dx, y: a.y + dy }); }
   (out.atoms ??= []).push(...ids.atoms);

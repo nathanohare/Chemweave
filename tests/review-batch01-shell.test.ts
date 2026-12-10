@@ -139,7 +139,8 @@ describe('F029: Outline View remakes only the slide being edited', () => {
 describe('F304: Cut deletes what it copied', () => {
   it('copies a snapshot of the selection, checks the drawing after the copy and deletes that snapshot', () => {
     const b = body('cut', 'async function cut(');
-    const wait = b.indexOf('await copyDrawing(doc, took)');
+    // (copied through copyForCut, which also keeps it when the clipboard didn't take it: batch 984)
+    const wait = b.indexOf('await copyForCut(doc, took, () => copyDrawingTold(doc, took))');
     expect(wait).toBeGreaterThan(-1);
     expect(b.slice(0, wait)).toContain("sameDrawing('The cut', 'done')");
     const after = b.slice(wait);
@@ -323,9 +324,14 @@ describe('F324: Clear Timings and Clear Narration act on the slides picked where
 });
 
 describe('F325, F326: narration recorded while rehearsing', () => {
-  const b = block('presenter.onRehearsed = (rec, shown) => {', '\n  };\n');
+  // (the show's main.ts hook hands it to keepRehearsal, src/ui/keep-rehearsal.ts)
+  it('is kept by keepRehearsal', () => {
+    expect(block('presenter.onRehearsed = (rec, shown) => {', '\n  };\n')).toContain('return keepRehearsal(rec, shown, {');
+  });
+  const kept = readFileSync(join(__dirname, '..', 'src/ui/keep-rehearsal.ts'), 'utf8').replace(/\r\n/g, '\n');
+  const b = kept.slice(kept.indexOf('export async function keepRehearsal('));
   it('is not put in a presentation closed while the recordings were read', () => {
-    const closed = b.indexOf('if (!ws.tabs.some((t) => t.deck === d))');
+    const closed = b.indexOf('if (rec.recordings.size && !hooks.isOpen(d))');
     expect(closed).toBeGreaterThan(b.indexOf('await recordingToWav'));
     expect(closed).toBeLessThan(b.indexOf("d.editSlides('Record Narration'"));
   });

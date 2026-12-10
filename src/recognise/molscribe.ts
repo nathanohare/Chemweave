@@ -108,7 +108,8 @@ export async function graphFrom(run: Pick<Runner, 'edges'>, v: Vocab, d: Decoded
   const g = parseSequence(v, seq);
   const tokenScore = Math.exp(scores.reduce((s, x) => s + x, 0) / Math.max(1, scores.length));
   const atomScores = g.indices.map((ix, i) => {
-    const len = g.symbols[i].length;
+    // (the atom's tokens, not its letters: <unk> is one token of five letters)
+    const len = g.sizes[i];
     let p = 1;
     for (let k = ix - 3 - len + 1; k <= ix - 3; k++) p *= Math.exp(scores[k] ?? 0);
     return p ** (1 / len);
@@ -125,7 +126,7 @@ export async function graphFrom(run: Pick<Runner, 'edges'>, v: Vocab, d: Decoded
 }
 
 /** The decoder's tokens as SMILES, atoms, their places, and where each atom's hidden state is. */
-export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbols: string[]; coords: [number, number][]; indices: number[] } {
+export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbols: string[]; coords: [number, number][]; indices: number[]; sizes: number[] } {
   const isX = (t: number) => t >= v.offset && t < v.offset + v.maxx;
   const isY = (t: number) => t >= v.offset + v.maxx;
   const isSym = (t: number) => (t >= v.special && t < v.offset) || t === UNK;
@@ -137,6 +138,8 @@ export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbol
   };
   let smiles = '';
   const symbols: string[] = [], coords: [number, number][] = [], indices: number[] = [];
+  /** How many of the decoder's tokens each atom was written in. */
+  const sizes: number[] = [];
   let i = 0;
   while (i < seq.length) {
     const t = seq[i];
@@ -159,11 +162,12 @@ export function parseSequence(v: Vocab, seq: number[]): { smiles: string; symbol
     if (j + 2 < seq.length && isX(seq[j]) && isY(seq[j + 1])) {
       coords.push([(seq[j] - v.offset) / (v.maxx - 1), (seq[j + 1] - v.offset - v.maxx) / (v.maxy - 1)]);
       symbols.push(token);
+      sizes.push(j - i);
       indices.push(j + 2);
       i = j + 2;
     } else i = j;
   }
-  return { smiles, symbols, coords, indices };
+  return { smiles, symbols, coords, indices, sizes };
 }
 
 /** Each pair's bond, averaging both directions (a wedge from a to b is a hash read from b to a's side the other way round). */

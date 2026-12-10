@@ -295,8 +295,8 @@ export class DocFind {
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
     f.ed.update(next, 'Replace All', at, at);
     this.refresh();
-    const what = n === 1 ? 'one place' : `${n} places`;
-    this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores it.` : with_ ? `Replaced ${what}. Ctrl+Z restores them.` : `Deleted ${what}. Ctrl+Z restores them.`);
+    const what = n === 1 ? 'one match' : `${n} matches`, them = n === 1 ? 'it' : 'them';
+    this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores ${them}.` : with_ ? `Replaced ${what}. Ctrl+Z restores ${them}.` : `Deleted ${what}. Ctrl+Z restores ${them}.`);
   }
 
   private key(e: KeyboardEvent): void {

@@ -26,7 +26,7 @@ export interface PictureFormatOptions {
 export interface PictureFormatResult {
   fx?: PictureFx;
   crop?: Crop;
-  /** The shown size's new width over height, when cropping to proportions changed it. */
+  /** The shown size's new width over height, when cropping to proportions changed it (or proportions were chosen that the shown size doesn't have). */
   aspect?: number;
 }
 
@@ -70,6 +70,9 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
     const d = document.createElement('dialog');
     d.className = 'master-dialog bg-dialog pic-dialog';
     const form = document.createElement('form');
+    // (the settings are taken from what the boxes set, already kept in range: a box left holding a
+    // number past its limits, or one in a hidden row, doesn't stop Apply without a word)
+    form.noValidate = true;
     d.append(form);
     const h = document.createElement('h2');
     h.textContent = 'Picture Format';
@@ -130,6 +133,8 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       n.className = 'md-num';
       r.addEventListener('input', () => { n.value = r.value; on(Number(r.value)); });
       n.addEventListener('input', () => { const x = parseFloat(n.value); if (Number.isFinite(x)) { const c = Math.max(min, Math.min(max, x)); r.value = String(c); on(c); } });
+      // (leaving the box shows the number used)
+      n.addEventListener('change', () => { const x = parseFloat(n.value); n.value = Number.isFinite(x) ? String(Math.max(min, Math.min(max, x))) : r.value; });
       box.append(r, n, unit('%'));
       return Object.assign(box, { set: (x: number) => { r.value = n.value = String(Math.round(x)); } });
     };
@@ -344,7 +349,10 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       e.preventDefault();
       const tidy = tidyFx(fx);
       const changedCrop = JSON.stringify(crop) !== JSON.stringify(o.crop ?? { l: 0, t: 0, r: 0, b: 0 });
-      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...(changedCrop && aspect ? { aspect } : {}) });
+      // proportions chosen also give the shown size its shape when the crop needs no change (a
+      // stretched picture whose own proportions were chosen), as the preview shows it
+      const reshaped = !!ratio.value && !!aspect && Math.abs(aspect / Math.max(1e-6, o.w / Math.max(1e-6, o.h)) - 1) > 0.001;
+      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}) });
     });
     d.addEventListener('close', () => done(null));
     document.body.append(d);

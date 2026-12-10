@@ -215,6 +215,23 @@ describe('askMo dialog', () => {
     expect(await pending).toBeNull();
   });
 
+  it('keeps 2s–2p mixing shown (disabled) after one side becomes Custom, as the diagram keeps it', async () => {
+    // N₂ has 2s–2p mixing: π(2p) lies below σ(2p) (MFT chapter 5, Section 5.2, on s–p mixing in B₂, C₂ and N₂)
+    const pending = askMo(null, 14, undefined, 'N2');
+    const dlg = openDialog();
+    const mix = dlg.querySelector<HTMLInputElement>('input[name=mixing]')!;
+    expect(mix.disabled).toBe(false);
+    expect(mix.checked).toBe(true);
+    const left = dlg.querySelector<HTMLSelectElement>('select[name=left]')!;
+    left.value = 'custom';
+    left.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(dlg.querySelector<HTMLElement>('[data-row=mixing]')!.hidden).toBe(false);
+    expect(mix.disabled).toBe(true);
+    expect(mix.checked).toBe(true);
+    dlg.querySelector<HTMLButtonElement>('[data-act=cancel]')!.click();
+    expect(await pending).toBeNull();
+  });
+
   it('binds physical size units in askMo and omits ⇄ Mirror', async () => {
     setSizeUnit('in');
     // CO has C on left, O on right, 10 valence electrons, bond order 3 (MFT Section 5.3.1, Figure 5.13, p. 139)

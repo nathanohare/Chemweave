@@ -10,6 +10,7 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } 
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
+import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
 
@@ -581,15 +582,15 @@ export class Editor {
     snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
-    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit > Settings). */
+    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit ▸ Settings). */
     circledCharges: false,
-    /** A click on something in a group selects the whole group, or just that thing (Edit > Settings). */
+    /** A click on something in a group selects the whole group, or just that thing (Edit ▸ Settings). */
     groupClick: 'group' as 'group' | 'item',
-    /** Selecting part of a group outlines the whole group (Edit > Settings). */
+    /** Selecting part of a group outlines the whole group (Edit ▸ Settings). */
     groupOutline: true,
-    /** Mechanism arrows left running into something by a change find their own way round (Edit > Settings). */
+    /** Mechanism arrows left running into something by a change find their own way round (Edit ▸ Settings). */
     rerouteArrows: true,
-    /** Draw Next Intermediate and Check Arrows are offered (Edit > Settings ▸ Drawing). */
+    /** Draw Next Intermediate and Check Arrows are offered (Edit ▸ Settings). */
     arrowProducts: true,
   };
   /**
@@ -1399,6 +1400,14 @@ export class Editor {
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     this.commitLabel();
+    // Control-click on a Mac is that system's right-click (dragPress; Ctrl+click elsewhere is a
+    // drawing modifier, as before): no click, drag or ink here, only the menu the contextmenu event
+    // that follows opens; on the text being typed, its spelling and chemistry menu, as a right-click
+    if (e.button === 0 && !dragPress(e)) {
+      const cap = this.captionEd;
+      if (cap && cap.hit(this.docPoint(e)) === 'text') cap.contextMenu(this.docPoint(e), e.clientX, e.clientY);
+      return;
+    }
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
     // Link Steps in Order: this click is the next structure or arrow of the sequence
@@ -2859,7 +2868,7 @@ export class Editor {
     const kekule = !ids.every((id) => doc.atoms.get(id)?.kekule);
     doc.edit(kekule ? 'Kekulé Form' : 'Delocalized Form', () => { for (const id of ids) doc.updateAtom(id, { kekule: kekule || undefined }); });
     this.changed();
-    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Settings ▸ Drawing.');
+    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Edit ▸ Settings ▸ Structure Drawing.');
   }
 
   /**
@@ -2881,6 +2890,12 @@ export class Editor {
     });
     this.changed();
     const subs = vr.subs.length > 0;
+    // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)
+    if (this.tabPickedNow()) {
+      if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. ] goes on, [ goes back.`;
+      if (view === 'flat') return 'Drawn flat. \\: chair.';
+      return `${RING_VIEW_NAMES[view]}. ${subs ? '] walks the ring round, [ goes back, ' : ''}\\ draws it flat.`;
+    }
     if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. Tab goes on, [ goes back, Shift+Tab flips the chair.`;
     if (view === 'flat') return 'Drawn flat. Tab or \\: chair.';
     const name = RING_VIEW_NAMES[view];
@@ -2894,7 +2909,7 @@ export class Editor {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
     // a structure picked with Tab: Tab and Shift+Tab go on to the next or previous structure
     // (Select the Previous Structure); [, ] and \ still act on its ring
-    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPickedNow()) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;
@@ -2909,6 +2924,8 @@ export class Editor {
   }
   /** The structure Tab last picked (its atoms, sorted), so Tab again goes on to the next. */
   private tabPicked: string | null = null;
+  /** Is the selection still the structure Tab last picked? */
+  private tabPickedNow(): boolean { return this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(','); }
 
   /** The selected labels Expand Label can draw out: ligands on a metal (by template) and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {
@@ -3984,7 +4001,7 @@ export class Editor {
     const dx = head.x + sp.gap - pb.x1, dy = dy0 + shift.y;
     out.bulk(() => {
       for (const a of [...out.atoms.values()]) out.updateAtom(a.id, { x: a.x + dx, y: a.y + dy });
-      for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
       const lw = doc.style.lineWidth;
       out.addArrow({ tail, head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
     });
@@ -4155,7 +4172,7 @@ export class Editor {
 
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
-   * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
+   * circle when circled charges are chosen (Edit ▸ Settings) or the atom's charge is already
    * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
    * (the Style panel's Charge box) circles only a charge that is circled already.
    */
@@ -5703,9 +5720,11 @@ export class Editor {
    * move), so it can turn as the molecule does (Turn in 3-D). `doc` defaults to the drawing; a
    * copy can be given to try it first. Returns why not when it can't.
    */
-  async realShape(atom: number, doc: Doc = this.doc): Promise<string | null> {
+  async realShape(atom: number, doc: Doc = this.doc, still: () => boolean = () => true): Promise<string | null> {
     if (!structuresOf(doc, [atom]).length) return 'There is no structure there.';
     const prep = await this.prepareSelectionTurn(doc, true, [atom]);
+    // (`still`: whether what it was asked for is still shown, as another slide may have come up meanwhile)
+    if (!still()) return 'Another slide came up while the 3-D shape was being built, so nothing was changed.';
     if (!prep) return doc.atoms.has(atom) ? 'The structure changed while its 3-D shape was being built. Try again.' : 'There is no structure there.';
     if (prep.notes.length) return prep.notes[0];
     doc.edit('Real 3-D Shape', () => {
@@ -7760,7 +7779,7 @@ export class Editor {
         const sh = doc.shapes.get(id);
         if (!sh) continue;
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });
-        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}) });
+        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}) });
       }
     });
     this.changed();
@@ -7886,6 +7905,11 @@ export class Editor {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
     const inOwnDialogHost = this.allowDialogHost && (this.pointerInside || (target instanceof Node && this.host.contains(target)));
     if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
+    // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
+    if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
+    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down or the
+    // Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
+    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar')) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }
@@ -8804,10 +8828,10 @@ export class Editor {
   }
 
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */
-  textLook(): { style: rt.RunStyle; align: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
+  textLook(): { style: rt.RunStyle; align?: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
     const st = this.doc.style;
     const ed = this.captionEd?.ed;
-    if (this.labelTyping) return { style: this.labelTyping.look(), align: 'left', line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
+    if (this.labelTyping) return { style: this.labelTyping.look(), line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
     if (ed) {
       const p = ed.currentPara();
       return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, before: p.spaceBefore, after: p.spaceAfter, wrap: ed.t.wrap, link: !!ed.linkHere(), defaultSize: ed.defaultSize, defaultFont: ed.defaults.font ?? st.captionFont, ...(ed.defaults.color ? { defaultColor: ed.defaults.color } : {}) };
@@ -8828,7 +8852,7 @@ export class Editor {
     const atoms = labelAtoms(this.doc, this.sel.atoms);
     if (atoms.length) {
       const l = labelLookOf(this.doc, atoms);
-      return { style: { ...(l.font ? { font: l.font } : {}), ...(l.size !== undefined ? { size: l.size } : {}), ...(l.bold ? { bold: true } : {}) }, align: 'left', line: 1, defaultSize: st.labelSize, defaultFont: l.mixedFont ? 'Mixed' : st.labelFont || 'Arial' };
+      return { style: { ...(l.font ? { font: l.font } : {}), ...(l.size !== undefined ? { size: l.size } : {}), ...(l.bold ? { bold: true } : {}) }, line: 1, defaultSize: st.labelSize, defaultFont: l.mixedFont ? 'Mixed' : st.labelFont || 'Arial' };
     }
     return null;
   }

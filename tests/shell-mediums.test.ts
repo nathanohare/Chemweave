@@ -496,7 +496,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     expect(doc.arrows.size).toBe(0);
     expect(doc.captions.size).toBe(0);
     expect(flashes.join(' ')).toMatch(/could not be read/);
-    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c);');
+    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c, quiet);');
   });
   it('a paste that fails half-way for another reason is taken back whole', async () => {
     const rxn = `$RXN\n\n      Example\n\n  1  1\n$MOL\n${METHANE}$MOL\n${METHANE}`;

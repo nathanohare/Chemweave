@@ -50,6 +50,8 @@ export class PresenterView {
   /** This show's own name on the link (two shows in two browser tabs do not hear each other). */
   private showId = '';
   private audience: Audience = 'none';
+  /** Where the audience window last opened (a window that says hello again after a reload is there). */
+  private audienceWhere: Exclude<Audience, 'none'> = 'window';
   private audienceWin: Window | null = null;
   private blank: 'black' | 'white' | 'end' | null = null;
   private typed = '';
@@ -239,6 +241,7 @@ export class PresenterView {
     try {
       const got = await openAudience(this.showId);
       this.audience = got.where;
+      if (got.where !== 'none') this.audienceWhere = got.where;
       this.audienceWin = got.win;
       // the sound of videos comes from the audience's window
       if (this.player) this.player.quiet = got.where !== 'none';
@@ -253,17 +256,20 @@ export class PresenterView {
   private heard(m: ShowMessage): void {
     if (!this.deck || !this.player) return;
     if (m.kind === 'hello') {
-      // (an audience window loaded again after a reload: its sound is heard there again)
+      // (an audience window loaded again after a reload: its sound is heard there again, and it is
+      // shown as open again, where it was)
       this.player.quiet = true;
+      if (this.audience === 'none') { this.audience = this.audienceWhere; this.update(); }
       this.link?.send({ kind: 'deck', deck: deckData(this.deck, { order: this.player.order, noAnimation: this.player.noAnimation, useTimings: this.player.useTimings, noNarration: this.player.noNarration }), i: this.player.i, done: this.player.reached, ...(this.player.showPos >= 0 ? { pos: this.player.showPos } : {}) });
       if (this.blank) this.link?.send({ kind: 'blank', how: this.blank });
       for (const [i, strokes] of this.ink?.all() ?? []) this.link?.send({ kind: 'ink', i, strokes });
     } else if (m.kind === 'key') {
       if (m.key === 'click') this.next();
-      else this.onKey(new KeyboardEvent('keydown', { key: m.key }));
+      else this.onKey(new KeyboardEvent('keydown', { key: m.key, ctrlKey: !!m.ctrl, shiftKey: !!m.shift, altKey: !!m.alt, metaKey: !!m.meta }));
     } else if (m.kind === 'bye') {
       this.audience = 'none';
-      this.audienceWin = null;
+      // (a window reloading says bye too and stays: kept, so the show's end still closes it)
+      if (this.audienceWin?.closed) this.audienceWin = null;
       // the audience's window is gone: the sound comes from here again
       this.player.quiet = false;
       this.update();
@@ -296,6 +302,8 @@ export class PresenterView {
     this.player?.hold(how === 'black' || how === 'white');
     // (and the presenter's own videos hide under its black or white screen, as the audience's do)
     this.player?.hideMedia(!!how);
+    // (its ink hides too, and the pen draws nothing on the screen)
+    this.ink?.cover(!!how);
     this.link?.send({ kind: 'blank', how });
     this.update();
   }
@@ -316,13 +324,13 @@ export class PresenterView {
   }
 
   /** Go to a slide; `jump` (a number typed, Home, End) forgets zooms to come back from. */
-  private go(i: number, jump = true): void {
+  private go(i: number, jump = true, pos?: number): void {
     if (jump) this.actions?.forgetReturns();
     const n = this.deck!.slides.length;
     i = Math.max(0, Math.min(n - 1, i));
     if (this.blank) this.setBlank(null);
-    this.link?.send({ kind: 'go', i });
-    this.player?.show(i);
+    this.link?.send({ kind: 'go', i, ...(pos !== undefined ? { pos } : {}) });
+    this.player?.show(i, pos !== undefined ? { pos } : {});
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -338,7 +346,9 @@ export class PresenterView {
     else if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N'].includes(k)) this.next();
     else if (['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp', 'p', 'P'].includes(k)) this.prev();
     else if (k === 'Home') this.go(this.player!.first);
-    else if (k === 'End') this.go(this.player!.last);
+    // (End: the last place of a custom show, which may play that slide earlier too; Home's first
+    // place is the slide's first; a number typed is a slide's number, at its first place)
+    else if (k === 'End') this.go(this.player!.last, true, this.player!.lastPos);
     else if (k === 'b' || k === 'B' || k === '.') this.setBlank(this.blank === 'black' ? null : 'black');
     else if (k === 'w' || k === 'W' || k === ',') this.setBlank(this.blank === 'white' ? null : 'white');
   }

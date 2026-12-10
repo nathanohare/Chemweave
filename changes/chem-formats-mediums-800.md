@@ -1,6 +1,6 @@
 Fixed: Files: molfiles that give an isotope only by the atom line's mass difference (older programs' files) open with the isotope; an M  ISO line still takes its place, but never removes a deuterium or tritium given by an alias line.
 Fixed: Files: CML files that list their bonds as arrays (atomRef1, atomRef2 and order lists) open with their bonds.
-Fixed: Files: in a crystal structure (CIF), an element missing from the bond-radius table (Pu, Np and other actinides, also when written in capitals, or Pu named only by the atom's label) is no longer read as another element, and two species sharing one site (a mixed-occupancy site) are both shown.
+Fixed: Files: in a crystal structure (CIF), an element missing from the bond-radius table (Pu, Np and other actinides, also when written in capitals, or Pu named only by the atom's label) is no longer read as another element, and a site shared by two elements (a mixed-occupancy site) is drawn as the element with the largest share, with a note naming the site and each element's share.
 Fixed: Files: a label with its own isotope or radical, such as an ¹⁸O OMe, keeps the label and the isotope or radical when a molfile saved by Chemweave is opened again.
 Fixed: Files: a ChemDraw file's text label such as OMe, set here to run left, is saved as MeO so it opens the right way round in ChemDraw, each part keeping its color, font and size.
 Fixed: Files: a text box's Selection Pane name, Hidden, AutoFit height and text direction are kept when saved as CDXML and opened again.

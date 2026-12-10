@@ -3,6 +3,7 @@
 // bond (label, charge, atom number; order and style).
 // Anything the drawing tools set automatically can be changed here by hand.
 
+import { radioGroup } from './radio-keys';
 import { addInfo, infoIcon, setInfo } from './info-tip';
 import { Doc, Arrow, Shape, Caption, Atom, Bond, PICTURE_STYLES, turnsFreely, isDataFrame, type PictureLook, type StepRoles, type ArrowTextSide, type ArrowKind, type Pattern, type AttachSide, type Attachment, type DescriptorKey, type HighlightEnds, type HighlightFill, type HighlightLine, type HighlightShape, type HighlightSoftSide, type HighlightStyle } from '../model';
 import { fullStyle, tidyStyle } from '../render/highlight';
@@ -450,6 +451,7 @@ export class StylePanel {
         const seg = document.createElement('div');
         seg.className = 'seg seg-align';
         seg.setAttribute('role', 'radiogroup');
+        radioGroup(seg);
         seg.setAttribute('aria-label', `${label}: alignment`);
         for (const how of ['left', 'center', 'right'] as const) {
           const b = document.createElement('button');
@@ -949,6 +951,7 @@ export class StylePanel {
     const seg = document.createElement('div');
     seg.className = 'seg';
     seg.setAttribute('role', 'radiogroup');
+    radioGroup(seg);
     seg.setAttribute('aria-label', 'Spin');
     for (const [v, text] of [['high', 'High Spin'], ['low', 'Low Spin']] as const) {
       const b = document.createElement('button');
@@ -1852,7 +1855,7 @@ export class StylePanel {
     this.heading('Electron Count');
     const method = electronPrefs.method;
     const neutralOn = method !== 'ionic', ionicOn = method !== 'neutral';
-    this.help('Two ways of counting that give the same total. Neutral: the metal atom\'s own electrons, two from each L ligand and one from each X, then the charge taken away (or added for an anion). Ionic: the metal ion\'s d electrons (after its oxidation state), two from each L and two from each X counted as an anion. L gives a lone pair, X shares one electron, Z takes two (Green\'s classes). Change a ligand\'s type below when the automatic one is wrong. Settings ▸ Preferences ▸ Electron Counting Method shows only one of the two.');
+    this.help('Two ways of counting that give the same total. Neutral: the metal atom\'s own electrons, two from each L ligand and one from each X, then the charge taken away (or added for an anion). Ionic: the metal ion\'s d electrons (after its oxidation state), two from each L and two from each X counted as an anion. L gives a lone pair, X shares one electron, Z takes two (Green\'s classes). Change a ligand\'s type below when the automatic one is wrong. Edit ▸ Settings ▸ Analysis ▸ Electron counting shows only one of the two.');
     const box = document.createElement('div');
     box.className = 'ec-panel';
     const head = document.createElement('p');
@@ -1928,6 +1931,13 @@ export class StylePanel {
       why.className = 'ec-status off ec-differ';
       why.textContent = differ;
       box.append(why);
+    }
+    // the count's notes (a label not read, a charge away from the metal), as the Analysis panel shows them
+    for (const n of c.notes) {
+      const note = document.createElement('p');
+      note.className = 'muted small ec-note';
+      note.textContent = n;
+      box.append(note);
     }
     this.body.append(box);
 
@@ -2158,6 +2168,7 @@ export class StylePanel {
     const grid = document.createElement('div');
     grid.className = 'swatch-grid';
     grid.setAttribute('role', 'radiogroup');
+    radioGroup(grid);
     grid.setAttribute('aria-label', label);
     for (const [v, name] of PATTERN_PICKS) {
       const b = document.createElement('button');
@@ -2183,6 +2194,7 @@ export class StylePanel {
     const seg = document.createElement('div');
     seg.className = 'seg';
     seg.setAttribute('role', 'radiogroup');
+    radioGroup(seg);
     seg.setAttribute('aria-label', 'Dot density');
     for (const d of DOT_DENSITY) {
       const g = ring ? d.ring : d.gap;

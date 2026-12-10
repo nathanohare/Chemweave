@@ -269,7 +269,7 @@ export class AnimateDialog {
       num('Hold at ends (s)', 'hold', 0.1, 0, 10, 'Seconds held still on the first and last structures'),
       num('Pause between (s)', 'pause', 0.1, 0, 10, 'Seconds held on each structure in between'),
       easeRow, bounceRow,
-      num('Width (pixels)', 'width', 10, 100, 4000, 'Width of the saved GIF or PNG frames'),
+      num('Width (pixels)', 'width', 10, 100, 4000, 'Width of the saved GIF, MP4 or PNG frames, and of the clip put on a slide'),
     );
 
     const stepsBox = el('fieldset', 'animate-steps');
@@ -836,7 +836,7 @@ export class AnimateDialog {
       const f = this.frames();
       this.clip = keep;
       if (!f) return;
-      this.say('This computer can\'t create videos, so the clip was added as an animated GIF…');
+      this.say('This computer can\'t create videos, so the clip is being made as an animated GIF…');
       const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
       const first = f.at(0).canvas;
       const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png'));

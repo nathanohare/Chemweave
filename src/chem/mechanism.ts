@@ -406,7 +406,7 @@ function pushArrowAt(doc: Doc, m: Measure, from: PushEnd, to: PushEnd, o: PushOp
     const n = perp(norm(sub(q2, q1)));
     return dot(n, left) * sd >= 0 ? n : mul(n, -1);
   };
-  const hl = doc.style.lineWidth * 10;
+  const hl = doc.style.arrowHeadLength ?? doc.style.lineWidth * 10;
   let best: PushArrow | null = null, bestScore = Infinity, bestClash = Infinity;
   if (!o.s) {
     for (const sd of sides) {

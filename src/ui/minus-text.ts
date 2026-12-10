@@ -4,3 +4,9 @@
 export function minusText(n: number | string): string {
   return String(n).replace(/^-/, '−');
 }
+
+/** A number to `digits` decimals with the minus sign; a value that rounds to zero has none ("0.00", not "−0.00"). */
+export function fixedText(n: number, digits: number): string {
+  const t = n.toFixed(digits);
+  return Number(t) === 0 ? t.replace(/^-/, '') : minusText(t);
+}

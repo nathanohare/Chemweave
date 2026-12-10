@@ -44,10 +44,12 @@ export const RADICAL_DOT = 0.6;
  * Where to draw an atom's radical dots (none when it has no radical, or a symbol shows it):
  * `boxes` are its label's boxes relative to the atom (none for an unlabelled atom), `size` its label size.
  */
-export function radicalDotSpots(doc: Doc, a: Atom, boxes: readonly Rect[], size: number): Vec[] {
+export function radicalDotSpots(doc: Doc, a: Atom, boxes: readonly Rect[], size: number, signs = true, taken: readonly Vec[] = []): Vec[] {
   if (!a.radical || a.multi || a.attach) return [];
-  if (radicalSigns(doc, a).length) return [];
-  const dirs: Vec[] = doc.neighbors(a.id).map((n) => ({ x: n.x - a.x, y: n.y - a.y }));
+  // (`signs` false: a picture that draws no symbols, such as a reaction animation's frame, wants the
+  // dots anyway; `taken`: more ways out it keeps clear, such as its own charge sign beside a bare atom)
+  if (signs && radicalSigns(doc, a).length) return [];
+  const dirs: Vec[] = [...doc.neighbors(a.id).map((n) => ({ x: n.x - a.x, y: n.y - a.y })), ...taken];
   // the label's run away from the atom counts as taken too (OH runs right, HO left)
   let x1 = 0, y1 = 0, x2 = 0, y2 = 0;
   for (const b of boxes) { x1 = Math.min(x1, b.x1); y1 = Math.min(y1, b.y1); x2 = Math.max(x2, b.x2); y2 = Math.max(y2, b.y2); }

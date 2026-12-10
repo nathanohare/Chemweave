@@ -246,6 +246,26 @@ export function labCalc(c: LabCalc, x: CalcInput): string[] {
   return out;
 }
 
+/**
+ * Why a calculation shows nothing for a compound (labCalc gave no parts), in a few words for its
+ * preview: no molecular weight, no amount, a volume with no density, a solid's neat volume, or
+ * nothing ticked beyond the amount it is given in.
+ */
+export function labCalcEmptyWhy(c: LabCalc, x: CalcInput): string {
+  // (nothing ticked to show is said first: no weight, amount or density would make it show anything)
+  if (!c.mass && !c.volume && !c.mmol && !(c.solution && c.solution > 0)) return 'nothing is checked to show: check the mass, the volume, the amount in mmol or a solution';
+  if (!(x.mw > 0)) return 'needs a molecular weight';
+  if (!(c.amount > 0)) return 'needs an amount above 0';
+  const d = x.density && x.density > 0 ? x.density : null;
+  const byVolume = c.unit === 'uL' || c.unit === 'mL';
+  if (byVolume && !d) return 'needs a density for an amount by volume';
+  if (c.volume && !byVolume) {
+    if (x.liquid === false) return 'a solid has no neat volume';
+    if (!d) return 'needs a density for a volume';
+  }
+  return 'nothing to show: check a part other than the unit of the amount';
+}
+
 /** A new calculation: 0.5 mmol, its mass and neat volume. */
 export function newCalc(id: string): LabCalc {
   return { id, name: '', amount: 0.5, unit: 'mmol', scale: 1, mass: true, volume: true, solution: null, mmol: true, sig: 3 };

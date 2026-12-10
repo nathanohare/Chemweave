@@ -18,7 +18,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -322,6 +322,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const pictureBudget = unpackBudget();
   /** Frames' drawings with the texts they drew as written (see takeFrameTexts). */
   const frameTexts = new Map<number, string[]>();
+  /** Torsional energy charts whose name is as saved (TORSION_NAMED): not renamed from the old name. */
+  const namedCharts = new Set<number>();
   /** Chiral flags kept inside a structure's fragment, as ChemDraw keeps them: the flag and the fragment. */
   const flagHomes: [number, Element][] = [];
 
@@ -1135,7 +1137,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
     if (arrow.line === 'bold') arrow.boldWidth = num(a, 'BoldWidth', st.boldWidth);
-    if (arrow.line === 'dashed') arrow.hashSpacing = num(a, 'HashSpacing', st.hashSpacing);
+    // (no finer than 0.1 pt, as the drawing's own: a damaged 1e-13 would dash a line into 1e13 pieces)
+    if (arrow.line === 'dashed') arrow.hashSpacing = Math.max(0.1, num(a, 'HashSpacing', st.hashSpacing));
     // two shafts with a full head: a retrosynthetic arrow (spacing in hundredths of the line width)
     const spacing = a.getAttribute('ArrowShaftSpacing');
     if (spacing !== null && !arrow.equilibrium && Number(spacing) > 0) arrow.shaftSpacing = (Number(spacing) / 100) * lw;
@@ -1333,7 +1336,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ownW = g.getAttribute(s.bold ? 'BoldWidth' : 'LineWidth');
       if (s.kind !== 'picture' && ownW !== null && Number(ownW) > 0 && Math.abs(Number(ownW) - (s.bold ? st.boldWidth : st.lineWidth)) > 0.005) s.lineWidth = Number(ownW);
       // ChemDraw dashes an outline at the HashSpacing, the graphic's or the drawing's
-      if (s.dashed) s.hashSpacing = num(g, 'HashSpacing', st.hashSpacing);
+      if (s.dashed) s.hashSpacing = Math.max(0.1, num(g, 'HashSpacing', st.hashSpacing));
       doc.addShape(s); from('s', s.id, g); stats.shapes++;
     };
     switch (type) {
@@ -1566,6 +1569,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             // the group's box as saved: in the tag, or (older files) an attribute of ours
             const savedBox = typeof saved?.savedBox === 'string' ? saved.savedBox : null;
             if (saved) delete saved.savedBox;
+            // (a torsional energy chart saved since charts had that name: its name is as it was saved)
+            const named = (saved as Record<string, unknown> | null)?.[TORSION_NAMED] === true;
+            if (saved) delete (saved as Record<string, unknown>)[TORSION_NAMED];
             if (saved) saved = geoFromTag(saved);
             const bb = pts(ch.getAttribute('BoundingBox'));
             // what we wrote natively beside it: moved in ChemDraw (every point by the same offset) moves
@@ -1605,6 +1611,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
                 const { dx, dy } = move;
                 doc.updateShape(sh.id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
               }
+              if (named) namedCharts.add(sh.id);
               from('s', sh.id, ch);
               stats.shapes++;
               break;
@@ -1886,6 +1893,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const things: Partial<Record<Kind, Map<number, { piece?: number }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
+  // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
+  renameOldTorsionCharts([...doc.shapes.values()].filter((s) => !namedCharts.has(s.id)));
   const orig = new Map<string, Entity>();
   // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
   const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };
@@ -2373,7 +2382,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   const patterns = ['hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'];
   if (typeof v.pattern === 'string' && patterns.includes(v.pattern)) out.pattern = v.pattern;
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);
-  if (typeof v.patternSize === 'number' && v.patternSize > 0 && v.patternSize < 100) out.patternSize = v.patternSize;
+  if (typeof v.patternSize === 'number' && v.patternSize >= 0.1 && v.patternSize < 100) out.patternSize = v.patternSize;
   if (v.patternClear === true) out.patternClear = true;
   if (typeof v.patternTransparency === 'number' && v.patternTransparency > 0 && v.patternTransparency <= 1) out.patternTransparency = v.patternTransparency;
   return out;
@@ -2407,6 +2416,11 @@ export const BOND_LOOK_TAG = 'Chem Illustrator bond look';
 export const TURN_TAG = 'Chem Illustrator turn';
 /** The tag on the group that draws a design shape in ChemDraw: the shape as it is here. */
 export const GEO_TAG = 'Chem Illustrator shape';
+/**
+ * Written in a torsional energy chart's GEO_TAG by versions that call it a chart: such a file's name
+ * is the one chosen (an older file's "Torsional energy diagram" is renamed as it is read).
+ */
+export const TORSION_NAMED = 'torsionNamed';
 
 /** Two colours further apart than ChemDraw's rounding of a colour table can make them. */
 function colorsFar(a: string, b: string): boolean {

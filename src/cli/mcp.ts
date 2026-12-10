@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
-import { view, pngArgs, readInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
+import { view, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -60,7 +60,7 @@ async function cdxmlOf(d: Drawing): Promise<string> {
   return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
 }
 
-const LIVE_NOTE = 'Needs the Chemweave desktop app open with Edit ▸ Settings ▸ Live Link on; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
+const LIVE_NOTE = 'Needs the Chemweave desktop app open with Live Link on in Edit ▸ Settings ▸ AI and Online; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
 
 /** How many drawings read_drawing describes when not told (a big SD file would fill the assistant's context). */
 const READ_LIMIT = 50;
@@ -84,7 +84,7 @@ const TOOLS: Tool[] = [
       const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
       const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
       // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
-      const { drawings, unread, total, empty, notes } = await readDrawings(path, await readInput(path), { offset, limit });
+      const { drawings, unread, total, empty, notes } = await readDrawings(path, await pagedInput(path), { offset, limit });
       const shown = [];
       for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: captionTexts(d.doc) });
       const note = unreadNote(path, unread);

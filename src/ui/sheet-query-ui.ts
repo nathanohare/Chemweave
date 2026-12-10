@@ -10,6 +10,7 @@
 // or asked for again; web pages can be read only where the site allows it.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { answeredWithError, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow } from './tool-window';
@@ -70,8 +71,11 @@ const pickedIn = (wb: Workbook): Map<string, Uint8Array> => {
   return m;
 };
 
-/** A web address read (in the desktop app, by the app; in a browser, where the site allows it). */
-async function readUrl(url: string): Promise<Uint8Array> {
+/**
+ * A web address read (in the desktop app, by the app; in a browser, where the site allows it).
+ * A message names only the site, never the whole address: its query can hold a key.
+ */
+export async function fetchWebSource(url: string): Promise<Uint8Array> {
   if (desktop) {
     try {
       return new Uint8Array(await invoke<ArrayBuffer>('web_get', { url }));
@@ -83,15 +87,15 @@ async function readUrl(url: string): Promise<Uint8Array> {
   try {
     res = await fetch(url);
   } catch {
-    throw new Error(`Could not read ${url}. In a browser only sites that allow it can be read; the desktop app can read any page.`);
+    throw new Error(`Could not read ${webHost(url) || 'the address'}. In a browser only sites that allow it can be read; the desktop app can read any page.`);
   }
-  if (!res.ok) throw new Error(`${url} answered with an error (${res.status}).`);
+  if (!res.ok) throw new Error(answeredWithError(url, res.status));
   return new Uint8Array(await res.arrayBuffer());
 }
 
 /** A source file read again: by its path (desktop), from this session's copy, or asked for. */
 async function readFile(file: string, types: FileType[], wb: Workbook, queryId: number): Promise<Uint8Array> {
-  if (isUrl(file)) return readUrl(file);
+  if (isUrl(file)) return fetchWebSource(file);
   if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
     try {
       return await readPath(file);
@@ -193,8 +197,8 @@ function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: b
 async function fetchSource(src: QuerySource, wb: Workbook, queryId: number): Promise<Fetched> {
   switch (src.kind) {
     case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb, queryId) };
-    case 'json': return { bytes: src.url ? await readUrl(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
-    case 'web': return { bytes: await readUrl(src.url) };
+    case 'json': return { bytes: src.url ? await fetchWebSource(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
+    case 'web': return { bytes: await fetchWebSource(src.url) };
     case 'workbook': {
       const bytes = await readFile(src.file, BOOK_TYPES, wb, queryId);
       return { bytes, book: await readBook(bytes, src.file) };
@@ -285,7 +289,7 @@ export class SheetQueries {
     this.host.flash(`Reading ${url}…`, 30000);
     let bytes: Uint8Array;
     try {
-      bytes = await readUrl(url);
+      bytes = await fetchWebSource(url);
     } catch (e) {
       this.host.flash((e as Error).message, 9000);
       return;

@@ -1,6 +1,6 @@
-// Vicinal H–C–C–H couplings from 3-D conformers: the generalized Karplus equation of Haasnoot,
-// de Leeuw and Altona (Tetrahedron 1980, 36, 2783; Table 2), with Huggins electronegativities
-// relative to H as listed by Altona et al. (Magn. Reson. Chem. 1989, 27, 564, p. 566). Each
+// Vicinal H–C–C–H couplings from 3-D conformers: the generalized Karplus equation of Tetrahedron
+// 1980, 36, 2783 (Table 2), with the substituents' electronegativities relative to H as listed in
+// Magn. Reson. Chem. 1989, 27, 564 (p. 566). Each
 // conformer gives its torsions; the couplings are averaged over the conformers' populations.
 //
 //   3J = P1 cos²φ + P2 cos φ + Σi Δχi (P4 + P5 cos²(ξi φ + P6 |Δχi|))
