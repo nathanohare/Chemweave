@@ -63,8 +63,8 @@ function labelWithGroups(label: string, values: Record<string, string>): string 
     const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
     const inBrackets = label[g.at - 1] === '(' && label[g.end] === ')';
     // (a bare element other than H is bracketed too: CR with N written CN would read as cyano)
-    // (not after a bond sign, C=R or C≡R, which needs the element itself next to it: C=N)
-    const bare = plain && g.n === 1 && (toks[0].kind !== 'el' || v === 'H' || /[=≡#]$/.test(label.slice(0, g.at)));
+    // (not next to a bond sign, C=R or R=N, which needs the element itself beside it: C=N)
+    const bare = plain && g.n === 1 && (toks[0].kind !== 'el' || v === 'H' || /[=≡#]$/.test(label.slice(0, g.at)) || /^[=≡#]/.test(label.slice(g.end)));
     out += label.slice(at, g.at) + (inBrackets || bare ? v : `(${v})`) + (g.n > 1 ? String(g.n) : '');
     at = g.end;
     changed = true;

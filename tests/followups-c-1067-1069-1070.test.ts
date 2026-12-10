@@ -74,6 +74,8 @@ describe('R-Group Table follow-ups', () => {
   it('writes a one-letter group right after a bond sign bare (C=R with N is C=N, an imine)', () => {
     const t = core('C=R');
     expect(formulaOf(rgroup.substituted(t.doc, t.ids, { R: 'N' }).molblock)).toBe('C8H9N');
+    const before = core('R=N');
+    expect(formulaOf(rgroup.substituted(before.doc, before.ids, { R: 'C' }).molblock)).toBe('C8H9N');
   });
 });
 
@@ -144,6 +146,25 @@ describe('chelate brackets follow-ups', () => {
     });
     const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
     expect(x.doc.adj.get(m)!.length).toBe(4);
+  });
+
+  it('draws out a bracketed CH2–SiMe2 unit closed through Pt as one bigger ring (no donor end)', () => {
+    const doc = new Doc();
+    const { m } = doc.edit('d', () => {
+      const m = doc.addAtom(290, 96, 78);
+      const c1 = doc.addAtom(325, 86), si = doc.addAtom(337, 86, 14, { label: 'SiMe2' }), c3 = doc.addAtom(337, 106), si2 = doc.addAtom(325, 106, 14, { label: 'SiMe2' });
+      doc.addBond(c1.id, si.id, 1);
+      doc.addBond(si.id, c3.id, 1);
+      doc.addBond(c3.id, si2.id, 1);
+      doc.addBond(m.id, c1.id, 1);
+      doc.addBond(m.id, si2.id, 1);
+      const [l, r] = bracketsAround({ x1: 318, y1: 76, x2: 343, y2: 116 }, 'square');
+      doc.addShape(l);
+      doc.addShape({ ...r, repeat: '2' });
+      return { m: m.id };
+    });
+    const x = expandNumbered(doc, doc.atoms.keys(), repeatGroups(doc))!;
+    expect(x.doc.adj.get(m)!.length).toBe(2);
   });
 
   it('draws out a bracketed (CH2)n closed through Sn as one bigger ring (stannolane), not two', () => {

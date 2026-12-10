@@ -254,6 +254,9 @@ const distanceKept = new WeakMap<Doc, Map<string, string>>();
  * three and four bonds, no cap), only to tell whether a descriptor saved with it still matches.
  */
 function distanceSigV1(doc: Doc, atoms: Set<number>): string {
+  // (never worked out for a structure too big for distanceSig: an older file that large is
+  // weighed once more instead, not walked in square time on every change)
+  if (atoms.size > DISTANCE_MAX_ATOMS || [...atoms].reduce((n, id) => n + (doc.adj.get(id)?.length ?? 0), 0) > DISTANCE_MAX_LINKS) return 'none';
   const ids: number[] = [];
   const tok: string[] = [];
   for (const id of atoms) { const t = atomToken(doc, id); if (t !== undefined) { ids.push(id); tok.push(t); } }
