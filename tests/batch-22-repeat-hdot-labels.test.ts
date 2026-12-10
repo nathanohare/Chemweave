@@ -133,13 +133,12 @@ describe('the command line with a numbered repeat group (chemweavecoordinators #
     expect(s.formula).toBe('');
     expect(s.error).toMatch(/element counts/);
   }, 30000);
-  it('gives no numbers for a unit with an R group, as for any generic structure', async () => {
-    // CH3-[CH2-CH(R)]5000-CH3: R could be anything, so there are no formula or masses at all, as
-    // the Analysis panel gives none (coordinators #656 and #642; this gave the core's before)
+  it('says when a unit counted unit by unit has atoms that can\'t be weighed', async () => {
+    // CH3-[CH2-CH(R)]5000-CH3: R is left out of the numbers, so they are of the core only
     const doc = butane('5000');
     doc.edit('r', () => { const c = [...doc.atoms.values()][2]; const r = doc.addAtom(c.x, c.y - 14, 6, { label: 'R' }); doc.addBond(c.id, r.id, 1); });
     const [s] = await structures(doc);
-    expect(s.note).toMatch(/no formula or masses/);
+    expect(s.note).toMatch(/can't be weighed/);
   }, 30000);
   it('gives the right formula for a numbered group inside one that is drawn out, whichever was drawn first', async () => {
     // CH3-[O-[CH2]2]3-CH3 is CH3-O-CH2CH2-O-CH2CH2-O-CH2CH2-CH3: C 1 + 3 × 2 + 1 = 8, H 3 + 3 × 4 + 3 = 18, O 3

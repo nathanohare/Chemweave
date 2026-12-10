@@ -302,7 +302,7 @@ describe('#799 fixes from the outside review of PR #1080', () => {
     const bonded = benzeneWith('TEA');
     expect(genericNamesOf(bonded, bonded.atoms.keys())).not.toEqual([]);
   });
-  it('the command line gives a generic structure\'s charge, and no SMILES or one unit's charge when a numbered group is left undrawn', async () => {
+  it('the command line gives a generic structure\'s charge, and no SMILES or one unit\'s charge when a numbered group is left undrawn', async () => {
     const { structures } = await import('../src/cli/ops');
     const { bracketsAround } = await import('../src/objects');
     const { REPEAT_ATOM_CAP } = await import('../src/chem/polymer');
