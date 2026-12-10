@@ -18,6 +18,7 @@
 
 import { DIAGRAM_THUMBS } from './diagram-thumbs';
 import { closeRibbonFlyout } from './ribbon-flyout';
+import { DIALOG_LAUNCHER_ICON } from './font-group';
 
 /** A command button (data-cmd, run as the menus run it). */
 export interface RibbonCmd {
@@ -157,7 +158,7 @@ export const CANVAS_TABS: RibbonTab[] = [
   {
     id: 'view', title: 'View', groups: [
       { name: 'Zoom', items: [c('zoom-fit', 'Fit', true), c('focus-view', 'Focus View')] },
-      { name: 'Show', items: [c('navigator', 'Document Map'), c('dark-page', 'Reading Mode'), c('show-stereo', 'Stereo Labels'), c('show-focal-points', 'Focal Points'), c('show-roles', 'Reaction Roles')] },
+      { name: 'Show', items: [c('navigator', 'Document Map'), c('dark-page', 'Reading Mode'), c('show-stereo', 'R/S Preview'), c('show-focal-points', 'Focal Points'), c('show-roles', 'Reaction Roles')] },
       // (turning in 3-D: the two Perspective tools drag a structure round; 3-D Rotation… turns it by angles typed in)
       { name: '3-D', items: [
         { tool: 'perspective', label: 'Perspective', major: true, tip: 'Perspective: drag a structure to tilt it in 3-D as a flat sheet (Shift: 15° steps)' },
@@ -295,6 +296,8 @@ export class CanvasRibbon {
         // (a click in them keeps text being typed open, as the Text Formatting toolbox does, and so
         // does a click on the button they fold into in a narrow window)
         group.dataset.keepsTyping = '';
+        // (word-processing paragraph controls stay behind one dropdown button on a chemistry canvas)
+        if (g.special === 'paragraph') group.classList.add('rb-fold-always');
         text[g.special] = row;
       }
       if (g.gallery) {
@@ -310,15 +313,15 @@ export class CanvasRibbon {
       label.className = 'rb-label';
       label.textContent = g.name;
       group.append(row, label);
-      // the Font group's ⬊, as every mode's Font group has one (G5-26)
+      // the Font group's dialog box launcher, as every mode's Font group has one (G5-26)
       if (g.special === 'font') {
         const launch = document.createElement('button');
         launch.type = 'button';
         launch.className = 'rb-launch';
         launch.dataset.cmd = 'toolbox-text';
         launch.title = 'Font settings: the Text Formatting toolbox, with character and line spacing, symbols and every text setting';
-        launch.setAttribute('aria-label', 'Font Settings');
-        launch.textContent = '⬊';
+        launch.setAttribute('aria-label', 'Font settings');
+        launch.innerHTML = DIALOG_LAUNCHER_ICON;
         group.append(launch);
       }
       p.append(group);

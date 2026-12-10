@@ -81,7 +81,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     const adv = el('fieldset');
     adv.append(el('legend', undefined, 'Advance slides'));
     const manual = radio('ss-adv', 'Manually', !!s.manual, 'Advance only on clicks and key presses');
-    const timed = radio('ss-adv', 'Using timings, if present', !s.manual, 'Each slide advances automatically after its time (Rehearse Timings, or Transitions ▸ After)');
+    const timed = radio('ss-adv', 'Using timings, if present', !s.manual, 'Each slide advances automatically after its time (Rehearse Timings, or Design & Transitions ▸ After)');
     adv.append(manual.l, timed.l);
     grid.append(type, opt, which, adv);
     // a kiosk always loops and goes on by timings; what was chosen before it is given back when another type is picked

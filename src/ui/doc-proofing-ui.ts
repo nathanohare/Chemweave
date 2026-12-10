@@ -7,7 +7,7 @@
 import * as rt from '../richtext';
 import type { DocFile } from '../document/doc-file';
 import { countDocument } from '../document/word-count';
-import { proofedPlace, proofedRuns } from '../document/revisions';
+import { parseRev, proofedPlace, proofedRuns } from '../document/revisions';
 import type { Issue } from '../text/chemtext';
 import { grammarIssues } from '../text/grammar';
 import type { Speller } from '../text/spelling';
@@ -106,6 +106,8 @@ export class DocProofingUI {
   /** Grammar checked as well as spelling (Word's "Check grammar with spelling"). */
   grammar = true;
   private skipped = new Set<string>();
+  /** The text the places in `skipped`, `startedAt` and `pos` are in: when it has been changed another way (typing, Undo, Replace All), they are moved with it. */
+  private keyedIn: { t: unknown; text: string } | null = null;
   /** The grammar slips of the text last checked (they depend only on the text: kept while it is the same). */
   private grammarOf: { t: unknown; list: ProofProblem[] } | null = null;
   /** The document and the words the pane is showing a problem in: to leave it alone when the text has moved on. */
@@ -128,7 +130,7 @@ export class DocProofingUI {
     const extras = box.body.querySelector<HTMLInputElement>('input[name="extras"]')?.checked ?? true;
     const ed = f.ed;
     const sel: [number, number] | undefined = !f.box && !ed.collapsed ? [ed.start, ed.end] : undefined;
-    const c = countDocument(f.t, extras, sel);
+    const c = countDocument(f.t, extras, sel, f.review);
     const row = (label: string, v: number | string) => `<tr><th scope="row">${label}</th><td>${typeof v === 'number' ? v.toLocaleString() : v}</td></tr>`;
     box.title = sel ? 'Word Count (selection)' : 'Word Count';
     box.body.innerHTML = `<table class="wc-table">
@@ -176,6 +178,7 @@ export class DocProofingUI {
   private skippedKey(p: ProofProblem, text: string): string { return `${p.kind}:${p.start}:${text.slice(p.start, p.end)}`; }
 
   private problems(): ProofProblem[] {
+    this.follow();
     const { text, list } = this.proofed();
     return list.filter((p) => !this.skipped.has(this.skippedKey(p, text)));
   }
@@ -206,6 +209,7 @@ export class DocProofingUI {
       this.pane.el.querySelector<HTMLElement>('.fb-pin')?.style.setProperty('display', 'none');
     }
     this.skipped.clear();
+    this.keyedIn = null;
     this.pos = this.startedAt = f.box ? 0 : f.ed.start;
     this.wrapped = this.pos === 0;
     this.next();
@@ -214,6 +218,7 @@ export class DocProofingUI {
 
   /** On to the next problem from where the pane is. */
   private next(): void {
+    this.follow();
     const { text, list } = this.proofed();
     // (the list is in order of where each starts: the first at or after a place is found by halving, and those left out are stepped over)
     const firstFrom = (from: number, before: number): ProofProblem | undefined => {
@@ -311,12 +316,76 @@ export class DocProofingUI {
     items[0]?.focus();
   }
 
+  /**
+   * Where each place in the text is after `edits` are made: moved by what each edit before it adds
+   * or takes away (with changes tracked, the words replaced stay as deleted text before the new
+   * ones, unless they were typed while tracking).
+   */
+  private shiftFor(f: DocFile, edits: { start: number; end: number; text?: string }[]): (at: number) => number {
+    const tracked = !!f.ed.track?.();
+    const runs = f.t.runs;
+    const insertedIn = (a: number, b: number) => {
+      let n = 0, at = 0;
+      for (const r of runs) {
+        const s = Math.max(a, at), e = Math.min(b, at + r.text.length);
+        if (e > s && parseRev(r.rev)?.kind === 'ins') n += e - s;
+        at += r.text.length;
+      }
+      return n;
+    };
+    const moves = edits.filter((e) => e.text !== undefined).map((e) => ({ end: e.end, by: e.text!.length - (tracked ? insertedIn(e.start, e.end) : e.end - e.start) }));
+    return (at) => moves.reduce((x, m) => (m.end <= at ? x + m.by : x), at);
+  }
+
+  /** After a change: the problems left as they are (Ignore Once, Ignore All) and where the check began, moved with the text (a place `shift` gives as null, in text that was changed, is forgotten). */
+  private moveSkipped(shift: (at: number) => number | null): void {
+    const moved = new Set<string>();
+    for (const key of this.skipped) {
+      const a = key.indexOf(':'), b = key.indexOf(':', a + 1);
+      const at = shift(Number(key.slice(a + 1, b)));
+      if (at !== null) moved.add(`${key.slice(0, a)}:${at}${key.slice(b)}`);
+    }
+    this.skipped = moved;
+    this.startedAt = shift(this.startedAt) ?? this.startedAt;
+    const f = this.host.file();
+    this.keyedIn = f ? { t: f.t, text: this.textOf(f) } : null;
+  }
+
+  /**
+   * The text changed since the pane last looked, other than by its own Change (typed in, undone,
+   * Replace All): the places it keeps moved by what was put in or taken out. Places inside the
+   * stretch that changed are forgotten (a problem left there shows again), and the place it looks
+   * from goes to that stretch's start.
+   */
+  private follow(): void {
+    const f = this.host.file();
+    if (!f) return;
+    const was = this.keyedIn;
+    if (was?.t === f.t) return;
+    const text = this.textOf(f);
+    if (was && was.text !== text) {
+      const a = was.text, b = text, most = Math.min(a.length, b.length);
+      let pre = 0;
+      while (pre < most && a.charCodeAt(pre) === b.charCodeAt(pre)) pre++;
+      let suf = 0;
+      while (suf < most - pre && a.charCodeAt(a.length - 1 - suf) === b.charCodeAt(b.length - 1 - suf)) suf++;
+      const oldEnd = a.length - suf, by = b.length - a.length;
+      const shift = (at: number): number | null => (at < pre ? at : at >= oldEnd ? at + by : null);
+      this.pos = shift(this.pos) ?? pre;
+      this.moveSkipped(shift);
+    }
+    this.keyedIn = { t: f.t, text };
+  }
+
   private change(p: ProofProblem, to: string | undefined): void {
     const f = this.host.file();
     if (!f || to === undefined || !this.stillThere(p)) return;
-    if (p.issue) f.ed.fix(p.issue.edits, 'fix');
-    else f.ed.fix([{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, rt.plainText(f.t.runs).slice(p.start, p.end)) : to }], 'spell');
-    this.pos = p.start + (p.issue ? 0 : to.length) + (p.issue ? 1 : 0);
+    const edits = p.issue ? p.issue.edits : [{ start: p.start, end: p.end, text: p.kind === 'spelling' ? matchCase(to, rt.plainText(f.t.runs).slice(p.start, p.end)) : to }];
+    const shift = this.shiftFor(f, edits);
+    f.ed.fix(edits, p.issue ? 'fix' : 'spell');
+    this.moveSkipped(shift);
+    // (on from after the new words: with changes tracked, they follow the words they replace)
+    this.pos = p.issue ? shift(p.start) + 1 : shift(p.end);
     this.next();
   }
 
@@ -326,9 +395,12 @@ export class DocProofingUI {
     const text = rt.plainText(f.t.runs);
     const word = text.slice(p.start, p.end);
     const same = this.problems().filter((q) => q.kind === p.kind && text.slice(q.start, q.end) === word && q.message === p.message);
-    f.ed.fix(same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to })), 'spell');
+    const edits = same.map((q) => ({ start: q.start, end: q.end, text: p.kind === 'spelling' ? matchCase(to, word) : to }));
+    const shift = this.shiftFor(f, edits);
+    f.ed.fix(edits, 'spell');
+    this.moveSkipped(shift);
     this.host.flash(`${same.length} changed.`);
-    this.pos = p.start + to.length;
+    this.pos = shift(p.end);
     this.next();
   }
 

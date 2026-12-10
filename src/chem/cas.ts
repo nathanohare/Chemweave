@@ -165,7 +165,7 @@ export interface CasDeps {
   /** Your Compound Library's compounds (read the first time it is needed). */
   library(): Promise<CasLibCompound[]>;
   memory: CasMemory;
-  /** Looking up on PubChem and NCI CACTUS is allowed (Edit > Settings > Online). */
+  /** Looking up on PubChem and NCI CACTUS is allowed (Edit ▸ Settings ▸ AI and Online). */
   online: boolean;
   /** RDKit's SMILES for a SMILES from elsewhere, as a drawing of it would give (to match drawn structures later). */
   canonical(smiles: string): Promise<string | null>;
@@ -185,7 +185,7 @@ export async function structureForCas(cas: string, deps: CasDeps): Promise<CasSt
   if (mine) return { smiles: mine.smiles, note: `CAS RN ${cas} is ${libTitle(mine)} in your Compound Library.` };
   const kept = deps.memory.byCas(cas);
   if (kept) return { smiles: kept.smiles, note: `Found CAS RN ${cas}${kept.name ? `: ${kept.name}` : ''} (looked up on ${kept.source} on ${day(kept.found)}). Check it is the compound you meant.` };
-  if (!deps.online) return { error: `CAS RN ${cas} isn't in your Compound Library. CAS RNs are looked up on PubChem, which is turned off in Edit ▸ Settings ▸ Online.` };
+  if (!deps.online) return { error: `CAS RN ${cas} isn't in your Compound Library. CAS RNs are looked up on PubChem, which is turned off in Edit ▸ Settings ▸ AI and Online.` };
   // what went wrong at each service (empty: it answered, with or without a match)
   let pubchemProblem = '';
   try {
@@ -238,7 +238,7 @@ export async function casForStructure(smiles: string, deps: CasDeps, fresh = fal
   const kept = fresh ? null : deps.memory.byKey(smiles);
   if (kept?.cas.length) return { kind: 'found', cas: kept.cas, name: kept.name, cid: kept.cid, from: kept.source };
   if (kept) return { kind: 'none', message: `PubChem lists no CAS RN for this structure${kept.name ? ` (${kept.name})` : ''}.`, cid: kept.cid };
-  if (!deps.online) return { kind: 'error', message: 'CAS RNs are looked up on PubChem, which is turned off in Edit ▸ Settings ▸ Online.' };
+  if (!deps.online) return { kind: 'error', message: 'CAS RNs are looked up on PubChem, which is turned off in Edit ▸ Settings ▸ AI and Online.' };
   let got: Awaited<ReturnType<typeof pubchemCasOf>>;
   try {
     got = await pubchemCasOf(smiles, deps.fetchFn);

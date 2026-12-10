@@ -50,6 +50,11 @@ describe('Dark Gray muted text', () => {
     const onBg = rule(':root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num)').color;
     expect(ratio(onBg, bg)).toBeGreaterThanOrEqual(4.5);
   });
+  it('the selected element\'s atomic number keeps the on-accent color, after the Dark Gray atomic-number rule', () => {
+    const at = css.indexOf(":root[data-gray] .pt-cell[aria-pressed='true']:not(:disabled) small {");
+    expect(at).toBeGreaterThan(css.indexOf(':root[data-gray] :is(.kb-cap, .pt-cell small, .sh-tab-add, .sl-num) {'));
+    expect(rule(":root[data-gray] .pt-cell[aria-pressed='true']:not(:disabled) small").color).toBe('var(--on-accent)');
+  });
   it('the file tabs ▾ and + use the dark band\'s muted gray, 3:1 or more for a glyph', () => {
     const band = rule(':root[data-gray] header, :root[data-gray] footer, :root[data-gray] .rb-tabs');
     expect(css).toContain(":root[data-gray] .tab-ctl:not(:hover), :root[data-theme='dark'] .tab-ctl:not(:hover) { color: var(--muted); }");

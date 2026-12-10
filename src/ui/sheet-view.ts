@@ -3312,7 +3312,7 @@ export class SheetView {
   }
 
   private onDown(e: PointerEvent): void {
-    if (!this.wb || e.button !== 0) return;
+    if (!this.wb || !dragPress(e)) return;
     if (this.input.el.contains(e.target as Node)) return;
     const { x, y } = this.viewPoint(e);
     if (x > this.scroller.clientWidth || y > this.scroller.clientHeight) return; // the scroll bars
@@ -4101,6 +4101,7 @@ const clampC = (c: number) => Math.max(0, Math.min(MAX_COLS - 1, c));
 const sameRange = (a: Range, b: Range) => a.r1 === b.r1 && a.c1 === b.c1 && a.r2 === b.r2 && a.c2 === b.c2;
 
 import { popupMenu } from './popup-menu';
+import { dragPress } from './drag-press';
 export { popupMenu };
 
 /** The text a reference for the selection reads as in the name box (B3, or A1:C5). */

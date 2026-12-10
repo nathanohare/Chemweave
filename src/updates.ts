@@ -22,7 +22,7 @@ export interface Release {
   install(progress: (done: number | null) => void, closing?: () => Promise<void>): Promise<void>;
 }
 
-/** Which builds to be offered (Edit > Settings > Online). */
+/** Which builds to be offered (Edit ▸ Settings ▸ General). */
 export type UpdateChannel = 'stable' | 'latest';
 export const UPDATE_CHANNELS: { value: UpdateChannel; label: string }[] = [
   { value: 'latest', label: 'Latest: every new version, as soon as it is built' },

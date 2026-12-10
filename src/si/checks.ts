@@ -605,9 +605,21 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
 
   const raw = keys.has('nmr') && Array.isArray(values.nmr) ? (values.nmr as unknown[]) : [];
   const reports = raw.map((r, i) => cleanReport(r, i));
-  const idOf = (r: Json, i: number): string => (r.id === undefined || r.id === null ? String(i) : String(r.id));
-  const texts = new Map<string, string>(reports.map((r, i) => [idOf(r, i), reportText(r)]));
-  const textOf = (r: Json, i: number): string => texts.get(idOf(r, i)) ?? '';
+  // a report's id, or its place in the list when it has none, an empty one or one another report
+  // has too (so two reports never share their text or their warnings). The place is written as SI
+  // Assistant writes it ("0"), so a dismissal made in either program still holds, unless a report's
+  // own id is that already: then it is "#0" (with another "#" while even that is taken)
+  const reportIds = reports.map((r) => (r.id === undefined || r.id === null ? '' : String(r.id)));
+  const own = new Set(reportIds.filter((id, i) => id !== '' && reportIds.indexOf(id) === i && reportIds.lastIndexOf(id) === i));
+  const reportKeys = reportIds.map((id, i) => {
+    if (own.has(id)) return id;
+    let k = String(i);
+    while (own.has(k)) k = `#${k}`;
+    return k;
+  });
+  const idOf = (_r: Json, i: number): string => reportKeys[i];
+  const texts = reports.map((r) => reportText(r));
+  const textOf = (_r: Json, i: number): string => texts[i] ?? '';
 
   // 2. ¹³C signal count, 3. ¹H integration (approximate by design)
   if (facts?.info) {
@@ -636,7 +648,9 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     });
   }
 
-  // 4. solvent and impurity peaks (Fulmer et al., Organometallics 2010, 29, 2176)
+  // 4. solvent and impurity peaks ("NMR Chemical Shifts of Trace Impurities: Common Laboratory
+  // Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist",
+  // Organometallics 2010, 29, 2176, doi:10.1021/om100106e)
   const table = nmr.projectImpurityTable(project.settings);
   const [tolH, tolC] = nmr.impurityTolerances(project.settings);
   reports.forEach((r, i) => {
@@ -679,7 +693,7 @@ export function allWarnings(project: SiProject, c: SiCompound, ids: IdReport, fa
     const old = sortedLater(new Set([...reported].map((x) => x ?? null)), new Set([...attached].map((x) => x ?? null)));
     for (const n of [...reported].filter((x): x is string => typeof x === 'string' && (SPECTRUM_TYPES as readonly string[]).includes(x)).sort()) {
       if (attached.has(n)) continue;
-      const idsN = reports.flatMap((r, i) => (r.nucleus === n && textOf(r, i).trim() ? [String(r.id ?? i)] : [])).sort();
+      const idsN = reports.flatMap((r, i) => (r.nucleus === n && textOf(r, i).trim() ? [idOf(r, i)] : [])).sort();
       out.push(w('spectra', 'spectra', `There is a ${nucleusLabel(n)} NMR report but no ${nucleusLabel(n)} spectrum attached.`, `spectra:missing:${n}`, later('missing', n, idsN), old));
     }
     for (const n of [...attached].filter((x): x is string => typeof x === 'string' && (NUCLEI as readonly string[]).includes(x)).sort()) {

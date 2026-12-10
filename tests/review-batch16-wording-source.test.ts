@@ -144,7 +144,9 @@ describe('Slide undo steps are in Title Case (F854)', () => {
     has('src/deck/deck.ts', "'Add Section'", "'Rename Section'", "'Remove All Sections'", "'Move Section'", "'Remove Section and Slides'", "'Change Layout'", "'Edit Slide Layouts'", "'Edit Slide Master'",
       "'Set Up Show'", "'Lock Layout Items'", "'Unlock Layout Items'", "'Rehearse Timings'", "'Clear Timings'", "'Show Reference on Slide'", "'References on Slide'", "'Stop Listing References'", "'Change Drawing Style'", "'Apply Background to All'");
     hasNot('src/deck/deck.ts', "'Add section'", "'Set up show'", "'Change drawing style'", "'Edit slide master'", "'Lock layout items'", "'Apply background to all'");
-    has('src/main.ts', "'Set Up Show'", "'Rehearse Timings'", "'Clear Timings on All Slides'");
+    has('src/main.ts', "'Set Up Show'", "'Clear Timings on All Slides'");
+    // (what a rehearsal keeps is kept by src/ui/keep-rehearsal.ts)
+    has('src/ui/keep-rehearsal.ts', "'Rehearse Timings'", "'Record Slide Show Timings'");
   });
 });
 

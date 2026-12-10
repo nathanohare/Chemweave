@@ -6,6 +6,7 @@
 // styles.xml. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
 import { strFromU8, strToU8, zipSync } from 'fflate';
+import { xmlPart } from './xml';
 import * as rt from '../richtext';
 import { countChanges, decideEverywhere } from '../document/revisions';
 import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
@@ -176,7 +177,9 @@ class OdtReader {
   }
 
   read(): { doc: DocText; warnings: string[] } {
-    const parse = (name: string) => (this.files[name] ? new DOMParser().parseFromString(strFromU8(this.files[name]), 'application/xml') : null);
+    // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
+    // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
+    const parse = (name: string) => xmlPart(this.files[name]);
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
@@ -700,7 +703,9 @@ class OdtReader {
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
-      const rep = Math.min(MAX_COLS - cols.length, Number(attr(c, 'table', 'number-columns-repeated') ?? '1') || 1);
+      // (a whole number of at least 1: a damaged fraction would add a column too many; review of PR #1085)
+      const asked = Math.floor(Number(attr(c, 'table', 'number-columns-repeated') ?? '1'));
+      const rep = Math.min(MAX_COLS - cols.length, Number.isFinite(asked) && asked >= 1 ? asked : 1);
       for (let i = 0; i < rep; i++) cols.push(w ?? 72);
     }
     const rows: TableCell[][] = [];

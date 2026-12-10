@@ -275,8 +275,13 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
       // brought into the library as it is now: edits made while Zotero was being read stay
       let r!: ZoteroSync;
       lib.change((now) => { r = applyZotero(now, changes, link); return r.lib; });
-      await host.zotero.write({ ...link, version: r.version });
+      // the library is saved before Zotero's version is moved on: should saving fail (or the app stop
+      // first), the next sync brings the same changes again rather than skipping them
+      await lib.saveNow();
+      const saved = !lib.problem;
+      await host.zotero.write({ ...link, version: saved ? r.version : link.version });
       ctx.refresh();
+      if (!saved) { ctx.flash(`${lib.problem.replace(/\.?$/, '.')} The references from Zotero are here, and the next sync brings them again.`, 9000); return; }
       ctx.flash(r.added || r.updated ? `From Zotero: ${r.added} new reference${r.added === 1 ? '' : 's'}, ${r.updated} brought up to date.` : 'Nothing new in Zotero since the last sync.', 6000);
     } catch (e) {
       ctx.flash(e instanceof Error ? e.message : String(e), 9000);

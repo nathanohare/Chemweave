@@ -146,7 +146,7 @@ describe('the comparison', () => {
     b.bulk(() => { b.addShape({ kind: 'rect', x1: 100, y1: 100, x2: 160, y2: 130, rot: 30 }); });
     const r = compareObjects(await drawnObjects(a), await drawnObjects(b));
     expect(r.rows[0].status).toBe('changed');
-    expect(r.rows[0].reasons).toContain('turned by 30°');
+    expect(r.rows[0].reasons).toContain('rotated by 30°');
   });
 
   it('sees arrowheads, shape fills, picture content, text formatting, a plate\'s stain, stereo groups and the chiral flag', async () => {

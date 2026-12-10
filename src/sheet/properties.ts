@@ -31,7 +31,8 @@ export interface MolProps {
   unknownAtoms?: boolean;
   smiles: string;
   inchikey: string;
-  clogp: number;
+  /** Null for a salt or mixture (more than one molecule or ion). */
+  clogp: number | null;
   tpsa: number;
   hbd: number;
   hba: number;
@@ -62,12 +63,12 @@ export const PROPERTIES: Record<string, PropertyDef> = {
   MW: { label: 'MW', help: 'Molecular weight, g/mol (average masses)', format: '0.00', extra: 0 },
   EXACTMASS: { label: 'Exact mass', help: 'Monoisotopic mass', format: '0.0000', extra: 0 },
   HRMS: { label: 'HRMS m/z', help: 'm/z of an ion, [M+H]⁺ unless you give another: HRMS(B2,"[M+Na]+")', format: '0.0000', extra: 1 },
-  CLOGP: { label: 'cLogP', help: 'Calculated logP (Wildman–Crippen)', format: '0.00', extra: 0 },
+  CLOGP: { label: 'cLogP', help: 'Calculated logP (atomic contributions: J. Chem. Inf. Comput. Sci. 1999, 39, 868); #N/A for a lone ion or more than one molecule or ion', format: '0.00', extra: 0 },
   TPSA: { label: 'TPSA', help: 'Topological polar surface area, Å² (Ertl)', format: '0.0', extra: 0 },
   HBD: { label: 'H-bond donors', help: 'OH and NH hydrogens (Lipinski)', format: '0', extra: 0 },
   HBA: { label: 'H-bond acceptors', help: 'N and O atoms (Lipinski)', format: '0', extra: 0 },
   ROTB: { label: 'Rotatable bonds', help: 'Rotatable bonds (RDKit)', format: '0', extra: 0 },
-  LOGS: { label: 'logS', help: 'Estimated water solubility, log mol/L (Delaney ESOL)', format: '0.00', extra: 0 },
+  LOGS: { label: 'logS', help: 'Estimated water solubility, log mol/L (ESOL: J. Chem. Inf. Comput. Sci. 2004, 44, 1000); #N/A for a lone ion or more than one molecule or ion', format: '0.00', extra: 0 },
   PKA: { label: 'pKa', help: 'Estimated pKa of the most acidic proton (Perrin–Dempsey–Serjeant rules)', format: '0.0', extra: 0 },
   PKAH: { label: 'pKaH', help: 'Estimated pKa of the conjugate acid of the most basic atom', format: '0.0', extra: 0 },
   BP: { label: 'bp (est.)', help: 'Estimated boiling point, °C (Joback–Reid)', format: '0', extra: 0 },
@@ -108,12 +109,12 @@ export function propertyValue(name: string, m: MolProps, extra: Value[] = []): V
       }
       return ionMz(m.exact, adduct);
     }
-    case 'CLOGP': return m.clogp;
+    case 'CLOGP': return m.clogp ?? ERR.na('No logP estimate for a lone ion or a structure of more than one molecule or ion');
     case 'TPSA': return m.tpsa;
     case 'HBD': return m.hbd;
     case 'HBA': return m.hba;
     case 'ROTB': return m.rotb;
-    case 'LOGS': return m.logS ?? ERR.na('No estimate (no rule covers the structure, or it is beyond the equation\'s range)');
+    case 'LOGS': return m.logS ?? ERR.na('No estimate (no rule covers the structure, it is a lone ion or has more than one molecule or ion, or it is beyond the equation\'s range)');
     case 'PKA': return m.pka ?? ERR.na('No acidic group the rules cover');
     case 'PKAH': return m.pkaH ?? ERR.na('No basic group the rules cover');
     case 'BP': return m.bp == null ? ERR.na('No Joback estimate for this structure') : m.bp - 273.15;

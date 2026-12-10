@@ -44,17 +44,35 @@ export function methodFor(program: QmProgram, typed: string): string {
   if (!m) return QM_METHODS[program][0];
   // ORCA's own words with a slash are auxiliary basis sets (def2/J, def2/JK, def2-TZVP/C): only a
   // method/basis word of Gaussian's spelling (B3LYP/6-31G(d)) makes it Gaussian's
-  if (program === 'orca') return m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w)) ? QM_METHODS.orca[0] : m;
-  // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods) have no slash
-  const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!m.includes('/') && /\bD3BJ\b|\bdef2-|-3c\b/i.test(m));
+  const gaussianSlash = m.split(/\s+/).some((w) => w.includes('/') && !ORCA_AUX.test(w));
+  if (program === 'orca') return gaussianSlash ? QM_METHODS.orca[0] : m;
+  // Gaussian writes method/basis; ORCA's spellings (the listed ones, D3BJ, def2-…, the -3c methods,
+  // an auxiliary basis set such as def2/J and the RI keywords RIJCOSX, RIJK and AutoAux) have no
+  // slash but in the auxiliary basis set, which is no Gaussian method/basis
+  const orcaWord = /\bD3BJ\b|\bdef2-|-3c\b|\bRIJCOSX\b|\bRIJK\b|\bRIJONX\b|\bAutoAux\b/i.test(m) || m.split(/\s+/).some((w) => ORCA_AUX.test(w));
+  const orcaStyle = QM_METHODS.orca.some((x) => x.toLowerCase() === m.toLowerCase()) || (!gaussianSlash && orcaWord);
   return orcaStyle ? QM_METHODS.gaussian[0] : m;
 }
 
-/** Total charge and the lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */
+/** The lowest multiplicity (2S+1) for a model's atoms: 1 for an even number of electrons, 2 for an odd one. */
+export function lowestMultiplicity(m: Model3d): number {
+  const electrons = m.atoms.reduce((s, a) => s + a.z - a.charge, 0);
+  return electrons % 2 ? 2 : 1;
+}
+
+/**
+ * Total charge and multiplicity (2S+1) for a model's atoms: the one the model was refined at (a
+ * triplet refined with xTB keeps 3, so the QM input and later xTB runs on it start there), else
+ * the lowest for the electron count (lowestMultiplicity).
+ */
 export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicity: number } {
   const charge = m.atoms.reduce((s, a) => s + a.charge, 0);
   const electrons = m.atoms.reduce((s, a) => s + a.z, 0) - charge;
-  return { charge, multiplicity: electrons % 2 ? 2 : 1 };
+  const lowest = lowestMultiplicity(m);
+  // (a kept one that can't be for these atoms, of the wrong parity or more unpaired electrons than there are, isn't used)
+  const kept = m.multiplicity;
+  const ok = kept !== undefined && Number.isInteger(kept) && kept >= lowest && (kept - lowest) % 2 === 0 && kept - 1 <= electrons;
+  return { charge, multiplicity: ok ? kept : lowest };
 }
 
 /** The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z turned back). */

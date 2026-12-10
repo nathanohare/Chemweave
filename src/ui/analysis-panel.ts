@@ -10,7 +10,7 @@ import { chargeText, hasWildcard, hillFormula, withoutCharge } from '../chem/for
 import { electronPrefs, roman, sup, type MetalCount } from '../chem/electrons';
 import { nameRuns } from '../chem/namer';
 import type { Compound } from '../chem/pubchem';
-import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, calcName, type LabCalc } from '../chem/bench';
+import { readDensity, readTemperature, readPressureAt, readRefractiveIndex, labCalc, labCalcEmptyWhy, calcName, type LabCalc } from '../chem/bench';
 import { DEFAULT_ANALYSIS, ROW_NAMES, SECTION_ROWS, DESC_NAMES, DESC_LABELS, analysisPrefs, calcOf, defaultDescriptors, tempText, pressureText, type AnalysisPrefs } from '../chem/analysis-prefs';
 import { after, guardedAt } from '../regex-behind';
 import { isElementList } from '../chem/labels';
@@ -76,18 +76,26 @@ function makeIon(r: FragmentResult, adductText: string): IonInfo | null {
   // a structure that is already charged is its own ion
   if (r.charge !== 0) adduct = { n: 1, parts: [], z: r.charge, label: '[M]' + (Math.abs(r.charge) > 1 ? Math.abs(r.charge) : '') + (r.charge > 0 ? '+' : '-') };
   const base = r.props ? new Map(Object.entries(r.props.counts)) : null;
-  const counts = base ? ionCounts(base, adduct) : null;
-  if (!counts) return null;
+  if (!base) return null;
   // the pattern from the atoms as labeled ([13C], [18O]), as the m/z already is: element counts
   // alone would start the pattern at the unlabeled mass; a label that can't be placed (no SMILES,
   // for a run of atoms too long for it or a numbered repeat group) or that the table doesn't know
   // gives no pattern rather than a wrong one; and when such an ion loses atoms, which of them
   // leave can't be told, so it gets no m/z either (as the sheet's HRMS)
-  const lab = labeledIon(base!, adduct, r.smiles, r.labeled);
+  // (an adduct that takes away a labeled atom, [M+H-H2[18O]]+, is checked against the labels
+  // placed, so it isn't turned down for the unlabeled counts' want of [18O])
+  const lab = labeledIon(base, adduct, r.smiles, r.labeled);
   if (!lab || lab.loss === null) return null;
   const ionLabeled = lab.counts;
-  // (with its labels, ¹³C apart from C, when they can be placed)
-  const formula = ionLabeled ? labeledHill(ionLabeled) : hillFormula(Object.fromEntries(counts));
+  const counts = ionLabeled ?? ionCounts(base, adduct);
+  if (!counts) return null;
+  // (with its labels, ¹³C apart from C, when they can be placed; a radionuclide such as ¹⁴C has no
+  // isotope pattern but has a mass, so it is still written apart in the formula, as the m/z has it)
+  const named = ionLabeled ?? (() => {
+    const placed = r.smiles ? labeledCounts(base, r.smiles, (l) => nuclideMass(l) !== undefined) : null;
+    return placed ? ionCounts(placed, adduct) : null;
+  })();
+  const formula = named ? labeledHill(named) : hillFormula(Object.fromEntries(counts));
   // m/z from the same masses the rest of the panel uses, less what a loss takes from labeled atoms
   // beyond the unlabeled masses it is worked out with (C[18OH] losing water loses 18O)
   // (RDKit's exact mass of a charged structure already has its electrons added or taken away)
@@ -126,11 +134,19 @@ export function analysisPercents(r: FragmentResult): { el: string; pct: number }
   return analysisOf(r)?.ea ?? null;
 }
 
-/** Elements an elemental analysis reports: C, H and N, and S or a halogen when present. */
+/** Elements an elemental analysis reports: every element of the compound but oxygen (left out, as
+ *  in the ACS-style line that tests/analysis.test.ts pins: caffeine's gives C, H and N), so S, P, Si,
+ *  B, a halogen or a metal too; a labeled nuclide under its element ([13C] as C; D and T as H, as a
+ *  combustion analysis finds them), in the order given. Oxygen alone is kept when nothing else is. */
 function reported(ea: { el: string; pct: number }[]): { el: string; pct: number }[] {
-  const keep = new Set(['C', 'H', 'N', 'S']);
-  const out = ea.filter((x) => keep.has(x.el));
-  return out.length ? out : ea;
+  const by = new Map<string, number>();
+  for (const x of ea) {
+    const el = x.el === 'D' || x.el === 'T' ? 'H' : /^\[\d+([A-Z][a-z]?)\]$/.exec(x.el)?.[1] ?? x.el;
+    by.set(el, (by.get(el) ?? 0) + x.pct);
+  }
+  const all = [...by].map(([el, pct]) => ({ el, pct }));
+  const out = all.filter((x) => x.el !== 'O');
+  return out.length ? out : all;
 }
 
 /** A small bar picture of an isotope pattern. */
@@ -214,7 +230,9 @@ const fmtPka = (x: number) => x.toFixed(1).replace('-', '−');
 
 /** Every site, when there are more than the two rows show. */
 function pkaSitesHtml(sites: PkaSite[]): string {
-  if (sites.length <= 2) return '';
+  // (only when the rows above leave a site out: they show the most acidic and the most basic, so two
+  // acid sites, or two base sites, need the list too)
+  if (sites.length <= new Set(sites.map((s) => s.kind)).size) return '';
   const rows = sites.map((s) => `<tr><td>${s.kind === 'acid' ? 'Acid' : 'Base'}</td><td>${esc(s.group)}</td><td>${fmtPka(s.pka)}</td></tr>`);
   return `<details class="pka-sites"><summary title="${esc(PKA_TIP + ' Each value is for that group alone; later protons of a polyprotic compound are not calculated.')}">All p<i>K</i><sub>a</sub> sites</summary><table>${rows.join('')}</table></details>`;
 }
@@ -295,7 +313,7 @@ export function benchValues(r: FragmentResult, c?: Compound | null): Bench {
   }
   const p = r.props;
   const e = (k: keyof Bench, v: number | null | undefined) => { if (!out[k] && v !== null && v !== undefined && isFinite(v)) out[k] = { v, measured: false }; };
-  if (p) {
+  if (p && !p.countsOnly) {
     e('density', p.density);
     e('bp', p.joback.tb === null ? null : p.joback.tb - 273.15);
     e('mp', p.joback.tm === null ? null : p.joback.tm - 273.15);
@@ -316,6 +334,11 @@ export function calcParts(c: LabCalc, r: FragmentResult, b: Bench): string[] {
   return labCalc(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
 }
 
+/** Why calcParts gives nothing for a compound, in a few words. */
+export function calcEmptyWhy(c: LabCalc, r: FragmentResult, b: Bench): string {
+  return labCalcEmptyWhy(c, { mw: r.mw, density: b.density?.v ?? null, liquid: isLiquid(b) });
+}
+
 const BENCH_TIPS: Record<string, string> = {
   density: 'Estimated by Girolami\'s method (J. Chem. Educ. 1994, 71, 962), typical error 0.05 g/mL',
   bp: 'Estimated by Joback–Reid group contributions; typical error 10–25 °C',
@@ -331,14 +354,17 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   return tempText(x.v, prefs.units.temp);
 }
 
+/** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
+export const COUNTS_ONLY_WHY = 'Not estimated: this structure has a numbered repeat group counted unit by unit, so logP, polar surface area, H-bond counts, solubility, pKa and the other estimates would be for one unit, not the whole structure. The formula and masses are the whole structure\'s.';
+
 /** A property as a row of its own: its value (HTML) and the note behind its name; null when the structure has none. */
 function propertyCell(key: string, r: FragmentResult): { value: string; plain: string; title: string } | null {
   const p = r.props;
-  if (!p) return null;
+  if (!p || p.countsOnly) return null;
   const num = (v: number, d: number) => { const t = v.toFixed(d).replace('-', '−'); return { value: t, plain: t }; };
   switch (key) {
-    case 'clogp': return { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
-    case 'molref': return { ...num(p.mr, 2), title: 'Wildman–Crippen molar refractivity' };
+    case 'clogp': return p.clogp === null ? null : { ...num(p.clogp, 2), title: 'Wildman–Crippen logP' };
+    case 'molref': return p.mr === null ? null : { ...num(p.mr, 2), title: 'Wildman–Crippen molar refractivity' };
     case 'tpsa': return { value: `${p.tpsa.toFixed(1)} Å²`, plain: `${p.tpsa.toFixed(1)} Å²`, title: 'Topological polar surface area (Ertl)' };
     case 'hbd': return { ...num(p.hbd, 0), title: 'OH and NH hydrogens (Lipinski)' };
     case 'hba': return { ...num(p.hba, 0), title: 'N and O atoms (Lipinski)' };
@@ -491,14 +517,17 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (core) return '';
         const x = propertyCell(key, r);
         const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
-        return row(label, x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
+        // (a repeat group counted unit by unit: the dash says why, as the Properties section does)
+        const why = !x && p?.countsOnly ? COUNTS_ONLY_WHY : '';
+        return row(label, x ? x.value : `<span class="muted"${why ? ` title="${esc(why)}"` : ''}>—</span>`, '', x?.title ?? why);
       }
       default: {
         const c = calcOf(prefs, key);
         if (!c || core) return '';
         const parts = calcParts(c, r, bench);
-        const why = !parts.length ? (c.unit === 'uL' || c.unit === 'mL' ? 'Needs a density' : '') : '';
-        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Settings ▸ Analysis)');
+        const why0 = parts.length ? '' : calcEmptyWhy(c, r, bench);
+        const why = why0.charAt(0).toUpperCase() + why0.slice(1);
+        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Edit ▸ Settings ▸ Analysis)');
       }
     }
   };
@@ -520,7 +549,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p ? wrap(propsHtml(r, p)) : '';
+      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');
@@ -577,8 +606,8 @@ function propsHtml(r: FragmentResult, p: NonNullable<FragmentResult['props']>): 
   const groups = jobackGroupList(jb.groups);
   const tip = `Joback–Reid group contributions (Chem. Eng. Commun. 1987, 57, 233). Rough: typical errors are 10–25 °C, more for large molecules.${groups ? ' Groups: ' + groups + '.' : ''}`;
   return `<details class="props"><summary>Properties</summary><table>
-      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp.toFixed(2).replace('-', '−')}</td></tr>
-      <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr.toFixed(2)}</td></tr>
+      <tr><th title="Wildman–Crippen logP">cLogP</th><td>${p.clogp === null ? '<span class="muted">—</span>' : p.clogp.toFixed(2).replace('-', '−')}</td></tr>
+      <tr><th title="Wildman–Crippen molar refractivity">Molar refractivity</th><td>${p.mr === null ? '<span class="muted">—</span>' : p.mr.toFixed(2)}</td></tr>
       <tr><th title="Topological polar surface area (Ertl), Å²">tPSA</th><td>${p.tpsa.toFixed(1)} Å²</td></tr>
       <tr><th title="OH and NH hydrogens (Lipinski)">H-bond donors</th><td>${p.hbd}</td></tr>
       <tr><th title="N and O atoms (Lipinski)">H-bond acceptors</th><td>${p.hba}</td></tr>
@@ -713,7 +742,10 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
   if (!letters.length) {
     counts = Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
     const formula = hillFormula(counts, charge);
-    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts } } };
+    // (a group counted more than once makes the graph's own values (logP, tPSA, Joback, pKa …)
+    // those of one unit: only the counts are the whole structure's)
+    const repeated = units.some((u) => u.count !== null && u.count !== 1);
+    return { r: { ...r, formula, exact, mw, charge, props: { ...r.props, counts, ...(repeated ? { countsOnly: true } : {}) } } };
   }
   // a polymer: the end groups, then each unit in brackets with its letter
   // (a charged unit's charge goes with its own formula, not the end groups', and a numbered group's is counted)

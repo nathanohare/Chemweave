@@ -32,6 +32,9 @@ export function pickSlideSize(now: SlideSize): Promise<SlideSizeChoice | null> {
     const d = document.createElement('dialog');
     d.className = 'ask slide-size-dialog';
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Apply without a word)
+    form.noValidate = true;
     d.append(form);
     const h = document.createElement('h2');
     h.textContent = 'Slide Size';

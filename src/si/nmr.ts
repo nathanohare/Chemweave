@@ -8,7 +8,7 @@
 // Best-effort readings: anything unexpected is simply not counted, and the checks that use
 // them say they are approximate.
 //
-// Solvent and impurity shifts: G. R. Fulmer et al., "NMR Chemical Shifts of Trace Impurities:
+// Solvent and impurity shifts: "NMR Chemical Shifts of Trace Impurities:
 // Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the
 // Organometallic Chemist", Organometallics 2010, 29, 2176–2179. Only ¹H singlets are listed (a
 // reported singlet at exactly one of these shifts is suspicious) and only distinctive ¹³C peaks.
@@ -17,6 +17,7 @@
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { compactMultiplicity, peakCount } from '../chem/nmr/peak-details';
+import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -160,9 +161,13 @@ export function peaks(text: string): Peak[] {
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",
-// "J(H,F) = 47.6 Hz", decimal commas. A number followed by "H" is an integration, not a J.
-const J_VALUE = '\\d+(?:[.,]\\d+)?(?!\\d|\\s*H(?![a-z]))';
-const COUPLING = notAfter(new RegExp(`J([^=;\\n]{0,15}?)\\s*=\\s*(${J_VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${J_VALUE}(?:\\s*Hz)?)*)`, 'g'), /[A-Za-z]/);
+// "J(H,F) = 47.6 Hz", decimal commas (each value as J_VALUE reads it). Before "=" the label may be
+// any short one ("Jgem", "Jcis", "JAB"); before a colon, ≈ or ~ only a position or nuclei label, as
+// Check NMR Data reads ("JH–F: 47.6 Hz", "JHF ≈ 47.6 Hz"), so "dr: 95:5" after a peak is none.
+// A value followed by ":" and a digit is a ratio ("30:1"), not a coupling.
+// (J_LABEL, J_SPACE and J_VALUE are literals: this joins their fixed sources, nothing from text)
+const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
+const COUPLING = notAfter(new RegExp(`J(?:([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*Hz)?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */
@@ -177,9 +182,15 @@ export interface Coupling {
 export function couplings(text: string): Coupling[] {
   const out: Coupling[] = [];
   for (const m of text.matchAll(COUPLING)) {
-    const which = m[1].trim();
+    const which = (m[1] ?? m[2]).trim();
     if (which.length > 12 || /[A-Za-z]{4,}/.test(which)) continue;
-    for (const v of m[2].matchAll(new RegExp(J_VALUE, 'g'))) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    // (a label that closes a bracket it never opened, or holds an integration, runs on past the
+    // peak's details: "(d, J 8, 2H), dr = 95")
+    // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
+    const bare = which.replace(/\([^()]*\)/g, '')
+      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
+    if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
+    for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;
 }
@@ -191,7 +202,8 @@ export const protonCount = (text: string): number => peaks(text).reduce((n, p) =
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 
-/** ¹H singlets, by solvent. (The CD₃OD and CD₂Cl₂ rows checked against Fulmer et al. 2010, Table 1:
+/** ¹H singlets, by solvent. (The CD₃OD and CD₂Cl₂ rows checked against Table 1 of "NMR Chemical Shifts of Trace
+ * Impurities…Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176:
  * chloroform CH 7.90 in CD₃OD and 7.32 in CD₂Cl₂; in CD₂Cl₂ water 1.52, acetone 2.12, ethyl acetate CH₃CO 2.00,
  * methanol CH₃ 3.42.) */
 const PROTON_SINGLETS: Record<string, [number, string][]> = {

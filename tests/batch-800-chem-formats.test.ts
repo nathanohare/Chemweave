@@ -25,6 +25,7 @@ import { writeCml } from '../src/io/cml';
 import { templateIcon } from '../src/ui/template-icons';
 import type { Template } from '../src/chem/templates';
 import { axialTags } from '../src/chem/axial';
+import { crystalPartialNote } from '../src/design/xray';
 
 const newDoc = () => { const d = new Doc(); d.style = { ...ACS_1996 }; return d; };
 
@@ -116,7 +117,7 @@ C2 C -0.075 0 0
 `);
     expect(grow(structureFromCif(block)).atoms).toHaveLength(2);
   });
-  it('places both species of a mixed-occupancy site', () => {
+  it('draws a mixed-occupancy site as one atom, the element with the largest share, and says so', () => {
     const [block] = readCif(`data_mixed
 _cell_length_a 5
 _cell_length_b 5
@@ -131,11 +132,18 @@ _atom_site_fract_x
 _atom_site_fract_y
 _atom_site_fract_z
 _atom_site_occupancy
-Fe1 Fe 0.5 0.5 0.5 0.5
-Mn1 Mn 0.5 0.5 0.5 0.5
+Fe1 Fe 0.5 0.5 0.5 0.4
+Mn1 Mn 0.5 0.5 0.5 0.6
+O1 O 0 0 0 1
 `);
-    const grown = grow(structureFromCif(block));
-    expect(grown.atoms.map((a) => a.element).sort()).toEqual(['Fe', 'Mn']);
+    const s = structureFromCif(block);
+    // one atom where the file shares the place (as Diamond's default and the CSD show such a site), the Mn
+    expect(grow(s).atoms.map((a) => a.element).sort()).toEqual(['Mn', 'O']);
+    expect(s.sharedSites).toEqual([{ label: 'Mn1', shares: [{ element: 'Fe', occupancy: 0.4 }, { element: 'Mn', occupancy: 0.6 }] }]);
+    expect(crystalPartialNote({ sharedSites: s.sharedSites })).toBe('One site is shared by two or more elements, each drawn as the element with the largest share: Mn1 (Fe 0.4, Mn 0.6).');
+    // a tie keeps the first listed; disorder parts at one place (Cl in part 1, Br in part 2) stay apart
+    const tie = readCif(`data_tie\n_cell_length_a 5\n_cell_length_b 5\n_cell_length_c 5\n_cell_angle_alpha 90\n_cell_angle_beta 90\n_cell_angle_gamma 90\nloop_\n_atom_site_label\n_atom_site_type_symbol\n_atom_site_fract_x\n_atom_site_fract_y\n_atom_site_fract_z\n_atom_site_occupancy\n_atom_site_disorder_group\nFe1 Fe 0.5 0.5 0.5 0.5 .\nMn1 Mn 0.5 0.5 0.5 0.5 .\nCl1 Cl 0.2 0.2 0.2 0.5 1\nBr1 Br 0.2 0.2 0.2 0.5 2\n`)[0];
+    expect(structureFromCif(tie).atoms.map((a) => a.element)).toEqual(['Fe', 'Cl', 'Br']);
   });
 });
 

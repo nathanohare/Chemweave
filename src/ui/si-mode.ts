@@ -116,7 +116,7 @@ import { popupMenu } from './popup-menu';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { buildSelectGalleries } from './select-gallery';
 import { FIGURE_WRAPS, figureKey, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, clearOwnPlacements, kindOfKey, ownPlacement, placementOf, projectPlacement, storeOwnPlacement, storeProjectPlacement, structureKey, type OwnPlacement, type SiWrap } from '../si/placement';
-import { fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
+import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
 import { formulaStyleRange } from './si-formula';
@@ -175,8 +175,8 @@ export interface SiModeHost {
   siStyle(): DocStyle;
   /** Insert ▸ Symbol's window (it types into the SI text box last typed in). */
   openSymbols(): void;
-  /** Put text on the clipboard as plain text and HTML. */
-  copyRich(text: string, html: string): Promise<void>;
+  /** Put text on the clipboard as plain text and HTML; false when the clipboard couldn't be used (the app has said so). */
+  copyRich(text: string, html: string): Promise<boolean | void>;
   /** The app's name reader (Structure from Name or SMILES): a structure for a name, SMILES or CAS RN. */
   toStructure?: ToStructure;
   /** A structure's systematic name, given only when the name reads back as the same structure. */
@@ -784,7 +784,7 @@ const RIBBON = `
           <button class="rb-sq" data-si-para="tabs" title="Tabs: the tab stops of the paragraphs selected in the Live Preview (left, center, right or decimal, with leaders), or click the ruler (View ▸ Ruler)">Tabs…</button>
         </div>
       </div>
-    </div><div class="rb-label">Paragraph</div><button class="rb-launch" data-si-para="box" title="Paragraph settings: alignment, indents, spacing before and after, line spacing, page breaks, Keep with next and Keep lines together (the paragraphs selected in the Live Preview)" aria-label="Paragraph settings"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></div>
+    </div><div class="rb-label">Paragraph</div><button class="rb-launch" data-si-para="box" title="Paragraph settings: alignment, indents, spacing before and after, line spacing, page breaks, Keep with next and Keep lines together (the paragraphs selected in the Live Preview)" aria-label="Paragraph settings">${DIALOG_LAUNCHER_ICON}</button></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si="find" data-ic="find" title="Find (Ctrl+F): search text anywhere in the SI and highlight matches in the Live Preview; press Enter for the next match">Find</button>
@@ -3154,7 +3154,12 @@ export class SiMode {
       rows.push(row);
       list.append(row);
     });
-    if (!p.references.length) card.append(el('p', 'muted si-note', 'No references yet: References ▸ Add by DOI, or From My Library.'));
+    if (!p.references.length) {
+      // (how to add one is behind an "i", not a line of its own)
+      const none = el('p', 'muted si-note', 'No references.');
+      addInfo(none, 'Use References ▸ Add by DOI, or From My Library, to add one.');
+      card.append(none);
+    }
     card.append(list);
     out.append(card);
     void p.referenceUses().then((uses) => {

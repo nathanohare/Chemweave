@@ -133,7 +133,7 @@ pub async fn pack_download(app: tauri::AppHandle, pack: String) -> Result<(), St
     let cancelled = CANCEL.notified();
     tokio::select! {
         r = download(&app, &pack) => r,
-        _ = cancelled => Err("Cancelled.".into()),
+        _ = cancelled => Err("Canceled.".into()),
     }
 }
 

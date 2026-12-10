@@ -6,7 +6,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sampleSpectrumData, spectrumSvg } from '../src/ui/nmr-spectrum';
+import { sampleSpectrumData, spectrumPreviewSize, spectrumSvg } from '../src/ui/nmr-spectrum';
+import { DEFAULT_PEAK_LABELS } from '../src/ui/nmr-settings';
 import { toolboxPreview } from '../src/ui/toolbox-preview';
 
 const src = (f: string) => readFileSync(join(__dirname, '..', f), 'utf8');
@@ -59,6 +60,50 @@ describe('NMR Prediction preview (G5-11)', () => {
       peakLabels: { label: false, shift: false, mult: true, count: false, j: false, size: 10, place: 'above', hover: false } });
     expect(bare).not.toContain('2H');
     expect(bare).not.toContain('J =');
+  });
+  it('fits large labels inside the preview and leaves headroom above the peaks', () => {
+    const d = sampleSpectrumData(400, false);
+    for (const place of ['above', 'top', 'upright'] as const) {
+      const labels = { ...DEFAULT_PEAK_LABELS, label: true, shift: true, j: true, size: 24, place };
+      const size = spectrumPreviewSize(d, labels);
+      const svg = spectrumSvg(d, { ...size, hi: 4.6, lo: 0.8, labels: true, hotRow: null, peakLabels: labels, yZoom: 1 });
+      const root = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const path = root.querySelector('path.sp-line')!.getAttribute('d')!;
+      const ys = [...path.matchAll(/[ML][\d.]+,([\d.]+)/g)].map((m) => Number(m[1]));
+      expect(Math.min(...ys)).toBeGreaterThan(4);
+      for (const text of root.querySelectorAll('text.sp-lab')) {
+        if (place === 'upright') {
+          const match = /translate\(([\d.]+),([\d.]+)\)/.exec(text.getAttribute('transform')!)!;
+          expect(Number(match[1])).toBeLessThan(size.w);
+          expect(Number(match[2])).toBeLessThan(size.h);
+          expect(Number(match[2]) - text.textContent!.length * labels.size * 0.56).toBeGreaterThan(0);
+        } else {
+          const x = Number(text.getAttribute('x'));
+          const half = text.textContent!.length * labels.size * 0.56 / 2;
+          expect(x - half).toBeGreaterThanOrEqual(0);
+          expect(x + half).toBeLessThanOrEqual(size.w);
+          expect(Number(text.getAttribute('y'))).toBeGreaterThanOrEqual(labels.size);
+        }
+      }
+    }
+  });
+  it('reserves comparison legend space in all three preview layouts', () => {
+    const d = sampleSpectrumData(400, true);
+    for (const compare of ['inverted', 'stacked', 'overlay'] as const) {
+      const svg = spectrumSvg(d, { w: 240, h: 150, hi: 4.6, lo: 0.8, labels: false, hotRow: null, overlay: true, compare, yZoom: 1, legendSpace: true });
+      const root = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const ys = (cls: string) => [...root.querySelector(`path.${cls}`)!.getAttribute('d')!.matchAll(/[ML][\d.]+,([\d.]+)/g)].map((m) => Number(m[1]));
+      expect(Math.min(...ys('sp-meas'))).toBeGreaterThan(20);
+      if (compare === 'inverted') expect(Math.max(...ys('sp-line'))).toBeLessThan(115);
+      else if (compare === 'stacked') expect(Math.min(...ys('sp-line'))).toBeGreaterThan(92);
+      else expect(Math.min(...ys('sp-line'))).toBeGreaterThan(20);
+    }
+  });
+  it('keeps the peak labels sample at its drawn size (scrolling sideways), so large labels are not shrunk to fit the pane', () => {
+    const css = src('src/app.css');
+    expect(css).toContain('.nmr-set-preview figure.nmr-set-labels { overflow-x: auto; }');
+    expect(css).toContain('.nmr-set-preview figure.nmr-set-labels > svg { width: auto; min-width: 100%; max-width: none; }');
+    expect(src('src/main.ts')).toContain("labelsPic.className = 'nmr-set-labels';");
   });
   it('is the page\'s preview', () => {
     expect(src('src/main.ts')).toContain("{ ok: 'Save', preview: { title: 'Preview', draw: (v) => nmrSettingsPreview(v, pk) } });");

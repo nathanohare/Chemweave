@@ -150,6 +150,10 @@ export function estimatePka(json: string): PkaSite[] {
       case 15: return 'P';
       case 8:
         if (hs[x]) return 'OH';
+        // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: with the ring N
+        // on that carbon it is a vinylogous amide, so it takes the amide's constants (CONH2, Table I
+        // of the Chem. Rev. 1991 survey), not a ketone's
+        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'CONR2';
         if (others.some(isCarbonyl)) return 'OCOR';
         if (others.some((b) => arom.has(b))) return 'OAr';
         return 'OR';
@@ -245,6 +249,7 @@ export function estimatePka(json: string): PkaSite[] {
       for (const b of heavy(a)) if (ring.includes(b) && !dist.has(b)) { dist.set(b, dist.get(a)! + 1); queue.push(b); }
     }
     let sum = 0, ortho = 0;
+    const atN = z[r] === 7;
     const sigma = (s: [number, number, number], d: number) => {
       if (d === 2) return s[0];
       const p = opts.minus ? s[2] : s[1];
@@ -254,11 +259,22 @@ export function estimatePka(json: string): PkaSite[] {
     for (const c of ring) {
       const d = dist.get(c)!;
       if (d === 0) continue;
-      if (z[c] === 7) sum += d === 1 && z[r] === 7 ? 0.5 : sigma(SIGMA.aza, d);
+      // (a pyrrole-type ring N, the NH or N-R of a 2- or 4-pyridone, is no pyridine-type aza N)
+      if (z[c] === 7 && !(chg[c] === 0 && (hs[c] > 0 || deg(c) === 3))) sum += d === 1 && z[r] === 7 ? 0.5 : sigma(SIGMA.aza, d);
       for (const x of heavy(c)) {
         if (ring.includes(x) || x === skip) continue;
-        // a ring fused on (both atoms in another ring with this one) counts once, from one side
-        if (arom.has(x) && sameRing(x, c) && heavy(x).some((y) => y !== c && ring.includes(y))) continue;
+        // at a ring N (quinoline, isoquinoline, acridine), a ring fused on (naphthalene type: x in
+        // another ring with c and with the other fusion atom of this ring) counts once, from the
+        // fusion atom farther from the N, and still as a group beside the N when the nearer one is
+        // ortho. Counting it from both fusion atoms put quinoline (measured 4.90) at 4.2 and
+        // acridine (5.45) at 3.1 (values: tests/nmr-lows-829.test.ts); for a naphthol counting it
+        // once moved the estimate away from the measured value, so other sites keep the older rule
+        if (!atN && arom.has(x) && sameRing(x, c) && heavy(x).some((y) => y !== c && ring.includes(y))) continue;
+        if (atN && arom.has(x)) {
+          const twin = rings.find((rg) => rg !== ring && rg.includes(x) && rg.includes(c) && rg.some((y) => y !== c && ring.includes(y)))?.find((y) => y !== c && ring.includes(y));
+          // (in a six-membered ring two bonded atoms are never the same distance from the N)
+          if (twin !== undefined && dist.get(twin)! > d) { if (d === 1) ortho++; continue; }
+        }
         const k = key(x, c);
         sum += k === 'unsatN' ? NaN : sigma(SIGMA[k] ?? [0, 0, 0], d);
         if (d === 1) ortho++;
@@ -301,6 +317,12 @@ export function estimatePka(json: string): PkaSite[] {
       }
       if (sp3C(c)) { add(a, 'acid', 15.5 - 3.4 * sigmaStar(c, a), 'alcohol OH'); continue; }
       if (z[c] === 16 && oxo(c).length === 2) {
+        // one value per S, from the first of its OH groups
+        if (heavy(c).find((b) => z[b] === 8 && hs[b] && deg(b) === 1) !== a) continue;
+        // an S with a second OH (or an O−, given its proton back above) is sulfuric acid, no sulfonic
+        // acid. Its first pKa is far below the range the rules are made for, and published values
+        // of it differ by several units, so it gets no estimate rather than a sulfonic acid's.
+        if (heavy(c).some((b) => b !== a && z[b] === 8 && deg(b) === 1 && !oxo(c).includes(b))) continue;
         const arylS = attachedAryl(c) !== undefined;
         add(a, 'acid', heavy(c).some((b) => b !== a && z[b] === 8 && deg(b) === 2) ? -3 : arylS ? -2.8 : -1.9, heavy(c).some((b) => z[b] === 8 && deg(b) === 2) ? 'sulfate' : 'sulfonic acid');
         continue;
@@ -315,6 +337,13 @@ export function estimatePka(json: string): PkaSite[] {
       }
       if (z[c] === 5) {
         if (heavy(c).find((b) => z[b] === 8 && hs[b]) !== a) continue;
+        // boric acid itself, B(OH)3, a Lewis acid that takes OH− rather than losing a proton: its
+        // measured pKa, 9.27 (CRC Handbook of Chemistry and Physics, 84th ed., Dissociation
+        // Constants of Inorganic Acids and Bases, 20 °C), as the Acids and Bases table uses
+        if (deg(c) === 3 && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
+        // a boronic acid has one B–C bond; borate esters have none, and a borinic acid, R2B–OH,
+        // two: the rules have no value for them
+        if (heavy(c).filter((b) => z[b] === 6).length !== 1) continue;
         const ar = attachedAryl(c);
         const h = ar !== undefined ? hammett(ar, c, { ortho: 'max' }) : null;
         add(a, 'acid', ar !== undefined ? 8.8 - 2.1 * (h?.sum ?? 0) : 10.4, 'boronic acid');

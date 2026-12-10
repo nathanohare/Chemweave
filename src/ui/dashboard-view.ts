@@ -13,6 +13,7 @@ import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
+import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
 export const NO_LABELS_MESSAGE = "This chart can't filter the other tiles: it has no label column (its horizontal axis is 1, 2, 3…). Add it again with a column chosen for Horizontal axis, or set its Labels in the tile's settings.";
@@ -458,7 +459,7 @@ export class DashboardView {
   }
 
   private onDown(e: PointerEvent, t: Tile, el: HTMLElement, how: 'move' | 'size'): void {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     if ((e.target as HTMLElement).closest('button, th, input, select')) { this.pick(t.id); return; }
     e.preventDefault();
     this.el.focus({ preventScroll: true });

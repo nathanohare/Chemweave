@@ -36,7 +36,7 @@ describe('generic structures: no masses for element lists and R groups (#642)', 
     // (also a label the engine can't weigh, Alk, which genericNamesOf doesn't name)
     for (const label of ['[Cl, Br]', 'R1', 'Alk']) {
       const [s] = await structures(benzeneWith(label));
-      expect(s.mw, label).toBe(0);
+      expect(s.mw, label).toBeNull();
       expect(s.formula, label).toBe('');
       expect(s.note, label).toMatch(/no formula or masses/);
       // (its SMILES, with * where the group is, is still given)

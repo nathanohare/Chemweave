@@ -222,10 +222,13 @@ describe('A CIF with no symmetry operations for its space group', () => {
 });
 
 describe('Disordered sites on one place in a CIF', () => {
-  it('keeps both atoms of a site shared by chlorine and bromine', () => {
-    // a mixed site Cl/Br (two elements on one position, as in a halogen-disordered crystal): both are atoms of the structure
+  it('keeps neither element of a site shared by chlorine and bromine silently', () => {
+    // a mixed site Cl/Br (two elements on one position, as in a halogen-disordered crystal): drawn as one atom,
+    // the element with the largest share (the first listed on a tie), with the site and both elements named
+    // (the maintainer's decision on PR #1074, after the convention of crystallography programs)
     const s = structureFromCif(readCif(cifOf([], ['Cl1 Cl 0.10 0.20 0.30 .', 'Br1 Br 0.10 0.20 0.30 .']))[0]);
-    expect(grow(s).atoms.map((a) => a.element).sort()).toEqual(['Br', 'Cl']);
+    expect(grow(s).atoms.map((a) => a.element)).toEqual(['Cl']);
+    expect(s.sharedSites?.[0].shares.map((x) => x.element)).toEqual(['Cl', 'Br']);
   });
 
   it('keeps both atoms of two disorder parts on one place', () => {

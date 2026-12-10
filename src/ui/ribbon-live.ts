@@ -6,7 +6,7 @@
 // tabs offers Reset to Default, Export and Import of the layout, the full Customize window, and
 // Done. The changes are the same RibbonPrefs the Customize window makes, kept with the settings.
 
-import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
+import { buttonTip, ITEM_BUTTONS, itemKey, parseRibbons, RIBBON_IDS, type RibbonInfo, type RibbonPrefs, type RibbonsPrefs } from './ribbon-custom';
 import type { Pickable } from './toolboxes';
 import { addInfo } from './info-tip';
 
@@ -38,6 +38,8 @@ export class RibbonLive {
   private dragItem: ItemDrag | null = null;
   private dropped = false;
   private palette: HTMLElement | null = null;
+  /** Watches for the ribbon being customized going out of view (another mode) while the Commands list is open. */
+  private paletteWatch: MutationObserver | null = null;
 
   constructor(private hooks: RibbonLiveHooks) {}
 
@@ -127,8 +129,7 @@ export class RibbonLive {
     }
     for (const b of info.el.querySelectorAll<HTMLElement>('.rb-live-item')) { b.draggable = false; b.classList.remove('rb-live-item'); }
     info.el.removeEventListener('click', this.onClick, true);
-    this.palette?.remove();
-    this.palette = null;
+    this.closePalette();
     info.el.removeEventListener('dragstart', this.onDragStart);
     info.el.removeEventListener('dragover', this.onDragOver);
     info.el.removeEventListener('drop', this.onDrop);
@@ -237,7 +238,7 @@ export class RibbonLive {
 
   /** The Commands list: this ribbon's commands by group, and the menus', to drag onto a group. */
   private togglePalette(): void {
-    if (this.palette) { this.palette.remove(); this.palette = null; return; }
+    if (this.palette) { this.closePalette(); return; }
     const info = this.editing!;
     const pal = document.createElement('div');
     pal.className = 'rb-live-palette';
@@ -301,6 +302,35 @@ export class RibbonLive {
     document.body.append(pal);
     this.palette = pal;
     find.focus();
+    // it goes with a click away from it and the ribbon, and when the ribbon goes out of view
+    document.addEventListener('pointerdown', this.paletteAway, true);
+    // (only a change on the ribbon or around it can hide it: the rest of the page's changes are passed over)
+    this.paletteWatch = new MutationObserver((records) => {
+      const el = this.editing?.el;
+      if (el && records.some((r) => r.target.contains(el)) && !this.ribbonShown()) this.closePalette();
+    });
+    this.paletteWatch.observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden', 'class'] });
+  }
+
+  /** Put the Commands list away. */
+  private closePalette(): void {
+    this.palette?.remove();
+    this.palette = null;
+    this.paletteWatch?.disconnect();
+    this.paletteWatch = null;
+    document.removeEventListener('pointerdown', this.paletteAway, true);
+  }
+
+  private paletteAway = (e: PointerEvent): void => {
+    const t = e.target as Node | null;
+    if (this.palette && t && !this.palette.contains(t) && !this.editing?.el.contains(t)) this.closePalette();
+  };
+
+  /** Whether the ribbon being customized is on screen. */
+  private ribbonShown(): boolean {
+    const el = this.editing?.el;
+    if (!el?.isConnected || el.closest('[hidden]')) return false;
+    return typeof el.checkVisibility !== 'function' || el.checkVisibility();
   }
 
   private clearMarks(): void {
@@ -412,7 +442,12 @@ export class RibbonLive {
   };
 
   private onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape' && this.editing) { e.preventDefault(); e.stopPropagation(); this.stop(); }
+    if (e.key !== 'Escape' || !this.editing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // (the Commands list first, as a drop-down list takes Esc before its window)
+    if (this.palette) this.closePalette();
+    else this.stop();
   };
 
   private async exportLayout(): Promise<void> {
@@ -431,9 +466,16 @@ export class RibbonLive {
     if (!o || typeof o !== 'object' || !o.layout) { this.hooks.flash('Invalid ribbon layout file. Save a layout using Export.'); return; }
     // a layout saved from another ribbon goes to that ribbon
     const id = typeof o.ribbon === 'string' ? o.ribbon : info.id;
-    const p = parseRibbons({ [id]: o.layout })[id];
+    // (a layout exported with nothing changed is empty, and is the ribbon as it comes)
+    const empty = (RIBBON_IDS as readonly string[]).includes(id) && typeof o.layout === 'object' && !Array.isArray(o.layout) && !Object.keys(o.layout).length;
+    const p = parseRibbons({ [id]: o.layout })[id] ?? (empty ? {} : undefined);
     if (!p) { this.hooks.flash('No valid ribbon layout was found in that file.'); return; }
     if (id === info.id) this.save(p);
-    else { this.hooks.set({ ...this.hooks.get(), [id]: p }); this.hooks.flash('That layout is for another ribbon and has been applied there.'); }
+    else {
+      const all = { ...this.hooks.get(), [id]: p };
+      if (!Object.keys(p).length) delete all[id];
+      this.hooks.set(all);
+      this.hooks.flash('That layout is for another ribbon and has been applied there.');
+    }
   }
 }

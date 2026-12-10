@@ -4,6 +4,7 @@
 // which bonds the line crosses and where the captions go.
 
 import type { Doc, TextRun } from '../model';
+import { toMolfile } from './molfile';
 import type { Vec, Rect } from '../geom';
 
 /** Whether segments ab and cd cross (touching at an end doesn't count). */
@@ -77,4 +78,43 @@ export function captionPlaces(p: Vec, q: Vec, centres: Vec[], widths: number[], 
     }
     return place(t);
   });
+}
+
+/**
+ * A molfile without its atoms' places: the x, y and z of each atom line (V2000's first 30
+ * columns, V3000's three numbers after the element), so a structure only moved is the same.
+ */
+function withoutPlaces(molblock: string): string {
+  const lines = molblock.split('\n');
+  if (/V3000/.test(lines[3] ?? '')) {
+    let atoms = false, cont = false;
+    return lines.map((l) => {
+      if (/^M {2}V30 BEGIN ATOM/.test(l)) { atoms = true; return l; }
+      if (/^M {2}V30 END ATOM/.test(l)) { atoms = false; return l; }
+      if (!atoms || !l.startsWith('M  V30 ')) return l;
+      // (a line ending in "-" goes on in the next: only an atom's first line has its place)
+      const first = !cont;
+      cont = l.endsWith('-');
+      if (!first) return l;
+      const w = l.slice(7).trim().split(/\s+/);
+      return `M  V30 ${[...w.slice(0, 2), ...w.slice(5)].join(' ')}`;
+    }).join('\n');
+  }
+  const n = parseInt((lines[3] ?? '').slice(0, 3), 10) || 0;
+  return lines.map((l, i) => (i >= 4 && i < 4 + n ? l.slice(30) : l)).join('\n');
+}
+
+/**
+ * Whether the structure Mass Fragmentation worked on is still as it was when it asked the engine:
+ * the same atoms in one piece with the atom `root`, written out as the same molfile (`molblock`)
+ * but for the atoms' places. An element, charge or bond changed meanwhile keeps the atoms' ids but
+ * not the molfile, so the pieces' formulas would be another structure's; an atom only moved keeps
+ * the formulas, so the pieces are still labeled (where the atoms are now).
+ */
+export function fragmentUnchanged(doc: Doc, root: number, frag: ReadonlySet<number>, molblock: string): boolean {
+  if (!doc.atoms.has(root)) return false;
+  for (const id of frag) if (!doc.atoms.has(id)) return false;
+  const now = doc.fragmentOf(root);
+  if (now.size !== frag.size || [...now].some((id) => !frag.has(id))) return false;
+  return withoutPlaces(toMolfile(doc, frag).molblock) === withoutPlaces(molblock);
 }

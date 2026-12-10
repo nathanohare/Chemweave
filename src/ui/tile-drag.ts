@@ -4,6 +4,7 @@
 // there, over an icon that takes things to put it inside, over another target (a ribbon tab) to
 // send it there, or away from the grid to take it out. A press that doesn't move is a click.
 
+import { dragPress } from './drag-press';
 import { slotAt } from './toolboxes';
 import { EASE_OUT, motionMs } from './motion';
 
@@ -70,7 +71,8 @@ export function inside(el: Element, x: number, y: number, inset = 0): boolean {
 
 /** Follow a press on an icon or a list row until it is let go. */
 export function dragTile(e: PointerEvent, o: TileDragOptions): void {
-  if (e.button !== 0) return;
+  // (the main button only: Control-click on a Mac is its right-click)
+  if (!dragPress(e)) return;
   const { grid, layer, from } = o;
   const x0 = e.clientX, y0 = e.clientY;
   let ghost: HTMLElement | null = null;

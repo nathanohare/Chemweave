@@ -604,6 +604,11 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     });
     for (const i of inputs.values()) i.addEventListener('input', showCm);
 
+    // a Delete not yet applied: the boxes may be as before (the style deleted wasn't the one in
+    // use), so the Settings window is told there is something to apply. Your styles as kept (Save
+    // keeps one at once) and as listed are compared by name, so a style saved and then deleted counts.
+    const names = (l: DocStyle[]) => l.map((s) => s.name).sort().join('\n');
+    const unapplied = () => form.toggleAttribute('data-unapplied', names(own) !== names(kept));
     save.addEventListener('click', () => {
       const st = read();
       if (!name.value.trim()) { said.textContent = 'Type a name for your style first.'; name.focus(); return; }
@@ -615,6 +620,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       fillPick('own:' + st.name);
       shown = { ...st };
       describe();
+      unapplied();
       said.textContent = had >= 0 ? `Updated "${st.name}".` : `Saved "${st.name}". It is in the list in every mode.`;
     });
     del.addEventListener('click', () => {
@@ -624,6 +630,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       fillPick(now.startsWith('own:') && now.slice(4) === v.slice(4) ? 'file:' : now);
       fill(chosen());
       describe();
+      unapplied();
       said.textContent = `Removed "${v.slice(4)}" from the list. Apply deletes it; Cancel keeps it.`;
     });
 
@@ -637,6 +644,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      // (applied: nothing left to apply)
+      form.removeAttribute('data-unapplied');
       done({ style: read(), how: keepLook.checked ? 'new-only' : 'restyle', forNew: forNew.checked, own });
     });
     cancel.addEventListener('click', () => done(null));

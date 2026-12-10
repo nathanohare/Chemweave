@@ -69,13 +69,21 @@ export function withoutDoctype(text: string): string {
   // the app before it was refused (review F626).
   // (found in the text itself, never in a lower-cased copy, whose length can differ: İ becomes two
   // characters; review of batch 03)
-  const find = /<!doctype/gi;
+  // (comments, CDATA sections and processing instructions are stepped over whole: "<!DOCTYPE x>" or
+  // "<!ENTITY" written as text in one is text, kept as it is; one left unclosed is refused, so it can
+  // never hide a DOCTYPE from this scan that the parser would still read; review of PR #1085)
   const parts: string[] = [];
-  let from = 0;
-  for (let m = find.exec(text); m; find.lastIndex = from, m = find.exec(text)) {
-    const at = m.index;
-    parts.push(text.slice(from, at));
-    let i = at + 9, inSubset = false, end = -1;
+  let from = 0, at = 0;
+  for (let lt = text.indexOf('<', at); lt >= 0; lt = text.indexOf('<', at)) {
+    const next = text[lt + 1];
+    if (next === '?') { const e = text.indexOf('?>', lt + 2); if (e < 0) throw refuse(); at = e + 2; continue; }
+    if (next !== '!') { at = lt + 1; continue; }
+    if (text.startsWith('<!--', lt)) { const e = text.indexOf('-->', lt + 4); if (e < 0) throw refuse(); at = e + 3; continue; }
+    if (text.startsWith('<![CDATA[', lt)) { const e = text.indexOf(']]>', lt + 9); if (e < 0) throw refuse(); at = e + 3; continue; }
+    if (/^entity/i.test(text.slice(lt + 2, lt + 8))) throw refuse();
+    if (!/^doctype/i.test(text.slice(lt + 2, lt + 9))) { at = lt + 2; continue; }
+    parts.push(text.slice(from, lt));
+    let i = lt + 9, inSubset = false, end = -1;
     while (i < text.length) {
       const c = text[i];
       if (inSubset) {
@@ -86,11 +94,31 @@ export function withoutDoctype(text: string): string {
       i++;
     }
     if (end < 0) throw refuse();
-    from = end + 1;
+    from = at = end + 1;
   }
-  if (!from) { if (/<!ENTITY/i.test(text)) throw refuse(); return text; }
+  if (!from) return text;
   parts.push(text.slice(from));
-  const out = parts.join('');
-  if (/<!(?:DOCTYPE|ENTITY)/i.test(out)) throw refuse();
-  return out;
+  return parts.join('');
+}
+
+/**
+ * Text parsed as XML with its DOCTYPE cut out, so entities it declares are never expanded (a use of
+ * one is then a parser error); a DOCTYPE left unclosed or a stray ENTITY gives a parser error too,
+ * so callers that check for one need no other check.
+ */
+export function parseNoDoctype(text: string, type: DOMParserSupportedType = 'application/xml'): Document {
+  let cut: string;
+  try { cut = withoutDoctype(text); } catch { cut = '<parsererror/>'; }
+  return new DOMParser().parseFromString(cut, type);
+}
+
+/**
+ * A package part (content.xml) read as XML, its DOCTYPE cut out (withoutDoctype: entities it
+ * declares are never expanded, a use of one making it unreadable; an unclosed DOCTYPE throws), or
+ * null when the part is missing or isn't XML.
+ */
+export function xmlPart(bytes: Uint8Array | undefined): Document | null {
+  if (!bytes) return null;
+  const doc = new DOMParser().parseFromString(withoutDoctype(new TextDecoder().decode(bytes)), 'application/xml');
+  return doc.getElementsByTagName('parsererror').length ? null : doc;
 }
