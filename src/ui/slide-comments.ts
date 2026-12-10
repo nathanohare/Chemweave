@@ -8,6 +8,7 @@ import { initials, withNoteRuns, type NoteRun, type PinnedComment } from '../doc
 import { reviewAuthor, revisionDate } from '../document/revisions';
 import { authorColour, threadCard, type ThreadActions } from './comment-cards';
 import type { View } from '../render/renderer';
+import { dragPress } from './drag-press';
 
 export interface SlideCommentsHooks {
   /** The deck showing in Slides mode (null in other modes). */
@@ -183,7 +184,7 @@ export class SlideComments {
     m.title = `${c.author || 'Author'}: ${c.text}${c.replies?.length ? ` (${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'})` : ''}\nDrag to move it.`;
     // click to look at it; drag to move it
     m.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       e.preventDefault();
       e.stopPropagation();
       m.setPointerCapture(e.pointerId);

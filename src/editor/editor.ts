@@ -10,6 +10,7 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } 
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
+import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
 
@@ -581,15 +582,15 @@ export class Editor {
     snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
-    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit > Settings). */
+    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit ▸ Settings). */
     circledCharges: false,
-    /** A click on something in a group selects the whole group, or just that thing (Edit > Settings). */
+    /** A click on something in a group selects the whole group, or just that thing (Edit ▸ Settings). */
     groupClick: 'group' as 'group' | 'item',
-    /** Selecting part of a group outlines the whole group (Edit > Settings). */
+    /** Selecting part of a group outlines the whole group (Edit ▸ Settings). */
     groupOutline: true,
-    /** Mechanism arrows left running into something by a change find their own way round (Edit > Settings). */
+    /** Mechanism arrows left running into something by a change find their own way round (Edit ▸ Settings). */
     rerouteArrows: true,
-    /** Draw Next Intermediate and Check Arrows are offered (Edit > Settings ▸ Drawing). */
+    /** Draw Next Intermediate and Check Arrows are offered (Edit ▸ Settings). */
     arrowProducts: true,
   };
   /**
@@ -1399,6 +1400,14 @@ export class Editor {
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     this.commitLabel();
+    // Control-click on a Mac is that system's right-click (dragPress; Ctrl+click elsewhere is a
+    // drawing modifier, as before): no click, drag or ink here, only the menu the contextmenu event
+    // that follows opens; on the text being typed, its spelling and chemistry menu, as a right-click
+    if (e.button === 0 && !dragPress(e)) {
+      const cap = this.captionEd;
+      if (cap && cap.hit(this.docPoint(e)) === 'text') cap.contextMenu(this.docPoint(e), e.clientX, e.clientY);
+      return;
+    }
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
     // Link Steps in Order: this click is the next structure or arrow of the sequence
@@ -2859,7 +2868,7 @@ export class Editor {
     const kekule = !ids.every((id) => doc.atoms.get(id)?.kekule);
     doc.edit(kekule ? 'Kekulé Form' : 'Delocalized Form', () => { for (const id of ids) doc.updateAtom(id, { kekule: kekule || undefined }); });
     this.changed();
-    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Settings ▸ Drawing.');
+    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Edit ▸ Settings ▸ Structure Drawing.');
   }
 
   /**
@@ -4163,7 +4172,7 @@ export class Editor {
 
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
-   * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
+   * circle when circled charges are chosen (Edit ▸ Settings) or the atom's charge is already
    * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
    * (the Style panel's Charge box) circles only a charge that is circled already.
    */

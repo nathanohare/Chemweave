@@ -8,7 +8,7 @@ This page covers Spreadsheet mode: cells and formulas, structures in cells, the 
 
 Click **+** at the end of the tab strip and pick **Spreadsheet (Tables, Charts, and Dashboards)**, or choose **File ▸ New ▸ Blank spreadsheet**. While a spreadsheet is showing, Ctrl+N starts another one.
 
-**File ▸ New ▸ Blank spreadsheet** opens a blank workbook with a window of templates over it; click outside the window to keep the blank workbook, or pick one: **Reactions** (reaction table with the best entry found for you, substrate scope table, 24- and 96-well screening plates shaded by yield, kinetics time course with a chart, k and half-life), **Reagents and stock** (reagent sheet with the percent yield calculated, chemical inventory, stock solution calculator, gas cylinder and solvent still log), **Analysis** (HPLC/GC calibration curve, ee and er from HPLC peak areas, NMR yield with an internal standard, organolithium titration) and **Lab management** (order tracker, instrument booking, group duties schedule). Turn the window off with the checkbox at its bottom, or in **Settings ▸ Preferences ▸ New Files**.
+**File ▸ New ▸ Blank spreadsheet** opens a blank workbook with a window of templates over it; click outside the window to keep the blank workbook, or pick one: **Reactions** (reaction table with the best entry found for you, substrate scope table, 24- and 96-well screening plates shaded by yield, kinetics time course with a chart, k and half-life), **Reagents and stock** (reagent sheet with the percent yield calculated, chemical inventory, stock solution calculator, gas cylinder and solvent still log), **Analysis** (HPLC/GC calibration curve, ee and er from HPLC peak areas, NMR yield with an internal standard, organolithium titration) and **Lab management** (order tracker, instrument booking, group duties schedule). Turn the window off with the checkbox at its bottom, or in **Edit ▸ Settings ▸ General ▸ Show templates when creating new spreadsheets**.
 
 Spreadsheets open from .xlsx, .xlsm, .xls and .ods files as well as text and SD files; see [File types](files-and-sharing.md#file-types).
 
@@ -95,7 +95,7 @@ The first argument is a cell holding a structure, or SMILES in quotes.
 | `=MW(B2)` | Molecular weight, g/mol |
 | `=EXACTMASS(B2)` | Monoisotopic mass |
 | `=HRMS(B2,"[M+Na]+")` | m/z of an ion ([M+H]+ if you give none) |
-| `=CLOGP(B2)`, `=TPSA(B2)` | cLogP (#N/A for a structure of more than one molecule or ion) and TPSA |
+| `=CLOGP(B2)`, `=TPSA(B2)` | cLogP (#N/A for a lone ion or a structure of more than one molecule or ion) and TPSA |
 | `=HBD(B2)`, `=HBA(B2)`, `=ROTB(B2)` | H-bond donors, acceptors, rotatable bonds |
 | `=LOGS(B2)` | Estimated water solubility, log mol/L (Delaney ESOL) |
 | `=PKA(B2)`, `=PKAH(B2)` | Estimated pKa of the most acidic proton, and of the conjugate acid of the most basic atom (Perrin–Dempsey–Serjeant rules) |
@@ -116,7 +116,7 @@ You can combine them as usual: `=1000*D2/MW(B2)` turns mg into mmol.
 
 `HAMMETT(structure, quantity, reference)` reads the groups off a drawn structure instead. The reference is the position they are counted from: `"wavy"` for a wavy bond on the ring carbon, `"star"`, or a diamond's number. The quantity is `"sigma"` (σm for meta groups, σp for para), `"sm"`, `"sp"`, `"sp+"`, `"sp-"`, `"F"`, `"R"` or `"group"`. Several groups add up. Ortho groups give #N/A, since Hammett σ has no ortho values, unless you add `"ortho=sp"`.
 
-`LOGS`, `PKA`, `PKAH`, `BP` and `MP` are estimates from the structure alone, for a first look. `CLOGP`, `LOGS`, `BP` and `MP` add up the atoms or groups of one compound, so they give #N/A for a structure of more than one molecule or ion (a salt drawn as its ions, or a mixture). Where no rule covers the structure, or the estimate falls outside its method's range (`LOGS` above 55 mol/L, the molarity of water itself, as for long polyols, salts and oligosaccharides), they give #N/A. For measured values, use the Compound data type or the Knowledge Base.
+`LOGS`, `PKA`, `PKAH`, `BP` and `MP` are estimates from the structure alone, for a first look. `CLOGP`, `LOGS`, `BP` and `MP` add up the atoms or groups of one compound, so they give #N/A for a structure of more than one molecule or ion (a salt drawn as its ions, or with a bond from Na, K or another alkali or alkaline earth metal to O, N, S or a halogen, or a mixture); `CLOGP` and `LOGS` also for a lone ion such as Na⁺. Where no rule covers the structure, or the estimate falls outside its method's range (`LOGS` above 55 mol/L, the molarity of water itself, as for long polyols, salts and oligosaccharides), they give #N/A. For measured values, use the Compound data type or the Knowledge Base.
 
 ## Formatting
 

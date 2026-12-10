@@ -1,7 +1,7 @@
 // Where OH, NH and SH protons usually appear. Their shifts move with concentration, water, temperature
 // and hydrogen bonding, so the panel does not predict them; Check Data uses these ranges to match
-// a measured OH/NH/SH peak to its group. Usual textbook ranges (Pretsch et al., Structure
-// Determination of Organic Compounds; Silverstein et al., Spectrometric Identification of Organic Compounds).
+// a measured OH/NH/SH peak to its group. Usual textbook ranges (Structure Determination of Organic
+// Compounds; Spectrometric Identification of Organic Compounds).
 
 import type { JGraph } from './coupling';
 

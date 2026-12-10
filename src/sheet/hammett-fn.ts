@@ -1,14 +1,16 @@
 // HAMMETT(B2, "sigma", "wavy"): a Hammett constant of the groups on a structure's benzene ring,
 // counted from its reference position: an attachment point drawn on the structure ("wavy",
 // "star", or a numbered diamond's number), or a core in SMILES with * where the group changes
-// (src/chem/hammett-match.ts). Values from Hansch, Leo and Taft, Chem. Rev. 1991, 91, 165,
+// (src/chem/hammett-match.ts). Values from "A Survey of Hammett Substituent Constants and Resonance
+// and Field Parameters", Chem. Rev. 1991, 91, 165,
 // Tables I and V (src/kb/hammett.ts). Several groups add up (Σσ, ΣF, ΣR), as Hammett's additivity has it.
 //
 // What can be asked for:
 //   "sigma" (σ)   σm for a meta group, σp for a para one (ortho: blank, or σp with "ortho=sp")
 //   "sm", "sp"    σm or σp whatever the position
-//   "sp+", "sp-"  σp⁺ or σp⁻ (Hansch, Leo and Taft's Table V), whatever the position
-//   "F", "R"      the field and resonance parameters (Swain–Lupton, as modified by Hansch et al.)
+//   "sp+", "sp-"  σp⁺ or σp⁻ (that survey's Table V), whatever the position
+//   "F", "R"      the field and resonance parameters (the split of J. Am. Chem. Soc. 1968, 90, 4328,
+//                 as modified in that survey)
 //   "group"       the group as chemists write it (OCH3, NO2), H for none
 
 import { H_ROW, type HammettResult, type HammettSite } from '../chem/hammett-match';

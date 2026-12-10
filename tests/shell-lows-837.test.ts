@@ -478,7 +478,8 @@ describe('Recover Unsaved Work ▸ a stopped session whose list can’t be read'
   };
   it('keeps its copies', async () => {
     const { store, r } = setUp(true);
-    expect(await r.leftOver(7)).toEqual([]);
+    // (and offers them, made up from its folder: batch 984)
+    expect((await r.leftOver(7)).map((s) => s.tabs.map((t) => t.file))).toEqual([['tab-1.cdxml']]);
     expect(store.files.has('recovery/old-1/tab-1.cdxml')).toBe(true);
   });
   it('keeps its copies when the folder can’t be listed, and goes by its newest copy’s time', async () => {
@@ -496,7 +497,7 @@ describe('Recover Unsaved Work ▸ a stopped session whose list can’t be read'
     const oldFolder: KeepStore = { ...mem, list: async (k) => (await mem.list(k)).map((f) => (f.folder ? { ...f, modified: now - 30 * day } : f)) };
     const r2 = new Recovery(oldFolder, 'me', () => now);
     r2.oneCopy = true;
-    expect(await r2.leftOver(7)).toEqual([]);
+    expect((await r2.leftOver(7)).length).toBe(1);
     expect(mem.files.has('recovery/old-1/tab-1.cdxml')).toBe(true);
   });
   it('removes it when nothing but the list is there, or it is older than the days copies are kept', async () => {

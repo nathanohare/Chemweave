@@ -164,7 +164,7 @@ describe('links with spaces or control characters before their scheme', () => {
 describe('Add to Compound Library (Chemistry menu)', () => {
   it('takes the file and the structures before waiting for the library to load', () => {
     const b = body('async function addToCompoundLibrary(');
-    const tab = b.indexOf('const t = ws.mainOf(ws.active);'), read = b.indexOf('selectedForLibrary()'), wait = b.indexOf('await useLibrary()');
+    const tab = b.indexOf('const t = ws.mainOf(focusTab());'), read = b.indexOf('selectedForLibrary()'), wait = b.indexOf('await useLibrary()');
     expect(tab).toBeGreaterThan(-1);
     expect(read).toBeGreaterThan(-1);
     expect(tab).toBeLessThan(wait);

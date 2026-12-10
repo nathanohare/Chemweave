@@ -5,7 +5,7 @@
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
 import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
-import { joback, esolLogS, vapourPressure, fishtine, henryConstant, pieceCount, type JobackResult } from './analysis';
+import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
 
@@ -38,8 +38,8 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     try { jb = joback(json); } catch { jb = null; }
     try { pka = estimatePka(json); } catch { pka = []; }
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
-    // (logP and ESOL are for one compound, as Joback is: none for a salt or a mixture)
-    const one = pieceCount(parsed) <= 1;
+    // (logP and ESOL are for one compound, as Joback is: none for a salt, a mixture or a lone ion)
+    const one = oneCompound(parsed);
     return {
       formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: one ? d.CrippenClogP : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
@@ -205,8 +205,8 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   }
   // (logP, molar refractivity, ESOL and the density estimate add up one compound's atoms or
   // groups, as Joback does: none for a salt's ions or a mixture drawn as one structure, whose sum
-  // is no real compound)
-  const one = pieceCount(parsedJson) <= 1;
+  // is no real compound, nor for a lone ion such as Na+)
+  const one = oneCompound(parsedJson);
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
   const vp = jb.tb === null ? null : vapourPressure(jb.tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];

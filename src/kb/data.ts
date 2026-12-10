@@ -1,6 +1,6 @@
 // The Knowledge Base's built-in tables. Only facts the program may carry: physical
-// constants and pKa values from public-domain records (compounds.ts), solvent properties (Murov's
-// Table 1, solvents.ts), which solvents mix and acid strengths (lab-tables.ts), pKa values, Hammett
+// constants and pKa values from public-domain records (compounds.ts), solvent properties (Table 1
+// of Properties of Solvents Used in Organic Chemistry, solvents.ts), which solvents mix and acid strengths (lab-tables.ts), pKa values, Hammett
 // constants, inorganic tables (inorganic.ts) and the glossary. Larger published tables (trace impurities in each solvent) are
 // imported by the user from their own copy and kept on their computer; see tables.ts parseUserTable.
 

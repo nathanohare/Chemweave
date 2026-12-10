@@ -47,7 +47,9 @@ function sourceHash(src: string): string {
 
 /** The pictures loaded for tracing, by their source, each with its digest, made once (a document's
  *  pictures are drawn often while tracing). */
-const loaded = new Map<string, { img: HTMLImageElement; hash: string }>();
+const loaded = new Map<string, { img: HTMLImageElement; hash: string; ready: Set<() => void> }>();
+/** How long a picture that couldn't be loaded stays as it is before it is tried again. */
+const RETRY_MS = 60_000;
 /** The tracings made, by the picture's digest, the crop, the look and the size. */
 const made = new Map<string, HTMLCanvasElement>();
 
@@ -63,9 +65,18 @@ export function traceImage(src: string, crop: { l: number; t: number; r: number;
     const show = showableSrc(src);
     if (!show) return null;
     const im = new Image();
-    im.onload = () => ready();
+    const e = { img: im, hash: sourceHash(src), ready: new Set<() => void>() };
+    // (one load callback per picture: it calls each redraw asked for while the picture decoded
+    // once, however many times each was asked for (every window of the document showing it
+    // redraws), then lets them go)
+    const call = () => { const all = [...e.ready]; e.ready.clear(); for (const f of all) f(); };
+    im.onload = call;
+    // (a picture that can't be shown calls them too, as a picture's failed load does elsewhere
+    // (render/images.ts), so they draw what stands in for it; kept as broken, it isn't loaded again
+    // at every redraw, only once a while has passed)
+    im.onerror = () => { call(); setTimeout(() => { if (loaded.get(src) === e) loaded.delete(src); }, RETRY_MS); };
     im.src = show;
-    entry = { img: im, hash: sourceHash(src) };
+    entry = e;
     loaded.set(src, entry);
     if (loaded.size > 24) loaded.delete(loaded.keys().next().value!);
   }
@@ -74,7 +85,7 @@ export function traceImage(src: string, crop: { l: number; t: number; r: number;
   const have = made.get(key);
   if (have) return have;
   const img = entry.img;
-  if (!img.complete || !img.naturalWidth) { if (img.complete) return null; img.addEventListener('load', () => ready(), { once: true }); return null; }
+  if (!img.complete || !img.naturalWidth) { if (!img.complete) entry.ready.add(ready); return null; }
   const out = document.createElement('canvas');
   out.width = W;
   out.height = H;

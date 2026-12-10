@@ -12,6 +12,7 @@ import {
   type FAtom, type FBond, type FMol, type FScene,
 } from '../src/io/chem-formats';
 import { readCdxml, skippedText } from '../src/io/cdxml';
+import { drawingCounts } from '../src/workspace';
 import { ACS_1996 } from '../src/style';
 import { toMolfile } from '../src/chem/molfile';
 import { labelSmiles } from '../src/chem/expand';
@@ -770,7 +771,7 @@ describe('The list of what a ChemDraw file has that is not shown yet', () => {
     const stats = { atoms: 2, bonds: 1, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: 0, buildMs: 0, notes: ['A variable attachment is shown at the middle of its atoms.'] };
     const openText = await mainFunction<(t: string, n: string) => unknown>('openText', {
       performance, readCdxml: () => ({ doc: {}, stats }), doc: { loadFrom: () => {} }, editor: { clearSelection: () => {}, fit: () => {}, frame: () => {} },
-      renderer: { lastSceneMs: 0 }, skippedText, flash: (m: string) => flashes.push(m), updatePanels: () => {}, window: {}, lastStats: null, lastOpen: '',
+      renderer: { lastSceneMs: 0 }, skippedText, drawingCounts, flash: (m: string) => flashes.push(m), updatePanels: () => {}, window: {}, lastStats: null, lastOpen: '',
     });
     openText('', 'test.cdxml');
     expect(flashes.join(' ')).toContain('A variable attachment is shown at the middle of its atoms.');

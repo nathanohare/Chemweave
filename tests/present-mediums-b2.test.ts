@@ -73,7 +73,7 @@ describe('a drawing box over a presentation', () => {
   });
   it('lends the slide\'s edit hooks while it is open', () => {
     const open = fn('function editCellStructure(');
-    const lend = open.indexOf('if (area || ws.active.deck) {');
+    const lend = open.indexOf('if (boxLendsTab({ area: !!area, deck: !!owner.deck, boxed })) {');
     expect(lend).toBeGreaterThan(0);
     expect(open.indexOf('doc.onCommit = doc.onAmend = doc.onDrop = null;', lend)).toBeLessThan(open.indexOf('if (area) {', lend));
     // and gives them back whatever the box was

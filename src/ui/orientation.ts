@@ -5,6 +5,7 @@
 
 import type { Rect } from '../geom';
 import { motionMs } from './motion';
+import { dragPress } from './drag-press';
 import {
   type OrientPrefs, type EdgeMark, NAV_SIZES, GRID_SPACING, GRID_ALPHA, TINT_ALPHA,
   gridStep, seenRect, inside, union, fitInto, edgeMarks,
@@ -118,7 +119,7 @@ export class Navigator {
     this.el = document.createElement('div');
     this.el.className = 'navigator';
     this.el.hidden = true;
-    this.el.title = 'Document Map: click or drag to move around the drawing; double-click to fit it all in the window (Settings ▸ Navigation)';
+    this.el.title = 'Document Map: click or drag to move around the drawing; double-click to fit it all in the window (Edit ▸ Settings ▸ Canvas Page and Navigation)';
     this.canvas = document.createElement('canvas');
     this.el.append(this.canvas);
     host.append(this.el);
@@ -215,7 +216,8 @@ export class Navigator {
   }
 
   private down(e: PointerEvent): void {
-    if (e.button !== 0) return;
+    // (the main button only, and not Control-click on a Mac, that system's right-click)
+    if (!dragPress(e)) return;
     e.preventDefault();
     e.stopPropagation();
     this.el.setPointerCapture(e.pointerId);

@@ -26,7 +26,7 @@ export interface PictureFormatOptions {
 export interface PictureFormatResult {
   fx?: PictureFx;
   crop?: Crop;
-  /** The shown size's new width over height, when cropping to proportions changed it. */
+  /** The shown size's new width over height, when cropping to proportions changed it (or proportions were chosen that the shown size doesn't have). */
   aspect?: number;
 }
 
@@ -349,7 +349,10 @@ export function pictureFormat(o: PictureFormatOptions): Promise<PictureFormatRes
       e.preventDefault();
       const tidy = tidyFx(fx);
       const changedCrop = JSON.stringify(crop) !== JSON.stringify(o.crop ?? { l: 0, t: 0, r: 0, b: 0 });
-      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...(changedCrop && aspect ? { aspect } : {}) });
+      // proportions chosen also give the shown size its shape when the crop needs no change (a
+      // stretched picture whose own proportions were chosen), as the preview shows it
+      const reshaped = !!ratio.value && !!aspect && Math.abs(aspect / Math.max(1e-6, o.w / Math.max(1e-6, o.h)) - 1) > 0.001;
+      done({ fx: tidy, ...(changedCrop ? { crop } : {}), ...((changedCrop || reshaped) && aspect ? { aspect } : {}) });
     });
     d.addEventListener('close', () => done(null));
     document.body.append(d);

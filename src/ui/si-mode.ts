@@ -3154,7 +3154,12 @@ export class SiMode {
       rows.push(row);
       list.append(row);
     });
-    if (!p.references.length) card.append(el('p', 'muted si-note', 'No references yet: References ▸ Add by DOI, or From My Library.'));
+    if (!p.references.length) {
+      // (how to add one is behind an "i", not a line of its own)
+      const none = el('p', 'muted si-note', 'No references.');
+      addInfo(none, 'Use References ▸ Add by DOI, or From My Library, to add one.');
+      card.append(none);
+    }
     card.append(list);
     out.append(card);
     void p.referenceUses().then((uses) => {

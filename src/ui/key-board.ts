@@ -230,9 +230,9 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       el.classList.add('kb-modkey');
       const held = (b.key === 'Shift' && state.shift) || (b.key === 'Control' && state.ctrl) || (b.key === 'Alt' && state.alt);
       el.classList.toggle('on', held);
-      if (b.key === 'Shift') el.addEventListener('click', () => { state.shift = !state.shift; draw(); });
-      else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; draw(); });
-      else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; draw(); });
+      if (b.key === 'Shift') el.addEventListener('click', () => { state.shift = !state.shift; state.picked = null; draw(); });
+      else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; state.picked = null; draw(); });
+      else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; state.picked = null; draw(); });
       else el.disabled = true;
     } else {
       const action = keymap.lookup(state.ctx, chord);

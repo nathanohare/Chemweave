@@ -20,6 +20,7 @@ import {
 import { dataUrl, imageSize, pictureMime } from '../render/images';
 import { addInfo } from './info-tip';
 import { textHeightOf, textWidthOf } from '../si/page-setup';
+import { dragPress } from './drag-press';
 
 export interface SiSpectraHost {
   project: SiProject;
@@ -484,7 +485,7 @@ export class SiSpectraPage {
 
     // moving and resizing
     box.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0) return;
+      if (!dragPress(ev)) return;
       ev.preventDefault();
       const x0 = ev.clientX, y0 = ev.clientY;
       const corner = (ev.target as HTMLElement).dataset.corner;

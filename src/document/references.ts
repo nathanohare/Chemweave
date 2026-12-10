@@ -13,6 +13,7 @@ import type { TextRun } from '../model';
 import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { RefLink } from './live-cites';
 import { after } from '../regex-behind';
+import { charOfNumber } from '../text/char-number';
 
 export type RefType = 'article' | 'book' | 'chapter' | 'thesis' | 'web' | 'misc';
 
@@ -214,8 +215,9 @@ function stripTags(text: string): string {
   let bare = text;
   for (let was = ''; was !== bare;) { was = bare; bare = bare.replace(/<[^<>]*>/g, ''); }
   return bare
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    // (a number with no character, past the last one Unicode has, U+10FFFF, NUL or a surrogate half, is left as written)
+    .replace(/&#x([0-9a-f]+);/gi, (m: string, h: string) => charOfNumber(parseInt(h, 16)) ?? m)
+    .replace(/&#(\d+);/g, (m: string, d: string) => charOfNumber(Number(d)) ?? m)
     .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ').trim();
 }

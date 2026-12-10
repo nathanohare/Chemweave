@@ -260,6 +260,11 @@ describe('Join keeps what names the atom that goes', () => {
 });
 
 describe('Torsional energy chart names from older files', () => {
+  let asOlderTorsionFile: (cdxml: string) => string;
+  beforeAll(async () => {
+    const at = './torsion-named';
+    ({ asOlderTorsionFile } = await import(/* @vite-ignore */ at) as typeof import('./torsion-named'));
+  });
   const torsion = { a: 0, d: 0 } as never;
   /** A drawing with a chart called `name`, saved and opened again. */
   const reopened = (name: string, extra: object = {}) => {
@@ -268,7 +273,8 @@ describe('Torsional energy chart names from older files', () => {
       doc.addShape({ kind: 'geo', geo: 'rect', x1: 0, y1: 0, x2: 10, y2: 10, torsion, name, ...extra });
       doc.addShape({ kind: 'rect', x1: 20, y1: 0, x2: 30, y2: 10, name: 'Torsional energy diagram' });
     });
-    return readCdxml(writeCdxml(doc)).doc;
+    // (as a version from before charts were named so wrote it: without the mark that says the name is as chosen)
+    return readCdxml(asOlderTorsionFile(writeCdxml(doc))).doc;
   };
   const names = (d: Doc) => [...d.shapes.values()].map((s) => [!!s.torsion, s.name]);
 

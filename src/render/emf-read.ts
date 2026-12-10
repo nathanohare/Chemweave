@@ -145,6 +145,9 @@ export function decodeDib(bmi: Uint8Array, bits: Uint8Array, alpha = false): Bit
   }
   if (comp === 4) return { kind: 'file', mime: 'image/jpeg', bytes: bits };
   if (comp === 5) return { kind: 'file', mime: 'image/png', bytes: bits };
+  // (only the bit depths a DIB has, [MS-WMF] 2.1.1.3: a damaged 0 makes every row 0 bytes long,
+  // so the size check passes on no pixel data and a huge picture is made of nothing)
+  if (![1, 4, 8, 16, 24, 32].includes(bpp)) return null;
   if (w <= 0 || h === 0 || w * Math.abs(h) > 64e6 || (comp !== 0 && comp !== 3)) return null;
   const topDown = h < 0;
   h = Math.abs(h);

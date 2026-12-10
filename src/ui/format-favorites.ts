@@ -28,7 +28,7 @@ export function favoriteSummary(look: ObjectLook): string {
     else if (s.filled) parts.push('fill');
     if (s.pattern) parts.push('pattern');
     if (s.transparency) parts.push(`${Math.round(s.transparency * 100)}% transparent`);
-    if (s.lineWidth === 0) parts.push('no outline'); else parts.push(s.dashed ? 'dashed line' : 'line');
+    if (s.lineWidth === 0) parts.push('no outline'); else parts.push(s.dotted ? 'dotted line' : s.dashed ? 'dashed line' : 'line');
     if (s.shadow) parts.push('shadow');
     if (s.glow || s.softEdge || s.bevel || s.reflection) parts.push('effects');
   }

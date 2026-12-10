@@ -39,6 +39,7 @@ import { qmBonds, skeletonMolfile } from '../chem/qm-bonds';
 import type { Contents } from '../model';
 import { popupMenu } from './popup-menu';
 import { RichField } from './rich-field';
+import { nameFromField } from './rich-names';
 import { ask } from './ask';
 import { bindSizeInputs } from './size-units';
 import { isCellBlock } from './paste-cells';
@@ -95,8 +96,16 @@ export function splitPasteLine(ln: string): string[] {
 const UNIT_TEXT: Record<string, RegExp> = {
   'kcal/mol': /kcal\s*(\/\s*mol|mol\s*(\^?[-−–]1|⁻¹))$/i,
   'kJ/mol': /kJ\s*(\/\s*mol|mol\s*(\^?[-−–]1|⁻¹))$/i,
-  eV: /eV$/,
+  // (units the window doesn't offer, as a computed energy is often written: converted when the unit changes;
+  // meV before eV, which it ends with. meV is read only as written, so that MeV is never read as meV;
+  // eV and the hartree in any case: "EV", "Hartree", "E_h", "Eₕ". A bare "kJ" or "kcal" is left unread)
+  meV: /meV$/,
+  eV: /eV$/i,
+  Eh: /(E[_ ]?[hₕ]|hartrees?)$/i,
 };
+
+/** Each unit's amount in one hartree (CODATA 2018), the window's own and the others it reads. */
+const PER_HARTREE: Record<string, number> = { ...HARTREE, meV: HARTREE.eV * 1000, Eh: 1 };
 
 /**
  * The number part of a value as typed: without a footnote mark after it (*, ‡, †) or one of the
@@ -122,7 +131,7 @@ export function convertTypedUnit(t: string, to: string): string | null {
   const bare = numberText(t);
   if (!bare?.unit || bare.unit === to) return null;
   const v = energyNumber(t);
-  const from = HARTREE[bare.unit], toK = HARTREE[to];
+  const from = PER_HARTREE[bare.unit], toK = PER_HARTREE[to];
   if (v === null || !from || !toK) return null;
   // (Number drops the zeros toPrecision leaves, and writes 0.0000123 as 0.0000123, not 1.23e-5)
   const n = Number((v * (toK / from)).toPrecision(6));
@@ -394,9 +403,7 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     const nameOf = (el: Element | null, was: { label: string; rich?: LabelPart[] }): { label: string; rich?: LabelPart[] } => {
       const f = el ? fields.get(el) : undefined;
       if (!f) return was;
-      const parts = f.parts().map((p) => ({ ...p }));
-      if (parts.length) { parts[0].text = parts[0].text.replace(/^\s+/, ''); parts[parts.length - 1].text = parts[parts.length - 1].text.replace(/\s+$/, ''); }
-      return labelFromParts(parts.filter((p) => p.text));
+      return nameFromField(f);
     };
 
     bar.addEventListener('mousedown', (e) => { if ((e.target as HTMLElement).closest('button')) e.preventDefault(); });

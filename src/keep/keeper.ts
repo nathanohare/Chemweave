@@ -382,7 +382,9 @@ export class Keeper {
         if (st ? st.size > 0 : await this.mayBeThere(ref)) failed = 'the file couldn’t be read';
       }
       if (failed !== null && !(await this.overwriteUnkept(tab, name, how, failed))) return 'stop';
-      if (failed === null && !(was && was.length)) this.versions.saw(key);
+      // (Save Anyway is the answer for this session: later saves, AutoSave's too, don't ask again,
+      // and a file too big to read for a copy is AutoSaved once it has been saved by hand)
+      if (failed !== null || !(was && was.length)) this.versions.saw(key);
     }
     // the file is being written from here until written(): not "changed on disk"
     this.writing.set(tab.id, (this.writing.get(tab.id) ?? 0) + 1);
@@ -577,7 +579,7 @@ export class Keeper {
       return false;
     }
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
-    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still });
+    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
     return !!n;
   }
 
@@ -678,7 +680,8 @@ export class Keeper {
       this.conflicts.set(t.id, there);
       if (there && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
-          { label: 'Open a Copy', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
+          // (opened by its path, as File ▸ Open does: stamped before it is read, so a change OneDrive writes meanwhile is seen at a save)
+          { label: 'Open a Copy', run: () => void this.ws.openPath(copy).catch((e: unknown) => this.host.flash(`Could not open ${baseName(copy)}: ${e instanceof Error ? e.message : String(e)}`)), main: true },
           { label: 'Dismiss', run: () => {} },
         ]);
       }
@@ -886,8 +889,10 @@ export class Keeper {
       this.host.flash(`The version wasn’t restored: what ${tab.name} has now couldn’t be kept as a version first (${e instanceof Error ? e.message : String(e)}). Save it, or save a copy with Save As, and try again.`, 10000);
       return false;
     }
-    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab });
-    if (t) this.host.flash(`Restored the version from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
+    // (`behind`: another tab brought to the front while the version was read and the tab's contents
+    // kept stays in front; the restored tab takes its place behind it, and the message names it)
+    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab, behind: true });
+    if (t) this.host.flash(`Restored ${t === this.ws.active ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }
 

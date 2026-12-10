@@ -9,6 +9,7 @@ import { DECORS, type Decor } from '../deck/deck';
 import { SLIDE_TEMPLATES, applyTemplate, type SlideTemplate } from '../deck/templates';
 import { paintTemplate } from './slide-templates';
 import { foldIntoInfo } from './info-tip';
+import { markDialogChanged } from './outside-click';
 
 /** Change a theme; resolves with it as changed, or null when cancelled. `title` heads the window. */
 export function editTheme(t: SlideTemplate, master: Master, size: SlideSize, title = 'Edit Theme', mine: SlideTemplate[] = []): Promise<SlideTemplate | null> {
@@ -135,6 +136,9 @@ export function editTheme(t: SlideTemplate, master: Master, size: SlideSize, tit
       if (x.titleSlide) { tsBg.value = x.titleSlide.background; tsTitle.value = x.titleSlide.titleColor; tsText.value = x.titleSlide.textColor; }
       tsHad = x.titleSlide; tsHadBg = tsBg.value;
       base.value = '';
+      // (the boxes were filled here, not typed in, and the list is blank again: say so, so a click
+      // outside asks before the edits are lost)
+      markDialogChanged(d);
       repaint();
     });
 

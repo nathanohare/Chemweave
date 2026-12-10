@@ -77,12 +77,12 @@ const DEUTERATED_NAMES = 'DMSO|DMF|acetone|THF|toluene|benzene|methanol|MeOH|MeO
   + 'dichloromethane|chloroform|dioxane|cyclohexane|nitromethane';
 const NAMES_ANY_CASE = DEUTERATED_NAMES.split('|').map(anyCase).join('|');
 // "DMSO-d6", "methanol-d4", "chloroform-d" (no digits): group 1 the name, group 2 the digits
-// (no digits only for chloroform-d)
-const CHLOROFORM_D = /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM]-d$/;
-const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})-d(\\d+|)(?![A-Za-z0-9])`, 'g'),
+// (no digits only for chloroform-d); the hyphen may be Word's non-breaking hyphen (U+2011) or U+2010
+const CHLOROFORM_D = /[cC][hH][lL][oO][rR][oO][fF][oO][rR][mM][-\u2010\u2011]d$/;
+const DEUTERATED = guarded(new RegExp(`\\b(${NAMES_ANY_CASE})[-\u2010\u2011]d(\\d+|)(?![A-Za-z0-9])`, 'g'),
   (m) => m[2] !== '' || CHLOROFORM_D.test(m[0]));
 // the same the other way round: "d6-DMSO"
-const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)-(?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
+const DEUTERATED_PREFIX = notAfter(new RegExp(`d(\\d+)[-\u2010\u2011](?=(?:${NAMES_ANY_CASE})\\b)`, 'g'), /[A-Za-z0-9]/);
 export const SOLVENT_FORMULAS = ['CDCl3', 'CD2Cl2', 'CD3OD', 'CD3CN', 'C6D6', 'D2O', 'CD3SOCD3'];
 // a nucleus only before "NMR" or a decoupling brace, so integrations ("2H") are left alone
 const NUCLEUS = notAfter(/(\d{1,3})(H|C|F|P|B|N|Si|Se|Sn|Pt|Li|O|Al)(?=\s*NMR\b|\{|\})/g, /[A-Za-z0-9]/);
@@ -251,6 +251,9 @@ export const ISSUE_MESSAGES: Record<IssueKind, string> = {
   nucleus: 'Nucleus before “NMR” not superscripted',
 };
 
+/** A deuterated solvent written as a formula (CDCl3, D2O): only its digits go down, its D stays upright. */
+export const SOLVENT_FORMULA_MESSAGE = 'Deuterated solvent without subscripts';
+
 const SUB_DIGITS = '₀₁₂₃₄₅₆₇₈₉';
 const SUP_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 const subDigits = (s: string) => s.replace(/\d/g, (d) => SUB_DIGITS[Number(d)]);
@@ -265,12 +268,12 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
   for (const m of text.matchAll(URL)) skip.fill(1, m.index!, m.index! + m[0].length);
   const taken = new Uint8Array(text.length);
   const found: Issue[] = [];
-  const add = (kind: IssueKind, start: number, end: number, fixed: string, edits: FixEdit[]) => {
+  const add = (kind: IssueKind, start: number, end: number, fixed: string, edits: FixEdit[], message = ISSUE_MESSAGES[kind]) => {
     if (rules && rules[kind] === false) return;
     if (!edits.length || skip.subarray(start, end).some((x) => x) || leave.has(text.slice(start, end).toLowerCase())) return;
     if (taken.subarray(start, end).some((x) => x)) return;
     taken.fill(1, start, end);
-    found.push({ kind, start, end, message: ISSUE_MESSAGES[kind], fixed, edits });
+    found.push({ kind, start, end, message, fixed, edits });
   };
   for (const m of text.matchAll(DEUTERATED)) {
     const s2 = m.index! + m[1].length + 2;
@@ -281,7 +284,15 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
     if (done) continue;
     const edits: FixEdit[] = [{ start: d, end: d + 1, italic: true }];
     if (m[2]) edits.push({ start: s2, end: e2, pos: 'sub' });
-    add('solvent', m.index!, m.index! + m[0].length, `${m[1]}-d${subDigits(m[2])}`, edits);
+    add('solvent', m.index!, m.index! + m[0].length, `${m[1]}${text[d - 1]}d${subDigits(m[2])}`, edits);
+  }
+  // the same written the other way round, "d6-DMSO" (as typingFormats formats it)
+  for (const m of text.matchAll(DEUTERATED_PREFIX)) {
+    const nameEnd = m.index! + m[0].length + (/^[A-Za-z]+/.exec(text.slice(m.index! + m[0].length))?.[0].length ?? 0);
+    const edits: FixEdit[] = [];
+    if (!look(m.index!).italic) edits.push({ start: m.index!, end: m.index! + 1, italic: true });
+    for (let i = m.index! + 1; i <= m.index! + m[1].length; i++) if (look(i).pos !== 'sub') edits.push({ start: i, end: i + 1, pos: 'sub' });
+    add('solvent', m.index!, nameEnd, `d${subDigits(m[1])}${text.slice(m.index! + m[0].length - 1, nameEnd)}`, edits);
   }
   for (const m of formulaMatches(text, leave)) {
     // an ion's charge written after its formula (SO42−, Cr2O72-, B12H122-): the charge's digit and sign are raised, the digits before it are the count (the IUPAC rule of charge-digits.ts); a hyphen a name goes on after (C6H12-based) is no charge
@@ -296,7 +307,8 @@ export function findIssues(text: string, look: (i: number) => CharLook, leave: R
     }
     if (charge.has(m.end)) { fixed += text[m.end] === '+' ? '⁺' : '⁻'; if (look(m.end).pos !== 'sup') todo.push({ start: m.end, end: m.end + 1, pos: 'sup' }); }
     if (!todo.length) continue;
-    add(SOLVENT_FORMULAS.includes(m.text) ? 'solvent' : 'formula', m.start, charge.has(m.end) ? m.end + 1 : m.end, fixed, todo);
+    if (SOLVENT_FORMULAS.includes(m.text)) add('solvent', m.start, charge.has(m.end) ? m.end + 1 : m.end, fixed, todo, SOLVENT_FORMULA_MESSAGE);
+    else add('formula', m.start, charge.has(m.end) ? m.end + 1 : m.end, fixed, todo);
   }
   for (const m of text.matchAll(NUCLEUS)) {
     const todo: FixEdit[] = [];

@@ -354,6 +354,9 @@ function benchText(k: string, x: BenchValue, prefs: AnalysisPrefs): string {
   return tempText(x.v, prefs.units.temp);
 }
 
+/** Why the estimates worked out from the drawn structure are not given for one with a numbered repeat group counted unit by unit. */
+export const COUNTS_ONLY_WHY = 'Not estimated: this structure has a numbered repeat group counted unit by unit, so logP, polar surface area, H-bond counts, solubility, pKa and the other estimates would be for one unit, not the whole structure. The formula and masses are the whole structure\'s.';
+
 /** A property as a row of its own: its value (HTML) and the note behind its name; null when the structure has none. */
 function propertyCell(key: string, r: FragmentResult): { value: string; plain: string; title: string } | null {
   const p = r.props;
@@ -514,7 +517,9 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         if (core) return '';
         const x = propertyCell(key, r);
         const label = key === 'pka' ? 'p<i>K</i><sub>a</sub> (most acidic)' : key === 'pkah' ? 'p<i>K</i><sub>aH</sub> (most basic)' : esc(ROW_NAMES[key]);
-        return row(label, x ? x.value : '<span class="muted">—</span>', '', x?.title ?? '');
+        // (a repeat group counted unit by unit: the dash says why, as the Properties section does)
+        const why = !x && p?.countsOnly ? COUNTS_ONLY_WHY : '';
+        return row(label, x ? x.value : `<span class="muted"${why ? ` title="${esc(why)}"` : ''}>—</span>`, '', x?.title ?? why);
       }
       default: {
         const c = calcOf(prefs, key);
@@ -522,7 +527,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
         const parts = calcParts(c, r, bench);
         const why0 = parts.length ? '' : calcEmptyWhy(c, r, bench);
         const why = why0.charAt(0).toUpperCase() + why0.slice(1);
-        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Settings ▸ Analysis)');
+        return row(esc(calcName(c)), parts.length ? `<b>${parts.map(esc).join('</b> · <b>')}</b>` : `<span class="muted" title="${esc(why)}">—</span>`, '', 'Lab calculation (Edit ▸ Settings ▸ Analysis)');
       }
     }
   };
@@ -544,7 +549,7 @@ export function analysisHtml(r: FragmentResult, i: number, adductText: string, e
       ${patternSvg(top)}
       <table class="iso-table">${top.map((q) => `<tr><td>${q.mz.toFixed(4)}</td><td>${q.rel.toFixed(1)}%</td></tr>`).join('')}</table></details>`);
       }
-      case 'props': return !core && p && !p.countsOnly ? wrap(propsHtml(r, p)) : '';
+      case 'props': return !core && p ? wrap(p.countsOnly ? `<p class="muted small">${esc(COUNTS_ONLY_WHY)}</p>` : propsHtml(r, p)) : '';
       case 'pubchem': return !core && extras.pubchem ? wrap(extras.pubchem) : '';
       // (the NMR section is put here when it is made)
       case 'nmr': return wrap('<div class="an-nmr-slot"></div>');

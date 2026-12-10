@@ -309,7 +309,7 @@ export const FIGURE_TOOLS: FigureTool[] = [
   {
     name: 'save_drawing',
     title: 'Save a drawing in another format',
-    description: `Save a drawing (one drawing of a file) in any format the app's Save As and Export write: ${OUT_FORMATS.map((f) => `${f.format} (${f.about})`).join('; ')}. "v3000" writes molfiles, SD and RXN files as V3000 even when V2000 could hold them (each SD record keeps its name and data fields); "chemdraw_objects" saves structures in PowerPoint and Word files as ChemDraw objects (double-click to open in ChemDraw) instead of pictures, as Settings ▸ General can.`,
+    description: `Save a drawing (one drawing of a file) in any format the app's Save As and Export write: ${OUT_FORMATS.map((f) => `${f.format} (${f.about})`).join('; ')}. "v3000" writes molfiles, SD and RXN files as V3000 even when V2000 could hold them (each SD record keeps its name and data fields); "chemdraw_objects" saves structures in PowerPoint and Word files as ChemDraw objects (double-click to open in ChemDraw) instead of pictures, as Edit ▸ Settings ▸ Documents, Sheets and Export can.`,
     inputSchema: {
       type: 'object',
       properties: {

@@ -48,6 +48,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 // The rules
 
 /** Words the style guide replaces, with the rule and the word to use instead. Case-insensitive. */
+/**
+ * The pages of Edit ▸ Settings, as the Settings window names them: the titles of SETTINGS_PAGES in
+ * src/main.ts and APPS_PAGE_TITLE in src/ui/file-types-page.ts (kept in step by hand; a test checks).
+ */
+export const SETTINGS_PAGE_NAMES = ['General', 'Typing and Proofing', 'Keyboard Shortcuts', 'Appearance and Colors', 'Ribbon, Toolboxes and Bars',
+  'Canvas Page and Navigation', 'Structure Drawing', 'Drawing Style', 'Schemes and Reactions', 'Newman Projections', 'Analysis', 'NMR Prediction',
+  'Documents, Sheets and Export', 'AutoSave and Recovery', 'AI and Online', 'Apps and System'];
+const SETTINGS_PAGE_USE = 'the name of a real page of Edit ▸ Settings';
+
 export const BANNED = [
   { re: /\bpicked\b/i, rule: 'S26', use: 'selected' },
   // Excel's own command "Pick From Drop-down List" keeps its name; class names such as grid-pick are not words
@@ -69,6 +78,12 @@ export const BANNED = [
   // a menu path written with ">" ("Edit > Settings > AI Model")
   // (the header menus and the ribbon tabs of each kind of file: drawing, document, slides, spreadsheet, design)
   { re: /\b(?:File|Home|Edit|View|Insert|Format|Tools|Help|Settings|Chemistry|Design|Layout|References|Review|Data|Formulas|Animations|Transitions|Slide Show|Developer|Project) > [A-Z][\w-]*/, rule: 'S70', use: 'menu paths with ▸' },
+  // a Settings page that isn't one ("Edit ▸ Settings ▸ AI Model", "Settings ▸ Page Grid"), or a real
+  // page's name with more words after it ("Settings ▸ Analysis Box"): the names are SETTINGS_PAGE_NAMES
+  // below, in the same order (tests/shell-lows-935.test.ts checks both against src/main.ts) (an SI
+  // project's own Project Settings window has pages of its own, as Windows Settings and a website's
+  // settings, "zotero.org ▸ Settings", have theirs)
+  { re: /(?<!(?:Project|Windows|\.org ▸) )\bSettings…? ▸ (?!(?:General|Typing and Proofing|Keyboard Shortcuts|Appearance and Colors|Ribbon, Toolboxes and Bars|Canvas Page and Navigation|Structure Drawing|Drawing Style|Schemes and Reactions|Newman Projections|Analysis|NMR Prediction|Documents, Sheets and Export|AutoSave and Recovery|AI and Online|Apps and System)(?![\w-]| [A-Z]))[A-Z][\w-]*(?: [A-Z][\w-]*)*/, rule: 'S70', use: SETTINGS_PAGE_USE },
 ];
 
 /** "Hotkeys" only for the ChemDraw-style one-key atom and bond keys (S82); "keyboard shortcuts" otherwise. */
@@ -497,6 +512,7 @@ export const ALLOWED = [
   { file: 'src/ui/property-dialog.ts', text: 'any adduct can be typed, such as [M+H]+', why: 'the adduct as it is typed into this box' },
   { file: 'src/ui/font-box.ts', text: 'tOGGLE cASE', why: "Office's own name for this Change Case choice (UI rule 1 wins over S64 here)." },
   { file: 'src/ui/ui-inspector.ts', text: 'Toggle Button', why: 'the standard name of a button that stays pressed in (WAI-ARIA, Fluent ToggleButton), which Inspect Element teaches; not a command name' },
+  { file: 'src/accessibility.ts', text: 'greenyellow adff2f grey 808080', why: "CSS's own color names (CSS Color 4 has grey beside gray), read from colors written in a file; never shown" },
   { file: 'src/editor/editor.ts', text: 'Hotkey', exact: true, why: 'the Undo step for a ChemDraw-style atom or bond key, which S82 calls a hotkey' },
   // Whole files (from the wording lint of 2026-11-16): search words, Excel's own help, and template text a person replaces
   { file: 'src/ui/command-search.ts', re: /./, why: 'former names and other words, so old words still find commands' },
@@ -561,9 +577,32 @@ function writeKnown(list) {
   return rows.length;
 }
 
+/** The User Guide's pages (docs/guide/*.md), whose paths into Edit ▸ Settings are checked too. */
+export function guideFiles(root = ROOT) {
+  return readdirSync(join(root, 'docs/guide')).filter((f) => f.endsWith('.md')).map((f) => `docs/guide/${f}`);
+}
+
+/** The User Guide's lines that name a Settings page that isn't one: [{ file, line, text, rule, found, use }]. */
+export function guideProblems(root = ROOT) {
+  const rule = BANNED.find((b) => b.use === SETTINGS_PAGE_USE);
+  const out = [];
+  for (const file of guideFiles(root)) {
+    readFileSync(join(root, file), 'utf8').split('\n').forEach((line, i) => {
+      // (as read: bold and italics marks taken out, "**Settings ▸ Page Grid**")
+      const text = line.replace(/\*+/g, '');
+      let rest = text;
+      for (let m = rule.re.exec(rest); m; m = rule.re.exec(rest)) {
+        out.push({ file, line: i + 1, text: text.trim(), rule: rule.rule, found: m[0], use: rule.use });
+        rest = rest.slice(m.index + m[0].length);
+      }
+    });
+  }
+  return out;
+}
+
 /** Every problem in the repository: [{ file, line, text, rule, found, use, known }]. */
 export function lintRepo(root = ROOT) {
-  const out = [];
+  const out = guideProblems(root).map((p) => ({ ...p, known: false }));
   const known = new Set(KNOWN_UI_TEXT.map((k) => keyOf(k.file, k.found, k.text)));
   for (const file of uiFiles(root)) {
     const src = readFileSync(join(root, file), 'utf8');

@@ -137,7 +137,7 @@ These came first and every later rule builds on them.
 
 ## Motion
 
-Timings live in one place: the `--m-*` variables in `src/app.css` and `src/ui/motion.ts`, which the Animations setting (Settings ▸ Preferences ▸ Interface) switches between Off, Fast and Normal.
+Timings live in one place: the `--m-*` variables in `src/app.css` and `src/ui/motion.ts`, which the Animations setting (Edit ▸ Settings ▸ Appearance and Colors) switches between Off, Fast and Normal.
 
 | # | Rule | Why |
 |---|---|---|

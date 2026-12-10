@@ -1,7 +1,7 @@
-// Reading structures from pictures, the one step File > Import > From PDF and From Picture share.
+// Reading structures from pictures, the one step File ▸ Import ▸ From PDF and From Picture share.
 // Two readers: the one on this computer (MolScribe, in a worker; its model pack downloads once,
-// in the desktop app), and the person's own AI model when they linked one (Edit > Settings > AI
-// Model). Nothing leaves the computer unless they chose the AI model for this read.
+// in the desktop app), and the person's own AI model when they linked one (Edit ▸ Settings ▸ AI
+// and Online). Nothing leaves the computer unless they chose the AI model for this read.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { RecogniseRequest, RecogniseResponse } from '../worker/recognise-worker';

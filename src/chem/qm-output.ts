@@ -46,7 +46,12 @@ export interface QmResult {
   note?: string;
 }
 
-/** Hartree in each unit the diagram offers. */
+/**
+ * Hartree in each unit the diagram offers. CODATA 2018 (the NIST Reference on Constants, Units, and
+ * Uncertainty, physics.nist.gov/cuu/Constants): 1 Eh = 27.211386245988 eV and 4.3597447222071e-18 J,
+ * which with the Avogadro constant 6.02214076e23 /mol is 2625.4996394799 kJ/mol, and over the
+ * thermochemical calorie (4.184 J) 627.5094740631 kcal/mol; here each to the figures shown.
+ */
 export const HARTREE: Record<string, number> = { 'kcal/mol': 627.509474, 'kJ/mol': 2625.499639, eV: 27.211386 };
 
 // every element (Gaussian numbers atoms past bismuth too: Po, U…); 0 and unknown numbers read as X
@@ -335,8 +340,8 @@ function gaussianJobs(text: string): string[] {
 function readGaussian(text: string, name: string): QmResult {
   const jobs = gaussianJobs(text);
   if (jobs.length < 2) return readGaussianJob(text, name);
-  // (the last job stopped early when it has no Normal termination of its own, though an earlier
-  // job's may be near the log's end; only its end is searched, as in gaussianFinished)
+  // (the last job stopped early when it has no Normal termination of its own; only its end is
+  // searched, as in gaussianFinished)
   const last = jobs[jobs.length - 1];
   return combineJobs(jobs.map((t) => readGaussianJob(t, name)), !gaussianFinished(text), !last.slice(-4000).includes('Normal termination of Gaussian'));
 }
@@ -344,15 +349,23 @@ function readGaussian(text: string, name: string): QmResult {
 /**
  * Whether a Gaussian log ran to its end: its last "Normal termination" is near the end and after
  * the last "Error termination" and the last internal job step's start ("Link1:  Proceeding to
- * internal job step number 2", as an opt freq job prints between its two steps). An earlier job's or
- * step's Normal termination can sit in the last 4000 characters when the job after it stopped early.
+ * internal job step number 2", as an opt freq job prints between its two steps) and the start of
+ * any later job's route section: an earlier job's or step's Normal termination can sit in the last
+ * 4000 characters when the job after it stopped early.
  */
 function gaussianFinished(text: string): boolean {
   // (only the last 4000 characters are searched: a log can be tens of megabytes, and nothing before
   // its last Normal termination matters)
   const tail = text.slice(-4000);
   const normal = tail.lastIndexOf('Normal termination of Gaussian');
-  return normal >= 0 && !tail.includes('Error termination', normal) && !tail.includes('Proceeding to internal job step', normal);
+  if (normal < 0 || tail.includes('Error termination', normal) || tail.includes('Proceeding to internal job step', normal)) return false;
+  // (nor a later job that started and stopped before its route was printed: each --Link1-- job's
+  // output starts with "Entering Link 1" and its "Initial command:" lines)
+  if (tail.includes('Entering Link 1', normal) || tail.includes('Initial command:', normal)) return false;
+  // (nor a job whose route section starts after it: a --Link1-- job that stopped early with no
+  // termination line, after an earlier job's Normal termination near the log's end. A route is a
+  // line starting with "#" right under a line of dashes, as gaussianJobs finds them)
+  return !/\n ?-{5,}\r?\n[ \t]*#/.test(tail.slice(normal));
 }
 
 /** A geometry's formula as a key (element counts, in symbol order), '' for no geometry. */
@@ -632,7 +645,7 @@ const pretty: Record<string, string> = {
   b3lyp: 'B3LYP', m062x: 'M06-2X', m06: 'M06', m06l: 'M06-L', wb97xd: 'ωB97X-D', wb97x: 'ωB97X', 'wb97x-d3': 'ωB97X-D3', 'wb97x-v': 'ωB97X-V', 'wb97m-v': 'ωB97M-V',
   pbe0: 'PBE0', pbe1pbe: 'PBE0', pbe: 'PBE', bp86: 'BP86', tpss: 'TPSS', tpssh: 'TPSSh', b97d: 'B97-D', b97d3: 'B97-D3', mn15: 'MN15', camb3lyp: 'CAM-B3LYP', 'cam-b3lyp': 'CAM-B3LYP',
   hf: 'HF', mp2: 'MP2', ccsd: 'CCSD', 'ccsd(t)': 'CCSD(T)', 'dlpno-ccsd(t)': 'DLPNO-CCSD(T)', r2scan: 'r²SCAN', 'r2scan-3c': 'r²SCAN-3c', b3lyp3c: 'B3LYP-3c', 'pbeh-3c': 'PBEh-3c', b2plyp: 'B2PLYP', revpbe: 'revPBE',
-  'b3lyp-d3': 'B3LYP-D3', 'b3lyp-d3bj': 'B3LYP-D3(BJ)', 'b3lyp-d4': 'B3LYP-D4', 'pbe0-d3bj': 'PBE0-D3(BJ)', 'b97-3c': 'B97-3c', 'gfn2-xtb': 'GFN2-xTB', xtb2: 'GFN2-xTB',
+  'b3lyp-d3': 'B3LYP-D3', 'b3lyp-d3bj': 'B3LYP-D3(BJ)', 'b3lyp-d4': 'B3LYP-D4', 'pbe0-d3bj': 'PBE0-D3(BJ)', 'b97-3c': 'B97-3c', 'hf-3c': 'HF-3c', 'gfn2-xtb': 'GFN2-xTB', xtb2: 'GFN2-xTB',
 };
 
 /** A functional or method as papers write it. */
@@ -755,11 +768,17 @@ function readOrca(text: string, name: string): QmResult {
   const unfinished = !/ORCA TERMINATED NORMALLY/.test(text.slice(-4000));
   const theories: string[] = [];
   // (a job that names only a new basis set, dispersion correction or solvent keeps the method before
-  // it: its level is that method with the new part, not the previous job's whole level)
+  // it: its level is that method with the new part, not the previous job's whole level. One that
+  // names a new method but no basis set, dispersion correction or solvent keeps the earlier job's,
+  // as ORCA carries every flag over; but a composite (-3c) or semiempirical method brings its own
+  // basis set and correction, and a method with a correction in its name or no DFT one (HF, MP2,
+  // coupled cluster) takes no D3 or D4 from the job before)
   const levels: OrcaLevel[] = [];
   for (const job of inputs) {
     const own = orcaLevel(job), prev = levels[levels.length - 1];
-    const now = own.method ? own : own.basis || own.disp || own.solv
+    const whole = ownBasisMethod(own.method);
+    const newMethod = (p: OrcaLevel): OrcaLevel => ({ ...own, basis: own.basis || (whole ? '' : p.basis), disp: own.disp || (whole || !takesDispersion(own.method) ? '' : p.disp), solv: own.solv || p.solv });
+    const now = own.method ? (prev ? newMethod(prev) : own) : own.basis || own.disp || own.solv
       ? (prev ? { ...prev, basis: own.basis || prev.basis, disp: own.disp || prev.disp, solv: own.solv || prev.solv } : own) : null;
     if (now) levels.push(now);
     theories.push(now ? levelText(now) : theories[theories.length - 1] || '');
@@ -794,11 +813,29 @@ export function orcaTheory(input: string[]): string {
 /** An ORCA level of theory in parts: the method, its dispersion correction, the basis set and the solvent. */
 interface OrcaLevel { method: string; disp: string; basis: string; solv: string }
 
+/**
+ * Whether a method brings its own basis set: a composite one (r²SCAN-3c, B97-3c, HF-3c) or a
+ * semiempirical or tight-binding one (GFN2-xTB, XTB, AM1, PM3, MNDO, ZINDO/S), as the ORCA manual's
+ * keyword tables list them.
+ */
+function ownBasisMethod(method: string): boolean {
+  return /-3c$/i.test(method) || /^(?:(?:native-)?(?:gfn\d?-?)?xtb\d?|gfn\d?-?ff|am1|pm3|pm6|pm7|rm1|mndo|[zc]?indo|nddo)\b/i.test(method);
+}
+
+/**
+ * Whether a D3 or D4 correction of the job before goes on to a job naming this method: a density
+ * functional without a correction in its name (not ωB97X-D3, ωB97X-V, B97-D), not HF, MP2, coupled
+ * cluster or another wavefunction method.
+ */
+function takesDispersion(method: string): boolean {
+  return !/-(?:d\d?|v|nl)$|d3$/i.test(method) && !/^(?:hf|mp[234]|.*-mp2|ccsd.*|dlpno-.*|lpno-.*|qcisd.*|cisd?|casscf|nevpt2|caspt2|mrci|cepa.*)$/i.test(method);
+}
+
 /** The level written the way papers do. */
 function levelText({ method, disp, basis, solv }: OrcaLevel): string {
-  // composite methods (r²SCAN-3c, B97-3c) bring their own basis
+  // composite and semiempirical methods (r²SCAN-3c, B97-3c, HF-3c, GFN2-xTB) bring their own basis
   const head = method + disp;
-  return [head && basis && !/-3c$/.test(method) ? `${head}/${basis}` : head, solv].filter(Boolean).join(', ');
+  return [head && basis && !ownBasisMethod(method) ? `${head}/${basis}` : head, solv].filter(Boolean).join(', ');
 }
 
 /** ORCA's solvation keywords (lower case) → the model's name. */
