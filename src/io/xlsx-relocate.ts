@@ -212,23 +212,27 @@ export function spillHashText(hashes: Uint32Array): string {
 
 /**
  * How many times each of the `wanted` spill hashes is in their text, read a part at a time (null when
- * it can't be read, or is longer than `most` hashes take: a damaged or made-up list is not decoded,
+ * it can't be read, or doesn't hold exactly `most` hashes: a damaged or made-up list is not decoded,
  * and only the hashes of the cells that may be cleared are counted, so it can't fill memory).
  */
 function spillHashCounts(text: string, most: number, wanted: Set<number>): Map<number, number> | null {
   if (!(most >= 0) || text.length > 4 * Math.ceil((4 * most) / 3)) return null;
   const out = new Map<number, number>();
+  // (a list cut short, with fewer hashes than the block has cells or a part of one at the end, is
+  // damaged too: the cells whose hashes are missing would be left in the array's way)
+  let bytes = 0;
   // (16 characters of base64 are 12 bytes, three whole hashes)
   const CHUNK = 16 * 0x8000;
   for (let at = 0; at < text.length; at += CHUNK) {
     let bin: string;
     try { bin = atob(text.slice(at, at + CHUNK)); } catch { return null; }
+    bytes += bin.length;
     for (let i = 0; i + 3 < bin.length; i += 4) {
       const h = (bin.charCodeAt(i) | (bin.charCodeAt(i + 1) << 8) | (bin.charCodeAt(i + 2) << 16) | (bin.charCodeAt(i + 3) << 24)) >>> 0;
       if (h && wanted.has(h)) out.set(h, (out.get(h) ?? 0) + 1);
     }
   }
-  return out;
+  return bytes === 4 * most ? out : null;
 }
 
 /** What restoring a sheet's part did. */

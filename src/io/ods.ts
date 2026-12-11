@@ -377,10 +377,14 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // (values from the values' budget, looks alone from the looks')
         const made = (x: (typeof read)[number]) => x.input !== undefined || (!!x.shown && x.cn <= 256);
         const lookAlone = (x: (typeof read)[number]) => x.input === undefined && !!x.shown && x.cn <= 256;
-        if (rn === 1 || read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0) > repeatBudget || read.reduce((n, x) => n + (lookAlone(x) ? x.cn : 0), 0) > lookBudget) {
+        // (a repeated row's values are charged for every copy below, so they are cut and charged here
+        // only when they themselves are more than the room left, not when only the looks are)
+        const valuesOver = rn === 1 || read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0) > repeatBudget;
+        if (valuesOver || read.reduce((n, x) => n + (lookAlone(x) ? x.cn : 0), 0) > lookBudget) {
           for (const x of read) {
             if (x.cn <= 1 || !made(x)) continue;
             const value = x.input !== undefined;
+            if (value && !valuesOver) continue;
             const keep = Math.min(x.cn, 1 + (value ? repeatBudget : lookBudget));
             if (value) repeatBudget -= keep - 1; else lookBudget -= keep - 1;
             if (keep < x.cn) { if (value) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }

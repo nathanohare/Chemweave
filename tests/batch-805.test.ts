@@ -364,6 +364,20 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     // (the looks themselves are all kept: 2,000,000 cells, the most the looks may take)
     expect(s.styleAt(7999, 249)?.fill).toBeTruthy();
   }, 60000);
+  it('a repeated row of values is counted once against the room for values when the room for formatting alone has run out', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    // 600 rows of 16 runs of 256 formatted empty cells: more than the 2,000,000 cells of formatting alone
+    const looks = `<table:table-row>${'<table:table-cell table:style-name="ce1" table:number-columns-repeated="256"/>'.repeat(16)}</table:table-row>`.repeat(600);
+    // a row repeated twice: 1,000 numbers and two formatted empty cells (2,000 cells of values)
+    const twice = `<table:table-row table:number-rows-repeated="2">${num(1, 1000)}<table:table-cell table:style-name="ce1" table:number-columns-repeated="2"/></table:table-row>`;
+    // then 999,000 rows of two numbers: the 1,998,000 cells of values left
+    const rest = `<table:table-row table:number-rows-repeated="999000">${num(2, 2)}</table:table-row>`;
+    const got = readOds(ods(looks + twice + rest, auto));
+    const s = got.book.sheets[0];
+    expect(s.cell(601, 999)?.input).toBe('1');
+    expect(s.cell(602 + 998999, 1)?.input).toBe('2');
+    expect(got.warnings.join(' ')).not.toMatch(/of values/);
+  }, 120000);
   it('a damaged merge span stays inside the sheet, and a negative column repeat in the column list moves no column back', () => {
     const cols = '<table:table-column table:number-columns-repeated="-5"/><table:table-column table:visibility="collapse"/>';
     const row = '<table:table-row><table:table-cell table:number-columns-spanned="1e400" table:number-rows-spanned="2.5" office:value-type="float" office:value="1"/></table:table-row>';

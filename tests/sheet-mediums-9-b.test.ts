@@ -157,6 +157,32 @@ describe('a spilled array\'s list of value numbers longer than its block', () =>
   }, 60000);
 });
 
+describe('a spilled array\'s list of value numbers cut short', () => {
+  it('with fewer numbers than its block has cells, or a part of one at the end, is not decoded: the cells keep what the file saved, and the reader is told', async () => {
+    const { spillHash, spillHashText } = await import('../src/io/xlsx-relocate');
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    // (as above: three numbers saved as values; SIGMA is textbook Hammett data)
+    wb.build(() => s.setInput(0, 0, '=IF(TRUE,SEQUENCE(3),SIGMA("NO2"))'));
+    wb.recalc();
+    const files = unzipSync(await writeXlsx(wb, pictures));
+    const model = strFromU8(files['customXml/item1.xml']);
+    const withText = (text: string) => {
+      const f = { ...files, 'customXml/item1.xml': u8(model.replace(/&quot;spillWrote&quot;:\[2,3\]/, `&quot;spillHashes&quot;:&quot;${text}&quot;`)) };
+      return readXlsx(zipSync(f));
+    };
+    // the first number only, then the first whole and two bytes of the second
+    const whole = atob(spillHashText(Uint32Array.from([spillHash(2), spillHash(3)])));
+    for (const text of [spillHashText(Uint32Array.from([spillHash(2)])), btoa(whole.slice(0, 6))]) {
+      const got = await withText(text);
+      expect(got.book.sheet.cell(0, 0)?.input).toBe('=IF(TRUE,SEQUENCE(3),SIGMA("NO2"))');
+      expect(got.book.sheet.cell(1, 0)?.input).toBe('2');
+      expect(got.book.sheet.cell(2, 0)?.input).toBe('3');
+      expect(got.warnings.join(' ')).toMatch(/changed in another program/);
+    }
+  }, 60000);
+});
+
 describe('scatter series with their own x values in a dashboard saved for Excel (batch 9, fix 3)', () => {
   it('gives each series its own x column when the x values differ', () => {
     const wb = new Workbook(['Screen']);
