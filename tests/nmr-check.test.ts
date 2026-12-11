@@ -29,6 +29,16 @@ describe('Check Data', () => {
     expect(c.peaks[4]).toMatchObject({ value: 127.4, n: 2 });
   });
 
+  // (coordinators #1083: Copy Report and journals print a negative shift with the minus sign U+2212.
+  // The numbers here only test reading; they are no chemistry claim)
+  it('reads a shift written with the minus sign U+2212 as negative', () => {
+    const [h, c] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40\u22127.28 (m, 5H), 0.89 (s, 9H), \u22120.05 (s, 6H); 13C NMR (101 MHz, CDCl3) δ 25.9, 18.3, \u22125.3.');
+    expect(h.peaks.map((p) => p.value)).toEqual([7.34, 0.89, -0.05]);
+    expect(h.peaks[0]).toMatchObject({ lo: 7.28, hi: 7.4, n: 5 });
+    expect(h.peaks[2]).toMatchObject({ lo: -0.05, hi: -0.05, n: 6 });
+    expect(c.peaks.map((p) => p.value)).toEqual([25.9, 18.3, -5.3]);
+  });
+
   it('reads ranges, broad and apparent multiplets', () => {
     const [h] = parsePeakLists('1H NMR (500 MHz, DMSO-d6) δ 7.40–7.28 (m, 5H), 5.10 (br s, 1H), 2.50 (app t, J = 7.0 Hz, 2H), 1.95 (quint, J = 7.0 Hz, 2H)');
     expect(h.solvent).toBe('DMSO-d6');

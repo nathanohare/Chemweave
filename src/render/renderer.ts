@@ -435,8 +435,17 @@ export class Renderer {
     if (layer) { tag = this.layerTags.get(layer) ?? 0; if (!tag) this.layerTags.set(layer, (tag = ++this.layerCount)); }
     const k = tag + '|' + key;
     if (rec.groups.get(k)?.group === g) return;
+    // (a drawing put in order makes new layers at each edit, so the same highlight comes back under a
+    // new tag: the record it replaces, same look on any of the same atoms, goes, or the records grow
+    // with every edit. Its old area was painted again when the edit reached it: see wholeFxRects)
+    const ids = new Set(groupIds(g));
+    let dropped = false;
+    for (const [ok, o] of rec.groups) {
+      if (ok !== k && o.key === key && groupIds(o.group).some((id) => ids.has(id))) { rec.groups.delete(ok); dropped = true; }
+    }
     rec.groups.set(k, { key, group: g });
-    for (const id of groupIds(g)) rec.ids.add(id);
+    if (dropped) rec.ids = new Set([...rec.groups.values()].flatMap((o) => groupIds(o.group)));
+    else for (const id of ids) rec.ids.add(id);
   }
   private layerCount = 0;
 
@@ -902,6 +911,8 @@ export class Renderer {
   private dropAllTiles(): void {
     for (const t of this.tiles.values()) this.freeCanvases.push(t.canvas);
     this.tiles.clear();
+    // (nothing painted is left, so no record of painted highlights is needed: see paintedFx)
+    this.paintedFx = new WeakMap();
     this.paintedPad = 0;
     this.stale = null;
     if (this.freeCanvases.length > 64) this.freeCanvases.length = 64;
