@@ -534,8 +534,9 @@ export class SheetData {
     if (!used) { this.host.flash('The selected cells hold no text to split.'); return; }
     let R = used;
     if (R.c1 !== R.c2) { this.host.flash(SHEET_REASONS['text-to-columns'], 6000); return; }
-    if (R.r1 === R.r2) {
-      // one cell: the column of the table around it
+    if (sel.r1 === sel.r2) {
+      // one cell selected: the column of the table around it (not cells that only came down to one
+      // filled cell, which splits that cell alone, not cells above it or past the selection)
       const t = s.currentRegion(R.r1, R.c1);
       R = { r1: t.r1, c1: R.c1, r2: t.r2, c2: R.c1 };
     }

@@ -309,6 +309,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   const warnings: string[] = [];
   let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, repeatBudget = REPEATED_CELLS;
+  // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
+  let lookBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -372,13 +374,16 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // same budget: a small file of 16,384-column rows would make billions of cells)
         // (and so do cells with a look alone, and a repeated row's cells once the budget hasn't room
         // for even one copy of it: its copies are counted below, but the first is always kept)
+        // (values from the values' budget, looks alone from the looks')
         const made = (x: (typeof read)[number]) => x.input !== undefined || (!!x.shown && x.cn <= 256);
-        if (rn === 1 || read.reduce((n, x) => n + (made(x) ? x.cn : 0), 0) > repeatBudget) {
+        const lookAlone = (x: (typeof read)[number]) => x.input === undefined && !!x.shown && x.cn <= 256;
+        if (rn === 1 || read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0) > repeatBudget || read.reduce((n, x) => n + (lookAlone(x) ? x.cn : 0), 0) > lookBudget) {
           for (const x of read) {
             if (x.cn <= 1 || !made(x)) continue;
-            const keep = Math.min(x.cn, 1 + repeatBudget);
-            repeatBudget -= keep - 1;
-            if (keep < x.cn) { if (x.input !== undefined) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }
+            const value = x.input !== undefined;
+            const keep = Math.min(x.cn, 1 + (value ? repeatBudget : lookBudget));
+            if (value) repeatBudget -= keep - 1; else lookBudget -= keep - 1;
+            if (keep < x.cn) { if (value) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }
           }
         }
         const perRow = read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0);
@@ -402,8 +407,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           if (tail && hidden && h === undefined) n = 0;
           if (!holds && n > 1) {
             const want = n;
-            n = Math.min(n, Math.max(1, repeatBudget));
-            repeatBudget = Math.max(0, repeatBudget - n);
+            n = Math.min(n, Math.max(1, lookBudget));
+            lookBudget = Math.max(0, lookBudget - n);
             cutLooks += want - n;
           }
           for (let k = 0; k < n; k++) {
@@ -424,8 +429,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         let lookCopies = Math.min(copies, 1000);
         if (lookOnly.length && lookCopies > 1) {
           const want = lookCopies;
-          lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(repeatBudget / lookOnly.length)));
-          repeatBudget = Math.max(0, repeatBudget - lookCopies * lookOnly.length);
+          lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(lookBudget / lookOnly.length)));
+          lookBudget = Math.max(0, lookBudget - lookCopies * lookOnly.length);
           // (what is left out is said, as for values)
           if (lookCopies < want) { cutLookRows += want - lookCopies; cutLookRowCells += (want - lookCopies) * lookOnly.length; }
         }

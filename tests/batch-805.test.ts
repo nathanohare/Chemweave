@@ -348,6 +348,20 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     expect(w).toMatch(/repeated rows with formatting only \([\d,]+ cells\) were left out/);
     expect(w).not.toMatch(/of values/);
   }, 60000);
+  it('rows with formatting only don\'t use up the room for repeated rows of values after them', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    // eight runs of 1,000 rows of 250 formatted empty cells (2,000,000 cells of formatting only), then
+    // a run of 1,000 rows of two numbers
+    const looks = `<table:table-row table:number-rows-repeated="1000"><table:table-cell table:style-name="ce1" table:number-columns-repeated="250"/></table:table-row>`.repeat(8);
+    const values = `<table:table-row table:number-rows-repeated="1000">${num(1)}${num(2)}</table:table-row>`;
+    const got = readOds(ods(looks + values, auto));
+    const s = got.book.sheets[0];
+    expect(s.cell(8000, 1)?.input).toBe('2');
+    expect(s.cell(8999, 1)?.input).toBe('2');
+    expect(got.warnings.join(' ')).not.toMatch(/of values/);
+    // (the looks themselves are all kept: 2,000,000 cells, the most the looks may take)
+    expect(s.styleAt(7999, 249)?.fill).toBeTruthy();
+  }, 60000);
   it('a damaged merge span stays inside the sheet, and a negative column repeat in the column list moves no column back', () => {
     const cols = '<table:table-column table:number-columns-repeated="-5"/><table:table-column table:visibility="collapse"/>';
     const row = '<table:table-row><table:table-cell table:number-columns-spanned="1e400" table:number-rows-spanned="2.5" office:value-type="float" office:value="1"/></table:table-row>';

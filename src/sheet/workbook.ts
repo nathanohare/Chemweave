@@ -1073,20 +1073,22 @@ export class Sheet {
     // (from far down) the rows below take it as blocks while the columns keep theirs: whichever
     // needs fewer blocks (the fewer rows, unless the copied columns' looks alternate, so that the
     // blocks below can't be joined side by side)
-    let fromTop = row <= MAX_ROWS / 2;
-    if (!fromTop) {
-      let belowCount = 0, aboveCount = 0, prevBelow: string | null = null, prevAbove: string | null = null;
-      for (let C = col; C <= last; C++) {
-        const k = key(block.colStyles?.[jOf(C)] ?? this.wb.normalStyle);
-        if (k !== prevBelow) { belowCount++; prevBelow = k; }
-        const a = changes(C) ? key(this.colStyles.get(C) ?? this.wb.normalStyle) : null;
-        if (a !== null && a !== prevAbove) aboveCount++;
-        prevAbove = a;
-      }
-      fromTop = aboveCount < belowCount;
-    }
+    // (each counted in blocks: a run of columns with one look is one block for each run of rows
+    // without their own formatting, as the rows with it show their own)
     const aboveRuns = this.unstyledRows({ r1: 0, c1: 0, r2: row - 1, c2: 0 });
-    const belowRuns = fromTop ? [] : this.unstyledRows({ r1: row, c1: 0, r2: MAX_ROWS - 1, c2: 0 });
+    const belowAll = this.unstyledRows({ r1: row, c1: 0, r2: MAX_ROWS - 1, c2: 0 });
+    let belowCount = 0, aboveCount = 0, prevBelow: string | null = null, prevAbove: string | null = null;
+    for (let C = col; C <= last; C++) {
+      const k = key(block.colStyles?.[jOf(C)] ?? this.wb.normalStyle);
+      if (k !== prevBelow) { belowCount++; prevBelow = k; }
+      const a = changes(C) ? key(this.colStyles.get(C) ?? this.wb.normalStyle) : null;
+      if (a !== null && a !== prevAbove) aboveCount++;
+      prevAbove = a;
+    }
+    const aboveBlocks = aboveCount * aboveRuns.length, belowBlocks = belowCount * belowAll.length;
+    // (from near the top the columns take the copied formatting unless that needs more blocks; from far down, only when it needs fewer)
+    const fromTop = row <= MAX_ROWS / 2 ? aboveBlocks <= belowBlocks : aboveBlocks < belowBlocks;
+    const belowRuns = fromTop ? [] : belowAll;
     const keysAbove = new Map<number, number[]>();
     if (fromTop && row > 0) for (const k of this.keysIn({ r1: 0, c1: col, r2: row - 1, c2: last })) { const c = colOf(k); const list = keysAbove.get(c); if (list) list.push(k); else keysAbove.set(c, [k]); }
     type Laid = { range: Range; style: CellStyle | undefined };
@@ -1097,6 +1099,21 @@ export class Sheet {
       if (prev && prev.range.r1 === r.r1 && prev.range.r2 === r.r2 && prev.range.c2 + 1 === r.c1 && (prev.style === style || JSON.stringify(prev.style) === JSON.stringify(style))) prev.range = { ...prev.range, c2: r.c2 };
       else list.push({ range: r, style });
     };
+    // (the blocks for the rows above or below: side by side columns with the same look are one span,
+    // laid as one block for each run of rows when the span ends, so every run joins across the
+    // columns, not only the last, and each column is looked at once, not once for each run)
+    const spans = (runs: Range[], list: Laid[]) => {
+      let c1 = -1, c2 = -1, st: CellStyle | undefined, k = '';
+      const flush = () => { if (c1 >= 0) for (const r of runs) list.push({ range: { ...r, c1, c2 }, style: st }); c1 = -1; };
+      const add = (C: number, style: CellStyle | undefined) => {
+        const kk = key(style);
+        if (c1 >= 0 && c2 + 1 === C && kk === k) { c2 = C; return; }
+        flush();
+        c1 = c2 = C; st = style; k = kk;
+      };
+      return { add, flush };
+    };
+    const aboveSpans = spans(aboveRuns, above), belowSpans = spans(belowRuns, below);
     // each cell from the row down takes the copied column's cell's own formatting, or none: only the
     // copied cells with formatting and the cells in use are visited (found once for every column,
     // not by a search of the sheet per column)
@@ -1131,7 +1148,7 @@ export class Sheet {
         }
         const old = this.colStyles.get(C) ?? this.wb.normalStyle;
         // (under any blocks there, which stay on top; rows with their own formatting show it still)
-        if (old || next) for (const r of aboveRuns) join(above, { ...r, c1: C, c2: C }, old ?? {});
+        if (old || next) aboveSpans.add(C, old ?? {});
         this.setColStyle(C, next);
       }
       // (a cell in use takes the copied cell's own look, or none; the empty cells take it from the
@@ -1140,7 +1157,7 @@ export class Sheet {
         const i = rowOf(k) - row;
         this.setCell(rowOf(k), C, { ...this.cells.get(k), style: keeps[j].has(i) ? block.cells[row + i][j]!.style : undefined });
       }
-      for (const r of belowRuns) join(below, { ...r, c1: C, c2: C }, next ?? this.wb.normalStyle);
+      if (belowRuns.length) belowSpans.add(C, next ?? this.wb.normalStyle);
       // (the copied blocks stay on their own rows, as far as they reach below the row)
       for (const b of block.blocks ?? []) {
         if (b.range.c1 > j || b.range.c2 < j) continue;
@@ -1148,6 +1165,8 @@ export class Sheet {
         if (r1 <= r2) join(laid, { r1, c1: C, r2, c2: C }, b.style);
       }
     }
+    aboveSpans.flush();
+    belowSpans.flush();
     // the copied cells' own looks, row by row, as blocks across the columns: a run of columns with
     // the same look is one block (one picked column with 300 cells formatted on their own is 300
     // blocks across the sheet, not 300 cells in each of its 16,384 columns)
@@ -1167,7 +1186,15 @@ export class Sheet {
       }
     }
     if (above.length) this.setRangeStyles([...above.map((b) => ({ range: b.range, style: b.style ?? {} })), ...this.rangeStyles]);
-    for (const b of below) this.setRangeStyle(b.range, b.style);
+    // (laid at once, as setRangeStyle lays each: the rows below were cleared of blocks above, and the
+    // plain look goes only where a column's own formatting or the Normal style lies under it; the
+    // runs below have no row formatting of their own)
+    if (below.length) {
+      const cols = [...this.colStyles.keys()];
+      const under = (r: Range) => !!this.wb.normalStyle || (r.c2 - r.c1 < cols.length ? Array.from({ length: r.c2 - r.c1 + 1 }, (_, i) => r.c1 + i).some((x) => this.colStyles.has(x)) : cols.some((x) => x >= r.c1 && x <= r.c2));
+      const add = below.filter((b) => b.style || under(b.range));
+      if (add.length) this.setRangeStyles([...this.rangeStyles, ...add.map((b) => ({ range: b.range, style: b.style ?? {} }))]);
+    }
     // (a copied cell with its own formatting, the plain look included, keeps it over a block laid on
     // it, as in paste: its own look's block goes on top)
     if (laid.length || own.length) this.setRangeStyles([...this.rangeStyles, ...laid.map((b) => ({ range: b.range, style: b.style ?? {} })), ...own.map((b) => ({ range: b.range, style: b.style ?? {} }))]);

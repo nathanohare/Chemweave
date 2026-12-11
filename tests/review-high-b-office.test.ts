@@ -56,6 +56,24 @@ describe('An Excel PivotTable report filter showing one item', () => {
   });
 });
 
+describe('An Excel PivotTable report filter on a field past the cache\'s fields (a damaged file)', () => {
+  const cache = xml(`<pivotCacheDefinition xmlns="${MAIN}"><cacheSource type="worksheet"><worksheetSource ref="A1:B4" sheet="Data"/></cacheSource>`
+    + '<cacheFields count="2"><cacheField name="Solvent"><sharedItems><s v="THF"/><s v="DMF"/></sharedItems></cacheField>'
+    + '<cacheField name="Yield"><sharedItems containsNumber="1"/></cacheField></cacheFields></pivotCacheDefinition>');
+  it('is left out of the report\'s place too, so the report starts where its own filter row is', () => {
+    // the report body at A5:A6; its one readable filter (Solvent) on row 3, a blank row 4 under it
+    // (ECMA-376 Part 1, 18.10.1.49 location: the filter area lies above the ref, one row between)
+    const t = xml(`<pivotTableDefinition xmlns="${MAIN}" name="PivotTable1" cacheId="1"><location ref="A5:A6" firstHeaderRow="1" firstDataRow="1" firstDataCol="0" rowPageCount="2" colPageCount="1"/>`
+      + '<pivotFields count="2"><pivotField axis="axisPage" showAll="0"/><pivotField dataField="1" showAll="0"/></pivotFields>'
+      + '<pageFields count="2"><pageField fld="0" hier="-1"/><pageField fld="9" hier="-1"/></pageFields>'
+      + '<dataFields count="1"><dataField name="Sum of Yield" fld="1"/></dataFields></pivotTableDefinition>');
+    const pt = readPivot(t, cache, 'Data')!;
+    expect(pt.filters).toEqual(['Solvent']);
+    expect(pt.at.row).toBe(2);
+    expect(pt.last?.r1).toBe(2);
+  });
+});
+
 describe('Rotated ellipses in vector export', () => {
   const box = (rot: number) => {
     const ctx = new VectorContext();

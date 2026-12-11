@@ -64,6 +64,23 @@ describe('ids repeated in a saved file', () => {
   });
 });
 
+describe('a PivotChart beside a PivotTable whose id is repeated in a saved file', () => {
+  it('follows the PivotTable on its own sheet once that one gets an id of its own', async () => {
+    const wb = book();
+    const pid = wb.sheets[1].pivots[0].id;
+    // (a PivotChart of each sheet's report, both pointing at the one id, as a copied sheet has them)
+    wb.edit('charts', () => [wb.sheets[1], wb.sheets[2]].forEach((m, i) => {
+      const R = m.pivots[0].last!;
+      m.setCharts([{ ...chartFromRange(m, R, 'column'), id: 40 + i, pivot: pid }]);
+    }));
+    const { book: back } = await readXlsx(await writeXlsx(wb, pictures));
+    const [one, two] = [back.sheets[1], back.sheets[2]];
+    expect(one.pivots[0].id).not.toBe(two.pivots[0].id);
+    expect(one.charts[0].pivot).toBe(one.pivots[0].id);
+    expect(two.charts[0].pivot).toBe(two.pivots[0].id);
+  });
+});
+
 describe('other ids repeated in a saved file (batch #809 review)', () => {
   const filled = (names: string[]) => {
     const wb = new Workbook(names);
