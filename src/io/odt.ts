@@ -166,6 +166,8 @@ class OdtReader {
   /** Numbered items of the body counted as the reader's own counting does, to tell where the standard's numbers differ. */
   private counter = new ListCounter();
   private warnings = new Set<string>();
+  /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
+  private tableRoom = MAX_TABLE_TEXT;
   private page: Partial<DocText['page']> = {};
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
@@ -876,10 +878,10 @@ class OdtReader {
     let widest = cols.length;
     // (and no more than so much text in all, counting each repeated copy: a few bytes repeating a
     // long cell a million times would otherwise fill memory)
-    let room = MAX_TABLE_TEXT;
+    // (the budget is the whole document's, so many tables each repeating a big cell stay bounded too)
     for (const r of rowEls.slice(0, last + 1)) {
       if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
-      if (room <= 0) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
+      if (this.tableRoom <= 0) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       let rowWeight = 0;
       for (const c of kids(r.el)) {
@@ -895,20 +897,20 @@ class OdtReader {
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
         // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
         const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
-        const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, room - text) / copy)));
+        const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
         if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
         for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
         // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
         for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
-        room -= text + (fit - 1) * copy;
+        this.tableRoom -= text + (fit - 1) * copy;
         rowWeight += fit * copy;
       }
       widest = Math.max(widest, row.length);
       const weight = Math.max(1, rowWeight);
-      const byText = 1 + Math.max(0, Math.floor(room / weight));
+      const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
       const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText));
       if (times < repeat(r.el, 'rows')) this.warnings.add(times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
-      room -= Math.max(0, times - 1) * weight;
+      this.tableRoom -= Math.max(0, times - 1) * weight;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
         rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
@@ -993,9 +995,9 @@ function shareCopy<T>(v: T, depth = 0): T {
   return out as T;
 }
 
-/** The most text (as characters of its cells' data) a table read here holds, every repeated copy counted. */
+/** The most text (as characters of their cells' data) all the tables of a document read here hold, every repeated copy counted. */
 const MAX_TABLE_TEXT = 64_000_000;
-/** Said when a table's rows past MAX_TABLE_TEXT were left out. */
+/** Said when table rows past MAX_TABLE_TEXT were left out. */
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
 /** A paragraph or heading. */

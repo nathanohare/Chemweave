@@ -569,6 +569,18 @@ describe('outside review of #844', () => {
     expect(cellText(row[12])).toBe('Last');
   });
 
+  it('bounds the text of many ODT tables that each repeat a picture, counting the whole document', () => {
+    const SIX = (() => { const b = new Uint8Array(6_000_000); b.set(PNG_BYTES); return b; })();
+    const one = `<table:table table:name="T"><table:table-column table:number-columns-repeated="4"/><table:table-row><table:table-cell table:number-columns-repeated="4"><text:p>${bigPic}</text:p></table:table-cell></table:table-row></table:table>`;
+    const { doc, warnings } = readOdt(odtFile(Array.from({ length: 12 }, () => one).join(''), { 'Pictures/big.png': SIX }));
+    const tables = Object.values(doc.objects).filter((o): o is Extract<DocObject, { kind: 'table' }> => o.kind === 'table');
+    expect(tables).toHaveLength(12);
+    const kept = tables.flatMap((t) => t.table.rows.flat()).filter((c) => c.runs.some((r) => r.obj !== undefined)).length;
+    // (each table alone fits: 4 copies of 8 million characters; all 12 together, 48 copies, do not)
+    expect(kept).toBeLessThan(24);
+    expect(warnings.join(' ')).toMatch(/too much text/);
+  });
+
   // ---- low (incomplete fix): white fill on a nested table's cell inside a shaded cell
   it('keeps a white fill on a nested table cell inside a shaded outer cell', async () => {
     const inner = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:tcPr><w:p><w:r><w:t>Inner</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
