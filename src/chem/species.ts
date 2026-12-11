@@ -9,14 +9,14 @@
 
 import { figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
-import type { Caption, Doc, StepRoles } from '../model';
+import type { Atom, Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
 import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { givenPairs } from './given-pairs';
 import { ALKENE_LIGANDS, ligandBonding } from './ligand-bonding';
-import { L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { atomLabelGraph, L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
@@ -699,6 +699,16 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
 }
 
 /**
+ * An atom's charge as the molfile writes it: its own, or the one its label writes (NMe3+); for a
+ * contracted label, the charges its group holds (BF4− as [B-](F)(F)(F)F, as Contract Label keeps
+ * them) with any charge of the atom's own on top.
+ */
+export function ionCharge(a: Atom): number {
+  if (!a.group || !a.label) return atomCharge(a);
+  return (a.charge ?? 0) + (atomLabelGraph({ group: a.group })?.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) ?? 0);
+}
+
+/**
  * Charged structures grouped (Format > Group) with this charged structure: drawn counterions,
  * such as a Br⁻ atom grouped with a pyridinium, counted with it as one salt (as groupedIons does
  * for ions typed as text). A neutral structure is never merged, so a molecule grouped with its
@@ -706,7 +716,7 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
  */
 export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] {
   // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
-  const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) { const a = doc.atoms.get(id); if (a) q += atomCharge(a); } return q; };
+  const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) { const a = doc.atoms.get(id); if (a) q += ionCharge(a); } return q; };
   if (!charge(frag)) return [];
   const groups = new Set<number>();
   for (const id of frag) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }

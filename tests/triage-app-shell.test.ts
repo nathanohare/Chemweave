@@ -115,7 +115,14 @@ describe('a label that writes a charge counts as that charge when grouping a cou
     expect(atomCharge({ charge: 0, label: null })).toBe(0);
   });
   it('groupCounterion adds the atoms\' charges that way', () => {
-    expect(body('groupCounterion')).toContain('q += atomCharge(at)');
+    // (through ionCharge, which is atomCharge for an atom without a contracted group, and adds the charges a group holds)
+    expect(body('groupCounterion')).toContain('q += ionCharge(at)');
+  });
+  it('ionCharge is atomCharge for an atom without a contracted group', async () => {
+    const { ionCharge } = await import('../src/chem/species');
+    expect(ionCharge({ charge: 0, label: 'CO2-' } as never)).toBe(-1);
+    expect(ionCharge({ charge: 1, label: 'N' } as never)).toBe(1);
+    expect(ionCharge({ charge: 0, label: 'BF4', group: '[B-](F)(F)(F)F' } as never)).toBe(-1);
   });
 });
 

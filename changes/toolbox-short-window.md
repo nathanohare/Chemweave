@@ -1,0 +1,1 @@
+Fixed: In a short or narrow window, in Touch Mode too, a floating toolbox such as Drawing Tools covers the slide list instead of being pushed below it, where it ran off the window or over the status bar.
