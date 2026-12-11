@@ -6,7 +6,7 @@
 import { radioGroup } from './radio-keys';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
-import { baseName, joinPath, sepOf, trimEndSep, windowsPath } from '../io/path-name';
+import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -62,7 +62,7 @@ export function wholePath(p: string): string {
 
 /** Whether a file path is, or may be, on another computer: a server's share, written with two slashes or two
  *  backslashes first (also \\?\UNC\ and \\.\), or a Windows NT path (\??\UNC\), with any spaces before it. */
-export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
+export { networkPath };
 
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */
 export async function followLink(link: string): Promise<void> {

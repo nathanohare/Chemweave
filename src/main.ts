@@ -2628,7 +2628,9 @@ setLinkHost({
     // drawings, documents, slides, sheets and workspaces open in a tab here
     if (!/\.(cdxml|cdx|cds|mol|rxn|mrv|ket|cml|docx|pptx|xlsx|xlsm|xls|ods|csv|tsv|sdf|sd)$/i.test(path) && !path.toLowerCase().endsWith(`.${WORKSPACE.extension}`)) return false;
     if (!isTauri()) return false;
-    await openRecent(path);
+    // (a workspace opened from a link asks before reading the files it lists on another computer)
+    ws.fromLink = true;
+    try { await openRecent(path); } finally { ws.fromLink = false; }
     return true;
   },
   folder: () => (ws.active.ref.kind === 'path' ? folderOf(ws.active.ref.path) : null),
