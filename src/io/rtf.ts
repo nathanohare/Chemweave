@@ -286,6 +286,8 @@ class RtfReader {
   private stack: CharState[] = [];
   private ps: ParaState = {};
   private psStack: ParaState[] = [];
+  /** How deep the stylesheet's group is (its entries are the groups just inside it). */
+  private sheetDepth = -1;
   private defaultFont = 0;
   private page: Partial<DocText['page']> = {};
   /** \deftab: the default tab stops apart (points), when not 0.5 in. */
@@ -454,7 +456,8 @@ class RtfReader {
     if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm && !this.marks.includes(nm)) this.marks.push(nm); }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
-    if (d === 'stylesheet' && parent === 'stylesheet') {
+    // (a style's entry ends at its own group's end, not at a group inside it)
+    if (d === 'stylesheet' && parent === 'stylesheet' && this.stack.length === this.sheetDepth + 1) {
       const name = this.name.replace(/;\s*$/, '').trim();
       if (name) {
         this.styles.set(this.styleNum, name);
@@ -538,6 +541,8 @@ class RtfReader {
     const look = this.look();
     if (this.note && !this.hfCell()) { this.flushHfTable(); this.note.runs.push({ ...look, text: t }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, text: t }); return; }
+    // (spaces between a row's cells, each in a group of its own, are not a paragraph before the table)
+    if (this.row.length && !t.trim()) return;
     this.flushTable();
     this.b.text(t, look);
   }
@@ -673,7 +678,7 @@ class RtfReader {
       case 'ilvl': if (st.dest === 'text') this.ps.ilvl = n ?? 0; return;
       case 'fonttbl': st.dest = 'fonttbl'; return;
       case 'colortbl': st.dest = 'colortbl'; return;
-      case 'stylesheet': st.dest = 'stylesheet'; return;
+      case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
       case 'field': this.field = { inst: '', depth: this.stack.length, outer: this.field }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
@@ -1296,7 +1301,9 @@ class RtfReader {
     this.rows.push(this.row);
     this.rowMerges.push(this.cellMerge);
     this.row = [];
+    // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
     this.ps.intbl = undefined;
+    for (const p of this.psStack) p.intbl = undefined;
   }
 
   /** In a header's or footer's table cell (\\intbl in \\header...): its text is the cell's. */
@@ -1673,12 +1680,15 @@ class RtfWriter {
   listTable(): string {
     if (!this.lists.length) return '';
     const hex2 = (v: number) => v.toString(16).padStart(2, '0');
+    // (a level's text is at most 255 UTF-16 units, its length one byte: a longer one is cut, never through an emoji)
+    const MAX = 255;
+    const upTo = (s: string, n: number) => { const cut = s.slice(0, Math.max(0, n)); return /[\uD800-\uDBFF]$/.test(cut) && cut.length < s.length ? cut.slice(0, -1) : cut; };
     const level = (l: ListInst, i: number): string => {
       const seen = l.levels.get(i);
       const kind = seen?.kind ?? l.kind;
       let nfc = 23, text: string, nums = '';
       if (kind === 'bullet') {
-        const b = seen?.bullet ?? '•';
+        const b = upTo(seen?.bullet ?? '•', MAX);
         text = `\\'${hex2(b.length)}${rtfText(b)}`;
       } else {
         const d = schemeOf(l.scheme).levels[i];
@@ -1687,6 +1697,7 @@ class RtfWriter {
         // \levelnumbers: where each of those places is in the text (counting the length as 0, so the first character is 1)
         let len = 0, body = '';
         d.text.split('%').forEach((part, k) => {
+          if (len >= MAX) return;
           let rest = part;
           if (k > 0 && /^[1-9]/.test(part)) {
             body += `\\'0${Number(part[0]) - 1}`;
@@ -1694,6 +1705,7 @@ class RtfWriter {
             nums += `\\'${hex2(len)}`;
             rest = part.slice(1);
           } else if (k > 0) { body += '%'; len++; }
+          rest = upTo(rest, MAX - len);
           body += rtfText(rest);
           len += rest.length;
         });

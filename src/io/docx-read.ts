@@ -1665,6 +1665,8 @@ class DocxReader {
 
   /** What the style of the table whose cell is being read gives its paragraphs (null outside a cell). */
   private cellLook: CellLook | null = null;
+  /** Reading a table cell with a color under its paragraphs (its own fill, or its table style's). */
+  private cellShaded = false;
 
   /** A paragraph's own properties not read here, as written, by their place (KEPT_PPR; undefined: none). */
   private keptPPr(pPr: Element | null, framed = false): string | undefined {
@@ -1841,7 +1843,8 @@ class DocxReader {
     // a frame of paragraphs as this program writes them (ParaStyle.frame), in the body; others are kept as Word had them
     const fr = kid(pPr, 'framePr');
     const frame = !this.capture && !this.cellLook && inBody(el) ? frameOf(fr, (n) => this.a(fr, n)) : undefined;
-    const underShade = this.styleHasShade(style, this.cellLook?.p, level?.p);
+    // (white shading kept only over a color it covers: a shaded cell's, or its style's; worked out only for white)
+    const underShade = p.shade === '#ffffff' && (this.cellShaded || this.styleHasShade(style, this.cellLook?.p, level?.p));
     const ps: ParaStyle = {
       style: ours === 'Normal' ? undefined : ours,
       align: p.align && p.align !== 'left' ? p.align : this.displayMath && !p.align ? 'center' : undefined,
@@ -3698,8 +3701,11 @@ class DocxReader {
           const outerRoom = this.cellRoom;
           if (room && room > 0) this.cellRoom = room;
           let cell: TableCell;
-          try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; }
           const fill = this.a(kid(tcPr, 'shd'), 'fill');
+          // (a cell with a color under its paragraphs, its own or its table style's: white paragraph shading in it shows)
+          const outerShaded = this.cellShaded;
+          this.cellShaded = outerShaded || styleShades || (!!fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff');
+          try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
           if (fill && /^[0-9a-f]{6}$/i.test(fill) && (fill.toLowerCase() !== 'ffffff' || styleShades)) cell.fill = `#${fill.toLowerCase()}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;

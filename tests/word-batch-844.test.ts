@@ -6,7 +6,7 @@
 // whitespace, RTF stylesheet/group paragraph scoping, RTF/ODT table alignment, and RTF
 // \leveltext UTF-16 length counting. All test files are built here in code.
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
@@ -122,21 +122,6 @@ describe('ODT repeated cells and rows reserve fresh object ids', () => {
     const ids = tb.table.rows.flat().map((c) => c.runs.find((r) => r.obj !== undefined)?.obj);
     expect(ids.every((id) => typeof id === 'number' && doc.objects[id]?.kind === 'picture')).toBe(true);
     expect(new Set(ids).size).toBe(4);
-  });
-
-  it('computes repeated cell weight once without re-serializing cloned copies', () => {
-    const pic = '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
-    const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="4"/><table:table-row><table:table-cell table:number-columns-repeated="4"><text:p>${pic}</text:p></table:table-cell></table:table-row></table:table>`;
-    const spy = vi.spyOn(JSON, 'stringify');
-    try {
-      const { doc } = readOdt(odtFile(body, { 'Pictures/a.png': PNG_BYTES }));
-      const tb = Object.values(doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
-      expect(tb.table.rows[0]).toHaveLength(4);
-      const picCalls = spy.mock.calls.filter(([v]) => !!v && typeof v === 'object' && 'kind' in v && (v as { kind?: unknown }).kind === 'picture');
-      expect(picCalls).toHaveLength(1);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 
@@ -317,5 +302,204 @@ describe('RTF \\leveltext UTF-16 code unit length', () => {
     const out = asLatin1(await writeRtf(t));
     expect(out).toContain("{\\leveltext\\'02\\u-10179?\\u-8903?;}");
     expect(out).toContain("{\\leveltext\\'04\\u-10179?\\u-8903?\\'00.;}{\\levelnumbers\\'03;}");
+  });
+});
+
+describe('review of #844', () => {
+  const N = runStyleOf(newDocument().styles.Normal);
+  const P = paraFromStyle(newDocument().styles.Normal, {});
+  const tableOf = (texts: string[][]): TableData => ({ cols: texts[0].map(() => 80), head: 0, lines: 'grid', rows: texts.map((r) => r.map((x) => ({ runs: [{ text: x }] }))) });
+  const tableIn = (d: DocText) => Object.values(d.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }> | undefined;
+  const cellText = (c: { runs: { text: string }[] }) => c.runs.map((r) => r.text).join('');
+  const plain = (d: DocText) => d.runs.map((r) => r.text).join('');
+  const docXml = (b: Uint8Array) => strFromU8(unzipSync(b)['word/document.xml']);
+  const commented = (d: DocText) => d.runs.filter((r) => r.cmt).map((r) => r.text);
+  /** Saved, opened and saved again: the two saves' document parts, and the document each opens as. */
+  async function docxTwice(t: DocText) {
+    const s1 = await writeDocx(t, deps);
+    const d1 = (await readDocx(s1)).doc;
+    const s2 = await writeDocx(d1, deps);
+    const d2 = (await readDocx(s2)).doc;
+    // (a run that opening the file split in two, for the comment on its last character, written as the two runs it now is)
+    const merged = (x: string) => x.replace(/<\/w:t><\/w:r><w:r><w:t xml:space="preserve">/g, '');
+    return { x1: merged(docXml(s1)), x2: merged(docXml(s2)), d1, d2 };
+  }
+  const cmt = { 0: { author: 'Researcher', date: '2026-01-05T10:00:00Z', text: 'Check transition' } };
+
+  // ---- 1: RTF paragraph state restored at a group's end, but not a table's flow
+  it('keeps the paragraphs after a row whose \\row is in a group of its own', () => {
+    const src = '{\\rtf1\\ansi\\trowd\\cellx2000\\cellx4000\\pard\\intbl a\\cell b\\cell{\\row}after one\\par after two\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    const tb = tableIn(doc)!;
+    expect(tb.table.rows).toHaveLength(1);
+    expect(tb.table.rows[0].map(cellText)).toEqual(['a', 'b']);
+    expect(plain(doc)).toContain('after one');
+    expect(plain(doc)).toContain('after two');
+  });
+
+  it('adds no stray paragraph for the space between grouped cells of a row', () => {
+    const src = '{\\rtf1\\ansi\\trowd\\cellx2000\\cellx4000{\\pard\\intbl A\\cell} {\\pard\\intbl B\\cell}\\row\\pard after\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    const tb = tableIn(doc)!;
+    expect(tb.table.rows[0].map((c) => cellText(c).trim())).toEqual(['A', 'B']);
+    // (the table is the first paragraph: nothing, not even a space, before it)
+    expect(doc.runs[0].obj).toBeDefined();
+    expect(doc.objects[doc.runs[0].obj!]?.kind).toBe('table');
+    expect(plain(doc)).toContain('after');
+  });
+
+  // ---- 2: a break-only comment on a table's paragraph mark
+  it('carries a break-only comment after a table to the next paragraph, the same on a second save', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, obj: 1, text: OBJECT_CHAR }, { ...N, text: '\n', cmt: '0' }, { ...N, text: 'Benzene' }], paras: [P, P], objects: { 1: { kind: 'table', table: tableOf([['a', 'b']]) } }, comments: cmt };
+    const { x1, x2, d1, d2 } = await docxTwice(t);
+    const tbl = /<w:tbl>[\s\S]*<\/w:tbl>/.exec(x1)![0];
+    expect(tbl).not.toContain('commentRangeStart');
+    expect(Object.values(d1.comments ?? {}).map((c) => c.text)).toEqual(['Check transition']);
+    expect(commented(d1)).toEqual(['B']);
+    expect(x2).toBe(x1);
+    expect(commented(d2)).toEqual(['B']);
+  });
+
+  it('puts a break-only comment on a table with no text after it on the whole table, the same on a second save', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: 'Toluene\n' }, { ...N, obj: 1, text: OBJECT_CHAR }, { ...N, text: '\n', cmt: '0' }], paras: [P, P, P], objects: { 1: { kind: 'table', table: tableOf([['a', 'b']]) } }, comments: cmt };
+    const { x1, x2, d1, d2 } = await docxTwice(t);
+    expect(Object.values(d1.comments ?? {}).map((c) => c.text)).toEqual(['Check transition']);
+    expect(commented(d1)).toEqual([OBJECT_CHAR]);
+    // (the table and the comment round it the same: the empty paragraph after the table is the one Word ends its text with when opened again)
+    const tbl = (x: string) => /<w:tbl>[\s\S]*<\/w:tbl>/.exec(x)![0];
+    expect(tbl(x1)).toMatch(/^<w:tbl>[\s\S]*?<w:p><w:pPr>[\s\S]*?<\/w:pPr><w:commentRangeStart w:id="0"\/>/);
+    expect(tbl(x2)).toBe(tbl(x1));
+    expect(commented(d2)).toEqual([OBJECT_CHAR]);
+  });
+
+  // ---- 5: break-only comments, saved, opened and saved again
+  it('writes a break-only comment the same on a second save', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: 'Benzene' }, { ...N, text: '\n', cmt: '0' }, { ...N, text: 'Toluene' }], paras: [P, P], comments: cmt };
+    const { x1, x2, d2 } = await docxTwice(t);
+    expect(x2).toBe(x1);
+    expect(Object.values(d2.comments ?? {}).map((c) => c.text)).toEqual(['Check transition']);
+  });
+
+  it('writes a break-only comment on an empty first paragraph the same on a second save', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: '\n', cmt: '0' }, { ...N, text: 'Benzene' }], paras: [P, P], comments: cmt };
+    const { x1, x2, d1, d2 } = await docxTwice(t);
+    expect(commented(d1)).toEqual(['B']);
+    expect(x2).toBe(x1);
+    expect(commented(d2)).toEqual(['B']);
+  });
+
+  // ---- 3 and 10: the table text budget counts pictures only for the copies repeats make
+  const BIG = (() => { const b = new Uint8Array(6_000_000); b.set(PNG_BYTES); return b; })();
+  const bigPic = '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/big.png"/></draw:frame>';
+
+  it('keeps every row of a table with a large picture in each row', () => {
+    const rows = Array.from({ length: 10 }, (_, i) => `<table:table-row><table:table-cell><text:p>Row ${i + 1}</text:p></table:table-cell><table:table-cell><text:p>${bigPic}</text:p></table:table-cell></table:table-row>`).join('');
+    const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="2"/>${rows}</table:table>`;
+    const { doc, warnings } = readOdt(odtFile(body, { 'Pictures/big.png': BIG }));
+    expect(tableIn(doc)!.table.rows).toHaveLength(10);
+    expect(warnings.join(' ')).not.toMatch(/too much text/);
+  });
+
+  it('counts a repeated large picture once for each copy, cutting the copies past the limit', () => {
+    const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="12"/><table:table-row><table:table-cell table:number-columns-repeated="12"><text:p>${bigPic}</text:p></table:table-cell></table:table-row></table:table>`;
+    const { doc, warnings } = readOdt(odtFile(body, { 'Pictures/big.png': BIG }));
+    const row = tableIn(doc)!.table.rows[0];
+    const kept = row.filter((c) => c.runs.some((r) => r.obj !== undefined));
+    // (each copy of 6 MB is 8 million characters as base64: no more than 8 fit in the 64 million)
+    expect(kept.length).toBeGreaterThan(1);
+    expect(kept.length).toBeLessThan(12);
+    expect(warnings.join(' ')).toMatch(/too much text/);
+  });
+
+  // ---- 4: package lookups by a picture's name
+  it('reads a picture named like an object property as missing, not as a crash', () => {
+    const frame = (href: string) => `<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="${href}"/></draw:frame>`;
+    const body = `<text:p>Benzene${frame('constructor')}${frame('%5F%5Fproto%5F%5F')}${frame('__proto__')}${frame('toString')}</text:p>`;
+    const { doc, warnings } = readOdt(odtFile(body));
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'picture')).toHaveLength(0);
+    expect(warnings.join(' ')).toMatch(/pictures could not be read/);
+  });
+
+  // ---- 7: white paragraph shading in a shaded cell
+  it('keeps explicit white paragraph shading inside a colored table cell', async () => {
+    const tbl = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
+      + '<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="D9E2F3"/></w:tcPr>'
+      + '<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr><w:r><w:t>White</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>';
+    const { doc } = await readDocx(docxFile(tbl));
+    const cell = tableIn(doc)!.table.rows[0][0];
+    expect(cell.fill).toBe('#d9e2f3');
+    expect(cell.paras?.[0]?.shade).toBe('#ffffff');
+  });
+
+  // ---- 8 and 11: a list level's text no longer than RTF's 255, its length right when saved again
+  /** Each \leveltext's stated length, and the UTF-16 units it holds (\'hh one, \uN? one, any other character one). */
+  const levelTexts = (rtf: string) => [...rtf.matchAll(/\{\\leveltext\\'([0-9a-f]{2,})((?:[^;}])*);\}/g)].map((m) => {
+    const units = m[2].replace(/\\u-?\d+\?/g, 'u').replace(/\\'[0-9a-f]{2}/g, 'h').replace(/\\([\\{}])/g, '$1').length;
+    return { stated: parseInt(m[1], 16), digits: m[1].length, units };
+  });
+  const levelsRight = (rtf: string) => {
+    const all = levelTexts(rtf);
+    expect(all.length).toBeGreaterThan(0);
+    for (const l of all) { expect(l.digits).toBe(2); expect(l.units).toBe(l.stated); }
+  };
+
+  it('writes a list level text longer than 255 cut to 255, the same when saved, opened and saved again', async () => {
+    const d = newDocument();
+    const scheme = ownSchemeId([{ fmt: 'decimal', text: `%1.${'x'.repeat(300)}` }])!;
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Bulleted\nNumbered\nAfter' }],
+      paras: [paraFromStyle(d.styles.Normal, { list: 'bullet', bullet: 'y'.repeat(300) }), paraFromStyle(d.styles.Normal, { list: 'number', scheme }), paraFromStyle(d.styles.Normal, {})],
+    };
+    const s1 = asLatin1(await writeRtf(t));
+    levelsRight(s1);
+    expect(s1).toContain(`{\\leveltext\\'ff${'y'.repeat(255)};}`);
+    expect(s1).toContain(`{\\leveltext\\'ff\\'00.${'x'.repeat(253)};}`);
+    const back = readRtf(rtfBytes(s1)).doc;
+    expect(plain(back)).toBe('Bulleted\nNumbered\nAfter');
+    expect(back.paras.map((p) => p.list)).toEqual(['bullet', 'number', undefined]);
+    const s2 = asLatin1(await writeRtf(back));
+    levelsRight(s2);
+    expect(readRtf(rtfBytes(s2)).doc.paras.map((p) => p.list)).toEqual(['bullet', 'number', undefined]);
+  });
+
+  it('writes emoji list levels with their right lengths when saved, opened and saved again', async () => {
+    const d = newDocument();
+    const scheme = ownSchemeId([{ fmt: 'decimal', text: '\u{1F539}%1.' }])!;
+    const t: DocText = { ...d, runs: [{ ...N, text: 'First bullet\nFirst numbered' }], paras: [paraFromStyle(d.styles.Normal, { list: 'bullet', bullet: '\u{1F539}' }), paraFromStyle(d.styles.Normal, { list: 'number', scheme })] };
+    const s1 = asLatin1(await writeRtf(t));
+    levelsRight(s1);
+    const back = readRtf(rtfBytes(s1)).doc;
+    expect(plain(back)).toBe('First bullet\nFirst numbered');
+    expect(back.paras.map((p) => p.list)).toEqual(['bullet', 'number']);
+    const s2 = asLatin1(await writeRtf(back));
+    levelsRight(s2);
+    expect(readRtf(rtfBytes(s2)).doc.paras.map((p) => p.list)).toEqual(['bullet', 'number']);
+  });
+
+  // ---- 9: a style's own settings ended only by its own group's end
+  it('keeps a style\'s number and alignment across a group inside its stylesheet entry', () => {
+    const src = '{\\rtf1\\ansi{\\stylesheet{\\s0 Normal;}{\\s2\\qc{\\b} Caption Two;}}\\pard\\s2 Centered\\par\\pard Plain\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    expect(doc.paras[0].align).toBe('center');
+    expect(doc.paras[1].align ?? 'left').toBe('left');
+  });
+
+  // ---- 11: table alignment, saved, opened and saved again
+  it('keeps RTF and ODT table alignment when saved, opened and saved again', async () => {
+    const d = newDocument();
+    const table: TableData = { ...tableOf([['Entry', 'Yield'], ['1', '85%']]), head: 1, align: ['left', 'right'] };
+    table.rows[1][0].align = 'center';
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: OBJECT_CHAR }], paras: [P], objects: { 1: { kind: 'table', table } } };
+    const aligns = (doc: DocText) => tableIn(doc)!.table.rows.map((r) => r.map((c) => c.paras?.[0]?.align ?? 'left'));
+    const want = [['left', 'right'], ['center', 'right']];
+    const r1 = readRtf(await writeRtf(t)).doc;
+    const r2 = readRtf(await writeRtf(r1)).doc;
+    expect(aligns(r1)).toEqual(want);
+    expect(aligns(r2)).toEqual(want);
+    const o1 = readOdt(await writeOdt(t)).doc;
+    const o2 = readOdt(await writeOdt(o1)).doc;
+    expect(aligns(o1)).toEqual(want);
+    expect(aligns(o2)).toEqual(want);
   });
 });

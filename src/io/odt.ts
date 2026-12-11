@@ -180,7 +180,7 @@ class OdtReader {
   read(): { doc: DocText; warnings: string[] } {
     // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
     // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
-    const parse = (name: string) => xmlPart(this.files[name]);
+    const parse = (name: string) => xmlPart(this.part(name));
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
@@ -730,17 +730,23 @@ class OdtReader {
     }
   }
 
+  /** A part of the package by its name: only the package's own (a name such as "constructor" or "__proto__" is no part). */
+  private part(name: string): Uint8Array | undefined {
+    return Object.hasOwn(this.files, name) ? this.files[name] : undefined;
+  }
+
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
   private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): void {
     const img = kid(c, 'image');
     const href = attr(img, 'xlink', 'href');
     const raw = href?.replace(/^\.\//, '');
     let path = raw;
-    let bytes = raw ? this.files[raw] : undefined;
+    let bytes = raw ? this.part(raw) : undefined;
     if (raw && !bytes) {
       try {
         const decoded = decodeURIComponent(raw);
-        if (this.files[decoded]) { path = decoded; bytes = this.files[decoded]; }
+        const got = this.part(decoded);
+        if (got) { path = decoded; bytes = got; }
       } catch { /* malformed percent-encoding */ }
     }
     // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
@@ -887,12 +893,13 @@ class OdtReader {
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
-        const size = this.cellWeight(cell);
-        const fit = Math.max(1, Math.min(times, Math.floor(room / size)));
+        // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
+        const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
+        const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, room - text) / copy)));
         if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
         for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
-        room -= fit * size;
-        rowWeight += fit * size;
+        room -= text + (fit - 1) * copy;
+        rowWeight += fit * copy;
       }
       widest = Math.max(widest, row.length);
       const weight = Math.max(1, rowWeight);
@@ -944,9 +951,9 @@ class OdtReader {
     return copy;
   }
 
-  /** Approximate serialized weight of a table cell and any objects it references. */
-  private cellWeight(cell: TableCell): number {
-    let w = JSON.stringify(cell).length;
+  /** About how many characters the objects a table cell holds take (a picture its data's), which a copy of the cell copies. */
+  private objectWeight(cell: TableCell): number {
+    let w = 0;
     const seen = new Set<number>();
     const add = (runs: TextRun[]) => {
       for (const r of runs) {
@@ -954,7 +961,7 @@ class OdtReader {
         seen.add(r.obj);
         const o = this.b.objects[r.obj];
         if (!o) continue;
-        w += JSON.stringify(o).length;
+        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length;
         if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
         else if (o.kind === 'table') {
           for (const row of o.table.rows) for (const c of row) add(c.runs);

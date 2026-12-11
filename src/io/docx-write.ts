@@ -225,6 +225,16 @@ export async function writeDocx(t: DocText, deps: DocxDeps, title = ''): Promise
   return new DocxWriter(pruneObjects(t), deps, deps.pages?.(t)).write(title);
 }
 
+/** Word XML of a table (or other paragraphs) with `start` after its first paragraph's properties and `end` before its last paragraph's end. */
+function cmtWrap(tbl: string, start: string, end: string): string {
+  if (!start && !end) return tbl;
+  const first = /<w:p(?=[ >])[^>]*>(?:<w:pPr>[\s\S]*?<\/w:pPr>)?/.exec(tbl);
+  const last = tbl.lastIndexOf('</w:p>');
+  if (!first || last < 0) return tbl;
+  const at = first.index + first[0].length;
+  return tbl.slice(0, at) + start + tbl.slice(at, last) + end + tbl.slice(last);
+}
+
 class DocxWriter {
   private pkg = new Package();
   private docPr = 1;
@@ -258,6 +268,12 @@ class DocxWriter {
   private cmtOpen = new Set<number>();
   /** Comments marking only paragraph break(s), keyed by the paragraph index of their first break. */
   private cmtBreak = new Map<number, number[]>();
+  /**
+   * Break-only comments on a paragraph mark with no text before it in its paragraph (an empty
+   * paragraph's, a table's): carried to the start of the next paragraph with text, where Word
+   * reading the file puts them too, so the next save writes them in the same place.
+   */
+  private cmtCarry: number[] = [];
   /** Word's ids of the footnotes and endnotes, by our object id (each kind from 1, in order). */
   private noteIds = new Map<number, number>();
   private charStyles: Record<string, CharStyle>;
@@ -593,6 +609,8 @@ class DocxWriter {
     const out: string[] = [];
     let lastWasTable = false, lastFloats = false;
     let listNum = 0;
+    // the last paragraph or table written with something in it (where comments carried past the last text end up)
+    let lastContent: { at: number; table: boolean } | null = null;
     // the last plain paragraph written, and where: a line after a line break (Shift+Enter) joins it
     let plain: { p: number; at: number } | null = null;
     // each section but the last ends with its section properties in its last paragraph (Word's way)
@@ -614,14 +632,8 @@ class DocxWriter {
       // a section ending with a table, contents or bibliography: an empty paragraph after it holds the section's properties
       const before = out.length;
       const close = () => { if (sectXml && out.length > before) out.push(`<w:p><w:pPr>${sectXml}</w:pPr></w:p>`); if (sectXml) lastWasTable = false; };
-      const flushBreak = () => {
-        const mark = this.cmtBreakXml(p);
-        if (!mark) return;
-        const last = out[out.length - 1];
-        const at = last?.lastIndexOf('</w:p>') ?? -1;
-        if (at >= 0) out[out.length - 1] = last.slice(0, at) + mark + last.slice(at);
-        else out.push(`<w:p>${mark}</w:p>`);
-      };
+      // (a break-only comment on a table's or a bibliography's paragraph mark: on to the next paragraph with text)
+      const flushBreak = () => this.carryBreak(p);
       // a paragraph holding just a table: Word's own table
       const only = runs.length === 1 && runs[0].obj !== undefined && runs[0].text === OBJECT_CHAR ? t.objects[runs[0].obj] : undefined;
       if (only?.kind === 'table') {
@@ -629,6 +641,7 @@ class DocxWriter {
         // apart. Two floating tables are placed apart and stay two tables, as Word writes them (a label sheet's).
         if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
         out.push(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align)));
+        lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
         flushBreak();
@@ -639,6 +652,7 @@ class DocxWriter {
       if (table) {
         if (lastWasTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
         out.push(this.cmtRound(runs[0], this.table(runs[0].obj!, table, ps.align ?? styleOf(t, ps).align)));
+        lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = false;
         flushBreak();
@@ -674,21 +688,32 @@ class DocxWriter {
             : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps)));
         }
         if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara());
+        lastContent = { at: out.length - 1, table: false };
         flushBreak();
         close();
         plain = null;
       } else if (plain?.p === p - 1 && plain.at === out.length - 1 && !sectXml && !endsSection.has(p - 1) && !markRev[p - 1] && !markRev[p] && joins(paras[p - 1], ps) && !emptyBreak(ps, runs)) {
         out[plain.at] = joinTo(out[plain.at], await this.paragraph(main, ps, runs, listNum, p, '', true), ps);
         plain = { p, at: plain.at };
+        if (runs.some((r) => r.text)) lastContent = { at: plain.at, table: false };
       } else {
         out.push(await this.paragraph(main, ps, runs, listNum, p, sectXml));
         plain = sectXml ? null : { p, at: out.length - 1 };
+        if (runs.some((r) => r.text)) lastContent = { at: out.length - 1, table: false };
       }
       lastWasTable = false;
     }
     blockTo(undefined);
+    // break-only comments with no text after them: on the last table, as a comment on the whole of it, or at the
+    // end of the last paragraph with text, where Word reading the file puts them (so the next save writes them so too)
+    for (const p of [...this.cmtBreak.keys()]) this.carryBreak(p);
+    if (this.cmtCarry.length && lastContent) {
+      const ids = this.cmtCarry.splice(0), at = lastContent.at;
+      if (lastContent.table) out[at] = cmtWrap(out[at], ids.map((id) => this.cmtStart(id)).join(''), ids.map((id) => this.cmtEnd(id)).join(''));
+      else { const end = out[at].lastIndexOf('</w:p>'); if (end >= 0) out[at] = out[at].slice(0, end) + ids.map((id) => this.cmtZero(id)).join('') + out[at].slice(end); }
+    }
     // comments still open (on a table, say) close in a paragraph of their own
-    const left = [...this.cmtOpen].map((id) => this.cmtEnd(id)).join('') + [...this.cmtBreak.keys()].map((p) => this.cmtBreakXml(p)).join('');
+    const left = [...this.cmtOpen].map((id) => this.cmtEnd(id)).join('') + this.cmtCarry.splice(0).map((id) => this.cmtZero(id)).join('');
     if (left) { out.push(`<w:p>${left}</w:p>`); lastWasTable = false; }
     // Word ends the text with a paragraph
     if (lastWasTable || !out.length) out.push('<w:p/>');
@@ -794,19 +819,27 @@ class DocxWriter {
 
   /** A table's Word XML with the comments on the whole table round its text: from its first paragraph to its last. */
   private cmtRound(r: TextRun, tbl: string): string {
-    const start = this.cmtBefore(r), end = this.cmtAfter(r);
-    if (!start && !end) return tbl;
-    const first = /<w:p(?=[ >])[^>]*>(?:<w:pPr>[\s\S]*?<\/w:pPr>)?/.exec(tbl);
-    const last = tbl.lastIndexOf('</w:p>');
-    if (!first || last < 0) return tbl;
-    const at = first.index + first[0].length;
-    return tbl.slice(0, at) + start + tbl.slice(at, last) + end + tbl.slice(last);
+    return cmtWrap(tbl, this.cmtBefore(r), this.cmtAfter(r));
+  }
+
+  /** A comment's range starts (its replies' with it). */
+  private cmtStart(id: number): string {
+    const w = this.cmts.get(id)!;
+    this.cmtOpen.add(id);
+    return [w.wid, ...w.replies].map((x) => `<w:commentRangeStart w:id="${x}"/>`).join('');
+  }
+
+  /** Break-only comments at paragraph `p` carried on to the next paragraph with text (cmtCarry). */
+  private carryBreak(p: number): void {
+    const ids = this.cmtBreak.get(p);
+    if (!ids) return;
+    this.cmtBreak.delete(p);
+    this.cmtCarry.push(...ids);
   }
 
   /** A comment on a point: Word's range with nothing in it, and its mark, as Word writes one put in with no text selected. */
   private cmtZero(id: number): string {
-    const w = this.cmts.get(id)!;
-    return [w.wid, ...w.replies].map((x) => `<w:commentRangeStart w:id="${x}"/>`).join('') + this.cmtEnd(id);
+    return this.cmtStart(id) + this.cmtEnd(id);
   }
 
   /** Comments that marked only paragraph break(s) at paragraph `p`: written once as point comments there. */
@@ -1026,6 +1059,7 @@ class DocxWriter {
       const move = this.moveEdges.get(r);
       if (move?.before) out.push(move.before);
       if (move?.after) moveEnds.push(move.after);
+      if (index >= 0 && r.text && this.cmtCarry.length) out.push(this.cmtCarry.splice(0).map((id) => this.cmtZero(id)).join(''));
       out.push(this.cmtBefore(r));
       if (r.obj === undefined) { out.push(this.tracked(r.rev, this.textRuns(r, st, runs), r), this.cmtAfter(r), ...moveEnds.splice(0)); continue; }
       const o = this.t.objects[r.obj];
@@ -1058,7 +1092,8 @@ class DocxWriter {
     controlTo(undefined);
     linkTo(undefined);
     for (const m of marks) out.push(`<w:bookmarkEnd w:id="${m.id}"/>`);
-    if (index >= 0) out.push(this.cmtBreakXml(index));
+    // (a break-only comment at the paragraph's end, after its text; with none, carried on: cmtCarry)
+    if (index >= 0) { if (runs.some((r) => r.text)) out.push(this.cmtBreakXml(index)); else this.carryBreak(index); }
     // a line after a line break: just its runs, to go in the paragraph before it
     if (bodyOnly) return out.join('');
     return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${colBreak}${out.join('')}</w:p>`;
