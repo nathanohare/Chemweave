@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { ChartBox, MAX_BOX_SLOTS, boxData, boxFromCaches, newChartBox, sameBoxData, sheetCells, sizedBox } from '../src/sheet/chart-box';
+import { ChartBox, MAX_BOX_PADDING, MAX_BOX_SLOTS, boxData, boxFromCaches, newChartBox, sameBoxData, sheetCells, sizedBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -130,6 +130,74 @@ describe('a chart with its own data', () => {
     expect(wide.cells.reduce((n, r) => n + r.length, 0)).toBeLessThanOrEqual(MAX_BOX_SLOTS);
   });
 
+  it('keeps every value of a long series whose values fit, without padding them (#1121 review)', () => {
+    const b = newChartBox('scatter');
+    const n = 400_000;
+    const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: undefined, x: `=Sheet1!$A$1:$A$${n}`, y: `=Sheet1!$B$1:$B$${n}` }] };
+    const xs = Array.from({ length: n }, (_, i) => String(i)), ys = Array.from({ length: n }, (_, i) => String(2 * i));
+    const cut = { values: 0 };
+    const back = boxFromCaches(chart, [{ ref: `Sheet1!$A$1:$A$${n}`, values: xs }, { ref: `Sheet1!$B$1:$B$${n}`, values: ys }], cut);
+    // (800,000 values, under the million a chart's caches may hold: all kept where they were)
+    expect(back.cells).toHaveLength(n);
+    expect(back.cells[n - 1]).toEqual([String(n - 1), String(2 * (n - 1))]);
+    expect(cut.values).toBe(0);
+    expect(back.chart.series[0].y).toBe(`=Sheet1!$B$1:$B$${n}`);
+  });
+
+  it('closes up columns far apart over many rows, keeping every value (#1121 review)', () => {
+    const b = newChartBox('scatter');
+    const n = 100_000;
+    const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: undefined, x: `=Sheet1!$A$1:$A$${n}`, y: `=Sheet1!$XFD$1:$XFD$${n}` }] };
+    const xs = Array.from({ length: n }, (_, i) => String(i)), ys = Array.from({ length: n }, (_, i) => String(3 * i));
+    const cut = { values: 0 };
+    const back = boxFromCaches(chart, [{ ref: `Sheet1!$A$1:$A$${n}`, values: xs }, { ref: `Sheet1!$XFD$1:$XFD$${n}`, values: ys }], cut);
+    expect(cut.values).toBe(0);
+    // (x stays in A, y comes to C, a column apart: three cells a row, not 16,384)
+    expect(back.chart.series[0].x).toBe(`=Sheet1!$A$1:$A$${n}`);
+    expect(back.chart.series[0].y).toBe(`=Sheet1!$C$1:$C$${n}`);
+    expect(back.cells.reduce((k, r) => k + r.length, 0)).toBe(3 * n);
+    expect(back.cells[n - 1]).toEqual([String(n - 1), '', String(3 * (n - 1))]);
+  });
+
+  it('keeps a chart whose data starts a million rows down, moved to the top (#1121 review)', () => {
+    const b = newChartBox('line');
+    const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: '=Sheet1!$B$1000000', x: '=Sheet1!$A$1000001:$A$1000003', y: '=Sheet1!$B$1000001:$B$1000003' }] };
+    const cut = { values: 0 };
+    const back = boxFromCaches(chart, [
+      { ref: 'Sheet1!$B$1000000', values: ['Yield'] },
+      { ref: 'Sheet1!$A$1000001:$A$1000003', values: ['a', 'b', 'c'] },
+      { ref: 'Sheet1!$B$1000001:$B$1000003', values: ['1', '2', '3'] },
+    ], cut);
+    expect(cut.values).toBe(0);
+    expect(back.cells.length).toBeLessThanOrEqual(4);
+    expect(boxData(back)[0].ys).toEqual([1, 2, 3]);
+    expect(boxData(back)[0].cats).toEqual(['a', 'b', 'c']);
+    expect(boxData(back)[0].name).toBe('Yield');
+    expect(back.chart.series[0].y).toBe('=Sheet1!$B$2:$B$4');
+  });
+
+  it('counts the values a chart has too many of, so the reader can say so (#1121 review)', () => {
+    const b = newChartBox('line');
+    const n = 600_000;
+    const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: undefined, x: `=Sheet1!$A$1:$A$${n}`, y: `=Sheet1!$B$1:$B$${n}` }] };
+    const cut = { values: 0 };
+    const back = boxFromCaches(chart, [{ ref: `Sheet1!$A$1:$A$${n}`, values: Array(n).fill('1') }, { ref: `Sheet1!$B$1:$B$${n}`, values: Array(n).fill('2') }], cut);
+    expect(cut.values).toBe(2 * n - MAX_BOX_SLOTS);
+    expect(back.cells.reduce((k, r) => k + r.length, 0)).toBeLessThanOrEqual(MAX_BOX_SLOTS + MAX_BOX_PADDING);
+  });
+
+  it('tells the reader when a Word or PowerPoint chart has more values than are kept (#1121 review)', async () => {
+    const { PackageReader } = await import('../src/io/ooxml');
+    const { readChart } = await import('../src/io/office-chart');
+    const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+    // eleven series of 100,000 points each (their values left out of the cache: empty), 1,100,000 in all
+    const ser = (i: number) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:val><c:numRef><c:f>Sheet1!$${String.fromCharCode(66 + i)}$2:$${String.fromCharCode(66 + i)}$100001</c:f><c:numCache><c:ptCount val="100000"/><c:pt idx="0"><c:v>1</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><c:chartSpace xmlns:c="${C}"><c:chart><c:plotArea><c:lineChart><c:grouping val="standard"/>${Array.from({ length: 11 }, (_, i) => ser(i)).join('')}<c:axId val="1"/><c:axId val="2"/></c:lineChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>`;
+    const pkg = (x: string) => new PackageReader(zipSync({ 'word/charts/chart1.xml': strToU8(x) }));
+    expect(readChart(pkg(xml), 'word/charts/chart1.xml', 400, 300)!.cut).toBe(true);
+    expect(readChart(pkg(xml.replace(/<c:ser>.*<\/c:ser>/, ser(0))), 'word/charts/chart1.xml', 400, 300)!.cut).toBe(false);
+  });
+
   it('puts back a block written bottom to top, and every cell of a block', () => {
     const b = newChartBox('line');
     const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: undefined, x: undefined, y: '=Sheet1!$B$2:$B$4' }] };
@@ -218,6 +286,48 @@ describe('charts in PowerPoint files', () => {
     const theirs = readPptx(rezip(f)).slides[0].contents.shapes.find((s) => s.chart);
     expect(theirs?.chart?.chart.palette).toBeUndefined();
     expect(sameBoxData(theirs!.chart!, box)).toBe(true);
+  });
+});
+
+/** A column chart whose categories come in two levels: metal (outer, A) and solvent (inner, B). */
+function levelsBox(): ChartBox {
+  const cells = [['Metal', 'Solvent', 'Runs'], ['Pd', 'THF', '1'], ['', 'Toluene', '2'], ['Ni', 'THF', '3'], ['', 'Toluene', '4']];
+  const b = newChartBox('column', 360, 216, cells);
+  return { ...b, chart: { ...b.chart, series: [{ ...b.chart.series[0], name: '=Sheet1!$C$1', x: '=Sheet1!$B$2:$B$5', xLevels: '=Sheet1!$A$2:$B$5', y: '=Sheet1!$C$2:$C$5' }] } };
+}
+
+describe('charts with categories in two levels in Word and PowerPoint files (#1121 review)', () => {
+  it('go to Word with both levels and come back with them, from our copy and from Word\'s cache', async () => {
+    const f = files(await writeDocx(docWith(levelsBox()), deps));
+    expect(strFromU8(f['word/charts/chart1.xml'])).toContain('<c:multiLvlStrRef><c:f>Sheet1!$A$2:$B$5</c:f>');
+    const chartOf = (d: DocText) => { const o = Object.values(d.objects).find((x) => x.kind === 'picture'); if (o?.kind !== 'picture' || !o.chart) throw new Error('no chart'); return o.chart; };
+    const ours = chartOf((await readDocx(rezip(f))).doc);
+    expect(boxData(ours)[0].levels).toEqual([['Pd', '', 'Ni', '']]);
+    delete f['customXml/item1.xml'];
+    const words = chartOf((await readDocx(rezip(f))).doc);
+    expect(words.chart.series[0].xLevels).toBe('=Sheet1!$A$2:$B$5');
+    expect(boxData(words)[0].levels).toEqual([['Pd', '', 'Ni', '']]);
+    expect(boxData(words)[0].cats).toEqual(['THF', 'Toluene', 'THF', 'Toluene']);
+  });
+
+  it('show an outer label changed in Word, not our older copy', async () => {
+    const f = files(await writeDocx(docWith(levelsBox()), deps));
+    f['word/charts/chart1.xml'] = strToU8(strFromU8(f['word/charts/chart1.xml']).replace('<c:v>Pd</c:v>', '<c:v>Pt</c:v>'));
+    const o = Object.values((await readDocx(rezip(f))).doc.objects).find((x) => x.kind === 'picture');
+    if (o?.kind !== 'picture' || !o.chart) throw new Error('no chart');
+    expect(boxData(o.chart)[0].levels).toEqual([['Pt', '', 'Ni', '']]);
+  });
+
+  it('go to PowerPoint with both levels and come back with them, from our tag and from PowerPoint\'s cache', async () => {
+    const bytes = await deckWith(levelsBox());
+    const f = files(bytes);
+    expect(strFromU8(f['ppt/charts/chart1.xml'])).toContain('<c:multiLvlStrRef><c:f>Sheet1!$A$2:$B$5</c:f>');
+    const ours = readPptx(bytes).slides[0].contents.shapes.find((s) => s.chart)!.chart!;
+    expect(boxData(ours)[0].levels).toEqual([['Pd', '', 'Ni', '']]);
+    for (const k of Object.keys(f)) if (/^ppt\/tags\//.test(k)) f[k] = strToU8(strFromU8(f[k]).replace(/<p:tag name="CHEMILLUSTRATOR_CHART"[^>]*\/>/, ''));
+    const theirs = readPptx(rezip(f)).slides[0].contents.shapes.find((s) => s.chart)!.chart!;
+    expect(theirs.chart.series[0].xLevels).toBe('=Sheet1!$A$2:$B$5');
+    expect(boxData(theirs)[0].levels).toEqual([['Pd', '', 'Ni', '']]);
   });
 });
 

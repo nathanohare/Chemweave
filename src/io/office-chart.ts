@@ -62,13 +62,13 @@ function pointCount(v: string | null | undefined, pts: Element[]): number {
 }
 
 /** The numbers and labels a chart part cached beside each of its references. */
-export function cachesOf(doc: Document): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
   // (at most a million cached values in all, counted before each cache's room is made: a damaged
   // file with many huge caches is cut short instead of using up memory)
   let budget = CACHE_TOTAL;
   const room = (n: number): boolean => {
-    if (n > budget) { budget = 0; return false; }
+    if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
     budget -= n;
     return true;
   };
@@ -141,7 +141,7 @@ const CACHE_TOTAL = 1_000_000;
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -157,7 +157,10 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const own = chartColorMap(doc);
   const map = own ? { ...clrMap, ...own } : clrMap;
   if (theme) themeLook(got.chart, theme, map);
-  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint, clrMap: map };
+  // (and whether some of its numbers were too many to keep: the reader says so)
+  const cut = { values: 0 };
+  const box = boxFromCaches(got.chart, cachesOf(doc, cut), cut);
+  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map };
 }
 
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */

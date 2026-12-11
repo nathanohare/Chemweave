@@ -2018,12 +2018,15 @@ class DocxWriter {
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
       const body = hf.bodies?.[key];
+      // (a first page that is only without its number, not one of its own: the other pages' text there)
+      const zones = type === 'first' && !hf.firstPage && !hf.first ? hf[kind] : zonesFor(hf, key);
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
-        : this.headerFooter(kind, numbered, hf, fullW, pg, zonesFor(hf, key), numbersFor(hf, key));
+        : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));
       // a blank one in a section after the first (not linked to the one before) is written as an
       // empty part: without a reference of its own Word shows the one before's (17.10.5;
-      // coordinators #224)
-      if (!xmlText && sec.index > 0) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
+      // coordinators #224); and a blank first page's in the first section too, so the file says
+      // it is blank (docx-read reads it so), not a first page without its number
+      if (!xmlText && (sec.index > 0 || (type === 'first' && !!hf.firstPage))) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
       if (!xmlText) return;
       this.hfParts[kind]++;
       this.pkg.add(`word/${name}`, xmlText, kind === 'header' ? DOCX_CT.header : DOCX_CT.footer);

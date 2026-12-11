@@ -29,7 +29,7 @@ import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../d
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
-import type { FieldObj } from '../document/fields';
+import { seqShowsOther, type FieldObj } from '../document/fields';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -640,9 +640,9 @@ class RtfReader {
         }
         if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
         // a caption's or a compound's number (SEQ, as docx-read reads Word's): this program's own number, not the text it showed;
-        // one that starts again (\r, \s) or is hidden (\h) keeps its text
+        // one that starts again (\r, \s), is hidden (\h), repeats the last (\c) or is not in arabic numbers keeps its text
         const sq = this.field ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
-        if (sq && !/\\[hrs]\b/i.test(sq[3])) this.field!.seq = { name: sq[1] ?? sq[2], placed: false };
+        if (sq && !/\\[hrs]\b/i.test(sq[3]) && !seqShowsOther(sq[3])) this.field!.seq = { name: sq[1] ?? sq[2], placed: false };
         return;
       }
       // the page number in a header or footer, the old way (RTF 1.9.1, Special Characters: \chpgn)
@@ -1919,9 +1919,12 @@ class RtfWriter {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no, box);
-    // index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA)
-    const marks = [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
-    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + marks + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+  }
+
+  /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
+  private markFields(ps: ParaStyle): string {
+    return [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
   }
 
   /** A paragraph's bookmarks to write: each name once in the file; an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
@@ -2116,7 +2119,8 @@ class RtfWriter {
       at(q);
       const [qs, qOwn] = withOwn(q);
       const named = this.namedMarks(qs, qOwn);
-      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+      // (each line's own index entries and marked citations too, as paragraph() writes the first's)
+      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

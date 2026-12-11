@@ -32,6 +32,7 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
+import { fxDrawingReady } from '../render/fx-ready';
 import { fxPicturesReady, hasFx } from '../render/picture-fx';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
@@ -578,8 +579,7 @@ function objectSize(emf: Uint8Array): Uint8Array {
 export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Array> {
   // (a picture with effects, a mask or a removed background among them, is drawn from a decoded copy, and is the whole
   // original until its image has decoded: wait for it, as drawingSvgToShare does, so the picture Word shows is the one on screen)
-  const withFx = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
-  if (withFx.length) await fxPicturesReady(withFx);
+  await fxDrawingReady(doc);
   const pic = recordPicture(doc);
   if (!pic) return new Uint8Array();
   const emf = await pictureEmfWithPictures(pic);
@@ -648,6 +648,9 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
   const part = extractDrawing(doc, sel);
+  // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
+  // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
+  if (nativeClipboard) await fxDrawingReady(part);
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic) { taken(false, true); return 'There is nothing to copy.'; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
@@ -832,12 +835,12 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
  */
 export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
   const part = extractDrawing(doc, sel);
-  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
-  // (a picture cut to a shape or with its background removed reaches the SVG through its effects picture, which is the
-  // whole original until its image has decoded: wait for it, so a drawing never shown on screen is cut down too)
-  // (only pictures with effects are drawn from a decoded copy; a plain crop is cut from the data itself)
+  // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
+  // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
+  // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
   const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   if (withFx.length) await fxPicturesReady(withFx);
+  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
   const pic = recordPicture(part);
   return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
 }

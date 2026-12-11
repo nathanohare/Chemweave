@@ -359,6 +359,18 @@ describe('opening files made by Word', () => {
     expect(doc.paras[1].style).toBe('Caption');
   });
 
+  it('keeps a SEQ field that repeats the last number or is not in arabic numbers as the text Word showed (#1119 review)', async () => {
+    // (Word's field reference, SEQ: \\c inserts the last number again; \\* ALPHABETIC, \\* roman show letters and roman numbers)
+    const seq = (instr: string, shown: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${shown}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const { doc } = await readDocx(wordFile(
+      `<w:p><w:r><w:t xml:space="preserve">Table </w:t></w:r>${seq('SEQ Table \\* ALPHABETIC', 'C')}</w:p>` +
+      `<w:p><w:r><w:t xml:space="preserve">Scheme </w:t></w:r>${seq('SEQ Scheme \\* roman', 'iv')}</w:p>` +
+      `<w:p><w:r><w:t xml:space="preserve">again </w:t></w:r>${seq('SEQ Figure \\c', '5')}</w:p>`,
+    ));
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'seq')).toEqual([]);
+    expect(documentPlainText(doc)).toBe('Table C\nScheme iv\nagain 5');
+  });
+
   it('keeps a reference to something that is not a caption as the text Word showed', async () => {
     const { doc } = await readDocx(wordFile('<w:p><w:bookmarkStart w:id="1" w:name="cmpd"/><w:r><w:t>3b</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r><w:t xml:space="preserve"> and </w:t></w:r><w:fldSimple w:instr=" REF cmpd \\h "><w:r><w:t>3b</w:t></w:r></w:fldSimple></w:p>'));
     expect(Object.keys(doc.objects)).toEqual([]);

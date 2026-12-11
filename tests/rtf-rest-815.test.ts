@@ -336,6 +336,34 @@ describe('RTF contents, figures, index and authorities as fields', () => {
     expect(plain(back.runs).split('\n')[at]).toBe('Benzene is aromatic.');
   });
 
+  it('writes the index entries and marked citations of a line after a line break (Shift+Enter) too (#1119 review)', async () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [objectRun(1, n), { ...n, text: '\nBenzene is aromatic.\nToluene is too.\n' }, objectRun(2, n)],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {}),
+        { ...paraFromStyle(d.styles.Normal, {}), soft: true, xe: [{ main: 'toluene' }], ta: [{ short: 'Example Act', long: 'Example Act of 1900', cat: 2 }] }, paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'index' }, 2: { kind: 'toa', cat: 2 } },
+    };
+    const out = text(await writeRtf(t));
+    // (after the line break, in the line they belong to, as docx-write writes them in its own paragraph)
+    expect(out).toMatch(/\\line \{\\field\{\\\*\\fldinst\{ XE "toluene" \}\}\{\\fldrslt\{\}\}\}\{\\field\{\\\*\\fldinst\{ TA [^]*?Toluene is too\./);
+    const back = readRtf(bytes(out)).doc;
+    expect(back.paras.flatMap((p) => p.xe ?? [])).toEqual([{ main: 'toluene' }]);
+    expect(back.paras.flatMap((p) => p.ta ?? [])).toEqual([{ short: 'Example Act', long: 'Example Act of 1900', cat: 2 }]);
+  });
+
+  it('keeps a SEQ field that repeats the last number or is not in arabic numbers as the text it showed (#1119 review)', () => {
+    // (Word's field reference, SEQ: \\c inserts the last number again; \\* ALPHABETIC shows letters)
+    const f = (instr: string, shown: string) => `{\\field{\\*\\fldinst{ ${instr} }}{\\fldrslt{${shown}}}}`;
+    const src = `{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard Table ${f('SEQ Table \\\\* ALPHABETIC', 'C')}\\par\\pard again ${f('SEQ Figure \\\\c', '5')}\\par\\pard Figure ${f('SEQ Figure \\\\* ARABIC', '1')}\\par}`;
+    const back = readRtf(bytes(src)).doc;
+    // (only the arabic one is a caption number of this program's own)
+    expect(Object.values(back.objects).filter((o) => o.kind === 'seq')).toEqual([{ kind: 'seq', name: 'Figure' }]);
+    expect(plain(back.runs).split('\n').slice(0, 2)).toEqual(['Table C', 'again 5']);
+  });
+
   it('writes caption numbers as SEQ fields and the Caption style in the stylesheet, read back as caption numbers (#1119)', async () => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal), c = runStyleOf(d.styles.Caption);

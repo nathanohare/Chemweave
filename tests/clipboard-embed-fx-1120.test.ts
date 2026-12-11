@@ -14,7 +14,8 @@ vi.mock('../src/render/picture', async (orig) => {
 });
 
 import { Doc } from '../src/model';
-import { embeddedPicture } from '../src/io/clipboard';
+import { embeddedPicture, drawingSvgToShare } from '../src/io/clipboard';
+import { pptxOptionsWith, type OfficePictureDeps } from '../src/io/office-options';
 
 describe('a Word object\'s picture waits for pictures with effects (#1120)', () => {
   it('waits for a picture with effects to decode before recording the Word object\'s picture', async () => {
@@ -31,5 +32,24 @@ describe('a Word object\'s picture waits for pictures with effects (#1120)', () 
     d.edit('pic', () => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: 'data:image/png;base64,AAAA', px: { w: 4, h: 1 } }));
     await embeddedPicture(d, '<CDXML/>').catch(() => undefined);
     expect(order).toEqual(['record']);
+  });
+
+  it('waits for them before the picture of a drawing saved to PowerPoint (#1120 review)', async () => {
+    order.length = 0;
+    const d = new Doc();
+    d.edit('pic', () => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: 'data:image/png;base64,AAAA', px: { w: 4, h: 1 }, fx: { recolor: { kind: 'grey' } } }));
+    const deps = { png: async () => new Uint8Array(), svgToPng: async () => new Uint8Array(), chemdraw: () => false } as unknown as OfficePictureDeps;
+    await pptxOptionsWith(deps).picture(d).catch(() => undefined);
+    expect(order[0]).toBe('ready:1');
+    expect(order.indexOf('record')).toBeGreaterThan(0);
+  });
+
+  it('waits for a recolored picture, which hides nothing, before Copy as SVG (#1120 review)', async () => {
+    order.length = 0;
+    const d = new Doc();
+    d.edit('pic', () => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 20, src: 'data:image/png;base64,AAAA', px: { w: 4, h: 1 }, fx: { recolor: { kind: 'grey' } } }));
+    await drawingSvgToShare(d, null).catch(() => undefined);
+    expect(order[0]).toBe('ready:1');
+    expect(order.indexOf('record')).toBeGreaterThan(0);
   });
 });

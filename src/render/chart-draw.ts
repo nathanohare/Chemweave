@@ -340,7 +340,8 @@ export function histogramData(chart: Chart, data: SeriesData[]): SeriesData[] {
   const d = data[0];
   if (!d) return [];
   const h = histogram(d.ys, chart.bins);
-  return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined }];
+  // (the bins are its categories now: the rows' outer category levels are not theirs)
+  return [{ ...d, cats: h.labels, ys: h.counts, xs: h.counts.map((_, j) => j + 1), plus: undefined, minus: undefined, levels: undefined }];
 }
 
 /** The fitted line of each series (worked out once and shared by the drawing and the side panel). */
@@ -936,7 +937,7 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), valAt(t), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
     labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, l, plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
     let at = plot.x - 6 - Math.min(leftW, w * 0.35);
-    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, (t, p) => text(ctx, t, at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
+    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, t, at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
   } else {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), plot.x - 6, valAt(t) + tickFs * 0.35, { ...tick, align: 'right' });
     if (v2Axis) for (const t of v2Axis.ticks) text(ctx, v2Axis.label(t), plot.x + plot.w + 6, Y(v2Axis.frac(t)) + tickFs * 0.35, tick);
@@ -944,12 +945,14 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     else {
       const widest = cats.slice(0, ncat).reduce((m, c) => Math.max(m, measure(ctx, c, tick)), 1);
       labelCats(ctx, cats.slice(0, ncat), catAt, band, widest + 8, (l, p) => text(ctx, l, p, plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' }));
-      outer.forEach((l, k) => labelGroups(l, catAt, (t, p) => text(ctx, t, p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' })));
+      outer.forEach((l, k) => labelGroups(l, catAt, (t) => measure(ctx, t, tick) + 8, (t, p) => text(ctx, t, p, plot.y + plot.h + tickFs * 1.2 + (k + 1) * (tickFs * 1.4 + 2), { ...tick, align: 'center' })));
     }
   }
 
   // axis titles
-  if (xTitle) text(ctx, xTitle, plot.x + plot.w / 2, h - pad - (chart.legend === 'bottom' && legend.length ? h - pad - bottom - tickFs * 1.4 - fs * 1.5 - 6 : 0) - fs * 0.3, opt(fs, { align: 'center', rich: titleRunsOf(xTitle, chart.x.titleRuns) }));
+  // (under the category labels, and their outer groups, when the legend is below them)
+  const outerRows = horizontal ? 0 : outer.length * (tickFs * 1.4 + 2);
+  if (xTitle) text(ctx, xTitle, plot.x + plot.w / 2, h - pad - (chart.legend === 'bottom' && legend.length ? h - pad - bottom - outerRows - tickFs * 1.4 - fs * 1.5 - 6 : 0) - fs * 0.3, opt(fs, { align: 'center', rich: titleRunsOf(xTitle, chart.x.titleRuns) }));
   if (yTitle) text(ctx, yTitle, pad + fs * 1.1, plot.y + plot.h / 2, opt(fs, { align: 'center', angle: 90, rich: titleRunsOf(yTitle, chart.y.titleRuns) }));
   if (y2Title) text(ctx, y2Title, y2TitleX, plot.y + plot.h / 2, opt(fs, { align: 'center', angle: 90, rich: titleRunsOf(y2Title, chart.y2?.titleRuns) }));
 
@@ -958,14 +961,17 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
 
 /**
  * Label the groups of an outer level of categories: each label in the middle of the categories it
- * covers, from where it is given to the next label given (as Excel's multi-level category axis).
+ * covers, from where it is given to the next label given (as Excel's multi-level category axis);
+ * one that would overlap the label before (`size`: its room along the axis) is left off, as labelCats does.
  */
-function labelGroups(labels: string[], at: (j: number) => number, draw: (label: string, pos: number) => void): void {
+function labelGroups(labels: string[], at: (j: number) => number, size: (label: string) => number, draw: (label: string, pos: number) => void): void {
+  let last: { pos: number; size: number } | null = null;
   for (let j = 0; j < labels.length; j++) {
     if (!labels[j]) continue;
     let end = j;
     while (end + 1 < labels.length && !labels[end + 1]) end++;
-    draw(labels[j], (at(j) + at(end)) / 2);
+    const pos = (at(j) + at(end)) / 2, room = size(labels[j]);
+    if (!last || Math.abs(pos - last.pos) >= (room + last.size) / 2) { draw(labels[j], pos); last = { pos, size: room }; }
     j = end;
   }
 }

@@ -282,7 +282,28 @@ export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => s
   const kindOf = (k: ChartKind) => (k === 'bar' || hasLevels(k) ? 'column' : k);
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
-  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit));
+  // (and the same category levels: an outer level added or taken away in Excel is Excel's edit)
+  return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit)
+    && norm(levelsInUse(s)) === norm(levelsInUse(b.series[i])));
+}
+
+/**
+ * A series' block of category levels (Series.xLevels) while its categories (`x`) are still the
+ * block's last column or row, as outerLevelRefs uses it and the chart is saved with it; else none.
+ */
+function levelsInUse(s: Series): string | undefined {
+  if (!s.xLevels || !s.x || unionParts(s.xLevels) || unionParts(s.x)) return undefined;
+  const one = (t: string) => {
+    const r = formulaRefs(t.trim().startsWith('=') ? t.trim() : `=${t.trim()}`)[0];
+    if (!r || r.broken) return null;
+    const b = r.b ?? r.a;
+    return { sheet: (r.sheet ?? '').toLowerCase(), r1: Math.min(r.a.row, b.row), c1: Math.min(r.a.col, b.col), r2: Math.max(r.a.row, b.row), c2: Math.max(r.a.col, b.col) };
+  };
+  const k = one(s.xLevels), x = one(s.x);
+  if (!k || !x || k.sheet !== x.sheet) return undefined;
+  const lastCol = k.c1 < k.c2 && x.c1 === k.c2 && x.c2 === k.c2 && x.r1 === k.r1 && x.r2 === k.r2;
+  const lastRow = k.r1 < k.r2 && x.r1 === k.r2 && x.r2 === k.r2 && x.c1 === k.c1 && x.c2 === k.c2;
+  return lastCol || lastRow ? s.xLevels : undefined;
 }
 
 /** A reference to a block of cells on a sheet, as a chart keeps it ("=Sheet1!$B$2:$B$9"). */

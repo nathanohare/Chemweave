@@ -47,6 +47,17 @@ describe('chart category labels in several levels (#1121)', () => {
     expect(d[0].levels).toBeUndefined();
   });
 
+  it('takes an outer level added or taken away in Excel as Excel\'s edit, not our copy\'s chart (#1121 review)', async () => {
+    const { sameChartData } = await import('../src/sheet/chart');
+    const c = book().sheet.charts[0];
+    const flat = { ...c, series: [{ ...c.series[0], xLevels: undefined }] };
+    expect(sameChartData(c, c)).toBe(true);
+    expect(sameChartData(c, flat)).toBe(false);
+    // (levels no longer in use, the categories changed by hand to another column: the same as none)
+    const moved = { ...c, series: [{ ...c.series[0], x: '=Data!$A$2:$A$5' }] };
+    expect(sameChartData(moved, { ...moved, series: [{ ...moved.series[0], xLevels: undefined }] })).toBe(true);
+  });
+
   it('saves a two-level category axis to Excel as a multi-level reference and reads it back', async () => {
     const f: Files = unzipSync(await writeXlsx(book(), pictures));
     const xml = strFromU8(f[CHART]);
@@ -108,5 +119,32 @@ describe('a chart draws the outer level of its categories (#1121)', () => {
     const mid = (t: { s: string; x: number }) => t.x + t.s.length * 2.5;
     expect(mid(pd[0])).toBeCloseTo((mid(inner[0]) + mid(inner[1])) / 2, 5);
     expect(mid(ni[0])).toBeCloseTo((mid(inner[2]) + mid(inner[3])) / 2, 5);
+  });
+
+  it('puts the X axis title below the outer groups when the legend is at the bottom, and thins crowded groups (#1121 review)', async () => {
+    const { drawChart } = await import('../src/render/chart-draw');
+    const texts: { s: string; x: number; y: number }[] = [];
+    const ctx = new Proxy({} as Record<string, unknown>, {
+      get: (o, k) => (k === 'measureText' ? (s: string) => ({ width: s.length * 5 })
+        : k === 'fillText' ? (s: string, x: number, y: number) => { texts.push({ s, x, y }); }
+        : k in o ? o[k as string] : () => undefined),
+      set: (o, k, v) => { o[k as string] = v; return true; },
+    }) as unknown as CanvasRenderingContext2D;
+    const wb = book();
+    const c = { ...wb.sheet.charts[0], legend: 'bottom', x: { title: 'Solvent' } } as Chart;
+    drawChart(ctx, c, chartData(wb, wb.sheet, c), 400, 300);
+    const title = texts.find((t) => t.s === 'Solvent')!, pd = texts.find((t) => t.s === 'Pd')!;
+    // (a line of the title's 12 px text below the groups, not on them)
+    expect(title.y).toBeGreaterThanOrEqual(pd.y + 12);
+    // forty one-category groups with long names on a narrow chart: not every one is written over the others
+    texts.length = 0;
+    const d = chartData(wb, wb.sheet, wb.sheet.charts[0]);
+    const n = 40;
+    const many = [{ ...d[0], cats: Array.from({ length: n }, (_, i) => `c${i}`), ys: Array.from({ length: n }, () => 1), xs: Array.from({ length: n }, (_, i) => i + 1), levels: [Array.from({ length: n }, (_, i) => `Group number ${i}`)] }];
+    drawChart(ctx, wb.sheet.charts[0], many, 300, 200);
+    const groups = texts.filter((t) => t.s.startsWith('Group number')).sort((a, b) => a.x - b.x);
+    expect(groups.length).toBeGreaterThan(0);
+    expect(groups.length).toBeLessThan(n);
+    for (let i = 1; i < groups.length; i++) expect(groups[i].x).toBeGreaterThanOrEqual(groups[i - 1].x + groups[i - 1].s.length * 5);
   });
 });

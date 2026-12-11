@@ -43,7 +43,7 @@ import {
   type WordPane, withFloat,
 } from '../document/document';
 import { linkedHf } from '../document/sections';
-import { parseFieldInstr, type DocProps } from '../document/fields';
+import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
@@ -139,6 +139,7 @@ const WARN = {
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
+  chartCut: 'Some charts have more data than can be kept here, so some of their numbers were left out.',
   vmerge: 'Table cells merged down a column were split (merging across a row is kept).',
   nested: 'A table inside a table cell was kept as text.',
   cellObjects: 'Pictures and structures inside table cells were left out.',
@@ -2686,7 +2687,8 @@ class DocxReader {
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
-    if (seq && !/\\h\b/i.test(seq[3])) {
+    // (one hidden (\h), repeating the last number (\c) or not in arabic numbers keeps the text Word showed)
+    if (seq && !/\\h\b/i.test(seq[3]) && !seqShowsOther(seq[3])) {
       if (/\\[rs]\s*\d/i.test(seq[3])) this.warn('restart');
       if (ctx.cell) return;
       const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2] }, f.props);
@@ -3070,6 +3072,7 @@ class DocxReader {
       const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got)) ? freshBox(kept) : got.box, shown.w, shown.h);
       if (chosen !== got.box) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
       if (chosen === got.box && got.partial) this.warn('chartParts');
+      if (chosen === got.box && got.cut) this.warn('chartCut');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null;
       this.emitObject(ctx, { kind: 'picture', src: chartBoxPng(chosen, shown.w, shown.h), w: round(shown.w), h: round(shown.h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(float ? { float } : {}), ...wordPr, ...alt }, r);
       return;
@@ -4004,7 +4007,12 @@ class DocxReader {
         const f = this.hfPart(fp);
         if (f.page) numberedFirst = true;
         if (f.rich) { bodies[`first${Kind}`] = this.hfBody(fp!); firstUsed = true; }
-        else if (f.zones.some((z) => z)) { first[kind] = f.zones; firstUsed = true; }
+        // (the other pages' text without its number, as written here for a first page only without
+        // its number: that, not a first page of its own)
+        else if (f.zones.some((z) => z)) { first[kind] = f.zones; if (!titlePg || f.page || bodies[kind] || f.zones.join('\u0000') !== (hf[kind] ?? []).join('\u0000')) firstUsed = true; }
+        // (an empty one, or none, under Different First Page where the other pages' has text: Word
+        // shows a blank first page there, not their text without its number)
+        else if (titlePg && (hf[kind].some((z) => z) || !!bodies[kind])) firstUsed = true;
       }
       if (oddEven) {
         const ep = refOf(kind, 'even');
