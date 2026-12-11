@@ -1,0 +1,5 @@
+Fixed: Lock Structures: a ring sketched by hand over or beside a locked structure, a circle inside a locked ring included, no longer reuses, changes or fuses onto the locked atoms and bonds.
+Fixed: A metal label typed with a ligand count of millions (PdCl1000000) is no longer read for that many ligands, which froze the electron count; it is counted from its drawn bonds with a note.
+Fixed: A label with a typed hydrogen count no atom can hold (CH4294967296) no longer makes the check for stereocenters fail.
+Fixed: A CML file holding plain CML molecules beside Chem4Word ones turns over only the Chem4Word ones, so a plain molecule's wedges no longer show its other enantiomer.
+Fixed: SI Structure refuses a V2000 molfile with an atom list (an M  ALS line or the old atom list block), as it does a V3000 one, instead of showing a query as a definite compound with a formula and mass.

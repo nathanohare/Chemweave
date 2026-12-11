@@ -89,6 +89,8 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
     const charge = (head!.charge ?? 0) + (a.charge ?? 0);
     const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
+    // (a typed count no atom can hold, CH4294967296: read as the label it is, not as that many hydrogens)
+    if (!Number.isSafeInteger(own) || own > 8) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
     return { z: head!.z, charge, iso: a.isotope || head!.iso || 0, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)

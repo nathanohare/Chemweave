@@ -1,0 +1,56 @@
+// Chemistry mediums from the outside reviews of [B]'s staging PRs #1087 and #1088 (coordinators
+// #1135, #1136; known issue 191): labels with absurd typed counts, and Lock Structures with Sketch.
+import { describe, expect, it } from 'vitest';
+import { Doc } from '../src/model';
+import { countElectrons } from '../src/chem/electrons';
+import { possibleStereocentres } from '../src/chem/stereo';
+import { Sketcher, type SketchHost } from '../src/editor/sketch';
+
+describe('Labels with a typed count no atom holds', () => {
+  it('a typed H count of 2³² does not stop the stereocentre check', () => {
+    const doc = new Doc();
+    const c = doc.edit('m', () => {
+      const c = doc.addAtom(0, 0);
+      for (const [k, label] of ['CH3', 'CH4294967296', 'OH'].entries()) doc.addBond(c.id, doc.addAtom(14 * Math.cos(k * 2), 14 * Math.sin(k * 2), 6, { label }).id, 1);
+      return c.id;
+    });
+    expect(() => possibleStereocentres(doc, doc.atoms.keys())).not.toThrow();
+    expect(possibleStereocentres(doc, [c]).size).toBeLessThanOrEqual(1);
+  });
+
+  it('a metal label with a ligand count of millions is not read for its ligands, at once', () => {
+    const doc = new Doc();
+    const pd = doc.edit('m', () => doc.addAtom(0, 0, 46, { label: 'PdCl1000000' }).id);
+    const t0 = performance.now();
+    const counts = countElectrons(doc, pd);
+    expect(performance.now() - t0).toBeLessThan(500);
+    expect(counts.every((c) => c.ligands.length < 30)).toBe(true);
+  });
+});
+
+describe('Lock Structures ▸ a ring sketched by hand over a locked structure', () => {
+  const noop = () => undefined;
+  const sketch = (cx: number, cy: number, rr: number) => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ring: number[] = [];
+    doc.edit('Cyclohexane', () => {
+      for (let i = 0; i < 6; i++) ring.push(doc.addAtom(200 + L * Math.cos(i * Math.PI / 3), 200 + L * Math.sin(i * Math.PI / 3)).id);
+      for (let i = 0; i < 6; i++) doc.addBond(ring[i], ring[(i + 1) % 6], 1);
+    });
+    const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: noop, locked: () => true };
+    new Sketcher(h).stroke(Array.from({ length: 61 }, (_, i) => ({ x: cx + rr * L * Math.cos(i * Math.PI / 30), y: cy + rr * L * Math.sin(i * Math.PI / 30) })));
+    const orders = [...doc.bonds.values()].filter((b) => ring.includes(b.a1) && ring.includes(b.a2)).map((b) => b.order);
+    const touched = ring.some((id) => doc.neighbors(id).some((n) => !ring.includes(n.id)));
+    return { orders, touched };
+  };
+  it('leaves the locked ring as it is, its atoms and bonds neither reused nor fused onto', () => {
+    const L = new Doc().style.bondLength;
+    // a circle about as big as the ring, round its middle, and one drawn across one of its bonds
+    for (const [cx, cy, rr] of [[200, 200, 0.95], [200, 200, 1.05], [200 + 1.6 * L, 200, 0.9], [200, 200 + 1.6 * L, 0.9]]) {
+      const { orders, touched } = sketch(cx, cy, rr);
+      expect(orders.every((o) => o === 1)).toBe(true);
+      expect(touched).toBe(false);
+    }
+  });
+});

@@ -178,6 +178,9 @@ export function roman(n: number): string {
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
  * metal and its ligands, or null when the label isn't one metal followed by ligands.
  */
+/** The most ligands a metal's label is read for (coordination numbers above 12 are rare; 24 leaves room for bridging counts). */
+const MAX_LABEL_LIGANDS = 24;
+
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));
@@ -213,6 +216,9 @@ function metalLabelParts(label: string): { z: number; ligands: string[]; orders:
         if (h) [name, n, used] = [t[0] + h[0], 1, t[0].length + h[0].length];
       }
     }
+    // (no real complex holds more than a few dozen ligands: a label that says so isn't read for them, rather
+    // than one entry each for a typed count of millions)
+    if (!Number.isSafeInteger(n) || ligands.length + n > MAX_LABEL_LIGANDS) return null;
     for (let k = 0; k < n; k++) { ligands.push(name); orders.push(order); }
     rest = rest.slice(used);
   }

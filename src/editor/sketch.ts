@@ -441,7 +441,11 @@ export class Sketcher {
   private ring(pts: Vec[], k: Extract<StrokeKind, { kind: 'loop' }>): void {
     const doc = this.h.doc, L = this.L;
     // a circle inside a ring: the ring becomes aromatic
-    const inside = k.corners < 3 && !this.h.locked?.() ? ringAround(doc, k.centre, k.radius) : null;
+    const locked = !!this.h.locked?.();
+    const inside = k.corners < 3 ? ringAround(doc, k.centre, k.radius) : null;
+    // (Lock Structures: a circle in a ring passes through it, and a ring drawn near a structure is not
+    // fused to it or merged into its atoms: only a ring clear of every structure is drawn)
+    if (inside && locked) { this.h.done(); return; }
     if (inside) {
       doc.edit('Aromatic Ring', () => placeRing(doc, inside.map((id) => doc.atoms.get(id)!), { existing: inside, aromatic: true }));
       this.h.done();
@@ -461,7 +465,11 @@ export class Sketcher {
       if (da < 0.3 * L && db < 0.3 * L && (!best || da + db < best.d)) best = { a, b, d: da + db };
     }
     let verts: Vec[];
-    if (best) {
+    if (locked) {
+      verts = freeRing(k.centre, n, L);
+      const near = (p: Vec) => [...doc.atoms.values()].some((a) => dist(p, a) < 0.5 * L);
+      if (nearby.size || verts.some(near) || r.some(near)) { this.h.done(); return; }
+    } else if (best) {
       const side = (best.b.x - best.a.x) * (k.centre.y - best.a.y) - (best.b.y - best.a.y) * (k.centre.x - best.a.x) >= 0 ? 1 : -1;
       verts = fusedRing(best.a, best.b, n, side);
     } else {
