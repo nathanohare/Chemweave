@@ -9,7 +9,7 @@
 
 import type { Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
 import { graphSmiles } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { givenPairs } from './given-pairs';
@@ -252,7 +252,7 @@ function readFormula(body: string, written: number): Species | null {
     // (only for a ligand written in brackets after the metal salt, PdCl2(MeCN)2: PdMeCN may as well be
     // methylpalladium cyanide, so it is left unread)
     const given = bareDonor(body) ? null : givenPairs(g, body);
-    if (given && !stillOverValent(g, given, over)) { drawn = givenPairs(g, body, { files: true }) ?? undefined; g = given; dative = given; }
+    if (given && !stillOverValent(g, given, over)) { drawn = drawnComplex(g, body); g = given; dative = given; }
     else {
       // a nitro group inside a formula (CH3NO2, PhNO2) is N⁺(=O)O⁻
       g = chargedNitro(g);
@@ -267,11 +267,34 @@ function readFormula(body: string, written: number): Species | null {
   // no H off the atom that gives it, which keeps the H it has as a free molecule
   if (!dative) {
     dative = givenPairs(g, body);
-    if (dative) { drawn = givenPairs(g, body, { files: true }) ?? undefined; g = dative; }
+    if (dative) { drawn = drawnComplex(g, body); g = dative; }
   }
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
   return { body, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
+}
+
+/** Elements whose atom gives a metal a lone pair (groups 15 to 17), as given-pairs.ts counts them. */
+const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
+
+/**
+ * A metal formula as drawn (Species.drawn): each ligand's lone pair given to its metal kept as a
+ * coordination bond. Undefined, so the formula is drawn as its salt and free ligands as before,
+ * where that bond would misstate the ligand: a π ligand's (the C=C of cod or dba, which a bond from
+ * one carbon does not show; only carbon monoxide's C is a lone-pair donor), or a ligand that holds a
+ * metal of its own written apart (dppf's iron), which would be left as a lone ion.
+ */
+function drawnComplex(g: MiniGraph, body: string): MiniGraph | undefined {
+  const d = givenPairs(g, body, { files: true });
+  if (!d) return undefined;
+  for (const b of d.bonds) {
+    if (b.order !== 9) continue;
+    const a = d.atoms[b.a];
+    if (!LONE_PAIR_Z.has(a.z) && !(a.z === 6 && a.charge === -1)) return undefined;
+  }
+  const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
+  if (d.atoms.some((a, i) => isMetal(a.z) && !a.dummy && !bonded.has(i)) && d.atoms.filter((a) => isMetal(a.z)).length > 1) return undefined;
+  return d;
 }
 
 /** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
@@ -420,7 +443,9 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
     const read = pieces.map((p) => readSpecies(p, opts));
     if (read.some((r) => !r || r.expected) || written) return null;
     const parts = read as Species[];
-    return { body, written: 0, charge: parts.reduce((s, p) => s + p.charge, 0), graph: joined(parts.map((p) => p.graph)), kind: 'reagent', name: parts.map((p) => p.name ?? p.body).join(' · ') };
+    // (a complex in it, PdCl2(MeCN)2·CH2Cl2, is drawn with its ligands bonded too)
+    const drawn = parts.some((p) => p.drawn) ? { drawn: joined(parts.map((p) => p.drawn ?? p.graph)) } : {};
+    return { body, written: 0, charge: parts.reduce((s, p) => s + p.charge, 0), graph: joined(parts.map((p) => p.graph)), kind: 'reagent', name: parts.map((p) => p.name ?? p.body).join(' · '), ...drawn };
   }
   if (!written) {
     const salt = readSalt(body);
@@ -434,7 +459,13 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
  * it by their lone pairs as dative bonds (Cl[Pd](Cl)(<-N#CC)<-N#CC for PdCl2(MeCN)2), not as free molecules.
  */
 export function speciesSmiles(sp: Species): string {
-  const g = sp.drawn ?? sp.graph;
+  // (a complex with more rings than SMILES ring numbers reach, %99, is drawn as its parts instead)
+  const drawn = sp.drawn ? graphSmilesOf(sp.drawn) : '';
+  return drawn && !/%\d{3}/.test(drawn) ? drawn : graphSmilesOf(sp.graph);
+}
+
+/** A graph's SMILES, molecules joined by dots. */
+function graphSmilesOf(g: MiniGraph): string {
   const comp = g.atoms.map(() => -1);
   let n = 0;
   for (let i = 0; i < g.atoms.length; i++) {

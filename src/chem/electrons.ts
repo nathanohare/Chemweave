@@ -121,16 +121,6 @@ export function expectedCount(c: { group: number; dn: number; l: number; x: numb
   return { value: 18, reason: '18-electron rule' };
 }
 
-/**
- * How many donor sites a chelate's label gives a metal (dppe 2, a PNP pincer 3, acac 2): its L and X
- * together, for a ligand bonded by its donor atoms, not a π system. 0 for any other label.
- */
-export function chelateSites(label: string): number {
-  const lib = LABEL_CLASS[label] ? undefined : ligandByAbbr(label);
-  const cls = LABEL_CLASS[label] ?? (lib && { l: lib.l, x: lib.x, hapto: lib.hapto });
-  return cls && !cls.hapto && cls.l + cls.x > 1 ? cls.l + cls.x : 0;
-}
-
 /** Ligand labels whose class is not simply one L or one X: π ligands and chelates written as labels. */
 // (no prototype: a label such as "constructor" or "toString" isn't one of these)
 const LABEL_CLASS: Record<string, { l: number; x: number; hapto?: number }> = Object.assign(Object.create(null) as Record<string, { l: number; x: number; hapto?: number }>, {

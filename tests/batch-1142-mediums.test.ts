@@ -1,5 +1,8 @@
 // Mediums from the outside review of #1095 (coordinators #1142). Structures are textbook ones:
-// tolyl isomers, 1,5- and 1,4-cyclooctadiene, p-cymene.
+// the tolyl and cyclooctadiene isomers (IUPAC Nomenclature of Organic Chemistry, 2013
+// Recommendations, P-29.6 and P-31.1.4); chelating phosphines (dppe, Xantphos), salen and the
+// nitrile, carbonyl and cod complexes as classed in Hartwig, Organotransition Metal Chemistry
+// (University Science Books, 2010), ch. 2 and 4, and Green, J. Organomet. Chem. 1995, 500, 127.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { nameStandsForGroup } from '../src/chem/labels';
@@ -15,6 +18,7 @@ describe('a contracted label stands for its name only when the group kept is the
     // (the same group written another way: Kekulé)
     expect(nameStandsForGroup({ label: 'Tol', group: 'C1=CC=C(C)C=C1' })).toBe(true);
     expect(nameStandsForGroup({ label: 'Tol', group: 'c1cccc(C)c1' })).toBe(false);
+    // (o-tolyl under p-Tol)
     expect(nameStandsForGroup({ label: 'p-Tol', group: 'c1ccccc1C' })).toBe(false);
   });
   it('COD over 1,4-cyclooctadiene is not 1,5-cyclooctadiene', () => {
@@ -32,7 +36,7 @@ describe('Expand Label of a contracted chelate over another group with the same 
     ...bonds.map(([a, b, o]) => `${String(a).padStart(3)}${String(b).padStart(3)}${String(o).padStart(3)}  0`),
     'M  END',
   ].join('\n');
-  it('dmpe under the label dppe is bonded to the metal by both phosphorus atoms', () => {
+  it('dmpe under the label dppe is bonded to the metal by both phosphorus atoms (both L donors)', () => {
     const doc = new Doc();
     let pd!: ReturnType<Doc['addAtom']>, lab!: ReturnType<Doc['addAtom']>;
     doc.edit('e', () => {
@@ -49,6 +53,27 @@ describe('Expand Label of a contracted chelate over another group with the same 
     const donors = toPd.map((b) => doc.atoms.get(b.a1 === pd.id ? b.a2 : b.a1)!.z);
     expect(donors).toEqual([15, 15]);
     expect(toPd.filter((b) => b.display === 'dative')).toHaveLength(1);
+  });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+  const expanded = (label: string, group: string) => {
+    const doc = new Doc();
+    let pd!: ReturnType<Doc['addAtom']>, lab!: ReturnType<Doc['addAtom']>;
+    doc.edit('e', () => {
+      pd = doc.addAtom(0, 0, 46);
+      lab = doc.addAtom(40, 0, 6, { label, group });
+      doc.addBond(pd.id, lab.id, 1);
+    });
+    doc.edit('Expand Label', () => { expandWithMolblock(doc, lab.id, smilesMolblock(RDKit, `*${group}`)!); });
+    const toPd = [...doc.bonds.values()].filter((b) => b.a1 === pd.id || b.a2 === pd.id);
+    return toPd.map((b) => `${doc.atoms.get(b.a1 === pd.id ? b.a2 : b.a1)!.z}${b.display === 'dative' ? '>' : ''}`).sort();
+  };
+  it('a Xantphos with one tolyl group is bonded by its second P, not the ether O of the xanthene', () => {
+    expect(expanded('Xantphos', 'P(c1ccc(C)cc1)(c1ccccc1)c1cccc2c1Oc1c(P(c3ccccc3)c3ccccc3)cccc1C2(C)C')).toEqual(['15', '15>']);
+  });
+  it('a salen (two X sites) over a methyl salen keeps its one bond: its phenolate O would need its H taken off', () => {
+    expect(expanded('salen', 'Oc1ccc(C)cc1C=NCCN=Cc1ccccc1O')).toEqual(['8']);
   });
 });
 
@@ -68,5 +93,19 @@ describe('Expand Text of a metal salt with neutral ligands in brackets', () => {
     // two Pd–Cl bonds and two N→Pd dative bonds (the N's lone pair), bis(acetonitrile)palladium(II) chloride
     expect(toPd.filter((b) => b.display === 'dative').map((b) => doc.atoms.get(b.a1)!.z)).toEqual([7, 7]);
     expect(toPd.filter((b) => b.display !== 'dative')).toHaveLength(2);
+  });
+  it('bonds carbon monoxide by its C, and keeps a complex in an adduct', () => {
+    expect(speciesSmiles(readSpecies('Fe(CO)5')!)).not.toContain('.');
+    // (the CH2Cl2 of crystallization stays apart; the complex is one molecule)
+    expect(speciesSmiles(readSpecies('PdCl2(MeCN)2·CH2Cl2')!).split('.')).toHaveLength(2);
+  });
+  it('leaves a π ligand (cod) and dppf, whose iron is written apart, as before rather than bonding them wrongly', () => {
+    // (a dative bond from one alkene carbon would misstate η2,η2-cod; dppf's Fe would be left as a lone ion)
+    expect(speciesSmiles(readSpecies('Ni(cod)2')!)).not.toContain('<-');
+    expect(speciesSmiles(readSpecies('PdCl2(dppf)')!)).not.toContain('<-');
+  });
+  it('draws a complex with more rings than SMILES ring numbers reach as its parts, so it can still be expanded', () => {
+    const smi = speciesSmiles(readSpecies('Pd(PPh3)34')!);
+    expect(smi).not.toMatch(/%\d{3}/);
   });
 });

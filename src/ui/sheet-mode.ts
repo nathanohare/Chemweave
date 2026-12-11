@@ -2597,6 +2597,8 @@ export class SheetMode {
     // (the first structure that couldn't be read for another reason, a structure the engine refuses)
     let other: CellError | undefined;
     let refused = 0;
+    /** Each reason a structure was refused, once. */
+    const why = new Set<string>();
     for (const k of s.keysIn(R).sort((a, b) => a - b)) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
       const st = s.cells.get(k)?.structure;
@@ -2605,7 +2607,7 @@ export class SheetMode {
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
         else if (p instanceof ChemistryEngineError) failure ??= p;
-        else { other ??= p; refused++; }
+        else { other ??= p; refused++; why.add((p.detail || p.code).replace(/\.$/, '')); }
         continue;
       }
       out.push(p.smiles);
@@ -2621,7 +2623,7 @@ export class SheetMode {
       this.host.flash(other ? `No SMILES were copied: ${other.detail || other.code}` : 'Select cells with structures in them to copy their SMILES.', other ? 10000 : undefined);
       return null;
     }
-    if (other) leftOut?.(`${refused} structure${refused === 1 ? ' was' : 's were'} left out: ${other.detail || other.code}`);
+    if (other) leftOut?.(`${refused} structure${refused === 1 ? ' was' : 's were'} left out (${[...why].join('; ')}).`);
     return out.join('\n');
   }
 

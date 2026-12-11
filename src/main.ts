@@ -11053,7 +11053,10 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
     // (copySmiles has said why when there is nothing to copy: no structure in the cells, or why one was refused)
     if (!smiles) return;
     const n = smiles.split('\n').length;
-    await copyText(smiles, (n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles) + (left ? ` ${left}` : ''));
+    const done = n > 1 ? `Copied ${n} SMILES, one per line.` : `Copied SMILES: ${smiles}`;
+    // (shown as long as the message for none copied, as some structures were left out)
+    if (left) await copyTextSaying(smiles, `${done}${n > 1 ? '' : '.'} ${left}`, (msg) => flash(msg, 10000));
+    else await copyText(smiles, done);
   },
   'paste-smiles': async () => {
     let text = '';

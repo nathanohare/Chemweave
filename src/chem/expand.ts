@@ -8,7 +8,6 @@ import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { DONOR_ELEMENTS, NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, sameDonorAtoms, type MiniGraph } from './labels';
-import { chelateSites } from './electrons';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { v2000Lines } from './engine-guard';
@@ -432,14 +431,10 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
     else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
     // A chelate's label on a metal over a group other than the one its name stands for, with the
-    // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor sites,
-    // not one: its other donor atoms get a dative bond to the metal each, the nearest first, as many
-    // as the name's class has sites, so the metal's electron count is the same after Expand Label
-    const sites = isMetalAtom(nb) && a.label && !nameStandsForGroup(a) && sameDonorAtoms(a) ? chelateSites(a.label) : 0;
-    if (sites > 1) {
-      const donors = raw.atoms.map((_, i) => i).filter((i) => i !== f && ids[i] >= 0 && DONOR_ELEMENTS.has(elementNumber(raw.atoms[i].sym) ?? 0))
-        .sort((p, q) => dist(pts[p], nb) - dist(pts[q], nb) || p - q);
-      for (const i of donors.slice(0, sites - 1)) doc.addBond(ids[i], nb.id, 1, 'dative', extra);
+    // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor atoms,
+    // not one: each other donor gets a dative bond to the metal (chelateDonors)
+    if (isMetalAtom(nb) && a.label && !nameStandsForGroup(a) && sameDonorAtoms(a)) {
+      for (const i of chelateDonors(a.label, raw, f, ids)) doc.addBond(ids[i], nb.id, 1, 'dative', extra);
     }
   } else {
     // (or, when that atom isn't drawn, the first that is)
@@ -447,6 +442,39 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     doc.removeAtom(a.id);
   }
   return [...ids.filter((id) => id >= 0), ...hIds];
+}
+
+/**
+ * The atoms of an expanded chelate's group, besides the one bonded to the metal already (`f`), that
+ * give the metal the rest of its lone pairs: by the elements of the donor atoms its name's library
+ * drawing bonds to the metal (dppe two P, PHOX a P and an N, acac two O), each element's atoms in the
+ * group taken only when there are exactly as many as are wanted, so a non-binding ether or acetal O
+ * (Xantphos, SEGPHOS, DIOP) never gets one. None for a chelate with more than one X (salen, whose
+ * phenolate O would need its H taken off), a carbon donor (a PCP pincer's aryl C) or a π ligand,
+ * nor when the group's atoms can't tell which bind (Tp's six N for three sites): left as before,
+ * bonded by the one atom.
+ */
+function chelateDonors(label: string, raw: RawMol, f: number, ids: number[]): number[] {
+  const lib = ligandByAbbr(label);
+  const t = lib && !lib.hapto && lib.x <= 1 && lib.l + lib.x > 1 ? templateById(lib.tpl) : undefined;
+  if (!t) return [];
+  const m = t.atoms.findIndex((x) => x[4] === 'M');
+  if (m < 0) return [];
+  const want = t.bonds.filter((b) => b[0] === m || b[1] === m).map((b) => elementNumber(t.atoms[b[0] === m ? b[1] : b[0]][2]) ?? 0);
+  if (want.some((z) => !DONOR_ELEMENTS.has(z))) return [];
+  // (the atom already bonded is one of them)
+  const fz = elementNumber(raw.atoms[f]?.sym ?? '') ?? 0;
+  const k = want.indexOf(fz);
+  if (k < 0) return [];
+  want.splice(k, 1);
+  const out: number[] = [];
+  for (const z of new Set(want)) {
+    const n = want.filter((x) => x === z).length;
+    const atoms = raw.atoms.map((_, i) => i).filter((i) => i !== f && ids[i] >= 0 && !raw.atoms[i].chg && elementNumber(raw.atoms[i].sym) === z);
+    if (atoms.length !== n) return [];
+    out.push(...atoms);
+  }
+  return out;
 }
 
 /** `n` directions (radians) spread round an atom away from the bonds it has (`taken`, radians). */

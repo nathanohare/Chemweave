@@ -479,7 +479,7 @@ describe('11. Copy as SMILES sorts sparse ranges in row-major order and skips hi
     mode.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 }, { r: 0, c: 0 });
     const notes: string[] = [];
     expect(await mode.copySmiles((n) => notes.push(n))).toBe('CCO');
-    expect(notes).toEqual(['1 structure was left out: This structure has too many bonds on one atom.']);
+    expect(notes).toEqual(['1 structure was left out (This structure has too many bonds on one atom).']);
   });
 });
 

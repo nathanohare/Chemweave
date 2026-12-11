@@ -2247,24 +2247,12 @@ function groupForm(g: MiniGraph): { kind: string[]; nb: { to: number; order: num
     return `${i === 0 ? '^' : ''}${a.z}${a.dummy ? '*' : ''}${a.charge}h${h}i${a.iso ?? 0}d${deg[i]}v${sum[i]}`;
   });
   const nb: { to: number; order: number; ring: boolean }[][] = g.atoms.map(() => []);
-  // (a ring bond: its two atoms still joined without it; a single or double one there may be either
-  // in another Kekulé form, so only the atoms' own bond sums tell them apart)
-  const joined = (skip: number, from: number, to: number) => {
-    const seen = new Set([from]), todo = [from];
-    while (todo.length) {
-      const x = todo.pop()!;
-      if (x === to) return true;
-      bonds.forEach((b, k) => {
-        if (k === skip || (b.a !== x && b.b !== x)) return;
-        const y = b.a === x ? b.b : b.a;
-        if (!seen.has(y)) { seen.add(y); todo.push(y); }
-      });
-    }
-    return false;
-  };
+  // (a ring bond: a single or double one there may be either in another Kekulé form, so only the
+  // atoms' own bond sums tell them apart)
+  const inRing = ringBonds(n, bonds);
   bonds.forEach((b, k) => {
     if (b.a === b.b || b.a >= n || b.b >= n) return;
-    const ring = (b.order === 1 || b.order === 2 || b.order === 1.5) && joined(k, b.a, b.b);
+    const ring = (b.order === 1 || b.order === 2 || b.order === 1.5) && inRing[k];
     nb[b.a].push({ to: b.b, order: b.order, ring });
     nb[b.b].push({ to: b.a, order: b.order, ring });
   });
@@ -2343,11 +2331,20 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
  */
 export function nameStandsForGroup(a: { label?: string | null; group?: string }): boolean {
   if (!a.group || !a.label) return true;
+  // (asked on every electron count and tip: worked out once for each name and group)
+  // (a nickname of the person's own, added or taken away, changes what a name stands for: nicknameVersion)
+  const key = `${nicknameVersion}\u0000${a.label}\u0000${a.group}`;
+  const was = standsFor.get(key);
+  if (was !== undefined) return was;
   const named = labelGraph(a.label);
   const kept = atomLabelGraph(a, 0);
-  if (!named || !kept) return !named;
-  return sameGroup(named, kept);
+  const same = !named || !kept ? !named : sameGroup(named, kept);
+  if (standsFor.size > 500) standsFor.clear();
+  standsFor.set(key, same);
+  return same;
 }
+/** nameStandsForGroup's answers, by name and group. */
+const standsFor = new Map<string, boolean>();
 
 /** The elements that give a lone pair in the ligands counted here: N, O, P, S, As, Se, Sb, Te. */
 export const DONOR_ELEMENTS: ReadonlySet<number> = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
