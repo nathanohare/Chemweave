@@ -24,7 +24,8 @@ export function shownPage<T extends { transform: number[] }>(page: any, items: T
   const turned = items.map((it) => ({ ...it, transform: timesMatrix(turn, it.transform) }));
   // (only when its text is written turned, to read upright as shown: text written upright on the page, which
   // shows it on its side, is read as written, as before, where turning it would make its rows columns)
-  const level = (m: number[]) => Math.abs(m[0]) >= Math.abs(m[1]);
+  // (upright: running left to right, not upside down, as a page turned 180° shows text written upright)
+  const level = (m: number[]) => m[0] > 0 && Math.abs(m[0]) >= Math.abs(m[1]);
   const asShown = turned.filter((it) => level(it.transform)).length, asWritten = items.filter((it) => level(it.transform)).length;
   if (asShown <= asWritten) return { items, top: page.view[3], height: page.view[3] - page.view[1] };
   return { items: turned, top: view.height, height: view.height };

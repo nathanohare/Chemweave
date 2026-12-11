@@ -1110,12 +1110,13 @@ export function readTableText(text: string): ReportData {
 /**
  * A report read as running text, beside a table of calculated values only (`calc`): as running text the
  * table's lone header would not count as one, so its calculated values would be taken for found ones.
- * They are left out, but never a value the text itself marks as found ("Found m/z: 137.0597", even when
- * it is the calculated value); with no found value left, the table of calculated values.
+ * Only the values the text itself marks as found are kept ("Found m/z: 137.0597", even when it is the
+ * calculated value); with none, the table of calculated values.
  */
 function withCalculated(prose: ReportData, calc: ReportData): ReportData {
-  const isCalc = (v: number) => !prose.measured.has(r6(v)) && calc.calculated.some((c) => Math.abs(c - v) < 5e-5);
-  const keep = prose.mz.map((v, i) => (isCalc(v) ? -1 : i)).filter((i) => i >= 0);
+  // (only values the text marks as found: any other number there, a calculated value or another column of the
+  // table such as a neutral mass, would be taken for a found m/z)
+  const keep = prose.mz.map((v, i) => (prose.measured.has(r6(v)) ? i : -1)).filter((i) => i >= 0);
   if (!keep.length) return calc;
   return { ...prose, mz: keep.map((i) => prose.mz[i]), intensity: keep.map((i) => prose.intensity[i] ?? NaN), calculated: [...new Set([...prose.calculated, ...calc.calculated])] };
 }

@@ -6346,13 +6346,13 @@ export class SiMode {
     if (failed) {
       // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
       let back = false;
-      try {
-        // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
-        const mine = step as UndoStep | null;
-        back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
-      } catch { back = false; }
-      // (read back whether or not it was taken back: the part that failed may be in memory only)
-      await this.readBack(p);
+      // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
+      const mine = step as UndoStep | null;
+      // (read back whether or not it was taken back, in the same turn of the queue, so nothing waiting
+      // behind runs between the two with the part that failed in memory)
+      await this.readBack(p, async () => {
+        try { back = !!j && !!mine && await p.whileSure(() => j.takeBack(mine)); } catch { back = false; }
+      });
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
       throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
@@ -6382,17 +6382,17 @@ export class SiMode {
     this.host.changed();
   }
 
-  /** `f` in a project's queue: after the changes on their way, before any made later. */
   /**
    * The project read again from its files after a Live Link change failed. If that fails too, what is in
    * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
    */
-  private async readBack(p: SiProject): Promise<void> {
-    try { await this.queued(p, () => p.reload()); } catch (e) {
+  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<void> {
+    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) {
       p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. Close it and open it again to go on editing.`);
     }
   }
 
+  /** `f` in a project's queue: after the changes on their way, before any made later. */
   private queued<T>(p: SiProject, f: () => Promise<T>): Promise<T> {
     const k = this.kept(p);
     const run = k.queue.then(f);
@@ -7092,7 +7092,8 @@ export class SiMode {
         const before = hrmsOf();
         const got = await p.whileSure(() => (redo ? j.redo() : j.undo()));
         if (got !== null) {
-          try { await p.reload(); } catch (e) { this.host.flash(`The project could not be read again: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+          // (files put back but not read again: what is in memory is not saved over them, as after a Live Link change, readBack)
+          try { await p.reload(); } catch (e) { p.stopSaving(`${redo ? 'Redo' : 'Undo'} put files back, but Chemweave could not read the project again from them (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. Close it and open it again to go on editing.`); }
           // (a found m/z the step put back isn't filled again from the reports at once: Ctrl+Z goes on past a fill to the change that caused it)
           const k = this.kept(p);
           k.undone.clear();

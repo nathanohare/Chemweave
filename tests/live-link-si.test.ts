@@ -769,3 +769,26 @@ describe('#1139 outside review: a change asked for while the project is read aga
     }
   });
 });
+
+describe('#1139 review: compounds from before the project was read again', () => {
+  it('are never saved over what was read', async () => {
+    const o = await open();
+    const old = byPrinted(o, '2b');
+    await o.p.reload();
+    (old.data.values as Json).yield = { percent: '57' };
+    await expect(o.p.saveCompound(old)).rejects.toThrow(/read again from its files/);
+    expect(JSON.stringify(fileOf(o, old))).not.toContain('"57"');
+    // (the compound as read now is saved as before)
+    await o.p.saveCompound(byPrinted(o, '2b'));
+  });
+  it('Undo that cannot read the project again makes it read-only', async () => {
+    const o = await open();
+    await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await tick(700);
+    const read = o.f.readText.bind(o.f);
+    o.f.readText = async (rel) => { if (rel === 'project.json') throw new Error('The drive went away.'); return read(rel); };
+    await o.mode.undo();
+    o.f.readText = read;
+    expect(o.p.readOnly).toBe(true);
+  });
+});

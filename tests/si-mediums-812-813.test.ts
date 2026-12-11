@@ -221,8 +221,12 @@ describe('Assistant changes to an SI project (live link)', () => {
   it('reads the project back from its files after a write that failed, whether or not anything was written', () => {
     const notWrote = body.slice(body.indexOf('if (failed && !wrote) {'), body.indexOf('if (failed) {'));
     expect(notWrote).toMatch(/this\.readBack\(p\)/);
+    expect(src.slice(src.indexOf('  private async readBack('), src.indexOf('  private queued<T>('))).toMatch(/await first\?\.\(\); await p\.reload\(\);/);
     const part = body.slice(body.indexOf('if (failed) {'));
-    expect(part.indexOf('this.readBack(p)')).toBeGreaterThan(part.indexOf('} catch { back = false; }'));
+    // (taken back and read back in one turn of the queue)
+    const back = part.slice(part.indexOf('await this.readBack(p, async () => {'));
+    expect(back.indexOf('j.takeBack(mine)')).toBeGreaterThan(0);
+    expect(back.indexOf('j.takeBack(mine)')).toBeLessThan(back.indexOf('\n      });'));
     const r = src.indexOf('  private async readBack(');
     expect(src.slice(r, src.indexOf('\n  }\n', r))).toMatch(/p\.reload\(\)/);
   });
@@ -255,15 +259,21 @@ describe('#1139 outside review: Import SI', () => {
     expect(I.parseMp('-85 °C').value).toBe('−85');
     // (a true minus sign touching the label is a sign)
     expect(mp('mp−20 °C.')).toBe('−20');
+    // (a range signed at its other end is below zero at both: its first dash is a sign)
+    expect(mp('mp-20 to -15 °C.')).toBe('−20–−15');
   });
   it('gives an EI result no radical cation when the ion is negative, and reads "EI-70 eV" as EI', () => {
     const adduct = (ion: string, f = 'C8H8O2') => (I.parseCompound('1', 'methyl benzoate', [para(`HRMS (${ion}) calcd for ${f} 136.0524, found 136.0520.`)]).values as Record<string, Record<string, string>>).hrms.adduct;
     expect(adduct('EI-70 eV')).toBe('[M]+•');
     expect(adduct('EI, 70 eV')).toBe('[M]+•');
     for (const ion of ['EI, negative ion', 'EI, NI']) expect(adduct(ion), ion).not.toBe('[M]+•');
-    // (C6F6−, the radical anion of hexafluorobenzene, printed with its charge)
-    const neg = (I.parseCompound('1', 'hexafluorobenzene', [para('HRMS (EI) calcd for C6F6− 185.9904, found 185.9901.')]).values as Record<string, Record<string, string>>).hrms;
-    expect(neg.adduct).not.toBe('[M]+•');
+    // (C6F6−•, the radical anion of hexafluorobenzene, printed with its charge: m/z 185.9910 = 6 × 12.000000 +
+    // 6 × 18.998403 + 0.000549, from the AME2020 masses (Wang et al., Chin. Phys. C 2021, 45, 030003) and the electron's)
+    for (const f of ['C6F6−', 'C6F6−•']) {
+      const neg = (I.parseCompound('1', 'hexafluorobenzene', [para(`HRMS (EI) calcd for ${f} 185.9910, found 185.9907.`)]).values as Record<string, Record<string, string>>).hrms;
+      expect(neg.adduct, f).toBe('[M]−•');
+      expect(neg.formula, f).toBe('C6F6');
+    }
   });
 });
 
@@ -295,6 +305,14 @@ describe('#1139 outside review: HRMS report files', () => {
     expect(shown.items.map((i) => i.transform)).toEqual(items.map((i) => i.transform));
     expect(shown.top).toBe(792);
   });
+  it('still turns text written turned on a page with a /Rotate of 90° or 180°', () => {
+    const page = (rotate: number, transform: number[], height: number) => ({ rotate, view: [0, 0, 612, 792], getViewport: () => ({ transform, height }) });
+    // (90°: as in the test above; 180°: the view turns the page half round, and text written upside down reads upright)
+    const ninety = shownPage(page(90, [0, 1, 1, 0, 0, 0], 612), [{ str: 'm/z', transform: [0, 1, -1, 0, 100, 200], width: 10 }]);
+    expect(ninety.top).toBe(612);
+    const half = shownPage(page(180, [-1, 0, 0, 1, 612, 0], 792), [{ str: 'm/z', transform: [-1, 0, 0, -1, 500, 600], width: 10 }]);
+    expect(half.items[0].transform[0]).toBeGreaterThan(0);
+  });
   it('raises the reader version, so manuscripts checked before the turned-page reading are read again', async () => {
     const { READER_VERSION } = await import('../src/si/ms-read');
     expect(READER_VERSION).toBeGreaterThanOrEqual(5);
@@ -312,7 +330,7 @@ describe('#1139 outside review: SI Warnings', () => {
     const p = project([], [{ id: 'x3', type: 'xray', name: 'X-ray 3', folder: 'x3', items: [], data: { file: 's.cif', anchored: true, caption: 'Data from @cite{r-5}.' } }]);
     expect((await otherTexts(p)).map((t) => t.text).join('\n')).toContain('@cite{r-5}');
   });
-  it('reads no X-ray caption the compiled document leaves out (no CIF, or one that can't be read)', async () => {
+  it('reads no X-ray caption the compiled document leaves out (no CIF, or one that cannot be read)', async () => {
     const p = project([
       { id: 'x4', type: 'xray', name: 'X-ray 4', folder: 'x4', items: [], data: { file: '', caption: 'See @cite{r-6}.' } },
       { id: 'x5', type: 'xray', name: 'X-ray 5', folder: 'x5', items: [], data: { file: 's.txt', caption: 'See @cite{r-7}.' } },

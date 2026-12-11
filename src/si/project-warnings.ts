@@ -14,10 +14,10 @@ import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
-import { readCif } from '../chem/cif';
+import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
-import { xrayBlock, xrayDrawing, xrayTableRows } from './xray';
+import { xrayTableRows } from './xray';
 import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 
@@ -145,11 +145,9 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
 async function xrayCaptions(p: SiProject, s: SiSection): Promise<TextPlace | null> {
   const picture = text(s.data.caption), table = s.data.table !== false ? text(s.data.table_caption) : '';
   if (!picture.trim() && !table.trim()) return null;
-  const file = text(s.data.file);
-  const cif = file ? await p.folder.readText(`${s.folder}/${file}`).catch(() => null) : null;
-  if (cif === null) return null;
-  const { block } = xrayBlock(cif, text(s.data.block));
-  if (!block || 'error' in xrayDrawing(block, isObj(s.data.view) ? s.data.view : {}, 500)) return null;
+  // (whether it is drawn: the check the Warnings make, kept until its CIF changes, not the drawing itself)
+  const { error, block } = await xrayCheck(p, s).catch(() => ({ error: 'unread', block: null }));
+  if (error || !block) return null;
   const caps = [picture, table && xrayTableRows(s.data, block).length ? table : ''].filter((c) => c.trim());
   return caps.length ? { kind: 'section', owner: s.id, where: `${s.name} ▸ caption`, text: caps.join('\n') } : null;
 }
@@ -256,7 +254,7 @@ function duplicateGpNames(p: SiProject): ProjectWarning[] {
 // (a CIF is read again only when it changes, as SI Assistant keeps it: one result for each X-ray
 // section, written over when its CIF, file or data block changes; a check of every section in turn
 // then finds them all however many sections the project has)
-const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string; note: string }>();
+const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string; note: string; block: CifBlock | null }>();
 /** A bound on the sections kept, over all the projects opened (the oldest goes first). */
 const XRAY_CACHE_SIZE = 1024;
 
@@ -271,7 +269,7 @@ export async function xrayNote(p: SiProject, s: SiSection): Promise<string> {
 }
 
 /** Why an X-ray structure section can't be drawn, and what one that can leaves out (each '' when none). */
-async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; note: string }> {
+async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; note: string; block?: CifBlock | null }> {
   const none = (error: string) => ({ error, note: '' });
   const file = text(s.data.file);
   if (!file) return none('No CIF file has been chosen yet.');
@@ -281,13 +279,14 @@ async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; n
   const wanted = text(s.data.block);
   const key = `${p.folder.where}\u0000${s.folder}`;
   const hit = xrayCache.get(key);
-  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return { error: hit.error, note: hit.note };
-  let error = '', note = '';
+  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return { error: hit.error, note: hit.note, block: hit.block };
+  let error = '', note = '', block: CifBlock | null = null;
   try {
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
     if (!blocks.length) error = `${name} holds no structure (no _atom_site_ table).`;
     else {
-      const st = structureFromCif(blocks.find((b) => b.name === wanted) ?? blocks[0]);
+      block = blocks.find((b) => b.name === wanted) ?? blocks[0];
+      const st = structureFromCif(block);
       grow(st);
       note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps, sharedSites: st.sharedSites }) ?? '';
     }
@@ -296,8 +295,8 @@ async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; n
   }
   xrayCache.delete(key);
   while (xrayCache.size >= XRAY_CACHE_SIZE) xrayCache.delete(xrayCache.keys().next().value!);
-  xrayCache.set(key, { file, wanted, cif, error, note });
-  return { error, note };
+  xrayCache.set(key, { file, wanted, cif, error, note, block });
+  return { error, note, block };
 }
 
 async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {

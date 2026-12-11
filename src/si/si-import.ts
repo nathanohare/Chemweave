@@ -552,9 +552,12 @@ export function parseYield(text: string): [Values, string, boolean] {
 export function parseMp(textIn: string): Values {
   // (a hyphen or en dash touching the label, "mp-85 °C" or "mp–120–122 °C", is a separator, never a sign;
   // a true minus sign, "mp−20 °C", is one)
-  // (only the dash before the first number, where the label ends)
+  // (only the dash right after the label, before the first number; a range whose other end has a sign,
+  // "mp-20 to -15 °C", is below zero at both ends, and its first dash is a sign too)
   const at = textIn.search(/\d/);
-  const text = at > 1 && '-–'.includes(textIn[at - 1]) && /[A-Za-z.]/.test(textIn[at - 2]) ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
+  const label = /(?:m\.\s?p\.|mp|Mp|M\.p\.|[Mm]elting\s+point)$/.test(textIn.slice(0, Math.max(0, at - 1)).trimStart());
+  const signedRange = /^\d+(?:\.\d+)?\s*(?:[-–—]|to)\s*[-−–]\d/.test(textIn.slice(at));
+  const text = at > 1 && '-–'.includes(textIn[at - 1]) && label && !signedRange ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
   // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
   // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
   const m = search(rx('(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
@@ -811,8 +814,13 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI or negative-ion "EI−")
     const ion = value.ionization ?? '';
     // (nor a negative ion said otherwise: "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
-    const negative = /(?:^|[^A-Za-z])EI\s*[-−](?![A-Za-z\d])/.test(ion) || /\bnegative\b|(?:^|[^A-Za-z])NI(?![A-Za-z])/i.test(ion) || (!!formula && '-−'.includes(formula.slice(-1)));
-    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion) && !negative) value.adduct = '[M]+•';
+    const signed = (formula ?? '').replace(/[•·]+$/, '').slice(-1);
+    const negative = /(?:^|[^A-Za-z])EI\s*[-−–](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion) || (!!formula && '-−'.includes(signed));
+    // (a negative EI ion printed with its charge, C6F6−, is the radical anion, M⁻•, the electron taken on)
+    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion)) {
+      if (!negative) value.adduct = '[M]+•';
+      else if (formula && '-−'.includes(signed)) value.adduct = '[M]−•';
+    }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

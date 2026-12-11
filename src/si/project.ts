@@ -284,6 +284,8 @@ export class SiProject {
   private programVersion: string;
   /** Pages and sections sent to the Trash: a late save of one (a lookup that finishes afterwards) must not make its folder again. */
   private gone = new WeakSet<object>();
+  /** Pages, sections and scheme pages from before the project was read again (reloadNow): never saved. */
+  private replaced = new WeakSet<object>();
   /** Goes up each time the project is read again: its sections, pages and compounds are new objects from then on (the ones from before must not be saved). */
   revision = 0;
   /** Why the project became read-only while open (the lock was taken over, or the folder moved); '' otherwise. */
@@ -393,6 +395,12 @@ export class SiProject {
     const fresh = new SiProject(this.folder, this.programVersion);
     fresh.readOnly = this.readOnly;
     await fresh.read();
+    // (what was in memory is replaced: a change still holding one of its old pages, sections or scheme pages
+    // is refused, never saved over what was read, checkThere)
+    for (const x of [...this.sections, ...[...this.anchored.values()].flat()]) {
+      this.replaced.add(x);
+      for (const i of x.items) { this.replaced.add(i); if (i.kind === 'scheme') for (const c of i.children) this.replaced.add(c); }
+    }
     this.settings = fresh.settings;
     this.top = fresh.top;
     this.anchored = fresh.anchored;
@@ -649,6 +657,7 @@ export class SiProject {
   /** A page or section in the Trash is not saved again (its folder would be made again, with only that file in it). */
   private checkThere(x: object, name: string): void {
     if (this.gone.has(x)) throw new SiProjectError(`“${name}” is in the project’s Trash, so the change to it was not saved. Restore it from the Trash (Project ▸ Trash) to change it.`);
+    if (this.replaced.has(x)) throw new SiProjectError(`The project was read again from its files (Undo, or a change from outside) after this change to “${name}” was started, so it was not saved. Make the change again.`);
   }
 
   /**
