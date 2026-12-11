@@ -2295,14 +2295,24 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
   const bag = (c: number[]) => [...c].sort((x, y) => x - y).join(',');
   if (bag(cp) !== bag(cq)) return false;
   // then atom by atom, from the joining atom outward, each to one of the same class
-  const order: number[] = [0];
-  const placed = new Set([0]);
-  for (let k = 0; k < order.length || placed.size < n; k++) {
-    if (k >= order.length) { const rest = P.kind.findIndex((_, i) => !placed.has(i)); placed.add(rest); order.push(rest); }
-    for (const e of P.nb[order[k]]) if (!placed.has(e.to)) { placed.add(e.to); order.push(e.to); }
+  // (the joining atom's part first, then the other separate parts, largest first: a lone atom, with
+  // no bonds, always fits an unused atom of its class, so many alike ones come last, where they need
+  // no going back, and a part that doesn't match is found before them)
+  const part = new Array<number>(n).fill(-1);
+  const parts: number[][] = [];
+  for (let s0 = 0; s0 < n; s0++) {
+    if (part[s0] >= 0) continue;
+    const list = [s0];
+    part[s0] = parts.length;
+    for (let k = 0; k < list.length; k++) for (const e of P.nb[list[k]]) if (part[e.to] < 0) { part[e.to] = parts.length; list.push(e.to); }
+    parts.push(list);
   }
+  const order = [parts[0], ...parts.slice(1).sort((x, y) => y.length - x.length)].flat();
   const to = new Array<number>(n).fill(-1), used = new Array<boolean>(n).fill(false);
   let steps = 0;
+  // (an atom with no neighbour placed, the first of each separate part, tries only the atoms of its class)
+  const byClass = new Map<number, number[]>();
+  cq.forEach((c, j) => { const l = byClass.get(c); if (l) l.push(j); else byClass.set(c, [j]); });
   const fits = (i: number, j: number) => {
     if (cp[i] !== cq[j] || used[j]) return false;
     for (const e of P.nb[i]) {
@@ -2318,7 +2328,7 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
     const i = order[k];
     // (an atom with a neighbour placed already goes to one of that neighbour's partner's neighbours)
     const by = P.nb[i].find((e) => to[e.to] >= 0);
-    const tries = by ? [...new Set(Q.nb[to[by.to]].map((e) => e.to))] : [...Array(n).keys()];
+    const tries = by ? [...new Set(Q.nb[to[by.to]].map((e) => e.to))] : byClass.get(cp[i]) ?? [];
     for (const j of tries) {
       if (!fits(i, j)) continue;
       to[i] = j; used[j] = true;

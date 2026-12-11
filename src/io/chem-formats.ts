@@ -689,10 +689,13 @@ function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext:
   // only, as written before; review of PR #1083)
   // (and dba, bonded side-on, with no coordination bond, as written now, or with one from
   // the atom the label joins, as written before; review of PR #1146)
-  return [true, false].some((chelates) => [true, false].some((sideOn) => sameWithCoordination(label, g, mol, ids, ext, head, near, chelates, sideOn)));
+  // Files written before PR #1146 bonded every other atom of the donor's element (every N of
+  // pyrazine) and dba's O: read too, so a label saved then is still the label when reopened
+  const modes: [boolean | 'element', boolean][] = [[true, true], [false, true], [true, false], [false, false], ['element', false]];
+  return modes.some(([chelates, sideOn]) => sameWithCoordination(label, g, mol, ids, ext, head, near, chelates, sideOn));
 }
 
-function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[], chelates: boolean, sideOn: boolean): boolean {
+function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[], chelates: boolean | 'element', sideOn: boolean): boolean {
   // (a lone label is read as the engine gets it, with no bonds to the metal: its file graph is
   // the label's own, with the coordination bonds; review of PR #1083)
   const inGroup = new Set(ids);

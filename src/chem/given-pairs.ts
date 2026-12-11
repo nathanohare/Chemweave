@@ -14,6 +14,8 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
  * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
  * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
  * P(OMe)3 or dppf, the S of SMe2).
+ * `chelates: 'element'`: in a file, each other atom of the giving atom's element in a listed ligand
+ * gets one (as files were written before PR #1146: every N of pyrazine, both P but not the N of a PNP).
  * `chelates: false`: in a file, a chelating ligand's other donor atoms get no coordination bond (as
  * files written before they did).
  * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
@@ -22,7 +24,7 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean; sideOn?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -125,7 +127,7 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
         const how = ligandBonding(name);
         const free = (j: number) => !given.has(j) && !bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)));
         let more: number[];
-        if (how) {
+        if (how && opts.chelates !== 'element') {
           const adj = part.map((): number[] => []);
           for (const b of bonds) if (at.has(b.a) && at.has(b.b)) { adj[at.get(b.a)!].push(at.get(b.b)!); adj[at.get(b.b)!].push(at.get(b.a)!); }
           const got = moreDonors(how, adj, at.get(i)!, (k) => g.atoms[part[k]].z, (k) => free(part[k]) && givesLonePair(g.atoms[part[k]].z, g.atoms[part[k]].charge, sum(part[k]), how.x));

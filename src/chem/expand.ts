@@ -6,7 +6,7 @@
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, sameDonorAtoms, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
@@ -454,7 +454,11 @@ function chelateDonors(label: string, raw: RawMol, f: number, ids: number[]): nu
   for (const [u, v] of raw.bonds) if (ids[u] >= 0 && ids[v] >= 0 && u !== v) { adj[u].push(v); adj[v].push(u); }
   const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (u === i || v === i ? (o === 4 ? 1.5 : o) : 0), 0);
   const z = (i: number) => elementNumber(raw.atoms[i].sym) ?? 0;
-  return moreDonors(how, adj, f, z, (i) => ids[i] >= 0 && givesLonePair(z(i), raw.atoms[i].chg, sum(i), lib!.x)) ?? [];
+  // (when the label joins the metal by its X site, a bond that takes the atom to its lowest valence,
+  // the NTs of TsDPEN, the other donors are L ones and may keep their H: the NH2 of TsDPEN)
+  const low = lowestValence(z(f), raw.atoms[f].chg);
+  const x = lib!.x && low !== undefined && hasImplicitH(z(f)) && Math.abs(sum(f) - low) < 1e-6 ? lib!.x - 1 : lib!.x;
+  return moreDonors(how, adj, f, z, (i) => ids[i] >= 0 && givesLonePair(z(i), raw.atoms[i].chg, sum(i), x)) ?? [];
 }
 
 /** `n` directions (radians) spread round an atom away from the bonds it has (`taken`, radians). */

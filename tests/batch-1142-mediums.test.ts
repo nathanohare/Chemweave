@@ -98,6 +98,10 @@ describe('Expand Label of a contracted chelate over another group with the same 
     expect(on('bold')).toBe(2);
     expect(on('ionic')).toBe(1);
   });
+  // (TsDPEN binds as an amide by its NTs, X, and as an amine by its NH2, L: Noyori & Hashiguchi, Acc. Chem. Res. 1997, 30, 97)
+  it('an LX chelate joined by its X site (a Ms variant of TsDPEN by its NMs) is bonded by its NH2 too, which keeps its H', () => {
+    expect(expanded('TsDPEN', 'N(C(C(N)c1ccccc1)c1ccccc1)S(=O)(=O)C')).toEqual(['7', '7>']);
+  });
   it('never bonds a phosphine oxide P, which has no lone pair left', () => {
     // dppe monoxide under dppe: the P=O phosphorus is P(V)
     expect(expanded('dppe', 'P(C)(C)CCP(=O)(C)C')).toEqual(['15']);
@@ -181,6 +185,25 @@ describe('a label on a metal written as a formula gets the same coordination bon
     expect(fileDonors('Pd2(dba)3')).toEqual([]);
     expect(fileDonors('Pd(dba)2(PPh3)')).toEqual([15]);
   });
+  it('a file saved before, with a bond from every N of each pyrazine, reads back as the label', () => {
+    const label = 'PdCl2(pyz)2';
+    const d = new Doc();
+    d.bulk(() => { const me = d.addAtom(0, 0, 6), x = d.addAtom(30, 0, 6); d.updateAtom(x.id, { label }); d.addBond(me.id, x.id, 1); });
+    const block = toMolfile(d, new Set(d.atoms.keys()), '', { files: true }).molblock;
+    expect(readMolfile(block)?.atoms.map((a) => a.sym)).toEqual(['C', label]);
+    // (as before: a coordination bond from the other N of each pyrazine too)
+    const lines = block.split('\n');
+    const words = lines.map((l) => l.split(/\s+/));
+    const pd = words.find((w) => w[1] === 'V30' && w[3] === 'Pd')!.map(Number)[2];
+    const bonded = new Set(words.filter((w) => w[1] === 'V30' && w[3] === '9').map((w) => +w[4]));
+    const others = words.filter((w) => w[1] === 'V30' && /^\d+$/.test(w[2]) && w[3] === 'N' && !bonded.has(+w[2])).map((w) => +w[2]);
+    expect(others).toHaveLength(2);
+    const counts = lines.findIndex((l) => l.startsWith('M  V30 COUNTS'));
+    const nb = +lines[counts].split(/\s+/)[4];
+    lines[counts] = lines[counts].replace(/^(M {2}V30 COUNTS \d+ )(\d+)/, (_, a) => `${a}${nb + 2}`);
+    lines.splice(lines.indexOf('M  V30 END BOND'), 0, ...others.map((n, k) => `M  V30 ${nb + 1 + k} 9 ${n} ${pd}`));
+    expect(readMolfile(lines.join('\n'))?.atoms.map((a) => a.sym)).toEqual(['C', label]);
+  });
   it('the label tip draws dba free beside the Pd, not dropped', () => {
     const tip = labelTip('Pd(dba)2')!;
     expect(tip.smiles.split('.')).toHaveLength(3);
@@ -240,6 +263,18 @@ describe('a contracted label over a ring that joins the structure by a ring atom
   it('still reads bpy and phen, joined by a pyridine N\'s lone pair, the same written aromatic or alternating', () => {
     expect(nameStandsForGroup({ label: 'bpy', group: 'n1ccccc1c1ccccn1' })).toBe(true);
     expect(nameStandsForGroup({ label: 'phen', group: 'n1cccc2c1c1ncccc1cc2' })).toBe(true);
+  });
+});
+
+describe('a contracted label over a group of many separate parts', () => {
+  it('is compared quickly: the lone atoms are matched last, after the parts that differ', () => {
+    // (a nickname of a thousand lone chloride ions and a cyclohexane, against as many and two cyclopropanes)
+    addNicknames({ Zparts: `C.${'[Cl-].'.repeat(1000)}C1CCCCC1` });
+    try {
+      const start = performance.now();
+      expect(nameStandsForGroup({ label: 'Zparts', group: `C.${'[Cl-].'.repeat(1000)}C1CC1.C1CC1` })).toBe(false);
+      expect(performance.now() - start).toBeLessThan(5000);
+    } finally { removeNickname('Zparts'); }
   });
 });
 
