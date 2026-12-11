@@ -395,16 +395,20 @@ class RtfReader {
    * with only some takes the others from the section before, as docx-read reads Word's.
    */
   private sections(doc: DocText, page: PageSetup): void {
-    let hfs = this.first.hfs, pg = page;
+    let hfs = this.first.hfs, was = page;
     for (const s of this.later) {
       if (s.at <= 0 || s.at >= doc.paras.length) continue;
       const own = s.hfs.size > 0;
       if (own) hfs = new Map([...hfs, ...s.hfs]);
-      if (Object.keys(s.page).length) pg = { ...pg, ...s.page };
+      // (its paper and margins: the document's with its own on them; kept on the section only where
+      // they differ from the section before's, which a section without its own takes)
+      const pg: PageSetup = { ...page, ...s.page };
+      const differs = (Object.keys(pg) as (keyof PageSetup)[]).some((k) => pg[k] !== was[k]);
+      was = pg;
       const format = s.pgnFormat ?? s.pageSwitch;
       const brk: SectionBreak = {
         kind: s.kind,
-        ...(Object.keys(s.page).length ? { page: pg } : {}),
+        ...(differs ? { page: pg } : {}),
         ...(own ? { hf: this.headerFooter({ ...s, hfs }) } : { titlePg: s.titlePg }),
         ...(s.restart ? { restart: s.pgnStart !== undefined && s.pgnStart >= 0 && s.pgnStart < 1e6 ? Math.round(s.pgnStart) : 1 } : {}),
         ...(format && format !== 'decimal' ? { format } : {}),
@@ -760,12 +764,18 @@ class RtfReader {
           this.flushTable();
           // (the next paragraph starts the new section, on a new page unless it says otherwise)
           this.laterSect = true;
+          // (its paper and margins as the section before's until \\sectd puts the document's back)
+          const was = this.sec.page;
           this.sec = newSect(this.b.paraCount);
+          this.sec.page = { ...was };
           this.later.push(this.sec);
         }
         return;
       // the section's properties back to their defaults (RTF 1.9.1, Section Formatting Properties): Different First Page, the first number and its format
-      case 'sectd': this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.pgnFormat = undefined; return;
+      case 'sectd':
+        this.sec.titlePg = false; this.sec.pgnStart = undefined; this.sec.pgnFormat = undefined;
+        if (this.laterSect) this.sec.page = {};
+        return;
       // how a later section starts (RTF 1.9.1: \\sbknone on the same page, \\sbkeven and \\sbkodd on the next even or odd one)
       case 'sbknone': if (this.laterSect) this.sec.kind = 'continuous'; return;
       case 'sbkeven': if (this.laterSect) this.sec.kind = 'evenPage'; return;
@@ -2042,7 +2052,7 @@ class RtfWriter {
 
   /**
    * A later section's start (RTF 1.9.1, Section Formatting Properties): \\sectd and how it starts
-   * (\\sbknone, \\sbkeven, \\sbkodd, else a new page), its own paper and margins (\\pgwsxn ...),
+   * (\\sbknone, \\sbkeven, \\sbkodd, else a new page), its paper and margins (\\pgwsxn ...),
    * its page numbers started again (\\pgnrestart, \\pgnstarts) or carried on (\\pgncont) and their
    * format, and its own headers and footers; a section with none of its own takes the section
    * before's (Word's Link to Previous), with its own Different First Page (\\titlepg).
@@ -2050,11 +2060,10 @@ class RtfWriter {
   private async sectionStart(s: SectionBreak, sec: Section): Promise<string> {
     const page = sec.page;
     const out = ['\\sectd', s.kind === 'continuous' ? '\\sbknone' : s.kind === 'evenPage' ? '\\sbkeven' : s.kind === 'oddPage' ? '\\sbkodd' : '\\sbkpage'];
-    if (s.page) {
-      const pg = s.page;
-      out.push(`\\pgwsxn${twip(pg.w)}\\pghsxn${twip(pg.h)}\\marglsxn${twip(pg.left)}\\margrsxn${twip(pg.right)}\\margtsxn${twip(pg.top)}\\margbsxn${twip(pg.bottom)}`);
-      if (pg.w > pg.h) out.push('\\lndscpsxn');
-    }
+    // (always its paper and margins: \\sectd puts the document's back, where a section here without
+    // its own takes the section before's)
+    out.push(`\\pgwsxn${twip(page.w)}\\pghsxn${twip(page.h)}\\marglsxn${twip(page.left)}\\margrsxn${twip(page.right)}\\margtsxn${twip(page.top)}\\margbsxn${twip(page.bottom)}`);
+    if (page.w > page.h) out.push('\\lndscpsxn');
     out.push(`\\headery${twip(page.header ?? 36)}\\footery${twip(page.footer ?? 36)}`);
     out.push(s.restart !== undefined && Number.isFinite(s.restart) ? `\\pgnrestart\\pgnstarts${Math.max(0, Math.round(s.restart))}` : '\\pgncont');
     if (s.format && s.format !== 'decimal') out.push(`\\${PGN_WORDS[s.format]}`);

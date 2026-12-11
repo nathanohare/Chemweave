@@ -24,8 +24,9 @@
 // define the commands, their arguments and the answers they expect.
 
 import type { TextRun } from '../model';
-import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText } from './document';
-import { bibliography, citationTexts, fieldOrder, piecesText, type Piece, type Reference } from './references';
+import { nextObjectId, OBJECT_CHAR, type DocObject, type DocText, type HfKey } from './document';
+import { bibliography, citationTexts, citeSuper, fieldOrder, piecesText, withCitesRaised, type Piece, type Reference } from './references';
+import { citeFormat } from './cite-styles';
 import { placeRef, readCiteField, styleFromCsl, writeCite, zoteroStyleOf, type CiteLive } from './live-cites';
 
 /** Zotero's commands, as its Word plugin's toolbar has them. */
@@ -150,12 +151,34 @@ export function bibFromHtml(html: string): { label: string; pieces: Piece[] }[] 
 /** A field as Zotero's protocol has it: its id, code, text and the number of the note it is in (0: in the text). */
 export interface FieldJson { id: string; code: string; text: string; noteIndex: number }
 
-/** Each run list objects sit in besides the text's own: tables' cells and footnotes, with how to put a changed list back. */
+/**
+ * Each run list objects sit in besides the text's own: tables' cells, footnotes, text boxes and
+ * headers and footers (the document's and each section's own), with how to put a changed list back.
+ */
 function partsOf(t: DocText): { runs: TextRun[]; put: (t: DocText, runs: TextRun[]) => DocText }[] {
   const out: { runs: TextRun[]; put: (t: DocText, runs: TextRun[]) => DocText }[] = [];
+  for (const [key, b] of Object.entries(t.hf?.bodies ?? {})) {
+    if (!b) continue;
+    out.push({ runs: b.runs, put: (x, runs) => { const was = x.hf.bodies?.[key as HfKey]; return was ? { ...x, hf: { ...x.hf, bodies: { ...x.hf.bodies, [key]: { ...was, runs } } } } : x; } });
+  }
+  t.paras.forEach((p, i) => {
+    for (const [key, b] of Object.entries(p?.section?.hf?.bodies ?? {})) {
+      if (!b) continue;
+      out.push({
+        runs: b.runs,
+        put: (x, runs) => {
+          const s = x.paras[i]?.section, was = s?.hf?.bodies?.[key as HfKey];
+          if (!s?.hf || !was) return x;
+          const paras = x.paras.slice();
+          paras[i] = { ...paras[i], section: { ...s, hf: { ...s.hf, bodies: { ...s.hf.bodies, [key]: { ...was, runs } } } } };
+          return { ...x, paras };
+        },
+      });
+    }
+  });
   for (const [k, o] of Object.entries(t.objects)) {
     const id = Number(k);
-    if (o.kind === 'note') out.push({ runs: o.runs, put: (x, runs) => { const n = x.objects[id]; return n?.kind === 'note' ? { ...x, objects: { ...x.objects, [id]: { ...n, runs } } } : x; } });
+    if (o.kind === 'note' || o.kind === 'textbox') out.push({ runs: o.runs, put: (x, runs) => { const n = x.objects[id]; return n?.kind === o.kind ? { ...x, objects: { ...x.objects, [id]: { ...n, runs } } } : x; } });
     if (o.kind !== 'table') continue;
     o.table.rows.forEach((row, r) => row.forEach((cell, c) => out.push({
       runs: cell.runs,
@@ -170,7 +193,7 @@ function partsOf(t: DocText): { runs: TextRun[]; put: (t: DocText, runs: TextRun
   return out;
 }
 
-/** Runs anywhere in the text (its own, its tables' cells and its footnotes), changed by `f`. */
+/** Runs anywhere in the text (its own and those of partsOf), changed by `f`. */
 function mapObjectRuns(t: DocText, id: number, f: (r: TextRun) => TextRun): DocText {
   const map = (runs: TextRun[]): TextRun[] => runs.map((r) => (r.obj === id ? f(r) : r));
   if (t.runs.some((r) => r.obj === id)) return { ...t, runs: map(t.runs) };
@@ -178,13 +201,13 @@ function mapObjectRuns(t: DocText, id: number, f: (r: TextRun) => TextRun): DocT
   return part ? part.put(t, map(part.runs)) : t;
 }
 
-/** The text with an object's character in a table's cell or a footnote replaced by runs (none: taken out); null when none holds it. */
+/** The text with an object's character in a table's cell, a footnote, a text box or a header or footer replaced by runs (none: taken out); null when none holds it. */
 export function replaceInCells(t: DocText, id: number, runs: TextRun[]): DocText | null {
   const part = partsOf(t).find((p) => p.runs.some((r) => r.obj === id));
   return part ? part.put(t, part.runs.flatMap((y) => (y.obj === id ? runs : [y]))) : null;
 }
 
-/** The run that puts an object in the text (in a table's cell or a footnote too), or undefined. */
+/** The run that puts an object in the text (in a table's cell, a footnote, a text box or a header or footer too), or undefined. */
 function objectRunOf(t: DocText, id: number): TextRun | undefined {
   return t.runs.find((r) => r.obj === id) ?? partsOf(t).map((p) => p.runs.find((r) => r.obj === id)).find((r) => r);
 }
@@ -429,7 +452,10 @@ class DocStore implements ZoteroStore {
   setPrefs(data: string): void {
     const t = this.t;
     const style = styleFromCsl(zoteroStyleOf(data) ?? '');
-    this.host.change({ ...t, zoteroPrefs: data, citeManager: 'zotero', ...(style ? { citeStyle: style } : {}) });
+    // a new style moves every citation between superscript and the line as it has them (headers'
+    // and footers' too, which Zotero doesn't list: those it lists it sets again itself, setText)
+    const raised = style && style !== t.citeStyle ? withCitesRaised(t, citeSuper(citeFormat(style, t.citeOptions ?? {}))) : t;
+    this.host.change({ ...raised, zoteroPrefs: data, citeManager: 'zotero', ...(style ? { citeStyle: style } : {}) });
   }
 
   setText(fieldId: string, html: string): void {

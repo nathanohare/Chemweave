@@ -2349,7 +2349,23 @@ export class DocumentMode {
       // (known again by the size of the PNG actually made, which is smaller past 16 megapixels and rounded)
       let made: { w: number; h: number } | null = null;
       // (strict: never the picture without them, which would hold what a shape cut or removed background hides)
-      void (hasFx(lone.fx) ? fxSrcAsync(lone, true) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => { this.clipPicture = made ?? px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
+      const fxFailed = { is: false };
+      const src = hasFx(lone.fx) ? fxSrcAsync(lone, true).catch((err: unknown) => { fxFailed.is = true; throw err; }) : Promise.resolve(fresh ?? lone.src);
+      const id = sel.runs[0].obj;
+      const host = this.host;
+      void src.then((s) => copyPicture(s ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => {
+        this.clipPicture = made ?? px;
+        if (!cut) { host.flash(m); return; }
+        // Cut deletes the picture once it is copied, and only when it is still the one picked, as it
+        // was (else it stays, and the message says why)
+        if (this.file !== f || f.textEd !== ed || this.pickedObject() !== id || id === undefined || f.t.objects[id] !== lone) { host.flash('Not cut: the picture or the selection changed while it was being copied, so it was left in place. Cut again to cut it as it is now.', 6000); return; }
+        ed.replaceSelection([], undefined, 'cut');
+        host.flash(m.replace(/^Copied/, 'Cut'));
+      }, (err: unknown) => {
+        const why = fxFailed.is ? 'Could not copy the picture with its Picture Format settings.' : `Could not copy the picture: ${err instanceof Error ? err.message : String(err)}`;
+        host.flash(why + (cut ? ' The picture was left in place.' : ''), cut ? 6000 : undefined);
+      });
+      return;
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
   }

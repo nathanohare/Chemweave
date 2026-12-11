@@ -64,4 +64,27 @@ describe('#521: deleting a My Library reference can be undone', () => {
     expect(mergeLibraries(lib.now, elsewhere).references.some((r) => r.id === 'A')).toBe(true);
     expect(button('Undo Delete').hidden).toBe(true);
   });
+  it('Undo Delete brings back each Delete in turn, the latest first, passing over one already back', async () => {
+    const lib = new Library(place(), 0);
+    await lib.load();
+    lib.change((l) => ({ ...l, references: [ref('A'), ref('B'), ref('C')] }));
+    const h = libraryHolder(lib, host);
+    document.body.replaceChildren();
+    const w = new ReferencesDialog({ holders: () => [h], current: () => null, flash: () => {}, pickFile: async () => null });
+    void w.open(null, h.key);
+    const d = document.querySelector<HTMLDialogElement>('dialog.refs-dialog')!;
+    const button = (label: string) => [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === label)!;
+    const del = async (id: string) => { d.querySelector<HTMLTableRowElement>(`tr[data-id="${id}"]`)!.click(); button('Delete…').click(); await tick(); };
+    await del('A');
+    await del('B');
+    await del('C');
+    expect(lib.now.references).toHaveLength(0);
+    // C put back another way (pasted in again): its Undo Delete has nothing left to do
+    lib.change((l) => ({ ...l, references: [ref('C')] }));
+    button('Undo Delete').click();
+    expect(lib.now.references.map((r) => r.id).sort()).toEqual(['B', 'C']);
+    button('Undo Delete').click();
+    expect(lib.now.references.map((r) => r.id).sort()).toEqual(['A', 'B', 'C']);
+    expect(button('Undo Delete').hidden).toBe(true);
+  });
 });

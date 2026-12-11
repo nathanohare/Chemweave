@@ -90,4 +90,27 @@ describe('OpenDocument headers and footers', () => {
     const back = readOdt(zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.text'), 'content.xml': strToU8(content), 'styles.xml': strToU8(styles) })).doc;
     expect(back.hf.numbers).toBe('none');
   });
+  // ODF 1.3 Part 3, 16.9 and 19.484 style:display: a header or footer with style:display="false" is
+  // not shown; LibreOffice writes an empty style:header-left so when even pages share the odd pages'
+  it('reads a left or first header with style:display="false" as none, so even and first pages share the usual one', () => {
+    const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NSD} office:version="1.3"><office:master-styles><style:master-page style:name="Standard"><style:header><text:p>Example Lab</text:p></style:header><style:header-left style:display="false"/><style:header-first style:display="false"/><style:footer><text:p>Report</text:p></style:footer><style:footer-left style:display="false"/><style:footer-first style:display="false"/></style:master-page></office:master-styles></office:document-styles>`;
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSD} office:version="1.3"><office:body><office:text><text:p>Body</text:p></office:text></office:body></office:document-content>`;
+    const hf = readOdt(zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.text'), 'content.xml': strToU8(content), 'styles.xml': strToU8(styles) })).doc.hf;
+    expect(hf.header).toEqual(['Example Lab', '', '']);
+    expect(hf.footer).toEqual(['Report', '', '']);
+    expect(hf.oddEven).toBeFalsy();
+    expect(hf.firstPage).toBeFalsy();
+  });
+
+  it('keeps Different Odd & Even Pages with empty even pages when saved and opened', async () => {
+    const d = plainDoc({ header: ['Example Lab', '', ''], oddEven: true, even: { header: ['', '', ''], footer: ['', '', ''] } });
+    const x = await stylesOf(d);
+    expect(x).toContain('<style:header-left>');
+    expect(x).toContain('<style:footer-left>');
+    const back = readOdt(await writeOdt(d)).doc.hf;
+    expect(back.oddEven).toBe(true);
+    expect(back.header).toEqual(['Example Lab', '', '']);
+    expect(back.even?.header).toEqual(['', '', '']);
+  });
 });

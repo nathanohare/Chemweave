@@ -124,4 +124,33 @@ describe('combine', () => {
     expect(texts).toEqual(['Ben:del:0 °C', 'Ben:del:crude']);
     expect(changes).toBe(3);
   });
+  // Review fix for #872: a base run that already had a tracked change didn't step through the
+  // reviewer's marks, so the marks slid onto the wrong characters
+  it('keeps two reviewers\' deletions in one table cell in their places', () => {
+    const AD = 'del|Researcher A|2026-10-20T10:00:00Z';
+    const BD = 'del|Reviewer B|2026-10-21T10:00:00Z';
+    const make = (cell: TextRun[]): DocText => ({
+      ...doc(''), runs: [{ text: 'See' }, { text: OBJECT_CHAR, obj: 1 }], paras: [{}],
+      objects: { 1: { kind: 'table', table: { cols: [50], rows: [[{ runs: cell }]], head: 0, lines: 'acs' } } },
+    });
+    const orig = make([{ text: 'dry ', rev: AD }, { text: 'THF, then water' }]);
+    const reviewed = make([{ text: 'dry ', rev: AD }, { text: 'THF' }, { text: ', then water', rev: BD }]);
+    const { doc: d } = combineDocuments(orig, reviewed, opts);
+    const cell = Object.values(d.objects as Record<number, { table?: { rows: { runs: TextRun[] }[][] } }>).find((x) => x.table)!.table!.rows[0][0].runs;
+    expect(changesIn(cell).map((c) => `${c.author}:${c.kind}:${c.text}`)).toEqual(['Researcher A:del:dry ', 'Reviewer B:del:, then water']);
+  });
+
+  it('keeps a reviewer\'s deletion after a tracked insertion of the original in its place', () => {
+    const AI = 'ins|Researcher A|2026-10-20T10:00:00Z';
+    const BD = 'del|Reviewer B|2026-10-21T10:00:00Z';
+    const make = (note: TextRun[]): DocText => ({
+      ...doc(''), runs: [{ text: 'See' }, { text: OBJECT_CHAR, obj: 1 }], paras: [{}],
+      objects: { 1: { kind: 'note', runs: note } as never },
+    });
+    const orig = make([{ text: 'Stir ' }, { text: 'gently ', rev: AI }, { text: 'for 2 h overnight.' }]);
+    const reviewed = make([{ text: 'Stir ' }, { text: 'gently ', rev: AI }, { text: 'for 2 h' }, { text: ' overnight', rev: BD }, { text: '.' }]);
+    const { doc: d } = combineDocuments(orig, reviewed, opts);
+    const note = Object.values(d.objects as Record<number, { kind: string; runs?: TextRun[] }>).find((x) => x.kind === 'note')!.runs!;
+    expect(changesIn(note).map((c) => `${c.author}:${c.kind}:${c.text}`)).toEqual(['Researcher A:ins:gently ', 'Reviewer B:del: overnight']);
+  });
 });

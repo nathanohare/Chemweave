@@ -63,6 +63,52 @@ describe('RTF sections', () => {
   });
 });
 
+describe('RTF section paper', () => {
+  // RTF 1.9.1, Section Formatting Properties: \sectd puts a section's settings back to the
+  // document's (its paper \paperw and \paperh); \pgwsxn and \pghsxn are a section's own
+  const LETTER = { w: 612, h: 792 }, LANDSCAPE = { w: 792, h: 612 };
+  function threeSections(): DocText {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    return {
+      ...d, page: { ...d.page, ...LETTER },
+      runs: [{ ...N, text: 'One\nTwo\nThree' }],
+      paras: [
+        paraFromStyle(d.styles.Normal, {}),
+        paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', page: { ...d.page, ...LANDSCAPE } } }),
+        paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage' } }),
+      ],
+    };
+  }
+
+  it("writes each later section's paper, also one that takes the section before's", async () => {
+    const s = text(await writeRtf(threeSections()));
+    const starts = s.split('\\sect\n').slice(1);
+    expect(starts).toHaveLength(2);
+    for (const x of starts) expect(x).toMatch(/^\\sectd[^\n]*\\pgwsxn15840\\pghsxn12240/);
+    const back = sectionsOf(readRtf(new TextEncoder().encode(s)).doc);
+    expect(back.map((x) => x.page.w)).toEqual([612, 792, 792]);
+  });
+
+  it('reads a later section after \\sectd without its own paper on the document\'s paper', () => {
+    const src = String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}}\paperw12240\paperh15840\sectd\pard One\sect\sectd\pgwsxn15840\pghsxn12240\lndscpsxn\pard Two\sect\sectd\pard Three\par}`;
+    const { doc } = readRtf(new TextEncoder().encode(src));
+    expect(sectionsOf(doc).map((x) => [x.page.w, x.page.h])).toEqual([[612, 792], [792, 612], [612, 792]]);
+  });
+
+  it('reads a later section without \\sectd on the section before\'s paper', () => {
+    const src = String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}}\paperw12240\paperh15840\sectd\pard One\sect\sectd\pgwsxn15840\pghsxn12240\pard Two\sect\pard Three\par}`;
+    const { doc } = readRtf(new TextEncoder().encode(src));
+    expect(sectionsOf(doc).map((x) => x.page.w)).toEqual([612, 792, 792]);
+  });
+
+  it('opens sections on the document\'s paper without paper of their own', async () => {
+    const { doc } = readRtf(await writeRtf(sectioned()));
+    expect(doc.paras[1].section?.page).toBeUndefined();
+    expect(doc.paras[3].section?.page).toBeUndefined();
+  });
+});
+
 describe('RTF tracked changes', () => {
   // RTF 1.9.1, Revision Marks: \deleted and \revised text, \revauthdelN and \revauthN its author's
   // place in the revision table (\*\revtbl)

@@ -31,7 +31,35 @@ describe('#953: a picture copied on its own never holds what its shape hides', (
     const { f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: pic } as never }, { copyPicture, flash });
     f.ed.select(0, 1);
     ta.dispatchEvent(clipEvent('copy'));
-    await vi.waitFor(() => expect(flashes.some((m) => m.startsWith('Could not copy the picture'))).toBe(true));
+    await vi.waitFor(() => expect(flashes).toContain('Could not copy the picture with its Picture Format settings.'));
     expect(copyPicture).not.toHaveBeenCalled();
+  }, 60000);
+
+  // (Cut: nothing reached the clipboard but this window's own copy, so the picture stays)
+  it('leaves the picture in place when it is cut and the copy is refused', async () => {
+    const { docMode } = await import('./doc-mode-harness');
+    const copyPicture = vi.fn(async () => 'Copied the picture.');
+    const flashes: string[] = [];
+    const flash = (m: string) => { flashes.push(m); };
+    const pic = { kind: 'picture', src: 'data:image/png;base64,AAAA', w: 100, h: 50, px: { w: 200, h: 100 }, fx: { shape: 'ellipse' } };
+    const { f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: pic } as never }, { copyPicture, flash });
+    f.ed.select(0, 1);
+    ta.dispatchEvent(clipEvent('cut'));
+    await vi.waitFor(() => expect(flashes).toContain('Could not copy the picture with its Picture Format settings. The picture was left in place.'));
+    expect(f.t.runs.some((r) => r.obj === 1)).toBe(true);
+    expect(copyPicture).not.toHaveBeenCalled();
+  }, 60000);
+
+  it('cuts a picture once it is copied', async () => {
+    const { docMode } = await import('./doc-mode-harness');
+    const copyPicture = vi.fn(async () => 'Copied the picture.');
+    const flashes: string[] = [];
+    const flash = (m: string) => { flashes.push(m); };
+    const pic = { kind: 'picture', src: 'data:image/png;base64,AAAA', w: 100, h: 50, px: { w: 200, h: 100 } };
+    const { f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: pic } as never }, { copyPicture, flash });
+    f.ed.select(0, 1);
+    ta.dispatchEvent(clipEvent('cut'));
+    await vi.waitFor(() => expect(flashes).toContain('Cut the picture.'));
+    expect(f.t.runs.some((r) => r.obj === 1)).toBe(false);
   }, 60000);
 });

@@ -98,9 +98,13 @@ export function typedListItems(text: string): string[] {
   return out;
 }
 
-/** An item as typed in a list: in quotes when it would not read back as itself otherwise (a comma in it, or quotes around it). */
+/**
+ * An item as typed in a list: in quotes when it might not read back as itself otherwise (a comma
+ * in it, spaces round it, or a quote at its start, which with a later item's quote would read as
+ * one item: "a and b").
+ */
 const typedItem = (x: string): string => {
-  const plain = !x.includes(',') && x.trim() === x && (!x.startsWith('"') || typedListItems(x)[0] === x);
+  const plain = !x.includes(',') && x.trim() === x && !x.startsWith('"');
   return plain ? x : `"${x.replace(/"/g, '""')}"`;
 };
 
@@ -111,12 +115,15 @@ export function typedListText(items: readonly string[]): string {
 
 /**
  * A list typed in Excel (where every comma separates and a quote is an ordinary character), as it
- * is typed here: unchanged unless an item is wrapped in quotes ("x"), which is then quoted again.
+ * is typed here: unchanged when it reads here as the same items, else each item quoted again (an
+ * item wrapped in quotes, "x", or quotes round a comma, "Run 1, repeat", two items in Excel).
  */
 export function fromExcelTypedList(text: string): string {
   const parts = text.split(',');
-  const odd = (p: string) => p.trimStart().startsWith('"') && typedListItems(p)[0] !== p.trim();
-  return parts.some(odd) ? parts.map((p) => (odd(p) ? typedItem(p.trim()) : p)).join(',') : text;
+  const plain = parts.map((p) => p.trim()).filter((p) => p !== '');
+  const here = typedListItems(text);
+  if (here.length === plain.length && here.every((x, i) => x === plain[i])) return text;
+  return typedListText(plain);
 }
 
 /** A new id for a rule (one read from a file whose id another rule has). */

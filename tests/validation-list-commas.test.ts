@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
-import { newValidation, listItems, typedListItems, describeValidation } from '../src/sheet/validation';
+import { newValidation, listItems, typedListItems, typedListText, describeValidation } from '../src/sheet/validation';
 import { readLimit } from '../src/io/xlsx-notes';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 
@@ -74,5 +74,16 @@ describe('drop-down list items with commas (#989)', () => {
     // and a plain one is unchanged, spaces and all, quotes inside an item too
     expect(readLimit('list', '"THF, Toluene"')).toBe('THF, Toluene');
     expect(readLimit('list', '"Pd(OAc)2,""Pd"" black"')).toBe('Pd(OAc)2,"Pd" black');
+  });
+  it('a list typed in Excel with quotes round a comma keeps its items as Excel has them', () => {
+    // in Excel every comma separates: "Run 1, repeat" is the two items "Run 1 and repeat"
+    const t = readLimit('list', '"""Run 1, repeat"",Run 2"')!;
+    expect(typedListItems(t)).toEqual(['"Run 1', 'repeat"', 'Run 2']);
+  });
+
+  it('typed items that start or end with a quote read back as themselves', () => {
+    for (const items of [['"a', 'b"'], ['"x"', 'y'], ['Run 1, repeat', '5" tube'], ['"Pd" black', 'THF']]) {
+      expect(typedListItems(typedListText(items))).toEqual(items);
+    }
   });
 });

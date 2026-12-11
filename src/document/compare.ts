@@ -251,7 +251,9 @@ function runsWithTracked(base: TextRun[], other: TextRun[]): TextRun[] {
   const out: TextRun[] = [];
   for (const r of base) {
     for (let i = 0; i < r.text.length; i++) {
-      const rev = r.rev ?? marks[at++];
+      // step through the other's marks for every character, also those the base already marks
+      const m = marks[at++];
+      const rev = r.rev ?? m;
       if (rev !== r.rev) any = true;
       out.push({ ...r, text: r.text[i], ...(rev ? { rev } : {}) });
     }

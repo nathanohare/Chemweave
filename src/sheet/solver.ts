@@ -234,12 +234,38 @@ export function violation(p: Problem, x: number[], g: number[]): number {
     if (!Number.isFinite(x[j])) return Infinity;
     v = Math.max(v, p.lower[j] - x[j], x[j] - p.upper[j]);
   }
-  // an all-different group holds 1 to k, each once (Excel's AllDifferent): sorted, its k-th value is k
+  // an all-different group holds 1 to k, each once (Excel's AllDifferent): each value a whole
+  // number from 1 to k (how far it is from one counts), and none twice (counts 1)
   for (const grp of p.allDifferent) {
-    const vals = [...new Set(grp)].map((j) => x[j]).sort((a, b) => a - b);
-    vals.forEach((xv, k) => (v = Math.max(v, Math.abs(xv - (k + 1)))));
+    const cells = distinctCells(grp);
+    const k = cells.length;
+    const stamp = nextStamp(k);
+    for (const j of cells) {
+      const xv = x[j], r = Math.round(xv);
+      v = Math.max(v, 1 - xv, xv - k, Math.abs(xv - r));
+      if (r < 1 || r > k) continue;
+      if (seenAt[r] === stamp) v = Math.max(v, 1);
+      else seenAt[r] = stamp;
+    }
   }
   return Math.max(0, v);
+}
+
+/** An all-different group's cells, each once (a cell named twice, or two areas that overlap), worked out once per group. */
+const distinctOf = new WeakMap<number[], number[]>();
+function distinctCells(grp: number[]): number[] {
+  let d = distinctOf.get(grp);
+  if (!d) { d = [...new Set(grp)]; distinctOf.set(grp, d); }
+  return d;
+}
+
+/** The values 1 to k seen in the group being checked (violation): marked with the check's stamp, so nothing is cleared or made each time. */
+let seenAt = new Int32Array(16);
+let stampNow = 0;
+function nextStamp(k: number): number {
+  if (seenAt.length <= k) seenAt = new Int32Array(Math.max(k + 1, seenAt.length * 2));
+  if (++stampNow >= 0x7fffffff) { seenAt.fill(0); stampNow = 1; }
+  return stampNow;
 }
 
 class Counter {

@@ -219,13 +219,20 @@ class OdtReader {
     // the master page the text starts on
     const styleEls = new Map<string, Element>();
     for (const d of [stylesDoc, content]) for (const e of Array.from(d?.getElementsByTagNameNS(NS.style, 'style') ?? [])) if (attr(e, 'style', 'family') === 'paragraph') styleEls.set(attr(e, 'style', 'name') ?? '', e);
-    const firstPara = Array.from(body.getElementsByTagNameNS(NS.text, '*')).find(isPara);
+    let firstPara: Element | null = null;
+    for (const e of body.getElementsByTagNameNS(NS.text, '*')) if (isPara(e)) { firstPara = e; break; }
     let named: string | null = null;
     for (let st = styleEls.get(attr(firstPara, 'text', 'style-name') ?? ''), n = 0; st && !named && n < 20; st = styleEls.get(attr(st, 'style', 'parent-style-name') ?? ''), n++) named = attr(st, 'style', 'master-page-name') || null;
     const master = masters.find((m) => attr(m, 'style', 'name') === named) ?? masters.find((m) => attr(m, 'style', 'name') === 'Standard') ?? masters[0];
-    const part = (name: string): HfBody | null => {
+    // (one with style:display="false" is none: LibreOffice writes an empty style:header-left so when
+    // even pages share the odd pages' header, and style:header-first when the first page shares it)
+    const shown = (name: string): Element | null => {
       const el = kid(master, name);
-      if (!el || attr(el, 'style', 'display') === 'false') return null;
+      return el && attr(el, 'style', 'display') !== 'false' ? el : null;
+    };
+    const part = (name: string): HfBody | null => {
+      const el = shown(name);
+      if (!el) return null;
       const into: Into = { runs: [], paras: [], holder: 'hf' };
       this.blocks(kids(el), { list: null }, into);
       return { runs: into.runs.length ? rt.normalizeRuns(into.runs) : [{ text: '' }], paras: into.paras.map((q) => Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)) as ParaStyle) };
@@ -233,8 +240,8 @@ class OdtReader {
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const places = ['left', 'center', 'right'] as const;
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
-    const titlePg = !!(kid(master, 'header-first') || kid(master, 'footer-first'));
-    const evenUsed = !!(kid(master, 'header-left') || kid(master, 'footer-left'));
+    const titlePg = !!(shown('header-first') || shown('footer-first'));
+    const evenUsed = !!(shown('header-left') || shown('footer-left'));
     let firstUsed = false, numberedFirst = false;
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
@@ -250,16 +257,16 @@ class OdtReader {
       }
       if (titlePg) {
         // (a first page without its own header or footer of this kind shows the usual one there)
-        const fb = kid(master, `${kind}-first`) ? part(`${kind}-first`) : b;
+        const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
         const p = fb ? this.plainHf(fb) : { zones: ['', '', ''] as [string, string, string], page: null };
         if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
           first[kind] = p.zones;
           if (p.page) numberedFirst = true;
           if (p.zones.some((z) => z)) firstUsed = true;
         } else if (fb && !bodyEmpty(fb)) { bodies[`first${Kind}`] = fb; firstUsed = true; }
-        if (!kid(master, `${kind}-first`) && b && !bodyEmpty(b)) firstUsed = true;
+        if (!shown(`${kind}-first`) && b && !bodyEmpty(b)) firstUsed = true;
       }
-      if (kid(master, `${kind}-left`)) {
+      if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
         const p = eb ? this.plainHf(eb) : { zones: ['', '', ''] as [string, string, string], page: null };
         // (plain, with the page number, if any, on the other side from odd pages')
@@ -995,8 +1002,8 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 /** The media type (in the manifest) of each picture file extension written. */
 const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp' };
 
-/** Said when the headers, footers or page numbers are left out of an OpenDocument file. */
-export const ODT_HF_NOTE = 'Headers and footers were left out: save as .docx to keep them.';
+/** Said when a later section's own headers and footers are left out of an OpenDocument file (the first section's go on its master page). */
+export const ODT_HF_NOTE = "A section's own headers and footers were left out (the whole document uses the first section's): save as .docx to keep them.";
 
 /**
  * Whether a document has text in its headers or footers, or a header or footer of its own. (Page
@@ -1380,11 +1387,11 @@ class OdtWriter {
     this.prefix = 'M';
     try {
       const parts: Record<string, string> = {};
-      // (a first page's empty header still goes in: it is a first page without one)
+      // (a first page's or even page's empty header still goes in: it is a first page or even pages without one)
       const put = async (tag: string, b: HfBody | null, always = false) => { if (b || always) parts[tag] = `<style:${tag}>${b ? await this.hfBody(b) : '<text:p/>'}</style:${tag}>`; };
       for (const kind of ['header', 'footer'] as const) {
         await put(kind, bodyOf(kind));
-        if (hf.oddEven) await put(`${kind}-left`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'));
+        if (hf.oddEven) await put(`${kind}-left`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), true);
         if (hf.firstPage) await put(`${kind}-first`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter'), true);
         else if (!hf.onFirst && hf.numbers !== 'none') {
           // the first page as the others, without its number

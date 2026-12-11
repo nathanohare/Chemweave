@@ -87,7 +87,11 @@ export function libraryHolder(lib: Library, host: LibraryRefsHost): RefHolder {
     keepForUndo: (ids) => {
       const want = new Set(ids);
       const gone = now().references.flatMap((ref, at) => (want.has(ref.id) ? [{ ref, at }] : []));
-      return () => lib.change((l) => restoreRefs(l, gone));
+      return () => {
+        let any = false;
+        lib.change((l) => { const r = restoreRefs(l, gone); any = r !== l; return r; });
+        return any;
+      };
     },
     citeStyle: () => preferredStyle().style,
     citeOptions: () => preferredStyle().options,
