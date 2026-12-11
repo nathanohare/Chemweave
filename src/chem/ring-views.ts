@@ -862,28 +862,36 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
 
 /**
  * Rings (up to eight atoms, single bonds) among these atoms whose atoms all have a depth and
- * don't lie in one plane: drawn in perspective from a 3-D shape. A flat ring turned as a sheet
- * has depths too, but in one plane, and shows no configuration by them. Rings the stand-in
- * `lay` redraws flat are left out.
+ * don't lie in one plane: drawn in perspective from a 3-D shape (a template's). A flat ring turned
+ * as a sheet has depths too, but in one plane, and shows no configuration by them; a structure
+ * turned in 3-D (its atoms carry an xyz as well) has the depths of a conformer built for the turn,
+ * whose configuration is the builder's guess wherever the drawing gave none, so it is left out (the
+ * turn wedges the centres the drawing did show). Rings the stand-in `lay` redraws flat are left out.
+ * Fused or bridged rings only, sharing a bond or more with another ring: a single ring is drawn as
+ * a chair or boat for its stereo, read by the caller.
  */
 function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null): number[][] {
   const out: number[][] = [];
-  const all: number[][] = [];
+  // every ring met (puckered or not), by atom, to tell fused and bridged rings
+  const byAtom = new Map<number, number[][]>();
   const done = new Set<string>();
+  const looked = new Set<number>();
+  const usable = (p: { depth?: number; xyz?: unknown; id: number }) => p.depth !== undefined && !p.xyz && !lay?.moves.has(p.id);
   for (const id of atoms) {
     const a = doc.atoms.get(id);
-    if (!a || a.depth === undefined || a.multi || doc.degree(id) < 3 || lay?.moves.has(id)) continue;
+    if (!a || a.multi || !usable(a) || doc.degree(id) < 3) continue;
     const L = doc.style.bondLength * (a.s ?? 1);
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      if (b.order !== 1 || outsideValence(b)) continue;
+      if (looked.has(bid) || b.order !== 1 || outsideValence(b)) continue;
+      looked.add(bid);
       for (const r of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
         const key = [...r].sort((x, y) => x - y).join(',');
         if (done.has(key)) continue;
         done.add(key);
-        all.push(r);
+        for (const x of r) { const l = byAtom.get(x); if (l) l.push(r); else byAtom.set(x, [r]); }
         const pts = r.map((x) => doc.atoms.get(x)!);
-        if (pts.some((p) => p.depth === undefined || lay?.moves.has(p.id)) || !ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1)) continue;
+        if (!pts.every(usable) || !ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1)) continue;
         // (the plane that fits the ring best, by Newell's method, and how far its atoms stand off it)
         const n = [0, 0, 0];
         const c = [0, 0, 0];
@@ -901,10 +909,12 @@ function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null): nu
       }
     }
   }
-  // (fused or bridged rings only, sharing a bond or more with another: a single ring is drawn as a
-  // chair or boat for its stereo, read above, and a ring of a structure turned in 3-D has depths
-  // that show a configuration only where the drawing gave one)
-  return out.filter((r) => all.some((o) => o !== r && o.filter((x) => r.includes(x)).length >= 2));
+  // (another ring met at two or more of its atoms)
+  return out.filter((r) => {
+    const seen = new Map<number[], number>();
+    for (const x of r) for (const o of byAtom.get(x) ?? []) if (o !== r) { const k = (seen.get(o) ?? 0) + 1; if (k >= 2) return true; seen.set(o, k); }
+    return false;
+  });
 }
 
 /**
@@ -932,7 +942,8 @@ export function shapedRingIn(doc: Doc, atoms: Set<number>): boolean {
  * The atoms whose configuration a drawing in perspective shows by its shape and depth, as the
  * chemistry engine is shown them (flatStandIn's wedges): what Turn in 3-D keeps wedged as it
  * turns and what a plain Flip calls a mirror image. A drawing with depth that shows none (a
- * cyclohexane chair, camphor's or a bicyclic's cage drawn at rest) has none.
+ * plain cyclohexane chair, or a flat drawing turned as a sheet) has none; camphor's or a fused
+ * bicyclic's cage from a template shows its centres by its depths.
  */
 export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
   const out = new Set<number>();

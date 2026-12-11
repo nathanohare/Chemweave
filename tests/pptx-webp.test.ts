@@ -28,9 +28,9 @@ const ct = (t: string) => `application/vnd.openxmlformats-officedocument.${t}+xm
 const S = 'ppt/slides/slide1.xml';
 
 /** A one-slide deck as PowerPoint saves one, holding one picture (ppt/media/image1.webp). */
-function deck(): Uint8Array {
+function deck(ext = 'webp', mime = 'image/webp', bytes: Uint8Array = WEBP): Uint8Array {
   const pkg = new Package();
-  pkg.defaultType('webp', 'image/webp');
+  pkg.defaultType(ext, mime);
   pkg.relate('', REL.officeDocument, 'ppt/presentation.xml');
   const P = 'ppt/presentation.xml';
   const mRel = pkg.relate(P, REL.slideMaster, 'slideMasters/slideMaster1.xml');
@@ -46,8 +46,8 @@ function deck(): Uint8Array {
   pkg.relate(L, REL.slideMaster, '../slideMasters/slideMaster1.xml');
   pkg.add(L, `${H}<p:sldLayout ${X} type="blank" preserve="1"><p:cSld name="Blank"><p:spTree>${GRP}</p:spTree></p:cSld></p:sldLayout>`, ct('presentationml.slideLayout'));
   pkg.relate(S, REL.slideLayout, '../slideLayouts/slideLayout1.xml');
-  pkg.add('ppt/media/image1.webp', WEBP, 'image/webp');
-  const pic = pkg.relate(S, REL.image, '../media/image1.webp');
+  pkg.add(`ppt/media/image1.${ext}`, bytes, mime);
+  const pic = pkg.relate(S, REL.image, `../media/image1.${ext}`);
   // ECMA-376 Part 1, 19.3.1.37 (pic) with 20.1.8.14 (blipFill)
   const body = `<p:pic><p:nvPicPr><p:cNvPr id="2" name="Picture 1"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${pic}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
     `<p:spPr><a:xfrm><a:off x="${100 * E}" y="${100 * E}"/><a:ext cx="${80 * E}" cy="${60 * E}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
@@ -81,5 +81,16 @@ describe('WebP pictures in PowerPoint decks (#795 / #701)', () => {
     const slide = strFromU8(files[S]);
     expect(slide).toContain('<p:pic>');
     expect(strFromU8(files['[Content_Types].xml'])).toMatch(/Extension="webp" ContentType="image\/webp"/);
+  });
+
+  it('reads a JPEG saved with a .jfif or .jpe name as a JPEG picture', () => {
+    // (Windows names some JPEG files .jfif; ISO/IEC 10918-1 start-of-image marker FF D8, then JFIF APP0)
+    const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xd9]);
+    for (const ext of ['jfif', 'jpe']) {
+      const got = readPptx(deck(ext, 'image/jpeg', JPEG));
+      const pics = got.slides[0].contents.shapes.filter((s) => s.kind === 'picture');
+      expect(pics.length, ext).toBe(1);
+      expect(pics[0].src?.startsWith('data:image/jpeg;'), ext).toBe(true);
+    }
   });
 });

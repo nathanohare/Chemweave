@@ -5,15 +5,20 @@
 
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
+import { Resources } from 'openchemlib';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
 import { expandSmiles, expandWithMolblock, labelSmiles } from '../src/chem/expand';
 import { smilesMolblock } from '../src/chem/smiles-molfile';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { countElectrons } from '../src/chem/electrons';
+import { addMolfile } from '../src/io/chem-formats';
+import { buildPose } from '../src/chem/pose3d';
+import { anglesTurn } from '../src/chem/perspective';
+import { prepareTurn, stillMeans, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
 
 let RDKit: any;
-beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); Resources.registerFromNodejs(); }, 30000);
 const canon = (smi: string) => { const m = RDKit.get_mol(smi); if (!m) return null; try { return m.get_smiles() as string; } finally { m.delete(); } };
 const smilesOf = (doc: Doc) => canon(toMolfile(doc, doc.atoms.keys()).molblock);
 
@@ -58,30 +63,51 @@ describe('the Tebbe reagent mirrored (#795, from #393)', () => {
   });
 });
 
+describe('a chloride bridging two transition metals (#795 review)', () => {
+  // Cl has one bond of its own (IUPAC valence 1), so one of its two bonds to metals is the pair it
+  // gives. Which one must not depend on which metal was drawn first: the same structure drawn in
+  // either order writes the same bonds.
+  const datives = (first: number, second: number) => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const cl = doc.addAtom(0, 0, 17);
+      doc.addBond(cl.id, doc.addAtom(-30, 0, first).id);
+      doc.addBond(cl.id, doc.addAtom(30, 0, second).id);
+    });
+    const lines = toMolfile(doc, doc.atoms.keys()).molblock.split('\n');
+    const el = (n: number) => lines[3 + n].slice(31, 34).trim();
+    return lines.slice(7, 9).filter((l) => l.slice(6, 9).trim() === '9').map((l) => el(+l.slice(3, 6)));
+  };
+  it('gives the same bond whichever metal was drawn first', () => {
+    expect(datives(22, 40)).toEqual(datives(40, 22));
+    expect(datives(22, 40)).toHaveLength(1);
+  });
+});
+
 describe('fused and bridged templates drawn in perspective read their configuration by depth (#795, from #393)', () => {
   const placed = (id: string, mirror = false) => {
     const doc = new Doc();
     doc.bulk(() => placeTemplate(doc, templateById(id)!, { ...freePlacement({ x: 200, y: 200 }, doc.style.bondLength), mirror }));
     return smilesOf(doc);
   };
-  // cis ring fusions, as the templates are named (the trans forms are different compounds):
-  // cis-bicyclo[3.3.0]octane, PubChem CID 638091 (rel-(3aR,6aS)-octahydropentalene); cis-perhydroazulene
-  // (rel-(3aR,8aS)-decahydroazulene). Each meso or racemic as written, so mirrored it reads the same.
+  // cis ring fusions, as the templates are named (the trans forms are different compounds).
+  // cis-Hydrindane is PubChem CID 643587, C1CC[C@H]2CCC[C@H]2C1: written the same way round (one
+  // ring opened, the fusion atoms, the other ring, the second fusion atom, the first ring closed),
+  // the two fusion atoms carry the same mark in a cis fusion. cis-Bicyclo[3.3.0]octane and
+  // cis-decahydroazulene are written below on that pattern; the trans forms have opposite marks.
   it('cis-bicyclo[3.3.0]octane is cis', () => {
     expect(placed('bicyclo330')).toBe(canon('C1C[C@H]2CCC[C@H]2C1'));
     expect(placed('bicyclo330', true)).toBe(canon('C1C[C@H]2CCC[C@H]2C1'));
+    expect(canon('C1C[C@H]2CCC[C@H]2C1')).not.toBe(canon('C1C[C@H]2CCC[C@@H]2C1'));
   });
   it('cis-perhydroazulene is cis', () => {
-    const cis = [canon('C1CC[C@H]2CCC[C@H]2CC1'), canon('C1CC[C@@H]2CCC[C@H]2CC1')];
-    const got = placed('perhydroazulene');
-    // (which of the two is cis: the one the 3-D shape in the template file has, its ring-fusion
-    // hydrogens on the same face; checked against RDKit's reading of that shape below)
-    expect(cis).toContain(got);
-    expect(got).toBe(canon(templateXyzSmiles('perhydroazulene')));
+    expect(placed('perhydroazulene')).toBe(canon('C1CC[C@H]2CCC[C@H]2CC1'));
+    expect(canon('C1CC[C@H]2CCC[C@H]2CC1')).not.toBe(canon('C1CC[C@H]2CCC[C@@H]2CC1'));
   });
   it('camphor reads as one enantiomer, the one its 3-D shape is, placed mirrored too (turned over, as a template placed mirrored is)', () => {
+    // (1R,4R)-camphor, PubChem CID 159055, and (1S,4S)-camphor, CID 444294 (isomeric SMILES)
     const got = placed('camphor');
-    expect(got).toMatch(/@/);
+    expect([canon('C[C@@]12CC[C@@H](C1(C)C)CC2=O'), canon('C[C@]12CC[C@H](C1(C)C)CC2=O')]).toContain(got);
     expect(got).toBe(canon(templateXyzSmiles('camphor')));
     expect(placed('camphor', true)).toBe(got);
   });
@@ -97,3 +123,41 @@ function templateXyzSmiles(id: string): string {
   const m = RDKit.get_mol(lines.join('\n'));
   try { return m.get_smiles(); } finally { m.delete(); }
 }
+
+describe('Turn in 3-D reads no configuration a drawing didn\'t give (review of #795)', () => {
+  // A structure turned with its real shape gets the depths of a conformer built for the turn; where
+  // the drawing left a ring fusion or centre open, that conformer's is a guess, and must not be read.
+  const host: PerspectiveHost = {
+    pose: async (molblock, cues, L) => buildPose(molblock, cues, L),
+    smiles: async (molblock) => canon(molblock),
+  };
+  const drawn = (smi: string) => {
+    const m = RDKit.get_mol(smi);
+    const doc = new Doc();
+    doc.bulk(() => addMolfile(doc, m.get_molblock(), 200, 200));
+    m.delete();
+    return doc;
+  };
+  const turned = async (doc: Doc) => {
+    const want = smilesOf(doc);
+    const prep = await prepareTurn(doc, structuresOf(doc, doc.atoms.keys()), true, host);
+    doc.bulk(() => prep.turn.apply(doc, anglesTurn(35, 50, 10), true));
+    return { want, got: smilesOf(doc), still: await stillMeans(doc, prep.turn, host) };
+  };
+  // (decalin, hydrindane, bicyclo[3.3.0]octane, 2-methylnorbornane and a steroid skeleton, all drawn
+  // flat with no stereo)
+  for (const smi of ['C1CCC2CCCCC2C1', 'C1CCC2CCCC2C1', 'C1CC2CCCC2C1', 'CC1CC2CCC1C2', 'C1CCC2C(C1)CCC1C2CCC2CCCC12']) {
+    it(`${smi} turned keeps its meaning`, async () => {
+      const r = await turned(drawn(smi));
+      expect(r.got).toBe(r.want);
+      expect(r.still).toBe(true);
+    }, 120_000);
+  }
+  it('a camphor template turned keeps the configuration its shape gave', async () => {
+    const doc = new Doc();
+    doc.bulk(() => placeTemplate(doc, templateById('camphor')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)));
+    const r = await turned(doc);
+    expect(r.want).toMatch(/@/);
+    expect(r.got).toBe(r.want);
+  }, 120_000);
+});

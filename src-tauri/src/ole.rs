@@ -315,6 +315,8 @@ pub(crate) mod win {
     thread_local! {
         /// The object thread's end of the job queue, read by its window when woken.
         static JOBS: RefCell<Option<Receiver<Job>>> = const { RefCell::new(None) };
+        /// Whether a job is running on the object thread now.
+        static RUNNING: Cell<bool> = const { Cell::new(false) };
     }
 
     /// The object thread's window: a wake runs the jobs waiting. A message to a window, unlike a thread
@@ -322,10 +324,17 @@ pub(crate) mod win {
     /// with no window is dropped there, and the caller waited its full minute; coordinators #180).
     unsafe extern "system" fn wake_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         if msg == WAKE {
-            // (each job taken out before it runs: a job that waits on COM can be woken again inside)
-            while let Some(job) = JOBS.with(|j| j.borrow().as_ref().and_then(|rx| rx.try_recv().ok())) {
-                job();
+            // A wake that arrives while a job waits in COM's or a dialog's own message loop leaves the
+            // queue alone: the running job's loop below takes the next jobs once it is done, so jobs
+            // never run inside one another (they share the open drawings).
+            if RUNNING.with(|r| r.replace(true)) {
+                return LRESULT(0);
             }
+            while let Some(job) = JOBS.with(|j| j.borrow().as_ref().and_then(|rx| rx.try_recv().ok())) {
+                // (a panic must not unwind into Windows, which calls this window procedure)
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            }
+            RUNNING.with(|r| r.set(false));
             return LRESULT(0);
         }
         unsafe { DefWindowProcW(hwnd, msg, w, l) }
@@ -373,16 +382,29 @@ pub(crate) mod win {
     pub fn call(job: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<(), String> {
         let (hwnd, tx) = THREAD.get().ok_or("Editing drawings for other programs isn't running.")?;
         let (done_tx, done_rx) = channel();
+        // A job the caller gave up on (its wake couldn't be sent, or the answer came too late) must not
+        // run later, when nobody waits for it.
+        let given_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let skip = given_up.clone();
         tx.lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .send(Box::new(move || {
-                let _ = done_tx.send(job());
+                if !skip.load(std::sync::atomic::Ordering::SeqCst) {
+                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                        .unwrap_or_else(|_| Err("Editing the drawing failed.".to_string()));
+                    let _ = done_tx.send(answer);
+                }
             }))
             .map_err(|_| "Editing drawings for other programs has stopped.")?;
-        unsafe { PostMessageW(Some(HWND(*hwnd as *mut core::ffi::c_void)), WAKE, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
+        let give_up = |e: String| {
+            given_up.store(true, std::sync::atomic::Ordering::SeqCst);
+            e
+        };
+        unsafe { PostMessageW(Some(HWND(*hwnd as *mut core::ffi::c_void)), WAKE, WPARAM(0), LPARAM(0)) }
+            .map_err(|e| give_up(e.to_string()))?;
         done_rx
             .recv_timeout(std::time::Duration::from_secs(60))
-            .map_err(|_| "The other program did not answer.".to_string())?
+            .map_err(|_| give_up("The other program did not answer.".to_string()))?
     }
 
     thread_local! {
@@ -729,12 +751,14 @@ pub(crate) mod win {
                     // (the conversion needs a reference device, the screen's: with none it can fail;
                     // coordinators #180)
                     let screen = GetDC(None);
+                    if screen.is_invalid() {
+                        let _ = DeleteEnhMetaFile(Some(emf));
+                        return Err(E_FAIL.into());
+                    }
                     let n = GetWinMetaFileBits(emf, None, MM_ANISOTROPIC.0, screen);
                     let mut bits = vec![0u8; n as usize];
                     let got = if n > 0 { GetWinMetaFileBits(emf, Some(&mut bits), MM_ANISOTROPIC.0, screen) } else { 0 };
-                    if !screen.is_invalid() {
-                        let _ = ReleaseDC(None, screen);
-                    }
+                    let _ = ReleaseDC(None, screen);
                     let _ = DeleteEnhMetaFile(Some(emf));
                     if got == 0 {
                         return Err(E_FAIL.into());

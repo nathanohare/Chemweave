@@ -641,8 +641,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (a bridging atom's bond to boron, aluminum and the like is the one it gives, written below as
     // an ate complex, whichever order the bonds were drawn in: the Tebbe reagent's Cl keeps its
     // ordinary bond to Ti, mirrored or not; coordinators #795, from #393)
-    const ate = (b: Bond) => ATE.has(doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!.z);
-    for (const b of [...mb.filter((x) => !ate(x)), ...mb.filter(ate)]) { if (keep >= b.order) keep -= b.order; else dative.add(b.id); }
+    // Between two metals of the same kind the lighter keeps the ordinary bond, so a chloride bridging
+    // Ti and Zr writes the same whichever was drawn first.
+    const partner = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!.z;
+    const ate = (b: Bond) => ATE.has(partner(b));
+    const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || partner(x) - partner(y));
+    for (const b of order) { if (keep >= b.order) keep -= b.order; else dative.add(b.id); }
   }
   // Boron, aluminum, gallium and indium take no dative bond past their three bonds in the
   // engine: a pair given to one (the chloride bridging to the aluminum of the Tebbe reagent) is

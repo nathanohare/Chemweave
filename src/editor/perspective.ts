@@ -295,7 +295,15 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
     }
   }
   const hDots = hDotRefs(doc, pids, start, hs);
-  return { ids: pids, start, solid: true, centres: wedgeCentres(doc, pids), hs, key: structureKey(doc, ids), ...(hDots.size ? { hDots } : {}) };
+  // (and the centres a drawing with depth shows by it, a chair's or a 3-D template's, as for a sheet
+  // turn: each is wedged as it turns, so a camphor template keeps the configuration its cage shows)
+  const centres = wedgeCentres(doc, pids);
+  if (pids.some((id) => doc.atoms.get(id)?.depth !== undefined)) {
+    for (const c of depthCentres(doc, new Set(pids))) {
+      if (!(doc.adj.get(c) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === c)) centres.add(c);
+    }
+  }
+  return { ids: pids, start, solid: true, centres, hs, key: structureKey(doc, ids), ...(hDots.size ? { hDots } : {}) };
 }
 
 /** Structures being turned together about their common middle. */

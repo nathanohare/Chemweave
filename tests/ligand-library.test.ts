@@ -795,16 +795,21 @@ describe('double-bond geometry of the library drawings (coordinators #795, from 
     for (const fam of SOURCE as { items: [string, string, string, string, object?][] }[]) for (const [id, , , smi] of fam.items) source.set(id, smi.replace(/:\d+\]/g, ']'));
     const wrong: string[] = [];
     let checked = 0;
+    // (and the same ligand drawn in full, Expand Label Fully, where the library has that drawing)
+    const full = new Map((FULL as unknown as { id: string }[]).map((t) => [t.id, t as unknown as NonNullable<ReturnType<typeof templateById>>]));
     for (const l of LIGANDS) {
       const smi = source.get(l.id);
       if (!smi || !/[/\\]/.test(smi) || smi.includes('.')) continue;
-      const doc = new Doc();
-      const ids = doc.edit('t', () => placeTemplate(doc, templateById(l.tpl)!, freePlacement({ x: 100, y: 100 }, doc.style.bondLength), { noMerge: true }));
-      const m = ids.map((id) => doc.atoms.get(id)!).find((a) => a.label === 'M');
-      if (m) doc.edit('m', () => doc.removeAtom(m.id));
-      const got = canon(toMolfile(doc, ids.filter((id) => doc.atoms.has(id))).molblock);
-      checked++;
-      if (got !== canon(smi)) wrong.push(`${l.abbr[0]}: ${got} for ${canon(smi)}`);
+      for (const [tpl, what] of [[templateById(l.tpl), 'drawn'], [full.get(`${l.tpl}-full`), 'in full']] as const) {
+        if (!tpl) continue;
+        const doc = new Doc();
+        const ids = doc.edit('t', () => placeTemplate(doc, tpl, freePlacement({ x: 100, y: 100 }, doc.style.bondLength), { noMerge: true }));
+        const m = ids.map((id) => doc.atoms.get(id)!).find((a) => a.label === 'M');
+        if (m) doc.edit('m', () => doc.removeAtom(m.id));
+        const got = canon(toMolfile(doc, ids.filter((id) => doc.atoms.has(id))).molblock);
+        checked++;
+        if (got !== canon(smi)) wrong.push(`${l.abbr[0]} ${what}: ${got} for ${canon(smi)}`);
+      }
     }
     expect(checked).toBeGreaterThan(0);
     expect(wrong).toEqual([]);
