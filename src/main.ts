@@ -11429,6 +11429,7 @@ function loadSiMode(): Promise<SiMode> {
       // holds a bitmap of a drawing from here or ChemDraw, where the clipboard has the drawing)
       readClipboard: (e) => (nativeClipboard ? readNativeClipboard() : e ? readPasteEvent(e) : readWebClipboard()),
       pasteHoldsDrawing: (e) => pasteHoldsDrawing(e),
+      copyRefused: copyWasRefused,
       library: async () => {
         const lib = await useLibrary();
         return { now: lib.now, change: (f) => lib.change(f) };
@@ -12212,6 +12213,8 @@ interface SiWebState {
   ref: FileRef;
   /** The file as it was when opened or last saved here (to tell when it was changed elsewhere). */
   stamp: FileStamp | null;
+  /** Set on a recovered project whose file had no stamp yet, so Save asks once before writing over it. */
+  stampUnknown?: boolean;
   saving: Promise<boolean> | null;
   discarded: boolean;
   autoPaused: boolean;
@@ -12290,7 +12293,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   // (who made a flag, a comment or a deletion: the desktop app uses the computer's user name; a browser, the name in Edit ▸ Settings)
   project.authorName = reviewAuthor;
   const fileName = projectFile ? name : create !== undefined ? name : asSiFile(name);
-  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: projectFile ? (stamp !== undefined ? stamp : await stampOf(ref)) : null, saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
+  const keptStamp = projectFile ? (stamp !== undefined ? stamp : await stampOf(ref)) : null;
+  const st: SiWebState = { folder, counter, ref: projectFile ? ref : { kind: 'none' }, stamp: keptStamp, stampUnknown: !!(unsaved && projectFile && ref.kind === 'handle' && !keptStamp), saving: null, discarded: false, autoPaused: false, recoveryId: recoveryId ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, copied: -1, name: fileName };
   holdRecovery(st.recoveryId);
   // (what opening changed, the Spectra section added, is part of what the file holds; a new project or a zip isn't saved yet)
   counter.saved = projectFile && !unsaved ? counter.changes : -1;
@@ -12362,13 +12366,15 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && ref.kind === 'handle') {
       const now = await stampOf(ref);
-      if (st.stamp && now && !sameStamp(st.stamp, now)) {
+      // (a recovered project with no stamp of its file: it may have changed since, so asked once, as for a change seen)
+      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now), unknown = seen === 'unknown';
+      if (seen) {
         if (how === 'autosaved') {
-          if (!st.autoPaused) flash(`${name} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          if (!st.autoPaused) flash(unknown ? `${name} may have been changed somewhere else since these changes were recovered, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${name} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
           st.autoPaused = true;
           return false;
         }
-        const pick = await askChoice('SI Project Changed Elsewhere', `${name} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${name} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since these changes were recovered. Saving now replaces anything saved there with yours.` : `${name} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
           { value: 'copy', label: 'Save As…', primary: true },
           { value: 'replace', label: 'Replace It' },
           { value: 'cancel', label: 'Cancel' },
@@ -12402,6 +12408,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
       p.fileName = name;
       if (ref.kind === 'handle' && canKeepHandles()) void keepHandle(ref.handle, recentFiles).then(rememberFile, () => {});
     }
+    st.stampUnknown = false;
     st.stamp = await stampOf(ref);
     tab.savedAt = Date.now();
     tab.savedHow = how;

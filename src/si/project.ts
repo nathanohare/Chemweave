@@ -22,7 +22,7 @@
 
 import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
-import { UNDO_HOLDING, type SiFolder } from './folder';
+import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
@@ -1563,7 +1563,7 @@ export class SiProject {
       // (the old file comes back from the Trash, so the section still has the file it names)
       if (entry) {
         const back = await this.folder.move(join(entry, nameOf(old)), join(s.folder, old)).then(() => true, () => false);
-        if (back) await this.folder.removeTrash(entry).catch(() => {});
+        if (back) await this.dropEntry(entry);
       }
       await this.setAside(passing).catch(() => {});
       throw e;
@@ -1604,8 +1604,8 @@ export class SiProject {
   /** A Trash entry that was begun and holds nothing but its description (the deletion failed) goes again. */
   private async dropEntry(entry: string): Promise<void> {
     try {
-      const inside = await this.folder.entries(entry);
-      if (inside.every((e) => e.name === 'entry.json')) await this.folder.removeTrash(entry);
+      const inside = await this.folder.entries(entry, { hidden: true });
+      if (inside.every((e) => e.name === 'entry.json' || isAppFile(e.name))) await this.folder.removeTrash(entry);
     } catch { /* (it shows in the Trash as a deletion that did not finish) */ }
   }
 

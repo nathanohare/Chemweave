@@ -76,8 +76,9 @@ export class ChangeCounter implements SiFolder {
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
   exists(rel: string): Promise<boolean> { return this.inner.exists(rel); }
   list(rel: string, extensions: readonly string[]): Promise<string[]> { return this.inner.list(rel, extensions); }
-  entries(rel: string): Promise<FolderEntry[]> { return this.inner.entries(rel); }
+  entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> { return this.inner.entries(rel, opts); }
   remove(rel: string): Promise<void> { return this.inner.remove(rel); }
+  keepHiddenCopy(from: string, to: string): Promise<void> { return this.inner.keepHiddenCopy?.(from, to) ?? Promise.resolve(); }
 
   async writeText(rel: string, text: string): Promise<void> {
     try { await this.inner.writeText(rel, text); } finally { this.changed(rel); }

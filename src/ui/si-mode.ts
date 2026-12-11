@@ -127,6 +127,8 @@ import { dragPress } from './drag-press';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
+/** Said when pasting text after a drawing copied here could not be put on the clipboard. */
+const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 
 export interface SiModeHost {
   flash(msg: string, ms?: number): void;
@@ -156,6 +158,8 @@ export interface SiModeHost {
   readClipboard(e?: ClipboardEvent): Promise<Pasted>;
   /** Whether a paste event's text is only the SMILES of a drawing on the clipboard (a copy from here or ChemDraw). */
   pasteHoldsDrawing?(e: ClipboardEvent): boolean;
+  /** Whether Paste gives a drawing copied here that the browser would not put on the clipboard (copyWasRefused). */
+  copyRefused?(): boolean;
   /** The library (loaded): what it holds now, and a change to it. */
   library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void }>;
   /** Files chosen to add (spectra, other files). */
@@ -2062,6 +2066,7 @@ export class SiMode {
 
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
+    if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     const pv = this.previewTyped;
     const t = await this.clipboardText();
     if (t === null) return;
@@ -5010,6 +5015,7 @@ export class SiMode {
     const asProject = (owner: unknown): SiProject => owner as SiProject;
     this.preview = new SiPreview(this.live.host, {
       flash: (m, ms) => this.host.flash(m, ms),
+      copyRefused: () => !!this.host.copyRefused?.(),
       // (the page of text clicked in the preview: the preview stays where it is)
       pick: (node) => this.pickFromPreview(node),
       hoverSource: (src) => this.lightOnPage(src),
@@ -5465,7 +5471,7 @@ export class SiMode {
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
       if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
-        await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c);
+        await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c, undefined, 'Edit', c.folder);
         return;
       }
       if ((before?.file ?? null) !== (m?.file ?? null) || before?.mz !== m?.mz || before === undefined) { this.check(); this.paintWarnings(); return; }
@@ -6200,7 +6206,7 @@ export class SiMode {
    * after another, each written before the next starts, so two saves of one file can't cross.
    * `only`: the change is to this compound's values alone (the other compounds aren't checked again).
    */
-  private act(f: () => Promise<unknown>, redraw = true, only?: SiCompound, typed?: () => SiRichBox, label = 'Edit'): Promise<void> {
+  private act(f: () => Promise<unknown>, redraw = true, only?: SiCompound, typed?: () => SiRichBox, label = 'Edit', foldOnto?: string): Promise<void> {
     const p = this.project;
     if (!p) return Promise.resolve();
     const k = this.kept(p);
@@ -6212,7 +6218,7 @@ export class SiMode {
       let failed = false;
       try {
         if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
-        await (j ? j.step(label, f) : f());
+        await (j ? (foldOnto ? j.foldStep(label, foldOnto, f) : j.step(label, f)) : f());
       } catch (e) {
         failed = true;
         this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
@@ -7549,6 +7555,7 @@ export class SiMode {
 
   /** The copied text, with its HTML when there is some; null (said why) when the clipboard can't be read from a button. */
   private async clipboardRich(): Promise<{ plain: string; html: string } | null> {
+    if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return null; }
     try {
       const items = await navigator.clipboard.read();
       let plain = '', html = '';
@@ -7565,6 +7572,7 @@ export class SiMode {
 
   /** The copied text, or null (said why) when the clipboard can't be read from a button. */
   private async clipboardText(): Promise<string | null> {
+    if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return null; }
     try {
       return await navigator.clipboard.readText();
     } catch {

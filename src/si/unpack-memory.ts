@@ -6,7 +6,7 @@
 // project.json, and packing leaves out hidden files (but those the file was opened with), Office's owner files and build/.
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
-import { MemoryFolder } from './folder';
+import { MemoryFolder, isAppFile } from './folder';
 import { zipEntryBytes } from '../io/ooxml';
 
 /** The project's own file, by which its folder is known (PROJECT_FILE in project.ts). */
@@ -73,7 +73,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     if (!p.startsWith(root)) continue;
     const rel = p.slice(root.length);
     folder.files.set(rel, v);
-    if (isHidden(rel) && !rel.split('/').some(appFile)) folder.keptHidden.add(rel);
+    if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
   return folder;
 }
@@ -99,14 +99,6 @@ export function isProjectZip(bytes: Uint8Array): boolean {
 /** Whether a path is hidden: some part of it starts with ".". */
 function isHidden(path: string): boolean { return path.split('/').some((x) => x.startsWith('.')); }
 
-/** A name the app itself makes in a project's folder, never saved (as the desktop app: si_file.rs app_file). */
-function appFile(name: string): boolean {
-  // (the AI keys too, which the desktop app never packs: si_file.rs files_of, ai.rs is_key_file_name)
-  if (name.toLowerCase().startsWith('ai-keys.json')) return true;
-  return name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || name.startsWith('.~lock.') || name.startsWith('.~sweep.')
-    || /\.\d+-\d+\.saving$/.test(name) || (name.startsWith('.') && name.includes('.saving-'));
-}
-
 /** Files that are compressed already are stored as they are (as the desktop app: si_file.rs STORED). */
 const STORED = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'zip', 'docx', 'xlsx', 'pptx', '7z', 'gz', 'mp4', 'tif', 'tiff', 'webp', 'chemsi', 'cdx']);
 
@@ -119,7 +111,7 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
   for (const path of [...folder.files.keys()].sort()) {
     const parts = path.split('/');
     // (a hidden file is kept only when the project file it was opened from held it: one made since, such as the lock, is not the person's)
-    if (parts.some((x) => x.startsWith('~$')) || (isHidden(path) && !folder.keptHidden.has(path))) continue;
+    if (parts.some((x) => x.startsWith('~$') || isAppFile(x)) || (isHidden(path) && !folder.keptHidden.has(path))) continue;
     if (parts[0] === 'build' || skip.includes(parts[0])) continue;
     out.push([path, folder.files.get(path)!]);
   }

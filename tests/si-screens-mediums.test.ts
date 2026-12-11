@@ -176,19 +176,12 @@ describe('HRMS: the found m/z filled from a report, and Undo', () => {
     await mode.saved();
     const cur = (): SiCompound => p.compounds.find((x) => x.id === c.id)!;
     expect((valuesOf(cur()).hrms as Json).found).toBe('123.0900');
-    // Undo takes the fill back; the page drawn again doesn't fill it again
+    // Undo takes back both the fill and the change that caused it in one step (#600), and the page drawn again doesn't fill it again
     await mode.undo();
     await tick(100);
     await mode.saved();
     expect((valuesOf(cur()).hrms as Json).found).toBe('123.0801');
-    // so the next Undo takes back the change itself
-    now = match(123.0801);
-    await mode.undo();
-    await tick(100);
-    await mode.saved();
     expect((valuesOf(cur()).name as Json).text).toBe(name);
-    // and the found value stays one that can be typed over
-    expect((valuesOf(cur()).hrms as Json).found).toBe('123.0801');
   }, 20000);
 });
 

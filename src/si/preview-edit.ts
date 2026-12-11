@@ -10,7 +10,9 @@
 
 import { escapeMarkupLines, markerLength, plainWithPlaces, startsMarker } from './markup';
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
-import { typedItalics } from './chem-names';
+// (a name's printed characters and its italic asterisks, as nameRuns reads them: the stereo asterisk of
+// (1R*) prints, also beside typed italics; coordinators #1162, from #1125)
+import { nameItalicStars, namePlainWithPlaces, typedItalics } from './chem-names';
 
 /** What an edit of the preview's text at [start, end) is. */
 export type EditKind =
@@ -38,20 +40,6 @@ export function markupOf(src: string): Markup {
   return s?.owner === 'c' && s.field === 'name' ? 'name' : markupSrc(src);
 }
 
-/** A compound name's printed characters, each with its place in the stored name (nameRuns's reading). */
-function namePlainWithPlaces(name: string): { plain: string; at: number[] } {
-  const at: number[] = [];
-  let plain = '';
-  const toggles = typedItalics(name);
-  for (let i = 0; i < name.length; i++) {
-    if (name[i] === '\\' && name[i + 1] === '*') { plain += '*'; at.push(i + 1); i++; continue; }
-    if (toggles && name[i] === '*') continue;
-    plain += name[i];
-    at.push(i);
-  }
-  return { plain, at };
-}
-
 /**
  * A compound name with its stored [ra, rb) replaced by `typed`. A name is markup only for its
  * italics, so nothing but an asterisk is escaped, and only where it would turn italics on or off;
@@ -63,7 +51,10 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
   if (raw[ra] === '*' && raw[ra - 1] === '\\') ra--;
   if (insert) rb = ra;
   const toggles = typedItalics(raw);
-  const kept = toggles ? raw.slice(ra, rb).replace(/\\\*/g, '').replace(/[^*]/g, '') : '';
+  // (the italic asterisks in what is taken out, not an escaped one or a stereo asterisk, which go with it)
+  const stars = toggles ? nameItalicStars(raw) : new Set<number>();
+  let kept = '';
+  for (let i = ra; i < rb; i++) if (stars.has(i)) kept += '*';
   let put = typed;
   if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = typed.replace(/\*/g, '\\*');
   let out = raw.slice(0, ra) + put + kept + raw.slice(rb);

@@ -17,10 +17,12 @@ export interface SiFolder {
   move(from: string, to: string): Promise<void>;
   /** Delete one file (the lock), if it is there. */
   remove(rel: string): Promise<void>;
-  /** The files and folders directly inside `rel` (hidden ones left out), sorted by name; [] when there is no such folder. A file's size in bytes and when it last changed (ms since 1970) are given when known. */
-  entries(rel: string): Promise<FolderEntry[]>;
+  /** The files and folders directly inside `rel` (hidden ones left out unless `opts.hidden` is set), sorted by name; [] when there is no such folder. A file's size in bytes and when it last changed (ms since 1970) are given when known. */
+  entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]>;
   /** Delete a folder of the project's Trash (trash/ itself or one entry in it), or of Chemweave's undo holding folder (build/chemweave-undo), with everything in it. Nothing else can be deleted this way. */
   removeTrash(rel: string): Promise<void>;
+  /** If `from` is a kept hidden file of the opened project file, keep `to` with it too so saving does not drop the copy. */
+  keepHiddenCopy?(from: string, to: string): Promise<void>;
   /**
    * Asked before each change to the folder (not the lock, nor build/): the open project checks
    * here that it may still write (it still has the lock, the folder is still there), and throws
@@ -119,6 +121,25 @@ function norm(rel: string): string {
 }
 const extOf = (p: string): string => (/\.([^./]+)$/.exec(p)?.[1] ?? '').toLowerCase();
 
+/** SI project files Chemweave writes itself, so leftover `<base>.<pid>-<n>.saving` temp files from earlier versions are still ignored while user files like `x.1-2.saving` are kept. */
+const LEGACY_SI_TEMP_BASES = new Set([
+  'project.json', 'references.json', 'section.json', 'compound.json', 'scheme.json',
+  'front.json', 'entry.json', 'check.json', 'dismissed.json',
+  'chemweave-custom-text.json', 'chemweave-flags.json', 'chemweave-preview-format.json',
+  'chemweave-styles.json', 'dictionary.txt', 'source.json',
+]);
+
+/** A file the app or the system makes in a project folder for itself, never part of the project (matches src-tauri/src/si_file.rs app_file and ai.rs is_key_file_name). */
+export function isAppFile(name: string): boolean {
+  if (name.toLowerCase().startsWith('ai-keys.json')) return true;
+  if (name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || name.startsWith('.~lock.') || name.startsWith('.~sweep.')) return true;
+  if (name.startsWith('.') && name.includes('.saving-')) return true;
+  const m = /^(.+)\.\d+-\d+\.saving$/.exec(name);
+  if (!m) return false;
+  const base = m[1];
+  return (base.startsWith('.~saving.') && base.length > '.~saving.'.length) || LEGACY_SI_TEMP_BASES.has(base.toLowerCase());
+}
+
 /** A folder kept in memory (for the tests, and for trying the SI Project tab without files). */
 export class MemoryFolder implements SiFolder {
   files = new Map<string, Uint8Array>();
@@ -144,8 +165,13 @@ export class MemoryFolder implements SiFolder {
     const r = inside(rel);
     if (r === null) return [];
     const want = new Set(extensions.map((e) => e.toLowerCase()));
-    // hidden files are left out, as the desktop listing leaves them out
-    return [...this.files.keys()].filter((k) => (!r || k.startsWith(r + '/')) && want.has(extOf(k)) && !k.split('/').some((s) => s.startsWith('.'))).sort();
+    // hidden and Office owner files are left out, as the desktop listing leaves them out
+    return [...this.files.keys()].filter((k) => {
+      if (r && !k.startsWith(r + '/')) return false;
+      if (!want.has(extOf(k))) return false;
+      const rest = r ? k.slice(r.length + 1) : k;
+      return !rest.split('/').some((s) => s.startsWith('.') || s.startsWith('~$'));
+    }).sort();
   }
   async move(from: string, to: string): Promise<void> {
     const f = norm(from), t = norm(to);
@@ -158,6 +184,12 @@ export class MemoryFolder implements SiFolder {
         this.files.delete(k);
       }
     }
+    for (const k of [...this.keptHidden]) {
+      if (k === f || k.startsWith(f + '/')) {
+        this.keptHidden.delete(k);
+        this.keptHidden.add(t + k.slice(f.length));
+      }
+    }
   }
   /** Only the lock is ever deleted, as on disk (anything else goes to the Trash, or is set aside). */
   async remove(rel: string): Promise<void> {
@@ -165,7 +197,7 @@ export class MemoryFolder implements SiFolder {
     if (r !== '.lock') throw new Error(`not an SI project's lock: ${rel}`);
     this.files.delete(r);
   }
-  async entries(rel: string): Promise<FolderEntry[]> {
+  async entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> {
     const r = inside(rel);
     if (r === null) return [];
     const out = new Map<string, boolean>();
@@ -173,7 +205,7 @@ export class MemoryFolder implements SiFolder {
       if (r && !k.startsWith(r + '/')) continue;
       const rest = r ? k.slice(r.length + 1) : k;
       const [first, ...more] = rest.split('/');
-      if (first.startsWith('.')) continue;
+      if (!opts?.hidden && first.startsWith('.')) continue;
       out.set(first, (out.get(first) ?? false) || more.length > 0);
     }
     return [...out].map(([name, folder]): FolderEntry => (folder ? { name, folder } : { name, folder, size: this.files.get(r ? `${r}/${name}` : name)?.length ?? 0 }))
@@ -184,6 +216,13 @@ export class MemoryFolder implements SiFolder {
     const r = norm(rel);
     await this.ask(r);
     for (const k of [...this.files.keys()]) if (k === r || k.startsWith(r + '/')) this.files.delete(k);
+    for (const k of [...this.keptHidden]) if (k === r || k.startsWith(r + '/')) this.keptHidden.delete(k);
+  }
+  async keepHiddenCopy(from: string, to: string): Promise<void> {
+    const f = norm(from), t = norm(to);
+    for (const k of [...this.keptHidden]) {
+      if (k === f || k.startsWith(f + '/')) this.keptHidden.add(t + k.slice(f.length));
+    }
   }
   /** Text of a file (tests). */
   text(rel: string): string | undefined {
@@ -261,16 +300,21 @@ export class DiskFolder implements SiFolder {
   async remove(rel: string): Promise<void> {
     await this.invoke('si_remove_lock', { path: this.abs(rel) });
   }
-  async entries(rel: string): Promise<FolderEntry[]> {
+  async entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> {
     if (!(await this.exists(rel))) return [];
     const got = await this.invoke<FolderEntry[]>('si_list_dir', { path: this.abs(rel) });
     // (every entry, links too: whether a folder is empty and which names are taken go by all of
     // them; reading goes through readBytes, which never reads through a link; coordinators #808)
-    return got.filter((e) => !e.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return (opts?.hidden ? got : got.filter((e) => !e.name.startsWith('.'))).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {
     if (!isTrashPath(rel)) throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);
     await this.ask(rel);
     await this.invoke('si_remove_trash', { path: this.abs(rel) });
+  }
+  async keepHiddenCopy(from: string, to: string): Promise<void> {
+    const f = norm(from), t = norm(to);
+    if (!f.split('/').some((s) => s.startsWith('.')) && !t.split('/').some((s) => s.startsWith('.'))) return;
+    await this.invoke('si_copy_kept_hidden', { from: this.abs(f), to: this.abs(t), root: this.where });
   }
 }

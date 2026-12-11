@@ -1260,6 +1260,7 @@ export async function readNativeClipboard(): Promise<Pasted> {
  * the drawing, not the text).
  */
 export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
+  if (copyWasRefused()) return true;
   const text = e.clipboardData?.getData('text/plain') ?? '';
   if (!text.trim()) return false;
   const picture = eventPicture(e);
