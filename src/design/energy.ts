@@ -1230,7 +1230,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
   keepHideLock(doc, old, parts.shapes);
   // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
   const pad = 0.5 * doc.style.bondLength;
-  const frame: Frame = { atoms: [...kept.atoms, ...(parts.atoms ?? [])], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
+  // (the drawn structures first: the next redraw takes the first match of a species as its own,
+  // so a copy put on by hand, kept after them, stays through any number of redraws)
+  const frame: Frame = { atoms: [...(parts.atoms ?? []), ...kept.atoms], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   const r = (v: number) => Math.round(v * 100) / 100;
   const energy: EnergyData = { ...d, margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };

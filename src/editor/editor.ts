@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isDataFrame, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -6039,11 +6039,11 @@ export class Editor {
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
-    const s = withCompoundParts(doc, this.sel);
+    const picked = this.sel, s = withCompoundParts(doc, picked);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
     const kept = new Set<number>();
-    if (this.selNotes?.sel === s) {
+    if (this.selNotes?.sel === picked) {
       for (const id of this.selNotes.out) {
         const b = doc.bonds.get(id);
         if (!b || s.bonds.has(id)) continue;
@@ -6104,7 +6104,16 @@ export class Editor {
     else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
-    else removeShapeAndCharge(doc, h.id);
+    else {
+      // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
+      const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
+      if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
+      for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
+      for (const id of whole.atoms) doc.removeAtom(id);
+      for (const id of whole.captions) doc.removeCaption(id);
+      for (const id of whole.arrows) doc.removeArrow(id);
+      for (const id of whole.shapes) removeShapeAndCharge(doc, id);
+    }
   }
 
   /** Remove a bond and any bare carbon left on its own. */
@@ -10892,34 +10901,38 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
 }
 
 /**
- * Remove a shape, inside an edit. A charge sign (⊕, ⊖, or a + or − moved off a label) that shows
- * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
- * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
- */
-/**
  * The selection with every part of the compound objects in it: an energy diagram, TLC plate,
  * Newman projection, torsion chart, diagram or Smart Scheme is picked by its frame, and goes as a
  * whole (its parts left behind were loose pieces of a drawing no longer there; coordinators #796,
  * from #350). A plain frame drawn round things with Frame goes alone, as before.
  */
 export function withCompoundParts(doc: Doc, sel: Selection): Selection {
-  const compound = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((sh) => sh?.frame && (sh.energy || sh.plate || sh.newman || sh.torsion || sh.diagram || sh.smart));
+  const isCompound = (sh: Shape | undefined): sh is Shape => !!sh?.frame && isDataFrame(sh);
+  const compound = [...sel.shapes].map((id) => doc.shapes.get(id)).filter(isCompound);
   if (!compound.length) return sel;
   const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
   const todo = [...compound];
   while (todo.length) {
-    const mem = frameMembers(doc, todo.pop()!.frame!);
+    const f = todo.pop()!;
+    const mem = frameMembers(doc, f.frame!);
+    // (a diagram's structures are found by where they sit in its items, as after opening a file)
+    for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
       if (all[k].has(id)) continue;
       all[k].add(id);
       // (a compound object inside another goes whole too)
       const sh = k === 'shapes' ? doc.shapes.get(id) : undefined;
-      if (sh?.frame && (sh.energy || sh.plate || sh.newman || sh.torsion || sh.diagram || sh.smart)) todo.push(sh);
+      if (isCompound(sh)) todo.push(sh);
     }
   }
   return all;
 }
 
+/**
+ * Remove a shape, inside an edit. A charge sign (⊕, ⊖, or a + or − moved off a label) that shows
+ * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
+ * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
+ */
 export function removeShapeAndCharge(doc: Doc, id: number): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;

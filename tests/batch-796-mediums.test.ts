@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow, type Contents, type Shape } from '../src/model';
-import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
+import { applyArrange, planArrange, readScheme, type Scope } from '../src/chem/scheme-arrange';
 import { interpretArrow, itemFinder, plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { elementSymbol } from '../src/chem/newman';
@@ -18,6 +18,10 @@ import { schemeCopy } from '../src/morph/scheme-clip';
 import { arialWidth } from '../src/text-metrics';
 
 const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
+// (a canvas that draws nothing: the editor's frames run without a real one)
+const noop = () => undefined;
+const ctx: unknown = new Proxy({}, { get: (_t, k) => (k === 'measureText' ? (t: string) => ({ width: t.length * 5, actualBoundingBoxAscent: 7, actualBoundingBoxDescent: 2 }) : k === 'getTransform' ? () => new DOMMatrix() : k === 'createLinearGradient' || k === 'createPattern' || k === 'createRadialGradient' ? () => ({ addColorStop: noop }) : noop), set: () => true });
+(HTMLCanvasElement.prototype as unknown as { getContext: () => unknown }).getContext = () => ctx;
 
 const energy = (paths: EnergyData['paths']): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths });
 const bromomethane = (dx = 0): Contents => {
@@ -33,7 +37,7 @@ describe('a Newman projection names every element (#796, from #523)', () => {
 });
 
 describe('a copy of a species put on an energy diagram by hand stays through a redraw (#796, from #339)', () => {
-  it('keeps the hand-placed copy and draws the species once', () => {
+  it('keeps the hand-placed copy through redraws and draws the species once', () => {
     const doc = new Doc();
     const m = plainMeasure(doc);
     const d = energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: bromomethane() }, { label: 'TS', g: 20 }, { label: 'P', g: -5 }] }]);
@@ -42,21 +46,24 @@ describe('a copy of a species put on an energy diagram by hand stays through a r
     // the same structure, the same shape, put on the diagram by hand
     const copy = doc.edit('copy', () => { const c = doc.addAtom(400, 400, 6), br = doc.addAtom(426, 400, 35); doc.addBond(c.id, br.id, 1); return [c.id, br.id]; });
     doc.edit('in', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [...f.atoms, copy[0]] } }); });
-    doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
-    expect(copy.every((id) => doc.atoms.has(id))).toBe(true);
-    expect(doc.atoms.size).toBe(4);
+    // (redrawn again and again: each redraw keeps it, and draws the species once)
+    for (let i = 0; i < 3; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(copy.every((id) => doc.atoms.has(id)), `redraw ${i + 1}`).toBe(true);
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(4);
+    }
   });
 });
 
 describe('orbitals grouped together are changed one at a time (#796, from #523)', () => {
   it('redraws only the p orbital changed, leaving the other in the group', () => {
     const doc = new Doc();
-    const [a, b] = doc.edit('draw', () => [putOrbital(doc, { kind: 'p', look: 'shaded' } as never, { x: 0, y: 0 }), putOrbital(doc, { kind: 'p', look: 'shaded' } as never, { x: 60, y: 0 })]);
+    const [a, b] = doc.edit('draw', () => [putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 0, y: 0 }), putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 60, y: 0 })]);
     // Group puts both in one group
     doc.edit('Group', () => { for (const id of [...a, ...b]) doc.updateShape(id, { grp: 99 }); });
     const parts = orbitalParts(doc, a[0]);
     expect(parts.map((s: Shape) => s.id).sort()).toEqual([...a].sort());
-    doc.edit('Change', () => redrawOrbital(doc, parts, { kind: 'p', look: 'shaded', flip: true } as never));
+    doc.edit('Change', () => redrawOrbital(doc, parts, { kind: 'p', look: 'shaded', angle: 0, size: 14.4, flip: true }));
     expect(b.every((id) => doc.shapes.has(id))).toBe(true);
   });
 });
@@ -91,6 +98,38 @@ describe('Delete takes a compound object whole (#796, from #350)', () => {
     doc.undo();
     expect(doc.shapes.has(id) && doc.captions.has(cap) && doc.atoms.has(atom)).toBe(true);
   });
+  it('the Eraser takes an energy diagram whole by its frame', () => {
+    const doc = new Doc();
+    const { cap, atom, id } = doc.edit('b', () => {
+      const cap = doc.addCaption({ x: 10, y: 10, runs: [{ text: 'TS' }] } as never).id;
+      const atom = doc.addAtom(30, 30, 6).id;
+      const id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, frame: { atoms: [atom], captions: [cap], arrows: [], shapes: [], padX: 4, padY: 4, fit: true }, energy: energy([]) } as never).id;
+      return { cap, atom, id };
+    });
+    const ed = editorOn(doc);
+    doc.edit('Erase', () => (ed as unknown as { erase(h: { kind: 'shape'; id: number }): void }).erase({ kind: 'shape', id }));
+    expect(doc.shapes.has(id) || doc.captions.has(cap) || doc.atoms.has(atom)).toBe(false);
+  });
+  it('a bond Shift+clicked out of the selection stays when a compound object is deleted with it', () => {
+    const doc = new Doc();
+    // (a chain a–b–c: the a–b bond taken out, b is still selected through b–c, and stays for a–b)
+    const { a, b, c, bond, id } = doc.edit('b', () => {
+      const a = doc.addAtom(200, 0, 6).id, b = doc.addAtom(214, 0, 6).id, c = doc.addAtom(228, 0, 6).id;
+      const bond = doc.addBond(a, b).id;
+      doc.addBond(b, c);
+      const id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, frame: { atoms: [], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: true }, energy: energy([]) } as never).id;
+      return { a, b, c, bond, id };
+    });
+    const ed = editorOn(doc);
+    ed.sel = { atoms: new Set([a, b, c]), bonds: new Set([...doc.bonds.keys()]), captions: new Set(), arrows: new Set(), shapes: new Set() };
+    (ed as unknown as { toggleSel(h: { kind: 'bond'; id: number }): void }).toggleSel({ kind: 'bond', id: bond });
+    ed.sel.shapes.add(id);
+    ed.deleteSelection();
+    expect(doc.bonds.has(bond)).toBe(true);
+    expect(doc.atoms.has(a) && doc.atoms.has(b)).toBe(true);
+    expect(doc.atoms.has(c)).toBe(false);
+    expect(doc.shapes.has(id)).toBe(false);
+  });
   it('a plain frame drawn with Frame goes alone, as before', () => {
     const { doc, cap, atom, id } = build(false);
     expect(doc.shapes.has(id)).toBe(false);
@@ -111,12 +150,36 @@ describe('Whole Scheme copies chemistry brackets and orbitals (#796, from #902)'
       const o = doc.addAtom(7 * B, 0, 8).id, c2 = doc.addAtom(8 * B, 0, 6).id;
       doc.addBond(o, c2);
       const br = doc.addShape({ kind: 'bracket', x1: 6.5 * B, y1: -B, x2: 8.5 * B, y2: B } as never).id;
-      const orb = putOrbital(doc, { kind: 'p', look: 'shaded' } as never, { x: 0, y: 0 }, c);
+      const orb = putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 0, y: 0 }, c);
       return { br, orb };
     });
     const copy = schemeCopy(doc, planOf(doc));
-    expect(copy.shapes.has(br)).toBe(true);
-    expect(orb.every((id) => copy.shapes.has(id))).toBe(true);
+    const got = [...copy.shapes.values()];
+    expect(got.filter((x) => x.kind === 'bracket').length).toBe([br].length);
+    expect(got.filter((x) => x.orb).length).toBe(orb.length);
+  }));
+
+  it('keeps a bracket pair and an orbital whole, though part of either sits past the structures', arial(() => {
+    const doc = new Doc();
+    const B = doc.style.bondLength, lw = doc.style.lineWidth;
+    const { pair, orb } = doc.edit('build', () => {
+      const c = doc.addAtom(0, 0, 6).id, i = doc.addAtom(B, 0, 53).id;
+      doc.addBond(c, i);
+      doc.addArrow({ tail: { x: 2.5 * B, y: 0 }, head: { x: 5 * B, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
+      const o = doc.addAtom(7 * B, 0, 8).id, c2 = doc.addAtom(8 * B, 0, 6).id;
+      doc.addBond(o, c2);
+      // the right half of the bracket pair well past the product
+      const left = doc.addShape({ kind: 'bracket', x1: 6.5 * B, y1: -B, x2: 6.7 * B, y2: B, bracketPair: 7 } as never).id;
+      const right = doc.addShape({ kind: 'bracket', x1: 12 * B, y1: -B, x2: 12.2 * B, y2: B, bracketPair: 7 } as never).id;
+      // a p orbital stuck to nothing, its lower lobe reaching far below
+      const orb = putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 8 * B, y: 1.2 * B });
+      return { pair: [left, right], orb };
+    });
+    const copy = schemeCopy(doc, planOf(doc));
+    // (the copy numbers its shapes afresh: counted by kind)
+    const kinds = [...copy.shapes.values()];
+    expect(kinds.filter((x) => x.kind === 'bracket').length).toBe(pair.length);
+    expect(kinds.filter((x) => x.orb).length).toBe(orb.length);
   }));
 });
 
@@ -169,6 +232,16 @@ describe('Arrange Scheme (#796, from #424)', () => {
     const r = doc.arrows.get(made[0])!;
     expect([r.headStyle, r.tailStyle]).toEqual(['full', 'none']);
   });
+  it('reads a starting material drawn in line with a stored step since as one of its starting materials', () => {
+    const { doc, arrow } = build({});
+    const m = plainMeasure(doc);
+    doc.edit('store', () => doc.updateArrow(arrow, { step: interpretArrow(doc.arrows.get(arrow)!, schemeItems(doc, m), doc.style.bondLength) }));
+    // a second starting material and a + drawn before the first
+    const more = doc.edit('more', () => { const a = doc.addAtom(-86, 0), b = doc.addAtom(-74, 0); doc.addBond(a.id, b.id); doc.addCaption({ x: -40, y: 3, runs: [{ text: '+' }], justify: 'left' }); return a.id; });
+    const shape = readScheme(doc, m, all());
+    const firstAtoms = shape.nodes.map((n) => n.items.flatMap((it) => it.atoms));
+    expect(firstAtoms.some((atoms) => atoms.includes(more) && atoms.includes(doc.atoms.get(more)!.id) && atoms.length > 2)).toBe(true);
+  });
   it('moves text written over a stored step with its arrow', () => {
     const { doc, arrow } = build({});
     const m = plainMeasure(doc);
@@ -177,6 +250,8 @@ describe('Arrange Scheme (#796, from #424)', () => {
     const cap = doc.edit('t', () => doc.addCaption({ x: 30, y: -6, runs: [{ text: 'H2SO4' }], justify: 'left' }).id);
     applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'down' } as never)!);
     const r = doc.arrows.get(arrow)!, c = doc.captions.get(cap)!;
+    // (it was moved: the arrow turned down the page, so the text can't still be where it was)
+    expect(Math.hypot(c.x - 30, c.y + 6)).toBeGreaterThan(5);
     // the arrow now runs down the page; its text sits beside its shaft, between its ends
     const lo = Math.min(r.tail.y, r.head.y), hi = Math.max(r.tail.y, r.head.y);
     expect(c.y).toBeGreaterThan(lo - 10);

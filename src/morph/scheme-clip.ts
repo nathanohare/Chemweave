@@ -9,7 +9,7 @@
 // gained one π bond, and only the new line is marked as forming. A whole bond is marked only when
 // the bond itself (its σ bond) goes or comes.
 
-import { Doc, type Shape } from '../model';
+import { Doc } from '../model';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
@@ -117,6 +117,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
     for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     for (const r of doc.arrows.values()) if (plan.arrows.includes(r.id) || (inside(r.tail.x, r.tail.y) && inside(r.head.x, r.head.y))) out.addArrow(structuredClone(r));
     for (const c of doc.captions.values()) if (!c.ph && !c.hidden && inside(c.x, c.y)) out.addCaption(structuredClone(c));
+    const take = new Set<number>();
     for (const s of doc.shapes.values()) {
       if (s.hidden) continue;
       const fill = s.kind === 'ring' && !!s.ring?.length && s.ring.every((a) => atoms.has(a));
@@ -128,12 +129,22 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       // its label, so without the sign it would show none.)
       const pinned = (p: NonNullable<typeof s.pin>) => (p.on === 'atom' ? atoms.has(p.ref[0]) : p.ref.length >= 2 && atoms.has(p.ref[0]) && atoms.has(p.ref[1]));
       const sign = s.kind === 'symbol' && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
-      // chemistry brackets and orbitals (their lobes and spheres) round or on the structures, as the
-      // slide's picture of the scheme keeps them (coordinators #796, from #902)
-      const box2 = (sh: Shape) => inside(sh.x1, sh.y1) && inside(sh.x2, sh.y2);
-      const chem = (s.kind === 'bracket' || !!s.orb) && (s.pin ? pinned(s.pin) : box2(s));
-      if (fill || line || sign || chem) out.addShape(structuredClone(s));
+      // chemistry brackets and orbitals (their lobes and spheres, drawn here or read from a file)
+      // on or among the structures, as the slide's picture of the scheme keeps them (coordinators
+      // #796, from #902); a bracket's other half and an orbital's other parts come too (below)
+      const chem = (s.kind === 'bracket' || !!s.orb || !!s.orbital) && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
+      if (fill || line || sign || chem) take.add(s.id);
     }
+    for (const id of [...take]) {
+      const s = doc.shapes.get(id)!;
+      if (!(s.kind === 'bracket' && s.bracketPair !== undefined) && !((s.orb || s.orbital) && s.grp !== undefined)) continue;
+      for (const t of doc.shapes.values()) {
+        if (t.hidden || take.has(t.id)) continue;
+        if (s.kind === 'bracket' && s.bracketPair !== undefined && t.kind === 'bracket' && t.bracketPair === s.bracketPair) take.add(t.id);
+        else if ((s.orb || s.orbital) && s.grp !== undefined && t.grp === s.grp && (t.orb || t.orbital)) take.add(t.id);
+      }
+    }
+    for (const s of doc.shapes.values()) if (take.has(s.id)) out.addShape(structuredClone(s));
   });
   return out;
 }

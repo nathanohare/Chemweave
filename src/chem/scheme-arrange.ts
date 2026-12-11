@@ -126,7 +126,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
     const reread = !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
-    const roles = kept ? (reread && !kept.manual ? withNewText(kept, rolesOf(r, items, bond), species) : kept) : interpretArrow(r, items, bond);
+    const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond), species) : kept) : interpretArrow(r, items, bond);
     if (isStep(roles)) steps.push({ arrow: r, roles });
   }
 
@@ -846,14 +846,25 @@ const DEFAULT_ARROW: Omit<Arrow, 'id' | 'tail' | 'head'> = {
   headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
 };
 
-/** Stored roles with the text over and under the arrow that the live reading adds to them. */
-function withNewText(kept: StepRoles, live: StepRoles, species: Set<string>): StepRoles {
+/**
+ * Stored roles with what the live reading (rolesOf) adds to them: text written over or under the
+ * arrow since, and starting materials and products drawn in line since, with their + signs. None
+ * that any stored step names already: in a catalytic cycle drawn as text, text over a shaft can be
+ * another step's species or condition.
+ */
+function withLater(kept: StepRoles, live: StepRoles, species: Set<string>): StepRoles {
   const known = new Set([...species, ...kept.reactants, ...kept.products, ...kept.above, ...kept.below, ...(kept.plusses ?? []), ...(kept.inside ?? [])]);
-  // (text only, and none any step names: text over the shaft can be another step's species or
-  // condition, as in a catalytic cycle drawn as text)
-  const fresh = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
-  const up = fresh(live.above), down = fresh(live.below);
-  return up.length || down.length ? { ...kept, above: [...kept.above, ...up], below: [...kept.below, ...down] } : kept;
+  const fresh = (refs: string[], textOnly: boolean) => refs.filter((ref) => (!textOnly || ref[0] === 'c') && !known.has(ref));
+  const up = fresh(live.above, true), down = fresh(live.below, true);
+  const more = fresh(live.reactants, false), after = fresh(live.products, false);
+  const plus = more.length || after.length ? fresh(live.plusses ?? [], false) : [];
+  if (!up.length && !down.length && !more.length && !after.length) return kept;
+  return {
+    ...kept,
+    reactants: [...kept.reactants, ...more], products: [...kept.products, ...after],
+    above: [...kept.above, ...up], below: [...kept.below, ...down],
+    ...(plus.length ? { plusses: [...(kept.plusses ?? []), ...plus] } : {}),
+  };
 }
 
 /** Carry out a layout (one undoable step). New arrows take the look of the scheme's first arrow. */
