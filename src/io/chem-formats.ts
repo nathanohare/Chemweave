@@ -1815,7 +1815,7 @@ export function drawingMolfileToKeep(doc: Doc): string {
   if (left && ids.length) {
     // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a large structure)
     const charged = ids.map((id) => doc.atoms.get(id)!).filter((a) => a.charge);
-    const dist = (x: number, y: number) => Math.min(...charged.map((a) => Math.hypot(x - a.x, y - a.y)));
+    const dist = (x: number, y: number) => minOf(charged.map((a) => Math.hypot(x - a.x, y - a.y)));
     const near = allSpecies(doc)
       .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
       .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left))
