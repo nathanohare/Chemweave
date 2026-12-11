@@ -138,6 +138,7 @@ export const NEEDS: Record<string, [Need, Why]> = {
   'alt-text': [any, 'altText'],
   'align-left': [two, 'align'], 'align-hcenter': [two, 'align'], 'align-right': [two, 'align'],
   'align-top': [two, 'align'], 'align-vcenter': [two, 'align'], 'align-bottom': [two, 'align'],
+  'align-hcenter-box': [two, 'align'], 'align-hcenter-focal': [two, 'align'], 'align-vcenter-box': [two, 'align'], 'align-vcenter-focal': [two, 'align'],
   'distribute-h': [three, 'distribute'], 'distribute-v': [three, 'distribute'],
   'distribute-h-gaps': [three, 'distribute'], 'distribute-v-gaps': [three, 'distribute'],
   'distribute-h-focal': [three, 'distributeFocal'], 'distribute-v-focal': [three, 'distributeFocal'],

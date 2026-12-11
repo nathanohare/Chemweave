@@ -93,8 +93,8 @@ export const CANVAS_TABS: RibbonTab[] = [
       // lining up, turning and stacking, four flyouts (the Arrange toolbox has them all as buttons)
       { name: 'Arrange', items: [
         { fly: 'align', label: 'Align', icon: 'align-left', tip: 'Align and distribute the selected objects, or arrange them in a row, column or grid', items: [
-          c('align-left', 'Align Left'), c('align-hcenter', 'Align Center'), c('align-right', 'Align Right'), null,
-          c('align-top', 'Align Top'), c('align-vcenter', 'Align Middle'), c('align-bottom', 'Align Bottom'), null,
+          c('align-left', 'Align Left'), { ...c('align-hcenter', 'Align Center'), menu: true }, c('align-right', 'Align Right'), null,
+          c('align-top', 'Align Top'), { ...c('align-vcenter', 'Align Middle'), menu: true }, c('align-bottom', 'Align Bottom'), null,
           { ...c('distribute-h', 'Distribute Horizontally'), menu: true }, { ...c('distribute-v', 'Distribute Vertically'), menu: true }, null,
           c('arrange-row', 'Arrange in a Row'), c('arrange-column', 'Arrange in a Column'), c('arrange-grid', 'Arrange in a Grid…'),
         ] },

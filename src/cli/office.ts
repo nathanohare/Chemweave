@@ -64,7 +64,7 @@ async function pptxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   if (box && (box.x1 < 0 || box.y1 < 0 || box.x2 > WIDE.w || box.y2 > WIDE.h)) notes.push(`part of the drawing is off the ${WIDE.w} × ${WIDE.h} pt slide; it is saved where it is`);
   // (the slide master's drawing style is the drawing's own, so the slide keeps its bond lengths, fonts and colors)
   const master = { ...defaultMaster(), drawing: { ...d.doc.style } };
-  const data = await writePptx({ size: WIDE, master, slides: [{ layout: 'blank', doc: d.doc, notes: '' }] }, { ...pptxOptionsWith(pictures(o)), title: d.name });
+  const data = await writePptx({ size: WIDE, master, slides: [{ layout: 'blank', doc: d.doc, notes: '' }] }, { ...pptxOptionsWith(pictures(o)), title: d.name, notes });
   return { data, notes };
 }
 
@@ -76,8 +76,9 @@ async function docxOf(d: Drawing, o: OfficeOptions): Promise<Written> {
   const para = paraFromStyle(base.styles.Normal, {});
   const { scale, rot, flipH, flipV } = d.figureTransform ?? {};
   const t: DocText = { ...base, drawingStyle: { ...d.doc.style }, runs: rt.normalizeRuns([objectRun(1, n)]), paras: [para], objects: { 1: { kind: 'drawing', contents: d.doc.contents(), scale, rot, flipH, flipV } } };
-  const data = await writeDocx(t, docxDepsWith(pictures(o)), d.name);
-  return { data, notes: [] };
+  const notes: string[] = [];
+  const data = await writeDocx(t, { ...docxDepsWith(pictures(o)), warn: (w) => { if (!notes.includes(w)) notes.push(w); } }, d.name);
+  return { data, notes };
 }
 
 /** One drawing as a PowerPoint or Word file. */

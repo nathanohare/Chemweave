@@ -122,6 +122,26 @@ export function passParam(a: Vec, b: Vec, r: Rect): number {
 }
 
 /** Centre and radius of the circular arc from `tail` to `head` that turns through `sweep` radians. */
+/**
+ * An arc's angle, in degrees, as one between two points can be: less than a whole turn either way.
+ * A file's or a pasted drawing's angle of more than a turn is what is left past its whole turns (a
+ * turn or a hair more, nothing left: just under a turn); one that is no number is none (straight).
+ */
+export function boundArcDegrees(deg: number): number {
+  if (!Number.isFinite(deg)) return 0;
+  const a = Math.abs(deg);
+  if (a <= 359.9) return deg;
+  const left = a % 360;
+  return Math.sign(deg) * (left < 1 ? 359.9 : Math.min(left, 359.9));
+}
+
+/** boundArcDegrees for a sweep in radians (an arrow's `sweep`). */
+export function boundSweep(sweep: number): number {
+  // (one in bounds comes back as it was, not through degrees and back, which could change its last digit)
+  if (Number.isFinite(sweep) && Math.abs(sweep) <= (359.9 * Math.PI) / 180) return sweep;
+  return (boundArcDegrees((sweep * 180) / Math.PI) * Math.PI) / 180;
+}
+
 export function arcCenter(tail: Vec, head: Vec, sweep: number): { center: Vec; radius: number } {
   const chord = sub(head, tail);
   const c = len(chord);

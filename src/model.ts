@@ -3,7 +3,7 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect } from './geom';
+import { Vec, Rect, boundSweep } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
@@ -40,6 +40,21 @@ export const PARTIAL = 0.5;
  */
 export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
   return b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic' || b.order === PARTIAL;
+}
+
+/**
+ * The valence a bond takes from a label's atom it joins, for finding which atom of the label that
+ * is (labelAtomAt): none for a dative, hydrogen, ionic or partial bond, one for an aromatic one,
+ * else its order. (A metal's line to a donor atom of the label: labelJoinAt.)
+ */
+export function joinValence(b: Bond): number {
+  if (outsideValence(b)) return 0;
+  return b.order === 1.5 ? 1 : b.order;
+}
+
+/** Is the atom at the other end of bond b from atom `id` a metal, and `id` itself none (labelJoinAt's toMetal)? */
+export function otherIsMetal(doc: { atoms: Map<number, Atom> }, b: Bond, id: number): boolean {
+  return !isMetalAtom(doc.atoms.get(id)) && isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1));
 }
 
 /** A bond drawn narrow at a1 and wide at a2: a wedge, hashed, hollow or wavy wedge. */
@@ -1898,8 +1913,16 @@ type DocGuides = import('./editor/guides').CanvasGuides | null;
 const KEPT_ENTRY = 3;
 type KeptObject = { xml: string; refs: Record<string, string> };
 const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
-/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept). */
-export const keptKey = (k: KeptObject): string => `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
+/** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
+const keptKeyCache = new WeakMap<KeptObject, string>();
+/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
+export function keptKey(k: KeptObject): string {
+  const cached = keptKeyCache.get(k);
+  if (cached !== undefined) return cached;
+  const key = `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
+  keptKeyCache.set(k, key);
+  return key;
+}
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
@@ -1931,7 +1954,15 @@ export interface CdxmlSource {
    * back an earlier list, and a paste after it can bring the count back to where it was.)
    */
   kept?: string[];
+  /**
+   * The id of each of `kept`'s elements in the file (null where it has none), so a save in place
+   * takes out one that Undo has taken away since. Without it (an older source), none is taken out.
+   */
+  keptEls?: (string | null)[];
 }
+
+/** The id of a kept ChemDraw object's own element, as its XML gives it (null without one). */
+export const keptElementId = (xml: string): string | null => /^\s*<[\w:]+[^>]*?\sid="([^"]*)"/.exec(xml)?.[1] ?? null;
 
 /**
  * Atoms changed since a watcher last looked (for work kept per atom outside the renderer, such
@@ -2823,7 +2854,7 @@ export class Doc {
   addArrow(a: Omit<Arrow, 'id'> & { id?: number }): Arrow {
     const id = a.id ?? this.newId();
     this.touch('r', id);
-    const arr: Arrow = { ...a, id };
+    const arr: Arrow = arcInBounds({ ...a, id });
     this.rawSet('r', id, arr);
     return arr;
   }
@@ -2832,7 +2863,7 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, { ...a, ...patch, id });
+    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
   }
 
   removeArrow(id: number): void {
@@ -2892,7 +2923,7 @@ export class Doc {
     for (const a of other.atoms.values()) this.rawSet('a', a.id, take(a));
     for (const b of other.bonds.values()) this.rawSet('b', b.id, take(b));
     for (const c of other.captions.values()) this.rawSet('c', c.id, take(c));
-    for (const r of other.arrows.values()) this.rawSet('r', r.id, take(r));
+    for (const r of other.arrows.values()) this.rawSet('r', r.id, arcInBounds(take(r)));
     for (const s of other.shapes.values()) this.rawSet('s', s.id, take(s));
     this.undoStack.length = 0;
     this.redoStack.length = 0;
@@ -2949,7 +2980,7 @@ export class Doc {
       for (const a of c.atoms) this.rawSet('a', a.id, clone(a));
       for (const b of c.bonds) this.rawSet('b', b.id, clone(b));
       for (const x of c.captions) this.rawSet('c', x.id, clone(x));
-      for (const x of c.arrows) this.rawSet('r', x.id, clone(x));
+      for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
     });
     this.allDirty = true;
@@ -3267,4 +3298,20 @@ function unchanged(tx: UndoEntry): boolean {
 export function fileOrderShown(order: string): number | null {
   const n = /^\s*\d+(\.\d+)?\s*$/.test(order) ? Number(order) : NaN;
   return [2.5, 3.5, 4.5, 5, 5.5, 6].includes(n) ? Math.min(4, Math.floor(n)) : null;
+}
+
+/**
+ * The arrow with its arc less than a whole turn, as an arc between two points is (boundSweep): a
+ * pasted drawing's or a file's sweep of turns upon turns, or one that is no number, would otherwise
+ * be drawn as a huge or misshapen arc, or not at all. Every way an arrow comes into a drawing goes
+ * through here, so the screen, hit tests, paths and files all see the same arc. The same object when
+ * nothing changes.
+ */
+export function arcInBounds<A extends Pick<Arrow, 'sweep'>>(a: A): A {
+  // (a ChemDraw ellipse's angle is left as it is: its curve is the Bézier pieces made from it, which
+  // it must still match to be written back as that arc, and the pieces were made no more than a turn
+  // round, as ellipseArcPoints makes them; a file's angle past a turn is brought in range as it is read)
+  const sweep = boundSweep(a.sweep ?? 0);
+  if (sweep === (a.sweep ?? 0) || (a.sweep === undefined && !sweep)) return a;
+  return { ...a, sweep };
 }

@@ -25,7 +25,7 @@ import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoin
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
-import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor } from '../chem/expand';
+import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
@@ -56,7 +56,7 @@ import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { extractDrawing, insertDrawing } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
-import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal } from '../chem/focal';
+import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
 import { adoptSideCaption, ARROW_SIDES, arrowTexts, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
@@ -93,7 +93,7 @@ import { fullLook, lookCaption, USUAL } from './tied-look';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -2940,7 +2940,12 @@ export class Editor {
       if (!a?.label) continue;
       const deg = doc.degree(id);
       if (ligandTemplateFor(doc, a) || (!deg && nameStandsForGroup(a) && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
-      else if (deg <= 1) out.push({ id, template: false, smiles: labelSmiles(a, deg) });
+      else if (deg <= 1) {
+        // (a label left as it is, joined at a later atom it can't be drawn out from, isn't offered;
+        // one that can't be read is, so Expand Label says why)
+        const smiles = oneBondSmiles(doc, a);
+        if (smiles || !labelSmiles(a, deg)) out.push({ id, template: false, smiles });
+      }
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
     return out;
@@ -6288,7 +6293,10 @@ export class Editor {
   /**
    * Show what a layout command would do while the pointer is on its button (null clears it):
    * align-hcenter, align-vcenter, distribute-h, distribute-v, distribute-h-focal,
-   * distribute-v-focal, arrange-row, arrange-column. Other commands show the focal points only.
+   * distribute-v-focal, distribute-h-auto, distribute-v-auto (preview names only: the Distribute
+   * buttons on Automatic), align-hcenter-auto/-box/-focal and align-vcenter-auto/-box/-focal (preview
+   * names only: Align Center and Middle by the ▾ choice), arrange-row, arrange-column. Other commands
+   * show the focal points only.
    */
   previewLayout(cmd: string | null): void {
     this.layoutPreview = null;
@@ -6296,15 +6304,18 @@ export class Editor {
       const us = cmd.startsWith('arrange-') ? this.gridUnits() : joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
       if (us.length >= 2) {
         const gap = this.doc.style.bondLength * 1.5;
+        // align-hcenter / align-vcenter, with -box, -focal or -auto for how centers line up
+        const aligning = /^align-[hv]center/.test(cmd);
+        const alignBy: AlignBy = cmd.endsWith('-box') ? 'box' : cmd.endsWith('-focal') ? 'focal' : 'auto';
         const offsets =
-          cmd === 'align-hcenter' || cmd === 'align-vcenter' ? alignOffsets(us, cmd === 'align-hcenter' ? 'hcenter' : 'vcenter')
-          : cmd.startsWith('distribute-') ? distributeOffsets(us, cmd[11] === 'h' ? 'h' : 'v', cmd.endsWith('-focal') ? 'focal' : 'gaps')
+          aligning ? alignOffsets(us, cmd.startsWith('align-hcenter') ? 'hcenter' : 'vcenter', alignBy)
+          : cmd.startsWith('distribute-') ? distributeOffsets(us, cmd[11] === 'h' ? 'h' : 'v', cmd.endsWith('-focal') ? 'focal' : cmd.endsWith('-auto') ? 'auto' : 'gaps')
           : cmd === 'arrange-row' || cmd === 'arrange-column' ? this.gridMoves(us, { kind: cmd === 'arrange-row' ? 'row' : 'column', gap })
           : us.map(() => ({ x: 0, y: 0 }));
-        const pv: LayoutPreview = { units: us, offsets };
-        if (cmd === 'align-hcenter' || cmd === 'align-vcenter') {
-          const f = focusOfUnit(us[0]), d = offsets[0];
-          pv.line = cmd === 'align-hcenter' ? { axis: 'x', at: f.x + d.x } : { axis: 'y', at: f.y + d.y };
+        const pv: LayoutPreview = { units: us, offsets, ...(aligning && alignBy === 'box' ? { centers: true } : {}) };
+        if (aligning) {
+          const u0 = us[0], f = alignBy === 'box' ? { x: (u0.box.x1 + u0.box.x2) / 2, y: (u0.box.y1 + u0.box.y2) / 2 } : focusOfUnit(u0), d = offsets[0];
+          pv.line = cmd.startsWith('align-hcenter') ? { axis: 'x', at: f.x + d.x } : { axis: 'y', at: f.y + d.y };
         }
         this.layoutPreview = pv;
       }
@@ -6485,11 +6496,14 @@ export class Editor {
     ctx.restore();
   }
 
-  /** Line up the selected objects. Returns false when fewer than two are selected. */
-  align(how: Align): boolean {
+  /**
+   * Line up the selected objects; `by` says what Align Center and Middle line up (FocalPrefs.align).
+   * Returns false when fewer than two are selected.
+   */
+  align(how: Align, by: AlignBy = 'auto'): boolean {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 2) return false;
-    const off = alignOffsets(us, how);
+    const off = alignOffsets(us, how, by);
     this.doc.edit('Align', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
@@ -6507,13 +6521,17 @@ export class Editor {
 
   /**
    * Space the selected objects evenly: equal gaps between them, or (`by` 'focal') their focal
-   * points equally far apart. Returns false when fewer than three are selected.
+   * points equally far apart; 'auto' does the second when any of them has a focal point set, else
+   * the first. Returns false when fewer than three are selected.
    */
-  distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' = 'gaps'): boolean {
+  distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' | 'auto' = 'gaps'): boolean | 'still' {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 3) return false;
     const off = distributeOffsets(us, axis, by);
-    this.doc.edit(by === 'focal' ? 'Distribute Focal Points' : 'Distribute', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
+    // nothing to move (already even, or only the outermost ones and one between): say so, no Undo step
+    if (off.every((d) => Math.abs(d.x) < 1e-6 && Math.abs(d.y) < 1e-6)) return 'still';
+    const focal = by === 'focal' || (by === 'auto' && distributeBy(us) === 'focal');
+    this.doc.edit(focal ? 'Distribute Focal Points' : 'Distribute', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
   }
@@ -7411,8 +7429,11 @@ export class Editor {
     doc.edit('Aromatic Circles', () => {
       const n = circleRings(doc, bonds);
       if (n > 0) { msg = n === 1 ? 'Ring drawn with a circle.' : `${n} rings drawn with circles.`; return; }
-      const k = kekulize(doc, bonds);
-      msg = k > 0 ? (k === 1 ? 'Ring drawn with double bonds.' : `${k} rings drawn with double bonds.`) : k < 0 ? 'These rings can\'t be given alternating double bonds.' : null;
+      const failed = { rings: 0 };
+      const k = kekulize(doc, bonds, failed);
+      // (a ring system with no pattern keeps its circles while the others get double bonds)
+      const kept = failed.rings > 0 ? ` ${failed.rings === 1 ? 'One ring keeps its circle' : `${failed.rings} rings keep their circles`}: no alternating double bonds fit.` : '';
+      msg = k > 0 ? (k === 1 ? 'Ring drawn with double bonds.' : `${k} rings drawn with double bonds.`) + kept : k < 0 ? 'These rings can\'t be given alternating double bonds.' : null;
     });
     if (msg) this.changed();
     return msg;

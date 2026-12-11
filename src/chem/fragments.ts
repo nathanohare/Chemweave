@@ -89,9 +89,10 @@ function withoutPlaces(molblock: string): string {
   if (/V3000/.test(lines[3] ?? '')) {
     let atoms = false, cont = false;
     return lines.map((l) => {
-      if (/^M {2}V30 BEGIN ATOM/.test(l)) { atoms = true; return l; }
-      if (/^M {2}V30 END ATOM/.test(l)) { atoms = false; return l; }
-      if (!atoms || !l.startsWith('M  V30 ')) return l;
+      // (any spaces after "M  V30", as some writers put more: each line is compared without them)
+      if (/^M {2}V30 +BEGIN ATOM/.test(l)) { atoms = true; return 'M  V30 BEGIN ATOM'; }
+      if (/^M {2}V30 +END ATOM/.test(l)) { atoms = false; return 'M  V30 END ATOM'; }
+      if (!atoms || !l.startsWith('M  V30 ')) return l.startsWith('M  V30 ') ? `M  V30 ${l.slice(7).trim()}` : l;
       // (a line ending in "-" goes on in the next: only an atom's first line has its place)
       const first = !cont;
       cont = l.endsWith('-');

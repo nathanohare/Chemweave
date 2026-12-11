@@ -4,7 +4,7 @@
 // works on the page points and turns them back into that frame at the end.
 
 import type { Arrow } from './model';
-import { type Vec, add, sub, mul, dot, dist, norm, angleOf, fromAngle, snapAngle, arcCenter, DEG } from './geom';
+import { type Vec, add, sub, mul, dot, dist, norm, angleOf, fromAngle, snapAngle, arcCenter, boundSweep, DEG } from './geom';
 import { bezPoints, chordLocal, splitBez, bezAt, bezPathAt } from './objects';
 
 type Path = Pick<Arrow, 'tail' | 'head' | 'sweep'> & Partial<Pick<Arrow, 'bez'>>;
@@ -26,9 +26,12 @@ export function pathPoints(r: Path): Vec[] {
   if (bz) return bz;
   // (and one that is no number, from a damaged file, as straight too; no more than a whole turn's pieces below)
   if (!r.sweep || !Number.isFinite(r.sweep)) return [r.tail, add(r.tail, mul(sub(r.head, r.tail), 1 / 3)), add(r.tail, mul(sub(r.head, r.tail), 2 / 3)), r.head];
-  const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
-  const m = Math.min(8, Math.max(1, Math.ceil(Math.abs(r.sweep) / (90 * DEG) - 1e-9)));
-  const th = r.sweep / m, k = (4 / 3) * Math.tan(th / 4);
+  // (less than a whole turn, as a drawing keeps it: boundSweep; no more than four pieces)
+  const sweep = boundSweep(r.sweep);
+  if (!sweep) return [r.tail, add(r.tail, mul(sub(r.head, r.tail), 1 / 3)), add(r.tail, mul(sub(r.head, r.tail), 2 / 3)), r.head];
+  const { center, radius } = arcCenter(r.tail, r.head, sweep);
+  const m = Math.max(1, Math.ceil(Math.abs(sweep) / (90 * DEG) - 1e-9));
+  const th = sweep / m, k = (4 / 3) * Math.tan(th / 4);
   const a0 = angleOf(sub(r.tail, center));
   const out: Vec[] = [r.tail];
   for (let i = 0; i < m; i++) {

@@ -19,6 +19,7 @@ import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
 import { bibliography } from '../document/references';
 import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { docCellAlign } from '../document/doc-layout';
 import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
@@ -165,6 +166,8 @@ class OdtReader {
   /** Numbered items of the body counted as the reader's own counting does, to tell where the standard's numbers differ. */
   private counter = new ListCounter();
   private warnings = new Set<string>();
+  /** Text (with repeated copies) still allowed in tables, across the whole document: MAX_TABLE_TEXT in all. */
+  private tableRoom = MAX_TABLE_TEXT;
   private page: Partial<DocText['page']> = {};
   /** How the page number fields read are written (the first one's style:num-format), for the document's. */
   private pageFormat: PageNumFormat | undefined;
@@ -179,7 +182,7 @@ class OdtReader {
   read(): { doc: DocText; warnings: string[] } {
     // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
     // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
-    const parse = (name: string) => xmlPart(this.files[name]);
+    const parse = (name: string) => xmlPart(this.part(name));
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
@@ -672,11 +675,12 @@ class OdtReader {
   private pending = new Map<number, DocObject>();
   private pendingId = 1;
 
-  private holdObject(o: DocObject, into: TextRun[], look: rt.RunStyle, cell: boolean): void {
-    if (cell) { into.push({ ...look, obj: this.b.reserve(o), text: '￼' }); return; }
+  private holdObject(o: DocObject, into: TextRun[], look: rt.RunStyle, cell: boolean, link?: string): void {
+    const style = link ? { ...look, link } : look;
+    if (cell) { into.push({ ...style, obj: this.b.reserve(o), text: '￼' }); return; }
     const id = this.pendingId++;
     this.pending.set(id, o);
-    into.push({ ...look, obj: id, text: '￼' });
+    into.push({ ...style, obj: id, text: '￼' });
   }
 
   private inline(el: Element, look: rt.RunStyle, out: TextRun[], link: string | undefined, cell = false): void {
@@ -705,7 +709,7 @@ class OdtReader {
           this.holdObject(note, out, look, cell);
           break;
         }
-        case 'frame': this.frame(c, look, out, cell); break;
+        case 'frame': this.frame(c, look, out, cell, link); break;
         case 'page-number': case 'page-count': {
           // the page number and the number of pages (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7): live fields,
           // not the numbers they showed where they were saved. These show the text they had: a fixed one (text:fixed), the
@@ -717,7 +721,7 @@ class OdtReader {
           const kept = attr(c, 'text', 'fixed') === 'true' || this.inCaption || !format || (c.localName === 'page-number' && ((at && at !== 'current') || (by && Number.isFinite(by))));
           if (!kept && this.pageFormat === undefined) this.pageFormat = format;
           if (kept || this.pageFormat !== format) { this.inline(c, look, out, link, cell); break; }
-          this.holdObject({ kind: 'field', code: c.localName === 'page-number' ? 'page' : 'numpages' }, out, look, cell);
+          this.holdObject({ kind: 'field', code: c.localName === 'page-number' ? 'page' : 'numpages' }, out, look, cell, link);
           break;
         }
         case 'bookmark': case 'bookmark-start': case 'bookmark-end': case 'reference-mark': case 'reference-mark-start': case 'reference-mark-end': case 'soft-page-break': case 'annotation': case 'annotation-end': case 'change-start': case 'change-end': case 'change': break;
@@ -728,21 +732,35 @@ class OdtReader {
     }
   }
 
+  /** A part of the package by its name: only the package's own (a name such as "constructor" or "__proto__" is no part). */
+  private part(name: string): Uint8Array | undefined {
+    return Object.hasOwn(this.files, name) ? this.files[name] : undefined;
+  }
+
   /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
-  private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+  private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean, link?: string): void {
     const img = kid(c, 'image');
     const href = attr(img, 'xlink', 'href');
-    const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
+    const raw = href?.replace(/^\.\//, '');
+    let path = raw;
+    let bytes = raw ? this.part(raw) : undefined;
+    if (raw && !bytes) {
+      try {
+        const decoded = decodeURIComponent(raw);
+        const got = this.part(decoded);
+        if (got) { path = decoded; bytes = got; }
+      } catch { /* malformed percent-encoding */ }
+    }
     // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
     const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
     const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
-    const mime = href ? pictureMime(href, bytes) : null;
+    const mime = path ? pictureMime(path, bytes) : null;
     if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); return; }
     if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
     const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
     const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
     const px = crop ? imageSize(bytes, mime) : null;
-    this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell);
+    this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell, link);
   }
 
   /**
@@ -860,37 +878,43 @@ class OdtReader {
     let widest = cols.length;
     // (and no more than so much text in all, counting each repeated copy: a few bytes repeating a
     // long cell a million times would otherwise fill memory)
-    let room = MAX_TABLE_TEXT;
+    // (the budget is the whole document's, so many tables each repeating a big cell stay bounded too)
     for (const r of rowEls.slice(0, last + 1)) {
       if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
-      if (room <= 0) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
+      // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
+      if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
+      let rowWeight = 0;
       for (const c of kids(r.el)) {
         // (cells past the last column left out: said so when they hold anything)
         if (row.length >= MAX_COLS) { if (c.textContent?.trim()) this.warnings.add(wideTableNote(MAX_COLS)); continue; }
         const times = Math.min(repeat(c, 'columns'), MAX_COLS - row.length);
-        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); continue; }
+        if (c.localName === 'covered-table-cell') { for (let i = 0; i < times; i++) row.push({ runs: [{ text: '' }] }); rowWeight += times * 22; continue; }
         if (c.localName !== 'table-cell') continue;
         const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
         this.blocks(kids(c), { list: null }, inner);
         const span = Number(attr(c, 'table', 'number-columns-spanned') ?? '1');
         const down = Number(attr(c, 'table', 'number-rows-spanned') ?? '1');
         const cell: TableCell = { runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ text: '' }], ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}), ...(span > 1 ? { span } : {}), ...(down > 1 ? { rowSpan: down } : {}) };
-        const size = JSON.stringify(cell).length;
-        const fit = Math.max(1, Math.min(times, Math.floor(room / size)));
+        // (the cell's own text counted once; each copy a repeat makes counts its pictures and other objects too, which are copied with it)
+        const text = JSON.stringify(cell).length, copy = text + this.objectWeight(cell);
+        const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, this.tableRoom - text) / copy)));
         if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
-        for (let i = 0; i < fit; i++) row.push(i ? structuredClone(cell) : cell);
-        room -= fit * size;
+        for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
+        // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
+        for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
+        this.tableRoom -= text + (fit - 1) * copy;
+        rowWeight += fit * copy;
       }
       widest = Math.max(widest, row.length);
-      const weight = Math.max(1, JSON.stringify(row).length);
-      const byText = 1 + Math.max(0, Math.floor(room / weight));
+      const weight = Math.max(1, rowWeight);
+      const byText = 1 + Math.max(0, Math.floor(this.tableRoom / weight));
       const times = Math.max(0, Math.min(repeat(r.el, 'rows'), rowsWithin(widest) - rows.length, byText));
       if (times < repeat(r.el, 'rows')) this.warnings.add(times === byText ? LONG_TEXT_TABLE_NOTE : LONG_TABLE_NOTE);
-      room -= Math.max(0, times - 1) * weight;
+      this.tableRoom -= Math.max(0, times - 1) * weight;
       for (let i = 0; i < times; i++) {
         if (r.head) head++;
-        rows.push(i ? structuredClone(row) : row);
+        rows.push(i ? row.map((c) => this.cloneCell(c)) : row);
       }
     }
     const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
@@ -910,11 +934,71 @@ class OdtReader {
     into.paras.push({});
   }
 
+  /** Deep-copy a repeated table cell, reserving fresh ids for any objects it holds. */
+  private cloneCell(cell: TableCell): TableCell {
+    const copy = shareCopy(cell);
+    const rebind = (runs: TextRun[]) => {
+      for (const r of runs) {
+        if (r.obj === undefined) continue;
+        const orig = this.b.objects[r.obj];
+        if (!orig) continue;
+        const cloned = shareCopy(orig);
+        if ('runs' in cloned && Array.isArray(cloned.runs)) rebind(cloned.runs);
+        else if (cloned.kind === 'table') {
+          for (const row of cloned.table.rows) for (const c of row) rebind(c.runs);
+          if (cloned.table.title) rebind(cloned.table.title);
+          if (cloned.table.notes) rebind(cloned.table.notes);
+        }
+        r.obj = this.b.reserve(cloned);
+      }
+    };
+    rebind(copy.runs);
+    return copy;
+  }
+
+  /** About how many characters the objects a table cell holds take (a picture its data's), which a copy of the cell copies. */
+  private objectWeight(cell: TableCell): number {
+    let w = 0;
+    const seen = new Set<number>();
+    const add = (runs: TextRun[]) => {
+      for (const r of runs) {
+        if (r.obj === undefined || seen.has(r.obj)) continue;
+        seen.add(r.obj);
+        const o = this.b.objects[r.obj];
+        if (!o) continue;
+        w += o.kind === 'picture' ? o.src.length : JSON.stringify(o).length;
+        if ('runs' in o && Array.isArray(o.runs)) add(o.runs);
+        else if (o.kind === 'table') {
+          for (const row of o.table.rows) for (const c of row) add(c.runs);
+          if (o.table.title) add(o.table.title);
+          if (o.table.notes) add(o.table.notes);
+        }
+      }
+    };
+    add(cell.runs);
+    return w;
+  }
+
 }
 
-/** The most text (as characters of its cells' data) a table read here holds, every repeated copy counted. */
+/**
+ * A copy of plain data whose objects and arrays are new but whose strings are the same ones: a
+ * picture's data, which may be many megabytes, is shared by every copy of a repeated cell, never
+ * copied (strings can't be changed, so the copies stay apart).
+ */
+function shareCopy<T>(v: T, depth = 0): T {
+  if (!v || typeof v !== 'object') return v;
+  if (depth > 64) return structuredClone(v);
+  if (Array.isArray(v)) return v.map((x) => shareCopy(x, depth + 1)) as T;
+  if (Object.getPrototypeOf(v) !== Object.prototype) return structuredClone(v);
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) Object.defineProperty(out, k, { value: shareCopy(x, depth + 1), enumerable: true, writable: true, configurable: true });
+  return out as T;
+}
+
+/** The most text (as characters of their cells' data) all the tables of a document read here hold, every repeated copy counted. */
 const MAX_TABLE_TEXT = 64_000_000;
-/** Said when a table's rows past MAX_TABLE_TEXT were left out. */
+/** Said when table rows past MAX_TABLE_TEXT were left out. */
 const LONG_TEXT_TABLE_NOTE = 'Tables holding too much text to open were cut to their first rows.';
 
 /** A paragraph or heading. */
@@ -1193,7 +1277,8 @@ class OdtWriter {
         const text = fmt && /^\d+$/.test(shown) ? formatNumber(Number(shown), fmt) : shown;
         const tag = o.code === 'page' ? 'page-number' : 'page-count';
         const field = `<text:${tag}${o.code === 'page' ? ' text:select-page="current"' : ''}${numFmt}>${esc(text)}</text:${tag}>`;
-        return name ? `<text:span text:style-name="${name}">${field}</text:span>` : field;
+        const inner = name ? `<text:span text:style-name="${name}">${field}</text:span>` : field;
+        return r.link ? `<text:a xlink:type="simple" xlink:href="${esc(r.link)}">${inner}</text:a>` : inner;
       }
       return this.span({ ...r, obj: undefined, text: shown });
     }
@@ -1219,7 +1304,7 @@ class OdtWriter {
       const turn = turnOf(o);
       if (turn) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop ?? NO_CROP, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps, turn);
-        if (part) { const box = turnedSize(o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt); }
+        if (part) { const box = turnedSize(o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt, r.link); }
         // (a crop that can't be made leaves the picture out, as below; a turn that can't be made leaves it upright)
         if (cuts(o.crop)) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
         this.deps.warn?.(TURN_PICTURE_NOTE);
@@ -1228,20 +1313,20 @@ class OdtWriter {
       if (cuts(o.crop)) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);
         if (!part) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
-        return this.image(part, 'png', o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
+        return this.image(part, 'png', o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt, r.link);
       }
       // WebP as PNG, which Word and older versions of LibreOffice show (as the Word files do); where it can't be made one, it is saved as it is
       if (ext === 'webp' && this.deps.pictureToPng) {
         const png = await this.deps.pictureToPng(bytes, 'image/webp').catch(() => null);
         if (png) { bytes = png; ext = 'png'; }
       }
-      return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
+      return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt, r.link);
     }
     // (a turned or flipped drawing goes upright: said so)
     if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
-      if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt);
+      if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt, r.link);
     }
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
     // a bibliography in a line with other text, a table cell or a note: its entries on lines of their own (a paragraph of its own is written by body(), an entry to a paragraph)
@@ -1310,12 +1395,13 @@ class OdtWriter {
     return name;
   }
 
-  private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string): string {
+  private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string, link?: string): string {
     const n = ++this.frame;
     const path = `Pictures/image${n}.${ext}`;
     this.pictures[path] = bytes;
     const name = esc(this.ownName(`Image${n}`));
-    return `<draw:frame draw:name="${name}" text:anchor-type="as-char" svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
+    const frame = `<draw:frame draw:name="${name}" text:anchor-type="as-char" svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
+    return link ? `<text:a xlink:type="simple" xlink:href="${esc(link)}">${frame}</text:a>` : frame;
   }
 
   /** A table's title and notes as paragraphs just above and below it, in styles that say which they are (read back as its title and notes). */
@@ -1350,7 +1436,9 @@ class OdtWriter {
         if (isCovered(tb, r, k)) { out += '<table:covered-table-cell/>'; continue; }
         const c = tb.rows[r][k] ?? { runs: [{ text: '' }] };
         const paras = splitParagraphs(c.runs);
-        const inner = await this.paragraphs(paras, fitParas(c.paras, paras.length), (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
+        const ca = docCellAlign(tb, r, k);
+        const cellParas = fitParas(c.paras, paras.length).map((ps) => ({ ...ps, align: ps.align ?? ca }));
+        const inner = await this.paragraphs(paras, cellParas, (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
         // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
         const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
         out += `<table:table-cell table:style-name="${this.prefix}Cell" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;

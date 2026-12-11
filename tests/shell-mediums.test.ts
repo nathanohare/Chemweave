@@ -14,7 +14,7 @@ import { descriptorSig, drawnGraphSig, stereoSig } from '../src/editor/attached'
 import { captionReading } from '../src/chem/species';
 import { textRuns } from '../src/chem/arrow-text';
 import { patternIds } from '../src/si/compound-ids';
-import { indexText, parseIndex } from '../src/library/file-index';
+import { INDEX_VERSION, indexText, parseIndex } from '../src/library/file-index';
 import { extractDrawing } from '../src/io/clipboard';
 import { plainMeasure, setRoleLimits } from '../src/chem/reaction';
 import { StepCache } from '../src/chem/step-cache';
@@ -737,7 +737,7 @@ describe('Find Structure in Files reads files again once salts are one structure
   it('an index written before (version 1) is not used, so its files are read again', () => {
     const old = JSON.stringify({ version: 1, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } });
     expect(Object.keys(parseIndex(old).files)).toEqual([]);
-    const now = indexText({ version: 2, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } });
+    const now = indexText({ version: INDEX_VERSION, files: { '/Example Lab/a.cdxml': { size: 10, modified: 1, read: 1, structures: [] } } });
     expect(Object.keys(parseIndex(now).files)).toEqual(['/Example Lab/a.cdxml']);
   });
 });

@@ -12,7 +12,7 @@ import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../ch
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
 import { extensionOf } from '../io/files';
-import { chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc } from '../io/chem-formats';
+import { addQueryCounts, chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
@@ -104,11 +104,11 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
  * formula and weight), or with `forFile` the one written for files and kept (molfileToKeep: labels
  * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
  */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>): string {
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>, mols?: MolNoteSource[]): string {
   const species = placeSpecies(doc, s.ions);
   // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
   // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
-  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners) : toMolfile(doc, s.atoms, '', { species, enhanced: true }).molblock;
+  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners, mols) : toMolfile(doc, s.atoms, '', { species, enhanced: true }).molblock;
 }
 
 /** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
@@ -142,7 +142,7 @@ export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'at
 /** How the other kinds of file are read (the app's own readers, loaded when needed). */
 export interface FileReaders {
   document(bytes: Uint8Array, name: string): Promise<DocText>;
-  sheet(bytes: Uint8Array, name: string): Promise<Workbook>;
+  sheet(bytes: Uint8Array, name: string, query?: QueryCounts): Promise<Workbook>;
   /** Each slide's drawing, in order. */
   slides(bytes: Uint8Array): Promise<Contents[]>;
 }
@@ -177,16 +177,22 @@ export function foundInWorkbook(book: Workbook): Found[] {
 }
 
 /** Every structure in a file (by its name's extension, or what its bytes are). */
-export async function foundInFile(bytes: Uint8Array, name: string, read: FileReaders): Promise<Found[]> {
+export async function foundInFile(bytes: Uint8Array, name: string, read: FileReaders, query?: QueryCounts): Promise<Found[]> {
   const ext = extensionOf(name);
-  if (ext === 'cdx' || isCdx(bytes)) return foundIn(readCdxml(cdxToCdxml(bytes)).doc, { kind: 'drawing' });
-  if (ext === 'cdxml') return foundIn(readCdxml(new TextDecoder().decode(bytes)).doc, { kind: 'drawing' });
+  // (a ChemDraw file's element lists counted with the other formats' atom lists, so the search says so)
+  const chemdraw = (r: ReturnType<typeof readCdxml>) => {
+    if (query && r.stats.elementLists) addQueryCounts(query, { queryElementLists: r.stats.elementLists });
+    return foundIn(r.doc, { kind: 'drawing' });
+  };
+  if (ext === 'cdx' || isCdx(bytes)) return chemdraw(readCdxml(cdxToCdxml(bytes)));
+  if (ext === 'cdxml') return chemdraw(readCdxml(new TextDecoder().decode(bytes)));
   // an SD file opens as a sheet, a structure to a row; the other chemistry files as a drawing
-  if (ext === 'sdf' || ext === 'sd') return foundInWorkbook(await read.sheet(bytes, name));
+  if (ext === 'sdf' || ext === 'sd') return foundInWorkbook(await read.sheet(bytes, name, query));
   if (FOREIGN_EXTENSIONS.includes(ext)) {
     const text = new TextDecoder().decode(bytes);
     const fmt = chemFormatOf(name, text);
     const scene = fmt && readScene(fmt, text);
+    if (scene && query) addQueryCounts(query, scene);
     return scene ? foundIn(sceneToDoc(scene, ACS_1996, null, { fromFile: true }).doc, { kind: 'drawing' }) : [];
   }
   if (!zip(bytes)) return [];

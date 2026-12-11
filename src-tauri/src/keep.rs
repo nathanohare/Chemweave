@@ -24,19 +24,36 @@ pub(crate) fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// log, src/diagnostics.ts) or "library/…" (your compound and reference library, its PDFs and
 /// the index of structures found in folders, src/library), one to four plain names
 /// (letters, digits, '.', '_' and '-'), so a key can never point outside it.
-fn key_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
+fn ok_part(p: &str) -> bool {
+    !p.is_empty() && p != "." && p != ".." && p.len() <= 120 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+}
+
+/// A `temp_beside` file (`.~saving.<part>.<pid>-<n>.saving`) left beside a `Kept/` file if a save
+/// was cut short, so cleanup (`keep_remove`, e.g. `restart.ts`) can delete it alongside older
+/// `<part>.<pid>-<n>.saving` leftovers.
+fn ok_temp_part(p: &str) -> bool {
+    let Some(rest) = p.strip_prefix(".~saving.") else { return false };
+    let Some(stem) = rest.strip_suffix(".saving") else { return false };
+    let Some((base, tail)) = stem.rsplit_once('.') else { return false };
+    let Some((pid, n)) = tail.split_once('-') else { return false };
+    ok_part(base) && !pid.is_empty() && !n.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn key_path_in(root: &Path, key: &str, allow_temp: bool) -> Result<PathBuf, String> {
     let parts: Vec<&str> = key.split('/').collect();
-    let ok_part = |p: &&str| {
-        !p.is_empty() && *p != "." && *p != ".." && p.len() <= 120 && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
-    };
-    if parts.is_empty() || parts.len() > 4 || !parts.iter().all(ok_part) || !matches!(parts[0], "recovery" | "versions" | "restart" | "kb" | "diagnostics" | "library" | "si-recovery") {
+    let valid = |i: usize, p: &&str| ok_part(p) || (allow_temp && i + 1 == parts.len() && ok_temp_part(p));
+    if parts.is_empty() || parts.len() > 4 || !parts.iter().enumerate().all(|(i, p)| valid(i, p)) || !matches!(parts[0], "recovery" | "versions" | "restart" | "kb" | "diagnostics" | "library" | "si-recovery") {
         return Err(format!("not a place for kept copies: {key}"));
     }
-    let mut path = root(app)?;
+    let mut path = root.to_path_buf();
     for p in parts {
         path.push(p);
     }
     Ok(path)
+}
+
+fn key_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
+    key_path_in(&root(app)?, key, false)
 }
 
 #[tauri::command]
@@ -107,7 +124,7 @@ fn list_kept(path: &std::path::Path) -> std::io::Result<Vec<serde_json::Value>> 
 /// Delete a kept copy, or a folder of them.
 #[tauri::command]
 pub fn keep_remove(app: tauri::AppHandle, key: String) -> Result<(), String> {
-    let path = key_path(&app, &key)?;
+    let path = key_path_in(&root(&app)?, &key, true)?;
     let r = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
     match r {
         Ok(()) => Ok(()),
@@ -344,7 +361,7 @@ fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, list_kept, lock_session, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
+    use super::{is_lock_file, key_path_in, list_kept, lock_session, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
 
     #[test]
@@ -548,5 +565,18 @@ mod tests {
         assert!(!is_lock_file(Path::new("/a/Scheme 1.cdxml")));
         assert!(!is_lock_file(Path::new("/a/.~lock.#")));
         assert!(!is_lock_file(Path::new("/a/.~lock.x")));
+    }
+
+    #[test]
+    fn keep_remove_allows_temp_saving_leftovers() {
+        let r = Path::new("/kept");
+        // old-format and new-format temp_beside files in restart/ are both removable by tidy/clear
+        assert_eq!(key_path_in(r, "restart/list.json.12-3.saving", true).unwrap(), r.join("restart/list.json.12-3.saving"));
+        assert_eq!(key_path_in(r, "restart/.~saving.list.json.12-3.saving", true).unwrap(), r.join("restart/.~saving.list.json.12-3.saving"));
+        // read/write paths still refuse tilde names, and malformed tilde names are refused everywhere
+        assert!(key_path_in(r, "restart/.~saving.list.json.12-3.saving", false).is_err());
+        assert!(key_path_in(r, "restart/.~bad", true).is_err());
+        assert!(key_path_in(r, "restart/.~saving.list.json.12-3.saving/sub", true).is_err());
+        assert!(key_path_in(r, "restart/FOO~1.TXT", true).is_err());
     }
 }

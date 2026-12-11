@@ -36,8 +36,9 @@ export function absoluteMolfile(molblock: string): string {
     lines[3] = lines[3].slice(0, 12) + '  1' + lines[3].slice(15);
     return lines.join('\n');
   }
-  if (/M {2}V30 COUNTS/.test(molblock) && !/STE(RAC|REL)/.test(molblock)) {
-    return molblock.replace(/^(M {2}V30 COUNTS +\d+ +\d+ +\d+ +\d+) +\d+/m, '$1 1');
+  // (any spaces after "M  V30", as some writers put more)
+  if (/M {2}V30 +COUNTS/.test(molblock) && !/STE(RAC|REL)/.test(molblock)) {
+    return molblock.replace(/^(M {2}V30 +COUNTS +\d+ +\d+ +\d+ +\d+) +\d+/m, '$1 1');
   }
   return molblock;
 }

@@ -16,7 +16,7 @@ import {
 import type { Library } from '../library/library-store';
 import type { Contents } from '../model';
 import { ask } from './ask';
-import { molfileToSave, molNoteSentences } from '../io/chem-formats';
+import { molfileToSave, molNoteSentences, type MolNoteSource } from '../io/chem-formats';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
 
@@ -46,6 +46,8 @@ export interface StructureIn {
   name?: string;
   /** Its CAS RN, when it came from one. */
   cas?: string;
+  /** Molfile export details for any notes shown when added to the library (not stored). */
+  molSource?: MolNoteSource;
 }
 
 export interface CompoundLibraryHost {
@@ -54,8 +56,8 @@ export interface CompoundLibraryHost {
   selected(): Promise<StructureIn[] | string>;
   /** Every structure with a compound number in the file showing; a string says why there are none. */
   numbered(): Promise<StructureIn[] | string>;
-  /** A structure from a name or SMILES (with the name as its name, when it was one). */
-  fromText(text: string): Promise<StructureIn | { error: string }>;
+  /** A structure from a name or SMILES (with the name as its name, when it was one). `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
+  fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
   /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed). */
   fromMolfiles(molfiles: string[], notes?: string[]): Promise<(StructureIn | null)[]>;
   /** Put a compound into the file showing (with its number under it on a drawing or slide). Returns a message, or '' when done. */
@@ -102,9 +104,11 @@ export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.
  * Add structures to the library: one already there (the same structure) is left as it is, but
  * takes the number or name given when it had none. Gives what was added and what was there.
  */
-export function addStructures(lib: LibraryData, list: StructureIn[], from: string, now = Date.now()): { lib: LibraryData; added: LibCompound[]; known: LibCompound[] } {
+export function addStructures(lib: LibraryData, list: StructureIn[], from: string, now = Date.now()): { lib: LibraryData; added: LibCompound[]; known: LibCompound[]; addedFrom: StructureIn[] } {
   const compounds = lib.compounds.slice();
   const added: LibCompound[] = [], known: LibCompound[] = [];
+  // (the structures given that were added, in the same order: what their molfiles couldn't hold is said, not the others')
+  const addedFrom: StructureIn[] = [];
   let filled = false;
   // (looked up by SMILES and id once for the whole list: an SD file of thousands of records is not
   // read once for each record; the first compound with a SMILES, as compoundBySmiles finds it)
@@ -128,8 +132,9 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
     at.set(s.smiles, compounds.length);
     compounds.push(c);
     added.push(c);
+    addedFrom.push(s);
   }
-  return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known };
+  return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known, addedFrom };
 }
 
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
@@ -470,9 +475,10 @@ export class CompoundLibraryWindow {
     this.reveal(this.selected);
     this.fill();
     const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
+    const allNotes = [...molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...notes];
     this.host.flash([r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
-      : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, ...notes].join(' '), notes.length ? 12000 : 7000);
+      : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, ...allNotes].join(' '), allNotes.length ? 12000 : 7000);
     return r;
   }
 
@@ -499,7 +505,8 @@ export class CompoundLibraryWindow {
     if (!got?.text.trim()) return;
     const s = await this.host.fromText(got.text);
     if ('error' in s) { this.host.flash(s.error, 8000); return; }
-    this.keep([{ ...s, label: got.label.trim() || undefined }], '');
+    const { notes = [], ...structure } = s;
+    this.keep([{ ...structure, label: got.label.trim() || undefined }], '', notes);
   }
 
   private async findDrawn(): Promise<void> {

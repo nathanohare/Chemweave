@@ -465,7 +465,8 @@ describe('A table cell structure whose id was reused', () => {
 describe('Turning off Show Carbon', () => {
   it('also clears the file\'s other carbon label setting, so it stays off when the file is opened again', () => {
     const file = '<?xml version="1.0" encoding="UTF-8" ?><CDXML LineWidth="0.6"><page id="1" BoundingBox="0 0 300 300"><fragment id="2">'
-      + '<n id="3" p="10 10" ShowNonTerminalCarbonLabels="yes"/><n id="4" p="30 10"/><b id="5" B="3" E="4"/></fragment></page></CDXML>';
+      // (both settings, as Chemweave writes Show Carbon: each counts only for its kind of carbon, and this one ends a chain; review of #1026)
+      + '<n id="3" p="10 10" ShowTerminalCarbonLabels="yes" ShowNonTerminalCarbonLabels="yes"/><n id="4" p="30 10"/><b id="5" B="3" E="4"/></fragment></page></CDXML>';
     const doc = readCdxml(file).doc;
     const atom = [...doc.atoms.values()].find((a) => a.showCarbon)!;
     expect(atom).toBeDefined();

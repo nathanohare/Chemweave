@@ -31,7 +31,7 @@ export interface SiSchemeHost {
   label(ref: string): string;
   mentionable(): { id: string; label: string; text: string }[];
   contentsOf(mol: string): Contents | null;
-  molfileOf(c: Contents): { molblock: string | null; problem?: string };
+  molfileOf(c: Contents): { molblock: string | null; problem?: string; notes?: string[] };
   pictureOf(mol: string): string | null;
   /** A drawing as SVG markup (its size in points). */
   drawingSvg(c: Contents): string | null;
@@ -249,6 +249,7 @@ export class SiSchemePage {
       const rb = new SiRichBox(st[which], {
         label: (ref) => (ref.startsWith(STRUCT) ? '[structure]' : this.host.label(ref)),
         mentionable: () => this.host.mentionable(),
+        refused: (m) => this.host.flash(m),
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
         changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); }),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');
@@ -404,7 +405,7 @@ export class SiSchemePage {
           if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
           const m = this.host.molfileOf(got);
           if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-          void this.act('Draw Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!c);
+          void this.act('Draw Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!c).then((ok) => { if (ok && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
         });
         return;
       }
@@ -416,7 +417,7 @@ export class SiSchemePage {
         if (got.kind !== 'drawing') { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first.'); return; }
         const m = this.host.molfileOf(got.doc.contents());
         if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.'); return; }
-        await this.act('Paste Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!E.boxCompound(k, b));
+        if (await this.act('Paste Structure', () => E.setBoxStructure(p, k, str(b.id), m.molblock!), !!E.boxCompound(k, b)) && m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
         return;
       }
       case 'add-start': {
@@ -520,6 +521,7 @@ export class SiSchemePage {
               try { await E.setConditions(p, k, where.step, where.which, text); } catch (e) { into.unsaved(); throw e; }
             });
             await this.drawPreview();
+            if (m.notes?.length) this.host.flash(m.notes.join(' '), 8000);
           })().catch((e) => this.host.flash(`The structure could not be added: ${e instanceof Error ? e.message : String(e)}`));
         });
         return;

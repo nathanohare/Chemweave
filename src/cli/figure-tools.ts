@@ -150,7 +150,7 @@ export function samplerArg(v: unknown): Sampler {
  * sampler's sections in a file of its own as well; with `cdx`, each file as CDX beside it. Every
  * file is checked first, so a file there (without `overwrite`) stops the run before any is written.
  */
-export async function writeSamplers(dir: string, o: { which: Sampler; split?: boolean; cdx?: boolean; overwrite: boolean }): Promise<string[]> {
+export async function writeSamplers(dir: string, o: { which: Sampler; split?: boolean; cdx?: boolean; overwrite: boolean; notes?: string[] }): Promise<string[]> {
   installDom();
   // what is written: each file's name and how its CDXML is made
   const files: { stem: string; xml: () => Promise<string> }[] = [];
@@ -198,7 +198,11 @@ export async function writeSamplers(dir: string, o: { which: Sampler; split?: bo
   for (const f of files) {
     const xml = await f.xml();
     await put(`${f.stem}.cdxml`, xml);
-    if (o.cdx) await put(`${f.stem}.cdx`, cdxmlToCdx(xml));
+    if (o.cdx) {
+      const told: string[] = [];
+      await put(`${f.stem}.cdx`, cdxmlToCdx(xml, told));
+      if (o.notes) for (const n of told) { const line = `${f.stem}.cdx: ${n}`; if (!o.notes.includes(line)) o.notes.push(line); }
+    }
   }
   return wrote;
 }
@@ -387,8 +391,9 @@ export const FIGURE_TOOLS: FigureTool[] = [
     },
     async run(args) {
       const dir = resolve(str(args, 'output_dir'));
-      const wrote = await writeSamplers(dir, { which: samplerArg(args.which), split: args.split === true, cdx: args.cdx === true, overwrite: args.overwrite === true });
-      return `Wrote ${wrote.length} file${wrote.length === 1 ? '' : 's'} in ${dir}:\n${wrote.map((w) => `- ${w.split(/[\\/]/).pop()}`).join('\n')}`;
+      const notes: string[] = [];
+      const wrote = await writeSamplers(dir, { which: samplerArg(args.which), split: args.split === true, cdx: args.cdx === true, overwrite: args.overwrite === true, notes });
+      return `Wrote ${wrote.length} file${wrote.length === 1 ? '' : 's'} in ${dir}:\n${wrote.map((w) => `- ${w.split(/[\\/]/).pop()}`).join('\n')}${notes.length ? `\nNotes:\n${notes.map((n) => `- ${n}`).join('\n')}` : ''}`;
     },
   },
 ];
@@ -593,8 +598,10 @@ export async function runFigureCommand(command: string, rest: string[], v: Figur
         if (!dir) return usage('Give the folder to write into with --out-dir.');
         let which: Sampler;
         try { which = samplerArg(v.which); } catch { return usage('--which is all, cdxml or figures.'); }
-        const wrote = await writeSamplers(resolve(dir), { which, split: !!v.split, cdx: !!v.cdx, overwrite: !!v.force });
+        const notes: string[] = [];
+        const wrote = await writeSamplers(resolve(dir), { which, split: !!v.split, cdx: !!v.cdx, overwrite: !!v.force, notes });
         for (const w of wrote) log(`Wrote ${w}`);
+        for (const n of notes) log(`Note: ${n}`);
         return 0;
       }
     }

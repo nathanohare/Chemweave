@@ -220,10 +220,11 @@ export function circleRing(doc: Doc, ring: number[]): void {
 /**
  * Put alternating single and double bonds back in circled rings among these bonds (all, when
  * empty). A carbon with room for a double bond gets one; N, O, S and charged atoms may go
- * without (pyrrole NH, furan O). Returns how many rings
- * changed, or −1 when no such pattern exists.
+ * without (pyrrole NH, furan O). Each ring system is done on its own: one with no pattern keeps
+ * its circles (counted in `failed.rings`). Returns how many rings changed, or −1 when no ring
+ * system has such a pattern.
  */
-export function kekulize(doc: Doc, bonds: Iterable<number>): number {
+export function kekulize(doc: Doc, bonds: Iterable<number>, failed?: { rings: number }): number {
   const rings = ringsAmong(doc, bonds, 8, circledBond);
   if (!rings.length) return 0;
   // all circled bonds joined to these rings (a fused system has to be done as one)
@@ -238,8 +239,35 @@ export function kekulize(doc: Doc, bonds: Iterable<number>): number {
   }
   // (strict: an atom takes a double bond only when it has room for one, so a neutral ring O is
   // never left trivalent)
-  const chosen = kekuleDoubles(doc, todo, true);
-  if (!chosen) return -1;
+  // Each ring system on its own, as the structure reader does: a system with no pattern keeps its
+  // circles, and the others still get their double bonds.
+  const sysOf = new Map<number, number>();
+  const systems: Set<number>[] = [];
+  for (const start of todo) {
+    if (sysOf.has(start)) continue;
+    const sys = new Set<number>([start]);
+    sysOf.set(start, systems.length);
+    const queue = [start];
+    while (queue.length) {
+      const b = doc.bonds.get(queue.pop()!)!;
+      for (const a of [b.a1, b.a2]) for (const n of doc.adj.get(a) ?? []) {
+        if (todo.has(n) && !sysOf.has(n)) { sysOf.set(n, systems.length); sys.add(n); queue.push(n); }
+      }
+    }
+    systems.push(sys);
+  }
+  const chosen = new Set<number>();
+  const done = new Set<number>();
+  for (const sys of systems) {
+    const d = kekuleDoubles(doc, sys, true);
+    if (!d) continue;
+    for (const id of sys) done.add(id);
+    for (const id of d) chosen.add(id);
+  }
+  const changed = rings.filter((r) => ringBonds(doc, r).every((id) => done.has(id))).length;
+  if (failed) failed.rings = rings.length - changed;
+  if (!done.size) return -1;
+  for (const id of [...todo]) if (!done.has(id)) todo.delete(id);
   const paired = new Set([...chosen].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }));
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
   for (const id of todo) doc.updateBond(id, { order: chosen.has(id) ? 2 : 1, circle: undefined });
@@ -248,7 +276,7 @@ export function kekulize(doc: Doc, bonds: Iterable<number>): number {
     const a = doc.atoms.get(id)!;
     if (a.ringH === 'circle' && a.label === SYMBOLS[a.z] + 'H' && !paired.has(id) && implicitHydrogens(a.z, doc.valenceSum(id), a.charge) === 1) doc.updateAtom(id, { label: null });
   }
-  return rings.length;
+  return changed;
 }
 
 /**

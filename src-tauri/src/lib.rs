@@ -282,8 +282,15 @@ fn percent_decode(s: &str) -> Result<String, String> {
 /// The temporary file's name is its own for each save (saves run on several threads now, and two to
 /// one path must not write the same file).
 fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
+    write_bytes_checked(path, bytes, cfg!(windows))
+}
+
+fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(1);
+    if refuse_devices && windows_device_path(path) {
+        return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
+    }
     let target = PathBuf::from(path);
     let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
@@ -297,11 +304,13 @@ fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
         })
 }
 
-/// The temporary file a save writes first: next to the target, named for this run of the app and save.
+/// The temporary file a save writes first: next to the target, under a hidden name of this app's
+/// own (".~saving.<name>.<process>-<n>.saving"), so it never looks like a file of the person's.
 fn temp_beside(target: &std::path::Path, n: u32) -> PathBuf {
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(format!(".{}-{n}.saving", std::process::id()));
-    PathBuf::from(tmp)
+    let mut name = std::ffi::OsString::from(".~saving.");
+    name.push(target.file_name().unwrap_or_default());
+    name.push(format!(".{}-{n}.saving", std::process::id()));
+    target.with_file_name(name)
 }
 
 /// The person's settings file (key map and preferences): settings.json in the app's
@@ -698,6 +707,7 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.parent(), target.parent());
         assert!(a.to_string_lossy().ends_with(".saving"));
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with(".~saving."));
         // two saves at once to one file both land, whole, and leave nothing behind
         let dir = std::env::temp_dir().join(format!("ci-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -751,6 +761,14 @@ mod tests {
         assert_eq!(percent_decode("C%3A%5CUsers%5Cn%C3%BC%5CTalk%201.pptx").unwrap(), "C:\\Users\\nü\\Talk 1.pptx");
         assert_eq!(percent_decode("plain.pptx").unwrap(), "plain.pptx");
         assert!(percent_decode("bad%zz").is_err());
+    }
+
+    #[test]
+    fn refuses_writing_to_windows_device_paths() {
+        for p in ["CON", r"C:\Users\jdoe\NUL.txt", r"\\.\pipe\x", r"C:\x\CLOCK$", "COM1:"] {
+            let e = super::write_bytes_checked(p, b"x", true).unwrap_err();
+            assert!(e.contains("not an ordinary file"), "{p}: {e}");
+        }
     }
 }
 
@@ -968,11 +986,13 @@ pub fn run() {
             folders::list_folder,
             folders::make_folder,
             folders::si_move,
+            folders::si_copy_kept_hidden,
             folders::si_remove_lock,
             folders::si_list_dir,
             si_file::si_unpack,
             si_file::si_new_working,
             si_file::si_pack,
+            si_file::si_pack_cancel,
             si_file::si_discard_working,
             si_file::si_list_working,
             folders::si_remove_trash,

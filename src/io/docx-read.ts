@@ -141,6 +141,7 @@ const WARN = {
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
   boxes: 'Some Word shapes came in as boxes.',
+  upright: 'Some shapes in a rotated or flipped Word group came in upright and unflipped.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
   chartCut: 'Some charts have more data than can be kept here, so some of their numbers were left out.',
   vmerge: 'Table cells merged down a column were split (merging across a row is kept).',
@@ -451,6 +452,13 @@ class DocxReader {
     this.firstHf = hf;
     this.blocks(kids(body));
     // (comments on a point in empty paragraphs, with no text anywhere to put them on)
+    // (in a document of empty paragraphs only: on the first paragraph's mark, its break, as a comment on just that break)
+    if (this.cmtNext.length && this.out.length > 1 && this.out.every((p) => !p.runs.length && !p.table)) {
+      const first = this.out[0];
+      first.mark = { ...first.mark, cmt: cmtString([...new Set([...cmtIds(first.mark.cmt), ...this.cmtNext])]) };
+      for (const id of this.cmtNext) this.cmtCarried.add(id);
+      this.cmtNext = [];
+    }
     if (this.cmtNext.length) { this.warn('cmtLost'); this.cmtNext = []; }
     this.trackedOthers(root);
     this.resolveRefs();
@@ -772,7 +780,9 @@ class DocxReader {
           break;
         }
         case 'shd': {
-          const fill = this.a(c, 'fill');
+          // (w:val nil or none: no shading at all, whatever its fill says)
+          const val = this.a(c);
+          const fill = val === 'nil' || val === 'none' ? undefined : this.a(c, 'fill');
           out.shade = fill && /^[0-9a-f]{6}$/i.test(fill) ? `#${fill.toLowerCase()}` : null;
           break;
         }
@@ -891,6 +901,21 @@ class DocxReader {
       list.unshift(s);
     }
     return { p: mergeP(...list.map((s) => s.p)), r: mergeR(...list.map((s) => s.r)) };
+  }
+
+  /** Whether a paragraph style's chain (or lower/upper layers, up to any explicit `fill="auto"` reset) gives a non-white paragraph shading. */
+  private styleHasShade(id: string | undefined, lower?: PProps, upper?: PProps): boolean {
+    if (upper?.shade === null) return false;
+    if (upper?.shade && upper.shade !== '#ffffff') return true;
+    const seen = new Set<string>();
+    for (let s = id ? this.wstyles.get(`paragraph:${id}`) : undefined; s && !seen.has(s.id); s = s.basedOn ? this.wstyles.get(`paragraph:${s.basedOn}`) : undefined) {
+      seen.add(s.id);
+      if (s.p.shade === null) return false;
+      if (s.p.shade && s.p.shade !== '#ffffff') return true;
+    }
+    if (lower?.shade === null) return false;
+    if (lower?.shade && lower.shade !== '#ffffff') return true;
+    return !!this.docDefaults.p.shade && this.docDefaults.p.shade !== '#ffffff';
   }
 
   /** Character styles kept as styles here, met in the text. */
@@ -1660,6 +1685,8 @@ class DocxReader {
 
   /** What the style of the table whose cell is being read gives its paragraphs (null outside a cell). */
   private cellLook: CellLook | null = null;
+  /** Reading a table cell with a color under its paragraphs (its own fill, or its table style's). */
+  private cellShaded = false;
 
   /** A paragraph's own properties not read here, as written, by their place (KEPT_PPR; undefined: none). */
   private keptPPr(pPr: Element | null, framed = false): string | undefined {
@@ -1836,6 +1863,8 @@ class DocxReader {
     // a frame of paragraphs as this program writes them (ParaStyle.frame), in the body; others are kept as Word had them
     const fr = kid(pPr, 'framePr');
     const frame = !this.capture && !this.cellLook && inBody(el) ? frameOf(fr, (n) => this.a(fr, n)) : undefined;
+    // (white shading kept only over a color it covers: a shaded cell's, or its style's; worked out only for white)
+    const underShade = p.shade === '#ffffff' && (this.cellShaded || this.styleHasShade(style, this.cellLook?.p, level?.p));
     const ps: ParaStyle = {
       style: ours === 'Normal' ? undefined : ours,
       align: p.align && p.align !== 'left' ? p.align : this.displayMath && !p.align ? 'center' : undefined,
@@ -1846,7 +1875,7 @@ class DocxReader {
       keepLines: p.keepLines || undefined, noWidow: p.widow === false || undefined, rtl: p.bidi || undefined,
       pageBreak: p.pageBreak, section: brk, list, level: list ? ilvl : undefined, noLineNumbers: p.noLineNumbers, noHyphen: p.noHyphen || undefined,
       tabs: finalTabs(p), scheme, bullet,
-      border: cleanBorders(p.border), shade: p.shade && p.shade !== '#ffffff' ? p.shade : undefined,
+      border: cleanBorders(p.border), shade: p.shade && (p.shade !== '#ffffff' || underShade) ? p.shade : undefined,
       wpx: this.keptPPr(pPr, !!frame),
       clear: this.clearNext || undefined,
       frame,
@@ -3125,10 +3154,19 @@ class DocxReader {
       const float = place(look);
       const { runs, paras, cmtLeft } = this.boxText(content, true);
       let geo = this.shapeGeo(spPr, name);
-      // a shape of its own geometry (one outline, not turned): that outline
-      if (!geo && kid(spPr, 'custGeom') && !Number(kid(spPr, 'xfrm')?.getAttribute('rot')) && !groupTurn?.rot) {
-        const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
+      // a shape of its own geometry (one outline, not turned): that outline, flipped with its group, and
+      // turned with it when the group's turn leaves the box as it is (half turns); a box can't be turned
+      // by a quarter or less, so the outline then stays upright in it, and that is said
+      const sideways = upright(groupTurn);
+      // (a preset shape that points a way, an arrow or a triangle, in a turned or flipped group: it can't turn here)
+      // (and any box in a group turned other than by half turns: it stays upright)
+      if (sideways || (geo && looksTurned(groupTurn, geo))) this.warn('upright');
+      if (!geo && kid(spPr, 'custGeom')) {
+        // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)
+        const own = !!Number(kid(spPr, 'xfrm')?.getAttribute('rot'));
+        const paths = own ? null : wordShapePaths(spPr, shown.w, shown.h, emu, sideways ? { ...groupTurn, rot: 0 } : groupTurn);
         if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
+        else this.warn('boxes');
       }
       // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
       // the middle when Word has it there, rather than the box shrinking to its text
@@ -3151,6 +3189,8 @@ class DocxReader {
     const grad = gradOf(kid(spPr, 'gradFill'));
     const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
     const float = place(look);
+    // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
+    if (upright(groupTurn) || looksTurned(groupTurn, bareGeo)) this.warn('upright');
     this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
     return true;
   }
@@ -3268,28 +3308,32 @@ class DocxReader {
       if (fx) fl.effect = fx;
       if (rh !== null) this.stack.push({ fl, rh });
       const pr = kid(pic, 'nvPicPr', 'cNvPr');
+      const pane = this.paneOf(pr, box);
+      if (pane.name) fl.name = pane.name;
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
-      this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
+      const name = this.model?.floats?.[Number(pr?.getAttribute('id'))]?.was ?? pr?.getAttribute('name') ?? '';
+      this.wordPicture(pic, name, descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
     }
     let left = false;
     for (const found of pics.shapes) {
-      const { sp, w, h } = found;
-      let { x, y } = found;
+      const { sp, x, y, w, h } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
+      // where it goes in the group, in points (worked out in points, so a group with no height or width, all its
+      // connectors in a line, still puts each where its turn has it)
+      let at = { x: x * kx, y: y * ky };
       // (its middle moved where the group's turn and flips put it, as a picture's above; its outline turned with it in wordShape)
       if (turned) {
         let dx = (x + w / 2) * kx - shown.w / 2, dy = (y + h / 2) * ky - shown.h / 2;
         if (gt.flipH) dx = -dx;
         if (gt.flipV) dy = -dy;
         const cx = shown.w / 2 + dx * Math.cos(a) - dy * Math.sin(a), cy = shown.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
-        x = kx > 0 ? (cx - (w * kx) / 2) / kx : x;
-        y = ky > 0 ? (cy - (h * ky) / 2) / ky : y;
+        at = { x: cx - (w * kx) / 2, y: cy - (h * ky) / 2 };
       }
       // (a straight line or connector may have no width or no height: read as a line still)
       if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; continue; }
       const place = (look: FigureLook | null): Float => {
         const [pl, pt] = lookExtent(look ?? undefined);
-        const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
+        const fl: Float = { ...base, x: round(base.x + at.x - pl), y: round(base.y + at.y - pt), group: g };
         delete fl.name;
         delete fl.effect;
         delete fl.align;
@@ -3797,7 +3841,9 @@ class DocxReader {
     const style = this.a(kid(tblPr, 'tblStyle'));
     const styleId = style ? this.tableStyleOf(style) : null;
     // (a style that only draws lines, such as Table Grid, picks out no parts)
-    const linesOnly = !!styleId && !styleIsRich(this.tableStyles[styleId] ?? builtInStyle(styleId)!);
+    const styleDef = styleId ? (this.tableStyles[styleId] ?? builtInStyle(styleId)) : undefined;
+    const linesOnly = !!styleDef && !styleIsRich(styleDef);
+    const styleShades = !!styleDef && Object.values(styleDef.parts).some((p) => !!p?.fill && p.fill.toLowerCase() !== '#ffffff');
     // what the table's style (or Word's default one) gives its cells' paragraphs
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
@@ -3829,9 +3875,12 @@ class DocxReader {
           const outerRoom = this.cellRoom;
           if (room && room > 0) this.cellRoom = room;
           let cell: TableCell;
-          try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; }
           const fill = this.a(kid(tcPr, 'shd'), 'fill');
-          if (fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff') cell.fill = `#${fill.toLowerCase()}`;
+          // (a cell with a color under its paragraphs, its own or its table style's: white paragraph shading in it shows)
+          const outerShaded = this.cellShaded;
+          this.cellShaded = outerShaded || styleShades || (!!fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff');
+          try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
+          if (fill && /^[0-9a-f]{6}$/i.test(fill) && (fill.toLowerCase() !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${fill.toLowerCase()}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
           const mar = readMargins(kid(tcPr, 'tcMar'), this.a.bind(this));
@@ -4406,7 +4455,7 @@ class DocxReader {
       indent: round(p.left ?? 0), firstLine: round(p.first ?? 0), keepNext: !!p.keepNext,
       ...(p.keepLines ? { keepLines: true } : {}), ...(p.widow === false ? { noWidow: true } : {}), ...(p.bidi ? { rtl: true } : {}),
       // its lines and shading
-      ...(cleanBorders(p.border) ? { border: cleanBorders(p.border) } : {}), ...(p.shade && p.shade !== '#ffffff' ? { shade: p.shade } : {}),
+      ...(cleanBorders(p.border) ? { border: cleanBorders(p.border) } : {}), ...(p.shade && (p.shade !== '#ffffff' || this.styleHasShade(wordId)) ? { shade: p.shade } : {}),
       next: next && next !== ours ? next : ours === 'Normal' ? undefined : dflt?.next,
       ...(parent && parent !== 'Normal' && parent !== ours && ours !== 'Normal' ? { basedOn: parent } : {}),
       ...(numId && /^\d+$/.test(numId) && numId !== '0' && ours !== 'Normal' ? { wnum: { num: numId, ...(ilvl >= 0 && ilvl <= 8 ? { ilvl } : {}) } } : {}),
@@ -4625,6 +4674,32 @@ function vmlSize(style: string): { w: number; h: number } {
 
 /** How a picture or drawing is turned (degrees clockwise, 0 to 360) and flipped: as an object keeps it. */
 type Turn = { rot?: number; flipH?: boolean; flipV?: boolean };
+
+/** Preset shapes that look the same flipped left to right. */
+const SAME_FLIPPED_H = new Set(['rect', 'roundRect', 'ellipse', 'triangle', 'diamond', 'trapezoid', 'pentagon', 'hexagon', 'octagon', 'star5', 'plus', 'can', 'heart',
+  'upArrow', 'downArrow', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcDatabase', 'fcConnector', 'fcMerge',
+  'labRbf', 'labRbf3', 'labErlenmeyer', 'labVial', 'labTestTube', 'labStirPlate', 'labBath']);
+/** Preset shapes that look the same flipped top to bottom. */
+const SAME_FLIPPED_V = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'hexagon', 'octagon', 'plus', 'leftArrow', 'rightArrow', 'leftRightArrow', 'chevron', 'homePlate', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcConnector']);
+/** Preset shapes that look the same turned half way round. */
+const SAME_HALF_TURNED = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'parallelogram', 'hexagon', 'octagon', 'plus', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcData', 'fcPredefined', 'fcPreparation', 'fcConnector']);
+
+/**
+ * Whether a preset shape `geo` in a group with turn and flips `t` would look different turned and flipped with it, which it
+ * can't be here: the turn and flips taken together (a half turn is both flips), so two that undo each other change nothing.
+ */
+function looksTurned(t: Turn | undefined, geo: string): boolean {
+  if (!t) return false;
+  const half = !!t.rot && Math.abs((((t.rot % 360) + 360) % 360) - 180) < 0.01;
+  const h = !!t.flipH !== half, v = !!t.flipV !== half;
+  if (h && v) return !SAME_HALF_TURNED.has(geo);
+  return (h && !SAME_FLIPPED_H.has(geo)) || (v && !SAME_FLIPPED_V.has(geo));
+}
+
+/** A Word group's turn that a box in it can't take (anything but whole half turns): the box stays upright. */
+function upright(t: Turn | undefined): boolean {
+  return !!t?.rot && Math.abs(((t.rot % 180) + 180) % 180) > 0.01 && Math.abs((((t.rot % 180) + 180) % 180) - 180) > 0.01;
+}
 
 function turnOf(deg: number, flipH: boolean, flipV: boolean): Turn {
   const rot = round(((deg % 360) + 360) % 360);

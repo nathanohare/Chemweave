@@ -1077,8 +1077,8 @@ export function parseSmiles(smi: string): MiniGraph {
 /**
  * The bonds of a small graph with aromatic (1.5) bonds written as alternating single and
  * double bonds, as ChemDraw draws them. ChemDraw ranks groups for R/S with these, so a phenyl
- * written with 1.5 bonds can flip a stereo label. Aromatic bonds stay 1.5 if no alternating
- * pattern fits.
+ * written with 1.5 bonds can flip a stereo label. Each ring system is done on its own: the
+ * aromatic bonds of a system that no alternating pattern fits stay 1.5.
  */
 export function kekulize(g: MiniGraph): MiniBond[] {
   const arom = g.bonds.map((b, i) => (b.order === 1.5 ? i : -1)).filter((i) => i >= 0);
@@ -1101,9 +1101,26 @@ export function kekulize(g: MiniGraph): MiniBond[] {
     const n = degree[i] + (a.hCount ?? 0);
     return a.charge === 1 ? n === 3 : a.charge === 0 && !a.hCount && n < 3;
   };
-  const atoms = [...new Set(arom.flatMap((i) => [g.bonds[i].a, g.bonds[i].b]))].filter(needs);
-  const needed = new Set(atoms);
+  const all = [...new Set(arom.flatMap((i) => [g.bonds[i].a, g.bonds[i].b]))];
+  const needed = new Set(all.filter(needs));
+  // Each ring system (atoms joined by aromatic bonds) on its own, as the structure reader does: a
+  // system with no pattern keeps its 1.5 bonds, and the others still get theirs.
+  const aromAdj = new Map<number, number[]>();
+  for (const bi of arom) for (const [x, y] of [[g.bonds[bi].a, g.bonds[bi].b], [g.bonds[bi].b, g.bonds[bi].a]]) { const l = aromAdj.get(x) ?? []; l.push(y); aromAdj.set(x, l); }
+  const sysOf = new Map<number, number>();
+  let systems = 0;
+  for (const start of all) {
+    if (sysOf.has(start)) continue;
+    const queue = [start];
+    sysOf.set(start, systems);
+    while (queue.length) {
+      for (const y of aromAdj.get(queue.pop()!) ?? []) if (!sysOf.has(y)) { sysOf.set(y, systems); queue.push(y); }
+    }
+    systems++;
+  }
   const mate = new Map<number, number>(); // atom → bond index of its double bond
+  const failedSys = new Set<number>();
+  let atoms: number[] = [];
   // (a search with a limit: a ring system with no Kekulé structure, in a nickname of the person's
   // own, would otherwise try every way round each ring before it, which takes for ever)
   let steps = 0;
@@ -1124,9 +1141,16 @@ export function kekulize(g: MiniGraph): MiniBond[] {
     }
     return false;
   };
-  if (!solve(0)) return g.bonds;
+  for (let k = 0; k < systems; k++) {
+    atoms = [...needed].filter((x) => sysOf.get(x) === k);
+    steps = 0;
+    if (solve(0)) continue;
+    failedSys.add(k);
+    for (const x of atoms) mate.delete(x);
+  }
+  if (failedSys.size === systems) return g.bonds;
   const doubles = new Set(mate.values());
-  return g.bonds.map((b, i) => (b.order === 1.5 ? { ...b, order: doubles.has(i) ? 2 : 1 } : b));
+  return g.bonds.map((b, i) => (b.order === 1.5 && !failedSys.has(sysOf.get(b.a)!) ? { ...b, order: doubles.has(i) ? 2 : 1 } : b));
 }
 
 /** For each bond, whether it is in a ring (not a bridge), by one iterative depth-first search. */
@@ -2159,6 +2183,18 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): { g: M
 }
 
 /**
+ * Whether a label's group `g` (kept from a file, or a nickname's) is its text read as written
+ * (`written`, from labelGraph), atom for atom: same elements, dummies, hydrogens where the group
+ * fixes them, and bonds. Then a bond meeting another character of the label joins that atom; else
+ * every bond joins the first. The molfile writer and Contract Label both ask this.
+ */
+export function readAsWritten(written: MiniGraph | null, g: MiniGraph): boolean {
+  return !!written && written.atoms.length === g.atoms.length && written.bonds.length === g.bonds.length
+    && written.atoms.every((wa, k) => wa.z === g.atoms[k].z && (g.atoms[k].hCount === undefined || (wa.hCount ?? 0) === g.atoms[k].hCount) && !!wa.dummy === !!g.atoms[k].dummy)
+    && written.bonds.every((wb, k) => wb.a === g.bonds[k].a && wb.b === g.bonds[k].b && wb.order === g.bonds[k].order);
+}
+
+/**
  * Atoms and bonds that a text label stands for, with index 0 bonded to the structure.
  * Whole-label abbreviations (CO2Me, NO2) are looked up first; otherwise the label is read as
  * a condensed formula: OMe → O–CH3, NHBoc → N–Boc, CH2OH → C–O, CONH2 → C(=O)–N,
@@ -2182,33 +2218,109 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  * Which atom of the label's graph (labelGraph(label, ext)) character `at` of the label stands for:
  * the C of the second CH2 in CH2CH2 for a bond that meets that character (ChemDraw's BeginAttach and
  * EndAttach). A hydrogen's character is its atom's (the one before it, or after it for a leading H).
- * Only for a label read as written, one element token for each atom (CH2CH2, CH=CHCH3, OCH2O);
- * null for anything else (abbreviations, bracketed groups, a label read backwards), where the
- * caller keeps the label's first atom.
+ * Only for a label read as written: its element tokens, a count written out as that many atoms
+ * (CF3's three F) and a bracketed run as that many copies ((CH2)2NH2, CH(CH3)2), give the graph's
+ * atoms in order, each with the hydrogens written after it (the N of (CH2)2NH2).
+ * Null for a character in a repeated run (which copy of (CH2)3 it means can't be told), in a
+ * counted element (which of CF3's three F, or of a carboxylate's O2, can't be told either) and for
+ * anything else (abbreviations, rings such as C6H5, a label read backwards), where the caller
+ * keeps the label's first atom. `takes`: the valence the bond takes (0 for a dative bond); an atom
+ * with no room for it is no answer either.
  */
-export function labelAtomAt(label: string, ext: number, at: number): number | null {
+export function labelAtomAt(label: string, ext: number, at: number, takes = 1): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
-  const toks = tokenize(label);
-  if (toks.some((t) => t.kind !== 'el' && !(t.kind === 'other' && t.text in BOND_SIGNS))) return null;
-  const heavy: { tok: Token; h: number }[] = [];
-  for (const t of toks) {
-    if (t.kind !== 'el') continue;
-    if (t.text === 'H') { if (heavy.length) heavy[heavy.length - 1].h += t.count; continue; }
-    if (t.count !== 1) return null;
-    heavy.push({ tok: t, h: 0 });
-  }
+  // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
   const g = labelGraph(label, ext);
-  if (!g || g.atoms.length !== heavy.length || heavy.length < 2) return null;
-  // (read as written: each atom the element and hydrogens of its token, in order)
-  if (g.atoms.some((a, k) => a.z !== elementNumber(heavy[k].tok.text) || (a.hCount ?? 0) !== heavy[k].h)) return null;
+  if (!g || g.atoms.length < 2) return null;
+  const cap = g.atoms.length;
+  const toks = tokenize(label);
+  // the atoms the text spells out, in order (element and hydrogens), and the atom each token is
+  type Spelled = { z: number; h: number };
+  const atomOf = new Map<Token, Spelled>();
+  const AMBIGUOUS: Spelled = { z: -1, h: 0 };
+  const runs: Spelled[][] = [[]];
+  // (the tokens of each run: those in a run repeated, (CH2)3, stand for no one copy, so for none)
+  const runToks: Token[][] = [[]];
+  let leadingH = 0;
+  for (const t of toks) {
+    const run = runs[runs.length - 1];
+    if (t.kind === 'other') {
+      if (t.text in BOND_SIGNS) continue;
+      if (t.text === '(') { runs.push([]); runToks.push([]); continue; }
+      if (t.text !== ')' || runs.length < 2 || t.charge) return null;
+      const inner = runs.pop()!;
+      const innerToks = runToks.pop()!;
+      if (!inner.length) return null;
+      for (const it of innerToks) runToks[runToks.length - 1].push(it);
+      if (t.count > 1) for (const it of innerToks) atomOf.set(it, AMBIGUOUS);
+      const outer = runs[runs.length - 1];
+      if (outer.length + inner.length * Math.max(1, t.count) > cap) return null;
+      for (const x of inner) outer.push(x);
+      for (let c = 1; c < t.count; c++) for (const x of inner) outer.push({ ...x });
+      continue;
+    }
+    if (t.kind !== 'el') return null;
+    const z = elementNumber(t.text);
+    if (z === undefined) return null;
+    runToks[runToks.length - 1].push(t);
+    if (t.text === 'H') {
+      // (on the heavy atom written last in its run; a leading H, HN or HO, on the first atom)
+      const owner = run[run.length - 1];
+      if (owner) { owner.h += t.count; atomOf.set(t, owner); } else if (runs.length === 1) leadingH += t.count;
+      else return null;
+      continue;
+    }
+    if (run.length + Math.max(1, t.count) > cap) return null;
+    const made: Spelled[] = Array.from({ length: Math.max(1, t.count) }, (_, c) => ({ z, h: c === 0 && leadingH && !runs[0].length ? leadingH : 0 }));
+    if (made[0].h) leadingH = 0;
+    for (const x of made) run.push(x);
+    // (a counted element, the O2 of CO2 or the F3 of CF3, is no one atom either: its copies need not
+    // be alike, the C=O and C–O of a carboxylate)
+    atomOf.set(t, made.length > 1 ? AMBIGUOUS : made[0]);
+  }
+  if (runs.length !== 1 || leadingH) return null;
+  const spelled = runs[0];
+  for (const t of toks) if (t.kind === 'el' && t.text === 'H' && !atomOf.has(t)) atomOf.set(t, spelled[0]);
+  if (g.atoms.length !== spelled.length) return null;
+  // (read as written: each atom the element and hydrogens of its place in the text)
+  if (g.atoms.some((a, k) => a.z !== spelled[k].z || (a.hCount ?? 0) !== spelled[k].h)) return null;
   let hit = -1;
   for (let k = 0; k < toks.length; k++) if ((toks[k].at ?? 0) <= at) hit = k;
-  if (hit < 0) return null;
-  const t = toks[hit];
-  if (t.kind !== 'el') return null;
-  if (t.text !== 'H') return heavy.findIndex((x) => x.tok === t);
-  const before = heavy.filter((x) => (x.tok.at ?? 0) < (t.at ?? 0)).length;
-  return before ? before - 1 : 0;
+  if (hit < 0 || toks[hit].kind !== 'el') return null;
+  const target = atomOf.get(toks[hit]);
+  const k = target ? spelled.indexOf(target) : -1;
+  if (k < 0) return null;
+  // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
+  if (k > 0) {
+    const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
+    const max = maxValence(g.atoms[k].z, g.atoms[k].charge);
+    if (max !== undefined && used + takes > max) return null;
+  }
+  return k;
+}
+
+/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S have room for more bonds by maxValence, so a line to them stays their own bond.) */
+const FULL_DONORS = new Set([7, 8]);
+
+/**
+ * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the
+ * bond gives a metal that atom's lone pair. A single line from a metal to a later N or O that is full
+ * with the label's own bonds and hydrogens, the N of CH2NH2 or the O of CH2O, is the atom's lone pair
+ * given to the metal (Miessler, Inorganic Chemistry, 5th ed., ch. 9: amines and carbonyl O are
+ * σ-donors): it takes none of the label's valence, so the label is read without it (`ext` less one).
+ * `ext`: the label's valence with this bond; `takes`: the valence the bond takes (0 for a dative one);
+ * `toMetal`: the bond's other end is a metal and the label's own first atom isn't one (a metal-first
+ * label, CuNH2, joins a metal at its metal, as the molfile writer joins it).
+ */
+export function labelJoinAt(label: string, ext: number, at: number, takes: number, toMetal: boolean): { k: number | null; gives: boolean } {
+  if (toMetal && takes === 1 && ext >= 1) {
+    const d = labelAtomAt(label, ext - 1, at, 0);
+    if (d) {
+      const atom = labelGraph(label, ext - 1)?.atoms[d];
+      if (atom && FULL_DONORS.has(atom.z) && !atom.charge && labelAtomAt(label, ext - 1, at, 1) === null) return { k: d, gives: true };
+    }
+  }
+  return { k: labelAtomAt(label, ext, at, takes), gives: false };
 }
 
 const groupGraphs = new Map<string, MiniGraph>();

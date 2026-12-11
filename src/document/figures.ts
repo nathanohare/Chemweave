@@ -70,8 +70,15 @@ export class FigurePictures {
   takeLoadingSeen(): boolean {
     const seen = this.loadingSeen;
     this.loadingSeen = false;
+    if (seen) this.loadTick++;
     return seen;
   }
+
+  /**
+   * Counts the times takeLoadingSeen found a drawing recorded while its picture loaded: a document
+   * laid out at an earlier count, not showing then, is laid out again when it is shown (DocMode).
+   */
+  loadTick = 0;
 
   /**
    * Let every recording and bitmap go, so the drawings are recorded again: the icons arrived (a
