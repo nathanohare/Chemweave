@@ -15,11 +15,13 @@ import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneTo
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
+import { groupedIons, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
-import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
+import { recordPicture, pictureEmf, type Picture } from '../render/picture';
+import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles } from '../chem/reaction-io';
@@ -738,7 +740,13 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
     case 'cml': return chem(writeCmlFile(doc));
     case 'ket': return chem(writeKetFile(doc));
     case 'smi': return holds(await smilesLines(d.each ?? [d]));
-    case 'svg': return { data: pictureSvg(picture()), notes: [] };
+    case 'svg': {
+      // (a cropped picture would keep its cropped-away part in the file, under a clip anyone can take off, as
+      // svg.ts cropPicturesForSvg says; the command line can't read a picture's pixels to cut it down, so it is left out)
+      const p = picture();
+      const cut = await cropPicturesForSvg(p.items, async () => null);
+      return { data: itemsToSvg(cut.items, p.box), notes: cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png or pdf`] : [] };
+    }
     case 'png': {
       const want = png.dpi ?? 300;
       const r = await picturePng(picture(), png);
@@ -817,7 +825,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
     // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
-    const raw = x ? smilesMolfile(x.doc, x.ids) : smilesMolfile(doc, ids);
+    // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
+    const ions = groupedIons(doc, ids);
+    const species = ions.length ? placeSpecies(doc, ions) : undefined;
+    const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const at = new Map(raw.map.map((id, k) => [id, k]));

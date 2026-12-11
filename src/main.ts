@@ -4,6 +4,7 @@
 
 // every modal window keeps the title bar usable and opens on the screen, before any window opens
 import './ui/modal-guard';
+import { onWindowOpen } from './ui/window-open';
 // the developer tools' first look at every pointer and key event: before any other module, so before
 // any pointer or key handler the app registers (modal-guard, above, registers none; src/ui/dev-capture.ts)
 import { onFirst as devToolsFirst } from './ui/dev-capture';
@@ -907,7 +908,7 @@ const MAIN_ITEMS: string[] = [
 let periodicTableInvoked = false;
 const periodicTable = new PeriodicTable((z) => editor.pickElement(z), () => editor.element, () => {
   periodicTableInvoked = true;
-  if (!welcomeCard.hidden) $('#welcome-close').click();
+  welcomeAside?.();
 });
 const toolbar = new Toolbar($<HTMLDivElement>('#tools'), TOOL_GROUPS, (name) => {
   if (name === OWN_ADD) { void saveTemplate(); return; }
@@ -6094,7 +6095,13 @@ const ws: Workspace = new Workspace(doc, {
   newMaster: (m) => { const t = themeById(slideTemplate); return t && t.id !== 'plain' ? applyTemplate(m, t) : null; },
   // (AutoSave leaves a drawing alone while a structure is being drawn in its place for a cell, a figure, an SI compound,
   // the Knowledge Base's Draw window or an Energy Diagram: the drawing area then holds that structure, not the file's drawing)
-  beforeWrite: async (tab, ref, name, how) => (how === 'autosaved' && drawingLent(tab) ? 'stop' : keeper.beforeWrite(tab, ref, name, how)),
+  // Nor is it saved by hand then (Save As from a "changed on disk" notice, which doesn't finish the structure first): it would
+  // write that one structure over the file
+  beforeWrite: async (tab, ref, name, how) => {
+    if (!drawingLent(tab)) return keeper.beforeWrite(tab, ref, name, how);
+    if (how !== 'autosaved') flash(`${tab.name} was not saved: finish the structure being drawn first (Done or Cancel), then save.`, 7000);
+    return 'stop';
+  },
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
   saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved') void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
@@ -8474,7 +8481,9 @@ function compoundInsertsInto(): string | null {
   if (docActive()) return 'the document, at the cursor';
   if (sheetActive()) return 'the selected cell';
   if (cellEdit) return null;
-  return deckNow() ? (ws.active.mode === 'design' ? 'the design' : 'the slide') : 'the drawing';
+  // (a canvas live beside slides in split screen, once clicked, is what a compound is pasted into)
+  const t = focusTab();
+  return t.deck ? (t.mode === 'design' ? 'the design' : 'the slide') : 'the drawing';
 }
 
 function insertCompound(c: LibCompound): string {
@@ -9260,14 +9269,7 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   const { found: drawings, pages } = found;
   if (!drawings.length) { flash('No drawings were found in this PDF. If its pages are scans, try Import Structures from Picture on a screenshot.', 8000); return; }
   flash(`Found ${drawings.length} drawings.`);
-  const place: ImportHost['place'] = (chosen) => {
-    const gone = !ws.tabs.includes(from);
-    if (gone) ws.newDrawing();
-    else ws.activate(from);
-    importHost.place(chosen);
-    if (gone) flash(`${from.name} was closed while the pages were read, so the structures were placed in a new canvas. Check them against the pictures.`, 8000);
-  };
-  await importPdfDrawings({ ...importHost, place }, drawings, pages, {
+  await importPdfDrawings({ ...importHost, place: placeReadIn(from, importHost.place) }, drawings, pages, {
     file: f.name,
     title: 'Import Structures from PDF',
     note: `${f.name}: each drawing found, beside the structure read from it. Ones the reader is sure of are checked; check each against its picture, fix a SMILES or check more, then place them.`,
@@ -9278,7 +9280,27 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
 }
 
 async function readPictures(pics: PictureFile[]): Promise<void> {
-  await importPictureFiles(importHost, pics);
+  if (!pics.length) return;
+  // the pictures are read (by the AI model, a while) and reviewed while another tab can come to the front:
+  // the structures go to the tab the import started in, as Import Structures from PDF's do (readPdf)
+  const from = ws.active;
+  const release = ws.hold(from);
+  try {
+    await importPictureFiles({ ...importHost, place: placeReadIn(from, importHost.place) }, pics);
+  } finally {
+    release();
+  }
+}
+
+/** Place read structures in the tab `from`, brought to the front, or in a new canvas when it was closed meanwhile (saying so). */
+function placeReadIn(from: Tab, place: ImportHost['place']): ImportHost['place'] {
+  return (chosen) => {
+    const gone = !ws.tabs.includes(from);
+    if (gone) ws.newDrawing();
+    else ws.activate(from);
+    place(chosen);
+    if (gone) flash(`${from.name} was closed while the structures were read, so they were placed in a new canvas. Check them against the pictures.`, 8000);
+  };
 }
 
 /** Insert > Picture Tools > Crop Picture: the selected picture's handles cut its edges off until Esc or a click elsewhere. */
@@ -9390,7 +9412,8 @@ const STYLE_KINDS: Record<StyleMode, { plural: string; where: string }> = {
 
 /** Pick or change how structures are drawn in the tab showing (a journal's style, or your own). */
 async function drawingStyleDialog(): Promise<void> {
-  const tab = ws.active, mode = tab.mode as StyleMode;
+  // (a canvas live beside another tab in split screen, once clicked, is the one restyled: focusTab)
+  const tab = focusTab(), mode = tab.mode as StyleMode;
   // an SI project keeps its drawing style in its own settings, not as one of the kinds of file here
   if (tab.mode === 'si') { flash('An SI project’s structures are drawn in the style set in Project Settings ▸ Structures.', 7000); return; }
   finishTyping();
@@ -9407,7 +9430,7 @@ async function drawingStyleDialog(): Promise<void> {
     saveOwn: (own) => { ownStyles = own; storeSettings(); },
     onOpenSchemes: () => settingsWindow.open('schemes'),
   });
-  if (!got || ws.active !== tab) return;
+  if (!got || focusTab() !== tab) return;
   ownStyles = got.own;
   // Set as Default: new files start in it too
   if (settingsWindow.mode === 'default') got.forNew = true;
@@ -10154,7 +10177,7 @@ async function exportMolfile(): Promise<void> {
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
   const ex = molfileToSave(doc, ids, '', { species });
   const { molblock } = ex;
-  const target = await saveFileDialog(withExtension(ws.active.name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
+  const target = await saveFileDialog(withExtension(focusTab().name, MOL.extension), MOL).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   try {
     await writeFile(target.ref, target.name, molblock, MOL);
@@ -10215,13 +10238,14 @@ function tabPictures(tab: Tab, slides?: number[]): FxPicture[] {
 async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
-  const tab = ws.active, deck = tab.deck;
+  // (a canvas live beside another tab in split screen, once clicked, is the one exported: focusTab)
+  const tab = focusTab(), deck = tab.deck;
   // (the name now: the Save As window below can be open while another tab comes to the front)
   const name = tab.name;
   // (a picture with effects still loading would go in plain; only the slides put in the PDF are waited for)
   await fxPicturesReady(tabPictures(tab, deck && currentSlide ? [deck.index] : deck && tab.mode !== 'design' ? shownSlides(deck.slides) : undefined));
   // (another tab chosen meanwhile: what is exported would no longer be this tab's)
-  if (ws.active !== tab) return;
+  if (focusTab() !== tab) return;
   let pages: PdfPage[];
   // (the drawing to attach, written before the Save As window opens)
   let attach: PdfAttachment[] | null = null;
@@ -10255,6 +10279,15 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   const target = await saveFileDialog(withExtension(name, PDF.extension), PDF).catch(async (e) => { await showError(String(e)); return null; });
   if (!target) return;
   watch?.show();
+  // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
+  // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
+  let missed = 0;
+  for (const p of pages) {
+    if (!p.items.some((it) => it.kind === 'image' && it.crop)) continue;
+    const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+    p.items = cut.items;
+    missed += cut.missed;
+  }
   try {
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
@@ -10263,7 +10296,7 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     await showError(`Could not save ${target.name}: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
-  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}`);
+  flash(`Saved ${target.name}${pages.length > 1 ? ` (${pages.length} pages)` : ''}${!currentSlide && left > 0 ? `; ${left} hidden slide${left > 1 ? 's' : ''} omitted` : ''}${missed ? `; ${missed === 1 ? 'one cropped picture' : `${missed} cropped pictures`} that could not be read left out` : ''}`, missed ? 8000 : undefined);
 }
 
 // ---------------------------------------------------------------- printing
@@ -10283,10 +10316,11 @@ async function printNow(): Promise<void> {
   // (a document or sheet tab opened a moment ago may not have its mode loaded yet: it would be taken for the drawing behind it)
   if (ws.active.mode === 'document') await loadDocMode();
   if (ws.active.mode === 'sheet') await loadSheetMode();
-  const tab = ws.active, deck = tab.deck;
+  // (a canvas live beside another tab in split screen, once clicked, is the one printed: focusTab)
+  const tab = focusTab(), deck = tab.deck;
   if (!sheetActive()) {
     await fxPicturesReady(tabPictures(tab));
-    if (ws.active !== tab) return;
+    if (focusTab() !== tab) return;
   }
   if (sheetActive()) {
     const area = !!sheetMode.view.sheet?.pageSetup?.printArea?.length;
@@ -10354,7 +10388,7 @@ async function printNow(): Promise<void> {
   const pic = recordPicture(doc, 4);
   if (!pic) { flash('There is nothing to print yet.'); return; }
   // a drawing on pages: one sheet for each page of its grid, as ChemDraw prints
-  const pg = !deckNow() ? doc.page : null;
+  const pg = !deck ? doc.page : null;
   if (pg) {
     const v = await ask('Print', [
       { name: 'layout', label: 'Print', value: printChoices.layout, options: [{ value: 'pages', label: 'One sheet for each page, at actual size' }, { value: 'one', label: 'The whole drawing on one sheet' }] },
@@ -10393,7 +10427,8 @@ async function printNow(): Promise<void> {
  * TIFF at the resolution picked, or as an SVG, EMF or EPS, on its background colour or see-through.
  */
 async function exportPicture(preset: { format?: string; dpi?: number; note?: string } = {}): Promise<void> {
-  const tab = ws.active, deck = tab.deck;
+  // (a canvas live beside another tab in split screen, once clicked, is the one exported: focusTab)
+  const tab = focusTab(), deck = tab.deck;
   const what = deck ? (tab.mode === 'design' ? 'the page' : 'this slide') : 'the drawing';
   // the figure check's journal sets the resolution it asks for
   const checked = preflightPane.now()?.open ? preflightPane.now()!.last : null;
@@ -10415,7 +10450,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   ], { ok: 'Export…', note: preset.note ?? (checked ? `Saves ${what}. The ${checked.journal.name.replace(/ \(.*/, '')} guidelines ask for ${checked.dpi} dpi for this figure (File ▸ Check Figure for Journal).` : `Saves ${what}. Journals usually ask for 300 dpi for color pictures and 600 to 1200 dpi for line drawings.`) });
   if (!v) return;
   await fxPicturesReady(tabPictures(tab, deck ? [deck.index] : undefined));
-  if (ws.active !== tab) return;
+  if (focusTab() !== tab) return;
   // (what the Save As window below may let change: another tab can come to the front while it is open, and the
   // window's drawing is one object that tabs swap their contents into. So the name, the drawing and the
   // recorded picture are taken before it opens, and the bitmap is painted from the copy after it.)
@@ -10491,7 +10526,13 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       await writeFile(target.ref, target.name, inside ? emfWithDrawing(emf, inside) : emf, EMF);
       if (missed) note += ` without ${missed === 1 ? 'one picture' : `${missed} pictures`} that could not be read`;
     }
-    else if (type === EPS) { const p = recorded!; await writeFile(target.ref, target.name, await itemsToEps(p.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS); }
+    else if (type === EPS) {
+      // (cropped pictures cut down to the part shown, as for SVG: a clip would keep the rest in the file)
+      const p = recorded!;
+      const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
+      await writeFile(target.ref, target.name, await itemsToEps(cut.items, p.box, pdfImage, name.replace(/\.[^.]+$/, '')), EPS);
+      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+    }
     else {
       const c = png(bitmapScale(w, h, dpi, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS));
       const got = Math.round((c.width / w) * 72);
@@ -13046,6 +13087,8 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       else if (issue.fix !== 'fit') flash('This is in a picture, chart or table: change it there.');
       return done;
     },
+    // (a slide is its own figure; otherwise the tab whose drawing is showing: one Doc holds whichever tab is in front)
+    whose: () => (sheetActive() || docActive() ? null : deckNow()?.current ?? (cellEdit ? cellEdit : focusTab())),
     styleFor: (id) => (JOURNAL_STYLES[id] && presetNamed(JOURNAL_STYLES[id]) ? JOURNAL_STYLES[id] : undefined),
     useStyle: (name) => {
       const next = presetNamed(name)?.style;
@@ -16646,7 +16689,10 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   applySettings(read.settings);
   emptyDrawingTakesDefaultPage();
   storeSettings();
-  say(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
+  // (a Settings page open, the General page's Import Settings among them, starts again from what was imported: its
+  // Discard would otherwise put the old settings back. The page is new, so the message goes to the status bar)
+  const rebuilt = settingsWindow.reloadPage();
+  (rebuilt ? flash : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
 
 /** The key for a menu command as things are now (in Slides mode PowerPoint's keys come first, in sheets Excel's). */
@@ -20908,6 +20954,11 @@ const welcomeCard = $('#welcome');
 if (isMac) for (const k of welcomeCard.querySelectorAll('kbd')) k.textContent = k.textContent!.replace(/^Alt$/, '⌥').replace(/^Ctrl$/, '⌘');
 /** While the welcome card shows: looks, on each change, for drawing having started. */
 let welcomeWatch: (() => void) | null = null;
+/** While the welcome card shows: puts it away without counting it as seen (a window opened over it). */
+let welcomeAside: (() => void) | null = null;
+// any window opening (a command's window, Settings, a tool window) puts the card away rather than
+// leaving it under the window; the desktop app shows it again at the next start, as it wasn't closed
+onWindowOpen(() => welcomeAside?.());
 /** Show the start view (after the welcome card has been seen): new tabs, recent files. It goes when anything is picked or drawn. */
 function showStartView(): void {
   if (!startView || doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;
@@ -20973,13 +21024,14 @@ function showWelcome(): void {
   const seen = doc.version;
   const tab = ws.active;
   const off = () => {
-    welcomeWatch = null;
+    welcomeWatch = welcomeAside = null;
     if (welcomeCard.hidden) return;
     welcomeCard.hidden = true;
     if (web) return;
     welcomed = true;
     storeSettings();
   };
+  welcomeAside = () => { welcomeWatch = welcomeAside = null; welcomeCard.hidden = true; };
   // in a browser the box is kept as soon as it is ticked (or cleared), not only when the card closes,
   // so closing the browser tab with the box ticked still counts
   never.onchange = () => { welcomeOff = never.checked; storeSettings(); };

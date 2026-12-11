@@ -1,0 +1,72 @@
+// Version History in the web version files a file's versions under a key for the file. The
+// desktop app has its path; a browser gives only a "handle", whose name is all it shows, so two
+// files with the same name in different folders (A/results.cdxml and B/results.cdxml) would share
+// one history. Each handle is kept here (the page's own storage, IndexedDB, as recent-handles.ts
+// keeps the recent files) under an id of its own, and found again with the browser's isSameEntry.
+
+import type { FileHandle } from '../io/files';
+
+type Handle = FileHandle & { isSameEntry?(other: FileHandle): Promise<boolean> };
+
+/** Where the handles are kept: by id, each with the key its versions are filed under. */
+export interface HandleStore {
+  all(): Promise<{ key: string; handle: FileHandle }[]>;
+  put(key: string, handle: FileHandle): Promise<void>;
+}
+
+/** The page's own storage, or null where the browser has none. */
+function idbStore(): HandleStore | null {
+  if (typeof indexedDB === 'undefined') return null;
+  let db: Promise<IDBDatabase> | null = null;
+  const open = () => (db ??= new Promise<IDBDatabase>((resolve, reject) => {
+    const r = indexedDB.open('chemweave-version-handles', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('handles');
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => { db = null; reject(r.error ?? new Error('The version handles store could not be opened.')); };
+    r.onblocked = () => { db = null; reject(new Error('The version handles store is in use by another tab.')); };
+  }));
+  const req = <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>) => open().then((d) => new Promise<T>((resolve, reject) => {
+    const r = f(d.transaction('handles', mode).objectStore('handles'));
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  }));
+  return {
+    async all() {
+      const [keys, values] = await Promise.all([req('readonly', (s) => s.getAllKeys()), req('readonly', (s) => s.getAll())]);
+      return keys.map((k, i) => ({ key: String(k), handle: values[i] as FileHandle }));
+    },
+    async put(key, handle) { await req('readwrite', (s) => s.put(handle, key)); },
+  };
+}
+
+let shared: HandleStore | null | undefined;
+/** Keys already found for handles this session (the same handle object asks once). */
+const known = new WeakMap<object, string>();
+
+/**
+ * The key a browser file's versions are filed under. The first file of a name keeps the plain
+ * `browser:<name>` key the app used before (so the versions kept until now stay with it); another
+ * file of that name gets `browser:<id>:<name>`. Where the page can't keep handles, or the browser
+ * can't tell two handles apart, the name alone, as before.
+ */
+export async function browserVersionKey(handle: FileHandle, name: string, store: HandleStore | null = (shared ??= idbStore())): Promise<string> {
+  const plain = `browser:${handle.name || name}`;
+  const got = known.get(handle);
+  if (got) return got;
+  const h = handle as Handle;
+  if (!store || !h.isSameEntry) return plain;
+  try {
+    const all = await store.all();
+    const named = all.filter((e) => e.handle?.name === h.name);
+    for (const e of named) {
+      if (await h.isSameEntry(e.handle).catch(() => false)) { known.set(handle, e.key); return e.key; }
+    }
+    const key = named.some((e) => e.key === plain) ? `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}` : plain;
+    await store.put(key, handle);
+    known.set(handle, key);
+    return key;
+  } catch {
+    // (storage refused: as before, by name)
+    return plain;
+  }
+}

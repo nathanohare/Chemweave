@@ -140,7 +140,8 @@ export class SiFiles {
       const st = got.stamp && typeof got.stamp === 'object' && typeof got.stamp.modified === 'number' && typeof got.stamp.size === 'number' ? { modified: got.stamp.modified, size: got.stamp.size } : null;
       return {
         file: typeof got.file === 'string' ? got.file : null, title: typeof got.title === 'string' ? got.title : '', opened: typeof got.opened === 'string' ? got.opened : '',
-        unsaved: got.unsaved === true, stamp: st, root: typeof got.root === 'string' ? got.root : '',
+        // (only a note that says so in as many words has nothing unsaved: one without the word may hold the only copy of changes, and is offered)
+        unsaved: got.unsaved !== false, stamp: st, root: typeof got.root === 'string' ? got.root : '',
       };
     } catch {
       return null;

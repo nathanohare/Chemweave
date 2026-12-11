@@ -236,12 +236,26 @@ export class Library {
       const list = failed.slice(0, 5).join(', ') + (failed.length > 5 ? ` and ${failed.length - 5} more` : '');
       throw new Error(`Your library was not moved, because ${failed.length === 1 ? 'a PDF' : `${failed.length} PDFs`} could not be copied to the new place (${list}): a PDF that can't be read here, a file of the same name there that can't be read, or a folder that can't be written stops the move. It is still kept where it was, with all its PDFs.`);
     }
+    const was = { place: this.place, data: this.data, problem: this.problem, unsaved: this.unsaved };
     this.place = place;
     let there = emptyLibrary();
     try { there = parseLibrary(await place.read()); } catch { /* a new place */ }
     this.data = mergeLibraries(there, this.data);
+    const moved = this.data;
     this.tell();
     await this.saveNow();
+    // the library couldn't be written there (a folder that can't be written, a full drive): it stays where it was
+    if (this.problem) {
+      const why = this.problem.replace(/^Your library could not be saved: /, '');
+      if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+      // (a change made meanwhile is kept, and saved where the library stays)
+      const changed = this.data !== moved;
+      Object.assign(this, { place: was.place, problem: was.problem, unsaved: was.unsaved || changed });
+      this.data = changed ? this.data : was.data;
+      this.tell();
+      if (this.unsaved) this.later();
+      throw new Error(`Your library was not moved, because it could not be saved in the new place (${why}). It is still kept where it was.`);
+    }
   }
 
   onChange(f: () => void): () => void {

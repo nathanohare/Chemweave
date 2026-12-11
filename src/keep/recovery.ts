@@ -24,6 +24,9 @@ export interface Copyable {
   dirty: boolean;
   /** Changes whenever the tab's contents change (read when the tab's turn comes to be copied). */
   token: number;
+  /** How the tab's own file is written, which its copy (a .cdxml) doesn't say: a molfile as V3000, a .json as Ketcher's (workspace.ts Tab). */
+  v3000?: boolean;
+  ketJson?: boolean;
   /** The tab's contents as a file of its own kind (name decides how it reopens). */
   copy(): Promise<{ name: string; data: Uint8Array }>;
   /**
@@ -44,6 +47,9 @@ export interface CopiedTab {
   file: string;
   /** When it was copied. */
   copied: number;
+  /** As Copyable has them: put back on the tab when it is reopened, so Save writes its file as it was. */
+  v3000?: boolean;
+  ketJson?: boolean;
 }
 
 export interface Session {
@@ -116,10 +122,13 @@ export function parseSession(text: string | null): Session | null {
   const tabs = o.tabs.filter((t): t is CopiedTab => !!t && typeof t === 'object' && typeof (t as CopiedTab).file === 'string' && typeof (t as CopiedTab).name === 'string')
     .map((t) => ({ id: Number(t.id) || 0, name: t.name, mode: String(t.mode ?? ''), path: typeof t.path === 'string' ? t.path : null,
       stamp: t.stamp && typeof t.stamp.modified === 'number' && typeof t.stamp.size === 'number' ? { modified: t.stamp.modified, size: t.stamp.size } : null,
-      file: keyPart(t.file), copied: Number(t.copied) || 0 }));
+      file: keyPart(t.file), copied: Number(t.copied) || 0, ...(t.v3000 === true ? { v3000: true } : {}), ...(t.ketJson === true ? { ketJson: true } : {}) }));
   const locks = Array.isArray(o.locks) ? o.locks.filter((l): l is string => typeof l === 'string') : [];
   return { session: o.session, started: typeof o.started === 'number' ? o.started : o.beat, beat: o.beat, offered: o.offered === true, tabs, ...(locks.length ? { locks } : {}), ...(o.held === true ? { held: true } : {}), ...(o.stopped === true ? { stopped: true } : {}) };
 }
+
+/** A tab's write flags (Copyable's v3000 and ketJson) as its list keeps them: only those set. */
+const flagsOf = (t: { v3000?: boolean; ketJson?: boolean }): { v3000?: true; ketJson?: true } => ({ ...(t.v3000 ? { v3000: true as const } : {}), ...(t.ketJson ? { ketJson: true as const } : {}) });
 
 /** A session as its list is written (a made-up one's list then holds the names it was given). */
 const withoutRebuilt = (s: Session): Session => { const { rebuilt: _, ...rest } = s; return rest; };
@@ -182,6 +191,8 @@ export class Recovery {
         if (had && this.tokens.get(t.id) === token) {
           // unchanged, but its name or file may have been changed by Save As
           Object.assign(had, { name: t.name, path: t.path, stamp: t.stamp, mode: t.mode });
+          delete had.v3000; delete had.ketJson;
+          Object.assign(had, flagsOf(t));
           continue;
         }
         try {
@@ -190,7 +201,7 @@ export class Recovery {
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
           await this.store.put(this.key(file), c.data);
           if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
-          this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file, copied: this.now() });
+          this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file, copied: this.now(), ...flagsOf(t) });
           this.tokens.set(t.id, token);
           n++;
         } catch (e) {
@@ -222,7 +233,7 @@ export class Recovery {
       const had = this.tabs.get(t.id);
       await this.store.put(this.key(name), data);
       if (had && had.file !== name) await this.store.remove(this.key(had.file)).catch(() => {});
-      this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now() });
+      this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file: name, copied: this.now(), ...flagsOf(t) });
       this.tokens.set(t.id, t.token);
       await this.writeManifest();
     });

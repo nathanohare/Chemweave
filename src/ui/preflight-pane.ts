@@ -34,6 +34,8 @@ export interface PreflightHost {
   exportFor(result: PreflightResult): void;
   /** Open the journal's guidelines in the browser. */
   open(url: string): void;
+  /** What the figure showing belongs to (the drawing, or the slide), to tell when another one has come to the front since the last check. */
+  whose?(): unknown;
 }
 
 const LEVEL_NAMES = { error: 'To fix', warning: 'To look at', tip: 'Tips', ok: 'Passed' } as const;
@@ -78,6 +80,8 @@ export class PreflightPane {
   private choice = loadChoice();
   /** The last check, for Export Picture's resolution. */
   last: PreflightResult | null = null;
+  /** What the last check was of (host.whose() then). */
+  private lastWho: unknown = undefined;
 
   constructor(private host: PreflightHost) {
     this.box = new FloatBox('Check Figure for Journal', () => {});
@@ -161,6 +165,7 @@ export class PreflightPane {
 
   /** Check the figure showing again (when the box is open). */
   refresh(): void {
+    this.lastWho = this.host.whose?.();
     const fig = this.host.figure();
     const j = journalById(this.choice.journal) ?? JOURNALS[0];
     this.list.replaceChildren();
@@ -210,7 +215,7 @@ export class PreflightPane {
     ex.className = 'primary';
     ex.textContent = 'Export for Journal…';
     ex.title = r.journal.vectorPreferred ? 'Save it as a PDF (shapes, not dots), as the journal asks' : `Save it as a picture at ${r.dpi} dpi, as the journal asks for this figure type`;
-    ex.addEventListener('click', () => this.host.exportFor(r));
+    ex.addEventListener('click', () => { if (this.current()) this.host.exportFor(r); });
     btns.append(ex);
     const src = document.createElement('p');
     src.className = 'muted small pf-source';
@@ -221,6 +226,17 @@ export class PreflightPane {
     link.addEventListener('click', (e) => { e.preventDefault(); this.host.open(j.url); });
     src.append(link);
     this.foot.append(btns, src);
+  }
+
+  /**
+   * Whether the findings showing are about the figure at the front. When another drawing or slide
+   * has come forward since the check, it is checked again instead (a finding's fix or place belongs
+   * to the figure it was found in) and false is returned.
+   */
+  private current(): boolean {
+    if (!this.host.whose || this.host.whose() === this.lastWho) return true;
+    this.refresh();
+    return false;
   }
 
   private item(i: PreflightIssue, r: PreflightResult, page: boolean): HTMLElement {
@@ -236,7 +252,7 @@ export class PreflightPane {
       go.className = 'a11y-go';
       go.textContent = 'Select';
       go.title = 'Select what this is about on the drawing';
-      go.addEventListener('click', () => this.host.select(i.where!));
+      go.addEventListener('click', () => { if (this.current()) this.host.select(i.where!); });
       row.append(go);
     }
     if (i.fix && !(i.fix === 'fit' && page)) {
@@ -245,7 +261,7 @@ export class PreflightPane {
       fix.className = 'a11y-fix';
       fix.textContent = FIX_NAMES[i.fix];
       fix.title = FIX_TIPS[i.fix];
-      fix.addEventListener('click', () => { if (this.host.fix(i, r)) this.refresh(); });
+      fix.addEventListener('click', () => { if (this.current() && this.host.fix(i, r)) this.refresh(); });
       row.append(fix);
     }
     const detail = i.fix === 'fit' && page ? `${i.detail ?? ''} A design page is printed at its page size: change the size in the Page group of the Design tab.`.trim() : i.detail;

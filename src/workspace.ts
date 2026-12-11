@@ -1053,12 +1053,14 @@ export class Workspace {
     if (this.handOver(tab)) { this.drop(tab); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
-    if (tab.dirty) {
+    // (asked again when it was changed while Save wrote it: writeOnce leaves those changes unsaved)
+    while (tab.dirty) {
+      if (!this.tabs.includes(tab)) return true;
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.save(tab))) return false;
-      if (answer === 'discard') this.hooks.si?.discarded(tab);
+      if (answer === 'discard') { this.hooks.si?.discarded(tab); break; }
+      if (!(await this.save(tab))) return false;
     }
     this.drop(tab);
     return true;
@@ -1096,12 +1098,15 @@ export class Workspace {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
     for (const t of [...this.tabs]) {
-      if (!t.dirty || t.windowOf) continue;
-      this.activate(t);
-      const answer = await askSaveChanges(t.name);
-      if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') discard.push(t);
+      if (t.windowOf) continue;
+      // (asked again when it was changed while Save wrote it, as closing one tab asks)
+      while (t.dirty && this.tabs.includes(t)) {
+        this.activate(t);
+        const answer = await askSaveChanges(t.name);
+        if (answer === 'cancel') return false;
+        if (answer === 'discard') { discard.push(t); break; }
+        if (!(await this.save(t))) return false;
+      }
     }
     for (const t of discard) this.hooks.si?.discarded(t);
     // a save still being written (AutoSave's, or one started just before) is finished before the

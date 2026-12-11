@@ -1,0 +1,37 @@
+// Medium findings from coordination batch #810: the command line.
+import { describe, it, expect } from 'vitest';
+import { Doc } from '../src/model';
+import { textRuns } from '../src/chem/arrow-text';
+import { structures, writeDrawing } from '../src/cli/ops';
+
+describe('chemweave info', () => {
+  it('counts a counterion written as text and grouped with its cation, as the Analysis panel does', async () => {
+    // tetramethylammonium drawn, with "BF4−" typed beside it and grouped with it
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      const n = doc.addAtom(100, 100, 7, { charge: 1, grp: 1 });
+      for (const [dx, dy] of [[14, 0], [-14, 0], [0, 14], [0, -14]]) doc.addBond(n.id, doc.addAtom(100 + dx, 100 + dy, 6, { grp: 1 }).id);
+      doc.addCaption({ x: 140, y: 100, runs: textRuns('BF4−'), justify: 'left', grp: 1 });
+    });
+    const [s] = await structures(doc);
+    // Tetramethylammonium tetrafluoroborate, C4H12BF4N, MW 160.95, neutral (PubChem CID 12621)
+    expect(s.formula).toBe('C4H12BF4N');
+    expect(s.charge).toBe(0);
+    expect(s.mw).toBeCloseTo(160.95, 1);
+  });
+});
+
+describe('chemweave convert to SVG', () => {
+  const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8DwHwQZGBgYAD7mA/1jP8qhAAAAAElFTkSuQmCC';
+  it('leaves out a cropped picture, saying so, rather than writing it whole under a clip', async () => {
+    const doc = new Doc();
+    doc.edit('pics', () => {
+      doc.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 50, y2: 30, src: PNG, px: { w: 2, h: 1 }, crop: { l: 0.5, t: 0, r: 0, b: 0 } } as never);
+      doc.addShape({ kind: 'picture', x1: 100, y1: 0, x2: 150, y2: 30, src: PNG, px: { w: 2, h: 1 } } as never);
+    });
+    const w = await writeDrawing({ name: 'Example', doc }, 'svg');
+    const svg = String(w.data);
+    expect(svg.split('<image').length - 1).toBe(1);
+    expect(w.notes.join(' ')).toMatch(/1 cropped picture was left out of the SVG file/);
+  });
+});

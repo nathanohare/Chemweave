@@ -6,6 +6,7 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
 import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensionOf, withExtension } from '../io/files';
+import { browserVersionKey } from './version-handles';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
@@ -52,9 +53,10 @@ export function versionStamp(at: number): string {
   return `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}.${two(d.getMinutes())}`;
 }
 
-function versionKey(ref: FileRef, name: string): string | null {
+async function versionKey(ref: FileRef, name: string): Promise<string | null> {
   if (ref.kind === 'path') return ref.path;
-  if (ref.kind === 'handle') return `browser:${ref.handle.name || name}`;
+  // (a browser file by a key of its own, not its name alone: two files of one name in different folders have one each)
+  if (ref.kind === 'handle') return browserVersionKey(ref.handle, name);
   return null;
 }
 
@@ -274,7 +276,7 @@ export class Keeper {
   adopt(t: Tab, file: string, data: Uint8Array, token = this.ws.token(t)): void {
     if (this.ended || !t.dirty) return;
     // (`token`: its edit count when it was opened from the copy, so a change since is copied again)
-    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token }, file, data).catch(() => {});
+    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token, v3000: !!t.v3000, ketJson: !!t.ketJson }, file, data).catch(() => {});
   }
 
   /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
@@ -285,6 +287,8 @@ export class Keeper {
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
       id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp,
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
+      // (read when its turn comes, as its token is: Save As can change them meanwhile)
+      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
     }));
     return this.recovery.copy(tabs);
   }
@@ -367,7 +371,7 @@ export class Keeper {
       }
     }
     // the file as it was, before this session first writes over it
-    const key = versionKey(ref, name);
+    const key = await versionKey(ref, name);
     if (key && this.versions.firstSave(key)) {
       const was = p.versionsKeep > 0 ? await readRef(ref) : null;
       // the file is there with something in it, but couldn't be read: no copy of it can be kept
@@ -440,8 +444,7 @@ export class Keeper {
       this.missingPaused.delete(tab.id);
       closeNotice(`disk-${tab.id}`);
     }
-    const key = versionKey(tab.ref, tab.name);
-    if (key) void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => {});
+    void versionKey(tab.ref, tab.name).then((key) => { if (key) void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => {}); });
     // Save As somewhere else: the lock moves with it
     // (and who had the old file open says nothing about the new one: no "no longer open" notice for it)
     if (!sameRef(was, tab.ref)) {
@@ -568,8 +571,10 @@ export class Keeper {
   async reload(t: Tab, auto = false): Promise<boolean> {
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
+    // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
+    const asked = wasDirty ? this.ws.token(t) : 0;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
-    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty || !t.dirty);
+    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
     // (the stamp is taken before the bytes are read: a change made between the two then shows as a
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
@@ -814,7 +819,16 @@ export class Keeper {
           const ref: FileRef = t.path && desktop && !taken ? { kind: 'path', path: t.path } : { kind: 'none' };
           const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
           const tab = await this.ws.openAs(bytes, t.file, { name: taken ? `${stem} (recovered)${ext}` : t.name, ref, dirty: true, stamp: ref.kind === 'path' ? t.stamp : null });
-          if (tab) { opened++; done.push(t); }
+          if (tab) {
+            // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
+            if (t.v3000) tab.v3000 = true;
+            if (t.ketJson) tab.ketJson = true;
+            opened++;
+            // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
+            // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
+            if (!this.ended && tab.dirty) await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).catch(() => {});
+            done.push(t);
+          }
         }
         unread += mine.length - done.length;
       }
@@ -830,7 +844,7 @@ export class Keeper {
 
   /** File > Versions and Recovery > Version History…: the kept versions of the tab's file. */
   async historyCommand(tab: Tab): Promise<void> {
-    const key = versionKey(tab.ref, tab.name);
+    const key = await versionKey(tab.ref, tab.name);
     const p = this.prefs;
     if (!key) {
       await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
