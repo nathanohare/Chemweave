@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
-import { readCdxml } from '../src/io/cdxml';
+import { readCdxml, CHAIR_WEDGE_NOTE } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { MORE_TAG } from '../src/io/cdxml-more';
 import { possibleStereocentres } from '../src/chem/stereo';
@@ -189,6 +189,46 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
       const back = readCdxml(bare).doc;
       expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
     }
+  });
+
+  it('gives wedges for the ring fusion of puckered rings with no six-membered ring', () => {
+    // cis ring fusions as the templates are named: cis-bicyclo[3.3.0]octane and
+    // cis-perhydroazulene, written on the pattern of cis-hydrindane, PubChem CID 643587 (both
+    // fusion atoms with the same mark)
+    for (const [id, smi] of [['bicyclo330', 'C1C[C@H]2CCC[C@H]2C1'], ['perhydroazulene', 'C1CC[C@H]2CCC[C@H]2CC1']]) {
+      const doc = template(id);
+      expect(smilesOf(doc)).toBe(canonical(smi));
+      expect(otherProgram(writeCdxml(doc))).toBe(canonical(smi));
+    }
+  });
+
+  it('notes a chair wedge changed in another program that disagrees with the chair kept with its depths', () => {
+    const xml = writeCdxml(template('b-glc-chair'));
+    // (one wedge word turned to its hash, as another program would save a changed wedge; its tag kept)
+    const k = xml.search(/Display="Wedge(Begin|End)"/);
+    expect(k).toBeGreaterThan(-1);
+    const changed = xml.slice(0, k) + xml.slice(k).replace(/Display="Wedge(Begin|End)"/, 'Display="WedgedHash$1"');
+    expect(readCdxml(changed).stats.notes ?? []).toContain(CHAIR_WEDGE_NOTE);
+    expect(readCdxml(xml).stats.notes ?? []).not.toContain(CHAIR_WEDGE_NOTE);
+  });
+
+  it('reads a turned chair marked with hollow wedges and none of our tags as its wedges show it', () => {
+    const doc = template('b-glc-chair');
+    const ids = [...doc.atoms.keys()];
+    const cx = ids.reduce((t, id) => t + doc.atoms.get(id)!.x, 0) / ids.length, cy = ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
+    const c = Math.cos(2.6), sn = Math.sin(2.6);
+    doc.bulk(() => { for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * c - (a.y - cy) * sn, y: cy + (a.x - cx) * sn + (a.y - cy) * c }); } });
+    const bare = writeCdxml(doc).split('<objecttag').map((part, i) => (i ? part.slice(part.indexOf('/>') + 2) : part)).join('').replace(/Display="Wedge(Begin|End)"/g, 'Display="HollowWedge$1"');
+    expect(bare).toContain('HollowWedge');
+    expect(smilesOf(readCdxml(bare).doc)).toBe(canonical(BETA_GLUCOSE));
+  });
+
+  it('gives wedges for a chair structure scaled very small', () => {
+    const doc = template('trans-hydrindane');
+    const k = 0.1;
+    doc.bulk(() => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { x: 200 + (a.x - 200) * k, y: 200 + (a.y - 200) * k, ...(a.depth !== undefined ? { depth: a.depth * k } : {}), s: (a.s ?? 1) * k }); });
+    expect(smilesOf(doc)).toBe(canonical(TRANS_HYDRINDANE));
+    expect(otherProgram(writeCdxml(doc))).toBe(canonical(TRANS_HYDRINDANE));
   });
 
   it('finds the centres of an atom with a fractional charge from a damaged file without failing', () => {

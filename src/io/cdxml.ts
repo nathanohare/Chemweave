@@ -46,7 +46,11 @@ import { freshBox, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
-import { depthsFromWedges, drawnDepthWedges } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
+import { stereoAnchor, stereoSense } from '../chem/stereo';
+
+/** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
+export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair has a wedge or hash that disagrees with its shape (changed in another program?). Chemweave reads the configuration from the chair\'s shape: check it, or draw the ring flat to use the wedges.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
 
@@ -1915,22 +1919,38 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     // a chair whose file carries plain wedges with none of our tags (saved by another program
     // throughout) and that reads as its mirror image on the page (turned half round): given the
-    // depths its wedges show, the wedges kept as drawn, so the engine reads what the file shows
-    // (#321 on #1148)
+    // depths its wedges show, the wedges kept as drawn, so the engine reads what the file shows; a
+    // wedge that still disagrees with the shape (changed in another program, the chair's depths
+    // kept) is noted, as the engine reads the shape (#321 on #1148)
     {
       const done = new Set<number>();
+      const stereoOf = (x: Bond) => { const sense = stereoSense(x); const at = sense === 'up' || sense === 'down' ? stereoAnchor(doc, x) : null; return at === null ? null : { up: sense === 'up', at }; };
+      let disagrees = false;
       for (const b of doc.bonds.values()) {
-        if ((b.display !== 'wedge' && b.display !== 'hashWedge') || done.has(b.a1) || chairWedges.has(b.id)) continue;
+        if (done.has(b.a1) || !stereoOf(b)) continue;
         const f = doc.fragmentOf(b.a1);
         for (const x of f) done.add(x);
-        if (f.size < 6 || [...f].some((x) => doc.atoms.get(x)!.depth !== undefined)) continue;
-        const wedges = [...doc.bonds.values()].filter((x) => f.has(x.a1) && (x.display === 'wedge' || x.display === 'hashWedge'));
-        const want = new Map(wedges.map((x) => [x.id, { display: x.display, a1: x.a1 }]));
+        if (f.size < 6 || !shapedRingIn(doc, f)) continue;
+        const wedges = new Map<number, { display: BondDisplay; up: boolean; at: number }>();
+        for (const id of f) for (const bid of doc.adj.get(id) ?? []) {
+          const x = doc.bonds.get(bid)!, st = wedges.has(bid) ? null : stereoOf(x);
+          if (st) wedges.set(bid, { display: x.display, ...st });
+        }
+        const want = new Map([...wedges].map(([id, w]) => [id, { display: (w.up ? 'wedge' : 'hashWedge') as BondDisplay, a1: w.at }]));
         // (read with the wedges plain, as the chair's shape alone shows it; then drawn again)
-        for (const x of wedges) doc.updateBond(x.id, { display: 'solid' });
-        try { depthsFromWedges(doc, f, want); } catch { /* read as drawn */ }
-        for (const x of wedges) doc.updateBond(x.id, { display: want.get(x.id)!.display });
+        for (const id of wedges.keys()) doc.updateBond(id, { display: 'solid' });
+        try {
+          depthsFromWedges(doc, f, want);
+          const got = drawnDepthWedges(doc, f);
+          const byCentre = new Map([...got].map(([id, g]) => [g.a1, { id, up: g.display === 'wedge' }]));
+          for (const [id, w] of want) {
+            const h = byCentre.get(w.a1);
+            if (h && drawnHand(doc, w.a1, h.id, h.up) !== drawnHand(doc, w.a1, id, w.display === 'wedge')) disagrees = true;
+          }
+        } catch { /* read as drawn */ }
+        for (const [id, w] of wedges) doc.updateBond(id, { display: w.display });
       }
+      if (disagrees) (stats.notes ??= []).push(CHAIR_WEDGE_NOTE);
     }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)

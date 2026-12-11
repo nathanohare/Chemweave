@@ -1044,7 +1044,15 @@ export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number,
  */
 export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
   if (onHexGrid(doc, atoms)) return new Map();
+  // (and fused or bridged rings puckered in 3-D with no chair among them, a cis-bicyclo[3.3.0]octane's
+  // or a perhydroazulene's, whose ring-fusion configuration the engine reads from their depths,
+  // flatStandIn: #321 on #1148)
   const rings = perspectiveRings(doc, atoms);
+  const seenRing = new Set(rings.map((r) => [...r].sort((x, y) => x - y).join(',')));
+  for (const r of puckeredRings(doc, atoms, null, new Set())) {
+    const key = [...r].sort((x, y) => x - y).join(',');
+    if (!seenRing.has(key)) { seenRing.add(key); rings.push(r); }
+  }
   const out = rings.length ? depthWedges(doc, rings, null, new Set()) : new Map<number, { display: BondDisplay; a1: number; a2: number }>();
   if (!rings.length) return out;
   // a configuration the engine reads from the shape alone (a chair with no depths, as a file or a
@@ -1150,7 +1158,7 @@ function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null, flatRi
     // branch moved with a ring atom shares its first atom's depth, so a side chain's centre (a
     // sec-butyl's, a cyclohexyl's on a chair) sees depth only towards the ring, and would read a
     // handedness its drawing never gave it, #321 on #1148)
-    const tiny = 0.05 * doc.style.bondLength;
+    const tiny = 0.05 * doc.style.bondLength * (doc.atoms.get(c)!.s ?? 1);
     if (nbrs.filter((x) => Math.abs(at(other(x)).depth! - p.depth!) > tiny).length < 2) continue;
     // (nor one bonded to an atom of a chair the stand-in redraws flat: that atom's depth is the
     // page's plane, not drawn, so it shows no face; a cage atom with a ring drawn on as a chair)
