@@ -132,10 +132,12 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon, a colon,
   // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
   // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
-  const t = plainDigits(text.replace(/ /g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
+  // (and a non-breaking space, U+00A0, is a space: "Elemental\u00a0analysis" still ends the list)
+  const t = plainDigits(text.replace(/\u00a0/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
     .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
-  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])\b/g;
+  // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too)
+  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])(?![A-Za-z])/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
@@ -162,7 +164,9 @@ export function parsePeakLists(text: string): MeasuredList[] {
     // goes on the list rather than starting another, which would go unchecked; only straight after a
     // comma, with no heading of its own in brackets, so a second compound's or solvent's list, "…
     // 2.10 (s, 3H). Compound 2: δH 7.30 …", "δH (DMSO-d6) …", stays a list of its own)
-    const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at));
+    // (never across data that ended the earlier list, "δH 7.26 (s, 1H), HRMS m/z 123.45. δH 2.10 …")
+    const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
+      && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
     if (last && last.nuc === m.nuc && (more || !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, '')))) last.text += t.slice(m.at, end);
     else blocks.push({ nuc: m.nuc, text: t.slice(m.at, end) });
   });
@@ -186,6 +190,11 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     if (sol) out.solvent = normalizeSolvent(sol[1]);
   }
   let body = head ? text.slice(head.index + head[0].length) : text;
+  // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
+  if (!head) {
+    const f = /(\d{2,4}(?:[.,]\d+)?)\s*MHz\b/i.exec(body);
+    if (f) { out.sf = Number(f[1].replace(',', '.')); body = body.slice(0, f.index) + ' ' + body.slice(f.index + f[0].length); }
+  }
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
   // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
@@ -196,7 +205,8 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
   // (a δC or δH written again later in the list before a label with its shift in brackets, "δC1
   // (170.5), δC2 (141.2)": the label's number isn't a shift)
-  body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d)/g, ' ');
+  // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
+  body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*${PAREN}`, 'g');

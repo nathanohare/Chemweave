@@ -133,17 +133,22 @@ export function dataPart(text: string): string {
  * with its shift in brackets ("C1 (170.5)", "C-2 (77.2)"), read as the shift; a hyphenated label
  * before a shift ("C-1 170.5", "H-2 7.26", "Cq-4 128.4"); and "ppm" between a shift and its brackets
  * ("7.26 ppm (s, 1H)"). Labels are taken only where a peak starts (at the start, after a comma or
- * semicolon, or after a δ) and outside any brackets, so "H-2 and H-6" in a peak's details and "C12
- * (144.0000)" in an HRMS line after the list stay as written.
+ * semicolon, or after a δ) and outside any brackets, and only a C or H label with a shift of at most two
+ * decimals, so "H-2 and H-6" in a peak's details, "T1 (2.50)" and "C12 (144.0000)" in an HRMS line
+ * after the list stay as written.
  */
 function unlabelled(data: string, afterDelta: boolean): string {
   const outside = (text: string, at: number) => { const b = text.slice(0, at); return b.split('(').length === b.split(')').length; };
   if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*\s)/, '');
   return data
-    .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d)/g, ' ')
-    .replace(/δ\s*(?=[HC]-?\d)/g, ', ')
-    .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d+)?)\s*\)/g, (w, pre: string, v: string, at: number, all: string) => (outside(all, at) ? pre + v : w))
-    .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+    // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
+    // decimal shift in its brackets, "δC1 (170.5)")
+    .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d|\s*[−-]?\d+\s*\((?!\s*[−-]?\d+\.\d))/g, ' ')
+    .replace(/δ\s*(?=[HC][−-]?\d)/g, ', ')
+    // (only a carbon's or hydrogen's label, "C1", "Cq-4", "Ha-2", with a shift of at most two
+    // decimals: "T1 (2.50)" and an HRMS "C12 (144.0000)" stay as written)
+    .replace(/(^\s*|[,;]\s*)[CH][a-z]?-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d{1,2})?)\s*\)/g, (w, pre: string, v: string, at: number, all: string) => (outside(all, at) ? pre + v : w))
+    .replace(/(^\s*|[,;]\s*)[CH][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
 

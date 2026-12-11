@@ -373,7 +373,10 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
   const vp = r.vp ? vpMmHg(r.vp.text) : null;
   // the temperature its source measured it at (null when it doesn't say)
-  const vpAt = r.vp && vp !== null && vp <= 760 ? readPressureAt([r.vp.text])?.at ?? null : null;
+  // (only when it read the same pressure: a text with several, "20 Pa at 25 °C; 1.2e+3 Pa at 80 °C",
+  // never pairs one with another's temperature)
+  const read = r.vp && vp !== null && vp <= 760 ? readPressureAt([r.vp.text]) : null;
+  const vpAt = read && vp !== null && Math.abs(read.kPa * 7.50062 - vp) <= 0.01 * vp ? read.at : null;
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text), flash = tempCell(r.flash?.text, 'flash');
   const src = [['mp', r.mp], ['bp', r.bp], ['density', r.density], ['flash point', r.flash], ['VP', r.vp]].filter(([, v]) => v).map(([k, v]) => `${k} ${(v as { source: string }).source}`).join('; ');
   return {
