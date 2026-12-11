@@ -472,7 +472,12 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     doc.removeAtom(a.id);
     // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
     // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)
-    if (gives) doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...rest, display: 'dative' });
+    if (gives) {
+      // (the label's characters are gone with it: no attach character on the new bond)
+      const { beginAttach: _b, endAttach: _e, ...plain } = rest;
+      void _b; void _e;
+      doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
+    }
     else if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
     else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
     // A chelate's label on a metal over a group other than the one its name stands for, with the

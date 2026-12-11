@@ -2299,24 +2299,25 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1): 
   return k;
 }
 
-/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O, a phosphine's P, a thioether's S). */
-const LONE_PAIR_DONORS = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
+/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S have room for more bonds by maxValence, so a line to them stays their own bond.) */
+const FULL_DONORS = new Set([7, 8]);
 
 /**
  * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the
- * bond gives a metal that atom's lone pair. A single line from a metal to a later atom that is full
+ * bond gives a metal that atom's lone pair. A single line from a metal to a later N or O that is full
  * with the label's own bonds and hydrogens, the N of CH2NH2 or the O of CH2O, is the atom's lone pair
  * given to the metal (Miessler, Inorganic Chemistry, 5th ed., ch. 9: amines and carbonyl O are
  * σ-donors): it takes none of the label's valence, so the label is read without it (`ext` less one).
  * `ext`: the label's valence with this bond; `takes`: the valence the bond takes (0 for a dative one);
- * `toMetal`: the bond's other end is a metal.
+ * `toMetal`: the bond's other end is a metal and the label's own first atom isn't one (a metal-first
+ * label, CuNH2, joins a metal at its metal, as the molfile writer joins it).
  */
 export function labelJoinAt(label: string, ext: number, at: number, takes: number, toMetal: boolean): { k: number | null; gives: boolean } {
   if (toMetal && takes === 1 && ext >= 1) {
     const d = labelAtomAt(label, ext - 1, at, 0);
     if (d) {
       const atom = labelGraph(label, ext - 1)?.atoms[d];
-      if (atom && LONE_PAIR_DONORS.has(atom.z) && !atom.charge && labelAtomAt(label, ext - 1, at, 1) === null) return { k: d, gives: true };
+      if (atom && FULL_DONORS.has(atom.z) && !atom.charge && labelAtomAt(label, ext - 1, at, 1) === null) return { k: d, gives: true };
     }
   }
   return { k: labelAtomAt(label, ext, at, takes), gives: false };

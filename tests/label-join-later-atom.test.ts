@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { labelAtomAt } from '../src/chem/labels';
 import { groupGraph } from '../src/chem/group-smiles';
-import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { expandSmiles, expandWithMolblock, oneBondGives, oneBondSmiles } from '../src/chem/expand';
 import { toMolfile } from '../src/chem/molfile';
 import { writeMolFile } from '../src/io/chem-formats';
 
@@ -252,6 +252,21 @@ describe('Expand Label on a label with one bond joins the atom its bond meets', 
       expandAll(doc, lab);
       expect(engineMass(doc)).toBeCloseTo(224.9754, 3);
       if (at) expect(ptNeighbor(doc, pt)).toBe(8);
+    }
+  });
+
+  // a label that starts with a metal, CuNH2 (copper amide), joins a metal's line at its metal, as the
+  // writer joins it, and a thioether S (room for more bonds) keeps the line as its own bond
+  it('gives no lone pair from a metal-first label or a thioether S', () => {
+    for (const [label, at] of [['CuNH2', 2], ['CH2SCH3', 3]] as const) {
+      const doc = new Doc();
+      let lab = 0;
+      doc.edit('d', () => {
+        const p = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label });
+        doc.addBond(p.id, l.id, 1, 'solid', { endAttach: at });
+        lab = l.id;
+      });
+      expect(oneBondGives(doc, lab)).toBe(false);
     }
   });
 

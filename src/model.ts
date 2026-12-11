@@ -52,9 +52,9 @@ export function joinValence(b: Bond): number {
   return b.order === 1.5 ? 1 : b.order;
 }
 
-/** Is the atom at the other end of bond b from atom `id` a metal? */
+/** Is the atom at the other end of bond b from atom `id` a metal, and `id` itself none (labelJoinAt's toMetal)? */
 export function otherIsMetal(doc: { atoms: Map<number, Atom> }, b: Bond, id: number): boolean {
-  return isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1));
+  return !isMetalAtom(doc.atoms.get(id)) && isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1));
 }
 
 /** A bond drawn narrow at a1 and wide at a2: a wedge, hashed, hollow or wavy wedge. */
