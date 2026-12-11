@@ -3682,7 +3682,9 @@ async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum,
   const t = ws.mainOf(focusTab());
   let id = '', kept = 0;
   lib.change((l0) => {
-    const l = addStructures(l0, [{ molfile: molblock, smiles: w.smiles, formula: w.formula, mw: w.mw }], t.ref.kind === 'path' ? t.ref.path : '', now).lib;
+    // (a generic structure, with a * for an R group or list, gets no formula or mass, as in structuresFor)
+    const generic = w.smiles.includes('*');
+    const l = addStructures(l0, [{ molfile: molblock, smiles: w.smiles, formula: generic ? '' : w.formula, mw: generic ? 0 : w.mw }], t.ref.kind === 'path' ? t.ref.path : '', now).lib;
     const c = compoundBySmiles(l, w.smiles);
     if (!c) return l0;
     id = c.id;
@@ -8374,12 +8376,16 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
     const flags = new Set([...owners].filter(([first]) => atoms.has(first)).map(([, s]) => s.id));
     return extractDrawing(d, { atoms, bonds, captions: new Set(p.ions.map((c) => c.id)), arrows: new Set(), shapes: flags }).contents();
   });
+  // (a generic structure, R groups or an element list, stands for several compounds: no formula or
+  // weight, coordinators #656; read now, as the drawings are, not from whatever `d` shows after the wait)
+  const named = parts.map((p) => genericNamesOf(d, p.atoms).length > 0);
   const w = await weighMolfiles(mbs);
   const out: StructureIn[] = [];
   parts.forEach((p, i) => {
     const r = w[i];
     if (!r) return;
-    out.push({ molfile: kept[i], smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
+    const generic = named[i] || r.smiles.includes('*');
+    out.push({ molfile: kept[i], smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
   });
   return out;
 }
@@ -8562,7 +8568,9 @@ const compoundHost = {
       const d = new Doc();
       // (an SD file's records: a real file's, whose "either" double bonds are drawn crossed)
       try { d.bulk(() => { addMolfile(d, drawn[i], 0, 0, { fromFile: true, query }); }); } catch { return null; }
-      return { molfile: mb, smiles: r.smiles, formula: r.formula, mw: r.mw, drawing: d.contents() };
+      // (a record with an R group or other wildcard atom stands for several compounds: no formula or weight)
+      const generic = r.smiles.includes('*');
+      return { molfile: mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: d.contents() };
     });
     // (a record that couldn't be read at all is skipped and said so by the caller, not counted here too)
     const note = [flattenNoteFor(flat, (i) => !!made[i]), ...queryNotes(query).map((n) => `${n.charAt(0).toUpperCase()}${n.slice(1)}.`)].filter(Boolean).join(' ');

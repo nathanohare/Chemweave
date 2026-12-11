@@ -4,7 +4,7 @@
 import { passParam, type Rect } from '../geom';
 import type { Atom, Doc } from '../model';
 import { doubleBondGap } from '../style';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, hypervalentAnionMax, lowestValence, maxValence, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, hypervalentAnionMax, lowestValence, maxValence, valenceOfBonds } from './elements';
 import { LIGANDS } from './ligands';
 import { rNumberDigits, rNumberPrefs } from './r-numbers';
 import { anyMarks, readMark, withMark } from './label-marks';
@@ -127,8 +127,31 @@ const WHOLE_ONLY = new Set<string>();
 // reversed the ChemDraw way (MeO2C, O2N, F3C); true abbreviations stay whole. Phosphines
 // (PPh3, PCy3, PtBu3) are P and their groups, so they read Ph₃P and Cy₃P on the right, as in ChemDraw.
 const PHOSPHINE = /^P(?:Ph|Cy|Me|Et|t-?Bu|n-?Bu|i-?Pr)\d$/;
+// (an entry is formula-like when it is only elements and counts, with the groups a formula writes
+// by name: CO2Me, NO2, SO2Ph, OTs, NCO, COOH. Ones that only look like that are names and stay
+// whole: SEM, COD, BPin, SIMes; SIPr, which spells elements too; and five or more element letters
+// with no count or group, as a user's own BYPHOS. D and T are not elements here. Ligand Library names
+// such as BCP or BISBI are whole-label only, WHOLE_ONLY below)
+const NAMED_GROUPS = /Me|Et|t?Bu|Bn|Ph|Ac|Piv|Tf|Ts|Bz|Cy|Xyl|Ar|Oct|R/g;
+const NAMES_NOT_FORMULAS = new Set(['SIPr']);
+const formulaLike = (k: string): boolean => {
+  if (NAMES_NOT_FORMULAS.has(k)) return false;
+  const rest = k.replace(NAMED_GROUPS, '');
+  const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
+  if (parts.join('') !== rest || !parts.every((x) => { const el = x.replace(/\d+$/, ''); return el !== 'D' && el !== 'T' && elementNumber(el) !== undefined; })) return false;
+  return /\d/.test(k) || rest !== k || parts.length < 5;
+};
+// (names kept whole only because D and T are not counted as elements, COD: read as D or T, they
+// are a formula, CH2COD a deuterated aldehyde. Inside a longer label such a name is split only right
+// after an organic atom, or after any other nonmetal in a label with no metal; anywhere else, Rh(COD)Cl,
+// RhCl(COD), (COD)PtCl2, NiBr2COD, M(COD), it is the ligand, as tokenize reads it)
+const DT_FORMULA = (k: string): boolean => {
+  const rest = k.replace(NAMED_GROUPS, '');
+  const parts = rest.match(/[A-Z][a-z]?\d*/g) ?? [];
+  return /[DT]/.test(rest) && parts.join('') === rest && parts.every((x) => { const e = x.replace(/\d+$/, ''); return e === 'D' || e === 'T' || elementNumber(e) !== undefined; });
+};
 const nickNames = () => Object.keys(NICKNAMES)
-  .filter((k) => !/^[CNOSB][A-Z0-9]/.test(k) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
+  .filter((k) => !(/^[CNOSB][A-Z0-9]/.test(k) && formulaLike(k)) && !PHOSPHINE.test(k) && !WHOLE_ONLY.has(k))
   .sort((a, b) => b.length - a.length);
 let NICK_NAMES = nickNames();
 
@@ -219,6 +242,8 @@ export interface Token {
   charge: string;
   /** The count was written out (so "Ar1" keeps its 1). */
   explicit?: boolean;
+  /** A mass number written before the label's first element (¹³CH3CO): its atoms only. */
+  mass?: number;
   /** An R group's number (the 1 of R1 or OR1, not the 2 of NR2): raised when Settings ▸ Drawing says so. */
   rNum?: boolean;
   /** Where the token, its count and its charge start in the label text. */
@@ -231,8 +256,18 @@ export interface Token {
  * Split label text into tokens. Abbreviations win over elements, as in ChemDraw
  * (so "Ac" is acetyl and "Pr" is propyl).
  */
+/** May a name such as COD (DT_FORMULA) be read as a formula here: right after C, H, O, N, S or B, or after another nonmetal in a label with no metal? */
+function splitsAsFormula(out: readonly Token[], label: string): boolean {
+  const last = out[out.length - 1];
+  if (!last || last.kind !== 'el' || isMetal(elementNumber(last.text) ?? 0)) return false;
+  if (['C', 'H', 'O', 'N', 'S', 'B'].includes(last.text)) return true;
+  return !(label.match(/[A-Z][a-z]?/g) ?? []).some((s) => isMetal(elementNumber(s) ?? 0));
+}
+
 export function tokenize(label: string): Token[] {
   const out: Token[] = [];
+  // (the last token that is not an H, kept as tokens are added: a rescan per token would be quadratic)
+  let lastNotH: Token | undefined;
   let rDigits: Set<number> | undefined;
   let i = 0;
   while (i < label.length) {
@@ -242,7 +277,8 @@ export function tokenize(label: string): Token[] {
     let g = [...GENERIC].filter((x) => rest.startsWith(x) && !/[a-z]/.test(rest[x.length] ?? '')).sort((a, b) => b.length - a.length)[0];
     const num = NUMBERED_GENERIC.exec(rest)?.[0];
     if (num && !/[a-z]/.test(rest[num.length] ?? '') && (!g || num.length > g.length)) g = num;
-    const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? ''));
+    const nick = NICK_NAMES.find((n) => rest.startsWith(n) && !/[a-z]/.test(rest[n.length] ?? '')
+      && (i === 0 || !/^[CNOSB]/.test(n) || !DT_FORMULA(n) || !splitsAsFormula(out, label)));
     if (nick && (!g || nick.length >= g.length)) {
       tok = { kind: 'nick', text: nick, count: 1, charge: '' };
       i += nick.length;
@@ -252,12 +288,18 @@ export function tokenize(label: string): Token[] {
     } else if (/[A-Z]/.test(label[i])) {
       const two = label.slice(i, i + 2);
       // (the P of a phosphine such as PtBu3 or PnBu3, not platinum or nobelium, with a charge after it too: PtBu3+)
-      const phosphineP = i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''));
+      // (and inside a label, CH2PtBu2: a P with tert- or n-butyl groups, never platinum)
+      // (only after an atom that bonds as a group's does, C, Si, N, O or S, as in CH2PtBu2 and
+      // CH2NiPr2; after a halogen or a group, ClPtBu2 or Me3PtBu, it is the metal)
+      const before = lastNotH;
+      const afterMain = !!before && before.kind === 'el' && ['C', 'Si', 'N', 'O', 'S'].includes(before.text);
+      const phosphineP = (i === 0 && PHOSPHINE.test(label.replace(/[+\-−]+$/, ''))) || (afterMain && /^Pt-?Bu\d?(?![a-z])/.test(rest));
       // (the N of NiPr2 or NiBu2, an amino group, not nickel: as isMetalLabel reads it, startsAsGroup)
       // (at the start, after an alkali metal: LiNiPr2, lithium diisopropylamide, and after an organic
       // atom: CONiPr2 or SO2NiPr2, an amide or sulfonamide; review of PR #1074)
+      // (and inside a label, CH2NiPr2 or SiMe2NiPr2: never nickel with praseodymium)
       // (but after a metal or a ligand's bracket, L2NiBu2 or (PPh3)2NiPr2, it stays nickel)
-      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (i === 0 || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
+      const aminoN = /^N(?:iPr|iBu)(?![a-z])/.test(rest) && (i === 0 || afterMain || /^(?:C|H|O|S|N|P|Li|Na|K)$/.test(out[out.length - 1]?.text ?? ''));
       if (two.length === 2 && /[a-z]/.test(two[1]) && elementNumber(two) !== undefined && !phosphineP && !aminoN) {
         tok = { kind: 'el', text: two, count: 1, charge: '' };
         i += 2;
@@ -302,6 +344,7 @@ export function tokenize(label: string): Token[] {
     tok.at = start;
     if (tok.kind === 'generic' && /\d$/.test(tok.text) && (rDigits ??= new Set(rNumberDigits(label))).has(start + tok.text.length - 1)) tok.rNum = true;
     out.push(tok);
+    if (tok.text !== 'H') lastNotH = tok;
   }
   // (an abbreviation kept out of the list above as it starts like a formula, BINAP, BINOL or
   // SIMes, is one abbreviation when it is the whole label and its letters aren't all elements, as
@@ -1577,7 +1620,7 @@ class LabelBuilder {
         return;
       }
       const z = t.text === 'D' || t.text === 'T' ? 1 : elementNumber(t.text) ?? 0;
-      const iso = t.text === 'D' ? 2 : t.text === 'T' ? 3 : undefined;
+      const iso = t.mass ?? (t.text === 'D' ? 2 : t.text === 'T' ? 3 : undefined);
       const extra: Partial<MiniAtom> = iso ? { iso } : {};
       const b = this.backbone;
       let last = -1;
@@ -1819,8 +1862,25 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
     }
     return hs.length ? null : units;
   };
-  const units = mirror() ?? byHand();
-  if (!units || units.length < 2) return null;
+  const found = mirror() ?? byHand();
+  if (!found || found.length < 2) return null;
+  // (an S or Se written with O2 after it is a sulfonyl's S and its oxo groups (MeSO2, MeSO2NH):
+  // read backwards they stay together, SO2Me, not an O–O–S chain. Not a C (MeCO2 is an acetate's
+  // O), and not SO3 (MeSO3 is a mesylate's O))
+  const units: Item[][] = [];
+  for (const u of found) {
+    const prev = units[units.length - 1], o = u[0], at = prev?.[0];
+    if (prev && u.length === 1 && at && 'tok' in at && at.tok.kind === 'el' && (at.tok.text === 'S' || at.tok.text === 'Se') && at.tok.count <= 1 && !at.tok.charge
+      && (('tok' in o && o.tok.kind === 'el' && o.tok.text === 'O' && o.tok.count === 2 && !o.tok.charge)
+        // (or written S(O)2)
+        || ('group' in o && o.count === 2 && !o.charge && o.group.length === 1 && 'tok' in o.group[0] && o.group[0].tok.kind === 'el' && o.group[0].tok.text === 'O' && o.group[0].tok.count <= 1 && !o.group[0].tok.charge))) {
+      // (read as SO2, its two O on the S)
+      prev.push('tok' in o ? o : { tok: { kind: 'el', text: 'O', count: 2, charge: '' } });
+      continue;
+    }
+    units.push([...u]);
+  }
+  if (units.length < 2) return null;
   const first = units[0][0];
   const el = (u: Item[] | undefined, sym: string, count = 1) => !!u && u.length === 1 && 'tok' in u[0] && u[0].tok.kind === 'el' && u[0].tok.text === sym && u[0].tok.count <= count && !u[0].tok.charge;
   const hal = ['Cl', 'Br', 'I'].find((x) => el(units[0], x));
@@ -1872,6 +1932,19 @@ function reversedItems(items: Item[], ext: number): Item[] | null {
   const text = rev.map(itemText).join('');
   if (NICKNAMES[text] || terminal(first)) return rev;
   if (isH(items[0])) {
+    // (HSCH2, H2PCH2, HSiCH2: an S, Se, P, As, Si or Ge with its hydrogens written first, then a C with its own: the
+    // C joins, as HOCH2 and H2NCH2 do, though S and P have room for the bond forwards. Not HCO, a
+    // formyl, whose C comes first)
+    const last = units[units.length - 1];
+    const lastAt = last[0];
+    if ('tok' in first && first.tok.kind === 'el' && ['S', 'Se', 'P', 'As', 'Si', 'Ge'].includes(first.tok.text) && !first.tok.charge
+      && last.length > 1 && 'tok' in lastAt && lastAt.tok.kind === 'el' && (lastAt.tok.text === 'C' || lastAt.tok.text === 'Si') && lastAt.tok.count <= 1) {
+      // (only when that C has room for the bond: HPCH3, whose C has four already, joins by its P)
+      const back = new LabelBuilder(ext);
+      back.seq(rev);
+      // (a charged label, HSCH2+, keeps the C-joined reading it had)
+      if (rev.some((x) => 'tok' in x && !!x.tok.charge) || (back.finish() && !back.overValent().length)) return rev;
+    }
     const fwd = new LabelBuilder(ext);
     fwd.seq(items);
     if (fwd.finish() && fwd.overValent().some((o) => o.atom === 0)) return rev;
@@ -1992,18 +2065,24 @@ const graphCache = new Map<string, { g: MiniGraph | null; over: OverValent[] }>(
 
 /** An element list such as [Cl, Br, I] (or [Rh]): any one of these, left out of the formula. */
 export function isElementList(label: string): boolean {
+  return elementListOf(label) !== null;
+}
+
+/** The elements of an element list ([Cl, Br], [ Cl,Br ]), spaces trimmed, or null when it is not one. */
+export function elementListOf(label: string): string[] | null {
   const m = /^\[(.*)\]$/.exec(label.trim());
-  return !!m && m[1].split(/\s*,\s*/).every((x) => elementNumber(x) !== undefined);
+  const els = m ? m[1].split(',').map((x) => x.trim()) : null;
+  return els && els.every((x) => elementNumber(x) !== undefined) ? els : null;
 }
 
 const ALKALI = new Set(['Li', 'Na', 'K', 'Rb', 'Cs']);
 
-function buildLabel(label: string, ext: number, charge = 0): { g: MiniGraph | null; over: OverValent[] } {
-  const key = ext + '|' + charge + '|' + label;
+function buildLabel(label: string, ext: number, charge = 0, mass = 0): { g: MiniGraph | null; over: OverValent[] } {
+  const key = ext + '|' + charge + '|' + mass + '|' + label;
   let r = graphCache.get(key);
   if (r) return r;
   try {
-    r = readLabel(label, ext, charge);
+    r = readLabel(label, ext, charge, mass);
   } catch (e) {
     // (a label of thousands of atoms, (CH2)1000000, is not read)
     if (!(e instanceof TooBig)) throw e;
@@ -2014,7 +2093,7 @@ function buildLabel(label: string, ext: number, charge = 0): { g: MiniGraph | nu
   return r;
 }
 
-function readLabel(label: string, ext: number, charge: number): { g: MiniGraph | null; over: OverValent[] } {
+function readLabel(label: string, ext: number, charge: number, mass = 0): { g: MiniGraph | null; over: OverValent[] } {
   const r: { g: MiniGraph | null; over: OverValent[] } = { g: null, over: [] };
   let items: Item[] | null = null;
   let nick: string | null = NICKNAMES[label] ? label : null;
@@ -2036,6 +2115,9 @@ function readLabel(label: string, ext: number, charge: number): { g: MiniGraph |
     items = null;
   } else if (!nick) {
     items = groupItems(formulaGroups(tokenize(label)));
+    // (a mass number written before it goes with the first element's atoms, wherever they end up)
+    const lead = items?.[0];
+    if (mass && items && lead && 'tok' in lead && lead.tok.kind === 'el') items = [{ ...lead, tok: { ...lead.tok, mass } }, ...items.slice(1)];
     const rev = items && ext > 0 ? reversedItems(items, ext) : null;
     if (rev) {
       const t = rev.map(itemText).join('');
@@ -2063,6 +2145,15 @@ function readLabel(label: string, ext: number, charge: number): { g: MiniGraph |
  */
 export function labelGraph(label: string, ext = 1): MiniGraph | null {
   return buildLabel(label, ext).g;
+}
+
+/**
+ * labelGraph for a label written with a mass number before it (¹³CH3CO given as CH3CO and 13):
+ * the same graph, with the mass on the atoms of the first element written, wherever the label
+ * joins. Null when it can't be read; no mass anywhere when the label is a whole abbreviation.
+ */
+export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGraph | null {
+  return buildLabel(label, ext, 0, mass).g;
 }
 
 /**

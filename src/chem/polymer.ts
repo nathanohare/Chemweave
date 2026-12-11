@@ -66,17 +66,47 @@ function partner(doc: Doc, s: Shape): { other: Shape; spine: [Vec, Vec] } | null
   }
   const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
   const lip = lipDirection(s);
-  let best: { other: Shape; d: number } | null = null;
+  // Brackets facing each other along this one's line, as candidates, and the others in that line
+  // that open or close a group between: the partner is the nearest facing bracket with as many
+  // opening as closing between it and this one, as brackets pair in a formula. In a group drawn
+  // inside another, the outer bracket faces the inner group's bracket first, and skips it
+  const span = Math.hypot(q.x - p.x, q.y - p.y) / 2;
+  const across = (m: Vec) => Math.abs((m.x - mid.x) * lip.y - (m.y - mid.y) * lip.x);
+  const inLine: { o: Shape; at: number; opens: boolean }[] = [];
+  const facing: { o: Shape; at: number }[] = [];
   for (const o of doc.shapes.values()) {
     if (o.kind !== 'bracket' || o.id === s.id) continue;
     const om = { x: (o.x1 + o.x2) / 2, y: (o.y1 + o.y2) / 2 };
-    const v = sub(om, mid);
-    const ahead = v.x * lip.x + v.y * lip.y;
     const back = lipDirection(o);
-    if (ahead <= 0 || back.x * lip.x + back.y * lip.y > -0.7) continue;
-    const d = Math.hypot(v.x, v.y);
-    if (!best || d < best.d) best = { other: o, d };
+    const turn = back.x * lip.x + back.y * lip.y;
+    const at = (om.x - mid.x) * lip.x + (om.y - mid.y) * lip.y;
+    if (at > 0 && turn <= -0.7) facing.push({ o, at: Math.hypot(om.x - mid.x, om.y - mid.y) });
+    if (!o.pair && Math.abs(turn) >= 0.7 && across(om) <= span) inLine.push({ o, at, opens: turn < 0 });
   }
+  // (the in-line brackets ahead, in order, with a running count of those that open: how many open
+  // and close between this one and a candidate is then one search, not a pass over them all, so
+  // a drawing with many brackets in one line isn't cubic)
+  const lineOf = new Map(inLine.map((t) => [t.o, t]));
+  const ahead = inLine.filter((t) => t.at > 0).sort((u, v) => u.at - v.at);
+  const opensBefore = [0];
+  for (const t of ahead) opensBefore.push(opensBefore[opensBefore.length - 1] + (t.opens ? 1 : 0));
+  /** How many of `ahead` lie strictly nearer than `at`. */
+  const nearer = (at: number): number => {
+    let lo = 0, hi = ahead.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (ahead[m].at < at) lo = m + 1; else hi = m; }
+    return lo;
+  };
+  let best: { other: Shape; d: number } | null = null, near: { other: Shape; d: number } | null = null;
+  for (const c of facing) {
+    if (!near || c.at < near.d) near = { other: c.o, d: c.at };
+    const line = lineOf.get(c.o);
+    if (!line) continue;
+    // (the brackets between: ahead of this one and nearer than the candidate, the candidate itself not)
+    const k = line.at > 0 ? nearer(line.at) : 0;
+    if (opensBefore[k] !== k - opensBefore[k]) continue;
+    if (!best || c.at < best.d) best = { other: c.o, d: c.at };
+  }
+  best = best ?? near;
   return best ? { other: best.other, spine: spineOf(best.other) } : null;
 }
 
@@ -188,19 +218,31 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
   const todo: RepeatGroup[] = [];
   const left: RepeatGroup[] = mine.filter((g) => g.count === null);
   const used = new Set<number>();
-  const taken = new Set<number>();
+  // (each atom's group drawn out so far, and the atoms a group holds once the groups inside it
+  // are drawn out: its own and the copies made of theirs)
+  const takenBy = new Map<number, RepeatGroup>();
+  const unitSize = new Map<RepeatGroup, number>();
   let size = ids.size;
-  for (const g of mine.filter((x) => x.count !== null)) {
+  // Innermost first (fewest atoms), so a group inside another is drawn out before the outer one
+  // copies it: outer ×3 round inner ×2 gives six inner units, not four
+  // (each group's atoms as a set, made once: a test of every atom against a list would be quadratic)
+  const innerSets = new Map<RepeatGroup, Set<number>>();
+  const innerOf = (q: RepeatGroup) => { let s = innerSets.get(q); if (!s) innerSets.set(q, (s = new Set(q.inner))); return s; };
+  const within = (p: RepeatGroup, q: RepeatGroup) => p !== q && p.inner.every((id) => innerOf(q).has(id));
+  for (const g of mine.filter((x) => x.count !== null).sort((p, q) => p.inner.length - q.inner.length)) {
     // (a count of 1 is the structure as drawn)
     if (g.count === 1) continue;
     const n = g.count!;
+    const nested = todo.filter((h) => within(h, g));
+    const unit = g.inner.length + nested.filter((h) => !nested.some((o) => within(h, o))).reduce((t, h) => t + (unitSize.get(h)! - h.inner.length), 0);
     const ok = (g.crossing.length === 1 || g.crossing.length === 2)
-      && g.inner.every((id) => ids.has(id) && !taken.has(id) && !doc.atoms.get(id)!.multi)
+      && g.inner.every((id) => ids.has(id) && !doc.atoms.get(id)!.multi && (!takenBy.has(id) || within(takenBy.get(id)!, g)))
       && g.crossing.every((c) => !used.has(c.bond) && ids.has(doc.bonds.get(c.bond)!.a1) && ids.has(doc.bonds.get(c.bond)!.a2))
-      && size + (n - 1) * g.inner.length <= REPEAT_ATOM_CAP;
+      && size + (n - 1) * unit <= REPEAT_ATOM_CAP;
     if (!ok) { left.push(g); continue; }
-    size += (n - 1) * g.inner.length;
-    g.inner.forEach((id) => taken.add(id));
+    size += (n - 1) * unit;
+    unitSize.set(g, unit * n);
+    g.inner.forEach((id) => takenBy.set(id, g));
     g.crossing.forEach((c) => used.add(c.bond));
     todo.push(g);
   }
@@ -226,9 +268,15 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       const { a1, a2, order: o, display, ...rest } = b;
       tmp.addBond(a1, a2, o, display, rest);
     }
+    // the copies each group drawn out made, for an outer group to copy with its own atoms
+    const madeBy = new Map<RepeatGroup, number[]>();
     for (const g of todo) {
-      const inner = new Set(g.inner);
-      const internal = [...new Set(g.inner.flatMap((id) => [...(doc.adj.get(id) ?? [])]))].map((bid) => doc.bonds.get(bid)!).filter((b) => inner.has(b.a1) && inner.has(b.a2));
+      // (the unit as it is now: its atoms, with the copies of the groups inside it drawn out, and
+      // the bonds among them)
+      const members = [...new Set([...g.inner, ...todo.filter((h) => madeBy.has(h) && within(h, g)).flatMap((h) => madeBy.get(h)!)])];
+      const inner = new Set(members);
+      const internal = [...new Set(members.flatMap((id) => [...(tmp.adj.get(id) ?? [])]))].map((bid) => tmp.bonds.get(bid)!).filter((b) => inner.has(b.a1) && inner.has(b.a2));
+      const made: number[] = [];
       // the units are laid out one period apart (the way between the brackets), so none sit on another
       const mid = (s: [Vec, Vec]) => ({ x: (s[0].x + s[1].x) / 2, y: (s[0].y + s[1].y) / 2 });
       const m0 = mid(g.spines[0]), m1 = mid(g.spines[1]);
@@ -236,15 +284,16 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       const chain = g.crossing.length === 2;
       // the end that joins the one before (on the first bracket's side) and the end that joins the next
       const [left0, right0] = chain ? (g.crossing[0].spine <= g.crossing[1].spine ? [g.crossing[0], g.crossing[1]] : [g.crossing[1], g.crossing[0]]) : [g.crossing[0], g.crossing[0]];
-      const unit: Map<number, number>[] = [new Map(g.inner.map((id) => [id, id]))];
+      const unit: Map<number, number>[] = [new Map(members.map((id) => [id, id]))];
       for (let k = 1; k < g.count!; k++) {
         const map = new Map<number, number>();
-        for (const id of g.inner) {
-          const { x, y, z, id: _id, ...rest } = doc.atoms.get(id)!;
+        for (const id of members) {
+          const { x, y, z, id: _id, ...rest } = tmp.atoms.get(id)!;
           for (const f of OWN) delete (rest as Record<string, unknown>)[f];
           const a = tmp.addAtom(x + step.x * k, y + step.y * k, z, rest);
           map.set(id, a.id);
           copies.add(a.id);
+          made.push(a.id);
         }
         for (const b of internal) {
           const { id: _id, a1, a2, order: o, display, ...rest } = b;
@@ -275,6 +324,7 @@ export function expandNumbered(doc: Doc, atomIds: Iterable<number>, groups: read
       } else {
         for (let k = 1; k < unit.length; k++) join(g.crossing[0], unit[k].get(g.crossing[0].inner)!, outer(g.crossing[0]));
       }
+      madeBy.set(g, [...members.filter((id) => !g.inner.includes(id)), ...made]);
     }
   });
   return { doc: tmp, ids: [...tmp.atoms.keys()], copies, left, moved };

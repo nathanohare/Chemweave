@@ -6,6 +6,7 @@
 import { Doc, outsideValence, type Atom, type Bond } from '../model';
 import { rGroupsOf } from './rgroup';
 import { anyGroupNames, isElementList } from './labels';
+import { readSpecies } from './species';
 import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { structureBox } from '../editor/attached';
 import type { Measure } from '../editor/arrange';
@@ -39,10 +40,19 @@ export function genericNamesOf(doc: Doc, atomIds: Iterable<number>): string[] {
   for (const id of ids) {
     const a = doc.atoms.get(id);
     // (Ar and Het too, and a contracted label whose group has a wildcard atom, OR1 for O*, #366)
-    if (a) for (const t of anyGroupNames(a)) groups.add(t);
+    // (but not a lone label, bonded to nothing, that is a known reagent or formula, LDA, TEA, NaHMDS,
+    // TBAF: its letters L, A, E and M are not R groups there, as the label reads as one species;
+    // bonded, C–TEA, it is read as letters and still named)
+    if (!a) continue;
+    const names = anyGroupNames(a);
+    if (names.length && a.label && !a.group && !(doc.adj.get(id)?.length) && readSpecies(a.label)) continue;
+    for (const t of names) groups.add(t);
   }
-  const lists = new Set(genericSites(doc, ids).flatMap((s) => (s.kind === 'list' ? [s.label] : [])));
-  return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists].sort()];
+  // (one spelling for each list: [Cl,Br], [Cl, Br] and [Br, Cl] are the same choice, named once,
+  // as first met)
+  const lists = new Map<string, string>();
+  for (const s of genericSites(doc, ids)) if (s.kind === 'list') { const k = [...s.elements].sort().join(','); if (!lists.has(k)) lists.set(k, `[${s.elements.join(', ')}]`); }
+  return [...[...groups].sort((p, q) => p.localeCompare(q, undefined, { numeric: true })), ...[...lists.values()].sort()];
 }
 
 /** The variable parts of a structure, in the order a reader meets them (R groups, then lists, then positions). */
