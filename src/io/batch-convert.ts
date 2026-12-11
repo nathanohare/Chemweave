@@ -11,6 +11,7 @@ import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
 import { embedDrawingOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
+import { cxLeftOutNote } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
 import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
@@ -158,7 +159,8 @@ const flat = async (molblock: string, deps: BatchDeps): Promise<{ molblock: stri
  * The drawings in one file: one for a drawing or molfile, one per record of an SD file or line of
  * a SMILES file. Records that can't be read are counted in `failed`.
  */
-export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts; leftOut: number }> {
+export async function readBatchFile(file: string, bytes: Uint8Array, deps: BatchDeps): Promise<{ items: BatchItem[]; failed: number; flatFailed: number; query: QueryCounts; leftOut: number; cxLeftOut?: number }> {
+  let cxLeftOut = 0;
   const ext = extensionOf(file), stem = stemOf(file);
   const text = () => new TextDecoder().decode(bytes);
   const items: BatchItem[] = [];
@@ -194,9 +196,11 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
       const mb = await deps.smilesToMol(r.smiles).catch(() => null);
       const d = mb ? molDoc(mb, deps.style) : null;
       if (d) items.push({ name: r.name || `${stem}_${i}`, doc: d }); else failed++;
+      // (a CXSMILES whose S-groups or link nodes a drawing has no place for: counted, and said after)
+      if (d && cxLeftOutNote(r.smiles)) cxLeftOut++;
     }
   } else failed++;
-  return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms };
+  return { items, failed, flatFailed: flatFailed.n, query, leftOut: lost.atoms, cxLeftOut };
 }
 
 /**
