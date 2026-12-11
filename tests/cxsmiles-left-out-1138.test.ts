@@ -49,6 +49,10 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES with CXSMILES', () 
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: (m: string) => flashes.push(m),
+      noteOnTop: (m: string) => flashes.push(m),
+      is3D: () => false,
+      flatten3D: async () => { throw new Error('not 3-D'); },
+      flattenNote: () => '',
       nameToMolfile: async (t: string) => t === 'poly(ethene)'
         ? { mb: (await smilesToMol('CC'))!, attach: [], warnings: ['Polymer brackets are not drawn yet; the repeat unit\'s ends are shown as R.'] }
         : { error: `not a name: ${t}` },
@@ -96,6 +100,10 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: (m: string) => flashes.push(m),
+      noteOnTop: (m: string) => flashes.push(m),
+      is3D: () => false,
+      flatten3D: async () => { throw new Error('not 3-D'); },
+      flattenNote: () => '',
       nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
     });
     // ethanol, CCO (PubChem CID 702)
@@ -116,6 +124,10 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: () => {},
+      noteOnTop: () => {},
+      is3D: () => false,
+      flatten3D: async () => { throw new Error('not 3-D'); },
+      flattenNote: () => '',
       nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
     });
     expect(await fromText('CCO')).toEqual({ error: expect.stringMatching(/chemistry engine stopped/) });
@@ -126,7 +138,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
 describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', () => {
   function makeDocPasteSmiles(o: {
     clipboard: string;
-    docMode: { file: object | null; insertObject: (obj: unknown, kind: string) => void };
+    docMode: { file: object | null; insertObject: (obj: unknown, kind: string) => void; undoMark: () => object };
     docActive: () => boolean;
     onLookup?: () => void;
     flashes: string[];
@@ -162,9 +174,11 @@ describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', (
   it('flashes what was left out after inserting the structure, and stops if the document changed while awaiting', async () => {
     const flashes: string[] = [];
     const inserted: unknown[] = [];
-    const docMode: { file: object | null; insertObject: (obj: unknown, kind: string) => void } = {
+    let mark = {};
+    const docMode: { file: object | null; insertObject: (obj: unknown, kind: string) => void; undoMark: () => object } = {
       file: { id: 1 },
-      insertObject: (obj) => inserted.push(obj),
+      insertObject: (obj) => { inserted.push(obj); mark = {}; },
+      undoMark: () => mark,
     };
     const paste = makeDocPasteSmiles({
       clipboard: '*CC* |Sg:n:1,2::ht|',

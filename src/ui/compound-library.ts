@@ -55,7 +55,8 @@ export interface CompoundLibraryHost {
   /** Every structure with a compound number in the file showing; a string says why there are none. */
   numbered(): Promise<StructureIn[] | string>;
   /** A structure from a name or SMILES (with the name as its name, when it was one). */
-  fromText(text: string): Promise<StructureIn | { error: string }>;
+  /** `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
+  fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
   /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed). */
   fromMolfiles(molfiles: string[], notes?: string[]): Promise<(StructureIn | null)[]>;
   /** Put a compound into the file showing (with its number under it on a drawing or slide). Returns a message, or '' when done. */
@@ -499,7 +500,8 @@ export class CompoundLibraryWindow {
     if (!got?.text.trim()) return;
     const s = await this.host.fromText(got.text);
     if ('error' in s) { this.host.flash(s.error, 8000); return; }
-    this.keep([{ ...s, label: got.label.trim() || undefined }], '');
+    const { notes = [], ...structure } = s;
+    this.keep([{ ...structure, label: got.label.trim() || undefined }], '', notes);
   }
 
   private async findDrawn(): Promise<void> {

@@ -1974,21 +1974,27 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     // (an engine that stopped, or a structure too big for it, is said rather than sent to the name
     // reader, as the species box does)
     let engineError = '';
-    const mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
+    let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (/chemistry engine/.test(msg)) engineError = msg;
+      if (/chemistry engine/i.test(msg)) engineError = msg;
       return null;
     })).catch(() => null);
     if (engineError) return { error: engineError };
+    // (a pasted molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+    const notes = [];
+    if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
     if (mb) {
       const c = molContents(mb, [], style());
-      if (c) { const note = cxLeftOutNote(text); if (note) flash(note, 9000); return c; }
+      const note = cxLeftOutNote(text);
+      if (note) notes.push(note);
+      // (said above the Energy Diagram or Diagram window, never under its backdrop)
+      if (c) { if (notes.length) noteOnTop(notes.join(' ')); return c; }
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
     const c = molContents(got.mb, got.attach, style());
     if (!c) return { error: 'The structure could not be drawn.' };
-    if (got.warnings.length) flash('Note: ' + got.warnings.join(' '), 9000);
+    if (got.warnings.length) noteOnTop('Note: ' + got.warnings.join(' '));
     return c;
   },
   thumb(contents, canvas) {
@@ -8626,15 +8632,16 @@ const compoundHost = {
   fromText: async (text) => {
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
-    if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);
+    // (the notes go with the library's own "Added" message, so neither hides the other)
+    const notes = r.notes.length ? ['Note: ' + r.notes.join(' ')] : [];
     const d = structureDoc(r.contents, ACS_1996);
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
     if (!s) return { error: 'The structure couldn\'t be read.' };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
-    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '' };
+    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
-    return smiles ? s : { ...s, name: text.trim() };
+    return smiles ? { ...s, notes } : { ...s, name: text.trim(), notes };
   },
   fromMolfiles: async (mbs, notes) => {
     const w = await weighMolfiles(mbs);
@@ -8845,7 +8852,8 @@ const findHost = {
     if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
-    if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);
+    // (said above the Find in Files window, never under its backdrop)
+    if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
     const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
@@ -10749,6 +10757,11 @@ function sheetKey(e: KeyboardEvent): boolean {
 }
 
 /** A SMILES string, molfile or name as a drawing, for a cell. */
+/** A note said where it can be seen: above an open window (its backdrop hides the status bar), else in the status bar. */
+function noteOnTop(m: string): void {
+  if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
+}
+
 async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
   const t = text.trim();
   if (!t) return { error: 'Type a name or SMILES.' };
@@ -13049,8 +13062,10 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const r = await textToStructure(text, docStyle());
     if (!file || docMode?.file !== file || !docActive()) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
+    const before = docMode.undoMark();
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
-    if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);
+    // (only when it was inserted: a protected document's refusal stays said)
+    if (r.notes.length && docMode.undoMark() !== before) flash('Note: ' + r.notes.join(' '), 9000);
   },
   'name-to-structure': () => docMode.run('structure-from-name-doc'),
   // View > Document > New Window: the document in another tab too, with its own view and place
