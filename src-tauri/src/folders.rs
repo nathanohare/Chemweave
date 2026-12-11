@@ -305,7 +305,41 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     if let Some(parent) = t.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Could not make the folder {}: {e}", parent.display()))?;
     }
-    rename_retrying(&f, &t).map_err(|e| format!("Could not move {from}: {e}"))
+    rename_retrying(&f, &t).map_err(|e| format!("Could not move {from}: {e}"))?;
+    // (the move is done: a list that can't be updated must not make it look failed, as the page and
+    // its Undo would then take a moved file as still where it was)
+    if let Err(e) = crate::si_file::move_kept_hidden(project, &f, &t) {
+        eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+    }
+    Ok(())
+}
+
+/// SI projects: record a copied kept hidden file in the working copy's `.~hidden-kept` list
+/// (mirroring `si_move`'s update) when `from` and `to` are both inside one SI project folder.
+#[tauri::command]
+pub fn si_copy_kept_hidden(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
+    crate::ai::guard_key_file(&app, &from)?;
+    crate::ai::guard_key_file(&app, &to)?;
+    copy_kept_hidden_in_project(from, to, root)
+}
+
+/// `si_copy_kept_hidden` once the keys file is ruled out.
+fn copy_kept_hidden_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
+    if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
+        return Err("That file holds the AI keys and is kept by the app itself.".to_string());
+    }
+    if ends_in_separator(&from) || ends_in_separator(&to) {
+        return Ok(());
+    }
+    let (f, t) = (PathBuf::from(&from), PathBuf::from(&to));
+    let Some(project) = project_of_move(&f, &t, root.as_deref().map(Path::new)) else {
+        return Err(format!("{from} and {to} are not both inside one SI project's folder."));
+    };
+    let inside = |x: &Path| x.parent().is_some_and(|d| really_inside(project, d));
+    if !inside(&f) || !inside(&t) {
+        return Err(format!("{from} or {to} is outside the SI project's folder."));
+    }
+    crate::si_file::copy_kept_hidden(project, &f, &t)
 }
 
 /// SI projects: take away the project's ".lock" (who has it open) when it is closed. Only a
@@ -426,7 +460,12 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
         return Err(format!("not an SI project's Trash: {path}"));
     }
     match std::fs::remove_dir_all(&p) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            if let Some(project) = p.ancestors().skip(1).find(|d| d.join("project.json").is_file()) {
+                crate::si_file::remove_kept_hidden(project, &p);
+            }
+            Ok(())
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Could not delete {path}: {e}")),
     }

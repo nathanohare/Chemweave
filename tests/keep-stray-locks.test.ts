@@ -18,7 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
     if (cmd === 'write_lock_file') { await new Promise((r) => setTimeout(r, 5)); disk.set(args.path, new TextEncoder().encode(args.contents)); return; }
     if (cmd === 'remove_lock_file') { disk.delete(args.path); return; }
-    if (cmd === 'path_exists') return disk.has(args.path);
+    if (cmd === 'path_exists' || cmd === 'path_found') return disk.has(args.path);
     if (cmd === 'who_am_i') return { user: 'robin', host: 'lab-pc' };
     if (cmd === 'file_held') return false;
     if (cmd === 'file_stamp') return null;

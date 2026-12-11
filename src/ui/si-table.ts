@@ -18,6 +18,7 @@ import { PaintDrag, cellMargins, resolveTable, strokeOf, type CellBlock, type Ed
 import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
 import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
+import { copyWasRefused } from '../io/clipboard';
 
 /** Pasted rows as the cells to write: a single row's empty cells at its end are left out (see withoutTrailingBlanks). */
 function pastedBlock(rows: Parameters<typeof pastedCells>[0]): ReturnType<typeof pastedCells> {
@@ -291,6 +292,7 @@ export class SiTableEditor {
       this.captionBox = new SiRichBox(this.host.caption(this.id), {
         label: this.host.label,
         mentionable: this.host.mentionable,
+        refused: (m) => this.host.flash(m),
         changed: (v) => {
           if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
           for (const b of this.boxes) b.commit();
@@ -311,6 +313,7 @@ export class SiTableEditor {
     this.noteBox = new SiRichBox(footnotesOf(this.t!).join('\n'), {
       label: this.host.label,
       mentionable: this.host.mentionable,
+      refused: (m) => this.host.flash(m),
       changed: (v) => void this.change(() => { this.t!.footnotes = v.split('\n').filter((x) => x.trim()); }, false),
     }, true, 'a) Isolated yield. b) Determined by ¹H NMR.');
     this.notes = el('div', 'si-tnotes');
@@ -350,6 +353,7 @@ export class SiTableEditor {
         const box = new SiRichBox(typeof cell.text === 'string' ? cell.text : '', {
           label: this.host.label,
           mentionable: this.host.mentionable,
+          refused: (m) => this.host.flash(m),
           changed: (v) => { const c = cellAt(this.t!, s.r, s.c); if (c) { c.text = v; void this.save().then((ok) => { if (!ok) box.unsaved(); }); } },
         }, true);
         box.el.addEventListener('focus', () => { if (!this.shift && !this.refocusing) this.pick(s.r, s.c, false); });
@@ -588,7 +592,8 @@ export class SiTableEditor {
     // (plain text, one cell's worth, is typed into the cell as usual)
     // (a tab it starts or ends with is an empty first or last cell, so it isn't trimmed off)
     const cells = /<table[\s>]/i.test(d.getData('text/html')) || isCellBlock(text);
-    const drawing = /<CDXML|^\s*<\?xml/i.test(text);
+    const refused = copyWasRefused();
+    const drawing = refused || /<CDXML|^\s*<\?xml/i.test(text);
     if (!files && !cells && !drawing) return;
     e.preventDefault();
     e.stopPropagation();
@@ -597,7 +602,7 @@ export class SiTableEditor {
       if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, rel);
-      else if (text) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));
+      else if (text && !refused) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));
     });
   }
 

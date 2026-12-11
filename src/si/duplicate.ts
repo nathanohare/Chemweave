@@ -13,6 +13,7 @@
 import { SiProjectError, fieldsOf, valuesOf, type Json, type SiCompound, type SiProject, type SiScheme } from './project';
 import { DEFAULT_NMR_NUCLEI, fieldDef, type FieldDef } from './fields';
 import { allBoxes, editorData, syncChildren } from './scheme-edit';
+import { isAppFile } from './folder';
 import { newId } from './ids';
 import { cloneJson } from './pyjson';
 
@@ -52,6 +53,9 @@ async function copyFile(p: SiProject, from: string, to: string): Promise<boolean
   const b = await p.folder.readBytes(from);
   if (!b) return false;
   await p.folder.writeBytes(to, b);
+  if (from.split('/').some((s) => s.startsWith('.')) || to.split('/').some((s) => s.startsWith('.'))) {
+    await p.folder.keepHiddenCopy?.(from, to);
+  }
   return true;
 }
 
@@ -120,7 +124,9 @@ export async function duplicateScheme(p: SiProject, k: SiScheme, keys: Iterable<
     const made = await p.addScheme(s.id, place === 'end' ? undefined : s.items.indexOf(k) + n, copyName(String(k.data.name ?? ''), n, copies));
     const mapping = new Map<string, string>();
     try {
-      for (const f of await p.folder.entries(join(k.folder, 'editor'))) if (!f.folder) await copyFile(p, join(k.folder, 'editor', f.name), join(made.folder, 'editor', f.name));
+      for (const f of await p.folder.entries(join(k.folder, 'editor'), { hidden: true })) {
+        if (!f.folder && !isAppFile(f.name) && !f.name.startsWith('~$')) await copyFile(p, join(k.folder, 'editor', f.name), join(made.folder, 'editor', f.name));
+      }
       const editor = cloneJson(editorData(k)) as Json;
       delete editor.locked;
       made.data.editor = editor;

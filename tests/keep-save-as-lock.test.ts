@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
     if (cmd === 'write_lock_file') { disk.set(args.path, new TextEncoder().encode(args.contents)); return; }
     if (cmd === 'remove_lock_file') { disk.delete(args.path); return; }
-    if (cmd === 'path_exists') return disk.has(args.path);
+    if (cmd === 'path_exists' || cmd === 'path_found') return disk.has(args.path);
     if (cmd === 'file_held') return false;
     if (cmd === 'file_stamp') return null;
     throw new Error('unexpected ' + cmd);
