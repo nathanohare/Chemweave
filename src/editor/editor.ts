@@ -91,7 +91,7 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
-import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
+import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, distributeBy, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
 import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
@@ -6223,7 +6223,8 @@ export class Editor {
   /**
    * Show what a layout command would do while the pointer is on its button (null clears it):
    * align-hcenter, align-vcenter, distribute-h, distribute-v, distribute-h-focal,
-   * distribute-v-focal, arrange-row, arrange-column. Other commands show the focal points only.
+   * distribute-v-focal, distribute-h-auto, distribute-v-auto (preview names only: the Distribute
+   * buttons on Automatic), arrange-row, arrange-column. Other commands show the focal points only.
    */
   previewLayout(cmd: string | null): void {
     this.layoutPreview = null;
@@ -6449,7 +6450,7 @@ export class Editor {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 3) return false;
     const off = distributeOffsets(us, axis, by);
-    const focal = by === 'focal' || (by === 'auto' && us.some((u) => u.focus));
+    const focal = by === 'focal' || (by === 'auto' && distributeBy(us) === 'focal');
     this.doc.edit(focal ? 'Distribute Focal Points' : 'Distribute', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;

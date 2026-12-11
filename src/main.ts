@@ -1257,7 +1257,7 @@ document.addEventListener('pointerover', (e) => {
 // (a click runs the command: the preview goes)
 document.addEventListener('pointerdown', () => { if (layoutPreviewOn) { layoutPreviewOn = null; editor.previewLayout(null); } }, true);
 
-/** The Distribute buttons' ▾: what they make equal, the gaps or the spacing of focal points (remembered). */
+/** The Distribute buttons' ▾: what they make equal: Automatic, the gaps or the spacing of focal points (remembered). */
 function distributeMenu(r: DOMRect): void {
   const dot = (on: boolean) => (on ? '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="3.5" fill="currentColor"/></svg>' : '');
   const pick = (by: FocalPrefs['distribute']) => () => { focalPrefs.distribute = by; storeSettings(); refreshDistributeTips(); };
@@ -13722,7 +13722,7 @@ const COMMANDS: Record<string, () => unknown> = {
   'align-top': () => align('top'),
   'align-vcenter': () => align('vcenter'),
   'align-bottom': () => align('bottom'),
-  // (equal gaps, or equal focal point spacing: the choice on the Distribute buttons' menu)
+  // (Automatic, equal gaps or equal focal point spacing: the choice on the Distribute buttons' menu)
   'distribute-h': () => editor.distribute('h', distributeHow()) || flash(WHY.distribute),
   'distribute-v': () => editor.distribute('v', distributeHow()) || flash(WHY.distribute),
   'distribute-h-gaps': () => editor.distribute('h', 'gaps') || flash(WHY.distribute),

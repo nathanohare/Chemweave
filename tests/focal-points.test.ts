@@ -8,7 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
 import {
-  alignPoint, clearFocal, focalAtoms, focalKind, focalPoint, focalTarget, parseFocalPrefs, setFocal, tidyFocal, DEFAULT_FOCAL_PREFS,
+  alignPoint, clearFocal, focalAtoms, focalKind, focalPoint, focalTarget, parseFocalPrefs, setFocal, setFocalDefault, tidyFocal, DEFAULT_FOCAL_PREFS,
 } from '../src/chem/focal';
 import { units, alignOffsets, distributeOffsets, POINTS, type Selection } from '../src/editor/arrange';
 import { writeCdxml } from '../src/io/cdxml-write';
@@ -138,6 +138,33 @@ describe('lining up on focal points', () => {
     // the outer two stay where they were
     const ends = [0, 1, 2].filter((i) => !us[i].focus);
     for (const i of ends) expect(auto[i].x).toBeCloseTo(0, 6);
+  });
+
+  it('Distribute on automatic ignores focal points that only the Largest ring preference gives', () => {
+    const doc = new Doc();
+    doc.edit('build', () => { arene(doc, 0, 0, 0); arene(doc, 50, 10, 4); arene(doc, 140, -6, 2); });
+    setFocalDefault('ring');
+    try {
+      const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
+      expect(us.every((u) => u.focus)).toBe(true); // the preference centers each on its ring
+      expect(us.some((u) => u.own)).toBe(false); // but nobody set one
+      expect(distributeOffsets(us, 'v', 'auto')).toEqual(distributeOffsets(us, 'v', 'gaps'));
+      expect(distributeOffsets(us, 'v', 'auto')).not.toEqual(distributeOffsets(us, 'v', 'focal'));
+    } finally { setFocalDefault('box'); }
+  });
+
+  it('Distribute on automatic keeps a box drawn round the rest where it is', () => {
+    const doc = new Doc();
+    const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 50, 10, 4), arene(doc, 140, -6, 2)]);
+    const box = doc.edit('box', () => doc.addShape({ kind: 'rect', x1: -20, y1: -40, x2: 165, y2: 70 }).id);
+    doc.edit('focal', () => setFocal(doc, [parts[1].chain[0]]));
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), shapes: new Set([box]) }), POINTS);
+    const off = distributeOffsets(us, 'h', 'auto');
+    const iBox = us.findIndex((u) => u.shapes.includes(box));
+    expect(off[iBox]).toEqual({ x: 0, y: 0 });
+    // the structures inside are spaced by focal points among themselves
+    const inner = us.filter((_u, i) => i !== iBox);
+    expect(off.filter((_o, i) => i !== iBox)).toEqual(distributeOffsets(inner, 'h', 'focal'));
   });
 
   it('Distribute on automatic keeps equal gaps for structures with no focal point', () => {

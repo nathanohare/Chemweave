@@ -42,7 +42,8 @@ export function parseFocalPrefs(r: unknown): FocalPrefs {
   return {
     look: o.look === 'diamond' || o.look === 'cross' || o.look === 'mass' ? o.look : 'target',
     dflt: o.dflt === 'ring' ? 'ring' : 'box',
-    // (an older settings file's 'gaps' was the default, not a choice: it reads as automatic)
+    // (an older settings file's 'gaps' was the old default or the old Equal Gaps pick; the two can't be
+    // told apart, so it reads as the new default, Automatic, and Equal Gaps is one click away on the ▾)
     distribute: o.distribute === 'focal' ? 'focal' : o.distribute === 'gaps-only' ? 'gaps-only' : 'auto',
     tipShown: o.tipShown === true,
   };

@@ -8,7 +8,7 @@ import { isOrbitalPart } from '../chem/orbitals';
 import { mapArrowPins, mapPin, pointShape, shapeAxis, shiftArrowPins, shiftPin } from '../chem/pins';
 import { arrowPoints, boxOf, shapeBox, unionRect } from '../objects';
 import { frameMembers } from './frames';
-import { alignPoint, focalDefault } from '../chem/focal';
+import { alignPoint, focalDefault, focalPoint } from '../chem/focal';
 
 export interface Selection {
   atoms: Set<number>;
@@ -43,6 +43,11 @@ export interface Unit {
    * has one of its own (or the Largest ring preference gives it one). The middle of `box` otherwise.
    */
   focus?: Vec;
+  /**
+   * The structure (or one in the group or frame) has a focal point marked on its atoms by hand, not
+   * only one the Largest ring preference gives it. Distribute on Automatic goes by this.
+   */
+  own?: boolean;
 }
 
 /** The point of a unit that centers: its focal point, or the middle of its box. */
@@ -51,7 +56,7 @@ export const focusOf = (u: Unit): Vec => u.focus ?? { x: (u.box.x1 + u.box.x2) /
 /** A structure's unit: its atoms, box and focal point. */
 function atomUnit(doc: Doc, atoms: number[], box: Rect): Unit {
   const f = alignPoint(doc, atoms, { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, focalDefault());
-  return { atoms, captions: [], arrows: [], shapes: [], box, ...(f ? { focus: f } : {}) };
+  return { atoms, captions: [], arrows: [], shapes: [], box, ...(f ? { focus: f } : {}), ...(focalPoint(doc, atoms) ? { own: true } : {}) };
 }
 
 export type Align = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
@@ -68,7 +73,7 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
     const s = doc.shapes.get(id);
     if (!s?.frame?.fit || carried.shapes.has(id)) continue;
     const mem = frameMembers(doc, s.frame);
-    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s) };
+    let u: Unit = { atoms: [...mem.atoms], captions: [...mem.captions], arrows: [...mem.arrows], shapes: [id, ...mem.shapes], box: shapeBox(s), ...(focalPoint(doc, [...mem.atoms]) ? { own: true } : {}) };
     // a frame round some of another's contents (one nested in another by hand) is one object with
     // it, so what they share moves once
     const shares = (v: Unit) => keys.some((k) => { const mine = new Set(u[k]); return v[k].some((x) => mine.has(x)); });
@@ -78,6 +83,7 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
         atoms: [...u.atoms, ...v.atoms.filter((x) => !has.atoms.has(x))], captions: [...u.captions, ...v.captions.filter((x) => !has.captions.has(x))],
         arrows: [...u.arrows, ...v.arrows.filter((x) => !has.arrows.has(x))], shapes: [...u.shapes, ...v.shapes.filter((x) => !has.shapes.has(x))],
         box: unionRect(u.box, v.box),
+        ...(u.own || v.own ? { own: true } : {}),
       };
       framed = framed.filter((x) => x !== v);
     }
@@ -141,7 +147,7 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
     // the joined units this one shares a group with (it can bridge two)
     const hits = [...new Set(gs.map((g) => byGrp.get(g)).filter((x): x is Unit => !!x))];
     if (!hits.length) {
-      const copy: Unit = { atoms: [...u.atoms], captions: [...u.captions], arrows: [...u.arrows], shapes: [...u.shapes], box: { ...u.box }, ...(u.focus ? { focus: u.focus } : {}) };
+      const copy: Unit = { atoms: [...u.atoms], captions: [...u.captions], arrows: [...u.arrows], shapes: [...u.shapes], box: { ...u.box }, ...(u.focus ? { focus: u.focus } : {}), ...(u.own ? { own: true } : {}) };
       out.push(copy);
       for (const g of gs) byGrp.set(g, copy);
       continue;
@@ -151,6 +157,7 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
       into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
       into.box = unionRect(into.box, other.box)!;
       if (!into.focus && other.focus) into.focus = other.focus;
+      if (other.own) into.own = true;
       if (other !== u) { out.splice(out.indexOf(other), 1); for (const [g, v] of byGrp) if (v === other) byGrp.set(g, into); }
     }
     for (const g of gs) byGrp.set(g, into);
@@ -206,15 +213,28 @@ export function alignOffsets(us: Unit[], how: Align): Vec[] {
 /**
  * How far to move each object so the gaps between neighbours are equal ('gaps', as in Office), or
  * so their focal points are evenly spaced ('focal'); 'auto' spaces the focal points when any of
- * the objects has one set (a mark on its atoms) and the gaps when none does. The outermost two
+ * the objects has one marked by hand (distributeBy; not one the Largest ring preference only gives
+ * it) and the gaps when none does, keeping an object drawn round the rest where it is. The outermost two
  * stay where they are; objects are taken in order of their centers.
  */
 export function distributeOffsets(us: Unit[], axis: 'h' | 'v', how: 'gaps' | 'focal' | 'auto' = 'gaps'): Vec[] {
-  const by = how === 'auto' ? (us.some((u) => u.focus) ? 'focal' : 'gaps') : how;
   const out = us.map(() => ({ x: 0, y: 0 }));
   if (us.length < 3) return out;
   const lo = (r: Rect) => (axis === 'h' ? r.x1 : r.y1), hi = (r: Rect) => (axis === 'h' ? r.x2 : r.y2);
   const put = (i: number, d: number) => { out[i] = axis === 'h' ? { x: d, y: 0 } : { x: 0, y: d }; };
+  if (how === 'auto') {
+    // one object reaching furthest out both ways (a box drawn round the rest) stays where it is, as
+    // with equal gaps, and the rest are spaced among themselves
+    let iLo = 0, iHi = 0;
+    us.forEach((u, i) => { if (lo(u.box) < lo(us[iLo].box)) iLo = i; if (hi(u.box) > hi(us[iHi].box)) iHi = i; });
+    if (iLo === iHi) {
+      const rest = us.map((_u, i) => i).filter((i) => i !== iLo);
+      const inner = distributeOffsets(rest.map((i) => us[i]), axis, 'auto');
+      rest.forEach((i, k) => { out[i] = inner[k]; });
+      return out;
+    }
+  }
+  const by = how === 'auto' ? distributeBy(us) : how;
   if (by === 'focal') {
     const at = (i: number) => (axis === 'h' ? focusOf(us[i]).x : focusOf(us[i]).y);
     const order = us.map((_u, i) => i).sort((i, j) => at(i) - at(j));
@@ -244,6 +264,11 @@ export function distributeOffsets(us: Unit[], axis: 'h' | 'v', how: 'gaps' | 'fo
     at += hi(us[i].box) - lo(us[i].box) + gap;
   }
   return out;
+}
+
+/** What Distribute on Automatic spaces: focal points when any object has one marked by hand, else the gaps. */
+export function distributeBy(us: readonly Unit[]): 'gaps' | 'focal' {
+  return us.some((u) => u.own) ? 'focal' : 'gaps';
 }
 
 /** Move one object. Call inside an edit. */
