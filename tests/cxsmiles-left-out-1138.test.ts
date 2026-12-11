@@ -140,6 +140,7 @@ describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', (
     clipboard: string;
     docMode: { file: { t?: object } | null; insertObject: (obj: unknown, kind: string) => void };
     docActive: () => boolean;
+    ws?: { active: object };
     onLookup?: () => void;
     flashes: string[];
   }) {
@@ -167,6 +168,7 @@ describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', (
       docStyle: () => ACS_1996,
       docMode: o.docMode,
       docActive: o.docActive,
+      ws: o.ws ?? { active: {} },
       flash: (m: string) => o.flashes.push(m),
     });
   }
@@ -201,6 +203,66 @@ describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', (
     await pasteSwitched();
     expect(inserted).toHaveLength(0);
     expect(flashes).toEqual([expect.stringMatching(/was not inserted/)]);
+
+    // (outside round 2: another window of the same document, which shares its file, is left untouched too)
+    flashes.length = 0;
+    docMode.file = { id: 3 };
+    const ws = { active: { id: 'first window' } as object };
+    const pasteOtherWindow = makeDocPasteSmiles({
+      clipboard: '*CC* |Sg:n:1,2::ht|',
+      docMode,
+      docActive: () => true,
+      ws,
+      onLookup: () => { ws.active = { id: 'second window' }; },
+      flashes,
+    });
+    await pasteOtherWindow();
+    expect(inserted).toHaveLength(0);
+    expect(flashes).toEqual([expect.stringMatching(/was not inserted/)]);
+  });
+});
+
+describe('CXSMILES with a dative bond (outside round 2)', () => {
+  it('reads N->[Cu] as a CXSMILES, not a reaction, so its left-out S-groups are said', async () => {
+    // (a dative bond written -> is RDKit SMILES syntax: RDKit Book, "Dative bonds")
+    expect(cxLeftOutNote('N->[Cu].*CC* |Sg:n:3,4::ht|')).toMatch(/S-groups \(polymer brackets, data\) were left out/);
+    expect(cxLeftOutNote('[Cu]<-N.*CC* |Sg:n:2,3::ht|')).toMatch(/S-groups/);
+    // (a reaction is still never one)
+    expect(cxLeftOutNote('CC>>CO |Sg:n:1,2::ht|')).toBe('');
+    const got = await readDrawings('dative.smi', new TextEncoder().encode('N->[Cu].*CC* |Sg:n:3,4::ht|\tcomplex\n'));
+    expect(got.notes).toEqual([expect.stringMatching(/^dative\.smi: line 1: Its CXSMILES S-groups/)]);
+  });
+
+  it('says a background worker that could not start rather than sending a SMILES to the name reader', async () => {
+    const hooksAt = mainText.indexOf('const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({');
+    const fromAt = mainText.indexOf('async fromText(text) {', hooksAt);
+    const thumbAt = mainText.indexOf('thumb(contents, canvas) {', fromAt);
+    let named = 0;
+    const fromText = runMethod<(text: string) => Promise<Contents | { error: string }>>(mainText.slice(fromAt, thumbAt), 'fromText', {
+      chem: { ready: false, smilesToMol: async () => { throw new Error('Background worker could not start.'); } },
+      molfileOrSmiles,
+      molContents: () => null,
+      style: () => ACS_1996,
+      cxLeftOutNote,
+      flash: () => {},
+      noteOnTop: () => {},
+      is3D: () => false,
+      flatten3D: async () => { throw new Error('not 3-D'); },
+      flattenNote: () => '',
+      nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
+    });
+    expect(await fromText('CCO')).toEqual({ error: expect.stringMatching(/Background worker could not start/) });
+    expect(named).toBe(0);
+  });
+
+  it('Energy Diagram Paste Structure says its note above the window and lays a 3-D molfile flat', () => {
+    const hooksAt = mainText.indexOf('const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({');
+    const pasteAt = mainText.indexOf('async paste() {', hooksAt);
+    const fromAt = mainText.indexOf('async fromText(text) {', pasteAt);
+    const body = mainText.slice(pasteAt, fromAt);
+    expect(body).toContain('noteOnTop(');
+    expect(body).not.toContain('flash(note');
+    expect(body).toContain('flatten3D(');
   });
 });
 

@@ -1960,11 +1960,14 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
-      const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
+      const notes = [];
+      if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
       const c = mb ? molContents(mb, [], style()) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
-      if (note) flash(note, 9000);
-      if (c) return c;
+      if (note) notes.push(note);
+      if (c) { if (notes.length) noteOnTop(notes.join(' ')); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
   },
@@ -1976,7 +1979,7 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     let engineError = '';
     let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (/chemistry engine/i.test(msg)) engineError = msg;
+      if (/chemistry engine|background worker/i.test(msg)) engineError = msg;
       return null;
     })).catch(() => null);
     if (engineError) return { error: engineError };
@@ -13051,6 +13054,8 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   },
   'paste-smiles': async () => {
     const file = docMode?.file;
+    // (and the window: a second window of the same document shares its file)
+    const tab = ws.active;
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -13060,7 +13065,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     }
     if (!text) { flash('The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
-    if (!file || docMode?.file !== file || !docActive()) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
+    if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
     // (the document's text, not the undo step: typing in a table cell has its own undo list)
     const before = docMode.file?.t;
