@@ -217,6 +217,18 @@ export class Library {
   async moveTo(place: LibraryPlace): Promise<void> {
     await this.flush();
     await this.load();
+    // (the library as the move starts, and every change made from here on, to make again on it if the move fails)
+    const was = { place: this.place, data: this.data, problem: this.problem, unsaved: this.unsaved };
+    const since: ((lib: LibraryData) => LibraryData)[] = [];
+    this.replay = since;
+    try {
+      await this.moveFrom(place, was, since);
+    } finally {
+      if (this.replay === since) this.replay = null;
+    }
+  }
+
+  private async moveFrom(place: LibraryPlace, was: { place: LibraryPlace; data: LibraryData; problem: string; unsaved: boolean }, since: ((lib: LibraryData) => LibraryData)[]): Promise<void> {
     const from = this.place;
     const find = (p: LibraryPlace, name: string) => (p.findFile ? p.findFile(name) : p.readFile(name));
     const failed: string[] = [];
@@ -241,14 +253,10 @@ export class Library {
     // (the new place is read before the library goes there: a change made meanwhile is in this.data, merged below)
     let there = emptyLibrary();
     try { there = parseLibrary(await place.read()); } catch { /* a new place */ }
-    const was = { place: this.place, data: this.data, problem: this.problem, unsaved: this.unsaved };
-    // (changes made while it is written there, kept to be made again on the library as it was if the move fails)
-    const since: ((lib: LibraryData) => LibraryData)[] = [];
-    this.replay = since;
     this.place = place;
     this.data = mergeLibraries(there, this.data);
     this.tell();
-    try { await this.saveNow(); } finally { this.replay = null; }
+    await this.saveNow();
     // the library couldn't be written there (a folder that can't be written, a full drive): it stays where it was
     if (this.problem) {
       const why = this.problem.replace(/^Your library could not be saved: /, '');

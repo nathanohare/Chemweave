@@ -9318,6 +9318,8 @@ async function readPictures(pics: PictureFile[], from: Tab): Promise<void> {
 /** Place read structures in the tab `from`, brought to the front, or in a new canvas when it was closed meanwhile (saying so). */
 function placeReadIn(from: Tab, place: ImportHost['place']): ImportHost['place'] {
   return (chosen) => {
+    // (a structure being drawn for a cell or figure holds the drawing area now: placing would put them into it)
+    if (cellEdit) { flash('The structures were not placed: finish the structure being drawn first (Apply or Cancel), then import them again.', 8000); return; }
     const gone = !ws.tabs.includes(from);
     if (gone) ws.newDrawing();
     // (a canvas still live beside the document showing is placed into where it is; activating it would end the split)
@@ -10318,6 +10320,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
     const left = (uses.get(src) ?? 1) - 1;
     uses.set(src, left);
     if (left > 0) read.set(src, got); else read.delete(src);
+    // (and no more than a few at once: a picture used again much later is read again then)
+    while (read.size > 3) read.delete(read.keys().next().value!);
     return got;
   };
   try {
@@ -13159,7 +13163,9 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
     whose: () => {
       if (sheetActive() || docActive()) return null;
       const deck = deckNow();
-      if (deck?.current) return `${whoId(deck.current)}:${deck.current.canvas ? canvasKeys.picked(deck) : 0}`;
+      // (the keyframe itself, not its place: deleting one puts another in its place)
+      const key = deck?.current?.canvas?.keys[canvasKeys.picked(deck)];
+      if (deck?.current) return `${whoId(deck.current)}:${key ? whoId(key) : 0}`;
       return whoId(cellEdit ? cellEdit : focusTab());
     },
     styleFor: (id) => (JOURNAL_STYLES[id] && presetNamed(JOURNAL_STYLES[id]) ? JOURNAL_STYLES[id] : undefined),
@@ -16768,7 +16774,7 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   // Discard would otherwise put the old settings back. The page is new, so the message goes to the status bar)
   // (a file of shortcuts only rebuilds only the Keyboard Shortcuts page, so what is typed on another page is kept;
   // with the Settings window open the message goes in it, as the status bar is under the window)
-  const rebuilt = settingsWindow.reloadPage(read.only === 'hotkeys' ? ['hotkeys'] : undefined);
+  const rebuilt = read.only === 'hotkeys' ? settingsWindow.reloadPage(['hotkeys'], ['hotkeys']) : settingsWindow.reloadPage();
   (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m); else flash(m); } : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
 
@@ -21035,10 +21041,16 @@ let welcomeWatch: (() => void) | null = null;
 let welcomeAside: (() => void) | null = null;
 // any window opening (a command's window, Settings, a tool window) puts the card away rather than
 // leaving it under the window; the desktop app shows it again at the next start, as it wasn't closed
-/** The window opened last (a modal window, tool window or floating box): the welcome card or Start view isn't put up under it. */
-let lastWindow: HTMLElement | null = null;
-onWindowOpen((w) => { lastWindow = w; welcomeAside?.(); });
-const windowShowing = (): boolean => !!lastWindow && lastWindow.isConnected && !lastWindow.hidden && (!(lastWindow instanceof HTMLDialogElement) || lastWindow.open);
+/** The windows opened (modal windows, tool windows, floating boxes): the welcome card or Start view isn't put up under one still showing. */
+const openedWindows = new Set<HTMLElement>();
+onWindowOpen((w) => { openedWindows.add(w); welcomeAside?.(); });
+const windowShowing = (): boolean => {
+  for (const w of [...openedWindows]) {
+    if (w.isConnected && !w.hidden && (!(w instanceof HTMLDialogElement) || w.open)) return true;
+    openedWindows.delete(w);
+  }
+  return false;
+};
 /** Show the start view (after the welcome card has been seen): new tabs, recent files. It goes when anything is picked or drawn. */
 function showStartView(): void {
   if (!startView || windowShowing() || doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;

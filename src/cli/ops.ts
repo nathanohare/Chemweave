@@ -16,6 +16,7 @@ import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
 import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
+import { atomCharge } from '../label-charge';
 import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
@@ -846,7 +847,8 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
     let charge = 0;
-    for (const id of ids) charge += doc.atoms.get(id)?.charge ?? 0;
+    // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
+    for (const id of ids) { const a = doc.atoms.get(id); if (a) charge += atomCharge(a); }
     const ions = charge ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;

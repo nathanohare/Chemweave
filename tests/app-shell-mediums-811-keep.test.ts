@@ -75,7 +75,7 @@ describe('Recover Unsaved Work ▸ Reopen', () => {
     expect(parseSession(JSON.stringify({ session: 's', beat: 1, tabs: [{ id: 1, name: 'a', file: 'f', v3000: 'yes' }] }))!.tabs[0].v3000).toBeUndefined();
   });
 
-  it('a recovery copy records the name and file of a Save As made while it waited with the format flags of that Save As', async () => {
+  it('a recovery copy records the name, file and format flags the tab had as the copy started, together', async () => {
     const tab = { id: 4, name: 'A.json', ref: { kind: 'path', path: '/w/A.json' }, stamp: null, dirty: true, mode: 'drawing', ketJson: true } as unknown as Tab;
     const ws = {
       tabs: [tab], fileTabs: [tab], token: () => 1,
@@ -86,8 +86,9 @@ describe('Recover Unsaved Work ▸ Reopen', () => {
     await keeper.copyNow();
     const rec = (keeper as unknown as { recovery: { tabs: Map<number, { name: string; path: string | null; ketJson?: boolean }> } }).recovery;
     const got = rec.tabs.get(4)!;
-    expect(got.name).toBe('B.json');
-    expect(got.path).toBe('/w/B.json');
-    expect(got.ketJson).toBeUndefined();
+    // (the bytes are of A as it was: a Save As made while they were read is recorded with the next copy)
+    expect(got.name).toBe('A.json');
+    expect(got.path).toBe('/w/A.json');
+    expect(got.ketJson).toBe(true);
   });
 });

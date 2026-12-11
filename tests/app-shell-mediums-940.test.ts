@@ -88,7 +88,7 @@ describe('The welcome card and windows', () => {
 
   it('main.ts puts the card away on any window, and no window clicks its Close button (which counts it as seen)', () => {
     const src = readFileSync('src/main.ts', 'utf8');
-    expect(src).toMatch(/onWindowOpen\(\(w\) => \{ lastWindow = w; welcomeAside\?\.\(\); \}\)/);
+    expect(src).toMatch(/onWindowOpen\(\(w\) => \{ openedWindows\.add\(w\); welcomeAside\?\.\(\); \}\)/);
     expect(src).not.toMatch(/\$\('#welcome-close'\)\.click\(\)/);
     for (const f of ['src/ui/arrange-dialog.ts', 'src/ui/periodic-table.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/welcome-close/);
     // the Start view, shown in the card's place once it has been seen, is put away too

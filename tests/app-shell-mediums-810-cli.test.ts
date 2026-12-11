@@ -33,6 +33,19 @@ describe('chemweave info', () => {
     expect(got).toEqual(['C4H12BF4N', 'CH4']);
   });
 
+  it('counts a grouped counterion with a cation whose charge is written in its label (NMe3+)', async () => {
+    // tetramethylammonium drawn as a methyl and an "NMe3+" label, with "BF4−" typed and grouped: C4H12BF4N (PubChem CID 12621)
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      const n = doc.addAtom(100, 100, 7, { label: 'NMe3+', grp: 1 });
+      doc.addBond(n.id, doc.addAtom(86, 100, 6, { grp: 1 }).id);
+      doc.addCaption({ x: 140, y: 100, runs: textRuns('BF4−'), justify: 'left', grp: 1 });
+    });
+    const [s] = await structures(doc);
+    expect(s.formula).toBe('C4H12BF4N');
+    expect(s.charge).toBe(0);
+  });
+
   it('counts drawn ions grouped together as one salt: two Na⁺ with one SO₄²⁻ is Na₂SO₄', async () => {
     // sodium sulfate, Na2O4S, neutral (PubChem CID 24436)
     const doc = new Doc();

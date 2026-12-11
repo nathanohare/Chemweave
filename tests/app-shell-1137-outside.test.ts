@@ -31,6 +31,32 @@ describe('Saving while a structure is drawn in the drawing area', () => {
   });
 });
 
+describe('Saving while a structure is drawn: after encode waits', () => {
+  it('is refused when the structure was started while pictures were decoded for the file', async () => {
+    let calls = 0;
+    const flash = vi.fn();
+    const hooks: WorkspaceHooks = {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash,
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      measure: (t: string, s: number) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
+      documents: { read: async () => { throw new Error('no documents here'); }, write: async () => new Uint8Array() },
+      beforeWrite: async () => 'go',
+      // (free when the save starts; lent once encode has waited for the pictures)
+      drawingLent: () => ++calls > 1,
+    };
+    const ws = new Workspace(new Doc(), hooks);
+    const t = ws.active;
+    t.ref = { kind: 'path', path: '/tmp/example.cdxml' };
+    t.name = 'example.cdxml';
+    t.dirty = true;
+    expect(await ws.save(t)).toBe(false);
+    expect(calls).toBeGreaterThan(1);
+    expect(flash.mock.calls.some(([m]) => /was not saved: finish the structure/.test(String(m)))).toBe(true);
+    expect(t.dirty).toBe(true);
+  });
+});
+
 describe('Library Location: a move that fails', () => {
   it('keeps a change made while the new place is written, on the library as it was, not the merged one', async () => {
     const { cleanCompound, parseLibrary } = await import('../src/library/library');
@@ -69,6 +95,30 @@ describe('Library Location: a move that fails', () => {
   });
 });
 
+describe('Library Location: a change made while the new place is read', () => {
+  it('is saved where the library stays when the move fails', async () => {
+    const { cleanCompound } = await import('../src/library/library');
+    const { Library } = await import('../src/library/library-store');
+    type Place = import('../src/library/library-store').LibraryPlace;
+    const cpd = (id: string, smiles: string) => cleanCompound({ id, smiles, molfile: '', label: '', modified: 1, added: 1 })!;
+    const here = { text: null as string | null, async read() { return here.text; }, async write(t: string) { here.text = t; }, async readFile() { return null; }, async writeFile() {}, async removeFile() {}, async where() { return 'memory'; }, async filePath() { return null; } };
+    const lib = new Library(here as typeof here & Place, 0, 60_000);
+    await lib.load();
+    lib.change((d) => ({ ...d, compounds: [cpd('c1', 'CCO')] }));
+    await lib.saveNow();
+    let once = true;
+    const there = {
+      async read() { if (once) { once = false; lib.change((d) => ({ ...d, compounds: [...d.compounds, cpd('c3', 'CCS')] })); } return null; },
+      async write() { throw new Error('Access is denied'); },
+      async readFile() { return null; }, async writeFile() {}, async removeFile() {}, async where() { return 'memory'; }, async filePath() { return null; },
+    };
+    await expect(lib.moveTo(there as typeof there & Place)).rejects.toThrow(/not moved/);
+    expect(lib.data.compounds.map((c) => c.id).sort()).toEqual(['c1', 'c3']);
+    // (marked unsaved, so it is saved where the library stays)
+    expect((lib as unknown as { unsaved: boolean }).unsaved).toBe(true);
+  });
+});
+
 describe('Check Figure for Journal on a canvas slide', () => {
   // (main.ts is the app's shell and can't be loaded in a test: its pane host is checked in its source)
   it('takes the picked keyframe as part of what was checked, and Export for Journal waits for a structure being drawn', async () => {
@@ -76,7 +126,7 @@ describe('Check Figure for Journal on a canvas slide', () => {
     const src = readFileSync('src/main.ts', 'utf8');
     const at = src.indexOf('    whose: () => {');
     expect(at).toBeGreaterThan(0);
-    expect(src.slice(at, src.indexOf('\n    },', at))).toMatch(/canvasKeys\.picked\(deck\)/);
+    expect(src.slice(at, src.indexOf('\n    },', at))).toMatch(/canvas\?\.keys\[canvasKeys\.picked\(deck\)\]/);
     const ex = src.slice(src.indexOf('    exportFor: (r) => {'), src.indexOf('    open: (url) =>'));
     expect(ex.indexOf('if (cellEdit)')).toBeGreaterThan(0);
     expect(ex.indexOf('if (cellEdit)')).toBeLessThan(ex.indexOf('finishTab()'));
@@ -126,10 +176,11 @@ describe('Settings import and the welcome card (source)', () => {
     const src = readFileSync('src/main.ts', 'utf8');
     const at = src.indexOf('async function importSettingsFile(');
     const b = src.slice(at, src.indexOf('\n}\n', at));
-    expect(b).toMatch(/settingsWindow\.reloadPage\(read\.only === 'hotkeys' \? \['hotkeys'\] : undefined\)/);
+    expect(b).toMatch(/settingsWindow\.reloadPage\(\['hotkeys'\], \['hotkeys'\]\)/);
     expect(b).toMatch(/sayInTopWindow\(m\)/);
     const sw = readFileSync('src/ui/settings-window.ts', 'utf8');
-    expect(sw).toMatch(/if \(pages && !pages\.includes\(this\.page\)\) return true;/);
+    expect(sw).toMatch(/if \(pages && !pages\.includes\(this\.page\)\) \{/);
+    expect(sw).toMatch(/for \(const k of keys\) settings\[k\] = now\[k\];/);
   });
   it('the welcome card and Start view are not put up under a window opened just before', async () => {
     const { readFileSync } = await import('node:fs');
@@ -139,5 +190,12 @@ describe('Settings import and the welcome card (source)', () => {
       const b = src.slice(at, src.indexOf('\n}\n', at));
       expect(b, head).toMatch(/windowShowing\(\)/);
     }
+    // (every window opened counts while it shows, not only the last; the Periodic Table says it opened too)
+    expect(src).toMatch(/onWindowOpen\(\(w\) => \{ openedWindows\.add\(w\); welcomeAside\?\.\(\); \}\)/);
+    expect(readFileSync('src/ui/periodic-table.ts', 'utf8')).toMatch(/windowOpened\(d\)/);
+    // (picture import's Place waits for a structure being drawn, never placing into it)
+    const helper = src.slice(src.indexOf('function placeReadIn('), src.indexOf('\n}\n', src.indexOf('function placeReadIn(')));
+    expect(helper.indexOf('if (cellEdit)')).toBeGreaterThan(0);
+    expect(helper.indexOf('if (cellEdit)')).toBeLessThan(helper.indexOf('place(chosen)'));
   });
 });

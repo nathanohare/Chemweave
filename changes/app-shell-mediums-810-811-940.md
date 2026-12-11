@@ -3,7 +3,7 @@ Fixed: Settings: Import Settings with the Settings window open makes the importe
 Fixed: Canvas: Check Figure for Journal no longer applies a finding (Fix, Select, Export, Use Journal Drawing Style) to another drawing, slide or keyframe brought to the front since the check; it checks the one in front again instead.
 Fixed: Files: Reload and Discard Mine keeps the tab when it is changed again while the file is read, since only the changes made before were agreed to be thrown away, and the "changed on disk" choices come back.
 Fixed: Files: on a system whose Save window leaves the extension off, saving as "Compound 1.5" asks before replacing an existing "Compound 1.5.mol".
-Fixed: Files: Recover Unsaved Work keeps each reopened tab's recovery copy until a new one has been made, so stopping again right after loses nothing; a copy made during a Save As records the new file and its format together.
+Fixed: Files: Recover Unsaved Work keeps each reopened tab's recovery copy until a new one has been made, so stopping again right after loses nothing; a copy records the name, file and format the tab had as the copy started, together.
 Fixed: Files: a Ketcher .json or V3000 molfile brought back by Recover Unsaved Work saves in its own format again.
 Fixed: Files: a save while a structure is being drawn for a cell or figure, including one started while the save asked about the file, is stopped, instead of writing that one structure over the file.
 Fixed: Web version: Version History keeps two files with the same name in different folders apart, also when two windows save them at once (the versions kept until now stay with the first of them saved, not one only looked at).

@@ -195,13 +195,16 @@ export class Recovery {
           Object.assign(had, flagsOf(t));
           continue;
         }
+        // (its name, file and how it is written, read together as the copy starts: a Save As while it is
+        // made records the new name only with the next copy, of what the tab then holds)
+        const meta = { name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, ...flagsOf(t) };
         try {
           const c = await t.copy();
           const ext = /\.([A-Za-z0-9]+)$/.exec(c.name)?.[1] ?? 'bin';
           const file = `tab-${t.id}.${ext.toLowerCase()}`;
           await this.store.put(this.key(file), c.data);
           if (had && had.file !== file) await this.store.remove(this.key(had.file)).catch(() => {});
-          this.tabs.set(t.id, { id: t.id, name: t.name, mode: t.mode, path: t.path, stamp: t.stamp, file, copied: this.now(), ...flagsOf(t) });
+          this.tabs.set(t.id, { id: t.id, ...meta, file, copied: this.now() });
           this.tokens.set(t.id, token);
           n++;
         } catch (e) {

@@ -284,6 +284,9 @@ export const counted = (n: number, noun: string, grouped = false): string => `${
 export const drawingCounts = (s: { atoms: number; bonds: number; captions: number; arrows: number }): string =>
   [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
 
+/** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
+class LentNow extends Error {}
+
 export class Workspace {
   tabs: Tab[] = [];
   active!: Tab;
@@ -1287,11 +1290,17 @@ export class Workspace {
   }
 
   /** The tab's contents as the file `name` says (by its extension), without changing anything. */
-  async encode(tab: Tab, name: string): Promise<{ data: string | Uint8Array; type: FileType; note: string }> {
+  /** Throws LentNow when the app's drawing area holds a structure drawn for a cell, figure or window in place of this tab's drawing or slide. */
+  private notLent(tab: Tab): void {
+    if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
+  }
+
+  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
+      if (saving) this.notLent(tab);
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
       // another slide or tab, which swaps drawings in and out of the app's document)
       // (in Slide Master view, the deck's own slides with the master and layouts as the view has them now)
@@ -1321,6 +1330,7 @@ export class Workspace {
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+    if (saving) this.notLent(tab);
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
     if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
     const told: string[] = [];
@@ -1420,19 +1430,21 @@ export class Workspace {
         if (this.isLive(tab)) tab.seen = this.host.version;
       }
       // (a structure drawn in the drawing area while beforeWrite waited, as on a question about the file:
-      // the area holds that structure now, never written over the file)
-      if (drawing && this.hooks.drawingLent?.(tab)) {
-        if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
-        return false;
-      }
+      // the area holds that structure now, never written over the file; a slide's drawing too. Checked
+      // again by encode after each wait of its own, as for pictures to decode)
+      this.notLent(tab);
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);
-      enc = await this.encode(tab, name);
+      enc = await this.encode(tab, name, true);
       await writeFile(ref, name, enc.data, enc.type);
       if (!auto) enc.note += this.officeNoteFor(tab, name);
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
       if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {
+      if (e instanceof LentNow) {
+        if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
+        return false;
+      }
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
       if (auto) this.hooks.autoSaveFailed?.(tab, msg);
       else await showError(msg);
