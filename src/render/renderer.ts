@@ -1077,10 +1077,12 @@ export class Renderer {
     const warns: Rect[] = [];
     const checks = this.showWarnings ? this.checks : null;
     const runs = doc.onlyHighlights ? null : this.stackRuns(doc);
+    // (the structures drawn in a hidden figure go with it: figureHeld)
+    const heldAtoms = figureHeld(doc).hidden.atoms;
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
       this.drawShapeList(ctx, doc, shapes, vis);
-      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden), warns, checks)) return;
+      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks)) return;
       this.drawArrowList(ctx, doc, doc.arrows.values(), vis);
       this.drawCaptionList(ctx, doc, doc.captions.values(), vis, warns, checks);
     } else {
@@ -1089,7 +1091,7 @@ export class Renderer {
         if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
-        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks, run.atoms);
+        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks, run.atoms);
       }
     }
     if (warns.length) this.drawWarnMarks(ctx, warns);

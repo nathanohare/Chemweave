@@ -70,3 +70,36 @@ describe('Draw Next Intermediate ▸ a structure brought alongside with a bold o
     }
   });
 });
+
+describe('Hide and Lock ▸ a figure with structures drawn in it', () => {
+  // (an energy diagram's frame holding a structure drawn in it, ethanol C–C–O)
+  const figure = (patch: { hidden?: boolean; locked?: boolean }) => {
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.edit('m', () => {
+      const c1 = doc.addAtom(0, 0, 6).id, c2 = doc.addAtom(20, 0, 6).id, o = doc.addAtom(30, 17, 8).id;
+      doc.addBond(c1, c2, 1); doc.addBond(c2, o, 1);
+      ids = [c1, c2, o];
+      doc.addAtom(200, 200, 6);
+      doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 50, y2: 30, energy: {} as never, ...patch, frame: { atoms: [c1], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+    });
+    return { doc, ids };
+  };
+  it('hidden takes its structures with it: not drawn, sent or exported', async () => {
+    const { figureHeld } = await import('../src/editor/frames');
+    const { withoutHidden } = await import('../src/live/visible');
+    const { doc, ids } = figure({ hidden: true });
+    expect([...(figureHeld(doc).hidden.atoms ?? [])].sort()).toEqual([...ids].sort());
+    const out = withoutHidden(doc);
+    expect(ids.some((id) => out.atoms.has(id))).toBe(false);
+    expect(out.bonds.size).toBe(0);
+    expect(out.atoms.size).toBe(1);
+  });
+  it('locked lets clicks pass through its structures', async () => {
+    const { figureHeld } = await import('../src/editor/frames');
+    const { doc, ids } = figure({ locked: true });
+    const held = figureHeld(doc);
+    expect([...(held.locked.atoms ?? [])].sort()).toEqual([...ids].sort());
+    expect(held.hidden.atoms?.size ?? 0).toBe(0);
+  });
+});

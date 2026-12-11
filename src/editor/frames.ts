@@ -116,34 +116,37 @@ export function frameFromTag(text: string | null): Frame | undefined {
   }
 }
 
-/** Text and arrows of figures, by id. */
-export interface FigureParts { captions: Set<number>; arrows: Set<number> }
+/** Text, arrows and structures (atoms: whole structures, frameMembers) of figures, by id. */
+export interface FigureParts { captions: Set<number>; arrows: Set<number>; atoms: Set<number> }
 
 /** A figure drawn from data whose parts have no row of their own in the Layers panel: an energy diagram, a Newman projection or a torsional energy chart. */
 export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || s.newman || s.torsion);
 
 /**
- * The text and arrows of figures (isFigureFrame) that go with a hidden or locked figure: they have
+ * The text, arrows and drawn structures of figures (isFigureFrame) that go with a hidden or locked figure: they have
  * no Hide or Lock of their own, so a figure hidden in the Layers panel or the Selection Pane hides
  * them too, and a locked one lets clicks pass through them. `locked` holds the hidden ones as well.
  * Worked out from the frames each time, so a figure drawn again keeps them hidden or locked.
  */
 export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
-  const hidden: FigureParts = { captions: new Set(), arrows: new Set() };
-  const locked: FigureParts = { captions: new Set(), arrows: new Set() };
+  const hidden: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };
+  const locked: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };
   for (const s of doc.shapes.values()) {
     if (!isFigureFrame(s)) continue;
     const hide = !!s.hidden || !!s.ole?.hidden;
     if (!hide && !s.locked) continue;
+    // (the structures drawn in it, an energy diagram's or a Newman projection's, whole: frameMembers)
+    const atoms = s.frame!.atoms.length ? frameMembers(doc, s.frame!).atoms : null;
     for (const to of hide ? [hidden, locked] : [locked]) {
       for (const id of s.frame!.captions) to.captions.add(id);
       for (const id of s.frame!.arrows) to.arrows.add(id);
+      if (atoms) for (const id of atoms) to.atoms.add(id);
     }
   }
-  return hidden.captions.size + hidden.arrows.size + locked.captions.size + locked.arrows.size ? { hidden, locked } : NONE_HELD;
+  return hidden.captions.size + hidden.arrows.size + hidden.atoms.size + locked.captions.size + locked.arrows.size + locked.atoms.size ? { hidden, locked } : NONE_HELD;
 }
 
-const NONE_HELD: { hidden: FigureParts; locked: FigureParts } = { hidden: { captions: new Set(), arrows: new Set() }, locked: { captions: new Set(), arrows: new Set() } };
+const NONE_HELD: { hidden: FigureParts; locked: FigureParts } = { hidden: { captions: new Set(), arrows: new Set(), atoms: new Set() }, locked: { captions: new Set(), arrows: new Set(), atoms: new Set() } };
 
 /**
  * A figure (isFigureFrame) drawn again keeps its Hide and Lock on the shapes it draws (its lines,
