@@ -327,6 +327,16 @@ function watchLaterWrites(): void {
 }
 /** The drawing to paste in place of the clipboard's older content, after a refused copy. */
 const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
+/** Whether Paste gives the last drawing copied here, which the browser would not put on the clipboard (see writeRefused). */
+export const copyWasRefused = (): boolean => writeRefused && !!lastCopy;
+/**
+ * That drawing, for the readers that look at the clipboard's text first (a document's or sheet's
+ * Paste): checked before anything else, or the older text still on the clipboard is pasted instead.
+ */
+export function refusedCopyDrawing(): Doc | null {
+  const r = refusedCopy();
+  return r?.kind === 'drawing' ? r.doc : null;
+}
 /**
  * The last drawing copied as it is held here (audit G1-11): pasting our own copy back into this
  * window takes this rather than reading the CDXML again, so nothing the file cannot hold (a

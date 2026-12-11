@@ -106,6 +106,8 @@ export interface WorkspaceHooks {
    * there, as on leaving a tab.
    */
   paneLeave?(tab: Tab): void;
+  /** Another tab came into the split screen's canvas beside the document or sheet showing (its file reloaded): draw it there. */
+  paneEntered?(tab: Tab): void;
   /** After a tab shows. `opened` is true for a file just opened or a new tab. */
   enter(tab: Tab, opened: boolean): void;
   /** Tabs were added, closed, renamed, or their unsaved marks changed. */
@@ -368,6 +370,15 @@ export class Workspace {
     this.hooks.paneLeave?.(p);
     this.pane = null;
     this.host.swap(p.stash);
+  }
+
+  /**
+   * A structure for a figure or cell is being drawn in the app's document while this tab is the
+   * split screen's canvas beside the document or sheet showing: its drawing waits aside until Done
+   * or Cancel, so it can't be replaced (reloaded from disk, or an AutoSave version restored) meanwhile.
+   */
+  drawnOver(t: Tab): boolean {
+    return !!this.aside && this.pane === t;
   }
 
   /** The tab beside this one in the split screen (null when it is in none). */
@@ -972,7 +983,9 @@ export class Workspace {
     const t = at.made;
     if (!t || !this.tabs.includes(t)) return null;
     // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
-    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()))) {
+    // (nor while a structure for a figure or cell is drawn in the split screen's canvas being replaced:
+    // the app's document holds that structure then, and the canvas waits aside until Done or Cancel)
+    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()) || this.drawnOver(as.replace))) {
       const shown = this.active === t;
       this.drop(t);
       if (shown && this.tabs.includes(before)) this.activate(before);
@@ -999,14 +1012,18 @@ export class Workspace {
         this.paneOut();
         this.split = { left: sp.left === old ? t : sp.left, right: sp.right === old ? t : sp.right };
         this.paneIn();
+        // (the new copy came in beside the document or sheet showing: drawn there, with nothing of the old one picked)
+        if (this.pane === t) this.hooks.paneEntered?.(t);
         // a drawing that took a live canvas's place came to the front on opening: the document or sheet beside it shows, with the drawing beside it again
         const b = this.active === t && t.mode === 'drawing' ? this.besideOf(t) : null;
         if (b && bothLive(t.mode, b.mode)) this.activate(b);
       }
       // the other windows of the document show the new copy (and save to its file)
+      let shownWindow = false;
       for (const w of this.tabs) {
         if (w.windowOf !== old) continue;
         Object.assign(w, { windowOf: t, document: t.document, book: t.book, stamp: t.stamp, sheetState: null });
+        if (w === this.active) shownWindow = true;
       }
       this.syncWindows(t);
       this.tabs.splice(this.tabs.indexOf(t), 1);
@@ -1014,6 +1031,8 @@ export class Workspace {
       // (the tab replaced was showing, as when it came to the front while the copy was read: the copy shows)
       if (old === this.active) this.activate(t, true);
       this.drop(old);
+      // (another window of the document is the tab showing: it shows the new copy, so what is typed there goes into the file)
+      if (shownWindow && this.tabs.includes(this.active)) this.hooks.enter(this.active, false);
     }
     if (t.ref.kind !== 'none') this.hooks.opened?.(t);
     this.hooks.changed();

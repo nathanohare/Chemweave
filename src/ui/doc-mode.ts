@@ -163,6 +163,8 @@ export interface DocModeHost {
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
   readPaste(e: ClipboardEvent | null): Promise<DocPaste>;
+  /** A drawing copied here that the browser would not put on the clipboard is what Paste gives (readPaste gives it), not the older copy still there. */
+  copyRefused?(): boolean;
   /** A name or SMILES as a drawing. */
   toStructure(text: string, style: DocStyle): Promise<{ contents: Contents; notes: string[] } | { error: string }>;
   /** Choose a picture file. */
@@ -2361,16 +2363,18 @@ export class DocumentMode {
     if (!f) return;
     const plain = this.plainPaste;
     this.plainPaste = false;
+    // (a figure copied or cut here that the browser would not put on the clipboard: that, from readPaste, not this document's older copy the clipboard still holds)
+    const refused = !plain && !!this.host.copyRefused?.();
     // our own copy (with figures and fields): in the event in a browser, else the last copy made here
     let own: OwnCopy | null = null;
-    try {
+    if (!refused) try {
       const j = e?.clipboardData?.getData('application/x-' + OWN_KIND);
       // (written by another window, another program or a page: its text checked first)
       if (j) own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
-    if (!own && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
+    if (!own && !refused && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
     if (f.box && !f.box.cell) {
       // into a text box: text only (figures go in the page's text); from Paste ▾, as the clipboard has it
       const box = f.box;
@@ -2388,7 +2392,7 @@ export class DocumentMode {
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;

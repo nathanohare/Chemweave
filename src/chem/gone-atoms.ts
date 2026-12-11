@@ -18,7 +18,7 @@ import { turnMorphFor } from '../morph/turn-pairing';
 const ROLE_LISTS = ['reactants', 'products', 'above', 'below', 'plusses', 'inside'] as const;
 
 /** A structure left after the change: how many atoms it has and its lowest atom id. */
-interface Piece { size: number; lowest: number }
+interface Piece { size: number; lowest: number; atoms: Set<number> }
 
 /**
  * At the end of a change (`before` holds how the changed things were): ids of atoms the change
@@ -61,12 +61,16 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     const f = doc.fragmentOf(a);
     let lowest = Infinity;
     for (const x of f) if (x < lowest) lowest = x;
-    const p: Piece = { size: f.size, lowest };
+    const p: Piece = { size: f.size, lowest, atoms: f };
     for (const x of f) pieceOf.set(x, p);
     return p;
   };
   const memo = new Map<number, number[]>();
-  /** The pieces left of the structure atom `id` was in: each by its lowest atom id, the largest first. */
+  /**
+   * The pieces left of the structure atom `id` was in: each by its lowest atom id, the largest first.
+   * Walked through what is left too, so a piece beyond another gone atom is found (deleting B and D
+   * from A-B-C-D-E-F-G: from B, past C and the gone D, to E-F-G).
+   */
   const heirs = (id: number): number[] => {
     const known = memo.get(id);
     if (known) return known;
@@ -76,8 +80,15 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
       for (const y of was.get(x) ?? []) {
         if (seen.has(y)) continue;
         seen.add(y);
-        if (doc.atoms.has(y)) pieces.add(piece(y));
-        else if (gone.has(y)) todo.push(y);
+        if (doc.atoms.has(y)) {
+          const p = piece(y);
+          if (pieces.has(p)) continue;
+          pieces.add(p);
+          // (on from each atom of that piece that was joined to another gone atom)
+          for (const z of p.atoms) if (z !== y && !seen.has(z) && was.has(z)) { seen.add(z); todo.push(z); }
+          // (y itself too: its own links to gone atoms)
+          todo.push(y);
+        } else if (gone.has(y)) todo.push(y);
       }
     }
     const out = [...pieces].sort((p, q) => q.size - p.size || p.lowest - q.lowest).map((p) => p.lowest);
