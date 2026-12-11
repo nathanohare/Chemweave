@@ -196,4 +196,19 @@ describe('RTF later sections: odd and even pages, and page number formats', () =
     expect(back.numFormat).toBe('lowerRoman');
     expect(back.paras[1].section?.format ?? 'decimal').toBe('decimal');
   });
+
+  it('writes the first section\'s PAGE fields in its own format, not the last section\'s', async () => {
+    const d = newDocument();
+    const own: HeaderFooter = { ...defaultHeaderFooter(), numbers: 'footer-right' };
+    const doc: DocText = {
+      ...d, hf: { ...defaultHeaderFooter(), numbers: 'footer-center' }, runs: [{ ...N(), text: 'One\nTwo' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', hf: own, restart: 1, format: 'upperRoman' } })],
+    };
+    const rtf = text(await writeRtf(doc));
+    // the first section's footer comes before the later section's start (\pgwsxn, its paper); 1, 2, 3 has no switch
+    const first = rtf.slice(0, rtf.indexOf('\\pgwsxn'));
+    expect(first).toContain('PAGE');
+    expect(first).not.toContain('ROMAN');
+    expect(rtf.slice(rtf.indexOf('\\pgwsxn'))).toContain('ROMAN');
+  });
 });

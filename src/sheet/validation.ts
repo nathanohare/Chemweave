@@ -100,11 +100,11 @@ export function typedListItems(text: string): string[] {
 
 /**
  * An item as typed in a list: in quotes when it might not read back as itself otherwise (a comma
- * in it, spaces round it, or a quote at its start, which with a later item's quote would read as
- * one item: "a and b").
+ * in it, spaces round it, a quote at its start, which with a later item's quote would read as
+ * one item: "a and b", or an = at its start, which as the first item would make the list a formula).
  */
 const typedItem = (x: string): string => {
-  const plain = !x.includes(',') && x.trim() === x && !x.startsWith('"');
+  const plain = !x.includes(',') && x.trim() === x && !x.startsWith('"') && !x.startsWith('=');
   return plain ? x : `"${x.replace(/"/g, '""')}"`;
 };
 

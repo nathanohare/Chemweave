@@ -125,3 +125,27 @@ describe('Word list restarts at the same number (batch #991)', () => {
     expect(listMarkers((await readDocx(out)).doc.paras)).toEqual(want);
   });
 });
+
+describe('Restart Numbering in a table cell (batch #991)', () => {
+  // as for the text (ECMA-376 Part 1, 17.9.27 startOverride): a level further in started again at 1
+  // in a cell gets a Word list of the same levels with a start override of 1 on that level
+  it('saves Restart Numbering on a level further in inside a cell as a start override', async () => {
+    const nb = `<w:abstractNum w:abstractNumId="0">${lvl(0, 1)}${lvl(1, 1, 'lowerLetter')}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>`;
+    const cell = item('A', 1) + item('A1', 1, 1) + item('A2', 1, 1) + item('A3', 1, 1);
+    const table = `<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid><w:tr><w:tc>${cell}</w:tc></w:tr></w:tbl>`;
+    const { doc } = await readDocx(wordFile(para('Before') + table + para('After'), nb));
+    const obj = Object.values(doc.objects).find((o) => o.kind === 'table');
+    if (obj?.kind !== 'table') throw new Error('no table read');
+    const c = obj.table.rows[0][0];
+    expect(listMarkers(c.paras ?? [])).toEqual(['1.', 'a.', 'b.', 'c.']);
+    // Restart Numbering on the cell's last item
+    c.paras = (c.paras ?? []).map((p, i) => (i === 3 ? { ...p, restart: true } : p));
+    expect(listMarkers(c.paras)).toEqual(['1.', 'a.', 'b.', 'a.']);
+    const out = await writeDocx(doc, deps);
+    const numbering = strFromU8(unzipSync(out)['word/numbering.xml']);
+    const ids = [...strFromU8(unzipSync(out)['word/document.xml']).matchAll(/<w:numId w:val="(\d+)"\/>/g)].map((m) => m[1]);
+    expect(ids).toHaveLength(4);
+    expect(ids[3]).not.toBe(ids[2]);
+    expect(numbering).toContain(`<w:num w:numId="${ids[3]}"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="1"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`);
+  });
+});

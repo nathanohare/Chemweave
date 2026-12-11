@@ -2061,6 +2061,8 @@ class RtfWriter {
    */
   async headersFooters(): Promise<string> {
     const t = this.t, hf = t.hf;
+    // (written after the body: the first section's page numbers are the document's, not the last section's)
+    this.sectFormat = null;
     const { groups, titlepg } = await this.hfGroups(hf, t.page);
     const start = Number.isFinite(hf.start) && hf.start !== 1 ? `\\pgnstarts${Math.round(hf.start)}\\pgnrestart` : '';
     const fmt = t.numFormat && t.numFormat !== 'decimal' ? `\\${PGN_WORDS[t.numFormat]}` : '';

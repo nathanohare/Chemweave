@@ -118,7 +118,8 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
   }
   // a property column there (its formula fills cells with nothing stored in them) is in use too
   for (const [c, d] of s.colDefs) {
-    if (c < R.c1 || c > R.c2 || (own && c >= own.range.c1 && c <= own.range.c2)) continue;
+    // (the table's own property columns aside; one in its columns starting below it is another's)
+    if (c < R.c1 || c > R.c2 || (own && c >= own.range.c1 && c <= own.range.c2 && d.firstRow <= own.range.r2)) continue;
     if (d.firstRow <= R.r2 && Math.max(d.firstRow, R.r1) <= s.lastDataRow) return true;
   }
   return false;
@@ -306,7 +307,8 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
  * reference on this sheet to a column of the old table (`O`) goes to the column `colTo` gives it, and
  * its rows inside the table move with the table (`dr`). A reference to a column that is gone, or a
  * range whose columns no longer sit side by side in order, is broken (#REF!), as Excel shows a
- * reference to deleted cells. References outside the table stay as they are.
+ * reference to deleted cells. References outside the table stay as they are: to cells above or below
+ * it (whole columns aside), and ranges reaching past its first or last column.
  */
 export function followColumns(input: string, O: Range, colTo: Map<number, number>, dr: number, sheetName: string): string {
   let changed = false;
@@ -315,8 +317,12 @@ export function followColumns(input: string, O: Range, colTo: Map<number, number
     const b = x.b ?? x.a;
     const lo = Math.min(x.a.col, b.col), hi = Math.max(x.a.col, b.col);
     if (hi < O.c1 || lo > O.c2) return x;
+    // cells above or below the table (a constant under a query column) are not the table's
+    if (x.kind !== 'cols' && (Math.max(x.a.row, b.row) < O.r1 || Math.min(x.a.row, b.row) > O.r2)) return x;
+    // a range reaching past the table's columns is not one of its columns: it stays as it is
+    if (lo < O.c1 || hi > O.c2) return x;
     // every column the reference spans must have gone to a run of columns in the same order
-    let ok = lo >= O.c1 && hi <= O.c2;
+    let ok = true;
     const first = colTo.get(lo);
     for (let c = lo; ok && c <= hi; c++) ok = first !== undefined && colTo.get(c) === first + (c - lo);
     const rowIn = (r: number) => x.kind !== 'cols' && r >= O.r1 && r <= O.r2;

@@ -167,6 +167,29 @@ describe('refreshing a query table whose columns move under a property column', 
     expect(again.s.colDefs.get(1)?.formula).toContain('#REF!');
     expect(isError(again.s.value(2, 1))).toBe(true);
   });
+
+  it('leaves a reference to a cell below the table alone, though it sits in a query column', () => {
+    const { wb, s, query } = loaded();
+    // a constant in column B, row 20, under the table (rows 1 to 3)
+    wb.edit('Type', () => { s.setInput(19, 1, 'CCCC'); s.setColDef(2, { formula: '=LEN($B$20)+LEN(B2)', firstRow: 1 }); });
+    const fewer: QTable = { cols: ['SMILES', 'Yield'], types: ['any', 'any'], rows: [['CC', 50], ['CCC', 60]] };
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, fewer, s.tables[0], query));
+    expect(s.colDefs.get(1)?.formula).toBe('=LEN($B$20)+LEN(A2)');
+    expect(s.value(19, 1)).toBe('CCCC');
+    // LEN('CCCC') + LEN('CC') = 4 + 2
+    expect(s.value(1, 1)).toBe(6);
+  });
+
+  it('keeps a range that reaches past the table\'s last column', () => {
+    const { wb, s, query } = loaded();
+    // the table is columns A to D; F2 holds a number next to it
+    wb.edit('Type', () => { s.setInput(1, 5, '5'); s.setInput(1, 2, '=SUM(D2:F2)'); });
+    const same: QTable = { cols: ['Name', 'SMILES', 'Yield'], types: ['any', 'any', 'any'], rows: [['ethane', 'CC', 50], ['propane', 'CCC', 60]] };
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, same, s.tables[0], query));
+    expect(s.cell(1, 2)?.input).toBe('=SUM(D2:F2)');
+    // Yield 50 in D2 plus 5 in F2
+    expect(s.value(1, 2)).toBe(55);
+  });
 });
 
 describe('refreshing a query table that would reach another property column', () => {
@@ -183,6 +206,18 @@ describe('refreshing a query table that would reach another property column', ()
     expect(wouldCover(s, resultRange({ row: 0, col: 0 }, wider), got.table)).toBe(true);
     // the same results kept to columns A to C don't reach it
     expect(wouldCover(s, resultRange({ row: 0, col: 0 }, { ...wider, cols: wider.cols.slice(0, 3) }), got.table)).toBe(false);
+  });
+
+  it('asks first when growing down would reach a property column that starts below the table, in one of its columns', () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, t, null, q));
+    // the table is A1:B3; a property column of its own in column B from row 6, reading E6 and E7
+    wb.edit('Insert Property Column', () => { s.setInput(5, 4, 'x'); s.setInput(6, 4, 'y'); s.setColDef(1, { formula: '=LEN(E6)', firstRow: 5 }); });
+    const longer: QTable = { ...t, rows: [['ethane', 'CC'], ['propane', 'CCC'], ['butane', 'CCCC'], ['pentane', 'CCCCC'], ['hexane', 'CCCCCC'], ['heptane', 'CCCCCCC']] };
+    expect(wouldCover(s, resultRange({ row: 0, col: 0 }, longer), got.table)).toBe(true);
+    // two more records stop above it
+    expect(wouldCover(s, resultRange({ row: 0, col: 0 }, { ...t, rows: longer.rows.slice(0, 4) }), got.table)).toBe(false);
   });
 });
 

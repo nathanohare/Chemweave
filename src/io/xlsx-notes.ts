@@ -336,7 +336,7 @@ export function validationsXml(list: Validation[], fn: (f: string) => string, lo
     const asTyped = typed.split(',').map((x) => x.trim()).filter((x) => x !== '');
     const excelText = typedList && (asTyped.length !== items.length || asTyped.some((x, i) => x !== items[i])) ? items.join(',') : typed;
     // (an item typed in quotes that starts with =, "=A1", is text: without the quotes it would be a formula)
-    const eqLead = typedList && excelText.startsWith('=');
+    const eqLead = typedList && excelText.trim().startsWith('=');
     const long = typedList && !!longList && (excelText.length > MAX_TYPED_LIST || items.some((x) => x.includes(',')) || eqLead);
     const f1 = v.kind === 'any' ? null : long ? longList!(typed) : formulaFor(v.kind, typedList ? (eqLead ? typed : excelText) : v.value1, fn, dateShift);
     if (v.kind !== 'any' && f1 === null) continue;

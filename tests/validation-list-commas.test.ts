@@ -86,6 +86,13 @@ describe('drop-down list items with commas (#989)', () => {
       expect(typedListItems(typedListText(items))).toEqual(items);
     }
   });
+
+  it('a first item that starts with = is put in quotes, so the list stays a list, not a reference', () => {
+    const wb = new Workbook(['Sheet1']);
+    const text = typedListText(['=A1', 'Run 3']);
+    wb.edit('v', () => wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 9, c2: 0 }], { kind: 'list', value1: text })]));
+    expect(listItems(wb.sheet.validations[0], wb.sheet, wb.validationHost(wb.sheet))).toEqual(['=A1', 'Run 3']);
+  });
 });
 
 describe('a drop-down list item typed in quotes that starts with =', () => {
@@ -101,5 +108,13 @@ describe('a drop-down list item typed in quotes that starts with =', () => {
     expect(xml).toContain('<formula1>Lists!$A$1:$A$2</formula1>');
     const back = (await readXlsx(zipSync(f))).book;
     expect(listItems(back.sheet.validations[0], back.sheet, back.validationHost(back.sheet))).toEqual(['=A1', 'Run 2']);
+  });
+
+  it('goes to Excel as the text also with spaces before the =', async () => {
+    const wb = new Workbook(['Sheet1']);
+    wb.edit('v', () => wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 9, c2: 0 }], { kind: 'list', value1: '" =A1", Run 2' })]));
+    const xml = strFromU8((await saved(wb))['xl/worksheets/sheet1.xml']);
+    expect(xml).not.toContain('<formula1>A1');
+    expect(xml).toContain('<formula1>Lists!$A$1:$A$2</formula1>');
   });
 });
