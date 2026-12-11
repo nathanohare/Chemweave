@@ -146,7 +146,7 @@ interface Field {
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
   /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
-  seq?: { name: string; placed: boolean };
+  seq?: { name: string; placed: boolean; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
@@ -424,7 +424,7 @@ class RtfReader {
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
       // (a caption number with no result text: in the look round it)
-      if (this.field.seq && !this.field.seq.placed) this.place({ kind: 'seq', name: this.field.seq.name }, this.look());
+      if (this.field.seq && !this.field.seq.placed) this.place(this.field.seq.kept ?? { kind: 'seq', name: this.field.seq.name }, this.look());
       // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its body paragraph, as docx-read keeps them
       const ins = this.field.inst.trim();
       if (!this.note && !this.ps.intbl && /^(XE|TA)\b/i.test(ins)) {
@@ -499,7 +499,11 @@ class RtfReader {
     const pg = this.field?.page;
     if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
     const sq = this.field?.seq;
-    if (sq) { if (!sq.placed && t.trim()) { sq.placed = true; this.place({ kind: 'seq', name: sq.name }, this.look()); } return; }
+    if (sq) {
+      if (sq.kept) sq.kept.text += t;
+      if (!sq.placed && t.trim()) { sq.placed = true; this.place(sq.kept ?? { kind: 'seq', name: sq.name }, this.look()); }
+      return;
+    }
     this.sectJust = false;
     const look = this.look();
     if (this.note && !this.hfCell()) { this.flushHfTable(); this.note.runs.push({ ...look, text: t }); return; }
@@ -640,9 +644,15 @@ class RtfReader {
         }
         if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
         // a caption's or a compound's number (SEQ, as docx-read reads Word's): this program's own number, not the text it showed;
-        // one that starts again (\r, \s), is hidden (\h), repeats the last (\c) or is not in arabic numbers keeps its text
-        const sq = this.field ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
-        if (sq && !/\\[hrs]\b/i.test(sq[3]) && !seqShowsOther(sq[3])) this.field!.seq = { name: sq[1] ?? sq[2], placed: false };
+        // one that starts again (\r, \s), repeats the last (\c), is not in arabic numbers or has a numeric
+        // picture (\#) is kept as Word had it, showing that text and still counting in its sequence;
+        // a hidden one (\h), or one in a header or footer (not part of the text's sequence), keeps its text
+        const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
+        if (sq && !/\\h\b/i.test(sq[3])) {
+          const name = sq[1] ?? sq[2];
+          const kept = /\\[rs]\b/i.test(sq[3]) || seqShowsOther(sq[3]);
+          this.field!.seq = { name, placed: false, ...(kept ? { kept: { kind: 'seq' as const, name, switches: sq[3].trim(), text: '' } } : {}) };
+        }
         return;
       }
       // the page number in a header or footer, the old way (RTF 1.9.1, Special Characters: \chpgn)
@@ -1779,7 +1789,8 @@ class RtfWriter {
     // a caption's or a compound's number: Word's SEQ field as docx-write writes it, the number shown here as its result (a table of figures counts them)
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
-      return this.field(` SEQ ${name} \\* ARABIC \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+      // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      return this.field(` SEQ ${name} ${o.switches !== undefined ? `${o.switches} ` : '\\* ARABIC \\* CHARFORMAT '}`, this.run({ ...r, obj: undefined, text: shown ?? '' }));
     }
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)

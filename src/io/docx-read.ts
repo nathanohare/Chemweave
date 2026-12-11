@@ -2561,7 +2561,7 @@ class DocxReader {
   /** A field kept as Word had it: what it showed is its result. */
   private keptEnded(f: Field): void {
     const o = f.kept !== undefined ? this.objects[f.kept] : undefined;
-    if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si') o.text = f.text;
+    if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si' || (o?.kind === 'seq' && o.switches !== undefined)) o.text = f.text;
   }
 
   /**
@@ -2687,14 +2687,17 @@ class DocxReader {
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
-    // (one hidden (\h), repeating the last number (\c) or not in arabic numbers keeps the text Word showed)
-    if (seq && !/\\h\b/i.test(seq[3]) && !seqShowsOther(seq[3])) {
-      if (/\\[rs]\s*\d/i.test(seq[3])) this.warn('restart');
+    // (one hidden (\h) keeps the text Word showed; one repeating the last number (\c), not in arabic
+    // numbers or with a numeric picture is kept as Word had it, showing that text and still counting)
+    if (seq && !/\\h\b/i.test(seq[3])) {
+      const other = seqShowsOther(seq[3]);
+      if (!other && /\\[rs]\s*\d/i.test(seq[3])) this.warn('restart');
       if (ctx.cell) return;
-      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2] }, f.props);
+      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;
       for (const name of this.openMarks.values()) if (!this.markSeq.has(name)) this.markSeq.set(name, id);
       f.swallow = true;
+      if (other) f.kept = id;
       return;
     }
     // an index entry or a citation marked for a table of authorities: kept on its paragraph
@@ -3069,10 +3072,12 @@ class DocxReader {
       const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got)) ? freshBox(kept) : got.box, shown.w, shown.h);
-      if (chosen !== got.box) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
-      if (chosen === got.box && got.partial) this.warn('chartParts');
-      if (chosen === got.box && got.cut) this.warn('chartCut');
+      const ours = !!kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
+      const chosen = sizedBox(ours ? freshBox(kept!) : got.box, shown.w, shown.h);
+      if (ours) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
+      // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
+      if (!ours && got.partial) this.warn('chartParts');
+      if (!ours && got.cut) this.warn('chartCut');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null;
       this.emitObject(ctx, { kind: 'picture', src: chartBoxPng(chosen, shown.w, shown.h), w: round(shown.w), h: round(shown.h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(float ? { float } : {}), ...wordPr, ...alt }, r);
       return;
@@ -3969,6 +3974,8 @@ class DocxReader {
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
     let firstUsed = false, evenUsed = false;
+    /** A first page header or footer of the file's own, under Different First Page, with the other pages' text. */
+    let sameText = false;
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       let part: { page: { zone: number; prefix: string } | null };
@@ -4009,7 +4016,7 @@ class DocxReader {
         if (f.rich) { bodies[`first${Kind}`] = this.hfBody(fp!); firstUsed = true; }
         // (the other pages' text without its number, as written here for a first page only without
         // its number: that, not a first page of its own)
-        else if (f.zones.some((z) => z)) { first[kind] = f.zones; if (!titlePg || f.page || bodies[kind] || f.zones.join('\u0000') !== (hf[kind] ?? []).join('\u0000')) firstUsed = true; }
+        else if (f.zones.some((z) => z)) { first[kind] = f.zones; if (!titlePg || f.page || bodies[kind] || f.zones.join('\u0000') !== (hf[kind] ?? []).join('\u0000')) firstUsed = true; else sameText = true; }
         // (an empty one, or none, under Different First Page where the other pages' has text: Word
         // shows a blank first page there, not their text without its number)
         else if (titlePg && (hf[kind].some((z) => z) || !!bodies[kind])) firstUsed = true;
@@ -4030,6 +4037,9 @@ class DocxReader {
         }
       }
     }
+    // (the other pages' text is a first page only without its number only where those pages have a
+    // number: with none, the file's own first page header is a first page of its own)
+    if (sameText && titlePg && hf.numbers === 'none') firstUsed = true;
     if (titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
     // a first page with a header or footer of its own (not just an empty one, which is a page without its number)
     if (titlePg && firstUsed) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }

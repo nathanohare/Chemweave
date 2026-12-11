@@ -102,12 +102,13 @@ export function formatDate(d: Date, picture: string): string {
 
 /**
  * Whether a SEQ field's switches (after its name) show a number other than this program's own
- * caption numbers, so the field keeps the text it showed: \c (the last number again) or a number
+ * caption numbers, so the field keeps the text it showed: \c (the last number again), a number
  * format other than arabic (\* ALPHABETIC, \* roman…; \* CHARFORMAT and MERGEFORMAT only keep the
- * look). Word's field reference, SEQ: \c, \* and the general formatting switches.
+ * look) or a numeric picture (\# "000"). Word's field reference, SEQ: \c, \* and \# (the general
+ * formatting switches).
  */
 export function seqShowsOther(switches: string): boolean {
-  if (/\\c\b/i.test(switches)) return true;
+  if (/\\c\b/i.test(switches) || /\\#/.test(switches)) return true;
   return [...switches.matchAll(/\\\*\s*(\w+)/g)].some((m) => !/^(arabic|charformat|mergeformat)$/i.test(m[1]));
 }
 
