@@ -79,6 +79,10 @@ describe('focal point marks', () => {
   it('settings from a file: anything odd keeps its default', () => {
     expect(parseFocalPrefs(undefined)).toEqual(DEFAULT_FOCAL_PREFS);
     expect(parseFocalPrefs({ look: 'mass', dflt: 'ring', distribute: 'focal', tipShown: true })).toEqual({ look: 'mass', dflt: 'ring', distribute: 'focal', tipShown: true });
+    // Distribute is automatic by default; an older settings file's 'gaps' was only the old default, so it reads as automatic
+    expect(parseFocalPrefs({}).distribute).toBe('auto');
+    expect(parseFocalPrefs({ distribute: 'gaps' }).distribute).toBe('auto');
+    expect(parseFocalPrefs({ distribute: 'gaps-only' }).distribute).toBe('gaps-only');
     expect(parseFocalPrefs({ look: 'star', dflt: 7 }).look).toBe('target');
   });
 });
@@ -106,6 +110,23 @@ describe('lining up on focal points', () => {
     const off = distributeOffsets(us, 'x', 'focal');
     const xs = us.map((u, i) => u.focus!.x + off[i].x).sort((a, b) => a - b);
     expect(xs[1] - xs[0]).toBeCloseTo(xs[2] - xs[1], 6);
+  });
+
+  it('Distribute on automatic spaces the focal points when the structures have one set', () => {
+    const { us } = row();
+    const auto = distributeOffsets(us, 'x', 'auto');
+    const focal = distributeOffsets(us, 'x', 'focal');
+    expect(auto).toEqual(focal);
+    const xs = us.map((u, i) => u.focus!.x + auto[i].x).sort((a, b) => a - b);
+    expect(xs[1] - xs[0]).toBeCloseTo(xs[2] - xs[1], 6);
+  });
+
+  it('Distribute on automatic keeps equal gaps for structures with no focal point', () => {
+    const doc = new Doc();
+    doc.edit('build', () => { arene(doc, 0, 0, 0); arene(doc, 50, 10, 4); arene(doc, 140, -6, 2); });
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
+    expect(us.some((u) => u.focus)).toBe(false);
+    expect(distributeOffsets(us, 'x', 'auto')).toEqual(distributeOffsets(us, 'x', 'gaps'));
   });
 
   it('without focal points, Align Middle lines up the boxes as before', () => {

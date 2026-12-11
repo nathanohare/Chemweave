@@ -1241,13 +1241,13 @@ $('#help-close').addEventListener('click', () => $<HTMLDialogElement>('#help').c
  * Pointing at Align Center or Middle, Distribute or Arrange in a Row or Column (on the ribbon, a
  * menu or the right-click menu) shows each selected structure's focal point and where it would go.
  */
-const LAYOUT_PREVIEWS = new Set(['align-hcenter', 'align-vcenter', 'distribute-h', 'distribute-v', 'distribute-h-gaps', 'distribute-v-gaps', 'distribute-h-focal', 'distribute-v-focal', 'arrange-row', 'arrange-column']);
+const LAYOUT_PREVIEWS = new Set(['align-hcenter', 'align-vcenter', 'distribute-h', 'distribute-v', 'distribute-h-gaps', 'distribute-v-gaps', 'distribute-h-focal', 'distribute-v-focal', 'distribute-h-auto', 'distribute-v-auto', 'arrange-row', 'arrange-column']);
 let layoutPreviewOn: string | null = null;
 document.addEventListener('pointerover', (e) => {
   const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-cmd], [data-hover-cmd]');
   const cmd = el ? el.dataset.hoverCmd ?? el.dataset.cmd ?? null : null;
   // (the ribbon's Distribute buttons space things the way their menu says)
-  const how = (cmd === 'distribute-h' || cmd === 'distribute-v') && focalPrefs.distribute === 'focal' ? `${cmd}-focal` : cmd;
+  const how = cmd === 'distribute-h' || cmd === 'distribute-v' ? (focalPrefs.distribute === 'gaps-only' ? cmd : `${cmd}-${focalPrefs.distribute === 'focal' ? 'focal' : 'auto'}`) : cmd;
   const mode = ws.active.mode;
   const want = how && LAYOUT_PREVIEWS.has(how) && (mode === 'drawing' || mode === 'slides' || mode === 'design') ? how : null;
   if (want === layoutPreviewOn) return;
@@ -1262,7 +1262,8 @@ function distributeMenu(r: DOMRect): void {
   const dot = (on: boolean) => (on ? '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="3.5" fill="currentColor"/></svg>' : '');
   const pick = (by: FocalPrefs['distribute']) => () => { focalPrefs.distribute = by; storeSettings(); refreshDistributeTips(); };
   popupMenu(r.left, r.bottom + 2, [
-    ['Equal Gaps', pick('gaps'), true, dot(focalPrefs.distribute === 'gaps')],
+    ['Automatic (Focal Points When Set)', pick('auto'), true, dot(focalPrefs.distribute === 'auto')],
+    ['Equal Gaps', pick('gaps-only'), true, dot(focalPrefs.distribute === 'gaps-only')],
     ['Equal Focal Point Spacing', pick('focal'), true, dot(focalPrefs.distribute === 'focal')],
     null,
     ['Distribute Horizontally', () => command('distribute-h')],
@@ -1270,9 +1271,12 @@ function distributeMenu(r: DOMRect): void {
   ]);
 }
 
+/** What the Distribute buttons make equal: the ▾ choice ('gaps-only' is Equal Gaps always). */
+function distributeHow(): 'gaps' | 'focal' | 'auto' { return focalPrefs.distribute === 'gaps-only' ? 'gaps' : focalPrefs.distribute; }
+
 /** The Distribute buttons' tooltips say which spacing they use. */
 function refreshDistributeTips(): void {
-  const by = focalPrefs.distribute === 'focal' ? 'equal focal point spacing' : 'equal gaps';
+  const by = focalPrefs.distribute === 'focal' ? 'equal focal point spacing' : focalPrefs.distribute === 'gaps-only' ? 'equal gaps' : 'focal points when set, else equal gaps';
   for (const [cmd, name] of [['distribute-h', 'Distribute Horizontally'], ['distribute-v', 'Distribute Vertically']] as const)
     for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) b.title = `${name} (${by}; ▾ to change)`;
 }
@@ -13719,8 +13723,8 @@ const COMMANDS: Record<string, () => unknown> = {
   'align-vcenter': () => align('vcenter'),
   'align-bottom': () => align('bottom'),
   // (equal gaps, or equal focal point spacing: the choice on the Distribute buttons' menu)
-  'distribute-h': () => editor.distribute('h', focalPrefs.distribute) || flash(WHY.distribute),
-  'distribute-v': () => editor.distribute('v', focalPrefs.distribute) || flash(WHY.distribute),
+  'distribute-h': () => editor.distribute('h', distributeHow()) || flash(WHY.distribute),
+  'distribute-v': () => editor.distribute('v', distributeHow()) || flash(WHY.distribute),
   'distribute-h-gaps': () => editor.distribute('h', 'gaps') || flash(WHY.distribute),
   'distribute-v-gaps': () => editor.distribute('v', 'gaps') || flash(WHY.distribute),
   'distribute-h-focal': () => editor.distribute('h', 'focal') || flash(WHY.distributeFocal),

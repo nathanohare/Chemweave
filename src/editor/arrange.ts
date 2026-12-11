@@ -205,10 +205,12 @@ export function alignOffsets(us: Unit[], how: Align): Vec[] {
 
 /**
  * How far to move each object so the gaps between neighbours are equal ('gaps', as in Office), or
- * so their focal points are evenly spaced ('focal'). The outermost two stay where they are;
- * objects are taken in order of their centers.
+ * so their focal points are evenly spaced ('focal'); 'auto' spaces the focal points when any of
+ * the objects has one set (a mark on its atoms) and the gaps when none does. The outermost two
+ * stay where they are; objects are taken in order of their centers.
  */
-export function distributeOffsets(us: Unit[], axis: 'h' | 'v', by: 'gaps' | 'focal' = 'gaps'): Vec[] {
+export function distributeOffsets(us: Unit[], axis: 'h' | 'v', how: 'gaps' | 'focal' | 'auto' = 'gaps'): Vec[] {
+  const by = how === 'auto' ? (us.some((u) => u.focus) ? 'focal' : 'gaps') : how;
   const out = us.map(() => ({ x: 0, y: 0 }));
   if (us.length < 3) return out;
   const lo = (r: Rect) => (axis === 'h' ? r.x1 : r.y1), hi = (r: Rect) => (axis === 'h' ? r.x2 : r.y2);

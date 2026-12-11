@@ -24,13 +24,17 @@ export interface FocalPrefs {
   look: FocalLook;
   /** Where a structure with no focal point of its own centers. */
   dflt: FocalDefault;
-  /** What Distribute Horizontally and Vertically make equal: the gaps, or the spacing of focal points. */
-  distribute: 'gaps' | 'focal';
+  /**
+   * What Distribute Horizontally and Vertically make equal: 'auto' (the default) the spacing of
+   * focal points when a selected structure has one set and the gaps otherwise, 'gaps-only' the gaps
+   * always, 'focal' the spacing of focal points always.
+   */
+  distribute: 'auto' | 'gaps-only' | 'focal';
   /** The one-time status bar tip about focal points has been shown. */
   tipShown: boolean;
 }
 
-export const DEFAULT_FOCAL_PREFS: FocalPrefs = { look: 'target', dflt: 'box', distribute: 'gaps', tipShown: false };
+export const DEFAULT_FOCAL_PREFS: FocalPrefs = { look: 'target', dflt: 'box', distribute: 'auto', tipShown: false };
 
 /** Focal point settings from a settings file (anything missing or odd keeps its default). */
 export function parseFocalPrefs(r: unknown): FocalPrefs {
@@ -38,7 +42,8 @@ export function parseFocalPrefs(r: unknown): FocalPrefs {
   return {
     look: o.look === 'diamond' || o.look === 'cross' || o.look === 'mass' ? o.look : 'target',
     dflt: o.dflt === 'ring' ? 'ring' : 'box',
-    distribute: o.distribute === 'focal' ? 'focal' : 'gaps',
+    // (an older settings file's 'gaps' was the default, not a choice: it reads as automatic)
+    distribute: o.distribute === 'focal' ? 'focal' : o.distribute === 'gaps-only' ? 'gaps-only' : 'auto',
     tipShown: o.tipShown === true,
   };
 }

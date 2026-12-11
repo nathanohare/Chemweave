@@ -6233,7 +6233,7 @@ export class Editor {
         const gap = this.doc.style.bondLength * 1.5;
         const offsets =
           cmd === 'align-hcenter' || cmd === 'align-vcenter' ? alignOffsets(us, cmd === 'align-hcenter' ? 'hcenter' : 'vcenter')
-          : cmd.startsWith('distribute-') ? distributeOffsets(us, cmd[11] === 'h' ? 'h' : 'v', cmd.endsWith('-focal') ? 'focal' : 'gaps')
+          : cmd.startsWith('distribute-') ? distributeOffsets(us, cmd[11] === 'h' ? 'h' : 'v', cmd.endsWith('-focal') ? 'focal' : cmd.endsWith('-auto') ? 'auto' : 'gaps')
           : cmd === 'arrange-row' || cmd === 'arrange-column' ? this.gridMoves(us, { kind: cmd === 'arrange-row' ? 'row' : 'column', gap })
           : us.map(() => ({ x: 0, y: 0 }));
         const pv: LayoutPreview = { units: us, offsets };
@@ -6442,13 +6442,15 @@ export class Editor {
 
   /**
    * Space the selected objects evenly: equal gaps between them, or (`by` 'focal') their focal
-   * points equally far apart. Returns false when fewer than three are selected.
+   * points equally far apart; 'auto' does the second when any of them has a focal point set, else
+   * the first. Returns false when fewer than three are selected.
    */
-  distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' = 'gaps'): boolean {
+  distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' | 'auto' = 'gaps'): boolean {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 3) return false;
     const off = distributeOffsets(us, axis, by);
-    this.doc.edit(by === 'focal' ? 'Distribute Focal Points' : 'Distribute', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
+    const focal = by === 'focal' || (by === 'auto' && us.some((u) => u.focus));
+    this.doc.edit(focal ? 'Distribute Focal Points' : 'Distribute', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
   }
