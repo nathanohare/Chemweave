@@ -540,16 +540,21 @@ export function freeSpot(w: number, h: number, area: Box, taken: Box[], gap = 8,
  * the chart pane or Slide Master panel on the right), so corner-anchored floating toolboxes
  * sit over the canvas instead of covering those panes.
  */
-export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: readonly Box[]): Box {
+export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: readonly Box[], least: { w: number; h: number } = { w: 0, h: 0 }): Box {
   let { left, top, right, bottom } = work;
-  const width = right - left;
+  const width = right - left, height = bottom - top;
+  // (a pane that would leave the canvas less than this share of the area, or less than `least`, the room a
+  // toolbox needs, as the slide list along the top of a short window, is covered instead: a toolbox pushed past
+  // it would run off the window or over the status bar)
+  const ROOM = 0.4;
+  const roomH = Math.max(ROOM * height, least.h), roomW = Math.max(ROOM * width, least.w);
   for (const p of leftPanes) {
     const pw = p.right - p.left, ph = p.bottom - p.top;
     if (pw <= 0 || ph <= 0) continue;
     if (width > 0 && pw >= width * 0.8 && p.top <= top + 4 && p.bottom > top && p.bottom < bottom) {
-      top = Math.max(top, p.bottom);
+      if (bottom - p.bottom >= roomH) top = Math.max(top, p.bottom);
     } else if (p.left <= left + 4 && p.right > left && p.right < right) {
-      left = Math.max(left, p.right);
+      if (right - p.right >= roomW) left = Math.max(left, p.right);
     }
   }
   // (outermost first: a pane only touches the edge once the one beyond it is trimmed off, as the
@@ -557,7 +562,7 @@ export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: reado
   for (const p of [...rightPanes].sort((a, b) => b.right - a.right)) {
     const pw = p.right - p.left, ph = p.bottom - p.top;
     if (pw <= 0 || ph <= 0) continue;
-    if (p.right >= right - 4 && p.left > left && p.left < right) right = Math.min(right, p.left);
+    if (p.right >= right - 4 && p.left > left && p.left < right && p.left - left >= roomW) right = Math.min(right, p.left);
   }
   return { left, top, right: Math.max(left, right), bottom: Math.max(top, bottom) };
 }
@@ -957,7 +962,14 @@ export class Toolboxes {
     const left = boxes(['slide-list', 'slide-outline', 'design-lib']);
     const right = boxes(['chart-pane', 'master-panel']);
     if (!left.length && !right.length) return w;
-    const a = workArea(w, left, right);
+    // (height for the floating toolboxes' headers, to drag them by, and a row of their tools; widths are left
+    // to the share alone, so one wide panel doesn't make another cover a pane it fits beside)
+    let h = 0;
+    for (const f of this.frames.values()) {
+      if (!f.classList.contains('floating') || !f.offsetWidth) continue;
+      h = Math.max(h, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 48);
+    }
+    const a = workArea(w, left, right, { w: 0, h });
     return new DOMRect(a.left, a.top, a.right - a.left, a.bottom - a.top);
   }
 
