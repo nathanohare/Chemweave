@@ -17,3 +17,23 @@ describe('Find in a document', () => {
     expect(findAll('x.y [z]', '.y [z]')).toEqual([[1, 7]]);
   });
 });
+
+describe('Find in a document, by how the text looks', () => {
+  it('a superscript search does not find a 2 set in subscript or formula style', async () => {
+    const { findAll, matchingScripts, withoutDeleted } = await import('../src/document/find');
+    const find = (runs: { text: string; sub?: boolean; sup?: boolean; formula?: boolean }[], q: string) => {
+      const text = runs.map((r) => r.text).join('');
+      return matchingScripts(runs, q, withoutDeleted(runs, findAll(text, q)));
+    };
+    // superoxide set with a subscript 2, oxide with a superscript 2
+    const runs = [{ text: 'O' }, { text: '2', sub: true }, { text: '- and O' }, { text: '2-', sup: true }];
+    expect(find(runs, 'O²⁻')).toEqual([[8, 11]]);
+    expect(find(runs, 'O₂⁻')).toEqual([[0, 3]]);
+    // a plain search finds both, however they look
+    expect(find(runs, 'O2-')).toEqual([[0, 3], [8, 11]]);
+    // formula style lowers the 2 of O2- (a count), so O²⁻ does not find it; plain text is still found
+    expect(find([{ text: 'O2-', formula: true }], 'O²⁻')).toEqual([]);
+    expect(find([{ text: 'x ' }, { text: 'O2-', formula: true }], 'O₂')).toEqual([[2, 4]]);
+    expect(find([{ text: 'O2- plain' }], 'O²⁻')).toEqual([[0, 3]]);
+  });
+});

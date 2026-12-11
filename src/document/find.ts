@@ -79,6 +79,59 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
   return out;
 }
 
+/**
+ * The places whose characters sit where the search's own subscript and superscript characters
+ * say. findAll sees letters alone, so O²⁻ also finds an O2- whose 2 is set in subscript or
+ * formula style (superoxide, as it is usually written); this drops those. A search with no
+ * subscript or superscript character is left alone: CH2Cl2 is found however its 2s look.
+ */
+const paraRest = (full: string, from: number): string => {
+  const end = full.indexOf('\n', from);
+  return full.slice(from, end < 0 ? full.length : end);
+};
+
+export function matchingScripts(runs: readonly TextRun[], query: string, hits: [number, number][]): [number, number][] {
+  const qs = [...query];
+  const want = qs.map((c) => (SUPS.includes(c) || c === '⁺' || c === '⁻' ? 'sup' : SUBS.includes(c) || c === '₊' || c === '₋' ? 'sub' : null));
+  if (!want.some(Boolean) || !hits.length) return hits;
+  const full = runs.map((r) => r.text).join('');
+  const starts: number[] = [];
+  let at = 0;
+  for (const r of runs) { starts.push(at); at += r.text.length; }
+  const shown = new Map<number, ('base' | 'sub' | 'sup')[]>();
+  // where each character of run k is shown: its own sub or sup, else formula style's place, else on the line
+  const placesOf = (k: number): ('base' | 'sub' | 'sup')[] => {
+    let p = shown.get(k);
+    if (p) return p;
+    const r = runs[k], o = starts[k];
+    if (r.sub || r.sup) p = new Array(r.text.length).fill(r.sub ? 'sub' : 'sup');
+    else if (!r.formula) p = new Array(r.text.length).fill('base');
+    else {
+      const parts = r.text.includes('\n') ? rt.formulaRunParts(runs, k)
+        : rt.formulaParts(r.text, full.slice(full.lastIndexOf('\n', o - 1) + 1, o), paraRest(full, o + r.text.length));
+      p = parts.flatMap((x) => new Array(x.text.length).fill(x.pos));
+    }
+    shown.set(k, p!);
+    return p!;
+  };
+  const runAt = (i: number): number => {
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  return hits.filter(([a]) => {
+    let t = a;
+    for (let j = 0; j < qs.length; t += qs[j].length, j++) {
+      const w = want[j];
+      // (a subscript or superscript character in the text is already the right one: findAll saw to that)
+      if (!w || !/[0-9+-]/.test(full[t] ?? '')) continue;
+      const k = runAt(t), place = placesOf(k)[t - starts[k]];
+      if (place && place !== 'base' && place !== w) return false;
+    }
+    return true;
+  });
+}
+
 /** The change a look makes to a run's formatting (null: none). */
 export function lookPatch(look: ReplaceLook): Partial<rt.RunStyle> | null {
   const p: Partial<rt.RunStyle> = {};

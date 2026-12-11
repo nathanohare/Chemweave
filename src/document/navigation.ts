@@ -8,7 +8,7 @@ import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
 import { cellHolding, objectOffsets, styleOf, type DocText } from './document';
 import { subtreeEnd } from './doc-views';
-import { findAll, withoutDeleted, type FindOptions } from './find';
+import { findAll, withoutDeleted, matchingScripts, type FindOptions } from './find';
 
 export interface NavHeading {
   /** The heading's paragraph. */
@@ -138,7 +138,7 @@ export function searchDocument(t: DocText, query: string, opts: FindOptions = {}
   const text = rt.plainText(t.runs);
   const offs = objectOffsets(t.runs);
   const keyed: { key: number; sub: number; hit: NavHit }[] = [];
-  for (const [a, b] of withoutDeleted(t.runs, findAll(text, query, opts))) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
+  for (const [a, b] of matchingScripts(t.runs, query, withoutDeleted(t.runs, findAll(text, query, opts)))) keyed.push({ key: a, sub: 0, hit: { start: a, end: b, ...snip(text, a, b) } });
   // a cell's finds come where its table is in the text (a table in a cell, where the outer one is)
   const placeOf = (id: number, seen = new Set<number>()): number => {
     const at = offs.get(id);
@@ -158,7 +158,7 @@ export function searchDocument(t: DocText, query: string, opts: FindOptions = {}
       const own = coveringCell(o.table, r, c);
       if (own.r !== r || own.c !== c) return;
       const ct = rt.plainText(cell.runs);
-      for (const [a, b] of withoutDeleted(cell.runs, findAll(ct, query, opts))) keyed.push({ key, sub: ++sub, hit: { cell: { id, r, c }, start: a, end: b, ...snip(ct, a, b) } });
+      for (const [a, b] of matchingScripts(cell.runs, query, withoutDeleted(cell.runs, findAll(ct, query, opts)))) keyed.push({ key, sub: ++sub, hit: { cell: { id, r, c }, start: a, end: b, ...snip(ct, a, b) } });
     }));
   }
   keyed.sort((x, y) => x.key - y.key || x.sub - y.sub);
