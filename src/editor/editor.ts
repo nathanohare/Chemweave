@@ -10978,7 +10978,7 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   // (a radical ion's radical goes now when no dot or radical-ion symbol is left that is staying, and
   // a charge taken to 0 is not left hidden, so the order the signs go in does not matter)
   if (going && ownSymbols(doc, owner, [...CHARGE_SIGNS, ...RADICAL_IONS]).some((x) => going.has(x.id))) {
-    const lastDot = ion && ownSymbols(doc, owner, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id));
+    const lastDot = ion && !ownSymbols(doc, owner, RADICAL_IONS).length && ownSymbols(doc, owner, ['Electron']).every((x) => going.has(x.id));
     doc.updateAtom(owner.id, { charge, hideCharge: charge ? owner.hideCharge : undefined, ...(lastDot ? { radical: undefined } : {}) });
     return;
   }

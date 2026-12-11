@@ -189,4 +189,25 @@ describe('a salt held in a diagram item (#797 review)', () => {
     }, 0, 0, true));
     expect(placed.shapes).toHaveLength(0);
   });
+
+  it("another diagram moved over an item keeps its own structure", () => {
+    const { doc, frame, m } = setUp();
+    const other = doc.edit('d2', () => putDiagram(doc, POINTS, newDiagram('process', 'Start\nMiddle\nEnd'), { x: 50, y: 400 }));
+    const item2 = (fid: number) => doc.shapes.get(fid)!.frame!.shapes.map((id) => doc.shapes.get(id)!).find((s) => s.name === 'Item 2')!;
+    const it2 = item2(other);
+    const o = { x: (it2.x1 + it2.x2) / 2, y: (it2.y1 + it2.y2) / 2 };
+    let c = 0;
+    doc.edit('Draw', () => { c = doc.addAtom(o.x - 6, o.y, 6).id; doc.addBond(c, doc.addAtom(o.x + 6, o.y, 8).id, 1); });
+    expect(doc.shapes.get(other)!.frame!.atoms).toEqual([c]);
+    // the whole of the other diagram, with its structure, moved onto this one's item
+    const dy = m.y - o.y;
+    doc.edit('Move', () => {
+      const f = doc.shapes.get(other)!;
+      for (const id of [other, ...f.frame!.shapes]) { const s = doc.shapes.get(id)!; doc.updateShape(id, { y1: s.y1 + dy, y2: s.y2 + dy }); }
+      doc.moveAtoms(new Set(diagramContents(doc, f)), 0, dy);
+    });
+    expect(doc.shapes.get(frame)!.frame!.atoms).not.toContain(c);
+    expect(doc.shapes.get(other)!.frame!.atoms).toEqual([c]);
+  });
 });
+

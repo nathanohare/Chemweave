@@ -275,6 +275,22 @@ describe('outside review of #797', () => {
     });
   }
 
+  it('two radical-cation signs not stuck to their atom, deleted together, take both charges off (#797 review)', () => {
+    const doc = new Doc();
+    let id = 0;
+    const signs: number[] = [];
+    doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100, 7);
+      doc.updateAtom(a.id, { label: 'N', charge: 2, hideCharge: true, radical: 'doublet' });
+      id = a.id;
+      for (const x of [91, 103]) signs.push(doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: x, y1: 89, x2: x + 6, y2: 95 } as never).id);
+    });
+    const going = new Set(signs);
+    doc.edit('Delete', () => { for (const s of going) removeShapeAndCharge(doc, s, going); });
+    expect(doc.atoms.get(id)!.charge).toBe(0);
+    expect(doc.atoms.get(id)!.radical).toBeFalsy();
+  });
+
   it('two ⊕ of a +1 atom deleted together leave its charge 0 and not hidden (#797 review)', () => {
     const doc = new Doc();
     let id = 0;

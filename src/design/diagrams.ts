@@ -1332,12 +1332,12 @@ function itemSlots(frame: Shape, shapeOf: (id: number) => Shape | null | undefin
  * The structures lying in each item, in order, by item line: a structure counts for the item whose
  * shape has its middle inside it (the one with the nearest space, where shapes overlap). A structure
  * another diagram or other drawing kept as data lists is not this one's, unless this frame lists it
- * too or `anywhere` is set (a structure just moved goes by where it is now).
+ * too or `keeps` says that drawing no longer keeps it (a structure moved out of it alone goes by where it is now).
  */
-function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>[], take: (atoms: Set<number>) => boolean, frame?: Shape, anywhere = false): Map<number, Set<number>[]> {
+function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>[], take: (atoms: Set<number>) => boolean, frame?: Shape, keeps: (other: Shape) => boolean = () => true): Map<number, Set<number>[]> {
   const found = new Map<number, Set<number>[]>();
   const elsewhere = new Set<number>();
-  if (frame && !anywhere) for (const sh of doc.shapes.values()) if (sh.id !== frame.id && sh.frame && isDataFrame(sh)) for (const a of sh.frame.atoms) elsewhere.add(a);
+  if (frame) for (const sh of doc.shapes.values()) if (sh.id !== frame.id && sh.frame && isDataFrame(sh) && keeps(sh)) for (const a of sh.frame.atoms) elsewhere.add(a);
   const listed = new Set(frame?.frame?.atoms ?? []);
   for (const atoms of structures) {
     if (!take(atoms)) continue;
@@ -1798,7 +1798,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     const held = new Map<number, Set<number>>(heldThen.map(([line, atoms]) => [line, new Set(atoms)]));
     const listedNow = new Set(frame.frame!.atoms);
     const all = structures;
-    for (const [line, moved] of itemCandidates(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved, frame, true)) {
+    for (const [line, moved] of itemCandidates(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved, frame, (other) => before.has('s' + other.id))) {
       const had = held.get(line);
       const joined = had ? withCounterIons(doc, had, moved) : null;
       if (joined && !joined.left.length) { held.set(line, joined.atoms); continue; }
