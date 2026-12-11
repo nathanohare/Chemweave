@@ -20,6 +20,7 @@ vi.mock('../src/io/files', async (orig) => ({
   stampOf: async () => disk.stamp,
   readRef: async () => { const b = disk.bytes; const f = disk.onRead; disk.onRead = null; f?.(); return b; },
   pathExists: async () => disk.exists ?? (disk.stamp !== null || disk.bytes !== null),
+  fileMissing: async () => !(disk.exists ?? (disk.stamp !== null || disk.bytes !== null)),
 }));
 
 import { Keeper } from '../src/keep/keeper';

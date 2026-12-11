@@ -5,7 +5,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensionOf, withExtension } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, pathExists, fileMissing, baseName, extensionOf, withExtension } from '../io/files';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
@@ -395,7 +395,8 @@ export class Keeper {
   /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
   private async mayBeThere(ref: FileRef): Promise<boolean> {
     if (ref.kind !== 'path') return ref.kind === 'handle';
-    return pathExists(ref.path).catch(() => true);
+    // (path_found, as fileMissing: a path whose details can't be read counts as there, never as missing)
+    return fileMissing(ref.path).then((missing) => !missing, () => true);
   }
 
   /**
@@ -566,6 +567,18 @@ export class Keeper {
    * changed meanwhile: those changes were never agreed to be thrown away.
    */
   async reload(t: Tab, auto = false): Promise<boolean> {
+    // (a structure for a figure or cell drawn while this canvas waits aside, beside the document or
+    // sheet: reloaded when it is next checked after Apply or Cancel; asked for, it says why not)
+    const busy = () => {
+      if (!this.ws.drawnOver?.(t)) return false;
+      if (!auto) {
+        this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Apply or Cancel) first. The change on disk is offered again then.`, 6000);
+        // (the notice that offered it is closed: offered again at the next check)
+        this.told.delete(t.id);
+      }
+      return true;
+    };
+    if (busy()) return false;
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
@@ -574,12 +587,21 @@ export class Keeper {
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
+    if (busy()) return false;
     if (!still()) {
       if (!auto && this.ws.tabs.includes(t) && t.dirty) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
       return false;
     }
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
+    // (refused because a structure was started while the file was read: said, and offered again, as above)
+    if (!n && busy()) { this.told.delete(t.id); return false; }
+    // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
+    if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
+      if (!auto) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
+      this.told.delete(t.id);
+      return false;
+    }
     return !!n;
   }
 
@@ -862,8 +884,10 @@ export class Keeper {
 
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
     if (!this.ws.tabs.includes(tab)) return false;
+    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
     const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
+    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
@@ -881,7 +905,9 @@ export class Keeper {
         // Version History switched off: keep this one too, but leave every version kept before as it is
         const limits = p.versionsKeep > 0
           ? { keep: p.versionsKeep, days: p.versionsDays }
-          : { keep: kept.length + 1, days: 0 };
+          : { keep: Number.POSITIVE_INFINITY, days: 0 };
+        // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
+        if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
         await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
       }
     } catch (e) {
@@ -892,6 +918,7 @@ export class Keeper {
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
     const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab, behind: true });
+    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
     if (t) this.host.flash(`Restored ${t === this.ws.active ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }
