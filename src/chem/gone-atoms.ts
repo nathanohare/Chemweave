@@ -9,8 +9,8 @@
 // and its callers build or copy drawings (reading a file, previews, putting back a slide's contents)
 // rather than take atoms out of a person's drawing; the one that does (the command line's chemistry
 // file writer, cli/ops.ts) takes a figure's atoms out of a throwaway copy whose figures are not
-// written. A Smart Scheme's frame (SmartData) keeps no atom ids: its species are read from its arrows'
-// roles each time (chem/smart-scheme.ts), which are let go of here.
+// written. A Smart Scheme's species frames name one atom of each structure in them (chem/smart-scheme.ts),
+// so a gone one is swapped for what is left of its structure, as attached labels are.
 
 import type { Bond, Doc, Entity, Frame, MorphStep, StepRoles } from '../model';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -129,7 +129,20 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     if (s.kind === 'ring' && s.ring && names(s.ring)) { doc.removeShape(s.id); continue; }
     const f = s.frame;
     if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)))) {
-      const frame: Frame = { ...f, atoms: f.atoms.filter((id) => !gone.has(id)), captions: f.captions.filter((id) => !goneLabels.has(id)) };
+      // (a Smart Scheme's frame names one atom of each structure in it, the lowest: a gone one is swapped for an atom of
+      // every piece left of its structure, so the rest of that species stays in the frame)
+      // (a frame that lists atoms of the structure still there, one over part of a structure, keeps only those)
+      const kept = f.atoms.filter((id) => !gone.has(id));
+      const inFrame = new Set(kept.map((id) => piece(id)));
+      const atoms = [...kept], has = new Set<number>(kept);
+      // (only a Smart Scheme's frame: one drawn round atoms by hand lets go of a structure when every atom it named is gone)
+      if (s.smart) for (const id of f.atoms) {
+        if (!gone.has(id)) continue;
+        const hs = heirs(id);
+        if (hs.some((x) => inFrame.has(piece(x)))) continue;
+        for (const x of hs) if (!has.has(x)) { has.add(x); atoms.push(x); }
+      }
+      const frame: Frame = { ...f, atoms, captions: f.captions.filter((id) => !goneLabels.has(id)) };
       doc.updateShape(s.id, { frame });
     }
   }
