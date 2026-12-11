@@ -98,8 +98,20 @@ fn safe_name(name: &str) -> String {
 
 /// A zipped name as the file it is unpacked to, for telling names apart: folders split at "/" or
 /// "\\", empty and "." parts dropped, in lower case ("sections//AUX.cdxml" is "sections/aux.cdxml").
+#[cfg(test)]
 fn name_key(name: &str) -> String {
     name.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/").to_lowercase()
+}
+
+/// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
+fn dir_is_case_insensitive(dir: &Path) -> bool {
+    let probe = dir.join(".~case-check-A");
+    if std::fs::File::create(&probe).is_err() {
+        return false;
+    }
+    let same = dir.join(".~case-check-a").exists();
+    let _ = std::fs::remove_file(&probe);
+    same
 }
 
 /// A zipped name as the names of its folders and file, split at "/" or "\\" with empty and "."
@@ -189,50 +201,172 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     std::fs::create_dir_all(into).map_err(|e| format!("Could not make the folder {}: {e}", into.display()))?;
     let mut total: u64 = 0;
     let mut buf = vec![0u8; 1 << 20];
-    // (the zip's own names, so a renamed file never takes the name of another in it)
-    // (in lower case: Windows tells names apart without it, so "_AUX.cdxml" takes "_aux.cdxml" there)
-    // (each as the file it is unpacked to, so "sections//_aux.cdxml" or "sections\\_aux.cdxml" is "sections/_aux.cdxml" too)
-    // (and each folder they imply, "sections" for "sections/a.cdxml", so a renamed file never takes a folder's name)
-    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for n in zip.file_names().filter_map(|n| n.ok()) {
-        let key = name_key(&n);
-        let mut at = 0;
-        while let Some(i) = key[at..].find('/') {
-            names.insert(key[..at + i].to_string());
-            at += i + 1;
-        }
-        names.insert(key);
+    let case_insensitive = rename_devices || dir_is_case_insensitive(into);
+    struct PlannedEntry {
+        index: usize,
+        parts: Vec<String>,
+        is_dir: bool,
+        mapped_dirs: Vec<String>,
+        mapped_key: String,
+        skipped: bool,
     }
-    let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // (the files made so far in this unpack, as name_key gives them: none is made twice, so a
-    // second entry for the same file, "/a.cdxml" after "a.cdxml", is renamed rather than written over it)
-    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let key_of = |s: &str| if case_insensitive { s.to_lowercase() } else { s.to_string() };
+    let join_key = |parent: &str, seg: &str| -> String {
+        let k = key_of(seg);
+        if parent.is_empty() { k } else { format!("{parent}/{k}") }
+    };
+    let mut planned: Vec<PlannedEntry> = Vec::with_capacity(zip.len());
+    for i in 0..zip.len() {
+        let e = zip.by_index_raw(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
+        if e.is_symlink() {
+            continue;
+        }
+        let is_dir = e.is_dir();
+        let parts: Vec<String> = if rename_devices {
+            let Ok(raw) = e.name().map(|n| n.into_owned()) else { continue };
+            let Some(parts) = zipped_names(&raw) else { continue };
+            parts
+        } else {
+            let Some(rel) = e.enclosed_name() else { continue };
+            if !plain(&rel) || rel.as_os_str().is_empty() {
+                continue;
+            }
+            let mut parts = Vec::new();
+            let mut ok = true;
+            for c in rel.components() {
+                match c {
+                    Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok || parts.is_empty() {
+                continue;
+            }
+            parts
+        };
+        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
+    }
+    // (resolve folders one level at a time against mapped paths so every unmodified folder or file
+    // under a mapped parent reserves its name before renamed folders at that level are allocated,
+    // e.g. "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge into "_NUL/_AUX/")
+    let mut reserved: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut mapped_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dir_map: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
+    let mut skipped_dirs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     // (how many "_" a renamed name last needed: the next of the same name starts there, so many
     // spellings of one name, "x/aux.txt", "x//aux.txt" ..., don't each try every count again)
     let mut bumps: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    'entries: for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
-        let rel: PathBuf = if rename_devices {
-            // (a name that would leave the folder, "../x", is left out; a root or a drive, "/x" or
-            // "C:/x", is only a first name, made safe like any other)
-            let Ok(raw) = entry.name().map(|n| n.into_owned()) else { continue };
-            let Some(parts) = zipped_names(&raw) else { continue };
-            let safe: Vec<String> = parts.iter().map(|p| { let n = windows_safe_name(p); if n == *p { n } else { fit_name(n) } }).collect();
-            let mut rel: PathBuf = safe.iter().collect();
-            let file_entry = !entry.is_dir() && !entry.is_symlink();
-            // (a file renamed, or a second entry for a file already made, gets one more "_" in front
-            // while that name is taken, by a file already made, another file of the zip or a folder
-            // it implies, so it is kept, under a name that can be made)
-            if file_entry && (safe != parts || written.contains(&name_key(&rel.to_string_lossy()))) {
-                let last = safe.last().cloned().unwrap_or_default();
-                let start = name_key(&rel.to_string_lossy());
-                let mut n = bumps.get(&start).copied().unwrap_or(0);
-                loop {
-                    if n > 0 {
-                        rel.set_file_name(fit_name(format!("{}{last}", "_".repeat(n))));
+    let mut active: Vec<usize> = (0..planned.len()).collect();
+    let mut depth = 0usize;
+    while !active.is_empty() {
+        for &idx in &active {
+            let p = &planned[idx];
+            let raw = &p.parts[depth];
+            let is_seg_dir = p.is_dir || depth + 1 < p.parts.len();
+            let unchanged = !rename_devices || windows_safe_name(raw) == *raw;
+            if unchanged {
+                let child_key = join_key(&p.mapped_key, raw);
+                reserved.insert(child_key.clone());
+                if is_seg_dir {
+                    mapped_dirs.insert(child_key);
+                }
+            }
+        }
+        for &idx in &active {
+            let is_seg_dir = planned[idx].is_dir || depth + 1 < planned[idx].parts.len();
+            if !is_seg_dir {
+                continue;
+            }
+            let raw = planned[idx].parts[depth].clone();
+            let parent_key = planned[idx].mapped_key.clone();
+            let chosen = if !rename_devices {
+                raw
+            } else {
+                let n = windows_safe_name(&raw);
+                if n == raw {
+                    n
+                } else {
+                    let map_key = (parent_key.clone(), raw);
+                    if let Some(existing) = dir_map.get(&map_key) {
+                        existing.clone()
+                    } else if skipped_dirs.contains(&map_key) {
+                        planned[idx].skipped = true;
+                        continue;
+                    } else {
+                        let base = fit_name(n);
+                        let start_key = join_key(&parent_key, &base);
+                        let mut bump = bumps.get(&start_key).copied().unwrap_or(0);
+                        let mut found_dir: Option<(String, String)> = None;
+                        while bump <= 1000 {
+                            let cand = if bump > 0 { fit_name(format!("{}{base}", "_".repeat(bump))) } else { base.clone() };
+                            let cand_key = join_key(&parent_key, &cand);
+                            let cand_path: PathBuf = planned[idx].mapped_dirs.iter().chain(std::iter::once(&cand)).collect();
+                            if !(into.join(&cand_path).exists() || reserved.contains(&cand_key)) {
+                                found_dir = Some((cand, cand_key));
+                                break;
+                            }
+                            bump += 1;
+                        }
+                        if let Some((cand, cand_key)) = found_dir {
+                            bumps.insert(start_key, bump);
+                            reserved.insert(cand_key.clone());
+                            mapped_dirs.insert(cand_key);
+                            dir_map.insert(map_key, cand.clone());
+                            cand
+                        } else {
+                            skipped_dirs.insert(map_key);
+                            planned[idx].skipped = true;
+                            continue;
+                        }
                     }
-                    let k = name_key(&rel.to_string_lossy());
-                    if !(into.join(&rel).exists() || names.contains(&k) || written.contains(&k)) {
+                }
+            };
+            let next_key = join_key(&parent_key, &chosen);
+            planned[idx].mapped_dirs.push(chosen);
+            planned[idx].mapped_key = next_key;
+        }
+        depth += 1;
+        active.retain(|&idx| !planned[idx].skipped && depth < planned[idx].parts.len());
+    }
+    let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // (the files made so far in this unpack, keyed by mapped path: none is made twice, so a
+    // second entry for the same file is renamed rather than written over it)
+    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    'entries: for p in planned {
+        if p.skipped {
+            continue;
+        }
+        let mut entry = zip.by_index(p.index).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), p.index + 1))?;
+        if entry.is_symlink() {
+            continue;
+        }
+        let rel: PathBuf = if p.is_dir {
+            p.mapped_dirs.iter().collect()
+        } else {
+            let orig_last = p.parts.last().unwrap();
+            let (safe_last, file_changed) = if rename_devices {
+                let n = windows_safe_name(orig_last);
+                if n == *orig_last { (n, false) } else { (fit_name(n), true) }
+            } else {
+                (orig_last.clone(), false)
+            };
+            let mut rel: PathBuf = p.mapped_dirs.iter().collect();
+            rel.push(&safe_last);
+            let rel_key = join_key(&p.mapped_key, &safe_last);
+            let mut chosen_key = rel_key.clone();
+            if file_changed || written.contains(&rel_key) || mapped_dirs.contains(&rel_key) || into.join(&rel).exists() {
+                let mut n = bumps.get(&rel_key).copied().unwrap_or(0);
+                if !file_changed && n == 0 {
+                    n = 1;
+                }
+                loop {
+                    let cand_last = if n > 0 { fit_name(format!("{}{safe_last}", "_".repeat(n))) } else { safe_last.clone() };
+                    rel.set_file_name(&cand_last);
+                    chosen_key = join_key(&p.mapped_key, &cand_last);
+                    if !(into.join(&rel).exists() || reserved.contains(&chosen_key) || written.contains(&chosen_key) || mapped_dirs.contains(&chosen_key)) {
                         break;
                     }
                     n += 1;
@@ -241,21 +375,16 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                         continue 'entries;
                     }
                 }
-                bumps.insert(start, n);
-                let note = format!("{} → {}", parts.join("/"), rel.to_string_lossy().replace('\\', "/"));
+                bumps.insert(rel_key, n);
+            }
+            written.insert(chosen_key);
+            let orig_path = p.parts.join("/");
+            let final_path = rel.to_string_lossy().replace('\\', "/");
+            if final_path != orig_path {
+                let note = format!("{orig_path} → {final_path}");
                 if noted.insert(note.clone()) {
                     renamed.push(note);
                 }
-            }
-            if file_entry {
-                written.insert(name_key(&rel.to_string_lossy()));
-            }
-            rel
-        } else {
-            // (a name that would leave the folder, "../x" or "/etc/x", is left out)
-            let Some(rel) = entry.enclosed_name() else { continue };
-            if !plain(&rel) || rel.as_os_str().is_empty() {
-                continue;
             }
             rel
         };
@@ -267,11 +396,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         if !out.starts_with(into) {
             continue;
         }
-        if entry.is_dir() {
+        if p.is_dir {
             std::fs::create_dir_all(&out).map_err(|e| format!("Could not make the folder {}: {e}", out.display()))?;
-            continue;
-        }
-        if entry.is_symlink() {
             continue;
         }
         if let Some(parent) = out.parent() {
@@ -385,7 +511,7 @@ fn files_of(root: &Path, skip: &[String], hidden: Option<&std::collections::Hash
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
-            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
+            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
                 continue;
             }
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
@@ -434,6 +560,9 @@ pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<
 /// more than `max_entries` files or more than `max_bytes` in them: the limits `unpack` opens with,
 /// so a save never replaces a project file that opens with one that won't.
 fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>) -> Result<u64, String> {
+    if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
+        return Err(format!("Could not save {}: it is not an ordinary file (it may be a pipe or a device).", file.display()));
+    }
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
@@ -954,6 +1083,104 @@ mod tests {
         assert_eq!(std::fs::read(root.join("sections/_plot_.cdxml")).unwrap(), b"sections/plot:.cdxml");
         assert_eq!(std::fs::read(root.join("sections/plot_.cdxml/data.txt")).unwrap(), b"sections/plot_.cdxml/data.txt");
         assert_eq!(renamed, vec!["sections/a.md → sections/_a.md".to_string(), "sections/plot:.cdxml → sections/_plot_.cdxml".to_string()]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn unpacks_renamed_folder_without_merging_or_failing_on_file_collision() {
+        let base = tmp("dir-collisions");
+        // (a renamed folder NUL/ must not merge into a real _NUL/ folder)
+        let merged = base.join("merge.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&merged).unwrap());
+            for name in ["project.json", "_NUL/a.txt", "NUL/b.txt", "NUL/c.txt"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (root, renamed) = unpack(&merged, &base.join("open-merge"), true).unwrap();
+        assert_eq!(std::fs::read(root.join("_NUL/a.txt")).unwrap(), b"_NUL/a.txt");
+        assert_eq!(std::fs::read(root.join("__NUL/b.txt")).unwrap(), b"NUL/b.txt");
+        assert_eq!(std::fs::read(root.join("__NUL/c.txt")).unwrap(), b"NUL/c.txt");
+        assert_eq!(renamed, vec!["NUL/b.txt → __NUL/b.txt".to_string(), "NUL/c.txt → __NUL/c.txt".to_string()]);
+        // (nested renamed folders: NUL/AUX/1.txt and NUL/_AUX/2.txt must not merge into _NUL/_AUX/, in either order)
+        for (tag, order) in [("aux-first", ["project.json", "NUL/AUX/1.txt", "NUL/_AUX/2.txt"]), ("under-first", ["project.json", "NUL/_AUX/2.txt", "NUL/AUX/1.txt"])] {
+            let nested = base.join(format!("{tag}.chemsi"));
+            let mut z = ZipWriter::new(std::fs::File::create(&nested).unwrap());
+            for name in order {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+            let (r, _) = unpack(&nested, &base.join(format!("open-{tag}")), true).unwrap();
+            assert_eq!(std::fs::read(r.join("_NUL/__AUX/1.txt")).unwrap(), b"NUL/AUX/1.txt");
+            assert_eq!(std::fs::read(r.join("_NUL/_AUX/2.txt")).unwrap(), b"NUL/_AUX/2.txt");
+            assert!(!r.join("_NUL/_AUX/1.txt").exists());
+        }
+        // (nested file and folder collisions inside a renamed folder)
+        let deep = base.join("deep.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&deep).unwrap());
+            for name in ["project.json", "NUL/aux.txt", "NUL/_aux.txt", "NUL/CON/a.txt", "NUL/_CON"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (r, _) = unpack(&deep, &base.join("open-deep"), true).unwrap();
+        assert_eq!(std::fs::read(r.join("_NUL/__aux.txt")).unwrap(), b"NUL/aux.txt");
+        assert_eq!(std::fs::read(r.join("_NUL/_aux.txt")).unwrap(), b"NUL/_aux.txt");
+        assert_eq!(std::fs::read(r.join("_NUL/__CON/a.txt")).unwrap(), b"NUL/CON/a.txt");
+        assert_eq!(std::fs::read(r.join("_NUL/_CON")).unwrap(), b"NUL/_CON");
+        // (a file _aux beside a folder aux/, in either order, keeps both without failing)
+        for (tag, order) in [("file-first", ["project.json", "_aux", "aux/x.txt"]), ("dir-first", ["project.json", "aux/x.txt", "_aux"])] {
+            let file = base.join(format!("{tag}.chemsi"));
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in order {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+            let (r, _) = unpack(&file, &base.join(format!("open-{tag}")), true).unwrap();
+            assert_eq!(std::fs::read(r.join("_aux")).unwrap(), b"_aux");
+            assert_eq!(std::fs::read(r.join("__aux/x.txt")).unwrap(), b"aux/x.txt");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn unpacks_duplicate_and_case_variant_entries_without_overwriting() {
+        let base = tmp("dups");
+        let file = base.join("dups.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for (name, body) in [("project.json", b"{}" as &[u8]), ("a//b.txt", b"first"), ("a/b.txt", b"second"), ("a/Note.txt", b"upper"), ("a/note.txt", b"lower")] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(body).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (win_root, win_renamed) = unpack(&file, &base.join("win"), true).unwrap();
+        assert_eq!(std::fs::read(win_root.join("a/b.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(win_root.join("a/_b.txt")).unwrap(), b"second");
+        assert_eq!(std::fs::read(win_root.join("a/Note.txt")).unwrap(), b"upper");
+        assert_eq!(std::fs::read(win_root.join("a/_note.txt")).unwrap(), b"lower");
+        assert_eq!(win_renamed.len(), 2);
+        // (on non-Windows, case variants stay distinct on a case-sensitive filesystem while exact duplicates are still kept)
+        let (unix_root, unix_renamed) = unpack(&file, &base.join("unix"), false).unwrap();
+        assert_eq!(std::fs::read(unix_root.join("a/b.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(unix_root.join("a/_b.txt")).unwrap(), b"second");
+        if !dir_is_case_insensitive(&base) {
+            assert_eq!(std::fs::read(unix_root.join("a/Note.txt")).unwrap(), b"upper");
+            assert_eq!(std::fs::read(unix_root.join("a/note.txt")).unwrap(), b"lower");
+            assert!(!unix_root.join("a/_note.txt").exists());
+            assert_eq!(unix_renamed, vec!["a/b.txt → a/_b.txt".to_string()]);
+        } else {
+            assert_eq!(std::fs::read(unix_root.join("a/Note.txt")).unwrap(), b"upper");
+            assert_eq!(std::fs::read(unix_root.join("a/_note.txt")).unwrap(), b"lower");
+            assert_eq!(unix_renamed.len(), 2);
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 

@@ -7,7 +7,9 @@
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder } from './folder';
+import { windowsSafeName } from './ids';
 import { zipEntryBytes } from '../io/ooxml';
+export { windowsSafeName };
 
 /** The project's own file, by which its folder is known (PROJECT_FILE in project.ts). */
 const PROJECT_FILE = 'project.json';
@@ -20,13 +22,35 @@ export const MAX_UNPACKED = 1024 ** 3;
 /** Why a file could not be opened as an SI project (the message is for the person). */
 export class SiUnpackError extends Error {}
 
-/** A zip entry's name as a path inside the project, or null when it is a folder or would leave it ("..", "/x", "C:x"). */
-export function entryPath(name: string): string | null {
+/** A name cut to fit Windows' 255 UTF-16 units, keeping its extension (as si_file.rs fit_name). */
+function fitName(s: string): string {
+  const MOST = 255;
+  if (s.length <= MOST) return s;
+  const i = s.lastIndexOf('.');
+  const hasExt = i > 0 && s.length - i <= 16;
+  const stem = hasExt ? s.slice(0, i) : s;
+  const ext = hasExt ? s.slice(i) : '';
+  const room = Math.max(0, MOST - ext.length);
+  let cut = Math.min(stem.length, room);
+  if (cut > 0 && cut < stem.length && stem.charCodeAt(cut - 1) >= 0xd800 && stem.charCodeAt(cut - 1) <= 0xdbff) cut--;
+  return stem.slice(0, cut) + ext;
+}
+
+/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x", "./x"). */
+function rawEntryParts(name: string): string[] | null {
   const n = name.replace(/\\/g, '/');
   if (!n || n.endsWith('/') || n.startsWith('/') || /^[a-z]:/i.test(n)) return null;
-  const parts = n.split('/');
-  if (parts.some((p) => p === '' || p === '.' || p === '..')) return null;
-  return parts.join('/');
+  const raw = n.split('/');
+  if (raw.some((p) => p === '.' || p === '..')) return null;
+  const parts = raw.filter((p) => p !== '');
+  return parts.length ? parts : null;
+}
+
+/** A zip entry's name as a path inside the project, made safe for Windows, or null when it is a folder or would leave it ("..", "/x", "C:x"). */
+export function entryPath(name: string): string | null {
+  const parts = rawEntryParts(name);
+  if (!parts) return null;
+  return parts.map((p) => { const s = windowsSafeName(p); return s === p ? s : fitName(s); }).join('/');
 }
 
 /**
@@ -63,9 +87,111 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     if (e instanceof RangeError) throw new SiUnpackError(`${name} is too big for the web version to hold. Open it in the desktop app.`);
     throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
   }
-  // (names as paths, a backslash some zip programs write between folders read as "/"; a name twice keeps the later file)
+  // (resolve folders one level at a time against mapped paths using Windows-safe, case-insensitive
+  // keys so web-saved project files open cleanly on Windows too, and nested renamed folders such as
+  // "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge)
+  interface PlannedEntry { parts: string[]; bytes: Uint8Array; mappedDirs: string[]; mappedKey: string; skipped: boolean }
+  const joinKey = (parent: string, seg: string): string => {
+    const k = seg.toLowerCase();
+    return parent ? `${parent}/${k}` : k;
+  };
+  const planned: PlannedEntry[] = [];
+  for (const [k, v] of Object.entries(files)) {
+    const parts = rawEntryParts(k);
+    if (parts) planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false });
+  }
+  const reserved = new Set<string>();
+  const mappedDirs = new Set<string>();
+  const dirMap = new Map<string, string>();
+  const skippedDirs = new Set<string>();
+  const bumps = new Map<string, number>();
+  let active: number[] = [];
+  for (let i = 0; i < planned.length; i++) active.push(i);
+  for (let depth = 0; active.length > 0; depth++) {
+    for (const idx of active) {
+      const p = planned[idx];
+      const raw = p.parts[depth];
+      if (windowsSafeName(raw) === raw) {
+        const childKey = joinKey(p.mappedKey, raw);
+        reserved.add(childKey);
+        if (depth + 1 < p.parts.length) mappedDirs.add(childKey);
+      }
+    }
+    for (const idx of active) {
+      const p = planned[idx];
+      if (depth + 1 >= p.parts.length) continue;
+      const raw = p.parts[depth];
+      const n = windowsSafeName(raw);
+      let chosen: string;
+      if (n === raw) {
+        chosen = n;
+      } else {
+        const mapKey = `${p.mappedKey}\0${raw}`;
+        const existing = dirMap.get(mapKey);
+        if (existing !== undefined) {
+          chosen = existing;
+        } else if (skippedDirs.has(mapKey)) {
+          p.skipped = true;
+          continue;
+        } else {
+          const base = fitName(n);
+          const startKey = joinKey(p.mappedKey, base);
+          let bump = bumps.get(startKey) ?? 0;
+          let found: [string, string] | null = null;
+          while (bump <= 1000) {
+            const cand = bump > 0 ? fitName('_'.repeat(bump) + base) : base;
+            const candKey = joinKey(p.mappedKey, cand);
+            if (!reserved.has(candKey)) { found = [cand, candKey]; break; }
+            bump += 1;
+          }
+          if (!found) { skippedDirs.add(mapKey); p.skipped = true; continue; }
+          bumps.set(startKey, bump);
+          reserved.add(found[1]);
+          mappedDirs.add(found[1]);
+          dirMap.set(mapKey, found[0]);
+          chosen = found[0];
+        }
+      }
+      p.mappedDirs.push(chosen);
+      p.mappedKey = joinKey(p.mappedKey, chosen);
+    }
+    active = active.filter((idx) => !planned[idx].skipped && depth + 1 < planned[idx].parts.length);
+  }
   const byPath = new Map<string, Uint8Array>();
-  for (const [k, v] of Object.entries(files)) { const p = entryPath(k); if (p !== null) byPath.set(p, v); }
+  const written = new Set<string>();
+  const noted = new Set<string>();
+  const renamed: [string, string][] = [];
+  entries: for (const p of planned) {
+    if (p.skipped) continue;
+    const origLast = p.parts[p.parts.length - 1];
+    const safeLast0 = windowsSafeName(origLast);
+    const fileChanged = safeLast0 !== origLast;
+    const safeLast = fileChanged ? fitName(safeLast0) : safeLast0;
+    const dirPrefix = p.mappedDirs.length ? p.mappedDirs.join('/') + '/' : '';
+    const relKey = joinKey(p.mappedKey, safeLast);
+    let chosenLast = safeLast;
+    let chosenKey = relKey;
+    if (fileChanged || written.has(relKey) || mappedDirs.has(relKey)) {
+      let n = bumps.get(relKey) ?? 0;
+      if (!fileChanged && n === 0) n = 1;
+      for (;;) {
+        chosenLast = n > 0 ? fitName('_'.repeat(n) + safeLast) : safeLast;
+        chosenKey = joinKey(p.mappedKey, chosenLast);
+        if (!reserved.has(chosenKey) && !written.has(chosenKey) && !mappedDirs.has(chosenKey)) break;
+        n += 1;
+        if (n > 1000) continue entries;
+      }
+      bumps.set(relKey, n);
+    }
+    written.add(chosenKey);
+    const finalPath = dirPrefix + chosenLast;
+    const origPath = p.parts.join('/');
+    if (finalPath !== origPath) {
+      const note = `${origPath} → ${finalPath}`;
+      if (!noted.has(note)) { noted.add(note); renamed.push([finalPath, note]); }
+    }
+    byPath.set(finalPath, p.bytes);
+  }
   const root = projectRoot([...byPath.keys()]);
   if (root === null) throw new SiUnpackError(`${name} is not an SI project file: it has no ${PROJECT_FILE}.`);
   const folder = new MemoryFolder(where);
@@ -75,6 +201,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     folder.files.set(rel, v);
     if (isHidden(rel) && !rel.split('/').some(appFile)) folder.keptHidden.add(rel);
   }
+  for (const [p, note] of renamed) if (p.startsWith(root)) folder.renamed.push(note);
   return folder;
 }
 

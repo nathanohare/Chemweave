@@ -254,6 +254,14 @@ export class SiProject {
   references: Json[] = [];
   /** Problems found reading the project, said once when it opens. */
   warnings: string[] = [];
+  /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
+  private stickyWarnings: string[] = [];
+
+  /** Record a warning that stays across reload() (such as files renamed when a project file was unpacked). */
+  addOpenWarning(warning: string): void {
+    if (!this.stickyWarnings.includes(warning)) this.stickyWarnings.push(warning);
+    if (!this.warnings.includes(warning)) this.warnings.push(warning);
+  }
   /** Chemweave's additions to the flags (flag-threads.ts): replies, resolved flags, flags on section headings. */
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
@@ -411,7 +419,7 @@ export class SiProject {
     this.flagFile = fresh.flagFile;
     this.flagsChanged();
     this.flagFileUnread = fresh.flagFileUnread;
-    this.warnings = fresh.warnings;
+    this.warnings = [...fresh.warnings, ...this.stickyWarnings.filter((w) => !fresh.warnings.includes(w))];
     this.savedFormat = fresh.savedFormat;
     this.savedBy = fresh.savedBy;
     // (never writable again here: the lock may have been found lost while the folder was read)
@@ -493,7 +501,14 @@ export class SiProject {
       return at >= 0 && f.slice(at + COMPOUNDS_DIR.length + 2).split('/').length === 2;
     };
     const textFiles = files.filter((f) => f.endsWith('.txt') && inCompound(f));
-    await Promise.all(textFiles.map(async (f) => this.texts.set(f, (await this.folder.readText(f)) ?? '')));
+    const readTexts = await Promise.all(textFiles.map(async (f): Promise<{ ok: true; f: string; text: string } | { ok: false; f: string; why: string }> => {
+      try { return { ok: true, f, text: (await this.folder.readText(f)) ?? '' }; }
+      catch (e) { return { ok: false, f, why: e instanceof Error ? e.message : String(e) }; }
+    }));
+    for (const r of readTexts) {
+      if (r.ok) this.texts.set(r.f, r.text);
+      else this.warnings.push(`${r.f} could not be read (${r.why}).`);
+    }
     this.settings = settings;
     this.top = top;
     this.savedTree = cloneJson(tree as unknown[]);
