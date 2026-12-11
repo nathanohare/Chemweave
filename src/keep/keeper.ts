@@ -5,7 +5,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensionOf, withExtension } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, pathExists, fileMissing, baseName, extensionOf, withExtension } from '../io/files';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
@@ -395,7 +395,8 @@ export class Keeper {
   /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
   private async mayBeThere(ref: FileRef): Promise<boolean> {
     if (ref.kind !== 'path') return ref.kind === 'handle';
-    return pathExists(ref.path).catch(() => true);
+    // (path_found, as fileMissing: a path whose details can't be read counts as there, never as missing)
+    return fileMissing(ref.path).then((missing) => !missing, () => true);
   }
 
   /**

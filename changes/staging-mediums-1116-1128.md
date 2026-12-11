@@ -2,3 +2,5 @@ Fixed: Paste in a document of a picture the same size as the picture copied ther
 Fixed: Saving an SI project recovered after a crash, when the program had no record of its file as it was, asks first (Save As, Replace It or Cancel) instead of saving over changes that may have been made there since, and AutoSave waits for that answer.
 Fixed: A Format Favorite saved from a filled shape with no color of its own, applied to spreadsheet cells, no longer gives the text the same color as the fill.
 Fixed: Erasing the atom a Smart Scheme species box names for its structure keeps the rest of that structure in the box, instead of dropping the species from the scheme.
+Fixed: Version History keeps its versions in more cases: a damaged list of versions is no longer replaced by an empty one, tidying keeps a folder that still holds a copy the list doesn't name, Restore Version with Version History off keeps every earlier version, and a backup check treats a file whose details can't be read as there.
+Fixed: A recovery copy that could not be read when a restart gave up on it is kept for the next start, instead of being deleted once the other tabs are recovered.

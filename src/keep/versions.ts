@@ -109,7 +109,13 @@ export class Versions {
       text = b ? new TextDecoder().decode(b) : null;
     } else text = await getText(this.store, key).catch(() => null);
     let r: unknown = null;
-    try { r = JSON.parse(text ?? 'null'); } catch { /* a damaged list starts again */ }
+    try {
+      r = JSON.parse(text ?? 'null');
+    } catch (e) {
+      // (a damaged list is never written over with a new one: the copies it named would vanish from
+      // Version History; read only, it shows as empty)
+      if (toChange) throw new Error(`The list of versions kept for this file is damaged, so nothing is added to it (${e instanceof Error ? e.message : String(e)}).`);
+    }
     return this.indexFrom(path, r);
   }
 
@@ -198,7 +204,12 @@ export class Versions {
         }
         const before = idx.versions.length;
         await this.prune(idx, opts);
-        if (!idx.versions.length && before) await this.store.remove(`${FOLDER}/${e.name}`);
+        if (!idx.versions.length && before) {
+          // (emptied by pruning: the folder goes only when it holds nothing the list didn't name, a recent copy
+          // kept just before a failed list write, say; when it can't be listed, it stays)
+          const there = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
+          if (there?.every((f) => f.name === INDEX)) await this.store.remove(`${FOLDER}/${e.name}`);
+        }
       });
     }
   }

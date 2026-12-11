@@ -245,7 +245,8 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
     if (b) { await store.put(`${to}/${t.copy}`, b); moved.push(t); continue; }
     // a copy that is there but couldn't be read this time: left as it is, with its entry
     if (there === undefined) there = await store.list(FOLDER).then((fs) => new Set(fs.filter((f) => !f.folder).map((f) => f.name)), () => null);
-    if (!there || there.has(t.copy)) left.push(t);
+    // (not marked unsecured there: settleRestart lets go of unsecured entries and their copies, and this copy has not been opened)
+    if (!there || there.has(t.copy)) { const { unsecured: _, ...kept } = t; left.push(kept); }
   }
   // (a copy set aside at a later start joins those set aside before, in the same folder)
   const before = parseRestart(await getText(store, `${to}/${LIST}`).catch(() => null));
