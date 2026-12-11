@@ -321,7 +321,7 @@ import { groupLabel, neighbours, newmanConformers, newmanView, norm360, poseMol,
 import { extrema, fitProfile, type Extremum, type Profile } from './chem/torsion-profile';
 import { torsionCsv, type TorsionData } from './design/torsion';
 import type { ChartChoice } from './ui/newman-chart-tab';
-import { newmanCentres, parseNewmanPrefs, structureKey, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
+import { newmanCentres, parseNewmanPrefs, staleStep, structureKey, type StaleStep, type NewmanCentre, type NewmanData, type NewmanLook, type NewmanPrefs } from './design/newman';
 import { depthCues } from './editor/perspective';
 import type { NewmanChoice } from './ui/newman-dialog';
 import type { QmOptions } from './chem/qm-input';
@@ -3374,11 +3374,15 @@ function redoWaitingNewman(): void {
 }
 // the step whose edit made each projection stale: the recalculation joins that step only while it is still the last
 // (an Undo, or another edit, in between: a step of its own; coordinators #932, from #916)
-const newmanStep = new Map<number, object | undefined>();
+// (with the structure as that step left it: a later edit that leaves it so, a move, keeps the step it
+// has; one that changes it again takes its own; coordinators #932)
+const newmanStep = new Map<number, StaleStep>();
 editor.onNewmanStale = (frames) => {
   const key = doc.contentsKey;
   for (const id of frames) {
-    newmanStep.set(id, doc.lastStep());
+    const link = doc.shapes.get(id)?.newman?.link;
+    const now = link ? structureKey(doc, doc.fragmentOf(link.front)) : '';
+    newmanStep.set(id, staleStep(newmanStep.get(id), now, doc.lastStep()));
     clearTimeout(newmanRedo.get(id));
     newmanRedo.set(id, setTimeout(() => {
       newmanRedo.delete(id);
@@ -3390,7 +3394,7 @@ editor.onNewmanStale = (frames) => {
 async function redoNewman(id: number): Promise<void> {
   const key = doc.contentsKey;
   // (taken at once, so an early return leaves no stale entry; no step recorded: a step of its own, never the top one)
-  const step = newmanStep.get(id) ?? {};
+  const step = newmanStep.get(id)?.step ?? {};
   newmanStep.delete(id);
   const d = doc.shapes.get(id)?.newman;
   if (!d?.link || structureKey(doc, doc.fragmentOf(d.link.front)) === d.link.key) return;
@@ -3404,7 +3408,8 @@ async function redoNewman(id: number): Promise<void> {
     if (!conf || typeof conf === 'string') throw new Error(typeof conf === 'string' ? conf : 'No conformer was found.');
     if (doc.contentsKey !== key) { newmanWhenShown(key, id); return; }
     // the structure was edited again while the conformer was worked out: work it out again for the new one
-    if (structureKey(doc, w.ids) !== worked) { void redoNewman(id); return; }
+    // (unless that edit's own wait is still running, which will: not a second run beside it)
+    if (structureKey(doc, w.ids) !== worked) { if (!newmanRedo.has(id)) void redoNewman(id); return; }
     const shape = doc.shapes.get(id);
     if (!shape?.newman?.link || !doc.atoms.has(front) || !doc.atoms.has(back)) return;
     const choice: NewmanChoice = { reversed: false, kind: d.kind, source: d.source === 'drawn' ? 'drawn' : 'stable', index: 0, turn: d.turn, method, mark: !!d.mark, linked: true, ...lookChoice(d.look) };

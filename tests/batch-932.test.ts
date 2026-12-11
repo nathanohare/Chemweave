@@ -110,6 +110,47 @@ describe('a salt in a table cell (#932, from #905)', () => {
     const tb = [...back.shapes.values()].find((x) => x.kind === 'table')!;
     expect(tb.table!.rows[1][1].runs.map((r) => r.text).join('')).toBe('');
   });
+
+  /** A table with a carboxylate and its counter-ion (`label`, `z`, charge +1 or −1) in one body cell, saved as CDXML. */
+  async function saltFile(label: string, z: number, charge: number): Promise<string> {
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const doc = new Doc();
+    const t = { ...emptyTable(2, 2, 10), align: ['center', 'center'] as ('center')[] };
+    const lay = layoutOf(t);
+    doc.edit('build', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }); });
+    const cell = { x: (lay.xs[1] + lay.xs[2]) / 2, y: (lay.ys[1] + lay.ys[2]) / 2 };
+    let o = 0;
+    change(doc, () => { const c = doc.addAtom(cell.x - 7, cell.y, 6).id; o = doc.addAtom(cell.x + 7, cell.y, 8, { charge: -charge }).id; doc.addBond(c, o, 1); });
+    change(doc, () => { const ion = doc.addAtom(doc.atoms.get(o)!.x + 20, doc.atoms.get(o)!.y, z).id; doc.updateAtom(ion, { label, charge }); });
+    return writeCdxml(doc);
+  }
+
+  // tetrafluoroborate, BF4− (PubChem CID 26255), as the counter-ion of a cation drawn in the cell
+  it('keeps a condensed counter-ion (BF4-) a structure through a CDXML save and reopen', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const back = readCdxml(await saltFile('BF4', 5, -1)).doc;
+    expect([...back.atoms.values()].some((a) => a.label === 'BF4' || a.z === 5)).toBe(true);
+    const tb = [...back.shapes.values()].find((x) => x.kind === 'table')!;
+    expect(tb.table!.rows[1][1].runs.map((r) => r.text).join('')).toBe('');
+  });
+
+  // (a cell holding only the ion: with no other structure left in the table, the writer keeps the
+  // table's XML as read unless it knows the ion was a structure)
+  it('lets a deleted lone ion stay deleted when the reopened file is saved again', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const doc0 = new Doc();
+    const t = { ...emptyTable(2, 2, 10), align: ['center', 'center'] as ('center')[] };
+    const lay = layoutOf(t);
+    doc0.edit('build', () => { doc0.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }); });
+    change(doc0, () => { const na = doc0.addAtom((lay.xs[1] + lay.xs[2]) / 2, (lay.ys[1] + lay.ys[2]) / 2, 11).id; doc0.updateAtom(na, { label: 'Na', charge: 1 }); });
+    const text = writeCdxml(doc0);
+    const { doc } = readCdxml(text);
+    const na = [...doc.atoms.values()].find((a) => a.z === 11)!;
+    doc.edit('Delete', () => doc.removeAtom(na.id));
+    const again = readCdxml(writeCdxml(doc)).doc;
+    expect([...again.atoms.values()].some((a) => a.z === 11)).toBe(false);
+  });
 });
 
 describe('fusing a chiral 3-D template (#932, from #911)', () => {
@@ -181,7 +222,7 @@ describe('fusing a chiral 3-D template (#932, from #911)', () => {
   // image: the fusion's mirror choice rests on it. A chair turned off the textbook lattice, read as
   // a shadow in page coordinates (y down), and the lattice chair, each checked against the picture.
   it('knows the handedness of every frame a ring is read in, the shadow\'s too', async () => {
-    const { readRing, shadowFrame } = await import('../src/chem/fuse3d');
+    const { readRing, shadowFrame, latticeRing } = await import('../src/chem/fuse3d');
     type V = [number, number, number];
     const det = (u: V, v: V, w: V) => u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
     const d3 = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -199,10 +240,14 @@ describe('fusing a chiral 3-D template (#932, from #911)', () => {
     };
     let n = 0;
     const drawn = ids.map((i) => { const a = doc.atoms.get(i)!; return [a.x, a.y, a.depth ?? 0] as V; });
-    for (const [ax, ay, read] of [[0, 0, readRing], [0.35, 0.2, shadowFrame], [-0.3, 0.45, shadowFrame], [1.1, 0.3, shadowFrame]] as const) {
-      const pts = (read === readRing ? drawn : chair.map((p) => turn(p, ax, ay))).map(([x, y]) => ({ x, y }));
+    // (the lattice chair as placed, then turned off the lattice, which the oblique reader takes; and
+    // a real chair turned, read as a shadow)
+    for (const [ax, ay, read] of [[0, 0, readRing], [0.35, 0.2, readRing], [-0.3, 0.45, readRing], [0.35, 0.2, shadowFrame], [-0.3, 0.45, shadowFrame], [1.1, 0.3, shadowFrame]] as const) {
+      const pts = (read === readRing ? drawn : chair).map((p) => turn(p, ax, ay)).map(([x, y]) => ({ x, y }));
       const fr = read(pts)!;
       expect(fr, `turn ${ax} ${ay}`).toBeTruthy();
+      // (a turned lattice chair is not on the lattice any more: the oblique reader's)
+      if (read === readRing && (ax || ay)) expect(latticeRing(pts)).toBeNull();
       // the picture as seen: right, up the page, towards the reader
       const seen = fr.P.map((v, k): V => [pts[k].x, -pts[k].y, fr.depth(v)]);
       for (const [i, j, k] of [[1, 2, 3], [2, 3, 4], [3, 4, 5]]) {
@@ -246,6 +291,21 @@ describe('Clean Up Cycle on four species near a rectangle\'s corners (#932, from
     const hx = (Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x))) / 2;
     expect(e.ry).toBeLessThanOrEqual(2 * hy);
     expect(e.rx).toBeLessThanOrEqual(2 * hx);
+  });
+
+  // the round-2 case: four species near the corners of a 200 by 30 rectangle, and a 300 by 40 one
+  it('holds the circle it falls back on to the same bound, using the box\'s ellipse past it', async () => {
+    const { fitEllipse } = await import('../src/chem/cycle-path');
+    for (const pts of [
+      [{ x: -99.9, y: -10 }, { x: 99.9, y: -12 }, { x: 99.9, y: 14 }, { x: -99.8, y: 18 }],
+      [{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 40 }, { x: 0, y: 40 }],
+    ]) {
+      const e = fitEllipse(pts)!;
+      const hy = (Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y))) / 2;
+      const hx = (Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x))) / 2;
+      expect(e.ry).toBeLessThanOrEqual(2 * hy);
+      expect(e.rx).toBeLessThanOrEqual(2 * hx);
+    }
   });
 
   it('gives no curve for points nearly in a line, rather than a huge circle', async () => {
@@ -302,7 +362,8 @@ describe('Diagram window items that hold structures (#932, from #955)', () => {
       el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
     };
     const save = async () => { dlg.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true })); await pending; return saved ?? {}; };
-    return { key, save };
+    const note = () => dlg.querySelector<HTMLElement>('.dg-struct-note')!;
+    return { key, save, note };
   }
 
   it('are not joined by Backspace, so neither structure is lost', async () => {
@@ -322,6 +383,14 @@ describe('Diagram window items that hold structures (#932, from #955)', () => {
     const btns = document.querySelectorAll<HTMLButtonElement>('dialog.diagram-studio [data-act="indent"]');
     btns[btns.length - 1].click();
     expect(Object.keys(await save()).sort()).toEqual(['1', '2']);
+  });
+
+  it('says why a change was refused only until something else is changed', async () => {
+    const { key, note } = await open('blocks', 'First\nSecond', { 1: chain(), 2: chain() });
+    key(1, 'Tab');
+    expect(note().hidden).toBe(false);
+    key(0, 'Enter');
+    expect(note().hidden).toBe(true);
   });
 
   it('is not joined by Backspace into a sub-item above it, where its structure would be lost', async () => {

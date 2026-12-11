@@ -114,6 +114,16 @@ export function fitEllipse(pts: Vec[], w: number[] = []): Ellipse | null {
     if (!(A > 0)) return null;
     // (points nearly in a line: the circle through them is as wild, so there is no curve)
     if (!(1 + (C * C + D * D) / (4 * A) <= 9 * A)) return null;
+    // (a circle held to the same bound on each axis as an ellipse: past it, as for points near the
+    // corners of a long rectangle, the upright ellipse through the corners of their bounding box,
+    // if they spread both ways; coordinators #932)
+    const r = Math.sqrt((1 + (C * C + D * D) / (4 * A)) / A);
+    if (r > 2 * hx || r > 2 * hy) {
+      if (span('x') < 0.05 || span('y') < 0.05) return null;
+      const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+      const x1 = Math.min(...xs), x2 = Math.max(...xs), y1 = Math.min(...ys), y2 = Math.max(...ys);
+      return { c: { x: (x1 + x2) / 2, y: (y1 + y2) / 2 }, rx: Math.SQRT1_2 * (x2 - x1), ry: Math.SQRT1_2 * (y2 - y1) };
+    }
   }
   const cx = -C / (2 * A), cy = -D / (2 * B);
   const k = 1 + A * cx * cx + B * cy * cy;

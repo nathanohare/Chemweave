@@ -287,16 +287,18 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const effectiveRows = (): DiagramRow[] =>
       rows.map((r, idx) => (!r.label.trim() && rowStructs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
 
-    /** How many structures the rows `rs`, holding `structs`, keep on Save (a Block list's sub-item keeps none). */
-    const keptCount = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): number => {
+    /** The structures the rows `rs`, holding `structs`, keep on Save (a Block list's sub-item keeps none). */
+    const keptSet = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): Set<Contents> => {
       const eff = rs.map((r, idx) => (!r.label.trim() && structs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
       const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
-      let n = 0, kept = 0;
+      let n = 0;
+      const kept = new Set<Contents>();
       eff.forEach((r, idx) => {
         const line = '\t'.repeat(Math.max(0, r.level)) + r.label;
         if (!line.trim()) return;
         n++;
-        if (structs[idx]?.atoms.length && valid.has(n)) kept++;
+        const st = structs[idx];
+        if (st?.atoms.length && valid.has(n)) kept.add(st);
       });
       return kept;
     };
@@ -307,7 +309,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
      */
     const LOSES = 'That would lose a structure on Save. Remove the structure first.';
     const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): boolean => {
-      if (keptCount(rs, structs) >= keptCount(rows, rowStructs)) return false;
+      // (by which structures are kept, not how many: a change that keeps one in place of another loses one too)
+      const after = keptSet(rs, structs);
+      if ([...keptSet(rows, rowStructs)].every((st) => after.has(st))) return false;
       setStructError(LOSES);
       return true;
     };
@@ -900,7 +904,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       }
     };
 
-    const edited = (): void => { sample = false; later(); };
+    // (a note on a change refused, that it would lose a structure, goes once something else is changed)
+    const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
+    const edited = (): void => {
+      sample = false;
+      if (structNote.textContent === LOSES || structNote.textContent === BOTH) setStructError(null);
+      later();
+    };
 
     /** Enter, Tab, Shift+Tab, Backspace at start, and ArrowUp/ArrowDown navigate and structure cards. */
     const rowKey = (e: KeyboardEvent, f: RichField, i: number): boolean => {
@@ -950,7 +960,7 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         // (two items that each hold a structure aren't joined: one structure would be lost on Save;
         // coordinators #932, from #955)
         if (rowStructs[i - 1]?.atoms.length && rowStructs[i]?.atoms.length) {
-          setStructError('Both items hold a structure, so they can\'t be joined. Remove one structure first.');
+          setStructError(BOTH);
           return true;
         }
         const prev = fields[i - 1].parts() as LabelPart[];

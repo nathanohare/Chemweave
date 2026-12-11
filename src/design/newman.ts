@@ -662,6 +662,18 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
  * and the projections whose structure changed (an atom, label, bond or wedge) are returned, to be
  * worked out again. One whose bond is gone lets go of it. Call inside an edit (doc.beforeCommit).
  */
+/** The undo step a stale projection's recalculation joins, with the structure as that step left it. */
+export interface StaleStep { step: object | undefined; key: string }
+
+/**
+ * The step a projection reported stale again belongs to: the one it had while the structure is as
+ * that step left it (a move since changes no structure: the recalculation still belongs to the
+ * edit that changed it), otherwise the last step, which changed it again. (coordinators #932)
+ */
+export function staleStep(had: StaleStep | undefined, key: string, last: object | undefined): StaleStep {
+  return had && had.key === key ? had : { step: last, key };
+}
+
 export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): number[] {
   const stale: number[] = [];
   let bondsTouched = false;
