@@ -105,6 +105,8 @@ fn name_key(name: &str) -> String {
 
 /// The most folders and file a zipped name may have: an SI project nests only a few deep.
 const MAX_NAME_PARTS: usize = 64;
+/** The folder paths planning an unpack may hold, all files together, in bytes (as unpack-memory.ts). */
+const MAX_PLAN_CHARS: usize = 64_000_000;
 
 /// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
 fn dir_is_case_insensitive(dir: &Path) -> bool {
@@ -219,6 +221,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         if parent.is_empty() { k } else { format!("{parent}/{k}") }
     };
     let mut planned: Vec<PlannedEntry> = Vec::with_capacity(zip.len());
+    let mut plan_chars: usize = 0;
     for i in 0..zip.len() {
         let e = zip.by_index_raw(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
         if e.is_symlink() {
@@ -254,6 +257,16 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         // would hold every one of its folder paths)
         if parts.len() > MAX_NAME_PARTS {
             return Err(format!("{} could not be opened: a file in it is nested {MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.", file.display()));
+        }
+        // (and the folder paths planning holds, all files together: many deep trees side by side,
+        // each under the depth limit, would still hold millions of them)
+        let mut at = 0usize;
+        for p in &parts {
+            at += p.len() + 1;
+            plan_chars += at;
+        }
+        if plan_chars > MAX_PLAN_CHARS {
+            return Err(format!("{} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.", file.display()));
         }
         planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
     }

@@ -15,6 +15,8 @@ export { windowsSafeName };
 const PROJECT_FILE = 'project.json';
 /** The most folders and file a zipped name may have (as src-tauri/src/si_file.rs MAX_NAME_PARTS). */
 const MAX_NAME_PARTS = 64;
+/** The folder paths planning an unpack may hold, all files together, in characters (as si_file.rs). */
+const MAX_PLAN_CHARS = 64_000_000;
 
 /** The most files a project file may hold (one with more is not an SI project), as the desktop app. */
 export const MAX_ENTRIES = 200_000;
@@ -60,7 +62,7 @@ export function entryPath(name: string): string | null {
  * Unpack `bytes` (the file `name`) into a new folder in memory, which shows `where` as its name.
  * Throws SiUnpackError when it is not a zip, holds no project, or is too big.
  */
-export function unpackToMemory(bytes: Uint8Array, name: string, where = name, limits: { entries?: number; bytes?: number } = {}): MemoryFolder {
+export function unpackToMemory(bytes: Uint8Array, name: string, where = name, limits: { entries?: number; bytes?: number; planChars?: number } = {}): MemoryFolder {
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_UNPACKED;
   // (the names and sizes the file says are read first, with nothing unpacked: one too big or with too many files is refused before any of it is inflated)
@@ -74,7 +76,8 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
         count += 1;
         // (a name the browser keeps as an object's own key only by accident, "__proto__", is refused:
         // the web version would lose that file, and a later save with it)
-        if (f.name.split(/[\\/]/).some((p) => p === '__proto__')) badName = f.name;
+        // (only a whole name: "private/__proto__" is an ordinary key)
+        if (rawEntryParts(f.name)?.join('/') === '__proto__') badName = f.name;
         if (entryPath(f.name) === null) return false;
         total += zipEntryBytes(f);
         if (total > maxBytes) tooBig = true;
@@ -104,9 +107,15 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     return parent ? `${parent}/${k}` : k;
   };
   const planned: PlannedEntry[] = [];
+  // (and the folder paths planning holds, all files together: many deep trees side by side, each
+  // under the depth limit, would still hold millions of them)
+  let keyChars = 0;
   for (const [k, v] of Object.entries(files)) {
     const parts = rawEntryParts(k);
     if (!parts) continue;
+    let at = 0;
+    for (const p of parts) { at += p.length + 1; keyChars += at; }
+    if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${name} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.`);
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
     // would hold every one of its folder paths, as the desktop app does)
     if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${name} could not be opened: a file in it is nested ${MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.`);

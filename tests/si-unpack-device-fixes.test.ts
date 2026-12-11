@@ -67,6 +67,17 @@ describe('SI folder listing and opening with unreadable device-named files', () 
     await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
   });
 
+  it('outside round 2: guards an unreadable text file with an upper-case extension (Procedure.TXT)', async () => {
+    const brokenPath = 'sections/s-1_data/compounds/c-1_one/Procedure.TXT';
+    const folder = new ThrowingTextFolder(new Set([brokenPath]));
+    folder.files.set('project.json', strToU8(JSON.stringify({ format_version: 1, title: 'Example SI', section_tree: [{ id: 's-1' }] })));
+    folder.files.set('sections/s-1_data/section.json', strToU8(JSON.stringify({ id: 's-1', type: 'data', name: 'Data', compound_order: ['c-1'] })));
+    folder.files.set('sections/s-1_data/compounds/c-1_one/compound.json', strToU8(JSON.stringify({ id: 'c-1', fields: [{ key: 'procedure' }], values: {} })));
+    folder.files.set(brokenPath, strToU8('Stirred at room temperature.'));
+    const p = await SiProject.open(folder);
+    await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
+  });
+
   it('desktop directory listers and packer skip Windows device names on Windows', () => {
     const foldersRs = readSrc('src-tauri/src/folders.rs');
     expect(foldersRs).toMatch(/fn si_list_dir_entries[\s\S]*?windows_device_path\(&name\)/);
@@ -219,8 +230,22 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     const manifest = '{"format_version":1,"title":"Example SI","section_tree":[]}';
     const folder = unpackToMemory(zipSync({ 'PROJECT.JSON': strToU8('{"other":true}'), 'project.json': strToU8(manifest) }), 'Example SI.chemsi');
     expect(strFromU8(folder.files.get('project.json')!)).toBe(manifest);
-    // (a file named __proto__ would be lost by the web version, and with it on the next save: refused)
-    expect(() => unpackToMemory(zipSync({ 'project.json': strToU8(manifest), 'sections/__proto__': strToU8('x') }), 'Example SI.chemsi')).toThrow(/__proto__/);
+    // (a file named __proto__ in a folder is an ordinary key and kept; only a whole name __proto__,
+    // which the web version would lose, is refused: written as __proto_X, then renamed in the bytes)
+    const kept = unpackToMemory(zipSync({ 'project.json': strToU8(manifest), 'private/__proto__': strToU8('x') }), 'Example SI.chemsi');
+    expect(strFromU8(kept.files.get('private/__proto__')!)).toBe('x');
+    const z = zipSync({ 'project.json': strToU8(manifest), __proto_X: strToU8('x') });
+    const from = strToU8('__proto_X'), to = strToU8('__proto__');
+    for (let i = 0; i + from.length <= z.length; i++) if (from.every((b, j) => z[i + j] === b)) z.set(to, i);
+    expect(() => unpackToMemory(z, 'Example SI.chemsi')).toThrow(/__proto__/);
+  });
+
+  it('outside round 2: refuses many deep folder trees side by side, all files together', () => {
+    // (each file only 40 folders deep, under the depth limit, but together over the planning limit)
+    const files: Record<string, Uint8Array> = { 'project.json': strToU8('{}') };
+    for (let t = 0; t < 50; t++) files[Array.from({ length: 40 }, () => `t${t}`).join('/') + '/a.txt'] = strToU8('x');
+    expect(() => unpackToMemory(zipSync(files), 'Example SI.chemsi', undefined, { planChars: 20_000 })).toThrow(/too many deeply nested folders/);
+    expect(() => unpackToMemory(zipSync(files), 'Example SI.chemsi', undefined, { planChars: 200_000 })).not.toThrow();
   });
 
   it('omits rename notes for entries outside the project root (such as __MACOSX)', () => {

@@ -504,7 +504,8 @@ export class SiProject {
       const at = f.lastIndexOf(`/${COMPOUNDS_DIR}/`);
       return at >= 0 && f.slice(at + COMPOUNDS_DIR.length + 2).split('/').length === 2;
     };
-    const textFiles = files.filter((f) => f.endsWith('.txt') && inCompound(f));
+    // (any case: an unreadable procedure.TXT is guarded as procedure.txt is, on a disk that doesn't tell them apart)
+    const textFiles = files.filter((f) => f.toLowerCase().endsWith('.txt') && inCompound(f));
     const readTexts = await Promise.all(textFiles.map(async (f): Promise<{ ok: true; f: string; text: string } | { ok: false; f: string; why: string }> => {
       try { return { ok: true, f, text: (await this.folder.readText(f)) ?? '' }; }
       catch (e) { return { ok: false, f, why: e instanceof Error ? e.message : String(e) }; }
