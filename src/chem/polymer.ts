@@ -356,12 +356,13 @@ export async function weighLeftUnits(
   for (const g of left) {
     const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
       .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-    // (what holds a hapto complex together, molfile.ts haptoJoins, only where both its atoms are on
-    // the same side of the brackets: a ring in the unit joined to a metal outside it would put the
-    // metal, and all beyond it, in the unit; such a unit, cut only through a hapto bond, can't be
-    // cut out, so it isn't weighed)
+    // (what holds a hapto complex together, molfile.ts haptoJoins: brackets across one, a ring in
+    // the unit and its metal outside it or the other way round, can't cut the unit out, as a hapto
+    // bond isn't broken; the unit would take the metal and all beyond it, or be the engine's ionic
+    // Cp⁻, so it isn't weighed)
     const inside = new Set(g.inner.map((id) => index.get(id)).filter((k): k is number => k !== undefined));
-    const joins = (ex.joins ?? []).filter(([p, q]) => inside.has(p) === inside.has(q));
+    const joins = ex.joins ?? [];
+    if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); continue; }
     const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch(() => null) : null;
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
     if (stale()) return null;

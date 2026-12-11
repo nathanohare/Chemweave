@@ -771,7 +771,7 @@ export function withRepeats(r: FragmentResult, units: RepeatUnit[]): { r: Fragme
 export async function withLeftUnits(
   doc: Doc,
   groups: readonly RepeatGroup[],
-  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; left: RepeatGroup[] },
+  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; joins?: [number, number][]; left: RepeatGroup[] },
   r: FragmentResult,
   fragments: Parameters<typeof weighLeftUnits>[3],
   stale: () => boolean = () => false,

@@ -141,8 +141,42 @@ describe('after the outside review', () => {
     // molfile atoms 0, 1 inside the brackets; 2, 3 outside; one join inside, one outside, one across
     const ex = { molblock: 'mb', map: ids, joins: [[0, 1], [2, 3], [1, 3]] as [number, number][] };
     const group = { text: '3', count: 3, inner: [ids[0], ids[1]], crossing: [{ bond: crossing, inner: ids[1], spine: 0 }] } as never;
+    let asked = 0;
+    const weighed = await weighLeftUnits(doc, ex, [group], async () => { asked++; return []; });
+    // (a join across the brackets: the unit can't be cut out, so it isn't weighed)
+    expect(weighed).toEqual([null]);
+    expect(asked).toBe(0);
+    // (joins on one side only: weighed with them)
     let sent: [number, number][] = [];
-    await weighLeftUnits(doc, ex, [group], async (_mb, _cuts, joins) => { sent = joins; return []; });
+    await weighLeftUnits(doc, { ...ex, joins: [[0, 1], [2, 3]] }, [group], async (_mb, _cuts, joins) => { sent = joins; return []; });
     expect(sent).toEqual([[0, 1], [2, 3]]);
+  });
+
+  it('Check NMR Data: a bare peak labeled as covering several sets, "(Ph)", still takes them all', async () => {
+    const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
+    // matcher inputs only: phenyl 2H, 2H, 1H, and an ethyl ester's 2H and 3H
+    const ph = [
+      { shift: 7.33, spread: 0.1, n: 2, mult: 'd', label: 'Ho' },
+      { shift: 7.30, spread: 0.1, n: 2, mult: 't', label: 'Hm' },
+      { shift: 7.26, spread: 0.1, n: 1, mult: 't', label: 'Hp' },
+      { shift: 4.15, spread: 0.1, n: 2, mult: 'q', label: 'OCH2' },
+      { shift: 1.25, spread: 0.1, n: 3, mult: 't', label: 'CH3' },
+    ];
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.30 (Ph), 4.15 (q, J = 7.1 Hz, 2H), 1.25 (t, J = 7.1 Hz, 3H).');
+    expect(checkData(list, ph).found).toBe(5);
+  });
+
+  it('Check NMR Data: the row kept on a bare peak is the one that does not exchange, whatever the order', async () => {
+    const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
+    // matcher inputs only: an OH and a CH both near 5.30, and a 3H singlet
+    const a = { shift: 5.30, spread: 0.1, n: 1, mult: 's', label: 'OH', exchangeable: true, range: [1, 6] as [number, number] };
+    const b = { shift: 5.30, spread: 0.1, n: 1, mult: 's', label: 'CH' };
+    const c = { shift: 1.20, spread: 0.1, n: 3, mult: 's', label: 'Me' };
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 1.20 (s, 3H), 5.30 (s).');
+    for (const rows of [[a, b, c], [b, a, c]]) {
+      const r = checkData(list, rows);
+      expect(r.found).toBe(2);
+      expect(r.findings.some((f) => /No peak for CH/.test(f.text))).toBe(false);
+    }
   });
 });

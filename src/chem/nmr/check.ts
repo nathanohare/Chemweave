@@ -283,8 +283,10 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // takes no more than one set (the most H of any row), so it, perhaps an impurity's, can't take the
   // H of several rows and hide that the integrals fall short
   const counted = (p: MeasuredPeak) => hasN && p.n !== undefined;
-  // (any point peak but an m or br, whatever else its brackets say: "2.05 (CH3)", "(J = 7.1 Hz)")
-  const single = (p: MeasuredPeak) => hasN && p.n === undefined && p.hi <= p.lo && !(p.mult && pattern(p.mult) === null);
+  // (any point peak but an m or br, whatever else its brackets say: "2.05 (CH3)", "(J = 7.1 Hz)";
+  // though not one its brackets say covers several sets of H: "7.30 (Ph)", "(ArH)", "(complex)")
+  const single = (p: MeasuredPeak) => hasN && p.n === undefined && p.hi <= p.lo && !(p.mult && pattern(p.mult) === null)
+    && !/\b(?:Ph|Ar\w*|aryl|arom\w*|complex|overlap\w*|mult\w*|bm|br)\b/i.test(p.text);
   const units = rows.map((r) => (nuc === '1H' ? Math.max(1, Math.round(r.n)) : 1));
   const oneSet = Math.max(1, ...units);
   const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : single(p) ? oneSet : 1e6) : Math.max(1, p.n ?? 1)));
@@ -307,11 +309,17 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // 3H rows can't all sit on one bare singlet; the others are matched again without it)
   const costs = rows.map((r) => peaks.map((p, pi) => cost(r, p, pi)));
   let flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
+  // (the row kept is the one given most H, then one that doesn't exchange, then the nearest; every
+  // shared peak is settled in one pass before matching again)
+  const better = (k: number, b: number, pi: number) => flow[k][pi] !== flow[b][pi] ? flow[k][pi] > flow[b][pi]
+    : !!rows[k].exchangeable !== !!rows[b].exchangeable ? !rows[k].exchangeable : costs[k][pi] < costs[b][pi];
   for (let round = 0; round < peaks.length; round++) {
-    const shared = peaks.findIndex((p, pi) => nuc === '1H' && single(p) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
-    if (shared < 0) break;
-    const keep = rows.reduce((b, _r, k) => (flow[k][shared] > flow[b][shared] ? k : b), 0);
-    rows.forEach((_r, k) => { if (k !== keep) costs[k][shared] = BARRED; });
+    const shared = peaks.map((_p, pi) => pi).filter((pi) => nuc === '1H' && single(peaks[pi]) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
+    if (!shared.length) break;
+    for (const pi of shared) {
+      const keep = rows.reduce((b, _r, k) => (flow[k][pi] > 0 && better(k, b, pi) ? k : b), rows.findIndex((_r, k) => flow[k][pi] > 0));
+      rows.forEach((_r, k) => { if (k !== keep) costs[k][pi] = BARRED; });
+    }
     flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
   }
   const out: RowMatch[] = rows.map((r, k) => {
