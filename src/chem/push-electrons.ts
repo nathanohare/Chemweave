@@ -8,7 +8,7 @@
 // bonds), so they don't depend on how the arrows look.
 
 import type { Arrow, Atom, Doc, Shape } from '../model';
-import { Doc as Drawing, isMetalAtom, isWedge, outsideValence } from '../model';
+import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -22,6 +22,8 @@ import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
+import { stereoSense } from './stereo';
+import { layerByDepth } from './crossing';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -563,8 +565,8 @@ function bringAlongside(doc: Drawing, anchor: number, mover: number, moving: Set
  * the two shapes allow: where the ends on one side are further apart than on the other (an
  * s-trans diene's ends and ethene's two carbons) they are longer (about 1.3 bond lengths there).
  * Where the structure would then run into the other one, it is flipped over the line through its
- * linked atoms (its other bonds to the other side), unless it has wedged bonds, whose meaning a
- * flip would change. Gives how it was turned (and flipped), or null, with nothing moved, when it
+ * linked atoms (its other bonds to the other side), its wedges and H-Dots turned over so its
+ * stereocentres stay as they were; not when it has plain bold, hashed or dashed bonds. Gives how it was turned (and flipped), or null, with nothing moved, when it
  * runs into the other structure either way.
  */
 function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<number>): Lin | null {
@@ -602,13 +604,29 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
   }
   // flipped over the line through its first two linked atoms, which stay where they are
   const ends = [...new Set(links.map(([, b]) => b))].map(placed);
-  const wedged = [...doc.bonds.values()].some((b) => moving.has(b.a1) && moving.has(b.a2) && (isWedge(b.display) || b.display === 'hash'));
-  if (!wedged && ends.length > 1) {
+  // (any mark a stereocentre is read from: a wedge, a hash, a bold or dashed bond, an H-Dot; a mirror image would
+  // invert it. A wedge turned over (turnedOverWedge) and an H-Dot's dot and dash swapped keep it as it was, so
+  // those are flipped with their marks turned over; a plain bold, hashed or dashed bond, drawn for perspective,
+  // isn't flipped at all)
+  const marked = [...doc.bonds.values()].filter((b) => (moving.has(b.a1) || moving.has(b.a2)) && (isWedge(b.display) || (stereoSense(b) !== null && stereoSense(b) !== 'either')));
+  const flat = marked.some((b) => !isWedge(b.display));
+  if (!flat && ends.length > 1) {
     const u = norm(sub(ends[1], ends[0]));
     const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
     const mirrored = (id: number) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
     if (!clashes(mirrored)) {
-      for (const id of moving) { const q = mirrored(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+      // (an atom drawn in perspective, a chair's or a 3-D template's, has its depth turned over too, as
+      // Flip does (turnDepthsOver): mirrored on the page with its depth kept, its stereocentre would invert)
+      const deep: number[] = [];
+      for (const id of moving) {
+        const a = doc.atoms.get(id)!, q = mirrored(id), h = a.hDot;
+        const depth = a.depth === undefined ? undefined : -a.depth;
+        if (depth !== undefined) deep.push(id);
+        // (no 3-D place, xyz, to turn over: productDrawing leaves it off every atom it copies)
+        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
+      }
+      for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
+      if (deep.length) layerByDepth(doc, deep);
       return compose(flip, turnLin(ang));
     }
   }
@@ -631,6 +649,13 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
   const g = rest.length ? mul(rest.reduce((s, a) => add(s, a), { x: 0, y: 0 }), 1 / rest.length) : null;
   let n = g && dist(c, g) > 1e-6 * L ? norm(sub(c, g)) : perp(norm(sub(as[1], as[0])));
   if (!g || dist(c, g) <= 1e-6 * L) { if ((v.x - c.x) * n.x + (v.y - c.y) * n.y < 0) n = mul(n, -1); }
+  // (two anchors: along the line square to theirs, on the side found, so both new bonds are a bond long;
+  // only that line is the same distance from both)
+  if (as.length === 2 && dist(as[0], as[1]) > 1e-6 * L) {
+    const p = perp(norm(sub(as[1], as[0])));
+    const along = n.x * p.x + n.y * p.y;
+    n = Math.abs(along) > 1e-6 ? mul(p, Math.sign(along)) : ((v.x - c.x) * p.x + (v.y - c.y) * p.y < 0 ? mul(p, -1) : p);
+  }
   const r = Math.max(...as.map((a) => dist(a, c)));
   const at = add(c, mul(n, Math.sqrt(Math.max(L * L - r * r, 0))));
   const nbrs = doc.neighbors(mover).filter((x) => moving.has(x.id));

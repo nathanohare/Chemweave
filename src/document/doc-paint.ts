@@ -20,7 +20,7 @@ import { docMeasure } from './doc-file';
 import { fontKind, publishedAdvances } from '../text/font-measure';
 import { drawMath } from './math';
 import { paintChartBox, chartPictureNow } from '../render/chart-box-paint';
-import { fxSrc, hasFx, traceShape } from '../render/picture-fx';
+import { fxSrcToShare, hasFx, traceShape } from '../render/picture-fx';
 import { drawParaBorders, drawParaShading } from './para-borders';
 import { hfKeyFor, numbersFor, zonesFor } from './hf-bodies';
 import { turnOf } from './arrange';
@@ -437,8 +437,11 @@ export function recordPages(t: DocText, lay: DocLayout, drawing: (c: Contents, s
       } else if (obj?.kind === 'picture' && obj.chart && !obj.rot) {
         // a chart drawn from its data at its size now, as on screen (its saved picture is only made again in its dialog)
         paintChartBox(c as unknown as CanvasRenderingContext2D, obj.chart, o.x, o.y, o.w, o.h);
-      } else if (obj?.kind === 'picture') ctx.items.push({ kind: 'image', src: obj.chart && !obj.fx ? chartPictureNow(obj.chart, o.w, o.h, obj.src) : fxSrc(obj) ?? obj.src, x: o.x, y: o.y, w: o.w, h: o.h, px: obj.px, ...(obj.crop ? { crop: obj.crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
-      else if (obj?.kind === 'drawing') {
+      } else if (obj?.kind === 'picture') {
+        // (a picture whose effects hide part of it and can't be worked in now is left out, never printed whole: fxSrcToShare)
+        const src = obj.chart && !obj.fx ? chartPictureNow(obj.chart, o.w, o.h, obj.src) : fxSrcToShare(obj);
+        if (src) ctx.items.push({ kind: 'image', src, x: o.x, y: o.y, w: o.w, h: o.h, px: obj.px, ...(obj.crop ? { crop: obj.crop } : {}), ...(obj.rot ? { rot: obj.rot } : {}), ...(obj.flipH ? { flipH: true } : {}), ...(obj.flipV ? { flipV: true } : {}) });
+      } else if (obj?.kind === 'drawing') {
         const drawn = drawing(obj.contents, t.drawingStyle);
         // a figure's area is what fills its place (its structures where they are in it; nothing of the area itself is printed)
         const fr = obj.frame;

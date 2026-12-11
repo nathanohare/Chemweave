@@ -127,6 +127,106 @@ describe('Format Painter with cells formatted on their own, or columns that alte
     expect(s.styleAt(row + 3, 5000)?.italic).toBeFalsy();
   });
 
+  // (rows formatted on their own above the clicked row cut the blocks kept for the rows above into
+  // runs: each run's blocks are joined across the columns, and the side needing fewer blocks in all is
+  // the one kept as blocks)
+  const guarded = (s: Workbook['sheet']) => {
+    const set = s.setRangeStyles.bind(s);
+    return vi.spyOn(s, 'setRangeStyles').mockImplementation((list) => {
+      if (list.length > 100_000) throw new Error('a block for each column in each run of rows');
+      return set(list);
+    });
+  };
+  it('keeps the rows above as one block a run when rows above have their own formatting', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Format', () => {
+      s.patchStyle({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 }, { italic: true });
+      s.patchStyle({ r1: 0, c1: 1, r2: MAX_ROWS - 1, c2: 1 }, { bold: true });
+      for (let k = 0; k < 1000; k++) s.patchStyle({ r1: 2 * k + 1, c1: 0, r2: 2 * k + 1, c2: MAX_COLS - 1 }, { underline: true });
+    });
+    const block = s.copy({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 1 });
+    const row = 600000;
+    const spy = guarded(s);
+    const t0 = performance.now();
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: row, c1: 0, r2: row, c2: MAX_COLS - 1 }));
+    spy.mockRestore();
+    // (16,382 columns times 1,001 runs of rows was 16 million blocks)
+    expect(s.rangeStyles.length).toBeLessThan(5000);
+    expect(s.styleAt(row + 3, 5000)?.italic).toBe(true);
+    expect(s.styleAt(row + 3, 5001)?.bold).toBe(true);
+    expect(s.styleAt(row - 1, 5000)?.italic).toBeFalsy();
+    expect(s.styleAt(2, 5000)?.italic).toBeFalsy();
+    expect(s.styleAt(3, 5000)?.underline).toBe(true);
+    wb.undo();
+    expect(s.styleAt(row + 3, 5000)?.italic).toBeFalsy();
+  });
+
+  it('keeps the rows below as blocks when the rows above would need far more, for alternating looks', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Format', () => {
+      s.patchStyle({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 }, { bold: true });
+      for (let k = 0; k < 1000; k++) s.patchStyle({ r1: 2 * k + 1, c1: 0, r2: 2 * k + 1, c2: MAX_COLS - 1 }, { underline: true });
+    });
+    // (a bold column and a plain one: every other column changes, so the blocks above can't be joined across)
+    const block = s.copy({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 1 });
+    const row = 600000;
+    const spy = guarded(s);
+    const t0 = performance.now();
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: row, c1: 0, r2: row, c2: MAX_COLS - 1 }));
+    spy.mockRestore();
+    // (8,191 columns times 1,001 runs above was 8 million blocks; below, one a column)
+    expect(s.rangeStyles.length).toBeLessThanOrEqual(MAX_COLS + 10);
+    expect(s.styleAt(row + 3, 5000)?.bold).toBe(true);
+    expect(s.styleAt(row + 3, 5001)?.bold).toBeFalsy();
+    expect(s.styleAt(MAX_ROWS - 1, 5002)?.bold).toBe(true);
+    expect(s.styleAt(row - 1, 5000)?.bold).toBeFalsy();
+    expect(s.styleAt(2, 0)?.bold).toBe(true);
+    expect(s.styleAt(3, 5000)?.underline).toBe(true);
+    wb.undo();
+    expect(s.styleAt(row + 3, 5000)?.bold).toBeFalsy();
+  });
+
+  it('keeps few blocks for alternating looks with rows of their own formatting both above and below the clicked row', () => {
+    const wb = new Workbook();
+    const s = wb.sheet;
+    wb.edit('Format', () => {
+      s.patchStyle({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 0 }, { bold: true });
+      for (let k = 0; k < 500; k++) s.patchStyle({ r1: 2 * k + 1, c1: 0, r2: 2 * k + 1, c2: MAX_COLS - 1 }, { underline: true });
+      for (let k = 0; k < 500; k++) s.patchStyle({ r1: 700000 + 2 * k, c1: 0, r2: 700000 + 2 * k, c2: MAX_COLS - 1 }, { italic: true });
+    });
+    wb.edit('Type', () => s.setInput(700998, 6000, 'x'));
+    // (a bold column and a plain one: every other column changes, so neither side's blocks join across)
+    const block = s.copy({ r1: 0, c1: 0, r2: MAX_ROWS - 1, c2: 1 });
+    const row = 600000;
+    const spy = guarded(s);
+    wb.edit('Format Painter', () => paintCells(s, block, { r1: row, c1: 0, r2: row, c2: MAX_COLS - 1 }));
+    spy.mockRestore();
+    // (8,192 columns times about 500 runs of rows on either side was about 4 million blocks)
+    expect(s.rangeStyles.length).toBeLessThan(4 * MAX_COLS);
+    expect(s.styleAt(row + 3, 5000)?.bold).toBe(true);
+    expect(s.styleAt(row + 3, 5001)?.bold).toBeFalsy();
+    expect(s.styleAt(700001, 5000)?.bold).toBe(true);
+    expect(s.styleAt(700002, 5000)?.italic).toBe(true);
+    // (the rows formatted on their own take the copied looks across the sheet up to a limit; past it,
+    // their empty cells show the row's own formatting, and their cells in use still take the copied looks)
+    expect(s.styleAt(700002, 5000)?.bold).toBe(true);
+    expect(s.styleAt(700998, 5000)?.italic).toBe(true);
+    expect(s.styleAt(700998, 5001)?.bold).toBeFalsy();
+    expect(s.styleAt(700998, 6000)?.bold).toBe(true);
+    expect(s.styleAt(MAX_ROWS - 1, 5002)?.bold).toBe(true);
+    expect(s.styleAt(row - 1, 5000)?.bold).toBeFalsy();
+    expect(s.styleAt(2, 5000)?.bold).toBeFalsy();
+    expect(s.styleAt(2, 0)?.bold).toBe(true);
+    expect(s.styleAt(3, 5000)?.underline).toBe(true);
+    expect(s.styleAt(3, 5000)?.bold).toBeFalsy();
+    wb.undo();
+    expect(s.styleAt(row + 3, 5000)?.bold).toBeFalsy();
+    expect(s.styleAt(3, 5000)?.underline).toBe(true);
+    expect(s.rangeStyles.length).toBe(0);
+  });
+
   it('paints a picked row with cells of their own looks onto every row in use with one paste, quickly', () => {
     const wb = new Workbook();
     const s = wb.sheet;

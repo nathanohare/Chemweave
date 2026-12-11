@@ -465,7 +465,8 @@ function drawSawhorse(doc: Doc, d: NewmanData, c: Vec): NewmanParts {
       // (an element written alone gets its symbol as a label, so its letters can be italic)
       const labelled = !plain || italic;
       const a = doc.addAtom(p.x, p.y, ring || group ? 6 : elementNumber(el) ?? 6, {
-        ...(labelled ? { label: g.label } : {}), ...(rl.color !== '#000000' && !ring ? { color: rl.color } : {}),
+        // (with the SMILES of a charged group its label can't hold, NH2+CH3: chargedGroupSmiles)
+        ...(labelled ? { label: g.label, ...(g.group ? { group: g.group } : {}) } : {}), ...(rl.color !== '#000000' && !ring ? { color: rl.color } : {}),
         ...(scale && Math.abs(scale - 1) > 0.01 ? { s: scale } : {}), ...(tx?.font ? { font: tx.font } : {}), ...(bold ? { face: 1 } : {}),
         ...(italic ? { labelMarks: writeMark({ italic: true }).repeat(g.label.length) } : {}),
       });
