@@ -1815,7 +1815,7 @@ export function drawingMolfileToKeep(doc: Doc): string {
   // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
   // ions taken balance what is written, not a count of our own that could differ from it)
   const plain = molfileToKeep(doc, ids, []);
-  const left = (readMolfile(plain)?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+  const left = (readMolfile(plain, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
   if (!left) return plain;
   // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
   // large structure; any atom of a drawing whose charge is in a contracted group only)

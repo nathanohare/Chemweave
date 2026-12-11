@@ -279,6 +279,17 @@ describe('the counterions balance the charge the kept molfile writes', () => {
     expect(await kept(d)).toEqual({ heavy: 7, charge: 0 });
   });
 
+  it('balances a carboxylate label', async () => {
+    // sodium acetate, C2H3NaO2: 5 heavy atoms, neutral (CRC Handbook, 97th ed.), its CO2− a label
+    const d = new Doc();
+    d.edit('salt', () => {
+      const c = d.addAtom(0, 0), o = d.addAtom(L, 0, 6, { label: 'CO2−' });
+      d.addBond(c.id, o.id);
+      d.addCaption({ x: L * 2.5, y: 0, runs: textRuns('Na+'), justify: 'left' });
+    });
+    expect(await kept(d)).toEqual({ heavy: 5, charge: 0 });
+  });
+
   it('balances a label written with a charge of its own too', async () => {
     // methylammonium tetrafluoroborate, CH6N+ BF4−: 7 heavy atoms, neutral (CRC Handbook, 97th ed.)
     const d = new Doc();
