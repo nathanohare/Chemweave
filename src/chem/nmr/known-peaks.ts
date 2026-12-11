@@ -2,7 +2,7 @@
 // the user imported into the Knowledge Base (their own copy of a published impurity table). Check
 // Data names extra peaks from these.
 
-import { cellShiftRanges, type Cell, type KbTable } from '../../kb/tables';
+import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
@@ -45,14 +45,16 @@ const SOLVENT_NAMES: Record<string, string[]> = {
 const isWordChar = (ch: string | undefined) => ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'));
 /** Whether text holds a name as a whole word (not inside a longer word), case aside. */
 function holdsWord(text: string, name: string): boolean {
-  const t = text.toLowerCase(), n = name.toLowerCase();
+  // (NFKC: a label written with real subscripts, "1H CDCl₃", holds CDCl3)
+  const t = text.normalize('NFKC').toLowerCase(), n = name.toLowerCase();
   for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
     if (!isWordChar(t[i - 1]) && !isWordChar(t[i + n.length])) return true;
   }
   return false;
 }
 /** The names of a solvent as asked for: its own list when it is one of the solvents above. */
-const squash = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+// (NFKC first: a name written with real subscripts, CDCl₃, is CDCl3)
+const squash = (t: string) => t.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
 function namesOf(solvent: string): string[] {
   const s = squash(solvent);
   for (const names of Object.values(SOLVENT_NAMES)) if (names.some((n) => squash(n) === s)) return names;
@@ -78,6 +80,22 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
   return out;
 }
 
+/**
+ * A table's column of solvents, which its rows are for: one whose header is only solvent or
+ * medium ("Solvent", "NMR Solvent", "Solvent name", "Medium", not "Solvent class" or
+ * "Solvent-free"; `headed` when it is after the first column, so it filters rows also beside
+ * columns per solvent, while a first column so headed may be the compounds' names); or else a column after the first that holds this solvent's name, under a
+ * header that doesn't say it holds compounds. The first column, where the compounds' names are,
+ * counts only by its header: a table of acetone, THF and toluene as impurities is never one.
+ */
+function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean): { col: KbColumn; headed: boolean } | undefined {
+  const label = (c: KbColumn) => (typeof c.label === 'string' ? c.label.normalize('NFKC') : '');
+  const headed = t.columns.findIndex((c) => !c.shift && /^\s*(nmr\s+|deuterated\s+)?(solvents?|medium|media)(\s+(names?|used))?\s*(\([^)]*\))?\s*$/i.test(label(c)));
+  if (headed >= 0) return { col: t.columns[headed], headed: headed > 0 };
+  const other = t.columns.find((c, k) => k > 0 && !c.shift && !/compound|impurit|substance|\bname\b|analyte|species|chemical|reagent|note|remark|comment|reference|source/i.test(label(c)) && t.rows.some((r) => sameSolvent(r[c.key])));
+  return other ? { col: other, headed: false } : undefined;
+}
+
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a
  *  column naming solvents gives only the rows for this solvent (or a column per solvent: only that
  *  column). The row's first column names it, with real subscripts. */
@@ -98,12 +116,13 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // solvents, or when it has two or more of this nucleus (one per solvent, by names not known here)
     // and no column of solvents for its rows
     const perSolvent = shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
-    const solventCol = t.columns.find((c) => t.rows.some((r) => sameSolvent(r[c.key])));
+    const solventCol = solventColumn(t, sameSolvent);
     if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;
     for (const r of t.rows) {
-      if (!perSolvent.length && solventCol && !sameSolvent(r[solventCol.key])) continue;
+      // (a column headed Solvent says which rows are for this solvent, also beside columns per solvent)
+      if (solventCol && (solventCol.headed || !perSolvent.length) && !sameSolvent(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
       for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(String(r[nameKey] ?? t.title)), shift: v });
     }

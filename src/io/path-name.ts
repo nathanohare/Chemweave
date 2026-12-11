@@ -49,3 +49,9 @@ export function joinPath(folder: string, name: string): string {
 export function trimEndSep(path: string): string {
   return path.replace(windowsPath(path) ? /[\\/]+$/ : /\/+$/, '');
 }
+
+/**
+ * A path on another computer: \\server\share, //server/share, or the \??\UNC\ form (with spaces
+ * before it). Reading one asks that computer, which may ask this one to sign in to it.
+ */
+export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
