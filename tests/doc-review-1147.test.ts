@@ -39,7 +39,8 @@ function wordFile(body: string, sect: string, headers: Record<string, string> = 
 function firstHeaders(f: Record<string, Uint8Array>): string[] {
   const doc = strFromU8(f['word/document.xml']), rels = strFromU8(f['word/_rels/document.xml.rels']);
   return [...doc.matchAll(/<w:headerReference w:type="first" r:id="([^"]+)"/g)].map((m) => {
-    const target = new RegExp(`<Relationship [^>]*Id="${m[1]}"[^>]*Target="([^"]+)"`).exec(rels)?.[1] ?? new RegExp(`<Relationship [^>]*Target="([^"]+)"[^>]*Id="${m[1]}"`).exec(rels)?.[1];
+    const rel = [...rels.matchAll(/<Relationship [^>]*>/g)].map((r) => r[0]).find((r) => r.includes(`Id="${m[1]}"`));
+    const target = /Target="([^"]+)"/.exec(rel ?? '')?.[1];
     return strFromU8(f[`word/${target}`]).replace(/<[^>]+>/g, '');
   });
 }
