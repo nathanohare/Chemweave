@@ -73,6 +73,8 @@ export function installPenAndTouch(h: TouchHost): void {
 
   // capture phase, so these run before the editor's own listeners on the same element
   el.addEventListener('pointerdown', (e) => {
+    // (a new press with an id kept from one whose capture was never lost starts afresh)
+    takenBack.delete(e.pointerId);
     if (e.pointerType === 'pen') {
       penSeen = true;
       // a palm already given to the editor as the first touch (before any pen) is taken back as

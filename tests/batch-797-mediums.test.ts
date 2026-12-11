@@ -250,7 +250,45 @@ describe('outside review of #797', () => {
     const [c, a, b] = ids.map((id) => doc.atoms.get(id)!);
     const u = { x: a.x - c.x, y: a.y - c.y }, v = { x: b.x - c.x, y: b.y - c.y };
     const deg = (Math.acos((u.x * v.x + u.y * v.y) / Math.hypot(u.x, u.y) / Math.hypot(v.x, v.y)) * 180) / Math.PI;
+    // bent, as SO2 is: O–S–O 119.5° (NIST CCCBDB experimental geometry, as above); Clean Up draws 120°
     expect(deg).toBeCloseTo(120, 0);
+  });
+
+  // a −2 oxygen radical shown by •− and ⊖, both deleted at once, in either order (#797 review)
+  for (const order of ['radical anion first', 'circled minus first']) {
+    it(`a radical anion and a ⊖ deleted together leave no charge and no radical (${order})`, () => {
+      const doc = new Doc();
+      let id = 0, minus = 0, ion = 0;
+      doc.edit('Build', () => {
+        const a = doc.addAtom(100, 100, 8);
+        doc.updateAtom(a.id, { label: 'O', charge: -2, hideCharge: true, radical: 'doublet' });
+        id = a.id;
+        minus = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 103, y1: 89, x2: 109, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: 106, y: 92 }) ?? undefined } as never).id;
+        ion = doc.addShape({ kind: 'symbol', symbol: 'RadicalAnion', x1: 91, y1: 89, x2: 97, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: 94, y: 92 }) ?? undefined } as never).id;
+      });
+      const going = new Set(order === 'radical anion first' ? [ion, minus] : [minus, ion]);
+      doc.edit('Delete', () => { for (const s of going) removeShapeAndCharge(doc, s, going); });
+      const a = doc.atoms.get(id)!;
+      expect(a.charge).toBe(0);
+      expect(a.radical).toBeFalsy();
+      expect(a.hideCharge).toBeFalsy();
+    });
+  }
+
+  it('two ⊕ of a +1 atom deleted together leave its charge 0 and not hidden (#797 review)', () => {
+    const doc = new Doc();
+    let id = 0;
+    const signs: number[] = [];
+    doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100, 7);
+      doc.updateAtom(a.id, { label: 'N', charge: 1, hideCharge: true });
+      id = a.id;
+      for (const x of [91, 103]) signs.push(doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: x, y1: 89, x2: x + 6, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: x + 3, y: 92 }) ?? undefined } as never).id);
+    });
+    const going = new Set(signs);
+    doc.edit('Delete', () => { for (const s of going) removeShapeAndCharge(doc, s, going); });
+    expect(doc.atoms.get(id)!.charge).toBe(0);
+    expect(doc.atoms.get(id)!.hideCharge).toBeFalsy();
   });
 });
 

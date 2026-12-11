@@ -44,5 +44,21 @@ describe('a palm touch before the first pen event', () => {
     expect(reached).toEqual(['pointerup:pen']);
     el.remove();
   });
-});
 
+  it('a palm whose capture is never lost does not swallow a later press with the same id (#797 review)', () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    installPenAndTouch({ overlay: el, view: { ox: 0, oy: 0, scale: 1 }, requestScene: () => {}, abandonPress: () => {} });
+    const reached: string[] = [];
+    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'lostpointercapture']) el.addEventListener(t, (e) => reached.push(`${t}:${(e as PointerEvent).pointerType}`));
+    const ev = (type: string, id: number, kind: string, x: number) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: kind, clientX: x, clientY: 100, bubbles: true, cancelable: true }));
+    ev('pointerdown', 1, 'touch', 100); // the palm, given to the editor, which never captured it
+    ev('pointerdown', 2, 'pen', 300);
+    ev('pointerup', 2, 'pen', 300);
+    ev('pointerdown', 1, 'pen', 300); // a later press with the same id
+    reached.length = 0;
+    ev('lostpointercapture', 1, 'pen', 320);
+    expect(reached).toEqual(['lostpointercapture:pen']);
+    el.remove();
+  });
+});

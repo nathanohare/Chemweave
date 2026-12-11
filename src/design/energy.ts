@@ -1548,14 +1548,13 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, wit
     out.captions.push(doc.addCaption({ ...rest, x: t.x + dx, y: t.y + dy }).id);
   }
   // (`withShapes`: the signs and dots stuck to the atoms, a salt's circled charges, on the copies;
-  // one stuck to an atom not placed is left out)
+  // one stuck to an atom not placed, or to none, is left out)
   if (withShapes) for (const sh of c.shapes) {
     const { id: _id, ...rest } = structuredClone(sh);
-    if (rest.pin) {
-      const ref = rest.pin.ref.map((x) => ids.get(x));
-      if (ref.some((x) => x === undefined)) continue;
-      rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
-    }
+    if (!rest.pin) continue;
+    const ref = rest.pin.ref.map((x) => ids.get(x));
+    if (ref.some((x) => x === undefined)) continue;
+    rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
     if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
     out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
   }

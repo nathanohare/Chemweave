@@ -11,7 +11,7 @@
 //
 // Structures can sit in items, as they can in a table's cells: see "Structures held in items".
 
-import { Doc, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
+import { Doc, isDataFrame, type Arrow, type Contents, type Entity, type Frame, type ParaStyle, type Shape, type TextRun } from '../model';
 import { POINTS, selectionBox, type Measure, type Selection } from '../editor/arrange';
 import type { Rect, Vec } from '../geom';
 import type { Measure as TextMeasure } from '../text/layout';
@@ -1329,18 +1329,19 @@ function itemSlots(frame: Shape, shapeOf: (id: number) => Shape | null | undefin
 }
 
 /**
- * Which item holds which structure: the item whose shape has the structure's middle inside it (the
- * one with the nearest space, where shapes overlap). An item holds every structure found in it, as one.
+ * The structures lying in each item, in order, by item line: a structure counts for the item whose
+ * shape has its middle inside it (the one with the nearest space, where shapes overlap). A structure
+ * another diagram or other drawing kept as data lists is not this one's, unless this frame lists it
+ * too or `anywhere` is set (a structure just moved goes by where it is now).
  */
-function holders(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>[], take: (atoms: Set<number>) => boolean, frame?: Shape): Map<number, Set<number>> {
-  const held = new Map<number, Set<number>>();
-  // (a structure another frame keeps, a diagram or energy diagram beside this one, is not this one's)
+function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>[], take: (atoms: Set<number>) => boolean, frame?: Shape, anywhere = false): Map<number, Set<number>[]> {
+  const found = new Map<number, Set<number>[]>();
   const elsewhere = new Set<number>();
-  if (frame) for (const sh of doc.shapes.values()) if (sh.id !== frame.id && sh.frame) for (const a of sh.frame.atoms) elsewhere.add(a);
+  if (frame && !anywhere) for (const sh of doc.shapes.values()) if (sh.id !== frame.id && sh.frame && isDataFrame(sh)) for (const a of sh.frame.atoms) elsewhere.add(a);
   const listed = new Set(frame?.frame?.atoms ?? []);
   for (const atoms of structures) {
     if (!take(atoms)) continue;
-    if ([...atoms].some((a) => elsewhere.has(a)) && ![...atoms].some((a) => listed.has(a))) continue;
+    if (elsewhere.size && [...atoms].some((a) => elsewhere.has(a)) && ![...atoms].some((a) => listed.has(a))) continue;
     const c = structureMiddle(doc, atoms);
     const away = (r: Rect) => Math.hypot(c.x - (r.x1 + r.x2) / 2, c.y - (r.y1 + r.y2) / 2);
     let best: [number, number] | null = null;
@@ -1349,14 +1350,44 @@ function holders(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>
       const dist = away(s.room);
       if (!best || dist < best[1]) best = [line, dist];
     }
-    // (the ions of a salt in the item: a cation and an anion are two fragments, and its item holds
-    // both, so they are placed, moved and removed together; coordinators #797, from #669. Any other
-    // structure lying there too is not the item's: it keeps the first, as before, unless the
-    // frame lists it)
     if (!best) continue;
-    const had = held.get(best[0]);
-    if (!had) held.set(best[0], new Set(atoms));
-    else if (saltPartner(doc, had, atoms) || [...atoms].some((a) => listed.has(a))) for (const a of atoms) had.add(a);
+    const list = found.get(best[0]);
+    if (list) list.push(atoms); else found.set(best[0], [atoms]);
+  }
+  return found;
+}
+
+/**
+ * `seed` with every structure of `rest` that is a counter-ion of it, taken in turn until no more
+ * join (so the second Na+ of Na2SO4 joins once the sulfate has). Returns the atoms and what was left.
+ */
+function withCounterIons(doc: Doc, seed: Set<number>, rest: Set<number>[]): { atoms: Set<number>; left: Set<number>[] } {
+  const atoms = new Set(seed);
+  let left = rest;
+  for (let grew = true; grew && left.length; ) {
+    grew = false;
+    left = left.filter((more) => {
+      if (!saltPartner(doc, atoms, more)) return true;
+      for (const a of more) atoms.add(a);
+      grew = true;
+      return false;
+    });
+  }
+  return { atoms, left };
+}
+
+/**
+ * Which item holds which structure (see `itemCandidates`). An item holds one structure, the one the
+ * frame lists if it lists one (else the first), with the other ions of its salt: a cation and an
+ * anion are two fragments and its item holds both, so they are placed, moved and removed together
+ * (coordinators #797, from #669). Any other structure lying there too is not the item's.
+ */
+function holders(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>[], take: (atoms: Set<number>) => boolean, frame?: Shape): Map<number, Set<number>> {
+  const held = new Map<number, Set<number>>();
+  const listed = new Set(frame?.frame?.atoms ?? []);
+  for (const [line, found] of itemCandidates(doc, slots, structures, take, frame)) {
+    const first = found.find((atoms) => [...atoms].some((a) => listed.has(a))) ?? found[0];
+    held.set(line, withCounterIons(doc, first, found.filter((atoms) => atoms !== first)).atoms);
   }
   return held;
 }
@@ -1369,13 +1400,23 @@ function pinnedTo(s: Shape, atoms: ReadonlySet<number>): boolean {
 }
 
 /**
- * True when `more` can be the counter-ion of the structure `had` in a salt: one of them carries a
- * charge, and not both of the same sign (an anion drawn without its charge, as acetate beside Na+, counts).
+ * True when `more` can be the counter-ion of the structure `had` in a salt: they are not both of the
+ * same sign, and either they carry opposite charges or one is uncharged (an anion drawn without its
+ * charge, as acetate beside Na+) and lies right beside the other, within about a bond length.
  */
 export function saltPartner(doc: Doc, had: Set<number>, more: Set<number>): boolean {
   const charge = (atoms: Set<number>) => [...atoms].reduce((t, id) => t + (doc.atoms.get(id)?.charge ?? 0), 0);
   const a = charge(had), b = charge(more);
-  return (a !== 0 || b !== 0) && a * b <= 0;
+  if (a * b < 0) return true;
+  if (a * b > 0 || (a === 0 && b === 0)) return false;
+  const box = (atoms: Set<number>) => {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+    for (const id of atoms) { const p = doc.atoms.get(id); if (p) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); } }
+    return { x1, y1, x2, y2 };
+  };
+  const p = box(had), q = box(more);
+  const gap = Math.hypot(Math.max(0, p.x1 - q.x2, q.x1 - p.x2), Math.max(0, p.y1 - q.y2, q.y1 - p.y2));
+  return gap <= 1.5 * doc.style.bondLength;
 }
 
 /** One atom of each fragment among `atoms` (a frame keeps one per fragment, so every part of a salt moves with it). */
@@ -1475,6 +1516,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
       const b = room ? selectionBox(tmp, justAtoms(placed.atoms), POINTS) : null;
       if (!(room && b)) {
         for (const cid of placed.captions) tmp.removeCaption(cid);
+        for (const s of [...tmp.shapes.values()]) if (pinnedTo(s, placed.atoms)) tmp.removeShape(s.id);
         for (const aid of placed.atoms) tmp.removeAtom(aid);
         continue;
       }
@@ -1498,6 +1540,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
 }
 
 const SKIP_XY: ReadonlySet<string> = new Set(['x', 'y']);
+const SKIP_SHAPE_XY: ReadonlySet<string> = new Set(['x1', 'y1', 'x2', 'y2', 'poly', 'pin']);
 const SKIP_NONE: ReadonlySet<string> = new Set();
 
 function sameHeldProps(a: object, b: object, skip: ReadonlySet<string>): boolean {
@@ -1514,7 +1557,9 @@ function sameHeldProps(a: object, b: object, skip: ReadonlySet<string>): boolean
 function sameHeldStructure(doc: Doc, frame: Shape, atomIds: Set<number>, c: Contents): { atoms: Set<number>; captions: number[] } | null {
   // (signs stuck to it are the same when each is still there, stuck to one of its atoms)
   if (c.arrows.length || c.atoms.length !== atomIds.size || !c.atoms.length) return null;
-  if (!c.shapes.every((s) => { const cur = doc.shapes.get(s.id); return !!cur && pinnedTo(cur, atomIds) && cur.symbol === s.symbol; })) return null;
+  // (and none added or taken off; where it sits beside its atom is in its pin, which moves with it)
+  if (!c.shapes.every((s) => { const cur = doc.shapes.get(s.id); return !!cur && pinnedTo(cur, atomIds) && sameHeldProps(s, cur, SKIP_SHAPE_XY); })) return null;
+  if ([...doc.shapes.values()].filter((s) => pinnedTo(s, atomIds)).length !== c.shapes.length) return null;
   if (!c.atoms.every((a) => atomIds.has(a.id))) return null;
   const a0 = c.atoms[0], cur0 = doc.atoms.get(a0.id);
   if (!cur0) return null;
@@ -1751,11 +1796,16 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
         });
     // (merged per item: a counter-ion moved into an item that already holds its partner joins it; #797 review)
     const held = new Map<number, Set<number>>(heldThen.map(([line, atoms]) => [line, new Set(atoms)]));
-    for (const [line, atoms] of holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved, frame)) {
+    const listedNow = new Set(frame.frame!.atoms);
+    const all = structures;
+    for (const [line, moved] of itemCandidates(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved, frame, true)) {
       const had = held.get(line);
-      // (a structure moved into an item takes its place, as before, unless it is the counter-ion of what is there)
-      if (had && saltPartner(doc, had, atoms)) for (const a of atoms) had.add(a);
-      else held.set(line, atoms);
+      const joined = had ? withCounterIons(doc, had, moved) : null;
+      if (joined && !joined.left.length) { held.set(line, joined.atoms); continue; }
+      // (a structure moved into an item takes its place, as before, with its counter-ions)
+      const first = moved.find((atoms) => [...atoms].some((a) => listedNow.has(a))) ?? moved[0];
+      const hadParts = had ? all.filter((atoms) => [...atoms].some((a) => had.has(a))) : [];
+      held.set(line, withCounterIons(doc, first, [...moved.filter((atoms) => atoms !== first), ...hadParts]).atoms);
     }
     const spaces: NonNullable<DiagramData['figs']> = {};
     for (const [line, atoms] of held) {
