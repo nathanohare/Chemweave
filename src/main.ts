@@ -75,7 +75,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1754,7 +1754,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && (cx || !/\s/.test(text))) {
     mb = await chem.smilesToMol(text.trim()).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (!quiet || /chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
+      if (!quiet || /chemistry engine|background worker/i.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     });
   }
@@ -1956,27 +1956,52 @@ function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.st
 const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
   edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
+    const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
-      const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
+      const notes = [];
+      if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
       const c = mb ? molContents(mb, [], style()) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
-      if (note) flash(note, 9000);
-      if (c) return c;
+      if (note) notes.push(note);
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
   },
   async fromText(text) {
-    if (!/\s/.test(text.trim()) && /[=#()\[\]@]|^[BCNOPSFIclbrcnops0-9]+$/.test(text.trim())) {
-      const mb = await chem.smilesToMol(text.trim()).catch(() => null);
-      const c = mb ? molContents(mb, [], style()) : null;
-      if (c) return c;
+    // (the window asked from: its notes are said there, never in one opened over it meanwhile)
+    const win = topModalWindow();
+    // (asked of the engine even before it is ready: the request waits for it, so a SMILES typed
+    // early is still read as SMILES rather than sent to the name reader)
+    // (an engine that stopped, or a structure too big for it, is said rather than sent to the name
+    // reader, as the species box does)
+    let engineError = '';
+    let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/chemistry engine|background worker/i.test(msg)) engineError = msg;
+      return null;
+    })).catch(() => null);
+    if (engineError) return { error: engineError };
+    // (a pasted molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+    const notes = [];
+    if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
+    if (mb) {
+      const c = molContents(mb, [], style());
+      const note = cxLeftOutNote(text);
+      if (note) notes.push(note);
+      // (said above the Energy Diagram or Diagram window, never under its backdrop)
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
-    return molContents(got.mb, got.attach, style()) ?? { error: 'The structure could not be drawn.' };
+    const c = molContents(got.mb, got.attach, style());
+    if (!c) return { error: 'The structure could not be drawn.' };
+    if (got.warnings.length) noteOnTop('Note: ' + got.warnings.join(' '), win);
+    return c;
   },
   thumb(contents, canvas) {
     const tmp = structureDoc(contents, style());
@@ -8326,8 +8351,8 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     && !window.confirm(`This object is a file named "${file.name}". Files like this can run programs on your computer. Open it only if you trust the document's source. Open it?`)) return null;
   let path: string;
   try {
-    const dir = await invoke<string>('ole_object_folder');
-    path = joinPath(dir, file.name.replace(/[\\/:*?"<>|]/g, '_'));
+    const [{ safeFilename }, dir] = await Promise.all([import('./si/ids'), invoke<string>('ole_object_folder')]);
+    path = joinPath(dir, safeFilename(file.name));
     await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
@@ -8661,14 +8686,16 @@ const compoundHost = {
   fromText: async (text) => {
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    // (the notes go with the library's own "Added" message, so neither hides the other)
+    const notes = r.notes.length ? ['Note: ' + r.notes.join(' ')] : [];
     const d = structureDoc(r.contents, ACS_1996);
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
     if (!s) return { error: 'The structure couldn\'t be read.' };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
-    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '' };
+    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
-    return smiles ? s : { ...s, name: text.trim() };
+    return smiles ? { ...s, notes } : { ...s, name: text.trim(), notes };
   },
   fromMolfiles: async (mbs, notes) => {
     const w = await weighMolfiles(mbs);
@@ -8881,6 +8908,8 @@ const findHost = {
     if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    // (said above the Find in Files window, never under its backdrop)
+    if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
     const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
@@ -10800,6 +10829,14 @@ function sheetKey(e: KeyboardEvent): boolean {
   return false;
 }
 
+/** A note said where it can be seen: above an open window (its backdrop hides the status bar), else in the status bar. */
+function noteOnTop(m: string, win?: Element): void {
+  // (in the window it was asked from, when that is still open: a slow lookup may come back after
+  // another window has opened over it)
+  if (win?.isConnected && (win as HTMLDialogElement).open !== false) sayInWindow(win, m, 9000);
+  else if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
+}
+
 /** A SMILES string, molfile or name as a drawing, for a cell. */
 async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
   const t = text.trim();
@@ -11767,7 +11804,7 @@ function siAutoSaveOn(t: Tab): boolean {
 async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<boolean> {
   try {
     const files = await siFiles();
-    await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root });
+    await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root, ...(st.working.renamed?.length ? { renamed: st.working.renamed } : {}) });
     // (a note written, of either kind, ends the tries, and the next failure starts again from the shortest wait)
     stopNoteRetry(st);
     return true;
@@ -11813,7 +11850,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     if (opts.readOnly) project.readOnly = true;
     // (files Windows can't make under their own names were kept under another, and saving keeps them
     // so: a problem shown on the project's page, which stays, not a passing message)
-    if (w.renamed?.length) project.warnings.push(renamedNote(w.renamed));
+    if (w.renamed?.length) project.addOpenWarning(renamedNote(w.renamed));
     if (!project.readOnly) {
       const me = await invoke<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
       await project.acquireLock(me.user || 'Chemweave', me.host);
@@ -12225,7 +12262,7 @@ async function recoverSiCopies(): Promise<void> {
     const what = recoveryAction(l, src, open);
     if (what === 'discard') await files.discard({ working: l.working, root: '' }).catch(() => {});
     if (what !== 'offer') continue;
-    offer.push({ w: { working: l.working, root: l.root }, src: src ?? { file: null, title: baseName(l.root), opened: '', unsaved: true, stamp: null, root: l.root } });
+    offer.push({ w: { working: l.working, root: l.root, ...(src?.renamed?.length ? { renamed: src.renamed } : {}) }, src: src ?? { file: null, title: baseName(l.root), opened: '', unsaved: true, stamp: null, root: l.root } });
   }
   if (!offer.length) return;
   const names = offer.map((o) => `“${o.src.title || (o.src.file ? baseName(o.src.file) : 'SI Project')}”`).join(', ');
@@ -12315,11 +12352,11 @@ async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
  * The web version: an SI project opened from a file's bytes (null with `create`: a new project
  * of that title), unpacked into memory. `ref` is the file's handle where the browser gave one.
  */
-async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string, stamp?: FileStamp | null): Promise<SiProjectT | null> {
+async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string, stamp?: FileStamp | null, recoveredRenamed?: string[]): Promise<SiProjectT | null> {
   // the same file again (Chrome and Edge can tell): its tab
   const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
   if (open) { ws.activate(open); return open.si ?? null; }
-  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }, ids] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder'), import('./si/ids')]);
+  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter, renamedNote }, { MemoryFolder }, ids] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder'), import('./si/ids')]);
   siIds = ids;
   // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
   if (bytes && bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
@@ -12336,8 +12373,13 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   let project: SiProjectT;
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
+    if (recoveredRenamed?.length) {
+      const had = new Set(folder.renamed);
+      for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
+    }
     counter = new ChangeCounter(folder);
     project = create !== undefined ? await SiProject.create(siJournal(counter), create) : await SiProject.open(siJournal(counter));
+    if (folder.renamed.length) project.addOpenWarning(renamedNote(folder.renamed));
     if (project.readOnly) {
       // (saved by a newer version: read-only all the way down)
       folder.beforeChange = async () => { throw new SiProjectError('This SI project is open read-only.'); };
@@ -12537,7 +12579,7 @@ async function copySiWeb(t: Tab): Promise<void> {
     const bytes = await packWeb(st);
     const kept = await siWebKept();
     // (the note first: a copy with no note is taken for a broken one)
-    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString() }));
+    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString(), ...(st.folder.renamed.length ? { renamed: st.folder.renamed } : {}) }));
     await kept.put(`${key}/project.chemsi`, bytes);
     // (saved, discarded or closed while this was being written: the copy is not wanted any more)
     if (!st.counter.dirty || st.discarded || siWebStates.get(p) !== st) { await kept.remove(key).catch(() => {}); return; }
@@ -12555,18 +12597,19 @@ async function recoverSiWeb(): Promise<void> {
   if (isTauri() || keepPrefs.recoveryMinutes <= 0) return;
   const kept = await siWebKept();
   const left = (await kept.list('si-recovery').catch(() => [])).filter((e) => e.folder);
-  const found: { id: string; name: string; title: string }[] = [];
+  const found: { id: string; name: string; title: string; renamed?: string[] }[] = [];
   const held = await heldRecoveries();
   for (const e of left) {
     // (another tab of this app may be working on it: its copy is not offered)
     if (held.has(e.name) || ws.tabs.some((t) => t.si && siWebStates.get(t.si)?.recoveryId === e.name)) continue;
-    const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string } : null)).catch(() => null);
+    const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string; renamed?: unknown } : null)).catch(() => null);
     if (!meta || !(await kept.get(`si-recovery/${e.name}/project.chemsi`))) {
       // (one being written right now has a note and no project yet: left alone for a minute)
       if (Date.now() - e.modified > 60_000) await kept.remove(`si-recovery/${e.name}`).catch(() => {});
       continue;
     }
-    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project' });
+    const renamed = Array.isArray(meta.renamed) ? meta.renamed.filter((x): x is string => typeof x === 'string' && !!x) : undefined;
+    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project', ...(renamed?.length ? { renamed } : {}) });
   }
   if (!found.length) return;
   const names = found.map((f) => `“${f.title}”`).join(', ');
@@ -12582,7 +12625,7 @@ async function recoverSiWeb(): Promise<void> {
     if (!bytes) continue;
     // (the copy is opened as unsaved: Save asks where to put it, and the copy goes once it is saved or dropped)
     // (the copy stays, and is the recovered project's own from now on: its next copy goes over it, and a save or a drop removes it)
-    await openSiWeb(bytes, /\.chemsi$/i.test(f.name) ? f.name : `${f.name}.chemsi`, { kind: 'none' }, undefined, true, f.id);
+    await openSiWeb(bytes, /\.chemsi$/i.test(f.name) ? f.name : `${f.name}.chemsi`, { kind: 'none' }, undefined, true, f.id, undefined, f.renamed);
   }
 }
 
@@ -13092,6 +13135,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'paste-smiles': async () => {
+    const file = docMode?.file;
+    // (and the window: a second window of the same document shares its file)
+    const tab = ws.active;
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -13101,8 +13147,13 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     }
     if (!text) { flash('The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
+    if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
+    // (the document's text, not the undo step: typing in a table cell has its own undo list)
+    const before = docMode.file?.t;
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
+    // (only when it was inserted: a protected document's refusal stays said)
+    if (r.notes.length && docMode.file?.t !== before) flash('Note: ' + r.notes.join(' '), 9000);
   },
   'name-to-structure': () => docMode.run('structure-from-name-doc'),
   // View > Document > New Window: the document in another tab too, with its own view and place
@@ -15736,13 +15787,16 @@ const restartHooks: RestartHooks = {
   openSi: async (si) => {
     // (a working copy gone meanwhile, as when a save finished as the app closed: the file has it all;
     // and only one of the app's own, in its working folder: the list is only trusted so far)
-    const ours = si.working ? await (await siFiles()).leftOver().catch(() => []) : [];
+    const files = si.working ? await siFiles() : null;
+    const ours = files ? await files.leftOver().catch(() => []) : [];
     const working = si.working && ours.some((l) => samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
+    const src = working && files ? await files.source(working.working) : null;
+    const withRenamed = working && src?.renamed?.length ? { ...working, renamed: src.renamed } : working;
     // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
-    const elsewhere = !!working && !!si.file && !!(await keeper.heldBy(si.file).catch(() => null));
+    const elsewhere = !!withRenamed && !!si.file && !!(await keeper.heldBy(si.file).catch(() => null));
     const file = si.file && !elsewhere && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, si.file!)) ? si.file : null;
-    const p = working
-      ? await openSiWorking(working, file, { unsaved: true, recovered: true, stamp: si.stamp, suggest: si.file ? baseName(si.file) : undefined })
+    const p = withRenamed
+      ? await openSiWorking(withRenamed, file, { unsaved: true, recovered: true, stamp: si.stamp, suggest: si.file ? baseName(si.file) : undefined })
       : si.file ? await openSiProject(false, si.file) : null;
     return p ? siTabOf(p) ?? null : null;
   },
