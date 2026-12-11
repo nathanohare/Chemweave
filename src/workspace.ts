@@ -1100,6 +1100,8 @@ export class Workspace {
     // AutoSave while a later tab's question or Save As dialog is open)
     // (and, once every tab is answered, it stays held while the window closes: a Don't Save
     // isn't undone by an AutoSave while saves being written are finished and the app cleans up)
+    // (a close asked again, after one that didn't go through, holds it once)
+    this.cancelClose();
     const release = holdSaveQuestion();
     let closing = false;
     try {
@@ -1113,11 +1115,22 @@ export class Workspace {
       }
       for (const t of discard) this.hooks.si?.discarded(t);
       closing = true;
+      this.closingHold = release;
     } finally { if (!closing) release(); }
     // a save still being written (AutoSave's, or one started just before) is finished before the
     // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
     await this.finishWrites();
     return true;
+  }
+
+  /** The hold on AutoSave a `closeAll` answered for every tab keeps while the window closes. */
+  private closingHold: (() => void) | null = null;
+
+  /** The window did not close after all (closing it failed): AutoSave goes on. */
+  cancelClose(): void {
+    const release = this.closingHold;
+    this.closingHold = null;
+    release?.();
   }
 
   /**

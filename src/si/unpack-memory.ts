@@ -101,6 +101,8 @@ function isHidden(path: string): boolean { return path.split('/').some((x) => x.
 
 /** A name the app itself makes in a project's folder, never saved (as the desktop app: si_file.rs app_file). */
 function appFile(name: string): boolean {
+  // (the AI keys too, which the desktop app never packs: si_file.rs files_of, ai.rs is_key_file_name)
+  if (name.toLowerCase().startsWith('ai-keys.json')) return true;
   return name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || name.startsWith('.~lock.') || name.startsWith('.~sweep.')
     || /\.\d+-\d+\.saving$/.test(name) || (name.startsWith('.') && name.includes('.saving-'));
 }

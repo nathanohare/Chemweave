@@ -12324,6 +12324,8 @@ async function copySiWeb(t: Tab): Promise<void> {
   const p = t.si;
   const st = p ? siWebStates.get(p) : undefined;
   if (!p || !st || !st.counter.dirty || st.copied === st.counter.changes) return;
+  // (not while the question to save changes is open, nor for a project Don't Save was answered for: no copy of changes thrown away)
+  if (saveQuestionOpen() || st.discarded) return;
   const changes = st.counter.changes;
   const key = `si-recovery/${st.recoveryId}`;
   try {
@@ -17046,7 +17048,7 @@ if (isTauri()) {
       void invoke('quit_cancelled').catch(() => {});
     }
     // closing normally: the recovery copies and lock files aren't needed
-    else {
+    else try {
       // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
       await flushSettings().catch(() => {});
       await keeper.end();
@@ -17055,6 +17057,11 @@ if (isTauri()) {
       // (none of a project whose changes Don't Save threw away)
       await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
       await releaseSiProjects();
+    } catch (err) {
+      // (the window stays after all: AutoSave goes on, and a project Don't Save was answered for counts its changes again)
+      ws.cancelClose();
+      for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
+      throw err;
     }
   }).catch(() => {});
 } else {

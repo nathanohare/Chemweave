@@ -170,3 +170,31 @@ describe('a web SI project file keeps the hidden files it was opened with', () =
     expect(Object.keys(unzipSync(um.packMemory(folder)))).toEqual(['project.json']);
   });
 });
+
+describe('the ion typed beside the charged end of a large structure', () => {
+  it('is taken over a nearer one by the middle of the drawing', async () => {
+    const m = await formats();
+    // 1-butylpyridinium-style chain end: a charged N at one end of a long carbon chain; bromide typed by the
+    // N, a stray tetrafluoroborate note by the chain's far end (one anion only balances it)
+    const d = new Doc();
+    d.edit('chain', () => {
+      const n = d.addAtom(0, 0, 7, { charge: 1, label: 'NMe3' });
+      let prev = n.id;
+      for (let i = 1; i <= 8; i++) { const c = d.addAtom(i * L, 0); d.addBond(prev, c.id); prev = c.id; }
+      d.addCaption({ x: -L * 1.5, y: 0, runs: textRuns('Br−'), justify: 'left' });
+      d.addCaption({ x: L * 5, y: L * 2, runs: textRuns('BF4−'), justify: 'left' });
+    });
+    const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
+    expect(mol).toMatch(/\bBr\b/);
+    expect(mol).not.toMatch(/\bB\b/);
+  });
+});
+
+describe('a web SI project file never saves the AI keys', () => {
+  it('leaves out a hidden key file that came in the file', async () => {
+    const { zipSync, unzipSync, strToU8 } = await import('fflate');
+    const um = await import('../src/si/unpack-memory');
+    const folder = um.unpackToMemory(zipSync({ 'project.json': strToU8('{}'), '.cfg/ai-keys.json': strToU8('k'), '.cfg/a.txt': strToU8('a') }), 'Example.chemsi');
+    expect(Object.keys(unzipSync(um.packMemory(folder))).sort()).toEqual(['.cfg/a.txt', 'project.json']);
+  });
+});

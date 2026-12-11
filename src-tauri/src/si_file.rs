@@ -297,11 +297,22 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     let project = project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))?;
     // (the hidden files the project file had, other than the app's own: only these are saved back,
     // never one made in the working copy since, as an editor's swap file or a .env)
-    let kept: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN))?.into_iter().map(|(rel, _)| rel).filter(|rel| is_hidden(rel)).collect();
-    if !kept.is_empty() {
-        std::fs::write(project.join(KEPT_HIDDEN), kept.join("\n")).map_err(|e| format!("Could not write {}: {e}", project.join(KEPT_HIDDEN).display()))?;
+    // (a list that came in the file is not the app's: it is replaced, so a file can't say what is kept)
+    let list = project.join(KEPT_HIDDEN);
+    if list.is_dir() {
+        std::fs::remove_dir_all(&list).map_err(|e| format!("Could not remove {}: {e}", list.display()))?;
     }
+    // (a name with a line break in it can't be listed, one per line: it is left out)
+    let kept: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN))?.into_iter().map(|(rel, _)| rel).filter(|rel| is_hidden(rel) && !rel.contains(['\n', '\r'])).collect();
+    write_kept_hidden(&project, &kept)?;
     Ok((project, renamed))
+}
+
+/// Write a working copy's list of the hidden files to keep (empty for a new project): a working
+/// copy without one was made by an earlier version, and keeps every hidden file (`pack_working`).
+fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
+    let list = project.join(KEPT_HIDDEN);
+    std::fs::write(&list, kept.join("\n")).map_err(|e| format!("Could not write {}: {e}", list.display()))
 }
 
 /// Where a working copy lists the hidden files its project file had (see `unpack`), one path per line.
@@ -360,7 +371,9 @@ fn project_of_working(working: &Path) -> Option<PathBuf> {
 fn files_of(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>) -> Result<Vec<(String, PathBuf)>, String> {
     let every = hidden.is_some_and(|h| h.contains("*"));
     let listed = |path: &str| hidden.is_some_and(|h| every || h.contains(path));
-    let under = |dir: &str| hidden.is_some_and(|h| every || h.iter().any(|p| p.starts_with(&format!("{dir}/"))));
+    // (the folders the listed files are in, worked out once: a save looks each hidden folder up in it)
+    let folders: std::collections::HashSet<&str> = hidden.into_iter().flatten().flat_map(|p| p.match_indices('/').map(move |(i, _)| &p[..i])).collect();
+    let under = |dir: &str| hidden.is_some() && (every || folders.contains(dir));
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new(), false)];
     while let Some((dir, rel, in_hidden)) = stack.pop() {
@@ -405,8 +418,15 @@ pub(crate) fn pack(root: &Path, file: &Path, skip: &[String]) -> Result<u64, Str
 /// `pack` for a working copy unpacked from a project file: its hidden files and folders, other
 /// than the app's own, are kept, so a save gives back all the file had.
 pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<u64, String> {
-    // (only those its project file had: see `unpack`; a new project's working copy has none)
-    let kept: std::collections::HashSet<String> = std::fs::read_to_string(root.join(KEPT_HIDDEN)).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect();
+    // (only those its project file had: see `unpack`; a new project's working copy has none. One
+    // made by an earlier version has no list, and keeps every hidden file it has, as that version did.
+    // A list that can't be read stops the save, so the file isn't replaced by one without them.)
+    let list = root.join(KEPT_HIDDEN);
+    let kept: std::collections::HashSet<String> = match std::fs::read_to_string(&list) {
+        Ok(text) => text.lines().filter(|l| !l.is_empty() && *l != "*").map(str::to_string).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)),
+        Err(e) => return Err(format!("Could not read {}: {e}", list.display())),
+    };
     pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&kept))
 }
 
@@ -638,6 +658,8 @@ pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json:
     let working = working_root(&app)?.join(fresh_id());
     let project = working.join(safe_name(&name));
     std::fs::create_dir_all(&project).map_err(|e| format!("Could not make the folder {}: {e}", project.display()))?;
+    // (a new project keeps no hidden file: none came with it)
+    write_kept_hidden(&project, &[])?;
     Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy() }))
 }
 
@@ -1011,10 +1033,41 @@ mod tests {
         // (a folder of the person's own, saved as a file: no hidden files at all, as before)
         pack(&p, &file, &[]).unwrap();
         assert_eq!(names_in(&file), vec!["project.json", "run.saving/log.txt"]);
-        // (a new project's working copy, with no list: none)
-        std::fs::remove_file(w.join(KEPT_HIDDEN)).unwrap();
+        // (a new project's working copy, with an empty list: none)
+        std::fs::write(w.join(KEPT_HIDDEN), "").unwrap();
         pack_working(&w, &file, &[]).unwrap();
         assert_eq!(names_in(&file), vec!["project.json", "run.saving/log.txt"]);
+        // (one an earlier version made, with no list: every hidden file it has, as that version kept them)
+        std::fs::remove_file(w.join(KEPT_HIDDEN)).unwrap();
+        pack_working(&w, &file, &[]).unwrap();
+        assert_eq!(names_in(&file), vec![".notes/a.txt", ".settings", ".swap", "project.json", "run.saving/log.txt"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_list_inside_the_project_file_is_not_trusted() {
+        let base = tmp("planted");
+        std::fs::create_dir_all(&base).unwrap();
+        // (a project file that says every hidden file, and one named in it, are to be kept)
+        let file = base.join("Example SI.chemsi");
+        {
+            use std::io::Write;
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for (name, text) in [("project.json", r#"{"title":"Example SI"}"#), (KEPT_HIDDEN, "*\n.env")] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(text.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        assert_eq!(std::fs::read_to_string(w.join(KEPT_HIDDEN)).unwrap(), "");
+        // (files made in the working copy since are not saved)
+        std::fs::write(w.join(".env"), "secret").unwrap();
+        std::fs::write(w.join(".swap"), "new").unwrap();
+        pack_working(&w, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

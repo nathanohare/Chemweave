@@ -299,6 +299,9 @@ describe('closing the window', () => {
     // (AutoSave stays held while the window goes: a Don't Save is not undone by a save meanwhile)
     const q = await import('../src/io/files') as Record<string, unknown>;
     expect((q.saveQuestionOpen as () => boolean)()).toBe(true);
+    // (and goes on if the window doesn't close after all)
+    ws.cancelClose();
+    expect((q.saveQuestionOpen as () => boolean)()).toBe(false);
   });
 });
 

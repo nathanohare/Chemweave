@@ -1813,10 +1813,11 @@ export function drawingMolfileToKeep(doc: Doc): string {
   let left = ids.reduce((q, id) => q + (doc.atoms.get(id)?.charge ?? 0), 0);
   const ions: ReturnType<typeof allSpecies> = [];
   if (left && ids.length) {
-    const cx = ids.reduce((t, id) => t + doc.atoms.get(id)!.x, 0) / ids.length;
-    const cy = ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
+    // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a large structure)
+    const charged = ids.map((id) => doc.atoms.get(id)!).filter((a) => a.charge);
+    const dist = (x: number, y: number) => Math.min(...charged.map((a) => Math.hypot(x - a.x, y - a.y)));
     const near = allSpecies(doc)
-      .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: Math.hypot(sp.x - cx, sp.y - cy) }))
+      .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
       .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left))
       .sort((a, b) => a.d - b.d);
     for (const x of near) {
