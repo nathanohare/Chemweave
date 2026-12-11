@@ -174,3 +174,63 @@ describe('a group that starts at a label joins the rest at that label\'s first a
     expect(groupGraph(doc, ids, lab)).toBeNull();
   });
 });
+
+describe('Contract Label joins a bond inside a group\'s label where the saved file does', () => {
+  // CH2CH2 kept with the group C[CH3]: the group is not the label as written (its second carbon is a
+  // CH3, saturated), so the molfile writer keeps the Cl bond on the first carbon; joined to the CH3
+  // it would be a carbon with five bonds (carbon is tetravalent: Clayden, Organic Chemistry, 2nd ed., ch. 4).
+  it('gives no carbon more than four bonds and hydrogens', async () => {
+    const { groupGraph } = await import('../src/chem/group-smiles');
+    const doc = new Doc();
+    const ids = new Set<number>();
+    let f = 0;
+    doc.edit('d', () => {
+      const fa = doc.addAtom(0, 0, 9), lab = doc.addAtom(14, 0, 6, { label: 'CH2CH2', group: 'C[CH3]' }), cl = doc.addAtom(40, 0, 17);
+      doc.addBond(fa.id, lab.id);
+      doc.addBond(lab.id, cl.id, 1, 'solid', { beginAttach: 3 });
+      for (const a of [fa, lab, cl]) ids.add(a.id);
+      f = fa.id;
+    });
+    const g = groupGraph(doc, ids, f)!;
+    expect(g).not.toBeNull();
+    const load = g.atoms.map((a) => a.hCount ?? 0);
+    for (const b of g.bonds) { load[b.a] += b.order; load[b.b] += b.order; }
+    g.atoms.forEach((a, i) => { if (a.z === 6) expect(load[i]).toBeLessThanOrEqual(4); });
+  });
+});
+
+describe('a group that starts at a label refuses a dative join on a later atom of it', () => {
+  // ClCH2NH2 on Pt through the N of its label (an amine is a σ-donor through N: Miessler, Inorganic
+  // Chemistry, 5th ed., ch. 9): written from the label's first atom, the donor would become the carbon.
+  it('refuses the group rather than moving the dative bond to the carbon', async () => {
+    const { groupGraph } = await import('../src/chem/group-smiles');
+    const doc = new Doc();
+    const ids = new Set<number>();
+    let lab = 0;
+    doc.edit('d', () => {
+      const cl = doc.addAtom(-14, 0, 17), l = doc.addAtom(14, 0, 6, { label: 'CH2NH2' }), pt = doc.addAtom(40, 0, 78);
+      doc.addBond(cl.id, l.id);
+      doc.addBond(l.id, pt.id, 1, 'dative', { beginAttach: 3 });
+      ids.add(l.id); ids.add(cl.id);
+      lab = l.id;
+    });
+    expect(groupGraph(doc, ids, lab)).toBeNull();
+  });
+});
+
+describe('Expand Label in place for a two-bond label whose kept group is not its text', () => {
+  // CH2CH2 kept with a group that is not the label read as written (C(C)C, as a file may hold): the
+  // saved file has both bonds on the group's first carbon, so the expansion may put them there too
+  it('still offers the in-place expansion', async () => {
+    const { inPlaceSmiles } = await import('../src/chem/expand');
+    const doc = new Doc();
+    let lab = 0;
+    doc.edit('d', () => {
+      const fa = doc.addAtom(0, 0, 9), l = doc.addAtom(14, 0, 6, { label: 'CH2CH2', group: 'C(C)C' }), cl = doc.addAtom(40, 0, 17);
+      doc.addBond(fa.id, l.id);
+      doc.addBond(l.id, cl.id, 1, 'solid', { beginAttach: 3 });
+      lab = l.id;
+    });
+    expect(inPlaceSmiles(doc, doc.atoms.get(lab)!)).not.toBeNull();
+  });
+});

@@ -2183,6 +2183,18 @@ function readLabel(label: string, ext: number, charge: number, mass = 0): { g: M
 }
 
 /**
+ * Whether a label's group `g` (kept from a file, or a nickname's) is its text read as written
+ * (`written`, from labelGraph), atom for atom: same elements, dummies, hydrogens where the group
+ * fixes them, and bonds. Then a bond meeting another character of the label joins that atom; else
+ * every bond joins the first. The molfile writer and Contract Label both ask this.
+ */
+export function readAsWritten(written: MiniGraph | null, g: MiniGraph): boolean {
+  return !!written && written.atoms.length === g.atoms.length && written.bonds.length === g.bonds.length
+    && written.atoms.every((wa, k) => wa.z === g.atoms[k].z && (g.atoms[k].hCount === undefined || (wa.hCount ?? 0) === g.atoms[k].hCount) && !!wa.dummy === !!g.atoms[k].dummy)
+    && written.bonds.every((wb, k) => wb.a === g.bonds[k].a && wb.b === g.bonds[k].b && wb.order === g.bonds[k].order);
+}
+
+/**
  * Atoms and bonds that a text label stands for, with index 0 bonded to the structure.
  * Whole-label abbreviations (CO2Me, NO2) are looked up first; otherwise the label is read as
  * a condensed formula: OMe → O–CH3, NHBoc → N–Boc, CH2OH → C–O, CONH2 → C(=O)–N,
