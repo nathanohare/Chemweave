@@ -49,6 +49,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES with CXSMILES', () 
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: (m: string) => flashes.push(m),
+      topModalWindow: () => undefined,
       noteOnTop: (m: string) => flashes.push(m),
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
@@ -100,6 +101,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: (m: string) => flashes.push(m),
+      topModalWindow: () => undefined,
       noteOnTop: (m: string) => flashes.push(m),
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
@@ -124,6 +126,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: () => {},
+      topModalWindow: () => undefined,
       noteOnTop: () => {},
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
@@ -245,6 +248,7 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
       style: () => ACS_1996,
       cxLeftOutNote,
       flash: () => {},
+      topModalWindow: () => undefined,
       noteOnTop: () => {},
       is3D: () => false,
       flatten3D: async () => { throw new Error('not 3-D'); },
@@ -253,6 +257,32 @@ describe('CXSMILES with a dative bond (outside round 2)', () => {
     });
     expect(await fromText('CCO')).toEqual({ error: expect.stringMatching(/Background worker could not start/) });
     expect(named).toBe(0);
+  });
+
+  it('says the note in the window it was asked from, even if another opened over it meanwhile', async () => {
+    const hooksAt = mainText.indexOf('const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({');
+    const fromAt = mainText.indexOf('async fromText(text) {', hooksAt);
+    const thumbAt = mainText.indexOf('thumb(contents, canvas) {', fromAt);
+    const diagramWindow = { id: 'Diagram' }, laterPrompt = { id: 'From Name or SMILES' };
+    let top: object = diagramWindow;
+    const said: { m: string; win: unknown }[] = [];
+    const fromText = runMethod<(text: string) => Promise<Contents | { error: string }>>(mainText.slice(fromAt, thumbAt), 'fromText', {
+      // (a slow lookup: another prompt opens over the window before it comes back)
+      chem: { ready: true, smilesToMol: async (s: string) => { top = laterPrompt; return smilesToMol(s); } },
+      molfileOrSmiles,
+      molContents: (mb: string): Contents | null => { const d = new Doc(); d.bulk(() => { addMolfile(d, mb, 0, 0); }); return d.contents(); },
+      style: () => ACS_1996,
+      cxLeftOutNote,
+      flash: () => {},
+      topModalWindow: () => top,
+      noteOnTop: (m: string, win: unknown) => said.push({ m, win }),
+      is3D: () => false,
+      flatten3D: async () => { throw new Error('not 3-D'); },
+      flattenNote: () => '',
+      nameToMolfile: async (t: string) => ({ error: `not a name: ${t}` }),
+    });
+    await fromText('*CC* |Sg:n:1,2::ht|');
+    expect(said).toEqual([{ m: expect.stringMatching(/S-groups/), win: diagramWindow }]);
   });
 
   it('Energy Diagram Paste Structure says its note above the window and lays a 3-D molfile flat', () => {

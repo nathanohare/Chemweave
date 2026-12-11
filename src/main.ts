@@ -75,7 +75,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1956,6 +1956,7 @@ function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.st
 const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
   edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
+    const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
@@ -1967,11 +1968,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       const c = mb ? molContents(mb, [], style()) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
       if (note) notes.push(note);
-      if (c) { if (notes.length) noteOnTop(notes.join(' ')); return c; }
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
   },
   async fromText(text) {
+    // (the window asked from: its notes are said there, never in one opened over it meanwhile)
+    const win = topModalWindow();
     // (asked of the engine even before it is ready: the request waits for it, so a SMILES typed
     // early is still read as SMILES rather than sent to the name reader)
     // (an engine that stopped, or a structure too big for it, is said rather than sent to the name
@@ -1991,13 +1994,13 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
       const note = cxLeftOutNote(text);
       if (note) notes.push(note);
       // (said above the Energy Diagram or Diagram window, never under its backdrop)
-      if (c) { if (notes.length) noteOnTop(notes.join(' ')); return c; }
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
     const c = molContents(got.mb, got.attach, style());
     if (!c) return { error: 'The structure could not be drawn.' };
-    if (got.warnings.length) noteOnTop('Note: ' + got.warnings.join(' '));
+    if (got.warnings.length) noteOnTop('Note: ' + got.warnings.join(' '), win);
     return c;
   },
   thumb(contents, canvas) {
@@ -10760,8 +10763,11 @@ function sheetKey(e: KeyboardEvent): boolean {
 }
 
 /** A note said where it can be seen: above an open window (its backdrop hides the status bar), else in the status bar. */
-function noteOnTop(m: string): void {
-  if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
+function noteOnTop(m: string, win?: Element): void {
+  // (in the window it was asked from, when that is still open: a slow lookup may come back after
+  // another window has opened over it)
+  if (win?.isConnected && (win as HTMLDialogElement).open !== false) sayInWindow(win, m, 9000);
+  else if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
 }
 
 /** A SMILES string, molfile or name as a drawing, for a cell. */
