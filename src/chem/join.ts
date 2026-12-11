@@ -32,6 +32,26 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     if (multi.length < 2) continue;
     doc.updateAtom(c, { multi, ...(ca.ringOf ? { ringOf: swap(ca.ringOf) } : {}) });
   }
+  // a charge or radical `drop`'s own signs or dots show (a ⊕, a •+, a radical's dot), stuck to it
+  // and going over to `keep` below, goes with them, so the file says what the drawing shows
+  // (coordinators #1133, from #1094). (A charge `drop`'s label shows goes with the label, as before.)
+  const d = doc.atoms.get(drop), k = doc.atoms.get(keep);
+  const stuck = (kinds: string[]) => [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '') && s.pin?.on === 'atom' && s.pin.ref[0] === drop && !s.pin.ref.includes(keep));
+  if (d && k) {
+    const signs = d.charge && d.hideCharge ? stuck(['CirclePlus', 'CircleMinus', 'RadicalCation', 'RadicalAnion']) : [];
+    const dots = d.radical && !k.radical ? stuck(['Electron', 'RadicalCation', 'RadicalAnion']) : [];
+    const patch: Partial<typeof k> = {};
+    if (signs.length) {
+      const charge = k.charge + d.charge;
+      patch.charge = charge;
+      // shown by the signs when `keep`'s charge was too (or it had none); when its label shows its
+      // charge, the label shows the sum, and the signs that came with `drop` go
+      if (!k.charge || k.hideCharge) patch.hideCharge = charge ? true : undefined;
+      else for (const sg of signs) doc.removeShape(sg.id);
+    }
+    if (dots.length) patch.radical = d.radical;
+    if (Object.keys(patch).length) doc.updateAtom(keep, patch);
+  }
   // what is stuck to `drop` (a lone pair, an electron-pushing arrow's end) is stuck to `keep`
   // (unless it then names `keep` twice, as on the bond between them: then it is put back afresh, or let go, as before)
   const pin = <P extends Pin | undefined>(p: P): P => {

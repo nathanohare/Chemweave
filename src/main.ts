@@ -1485,6 +1485,8 @@ async function cut(): Promise<void> {
   // what is copied is what is deleted, even when the selection, slide or tab changes while the copy
   // is made (review F304)
   const s = editor.sel;
+  // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
+  const notes = editor.selectionNotes();
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
@@ -1504,7 +1506,7 @@ async function cut(): Promise<void> {
   }
   if (here.left()) return;
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
-  editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
+  editor.selectWithNotes({ atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) }, notes);
   editor.deleteSelection();
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
