@@ -465,6 +465,22 @@ describe('11. Copy as SMILES sorts sparse ranges in row-major order and skips hi
     expect(flashes.some((f) => f.includes('too many bonds on one atom'))).toBe(true);
     expect(flashes.some((f) => f.includes('Select cells with structures'))).toBe(false);
   });
+
+  it('says how many structures were left out, and why, when others were copied (coordinators #1142)', async () => {
+    const { mode, wb, priv } = rig();
+    wb.edit('s', () => {
+      wb.sheet.setStructure(0, 0, sampleDrawing('CCO'));
+      wb.sheet.setStructure(1, 0, sampleDrawing('C'));
+    });
+    vi.spyOn(priv.chem, 'structure').mockImplementation((st: unknown) => {
+      const t = (st as { contents: { captions: { runs: { text: string }[] }[] } }).contents.captions[0].runs[0].text;
+      return t === 'C' ? new CellError('#VALUE!', 'This structure has too many bonds on one atom.') : { smiles: t };
+    });
+    mode.view.select({ r1: 0, c1: 0, r2: 1, c2: 0 }, { r: 0, c: 0 });
+    const notes: string[] = [];
+    expect(await mode.copySmiles((n) => notes.push(n))).toBe('CCO');
+    expect(notes).toEqual(['1 structure was left out (This structure has too many bonds on one atom).']);
+  });
 });
 
 describe('12. Print preview shares Positions cache across pages', () => {

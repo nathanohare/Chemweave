@@ -115,7 +115,9 @@ function poseFor(doc: Doc, ids: number[], host: PerspectiveHost): { ex: MolExpor
   const build = (): Promise<PoseResult> => (ex.generic.length
     ? Promise.resolve({ problem: 'build', message: 'A structure with R groups, or labels that can\'t be read, has no 3-D shape.' })
     : host.pose(ex.molblock, depthCues(doc, ex), L).catch((e) => ({ problem: 'build' as const, message: String((e as Error)?.message ?? e) })));
-  if (had && had.map.length === ex.map.length && had.map.every((v, i) => v === ex.map[i])) {
+  // (a shape whose depth gives its configuration, a camphor template, is built afresh each time:
+  // a plain Flip makes the other enantiomer without changing anything the key sees; #1136 outside review)
+  if (had && had.map.length === ex.map.length && had.map.every((v, i) => v === ex.map[i]) && !depthCentres(doc, new Set(ids)).size) {
     // the same atoms and bonds, but its wedges may now mean the other hand (a flip): a shape that
     // no longer keeps them is built again
     const cues = depthCues(doc, ex);
@@ -295,7 +297,15 @@ function solidPiece(doc: Doc, ids: number[], pose: Pose, ex: MolExport): Piece |
     }
   }
   const hDots = hDotRefs(doc, pids, start, hs);
-  return { ids: pids, start, solid: true, centres: wedgeCentres(doc, pids), hs, key: structureKey(doc, ids), ...(hDots.size ? { hDots } : {}) };
+  // (and the centres a drawing with depth shows by it, a chair's or a 3-D template's, as for a sheet
+  // turn: each is wedged as it turns, so a camphor template keeps the configuration its cage shows)
+  const centres = wedgeCentres(doc, pids);
+  if (pids.some((id) => doc.atoms.get(id)?.depth !== undefined)) {
+    for (const c of depthCentres(doc, new Set(pids))) {
+      if (!(doc.adj.get(c) ?? []).some((bid) => stereoAnchor(doc, doc.bonds.get(bid)!) === c)) centres.add(c);
+    }
+  }
+  return { ids: pids, start, solid: true, centres, hs, key: structureKey(doc, ids), ...(hDots.size ? { hDots } : {}) };
 }
 
 /** Structures being turned together about their common middle. */

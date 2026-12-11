@@ -6,7 +6,7 @@ import { groupFormula } from './group-formula';
 import { givenPairs } from './given-pairs';
 import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
 import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { graphSmiles } from './group-smiles';
+import { graphSmilesOf } from './group-smiles';
 
 import { ligandByAbbr } from './ligands';
 
@@ -90,7 +90,8 @@ export function labelTip(label: string, ext: number[] = [1], group?: string): La
     bonds: withStar.bonds.map((b) => ({ a: at.get(b.a)!, b: at.get(b.b)!, order: b.order })),
   };
   const lig = own ? undefined : ligandByAbbr(text);
-  return { smiles: graphSmiles(reordered), formula, name: own ? undefined : GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
+  // (a ligand bonded side-on, Pd(dba)2, is drawn free beside the rest)
+  return { smiles: graphSmilesOf(reordered), formula, name: own ? undefined : GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
 }
 
 /** Positions (in SMILES atom order, which the molfile keeps) of the * atoms in a SMILES string. */

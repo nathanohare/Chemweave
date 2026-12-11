@@ -409,10 +409,9 @@ function inCorridor(r: Arrow, it: Item, refs: string[], find: (ref: string) => I
  * a SmartArt diagram's)? Such an arrow is never a reaction step or a resonance arrow.
  */
 export function chartArrow(doc: Doc, arrowId: number): boolean {
-  for (const s of doc.shapes.values()) {
-    if (s.frame && (s.energy || s.torsion || s.plate || s.newman || s.diagram) && s.frame.arrows.includes(arrowId)) return true;
-  }
-  return false;
+  // (found once for each state of the drawing, Doc.chartArrowIds: a scheme asks for every arrow,
+  // and a scan of every shape for each would grow as their product; coordinators #797, from #606)
+  return doc.chartArrowIds().has(arrowId);
 }
 
 /** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */

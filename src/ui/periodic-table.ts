@@ -2,6 +2,7 @@
 // empty space for a new atom). It stays open beside the drawing so several can be picked in turn.
 
 import { foldIntoInfo } from './info-tip';
+import { windowOpened } from './window-open';
 import { SYMBOLS, tablePosition } from '../chem/elements';
 
 export class PeriodicTable {
@@ -77,6 +78,8 @@ export class PeriodicTable {
     document.body.append(d);
     this.d = d;
     d.show();
+    // (a window like any other: what sits over the drawing, the welcome card or Start view, is put away)
+    windowOpened(d);
     this.mark();
     find.focus();
   }

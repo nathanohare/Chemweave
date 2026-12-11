@@ -2,6 +2,7 @@
 // from the small corner button on a ribbon group, moved by its title bar, and closed with ×
 // or Escape. Its pin button asks for it to go into the panel on the right instead.
 import { dragPress } from './drag-press';
+import { windowOpened } from './window-open';
 
 export class FloatBox {
   readonly el: HTMLDivElement;
@@ -68,6 +69,7 @@ export class FloatBox {
       y = r.bottom + 6;
     }
     this.place(x, y, w, h);
+    windowOpened(this.el);
     const first = [...this.body.querySelectorAll<HTMLElement>('input, select, button')].find((x) => x.offsetParent !== null);
     first?.focus();
   }

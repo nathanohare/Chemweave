@@ -46,6 +46,11 @@ import { freshBox, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
+import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../chem/ring-views';
+import { stereoAnchor, stereoSense } from '../chem/stereo';
+
+/** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
+export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
 
@@ -230,6 +235,8 @@ function innerHasStereo(inner: Element): boolean {
 export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
   let damaged = false;
+  /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
+  const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
@@ -716,6 +723,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       let display: BondDisplay = 'solid';
       const disp = b.getAttribute('Display');
       let swap = false;
+      let chairWedge: { display: BondDisplay; narrowFirst: boolean } | null = null;
       switch (disp) {
         case 'WedgeBegin': display = 'wedge'; break;
         case 'WedgeEnd': display = 'wedge'; swap = true; break;
@@ -738,7 +746,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // looks of ours that ChemDraw 25 can't keep (it draws the nearest it has): our tag holds them,
       // while ChemDraw's words are still the ones written beside it
       const look = bondLookOf(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === BOND_LOOK_TAG)?.getAttribute('Value'));
-      if (look.display && ord === '1' && disp === (look.display === 'wavyWedge' ? 'Wavy' : 'Dash')) display = look.display;
+      if (look.display && look.display !== 'solid' && ord === '1' && disp === (look.display === 'wavyWedge' ? 'Wavy' : 'Dash')) display = look.display;
+      // (a wedge written only for other programs, for a chair's configuration: plain here, coordinators #388)
+      // (only while the file still has the word written: a wedge another program put there is its own)
+      // (kept as the file's wedge after all, below, if the drawing as read doesn't show that configuration itself: #321 on #1148)
+      else if (look.display === 'solid' && look.as && ord === '1' && disp === look.as) { chairWedge = { display, narrowFirst: !swap }; display = 'solid'; swap = false; }
       let line2: Bond['line2'];
       // (ChemDraw saves a double bond with a dashed second line as its dashed aromatic bond, Order 1.5)
       if (d2 === 'Dash' && (ord === '2' || (ord === '1.5' && look.line2 === 'dash'))) { order = 2; line2 = 'dash'; }
@@ -802,6 +814,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
       const bond = doc.addBond(a1, a2, order, display, extra);
+      if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
       allBondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -1860,6 +1873,85 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const bondOf = (el: Element) => { const r = byFileId.get(el.getAttribute('id') ?? ''); return r?.kind === 'b' ? doc.bonds.get(r.id) : undefined; };
       fragMoreIn(v, f, atomOf, bondOf, zNow);
     }
+    // a wedge written for other programs is drawn plain only where the drawing, as read (its
+    // depths back, or its chair's shape), still shows that configuration: a structure changed in
+    // another program, its depths dropped, keeps the file's wedge, so its stereo is not lost
+    // (#321 on #1148)
+    if (chairWedges.size) {
+      // (each structure once, by any of its atoms)
+      const byFrag = new Map<number, { atoms: Set<number>; want: Map<number, { display: BondDisplay; a1: number }> }>();
+      const home = new Map<number, number>();
+      for (const [id, w] of chairWedges) {
+        const bd = doc.bonds.get(id);
+        if (!bd) continue;
+        let key = home.get(bd.a1);
+        if (key === undefined) {
+          const f = doc.fragmentOf(bd.a1);
+          key = bd.a1;
+          for (const x of f) home.set(x, key);
+          byFrag.set(key, { atoms: f, want: new Map() });
+        }
+        byFrag.get(key)!.want.set(id, { display: w.display, a1: w.narrowFirst ? bd.a1 : bd.a2 });
+      }
+      for (const { atoms, want } of byFrag.values()) {
+        // (a chair whose depths were dropped and that reads as its mirror image on the page gets
+        // the depths its wedges show, so the engine reads what the file shows; where that can't
+        // be done, the file's wedge is drawn; a damaged structure the reading fails on keeps
+        // every wedge)
+        let got: Map<number, { display: BondDisplay; a1: number; a2: number }>;
+        try {
+          got = drawnDepthWedges(doc, atoms);
+          if ([...want].some(([id, w]) => got.get(id)?.display !== w.display || got.get(id)?.a1 !== w.a1)) {
+            depthsFromWedges(doc, atoms, want);
+            got = drawnDepthWedges(doc, atoms);
+          }
+        } catch { got = new Map(); }
+        for (const [id, w] of want) {
+          const g = got.get(id), bd = doc.bonds.get(id)!;
+          if (g && g.display === w.display && g.a1 === w.a1) continue;
+          doc.updateBond(id, { display: w.display, ...(w.a1 === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
+        }
+      }
+    }
+    // a chair whose file carries plain wedges with none of our tags (saved by another program
+    // throughout) and that reads as its mirror image on the page (turned half round): given the
+    // depths its wedges show, the wedges kept as drawn, so the engine reads what the file shows; a
+    // wedge that still disagrees with the shape (changed in another program, the chair's depths
+    // kept) is drawn plain and noted, as the engine reads the shape (#321 on #1148)
+    {
+      const done = new Set<number>();
+      const stereoOf = (x: Bond) => { const sense = stereoSense(x); const at = sense === 'up' || sense === 'down' ? stereoAnchor(doc, x) : null; return at === null ? null : { up: sense === 'up', at }; };
+      let disagrees = false;
+      for (const b of doc.bonds.values()) {
+        if (done.has(b.a1) || !stereoOf(b)) continue;
+        const f = doc.fragmentOf(b.a1);
+        for (const x of f) done.add(x);
+        if (f.size < 6 || !shapedRingIn(doc, f)) continue;
+        const wedges = new Map<number, { display: BondDisplay; up: boolean; at: number }>();
+        for (const id of f) for (const bid of doc.adj.get(id) ?? []) {
+          const x = doc.bonds.get(bid)!, st = wedges.has(bid) ? null : stereoOf(x);
+          if (st) wedges.set(bid, { display: x.display, ...st });
+        }
+        const want = new Map([...wedges].map(([id, w]) => [id, { display: (w.up ? 'wedge' : 'hashWedge') as BondDisplay, a1: w.at }]));
+        // (read with the wedges plain, as the chair's shape alone shows it; then drawn again)
+        for (const id of wedges.keys()) doc.updateBond(id, { display: 'solid' });
+        // (a wedge still at odds with the shape is left plain, so the drawing, the file saved
+        // again and the engine all show the shape's configuration; the maintainer's choice)
+        const plain = new Set<number>();
+        try {
+          depthsFromWedges(doc, f, want);
+          const got = drawnDepthWedges(doc, f);
+          const byCentre = new Map([...got].map(([id, g]) => [g.a1, { id, up: g.display === 'wedge' }]));
+          for (const [id, w] of want) {
+            const h = byCentre.get(w.a1);
+            if (h && drawnHand(doc, w.a1, h.id, h.up) !== drawnHand(doc, w.a1, id, w.display === 'wedge')) plain.add(id);
+          }
+        } catch { /* read as drawn */ }
+        if (plain.size) disagrees = true;
+        for (const [id, w] of wedges) if (!plain.has(id)) doc.updateBond(id, { display: w.display });
+      }
+      if (disagrees) (stats.notes ??= []).push(CHAIR_WEDGE_NOTE);
+    }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)
     for (const [id, frag] of flagHomes) {
@@ -2538,12 +2630,13 @@ function ringFromTag(n: Element, nodeIds: Map<string, number>): number[] | null 
  * wedge, Display2 Dash for a dashed second line, a plain double bond for the others), and used
  * only while those words stand.
  */
-function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge'; line2?: 'dash' | 'bold' | 'hash' } {
+function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge' | 'solid'; as?: string; line2?: 'dash' | 'bold' | 'hash' } {
   if (!json) return {};
   try {
-    const v = JSON.parse(json) as { display?: unknown; line2?: unknown };
+    const v = JSON.parse(json) as { display?: unknown; line2?: unknown; as?: unknown };
     return {
-      ...(v.display === 'hydrogen' || v.display === 'ionic' || v.display === 'wavyWedge' ? { display: v.display } : {}),
+      ...(v.display === 'solid' && typeof v.as === 'string' && /^(Wedge|WedgedHash)(Begin|End)$/.test(v.as) ? { as: v.as } : {}),
+      ...(v.display === 'hydrogen' || v.display === 'ionic' || v.display === 'wavyWedge' || v.display === 'solid' ? { display: v.display } : {}),
       ...(v.line2 === 'dash' || v.line2 === 'bold' || v.line2 === 'hash' ? { line2: v.line2 } : {}),
     };
   } catch { return {}; }
