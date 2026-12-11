@@ -13,6 +13,7 @@ import { addCloseX } from './window-x';
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
+import { isSolventHeading, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
@@ -106,21 +107,16 @@ function cellExplained(text: string, list: boolean, nuclei = false): DocumentFra
 
 /** A table's NMR solvent filter column (an impurity table's), if it has one: a table of shifts with a Solvent column. */
 function solventColumn(t: KbTable): KbColumn | undefined {
-  if (!t.columns.some((c) => c.shift)) return undefined;
-  return t.columns.find((c) => c.filter === true && /^(nmr )?solvent$/i.test(c.label));
+  const shiftCols = t.columns.filter((c) => c.shift);
+  if (!shiftCols.length) return undefined;
+  const multiPerNucleus = shiftCols.filter((c) => c.shift === '1H').length > 1 || shiftCols.filter((c) => c.shift === '13C').length > 1;
+  const perSolvent = multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label));
+  const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
+  const after = t.columns.find((c, i) => i > 0 && isSolCol(c));
+  return after ?? (!perSolvent && t.columns[0] && isSolCol(t.columns[0]) ? t.columns[0] : undefined);
 }
 
-/** The same NMR solvent under another name: "CDCl3", "Chloroform-d", "cdcl3". */
-const SOLVENT_NAMES = [
-  ['cdcl3', 'chloroform-d', 'chloroform'], ['acetone-d6', '(cd3)2co', 'acetone'], ['dmso-d6', '(cd3)2so', 'dmso', 'dimethyl sulfoxide-d6'],
-  ['cd3cn', 'acetonitrile-d3', 'acetonitrile'], ['cd3od', 'methanol-d4', 'methanol'], ['d2o', 'deuterium oxide'], ['c6d6', 'benzene-d6', 'benzene'],
-  ['thf-d8', 'tetrahydrofuran-d8', 'c4d8o'], ['toluene-d8', 'c6d5cd3', 'c7d8'], ['cd2cl2', 'dichloromethane-d2'], ['c5d5n', 'pyridine-d5'],
-];
-export function matchSolvent(values: string[], wanted: string): string | null {
-  const key = (v: string) => { const l = v.trim().toLowerCase(); return SOLVENT_NAMES.find((n) => n.includes(l))?.[0] ?? l; };
-  const w = key(wanted);
-  return values.find((v) => key(v) === w) ?? null;
-}
+export { matchSolvent };
 
 const NMR_SOLVENT_KEY = 'chem-illustrator.kb.nmrSolvent';
 /** Compact rows (one line each, structures behind the name): kept on this computer. */
@@ -881,12 +877,13 @@ export class KnowledgeBaseWindow {
     if (this.findBtn) this.findBtn.hidden = !!t.noSearch;
     if (t.noSearch) this.closeDraw(true);
     // filter lists
-    this.filters.replaceChildren(...t.columns.filter((c) => c.filter).map((c) => {
+    const solCol = solventColumn(t);
+    this.filters.replaceChildren(...t.columns.filter((c) => c.filter || c === solCol).map((c) => {
       const s = el('select', { title: `Show only one ${prettyChem(c.label.toLowerCase())}` });
       s.append(el('option', { value: '', textContent: 'All' }));
       if (c.filter === 'present') s.append(el('option', { value: PRESENT, textContent: `With ${prettyChem(c.label.toLowerCase())}` }));
       else s.append(...filterValues(t, c.key).map((v) => el('option', { value: v, textContent: prettyChem(v, c.key === 'nucleus') })));
-      const solvent = c === solventColumn(t);
+      const solvent = c === solCol;
       s.value = (solvent ? this.filtersFor(t)[c.key] : this.picked[c.key]) ?? '';
       s.addEventListener('change', () => {
         this.picked = { ...this.picked, [c.key]: s.value };

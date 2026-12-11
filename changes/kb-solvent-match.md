@@ -1,0 +1,1 @@
+Fixed: Knowledge Base: the NMR solvent filter matches solvent names written with subscripts (CDCl₃, DMSO-d₆), recognizes columns headed Medium or Solvent (NMR), and shares the same solvent aliases with Check NMR Data (such as MeOD, chloroform, and C₅D₅N).
