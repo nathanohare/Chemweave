@@ -622,8 +622,8 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
         const a = doc.atoms.get(id)!, q = mirrored(id), h = a.hDot;
         const depth = a.depth === undefined ? undefined : -a.depth;
         if (depth !== undefined) deep.push(id);
-        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}),
-          ...(depth !== undefined ? { depth, ...(a.xyz ? { xyz: [q.x, q.y, -depth] as [number, number, number] } : {}) } : {}) });
+        // (no 3-D place, xyz, to turn over: productDrawing leaves it off every atom it copies)
+        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}), ...(depth !== undefined ? { depth } : {}) });
       }
       for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
       if (deep.length) layerByDepth(doc, deep);

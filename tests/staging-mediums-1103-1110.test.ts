@@ -261,6 +261,9 @@ describe('Outside review of the fixes ▸ a hidden figure with nothing picked', 
     const { doc, out } = hidden();
     expect(typeof m.drawnAtomIds).toBe('function');
     expect(m.drawnAtomIds!(doc)).toEqual([out]);
+    // (nor a ChemDraw object hidden in PowerPoint)
+    doc.edit('m', () => doc.updateAtom(out, { ole: { hidden: true } as never }));
+    expect(m.drawnAtomIds!(doc)).toEqual([]);
   });
   it('the text of the hidden figure is not read as a species', async () => {
     const { captionReading } = await import('../src/chem/species');
@@ -289,6 +292,9 @@ describe('Outside review of the fixes ▸ a Newman projection group charged insi
     // (a charge of two: [NH3+2])
     const two = { atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 2 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [[0, 1], [1, 2], [1, 3], [1, 4]].map(([a, b]) => ({ a, b, order: 1 })) };
     expect(atomLabelGraph({ group: m.chargedGroupSmiles!(two, 1, 0) })!.atoms.map((x) => x.charge ?? 0)).toEqual([2]);
+    // (a branched one: the trimethylammonium group, NMe3+, N with four bonds, as above)
+    const tma = { atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 1 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 6, charge: 0 }], bonds: [[0, 1], [1, 2], [1, 3], [1, 4]].map(([a, b]) => ({ a, b, order: 1 })) };
+    expect(atomLabelGraph({ group: m.chargedGroupSmiles!(tma, 1, 0) })!.atoms.map((x) => [x.z, x.charge ?? 0])).toEqual([[7, 1], [6, 0], [6, 0], [6, 0]]);
     // (an uncharged group needs none)
     expect(m.chargedGroupSmiles!({ atoms: atoms.map((a) => ({ ...a, charge: 0 })), bonds }, 1, 0)).toBeUndefined();
   });
@@ -337,5 +343,8 @@ describe('Outside review of the fixes ▸ an RXN file pasted with spaces before 
     const { parseRxn, rxnBlockV3000 } = await import('../src/chem/reaction-io');
     const mol = ['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 1 0 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 END ATOM', 'M  V30 END CTAB', 'M  END', ''].join('\n');
     expect(parseRxn('  ' + rxnBlockV3000({ reactants: [mol], products: [mol], agents: [] }))?.reactants.length).toBe(1);
+    // (and opened as a file)
+    const { readRxnFile } = await import('../src/io/chem-formats');
+    expect(readRxnFile('  ' + rxnBlockV3000({ reactants: [mol], products: [mol], agents: [] }))).toBeTruthy();
   });
 });

@@ -136,10 +136,11 @@ export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts
   heldMemo.set(doc, { version: doc.version, held });
   return held;
 }
-/** Every atom of the drawing but a hidden figure's, which isn't drawn: the structures a command with nothing picked works on (Copy As, Copy SMILES, Export). */
+/** Every atom of the drawing but a hidden figure's or a hidden PowerPoint object's, which isn't drawn: the structures a command with nothing picked works on (Copy As, Copy SMILES, Export). */
 export function drawnAtomIds(doc: Doc): number[] {
+  // (nor a ChemDraw object hidden in PowerPoint, which isn't drawn either)
   const held = figureHeld(doc).hidden.atoms;
-  return [...doc.atoms.keys()].filter((id) => !held.has(id));
+  return [...doc.atoms.values()].filter((a) => !held.has(a.id) && !a.ole?.hidden).map((a) => a.id);
 }
 
 const heldMemo = new WeakMap<Doc, { version: number; held: { hidden: FigureParts; locked: FigureParts } }>();

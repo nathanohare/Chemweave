@@ -323,31 +323,42 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
 }
 
 /**
- * A charged group that groupLabel writes as a condensed formula (NH2+CH3, NH3²⁺), as SMILES from the
- * atom where it joins ([NH2+][CH3]): a label reads a charge only at its end and only as a sign
- * after the H count, so a charge inside the label or of two or more is kept by the SMILES instead
- * (as Contract Label keeps a group). Undefined for a group without a charge, one written by its
- * known name, or one ending in R, which stays the generic group it was.
+ * A charged group that groupLabel writes as a condensed formula (NH2+CH3, NH3²⁺, N+R), as SMILES from
+ * the atom where it joins ([NH2+][CH3]): a label reads a charge only at its end and only as a sign
+ * after the H count, so a charge inside the label, of two or more or behind an R is kept by the
+ * SMILES instead (as Contract Label keeps a group). Undefined for a group without a charge, one
+ * written by its known name, or one with a ring in it, which stays the generic group it was.
  */
 export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string | undefined {
   if (mol.atoms[a].z === 1 || isPhenyl(mol, a, from, nb)) return undefined;
   const atoms = groupAtoms(mol, a, from, nb);
   if (!atoms || KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
+  const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
+  if (!hv.some((x) => mol.atoms[x].charge) || hv.length > 40) return undefined;
+  // (a branched group too, NMe3+ as [N+]([CH3])([CH3])[CH3], with its double and triple bonds, CH=NH2+; one
+  // with a ring or an aromatic bond in it is left to the label, R)
+  const inside = new Set(hv);
+  let edges = 0;
+  for (const x of hv) for (const n of heavy(mol, x, nb, -1)) if (inside.has(n.atom) && x < n.atom) { if (n.order !== 1 && n.order !== 2 && n.order !== 3) return undefined; edges++; }
+  if (edges !== hv.length - 1) return undefined;
   const one = (x: number) => {
-    const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb);
-    return '[' + elementSymbol(mol.atoms[x].z) + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
+    const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb), el = elementSymbol(mol.atoms[x].z);
+    if (!/^[A-Z][a-z]?$/.test(el)) return null;
+    return '[' + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
   };
-  const chain = [a];
-  let prev = from, cur = a;
-  for (let i = 0; i < 3; i++) {
-    const next = heavy(mol, cur, nb, prev);
-    if (!next.length) break;
-    if (next.length > 1 || next[0].order !== 1) return undefined;
-    prev = cur; cur = next[0].atom; chain.push(cur);
-  }
-  if (heavy(mol, cur, nb, prev).length) return undefined;
-  if (!chain.some((x) => mol.atoms[x].charge)) return undefined;
-  return chain.map(one).join('');
+  const walk = (x: number, prev: number): string | null => {
+    const me = one(x);
+    if (me === null) return null;
+    const kids: string[] = [];
+    for (const n of heavy(mol, x, nb, prev)) {
+      if (!inside.has(n.atom)) continue;
+      const k = walk(n.atom, x);
+      if (k === null) return null;
+      kids.push((n.order === 2 ? '=' : n.order === 3 ? '#' : '') + k);
+    }
+    return me + kids.slice(0, -1).map((k) => '(' + k + ')').join('') + (kids.length ? kids[kids.length - 1] : '');
+  };
+  return walk(a, from) ?? undefined;
 }
 
 /** CH2 joined to a benzene ring: written Bn. */
