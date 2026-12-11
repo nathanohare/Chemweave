@@ -131,6 +131,28 @@ function byLevels(levels: readonly number[]): number[] {
   return order;
 }
 
+const MARK = /^[\p{Mn}\p{Me}]$/u;
+
+/**
+ * Combining marks (Hebrew points, Arabic harakat) turned round with right-to-left text put back
+ * after their base letter, so each stays on its own letter when written in this order (UAX #9,
+ * rule L3).
+ */
+function marksAfterBase(order: number[], chars: readonly string[], levels: readonly number[]): number[] {
+  for (let i = 0; i < order.length; i++) {
+    if (levels[order[i]] % 2 !== 1 || !MARK.test(chars[order[i]])) continue;
+    let j = i;
+    while (j < order.length && levels[order[j]] % 2 === 1 && MARK.test(chars[order[j]])) j++;
+    // (the letter they go with comes right after them, turned round: it stood before them)
+    if (j < order.length && levels[order[j]] % 2 === 1 && order[j] < order[j - 1]) {
+      const run = [order[j], ...order.slice(i, j).reverse()];
+      for (let k = 0; k < run.length; k++) order[i + k] = run[k];
+    }
+    i = j;
+  }
+  return order;
+}
+
 // ------------------------------------------------------------------ Arabic letters, joined
 
 /**
@@ -210,8 +232,20 @@ export function shapeArabic(chars: string[], widths: number[]): { chars: string[
   return { chars: out, widths: ws };
 }
 
-/** Brackets and the like, which turn round in right-to-left text. */
-const MIRROR: Record<string, string> = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '«': '»', '»': '«', '‹': '›', '›': '‹' };
+/**
+ * Brackets and the like, which turn round in right-to-left text: pairs from the Unicode Character
+ * Database's BidiMirroring.txt (brackets, guillemets, and the relations whose sense would reverse,
+ * less-than or equal, element of, subset of).
+ */
+const MIRROR: Record<string, string> = (() => {
+  const pairs = [
+    '()', '[]', '{}', '<>', '«»', '‹›', '⁅⁆', '⁽⁾', '₍₎', '〈〉', '⟨⟩', '〈〉', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝', '＜＞',
+    '≤≥', '≦≧', '≨≩', '≪≫', '≮≯', '≰≱', '≲≳', '≶≷', '≺≻', '≼≽', '⊂⊃', '⊄⊅', '⊆⊇', '⊊⊋', '⊏⊐', '⊑⊒', '∈∋', '∉∌', '∊∍', '⊢⊣', '⋖⋗', '⋘⋙', '⋚⋛',
+  ];
+  const m: Record<string, string> = {};
+  for (const [a, b] of pairs.map((p) => [...p])) { m[a] = b; m[b] = a; }
+  return m;
+})();
 
 /**
  * A piece of text in the order its characters are seen, left to right, as a canvas draws it with the
@@ -225,7 +259,7 @@ export function visualText(text: string, widths: number[], rtl = false): { text:
   const shaped = shapeArabic([...text], widths);
   const chars = shaped.chars, ws = shaped.widths;
   const levels = levelsOf(classes(chars), rtl);
-  const order = byLevels(levels);
+  const order = marksAfterBase(byLevels(levels), chars, levels);
   return {
     text: order.map((i) => (levels[i] % 2 === 1 ? MIRROR[chars[i]] ?? chars[i] : chars[i])).join(''),
     widths: order.map((i) => ws[i]),

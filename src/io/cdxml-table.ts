@@ -360,3 +360,22 @@ export function tableGroupOf(g: Element): ({ table: Element } & TableParts) | nu
 export function isTableGroup(g: Element): boolean {
   return tableGroupOf(g) !== null;
 }
+
+/**
+ * The text of a label ChemDraw made from a cell's text: a fragment of one labelled node that
+ * stands for a group (Pd(OAc)2, THF: NodeType Fragment, Nickname and the like); or null for a
+ * structure in the cell. A lone atom of an element (no NodeType, or Element), such as the Na+ of a
+ * salt, and a charged group (a counter-ion such as BF4-, written with its charge) are structures,
+ * kept as such: ChemDraw's labels made from text carry no charge. The reader and the writer (which
+ * keeps a table's XML only while it holds no structure) both go by this. (coordinators #932)
+ */
+export function cellLabelText(frag: Element): Element | null {
+  const nodes = kids(frag).filter((k) => k.nodeName === 'n');
+  if (nodes.length !== 1 || kids(frag).some((k) => k.nodeName === 'b')) return null;
+  const n = nodes[0];
+  const type = n.getAttribute('NodeType');
+  if (type === null || type === 'Element') return null;
+  const charge = Number(n.getAttribute('Charge') ?? 0);
+  if (Number.isFinite(charge) && charge !== 0) return null;
+  return kids(n).find((k) => k.nodeName === 't') ?? null;
+}

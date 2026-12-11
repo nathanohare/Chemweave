@@ -6,6 +6,7 @@
 import { addInfo } from './info-tip';
 import { SYMBOL_GROUPS, codeOf, groupSymbols, searchSymbols, symbolInfo, type SymbolInfo } from '../text/symbols';
 import { dragPress } from './drag-press';
+import { windowOpened } from './window-open';
 
 export interface SymbolTarget {
   /** Type the character where the person is typing; false (with a message shown) when there is nowhere to type it. */
@@ -113,7 +114,7 @@ export class SymbolWindow {
   /** Show the window (it stays open beside the work until closed). */
   open(): void {
     if (!this.d.isConnected) document.body.append(this.d);
-    if (!this.d.open) this.d.show();
+    if (!this.d.open) { this.d.show(); windowOpened(this.d); }
     // the recently used group when there are some, as Word opens on them
     if (!this.search.value && this.group.value === 'recent' && !this.target.recent().length) this.group.value = SYMBOL_GROUPS[0].id;
     this.fill();

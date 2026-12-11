@@ -202,7 +202,7 @@ export const KEYS: [string, RegExp][] = [
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
   ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)')],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
-  ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(]|\\s+\\d|\\s*[–-])', '', notFollowing(WORD_POINT))],
+  ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
   ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|\\d+(?:\\.\\d+)?\\s*%\\s*ee\\b|\\b(?:ee|er|e\\.r\\.)\\s*[=:]', '',
@@ -220,7 +220,7 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
-const PERCENT = rx('(?P<sign>[>≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
+const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -328,9 +328,10 @@ export function parseHrms(text: string): [Values, string, string] {
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[+\\-−]?)?', 'i'), text);
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[•·]?[+\\-−⁺⁻]?[•·]?)?', 'i'), text);
   if (c) {
-    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
+    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);
@@ -549,10 +550,24 @@ export function parseYield(text: string): [Values, string, boolean] {
   return [value, state, /[A-Za-z]{3}/.test(rest)];
 }
 
-export function parseMp(text: string): Values {
-  const m = search(rx('(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[-–—]\\s*\\d+(?:\\.\\d+)?)?)\\s*°?\\s*C?'), text);
+export function parseMp(textIn: string): Values {
+  // (a hyphen or en dash touching the label, "mp-85 °C" or "mp–120–122 °C", is a separator, never a sign;
+  // a true minus sign, "mp−20 °C", is one)
+  // (only the dash right after the label, before the first number; a range whose other end has a sign,
+  // "mp-20 to -15 °C", is below zero at both ends, and its first dash is a sign too)
+  const at = textIn.search(/\d/);
+  const label = /(?:^|[^A-Za-z])(?:m\.?\s?p\.?|melting\s+point)$/i.test(textIn.slice(0, Math.max(0, at - 1)).trim());
+  const signedRange = /^\d+(?:\.\d+)?\s*(?:[-–—]|to)\s*[-−–]\d/.test(textIn.slice(at));
+  // (after a space, "mp –120–122 °C", only before a range: "mp –20 °C" alone is below zero)
+  const spaced = /\s/.test(textIn[at - 2] ?? '');
+  const range = /^\d+(?:\.\d+)?\s*(?:[-–—]|to)\s*\d/.test(textIn.slice(at));
+  const text = at > 1 && '-–'.includes(textIn[at - 1]) && label && !signedRange && (!spaced || range) ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
+  // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
+  // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
+  const m = search(rx('(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
   if (!m) return {};
-  const value: Values = { value: sub(rx('\\s*[-—]\\s*'), '–', m.group('v')!).replaceAll(' – ', '–') };
+  const minus = (sign: string | null | undefined) => (sign ? '−' : '');
+  const value: Values = { value: minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
   const [inside] = paren(lstrip(text.slice(m.end), ' .,;'), 0);
   if (inside && !/\d/.test(inside)) value.solvent = strip(inside);
   return value;
@@ -798,6 +813,18 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const labeled = saysLabeled(into.name, piece), natural: string[] = [], kept: string[] = [];
     if ('hrms' in values) return false;          // (a second HRMS: kept as text)
     let f: string;
+    // (electron ionization with no adduct printed gives the radical cation, M⁺•: an empty adduct would be read as
+    // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)
+    // (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI or negative-ion "EI−")
+    const ion = value.ionization ?? '';
+    // (nor a negative ion said otherwise: "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
+    const signed = (formula ?? '').replace(/[•·]+$/, '').slice(-1);
+    const negative = /(?:^|[^A-Za-z])EI\s*[-−–⁻](?![A-Za-z\d])/.test(ion) || /\b(?:negative|neg\.?)(?![A-Za-z])/i.test(ion) || /(?:^|[^A-Za-z])NI(?![A-Za-z])/.test(ion) || (!!signed && '-−'.includes(signed));
+    // (a negative EI ion printed with its charge, C6F6−, is the radical anion, M⁻•, the electron taken on)
+    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion)) {
+      if (!negative) value.adduct = '[M]+•';
+      else if (signed && '-−'.includes(signed)) value.adduct = '[M]−•';
+    }
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

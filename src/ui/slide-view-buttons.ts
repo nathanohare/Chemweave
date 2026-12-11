@@ -16,3 +16,14 @@ export function showSlideViewButtons(root: ParentNode, view: SlideView): void {
     else if (!b.hasAttribute('role')) b.setAttribute('aria-pressed', on);
   }
 }
+
+/**
+ * Whether the drawing editor's keys and pointer stay off when a slide show ends: off behind
+ * Slide Sorter and Notes Page (they cover the slide), and on a document, sheet or SI project tab
+ * unless a structure is being drawn there (in a cell, a figure or the split's drawing side).
+ */
+export function editorPausedAfterShow(s: { view: SlideView; mode: string; drawing: boolean }): boolean {
+  if (s.drawing) return false;
+  if (s.mode === 'sheet' || s.mode === 'document' || s.mode === 'si') return true;
+  return s.view === 'sorter' || s.view === 'notes';
+}

@@ -65,9 +65,32 @@ export function installPenAndTouch(h: TouchHost): void {
     pan = null;
   };
 
+  // touches taken back from the editor: their lost pointer capture is theirs, not the pen's
+  const takenBack = new Set<number>();
+  el.addEventListener('lostpointercapture', (e) => {
+    if (takenBack.delete(e.pointerId)) take(e);
+  }, true);
+
   // capture phase, so these run before the editor's own listeners on the same element
   el.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'pen') penSeen = true;
+    // (a new press with an id kept from one whose capture was never lost starts afresh)
+    takenBack.delete(e.pointerId);
+    if (e.pointerType === 'pen') {
+      penSeen = true;
+      // a palm already given to the editor as the first touch (before any pen) is taken back as
+      // the pen lands: its press is dropped, and its moves and release no longer reach the editor
+      // to drive the pen's stroke (coordinators #797, from #905)
+      if (given !== null) {
+        const g = given;
+        given = null;
+        h.abandonPress();
+        fingers.set(g.id, g.at);
+        // (the editor had captured the palm: the loss of that capture, when the palm lifts, must
+        // not end the pen's stroke; #797 review)
+        takenBack.add(g.id);
+      }
+      return;
+    }
     if (e.pointerType !== 'touch') return;
     const p = local(e);
     if (!penSeen && fingers.size === 0 && given === null) {
@@ -77,12 +100,16 @@ export function installPenAndTouch(h: TouchHost): void {
     }
     take(e);
     el.setPointerCapture?.(e.pointerId);
+    // (a touch this handles itself: its lost capture, when it lifts, is not the pen's; #797 review)
+    takenBack.add(e.pointerId);
     if (given !== null) {
       // a second finger: the first one's press was the start of a pinch, not a drawing
       const g = given;
       given = null;
       h.abandonPress();
       fingers.set(g.id, g.at);
+      // (its lost capture, when it lifts, is not the end of a later pen stroke either; #797 review)
+      takenBack.add(g.id);
     }
     fingers.set(e.pointerId, p);
     if (fingers.size >= 2) startGesture();

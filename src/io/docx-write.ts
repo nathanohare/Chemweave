@@ -624,8 +624,9 @@ class DocxWriter {
       // numbered lists: a new Word list where our numbers start again
       if (ps.list === 'number' && lists[p].start) listNum = this.newList(`n${ps.scheme ?? ''}`, ps.startAt);
       // an item further in with its own number: the list carries on in a Word list of the same levels that starts that level again from it
-      else if (ps.list === 'number' && !ps.cont && ps.startAt !== undefined && lists[p].n === ps.startAt && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
-        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt });
+      // (and an item that starts its level again at 1, Restart Numbering on a level further in: a start override of 1)
+      else if (ps.list === 'number' && !ps.cont && (ps.startAt !== undefined || ps.restart) && lists[p].n === (ps.startAt ?? 1) && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
+        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt ?? 1 });
       }
       // the number shown here, which an item of a list kept from the file must get from Word too (G2-13)
       this.shownN = ps.list === 'number' && !ps.cont ? lists[p]?.n : undefined;
@@ -1492,8 +1493,8 @@ class DocxWriter {
     return ps.map((p, i) => {
       const key = `n${p.scheme ?? ''}`;
       if (p.list === 'number' && info[i]?.start) cur = this.newList(key, p.startAt);
-      else if (p.list === 'number' && !p.cont && p.startAt !== undefined && info[i]?.n === p.startAt && cur > 0 && this.numKeys[cur - 1] === key) {
-        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt });
+      else if (p.list === 'number' && !p.cont && (p.startAt !== undefined || p.restart) && info[i]?.n === (p.startAt ?? 1) && cur > 0 && this.numKeys[cur - 1] === key) {
+        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt ?? 1 });
       }
       return { num: cur, n: p.list === 'number' && !p.cont ? info[i]?.n : undefined };
     });
@@ -1606,14 +1607,14 @@ class DocxWriter {
       return '';
     }
     const img = this.media(main, bytes, ext);
-    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim());
+    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
   /**
    * An object's part and its picture (`img`, a relationship id) as Word writes them: a VML shape
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
-  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string): string {
+  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
     let n = ++this.oleCount;
     // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
     while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
@@ -1626,8 +1627,11 @@ class DocxWriter {
     this.oleTypes.add(main);
     const pt = (v: number) => Math.round(v * 100) / 100;
     const r = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
+    // (turned and flipped as it was in Word: VML's rotation and flip, ECMA-376 Part 4, 19.1.2.19)
+    const rot = turn.rot && Number.isFinite(turn.rot) ? `;rotation:${pt(turn.rot)}` : '';
+    const flip = turn.flipH || turn.flipV ? `;flip:${[turn.flipH ? 'x' : '', turn.flipV ? 'y' : ''].filter(Boolean).join(' ')}` : '';
     return `<w:r>${r}<w:object xmlns:v="${V_NS}" xmlns:o="${O_NS}" w:dxaOrig="${twips(own.w)}" w:dyaOrig="${twips(own.h)}">${type}` +
-      `<v:shape id="${shape}" type="#_x0000_t75"${alt ? ` alt="${xmlAttr(alt)}"` : ''} style="width:${pt(size.w)}pt;height:${pt(size.h)}pt" o:ole=""><v:imagedata r:id="${img}" o:title=""/></v:shape>` +
+      `<v:shape id="${shape}" type="#_x0000_t75"${alt ? ` alt="${xmlAttr(alt)}"` : ''} style="width:${pt(size.w)}pt;height:${pt(size.h)}pt${rot}${flip}" o:ole=""><v:imagedata r:id="${img}" o:title=""/></v:shape>` +
       `<o:OLEObject Type="Embed" ProgID="${xml(prog)}" ShapeID="${shape}" DrawAspect="${icon ? 'Icon' : 'Content'}" ObjectID="_${1800000000 + n}" r:id="${rel}"/></w:object></w:r>`;
   }
 
@@ -1821,7 +1825,7 @@ class DocxWriter {
       splitParagraphs(runs).forEach((rs, i) => {
         blockTo(ps[i]?.cc, rs.map((r) => r.obj));
         const ppr = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="${JC[ps[i]?.align ?? jc]}"/></w:pPr>`;
-        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => tableRun(r, font, size * k, rs), ps[i]?.cc)}</w:p>`);
+        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, rs)), ps[i]?.cc)}</w:p>`);
       });
       blockTo(undefined);
       return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
@@ -1941,8 +1945,8 @@ class DocxWriter {
           const cps = { ...ps[i], align: ps[i]?.align ?? ca };
           const key = `n${cps.scheme ?? ''}`;
           if (cps.list === 'number' && shownHere[i]?.start) cellList = this.newList(key, cps.startAt);
-          else if (cps.list === 'number' && !cps.cont && cps.startAt !== undefined && shownHere[i]?.n === cps.startAt && cellList > 0 && this.numKeys[cellList - 1] === key) {
-            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt });
+          else if (cps.list === 'number' && !cps.cont && (cps.startAt !== undefined || cps.restart) && shownHere[i]?.n === (cps.startAt ?? 1) && cellList > 0 && this.numKeys[cellList - 1] === key) {
+            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt ?? 1 });
           }
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
           if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);

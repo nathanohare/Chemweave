@@ -23,6 +23,7 @@ import { drawingLabels, drawingStructures, type StructureTools } from './si-impo
 import { linePlain, toLines, type DocObject } from './si-import-read';
 import type { PdfPages } from './si-import-pdf';
 import { guarded, notAfter } from '../regex-behind';
+import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
@@ -47,12 +48,24 @@ export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, ty
 
 /** The spectrum type a header or title names ('' if none). */
 export function typeFromText(text: string): string {
+  // ("1D NOESY" is a 1-D proton experiment: the file-name guess's list, twoD)
   const m = NUCLEUS.exec(text);
   if (m) {
+    // (the first nucleus named wins; "2D NMR" read as one is not deuterium but a 2-D spectrum, and "2d NMR" is compound 2d's)
+    if (plainDigits(m.groups!.mass) === '2' && m.groups!.el === 'D' && twoD(text.slice(m.index))) return '2D NMR';
     const nucleus = `${plainDigits(m.groups!.mass)}${m.groups!.el}`;
     return OWN_TYPES.includes(nucleus) ? nucleus : 'Other NMR';
   }
-  if (TWO_D.test(text)) return '2D NMR';
+  if (TWO_D.test(text)) {
+    if (twoD(text)) return '2D NMR';
+    // (a 1-D experiment of another nucleus named with no "NMR", "19F 1D NOESY": its nucleus; else a proton's)
+    // (the first of the nuclei it names that has a type of its own: "400 MHz 19F 1D NOESY" is 19F, not "400M")
+    for (const m of text.matchAll(/(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z])/g)) {
+      const nucleus = `${plainDigits(m[1])}${m[2]}`;
+      if (OWN_TYPES.includes(nucleus)) return nucleus;
+    }
+    return '1H';
+  }
   if (HPLC.test(text)) return 'HPLC/SFC';
   if (IR.test(text)) return 'IR';
   return '';

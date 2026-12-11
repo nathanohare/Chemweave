@@ -243,7 +243,7 @@ export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.rea
  * have left behind). Text written over or under an arrow after its roles were stored (a step
  * opened from a file, then a reagent typed in) is counted too.
  */
-export function rolesOf(r: Arrow, items: Item[], bond: number): StepRoles {
+export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
   const st = r.step;
   if (!st) return interpretArrow(r, items, bond);
   if (st.manual) return st;
@@ -281,13 +281,79 @@ export function rolesOf(r: Arrow, items: Item[], bond: number): StepRoles {
     const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])].map((ref) => find(ref) ?? ref));
     const added = (refs: string[]) => refs.filter((ref) => !known.has(find(ref) ?? ref));
     const up = added(now.above), down = added(now.below);
-    return up.length || down.length ? { ...out, above: [...out.above, ...up], below: [...out.below, ...down] } : out;
+    // and a starting material or product drawn in line since (a second reactant, "+ B", added to a
+    // step opened from a file; coordinators #796, from #424), with the + signs between them
+    // (none another step reads as its own: in A -> B + C -> D, C is the next step's starting
+    // material, not this step's product; `doc` gives the other arrows, read only when there is
+    // something new in line)
+    const newIn = added(now.reactants), newOut = added(now.products);
+    const theirs = doc && (newIn.length || newOut.length) ? otherStepsSpecies(doc, r.id, items, bond, find) : new Set<Item | string>();
+    // (but a species shared by two steps, the B of A → B → C drawn in later, is this step's too:
+    // one read by another step is still taken when it sits nearest the arrow of all this side's species)
+    const end = (before: boolean) => (before ? r.tail : r.head);
+    const nearest = (refs: string[], before: boolean) => {
+      let best: string | undefined, d = Infinity;
+      for (const ref of refs) {
+        const it = find(ref);
+        if (!it) continue;
+        const e = end(before), dd = Math.hypot((it.box.x1 + it.box.x2) / 2 - e.x, (it.box.y1 + it.box.y2) / 2 - e.y);
+        if (dd < d) { d = dd; best = ref; }
+      }
+      return best;
+    };
+    const mine = (refs: string[], before: boolean) => {
+      const shared = nearest([...(before ? out.reactants : out.products), ...refs], before);
+      return refs.filter((ref) => ref === shared || !theirs.has(find(ref) ?? ref));
+    };
+    const more = mine(newIn, true), after = mine(newOut, false);
+    if (!up.length && !down.length && !more.length && !after.length) return out;
+    // (a + sign next to another step's species, not to one of this step's, stays out too)
+    const kept = [...out.reactants, ...out.products, ...more, ...after].map(find).filter((x): x is Item => !!x);
+    const dropped = [...newIn, ...newOut].filter((ref) => !more.includes(ref) && !after.includes(ref)).map(find).filter((x): x is Item => !!x);
+    // (by the gap between their edges, so a wide species beside a narrow one isn't counted further off)
+    const gap = (p: Item, x: Item) => Math.hypot(Math.max(0, x.box.x1 - p.box.x2, p.box.x1 - x.box.x2), Math.max(0, x.box.y1 - p.box.y2, p.box.y1 - x.box.y2));
+    const near = (p: Item, xs: Item[]) => Math.min(...xs.map((x) => gap(p, x)));
+    const ours = (ref: string) => { const p = find(ref); return !p || !dropped.length || near(p, kept) < near(p, dropped); };
+    const plus = more.length || after.length ? added(now.plusses ?? []).filter(ours) : [];
+    return {
+      ...out,
+      reactants: [...out.reactants, ...more], products: [...out.products, ...after],
+      above: [...out.above, ...up], below: [...out.below, ...down],
+      ...(plus.length ? { plusses: [...(out.plusses ?? []), ...plus] } : {}),
+    };
   }
   const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])]);
   const added = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
   const above = added(now.above), below = added(now.below);
   return above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out;
 }
+
+/**
+ * The starting materials and products the drawing's other reaction steps read as theirs now (their
+ * stored roles less what has moved out of line, or worked out from where things are), as items where found.
+ */
+function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, find: (ref: string) => Item | undefined): Set<Item | string> {
+  // (each arrow's species worked out once for these items, so a drawing's steps read each other in
+  // linear time, not once per arrow per arrow)
+  // (kept while the drawing's arrows are the same objects: an edited arrow is a new one)
+  const arrows = [...doc.arrows.values()];
+  let per = speciesCache.get(items);
+  if (!per || per.doc !== doc || per.arrows.length !== arrows.length || per.arrows.some((a, i) => a !== arrows[i])) {
+    per = { doc, arrows, by: new Map() };
+    for (const a of arrows) {
+      if (!isStepArrow(doc, a)) continue;
+      const st = rolesOf(a, items, bond);
+      // (an arrow not yet a step, one with nothing at one end, claims nothing)
+      if (!isStep(st)) continue;
+      per.by.set(a.id, [...st.reactants, ...st.products].map((ref) => find(ref) ?? ref));
+    }
+    speciesCache.set(items, per);
+  }
+  const out = new Set<Item | string>();
+  for (const [a, refs] of per.by) if (a !== id) for (const x of refs) out.add(x);
+  return out;
+}
+const speciesCache = new WeakMap<Item[], { doc: Doc; arrows: Arrow[]; by: Map<number, (Item | string)[]> }>();
 
 /**
  * Is a thing stacked over (side 1) or under (-1) an arrow's shaft: centred within its length (a
@@ -343,10 +409,9 @@ function inCorridor(r: Arrow, it: Item, refs: string[], find: (ref: string) => I
  * a SmartArt diagram's)? Such an arrow is never a reaction step or a resonance arrow.
  */
 export function chartArrow(doc: Doc, arrowId: number): boolean {
-  for (const s of doc.shapes.values()) {
-    if (s.frame && (s.energy || s.torsion || s.plate || s.newman || s.diagram) && s.frame.arrows.includes(arrowId)) return true;
-  }
-  return false;
+  // (found once for each state of the drawing, Doc.chartArrowIds: a scheme asks for every arrow,
+  // and a scan of every shape for each would grow as their product; coordinators #797, from #606)
+  return doc.chartArrowIds().has(arrowId);
 }
 
 /** A reaction arrow (isReactionArrow) that is not part of a chart drawn in a frame (chartArrow): one that can be a reaction step. */
@@ -357,7 +422,7 @@ export function isStepArrow(doc: Doc, r: Arrow): boolean {
 /** Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above). */
 export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength) });
+  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkRows(all, items, doc.style.bondLength);
   return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }

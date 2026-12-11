@@ -326,6 +326,19 @@ export class Sketcher {
 
   private get L(): number { return this.h.doc.style.bondLength; }
 
+  /** Lock Structures is on and the points come near a structure (an atom within half a bond, a bond within a third). */
+  private touchesLocked(pts: Vec[]): boolean {
+    if (!this.h.locked?.()) return false;
+    const doc = this.h.doc, L = this.L;
+    return pts.some((p) => doc.atomsNear(p, 0.5 * L).length > 0 || doc.bondsNear(p, 0.3 * L).length > 0);
+  }
+
+  /** Said when ink passes through a locked structure instead of changing it. */
+  private passLocked(): void {
+    this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.');
+    this.h.done();
+  }
+
   /** A stroke has been drawn (in drawing units). */
   stroke(pts: Vec[]): void {
     if (pts.length < 2) { this.flush(); return; }
@@ -350,6 +363,10 @@ export class Sketcher {
     }
     this.flush();
     if (k.kind === 'tap') return;
+    // (Lock Structures: ink passes through the structures, so a scribble or a chain over one changes nothing)
+    if (k.kind !== 'loop' && this.touchesLocked(resample(pts, 0.1 * L))) { this.passLocked(); return; }
+    // (and a chain, once its bonds are squared to a bond long at whole 30° steps, would end on or by one: it would join it)
+    if (k.kind === 'line' && this.h.locked?.() && this.touchesLocked(resample(this.squared(k.vertices), 0.1 * L))) { this.passLocked(); return; }
     if (k.kind === 'scribble') this.erase(pts);
     else if (k.kind === 'loop') this.ring(pts, k);
     else this.chain(k.vertices);
@@ -398,6 +415,8 @@ export class Sketcher {
     const sym = readSymbol(strokes);
     if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, B, + or − a little larger.'); return; }
     const b = boxOf(strokes.flat()), c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    // (Lock Structures: a letter or charge written at a structure's atom doesn't change it)
+    if (this.h.locked?.() && nearestAtom(doc, c, 1.2 * L)) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);
       if (!a) { this.h.say('Write + or − beside an atom to charge it.'); return; }
@@ -441,7 +460,11 @@ export class Sketcher {
   private ring(pts: Vec[], k: Extract<StrokeKind, { kind: 'loop' }>): void {
     const doc = this.h.doc, L = this.L;
     // a circle inside a ring: the ring becomes aromatic
-    const inside = k.corners < 3 && !this.h.locked?.() ? ringAround(doc, k.centre, k.radius) : null;
+    const locked = !!this.h.locked?.();
+    const inside = k.corners < 3 ? ringAround(doc, k.centre, k.radius) : null;
+    // (Lock Structures: a circle in a ring passes through it, and a ring drawn near a structure is not
+    // fused to it or merged into its atoms: only a ring clear of every structure is drawn)
+    if (inside && locked) { this.passLocked(); return; }
     if (inside) {
       doc.edit('Aromatic Ring', () => placeRing(doc, inside.map((id) => doc.atoms.get(id)!), { existing: inside, aromatic: true }));
       this.h.done();
@@ -461,7 +484,13 @@ export class Sketcher {
       if (da < 0.3 * L && db < 0.3 * L && (!best || da + db < best.d)) best = { a, b, d: da + db };
     }
     let verts: Vec[];
-    if (best) {
+    if (locked) {
+      verts = freeRing(k.centre, n, L);
+      // (clear of every structure: nothing within the ring, on its edges or under the stroke)
+      const R = Math.max(...verts.map((v) => dist(v, k.centre)));
+      const edges = verts.flatMap((v, i) => resample([v, verts[(i + 1) % n]], 0.1 * L));
+      if (nearby.size || doc.atomsNear(k.centre, R + 0.5 * L).length || this.touchesLocked([...edges, ...r])) { this.passLocked(); return; }
+    } else if (best) {
       const side = (best.b.x - best.a.x) * (k.centre.y - best.a.y) - (best.b.y - best.a.y) * (k.centre.x - best.a.x) >= 0 ? 1 : -1;
       verts = fusedRing(best.a, best.b, n, side);
     } else {
@@ -474,16 +503,33 @@ export class Sketcher {
     this.h.done();
   }
 
+  /** Where a chain drawn on the empty page puts its atoms: each bond a bond long, at a whole 30° step (as chain() does). */
+  private squared(v: Vec[]): Vec[] {
+    const L = this.L, out: Vec[] = [v[0]];
+    for (let i = 1; i < v.length; i++) {
+      const ang = Math.round(angleOf(sub(v[i], v[i - 1])) / (30 * DEG)) * 30 * DEG;
+      out.push(add(out[i - 1], fromAngle(ang, L)));
+    }
+    return out;
+  }
+
   private chain(v: Vec[]): void {
     const doc = this.h.doc;
     let last: number | null = null;
+    // (the atoms this chain made: under Lock Structures the chain may still close on them)
+    const made = new Set<number>();
+    let stopped = false;
     doc.edit('Sketch Bonds', () => {
       const L0 = this.L;
-      let cur: Atom = atomAt(doc, v[0], 0.35 * L0) ?? doc.addAtom(v[0].x, v[0].y, 6);
+      const start = atomAt(doc, v[0], 0.35 * L0);
+      let cur: Atom = start ?? doc.addAtom(v[0].x, v[0].y, 6);
+      if (!start) made.add(cur.id);
       for (let i = 1; i < v.length; i++) {
         const L = bondLength(doc, cur);
         // ending on an atom: join it (along a bond already there: one order higher)
         const end = atomAt(doc, v[i], 0.35 * L, new Set([cur.id]));
+        // (Lock Structures: ending on an atom of a locked structure would join it; only the chain's own may be)
+        if (end && this.h.locked?.() && !made.has(end.id)) { stopped = true; break; }
         if (end) {
           const ex = doc.bondBetween(cur.id, end.id);
           if (ex) { doc.updateBond(ex.id, { order: Math.min(3, Math.floor(ex.order) + 1), display: 'solid' }); straightenAt(doc, ex.id); }
@@ -500,10 +546,17 @@ export class Sketcher {
           if (diff > Math.PI) diff = 2 * Math.PI - diff;
           ang = diff < 35 * DEG ? auto : Math.round(ang / (15 * DEG)) * 15 * DEG;
         } else ang = Math.round(ang / (30 * DEG)) * 30 * DEG;
-        cur = bondTo(doc, cur, add(cur, fromAngle(ang, L)));
+        const to = add(cur, fromAngle(ang, L));
+        // (Lock Structures: a bond would never end on or by a locked atom, which bondTo would join; the chain stops there)
+        if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id && !made.has(a.id))) { stopped = true; break; }
+        cur = bondTo(doc, cur, to);
+        made.add(cur.id);
       }
+      // (a chain stopped by Lock Structures is refused whole: nothing of it is kept, and nothing to undo)
+      if (stopped) { doc.abandon(); return; }
       last = cur.id;
     });
+    if (stopped) { this.passLocked(); return; }
     if (last !== null) this.h.setHot(last);
     this.h.done();
   }

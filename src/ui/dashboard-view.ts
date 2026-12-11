@@ -6,9 +6,8 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, groupSeries,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, tileChartData,
 } from '../sheet/dashboard';
-import { chartData } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
@@ -215,7 +214,7 @@ export class DashboardView {
     c.className = 'dash-pickable';
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr * z, 0, 0, dpr * z, 0, 0);
-    const dataOf = (rowsOut: Map<Sheet, Set<number>>) => groupSeries(chartData(wb, wb.sheet, chart, rowsOut), chart.kind, t.group);
+    const dataOf = (rowsOut: Map<Sheet, Set<number>>) => tileChartData(wb, chart, t.group, rowsOut);
     // the tile's own pick isn't a filter on it: it is drawn lit over the rest of what it shows
     const shown = t.pick?.length ? dataOf(unionMasks(mask, chartPickMask(wb, this.dashboard!, undefined, t.id))) : undefined;
     this.drawn.set(c, { tile: t.id, hits: drawChart(ctx, chart, dataOf(mask), chart.w, chart.h, shown) });

@@ -3,7 +3,7 @@
 // picked (Apply) or every slide (Apply to All), and the header, footer, date and page numbers of
 // notes pages and handouts. Saved as PowerPoint's own date, number and footer placeholders.
 
-import { DATE_FORMATS, dateText, defaultNotesHF, showsDate, showsFooter, footerText, showsNumber, type DateFormat, type LayoutId, type Master, type Deck, type NotesHF, type SlideHF } from '../deck/deck';
+import { DATE_FORMATS, dateText, slideDate, defaultNotesHF, showsDate, showsFooter, footerText, showsNumber, type DateFormat, type LayoutId, type Master, type Deck, type NotesHF, type SlideHF } from '../deck/deck';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
 
@@ -99,7 +99,9 @@ export function editHeaderFooter(m: Master, slide: { layout: LayoutId; hf?: Slid
     // slide's hidden number, date and footer would otherwise come back unticked and turn off on Apply to All)
     const plain: Master = { ...m, numberTitleSlides: true };
     delete plain.footerOffTitle;
-    const sd = dateBlock('hf-date', date || showsDate(plain, slide.layout, slide.hf), m.dateFormat, m.dateFixed);
+    // (the slide's own date, from an earlier Apply, else the master's)
+    const own = slideDate(m, slide.hf);
+    const sd = dateBlock('hf-date', date || showsDate(plain, slide.layout, slide.hf), own.dateFormat, own.dateFixed);
     const num = check('Slide number', number || showsNumber(plain, slide.layout, slide.hf), 'The slide\'s number at the bottom right');
     const foot = check('Footer', showsFooter(plain, slide.layout, slide.hf), 'Text centered at the bottom');
     const footText = textBox(footerText(m, slide.hf), 'e.g. Example Lab · Example University');
