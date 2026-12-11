@@ -39,6 +39,12 @@ describe('Check Data', () => {
     expect(c.peaks.map((p) => p.value)).toEqual([25.9, 18.3, -5.3]);
   });
 
+  it('reads an en dash or a full-width minus where a shift starts as a minus, and keeps ranges', () => {
+    const [h, c] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40\u20137.28 (m, 5H), \u20130.05 (s, 6H), \uFF0D0.10 (s, 3H); 13C NMR (101 MHz, CDCl3) δ \u20134.2, 18.3, \u20135.3.');
+    expect(h.peaks.map((p) => p.value)).toEqual([7.34, -0.05, -0.1]);
+    expect(c.peaks.map((p) => p.value)).toEqual([-4.2, 18.3, -5.3]);
+  });
+
   it('reads ranges, broad and apparent multiplets', () => {
     const [h] = parsePeakLists('1H NMR (500 MHz, DMSO-d6) δ 7.40–7.28 (m, 5H), 5.10 (br s, 1H), 2.50 (app t, J = 7.0 Hz, 2H), 1.95 (quint, J = 7.0 Hz, 2H)');
     expect(h.solvent).toBe('DMSO-d6');
