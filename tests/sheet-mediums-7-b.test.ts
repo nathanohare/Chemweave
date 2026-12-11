@@ -297,6 +297,22 @@ describe('Excel files (coordinators #562)', () => {
     expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
   });
 
+  it('notes in our copy that a substructure filter went to Excel with its mark, and reads the note back', async () => {
+    const f = await saved(substructureBook(false));
+    expect(strFromU8(f['customXml/item1.xml'])).toContain('&quot;filterMarked&quot;:true');
+    // (a filter on values alone gets no note)
+    const plain = new Workbook(['Sheet1']);
+    plain.build(() => ['Name', 'a', 'b'].forEach((v, r) => plain.sheet.setInput(r, 0, v)));
+    plain.edit('filter', () => plain.sheet.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 0 }, conditions: { 0: { kind: 'values', allowed: ['a'] } } }));
+    expect(strFromU8((await saved(plain))['customXml/item1.xml'])).not.toContain('filterMarked');
+    // read back: with the note, a substructure column Excel no longer has was cleared there; the
+    // same file without the note (saved before the mark) keeps it
+    edit(f, 'xl/worksheets/sheet1.xml', beforeMark);
+    expect(Object.keys((await reopen(f)).book.sheet.filter?.conditions ?? {})).toEqual([]);
+    f['customXml/item1.xml'] = strToU8(unnoted(strFromU8(f['customXml/item1.xml'])));
+    expect((await reopen(f)).book.sheet.filter?.conditions[0]?.kind).toBe('substructure');
+  });
+
   it('a number or date typed on the drop-down list sheet in Excel shows as the cell does', async () => {
     const wb = new Workbook(['Sheet1']);
     const items = Array.from({ length: 60 }, (_, i) => `Reagent number ${i + 1}`).join(', ');

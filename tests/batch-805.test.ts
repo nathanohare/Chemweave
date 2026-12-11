@@ -321,7 +321,7 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     const s = got.book.sheets[0];
     expect(s.cell(0, 16383)?.input).toBe('1');
     expect(s.cell(199, 0)).toBeUndefined();
-    expect(got.warnings.join(' ')).toMatch(/2,000,000 cells in all/);
+    expect(got.warnings.join(' ')).toMatch(/values the file repeats are read up to 2,000,000 cells in all/);
   }, 60000);
   it('empty text cells repeated across the columns use none of the budget', () => {
     const blank = '<table:table-row><table:table-cell office:value-type="string" table:number-columns-repeated="16384"><text:p></text:p></table:table-cell></table:table-row>';
@@ -339,6 +339,8 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     const w = readOds(ods(looks + tail, auto)).warnings.join(' ');
     expect(w).toMatch(/cells with formatting only were left out/);
     expect(w).not.toMatch(/of values/);
+    // (formatting alone has a budget of its own, apart from the values')
+    expect(w).toMatch(/formatting alone that the file repeats is read up to 2,000,000 cells in all, besides the cells with values/);
     expect(w).not.toMatch(/Heights or hiding/);
   }, 60000);
   it('says rows with formatting only were left out in those words, not as rows of values', () => {

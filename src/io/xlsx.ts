@@ -2547,7 +2547,11 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
           if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);
-        } else { pivots.push(got); foreignPivots.push(got); if (mine) pivotWas.set(got, { s, id: mine.id }); }
+        } else {
+          pivots.push(got); foreignPivots.push(got);
+          // (its old id, which its PivotCharts point at, is not given to another PivotTable read here)
+          if (mine) { pivotWas.set(got, { s, id: mine.id }); seenPivotId(mine.id); }
+        }
       }
       if (pivots.length) s.setPivots(pivots);
 

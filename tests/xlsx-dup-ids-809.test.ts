@@ -81,6 +81,39 @@ describe('a PivotChart beside a PivotTable whose id is repeated in a saved file'
   });
 });
 
+describe('a PivotChart of a PivotTable changed in Excel', () => {
+  it('follows that PivotTable, not one added in Excel that would take its old id', async () => {
+    const wb = new Workbook(['Runs', 'One', 'Chart', 'Three']);
+    const [s, one, chart, three] = wb.sheets;
+    // (the saved id is a few past the next new one, so a new id given while reading (one for each
+    // PivotTable read, then one for each kept as Excel's) could be it)
+    const n = newPivotId();
+    const pt = (id: number, name: string): PivotTable => ({
+      id, name, source: '=Runs!$A$1:$B$4', at: { row: 0, col: 6 },
+      rows: ['Group'], cols: [], values: [{ field: 'Value', fn: 'sum' }], filters: [], hidden: {},
+      layout: 'compact', subtotals: true, grandRows: true, grandCols: true,
+    });
+    wb.edit('data', () => [['Group', 'Value'], ['x', 1], ['y', 2], ['x', 3]].forEach((row, r) => row.forEach((v, c) => s.setInput(r, c, String(v)))));
+    wb.edit('pivot', () => { writePivot(one, pt(n + 4, 'Changed')); writePivot(three, pt(n + 9, 'Added')); });
+    wb.edit('chart', () => chart.setCharts([{ ...chartFromRange(one, one.pivots[0].last!, 'column'), id: 70, pivot: n + 4 }]));
+    const files = unzipSync(await writeXlsx(wb, pictures));
+    // in Excel: the first PivotTable's grand totals for columns turned off (changed there), and the
+    // other one renamed, so it reads as one made in Excel, with no id of ours
+    const parts = Object.keys(files).filter((k) => /pivotTables\/pivotTable\d+\.xml$/.test(k));
+    for (const k of parts) {
+      const x = strFromU8(files[k]);
+      if (x.includes('name="Changed"')) files[k] = strToU8(x.replace(/colGrandTotals="[^"]*"/, '').replace('name="Changed"', 'name="Changed" colGrandTotals="0"'));
+      else files[k] = strToU8(x.replace('name="Added"', 'name="Added in Excel"'));
+    }
+    const { book: back } = await readXlsx(zipSync(files));
+    const changed = back.sheets[1].pivots[0], added = back.sheets[3].pivots[0];
+    expect(changed.grandRows).toBe(false);
+    expect(added.name).toBe('Added in Excel');
+    expect(added.id).not.toBe(changed.id);
+    expect(back.sheets[2].charts[0].pivot).toBe(changed.id);
+  });
+});
+
 describe('other ids repeated in a saved file (batch #809 review)', () => {
   const filled = (names: string[]) => {
     const wb = new Workbook(names);

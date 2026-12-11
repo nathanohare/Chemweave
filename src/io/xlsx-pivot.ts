@@ -273,7 +273,14 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
   // and so is its row above the report, so a refresh clears and lays only the report's own rows)
   const filters = pages.map((p) => names[Number(p.getAttribute('fld'))]).filter((n): n is string => typeof n === 'string');
   const nf = filters.length;
-  const at = { row: Math.max(0, R.r1 - (nf ? nf + 1 : 0)), col: R.c1 };
+  // (the filter area's rows: the location's rowPageCount, when the filters are wrapped into
+  // columns in Excel, else one a filter; then a blank row above the report, ECMA-376 Part 1,
+  // 18.10.1.49. A location with no room above for them, in a damaged file, starts the report at its
+  // own top, so nothing above it is cleared)
+  const pageRows = Number(loc!.getAttribute('rowPageCount'));
+  const fr = Number.isInteger(pageRows) && pageRows >= 1 && pageRows <= nf ? pageRows : nf;
+  const top = R.r1 - (fr ? fr + 1 : 0);
+  const at = { row: top >= 0 ? top : R.r1, col: R.c1 };
   const pt: PivotTable = {
     id: newPivotId(), name: t.getAttribute('name') ?? 'PivotTable1', source, at,
     // (a field number past the cache's fields, in a damaged file, is left out)
