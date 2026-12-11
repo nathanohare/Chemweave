@@ -1,1 +1,2 @@
 Fixed: Paste in a document of a picture the same size as the picture copied there last pastes the new picture, instead of putting the old one back.
+Fixed: Saving an SI project recovered after a crash, when the program had no record of its file as it was, asks first (Save As, Replace It or Cancel) instead of saving over changes that may have been made there since, and AutoSave waits for that answer.

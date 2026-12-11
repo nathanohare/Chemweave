@@ -130,7 +130,7 @@ import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
 import { AutoSaveClock } from './keep/autosave';
-import { sameStamp, holderText } from './keep/shared';
+import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
@@ -11534,6 +11534,11 @@ interface SiFileState {
   discarded: boolean;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /**
+   * Recovered with no stamp of the file it saves to (the copy was set aside before one was taken):
+   * the file may have changed since, so the first save asks, as for a file changed elsewhere.
+   */
+  stampUnknown?: boolean;
   /** A note of unsaved changes that could not be written, tried again after `ms` (noteSiSource). */
   noteRetry?: { ms: number; timer: number | null };
   /** Its tab (or the window) closed: nothing more is tried for it on a timer. */
@@ -11640,7 +11645,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     await (await siFiles()).discard(w).catch(() => {});
     return null;
   }
-  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false };
+  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(opts.recovered && file && !opts.stamp) };
   // what opening changed (the Spectra section added) is part of what the file holds, unless it has unsaved changes already
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
@@ -11842,13 +11847,15 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && !to) {
       const now = await stampOf({ kind: 'path', path: file });
-      if (st.stamp && now && !sameStamp(st.stamp, now)) {
+      // (a recovered project with no stamp of its file: it may have changed since, so asked once, as for a change seen)
+      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now), unknown = seen === 'unknown';
+      if (seen) {
         if (how === 'autosaved') {
-          if (!st.autoPaused) flash(`${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since these changes were recovered, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
           st.autoPaused = true;
           return false;
         }
-        const pick = await askChoice('SI Project Changed Elsewhere', `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since these changes were recovered. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
           { value: 'copy', label: 'Save As…', primary: true },
           { value: 'replace', label: 'Replace It' },
           { value: 'cancel', label: 'Cancel' },
@@ -11868,6 +11875,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
       return false;
     }
     st.autoPaused = false;
+    st.stampUnknown = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
     st.counter.saved = changes;
     st.notedDirty = st.counter.dirty;
