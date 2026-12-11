@@ -94,6 +94,8 @@ export interface LibCollection {
   kind: CollectionKind;
   parent?: string;
   modified: number;
+  /** A collection brought in from Zotero: the Zotero library it came from (users/123, groups/45). */
+  zotero?: string;
 }
 
 export interface LibraryData {
@@ -203,6 +205,7 @@ function cleanCollection(raw: unknown, now = Date.now()): LibCollection | null {
   if (!str(c.id) || !name) return null;
   const out: LibCollection = { id: str(c.id), name, kind: c.kind === 'compounds' ? 'compounds' : 'references', modified: num(c.modified, now) };
   if (str(c.parent)) out.parent = str(c.parent);
+  if (str(c.zotero)) out.zotero = str(c.zotero);
   return out;
 }
 
