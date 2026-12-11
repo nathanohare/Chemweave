@@ -127,3 +127,36 @@ describe('Chem4Word CML of a hapto complex', () => {
     expect(back.atoms.filter((a) => a.z === 6)).toHaveLength(10);
   });
 });
+
+describe('CDXML saved in place: ChemDraw objects kept with the drawing after Undo', () => {
+  const FILE = '<?xml version="1.0"?><CDXML><page><fragment id="9"><n id="1" p="100 100"/><n id="2" p="120 100"/><b id="3" B="1" E="2"/></fragment></page></CDXML>';
+  it('takes a pasted bracketed group out of the file again when the paste is undone after a save', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const { adoptSaved } = await import('../src/io/document-file');
+    const { doc } = readCdxml(FILE);
+    const [a1] = [...doc.atoms.keys()];
+    doc.edit('Paste', () => doc.addKept([{ xml: '<bracketedgroup id="7" BracketedObjectIDs="5"/>', refs: { 5: `a${a1}` } }]));
+    const saved = writeCdxml(doc);
+    expect(saved.match(/<bracketedgroup/g)).toHaveLength(1);
+    adoptSaved(doc, saved);
+    doc.undo();
+    expect(doc.kept).toHaveLength(0);
+    expect(writeCdxml(doc)).not.toMatch(/<bracketedgroup/);
+  });
+
+  it('writes a kept group left out while its atom was gone once Undo brings the atom back', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const { adoptSaved } = await import('../src/io/document-file');
+    const { doc } = readCdxml(FILE);
+    const [a1] = [...doc.atoms.keys()];
+    doc.edit('Paste', () => doc.addKept([{ xml: '<bracketedgroup id="7" BracketedObjectIDs="5"/>', refs: { 5: `a${a1}` } }]));
+    doc.edit('Delete', () => doc.removeAtom(a1));
+    const saved = writeCdxml(doc);
+    expect(saved).not.toMatch(/<bracketedgroup/);
+    adoptSaved(doc, saved);
+    doc.undo();
+    expect(writeCdxml(doc).match(/<bracketedgroup/g)).toHaveLength(1);
+  });
+});
