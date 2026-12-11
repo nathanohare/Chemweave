@@ -107,7 +107,7 @@ export function counterOf(folder: SiFolder): ChangeCounter | null {
 /** The note for files renamed as an SI project was opened (a name Windows keeps for a device). */
 export function renamedNote(renamed: readonly string[]): string {
   const shown = renamed.slice(0, 3).join(', ') + (renamed.length > 3 ? ` and ${renamed.length - 3} more` : '');
-  return `${renamed.length === 1 ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows keeps for devices, so ${renamed.length === 1 ? 'it was' : 'they were'} renamed: ${shown}. Saving keeps the new ${renamed.length === 1 ? 'name' : 'names'}.`;
+  return `${renamed.length === 1 ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows keeps for devices, so ${renamed.length === 1 ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${renamed.length === 1 ? 'it' : 'them'} by the old name won't find ${renamed.length === 1 ? 'it' : 'them'}, and saving keeps the new ${renamed.length === 1 ? 'name' : 'names'}.`;
 }
 
 export interface SiWorking {

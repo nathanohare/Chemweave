@@ -60,8 +60,9 @@ export function wholePath(p: string): string {
   return (/^[A-Za-z]:$/.test(base) ? base + sep : joinPath(base, '')) + whole;
 }
 
-/** Whether a file path is on another computer: a server's share, written with two slashes or two backslashes first. */
-export const networkPath = (p: string): boolean => /^[\\/]{2}/.test(p);
+/** Whether a file path is, or may be, on another computer: a server's share, written with two slashes or two
+ *  backslashes first (also \\?\UNC\ and \\.\), or a Windows NT path (\??\UNC\), with any spaces before it. */
+export const networkPath = (p: string): boolean => /^\s*(?:[\\/]{2}|[\\/]\?\?[\\/])/.test(p);
 
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */
 export async function followLink(link: string): Promise<void> {
@@ -81,7 +82,7 @@ export async function followLink(link: string): Promise<void> {
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
     // asks this one to sign in to it: the person says yes first, before anything is read, here too
     const network = networkPath(path);
-    if (network && !window.confirm(`Open ${path}?\n\nIt is on another computer on the network. Only open files from computers you trust.`)) return;
+    if (network && !window.confirm(`Open ${path}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`)) return;
     if (host.openHere && await host.openHere(path).catch(() => false)) return;
     if (!isTauri()) { window.open(/^file:/i.test(link) ? link : `file:///${path.replace(/\\/g, '/')}`, '_blank', 'noopener'); return; }
     // a file could be a program: the person says yes first, as Word asks (once, for a network path)

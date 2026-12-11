@@ -8,8 +8,8 @@ import { renamedNote } from '../src/si/packed';
 
 describe('SI project files renamed on opening', () => {
   it('names each renamed file, and how many more past three', () => {
-    expect(renamedNote(['sections/aux.cdxml → sections/_aux.cdxml'])).toBe('A file in this project has a name Windows keeps for devices, so it was renamed: sections/aux.cdxml → sections/_aux.cdxml. Saving keeps the new name.');
+    expect(renamedNote(['sections/aux.cdxml → sections/_aux.cdxml'])).toBe('A file in this project has a name Windows keeps for devices, so it was renamed: sections/aux.cdxml → sections/_aux.cdxml. Anything in the project that names it by the old name won\'t find it, and saving keeps the new name.');
     const four = ['a/NUL → a/_NUL', 'CON → _CON', 'b/com1.md → b/_com1.md', 'lpt1 → _lpt1'];
-    expect(renamedNote(four)).toBe('4 files in this project have names Windows keeps for devices, so they were renamed: a/NUL → a/_NUL, CON → _CON, b/com1.md → b/_com1.md and 1 more. Saving keeps the new names.');
+    expect(renamedNote(four)).toBe('4 files in this project have names Windows keeps for devices, so they were renamed: a/NUL → a/_NUL, CON → _CON, b/com1.md → b/_com1.md and 1 more. Anything in the project that names them by the old name won\'t find them, and saving keeps the new names.');
   });
 });

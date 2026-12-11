@@ -140,7 +140,9 @@ pub(crate) fn unpack_renaming(file: &Path, into: &Path, rename_devices: bool) ->
     let mut total: u64 = 0;
     let mut buf = vec![0u8; 1 << 20];
     // (the zip's own names, so a renamed file never takes the name of another in it)
-    let names: std::collections::HashSet<String> = zip.file_names().map(|n| n.trim_end_matches('/').to_string()).collect();
+    // (in lower case: Windows tells names apart without it, so "_AUX.cdxml" takes "_aux.cdxml" there)
+    let names: std::collections::HashSet<String> = zip.file_names().filter_map(|n| n.ok()).map(|n| n.trim_end_matches('/').to_lowercase()).collect();
+    let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
         // (a name that would leave the folder, "../x" or "/etc/x", is left out)
@@ -152,12 +154,12 @@ pub(crate) fn unpack_renaming(file: &Path, into: &Path, rename_devices: bool) ->
         // there, and another while that name is taken, so it is kept, under a name that can be made)
         let rel = match device_safe(&rel).filter(|_| rename_devices) {
             Some(mut safe) => {
-                while into.join(&safe).exists() || names.contains(&safe.to_string_lossy().replace('\\', "/")) {
+                while into.join(&safe).exists() || names.contains(&safe.to_string_lossy().replace('\\', "/").to_lowercase()) {
                     let name = safe.file_name().map(|n| format!("_{}", n.to_string_lossy())).unwrap_or_default();
                     safe.set_file_name(name);
                 }
                 let note = format!("{} → {}", rel.to_string_lossy().replace('\\', "/"), safe.to_string_lossy().replace('\\', "/"));
-                if !entry.is_dir() && !renamed.contains(&note) {
+                if !entry.is_dir() && noted.insert(note.clone()) {
                     renamed.push(note);
                 }
                 safe

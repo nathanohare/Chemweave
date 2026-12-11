@@ -10,6 +10,13 @@ describe('Check NMR Data ▸ an imported impurity table with solvents among its 
     const json = JSON.stringify([{ id: 'user-1', title: 'Example impurities', columns: [{ key: 'name', label: 'Impurity' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ name: 'Acetone', h: '2.09' }, { name: 'Example B', h: '1.96' }, { name: 'Example C', h: '3.28' }] }]);
     expect(importedPeaks(json, 'Acetone-d6', '1H').map((x) => x.shift)).toEqual([2.09, 1.96, 3.28]);
   });
+
+  it('still takes a first column that holds only solvents as the solvent column', () => {
+    // (CHCl3 in CDCl3 7.26 and DMSO-d5 in DMSO-d6 2.50: H. E. Gottlieb, V. Kotlyar, A. Nudelman,
+    // J. Org. Chem. 1997, 62, 7512-7515, Table 1)
+    const json = JSON.stringify([{ id: 'user-2', title: 'Example residual peaks', columns: [{ key: 'sol', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ sol: 'CDCl3', h: '7.26' }, { sol: 'DMSO-d6', h: '2.50' }] }]);
+    expect(importedPeaks(json, 'DMSO-d6', '1H').map((x) => x.shift)).toEqual([2.5]);
+  });
 });
 
 describe('Assistant ▸ a proposed CXSMILES with parts a drawing leaves out', () => {

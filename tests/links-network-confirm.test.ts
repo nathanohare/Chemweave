@@ -42,6 +42,9 @@ describe('following a link to a file on another computer', () => {
   it('tells network paths apart', () => {
     expect(networkPath('//server/share/x')).toBe(true);
     expect(networkPath('\\\\server\\share\\x')).toBe(true);
+    expect(networkPath('\\\\?\\UNC\\server\\share\\x')).toBe(true);
+    expect(networkPath('\\??\\UNC\\server\\share\\x')).toBe(true);
+    expect(networkPath(' \\\\server\\share\\x')).toBe(true);
     expect(networkPath('C:/x')).toBe(false);
     expect(networkPath('/home/x')).toBe(false);
   });

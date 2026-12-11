@@ -11593,8 +11593,9 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
-    // (files Windows can't make under their own names were kept under another, and saving keeps them so)
-    if (w.renamed?.length) flash(renamedNote(w.renamed), 12000);
+    // (files Windows can't make under their own names were kept under another, and saving keeps them
+    // so: a problem shown on the project's page, which stays, not a passing message)
+    if (w.renamed?.length) project.warnings.push(renamedNote(w.renamed));
     if (!project.readOnly) {
       const me = await invoke<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
       await project.acquireLock(me.user || 'Chemweave', me.host);

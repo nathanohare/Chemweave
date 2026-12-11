@@ -59,6 +59,8 @@ function namesOf(solvent: string): string[] {
   return [solvent.trim()];
 }
 /** Whether a column's label names one of the solvents (a column of one solvent's shifts). */
+/** Whether a cell names a solvent (any of them). */
+const anySolvent = (v: Cell | undefined) => typeof v === 'string' && Object.values(SOLVENT_NAMES).some((names) => names.some((n) => squash(n) === squash(v)));
 const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
 
 // (a range's two ends, "7.40−7.28", not a negative second shift)
@@ -98,8 +100,9 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // solvents, or when it has two or more of this nucleus (one per solvent, by names not known here)
     // and no column of solvents for its rows
     const perSolvent = shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
-    // (not the name column: a row for acetone, THF or toluene as an impurity names no solvent)
-    const solventCol = t.columns.find((c, k) => k > 0 && t.rows.some((r) => sameSolvent(r[c.key])));
+    // (the first column, where the compounds' names are, is a column of solvents only when it holds
+    // nothing else: a row for acetone, THF or toluene as an impurity among others names no solvent)
+    const solventCol = t.columns.find((c, k) => t.rows.some((r) => sameSolvent(r[c.key])) && (k > 0 || t.rows.every((r) => r[c.key] === null || r[c.key] === undefined || r[c.key] === '' || anySolvent(r[c.key]))));
     if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;
