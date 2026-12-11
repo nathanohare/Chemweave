@@ -327,6 +327,8 @@ export interface PptxOptions {
    * A ChemDraw object from the file read goes back as one either way.
    */
   chemdrawObjects?: boolean;
+  /** Told what the saved file can't keep as it is here (CDX coordinate clamping), each note once. */
+  notes?: string[];
 }
 
 export interface DeckData {
@@ -1379,7 +1381,7 @@ class Writer {
       // (hidden with a hidden object, as the object is)
       out.push(picXml(id, `Highlight ${id - 1}`, hpng, hsvg, hp.box, null, htags, undefined, undefined, undefined, { hidden: was?.hidden }));
     }
-    const cdx = prog ? chemdrawCdxOf(cdxml) : null;
+    const cdx = prog ? chemdrawCdxOf(cdxml, this.opts.notes) : null;
     // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags; `part` holds a hidden object's
     // parts shown, so a hidden object's picture holds the whole object it shows)
     const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(part), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
@@ -2339,9 +2341,12 @@ function oleCdxHash(bin: Uint8Array): string {
 }
 
 /** A drawing's CDXML as CDX, ChemDraw's own format, for a ChemDraw object; null when it can't be written. */
-function chemdrawCdxOf(cdxml: string): Uint8Array | null {
+function chemdrawCdxOf(cdxml: string, notes?: string[]): Uint8Array | null {
+  const told: string[] = [];
   try {
-    return cdxmlToCdx(cdxml);
+    const out = cdxmlToCdx(cdxml, told);
+    if (notes) for (const n of told) if (!notes.includes(n)) notes.push(n);
+    return out;
   } catch {
     return null;
   }

@@ -94,7 +94,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'])
     ...(deps.fonts ? { fonts: deps.fonts } : {}),
     ...(deps.smiles ? { smiles: (contents: Contents, style: DocStyle) => deps.smiles!(structureDoc(contents, style)) } : {}),
     // structures as ChemDraw objects (Settings ▸ General)
-    cdx: (contents, style) => cdxmlToCdx(writeCdxml(structureDoc(contents, style), { name: 'Document drawing.cdxml', textMeasure: deps.cdxMeasure, cdx: true })),
+    cdx: (contents, style, notes) => cdxmlToCdx(writeCdxml(structureDoc(contents, style), { name: 'Document drawing.cdxml', textMeasure: deps.cdxMeasure, cdx: true }), notes),
     get chemdrawObjects() { return deps.chemdraw(); },
   };
 }

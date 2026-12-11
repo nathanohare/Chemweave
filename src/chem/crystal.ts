@@ -7,7 +7,7 @@
 //   occupancy, disorder part).
 // * `grow(structure)`: the molecules: every atom reached from the asymmetric unit through bonds,
 //   also to atoms of symmetry-related copies (a molecule on an inversion centre is completed),
-//   each copy once. Bonds come from the covalent radii (Cordero et al. 2008) + 0.45 Å; atoms of two
+//   each copy once. Bonds come from the covalent radii ("Covalent radii revisited", Dalton Trans. 2008, 2832; DOI: 10.1039/b801115j) + 0.45 Å; atoms of two
 //   different disorder parts (1 and 2) are never bonded.
 // * `crystalTable(block)`: the crystal data and structure refinement table, in the order journals
 //   use: rows (label, value) in chemistry text marks (*italic*, _{sub}, ^{sup}); rows with no value
@@ -73,7 +73,7 @@ export function eigSym3(m: M3): { w: V3; v: M3 } {
 
 // ---------------------------------------------------------------- the structure
 
-/** Covalent radii in Å (Cordero et al., Dalton Trans. 2008, 2832; sp3 C). */
+/** Covalent radii in Å ("Covalent radii revisited", Dalton Trans. 2008, 2832; DOI: 10.1039/b801115j; sp3 C). */
 export const COVALENT: Record<string, number> = {
   H: 0.31, He: 0.28, Li: 1.28, Be: 0.96, B: 0.84, C: 0.76, N: 0.71, O: 0.66, F: 0.57, Ne: 0.58, Na: 1.66, Mg: 1.41, Al: 1.21, Si: 1.11, P: 1.07, S: 1.05,
   Cl: 1.02, Ar: 1.06, K: 2.03, Ca: 1.76, Sc: 1.70, Ti: 1.60, V: 1.53, Cr: 1.39, Mn: 1.39, Fe: 1.32, Co: 1.26, Ni: 1.24, Cu: 1.32, Zn: 1.22, Ga: 1.22,

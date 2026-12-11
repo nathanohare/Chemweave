@@ -322,6 +322,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0, ...(damaged ? { damaged: true } : {}) };
   // (bonds of an order this program has none for, 2.5 to 6: shown as the nearest, said once)
   let highOrders = 0;
+  // (element lists, which a drawing holds as plain text labels: said once on opening)
+  let elementLists = 0;
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
@@ -486,6 +488,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
+  // carbons inheriting ShowTerminalCarbonLabels or ShowNonTerminalCarbonLabels from their fragment, page or document
+  const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
+  const inheritedYes = (el: Element, attr: string): boolean => {
+    for (let p: Element | null = cellOrig.get(el) ?? el; p; p = p.parentElement) {
+      const v = p.getAttribute(attr);
+      if (v === 'yes') return true;
+      if (v === 'no') return false;
+    }
+    return false;
+  };
   /** Circles drawn inside structures: ring circles when they sit in the middle of an aromatic ring. */
   const pendingCircles: { x: number; y: number; oval: () => void }[] = [];
 
@@ -543,6 +555,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
       // read as plain atoms, which they aren't quite: said so in the read's warnings
       if (type === 'LinkNode') skip(`${type} node`);
+      if (type === 'ElementList' || type === 'ElementListNickname' || n.hasAttribute('ElementList')) elementLists++;
       if (type === 'ExternalConnectionPoint') {
         // a point of attachment drawn on its own (the wavy line ending a substituent)
         const attachColor = color(n);
@@ -637,6 +650,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (atomNumber) extra.atomNumber = atomNumber;
       if (n.getAttribute('ShowAtomNumber') === 'yes') extra.showNumber = true;
       const atom = doc.addAtom(x, y, z, extra);
+      if (!extra.showCarbon && z === 6) {
+        const terminal = inheritedYes(n, 'ShowTerminalCarbonLabels');
+        const nonTerminal = inheritedYes(n, 'ShowNonTerminalCarbonLabels');
+        if (terminal || nonTerminal) pendingCarbonShow.push({ atom, terminal, nonTerminal });
+      }
       from('a', id, n);
       const turnTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === TURN_MORPH_TAG)?.getAttribute('Value');
       if (turnTag) turnMorphTags.push([id, turnTag]);
@@ -1836,12 +1854,18 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (movedVariable) (stats.notes ??= []).push(`${movedVariable === 1 ? 'A variable attachment is' : `${movedVariable} variable attachments are`} shown at the middle of ${movedVariable === 1 ? 'its atoms' : 'their atoms'}, which is where this program keeps ${movedVariable === 1 ? 'it' : 'them'}; the file has ${movedVariable === 1 ? 'it' : 'them'} somewhere else.`);
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
     if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
+    if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
     for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
       // (the bonds' sum without the radical's electrons, which the rule takes off by itself)
       const label = statedHLabel(atom.z, nh, doc.valenceSum(atom.id) - radicalElectrons(atom.radical), atom.charge, atom.radical);
       if (label) atom.label = label;
+    }
+    for (const { atom, terminal, nonTerminal } of pendingCarbonShow) {
+      if (atom.z !== 6 || atom.label !== null || atom.showCarbon) continue;
+      const deg = doc.degree(atom.id);
+      if ((terminal && (deg === 1 || (!atom.bare && deg === 0))) || (nonTerminal && deg >= 2)) atom.showCarbon = true;
     }
     // this program's settings that ChemDraw has no place for, with what they name found again by id
     const refIn: RefIn = (fileId) => byFileId.get(fileId);

@@ -396,8 +396,14 @@ export const plainByChoice = (text: string): boolean => [...text].some((ch) => !
 export const symbolFontShown = (text: string, symbolFont: boolean): boolean =>
   symbolFont ? [...text].every((ch) => TO_SYMBOL.has(ch)) && symbolOnlyByChoice(text) : plainByChoice(text);
 
-/** Can this character be saved for ChemDraw (directly, or through the Symbol font)? */
-export const savableChar = (ch: string): boolean => plainFontChar(ch) || TO_SYMBOL.has(ch);
+/** Compatibility characters whose two-character plain-font form ChemDraw can save and show. */
+const PLAIN_EQUIV: Record<string, string> = { '\u2103': '°C', '\u2109': '°F' };
+
+/** Replace compatibility characters (℃, ℉) with their ChemDraw-savable plain-font forms (°C, °F). */
+export const chemDrawSafeText = (text: string): string => (/[\u2103\u2109]/.test(text) ? text.replace(/[\u2103\u2109]/g, (ch) => PLAIN_EQUIV[ch]) : text);
+
+/** Can this character be saved for ChemDraw (directly, through its plain-font equivalent, or through the Symbol font)? */
+export const savableChar = (ch: string): boolean => plainFontChar(ch) || TO_SYMBOL.has(ch) || ch in PLAIN_EQUIV;
 
 /**
  * Split text for saving: characters an ordinary font can't hold but the Symbol font can
@@ -405,7 +411,7 @@ export const savableChar = (ch: string): boolean => plainFontChar(ch) || TO_SYMB
  */
 export function toSymbolPieces(text: string, symbolFont?: boolean): { text: string; symbol: boolean }[] {
   const out: { text: string; symbol: boolean }[] = [];
-  for (const ch of text) {
+  for (const ch of chemDrawSafeText(text)) {
     // (a run read from ChemDraw's Symbol font keeps signs such as • in it, though Arial has them too;
     // one read from an ordinary font keeps its − there)
     const sym = symbolFont !== false && (symbolFont || !plainFontChar(ch)) && TO_SYMBOL.has(ch);

@@ -358,7 +358,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, molNoteSentences, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -3691,7 +3691,7 @@ const nmrPanel = new NmrPanel({
   copyPicture: (png) => navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })]),
   placePicture: (png) => placePicture(png, 'image/png', null),
   importedTables: () => getText(keepStore(), KB_IMPORTED_KEY).catch(() => null),
-  saveSpectra: (molblock, entries) => saveSpectraToLibrary(molblock, entries),
+  saveSpectra: (molblock, entries, notes) => saveSpectraToLibrary(molblock, entries, notes),
   savedReports: async (molblock) => {
     const [w] = await weighMolfiles([molblock]);
     if (!w) return [];
@@ -3703,7 +3703,7 @@ const nmrPanel = new NmrPanel({
 });
 
 /** NMR ▸ Save to Library: adds the structure to the Compound Library if needed and keeps the peak reports with it. */
-async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum, 'id' | 'saved'>[]): Promise<void> {
+async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum, 'id' | 'saved'>[], notes: string[] = []): Promise<void> {
   const lib = await useLibrary();
   const [w] = await weighMolfiles([molblock]);
   if (!w) { flash('This structure could not be read for the Compound Library.'); return; }
@@ -3726,7 +3726,8 @@ async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum,
   });
   if (!id) { flash('This structure could not be added to the Compound Library.'); return; }
   const what = entries.length > 1 ? 'predicted and measured spectra' : 'predicted spectrum';
-  flash(kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`, 5000,
+  const extra = notes.length ? ` ${notes.join(' ')}` : '';
+  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, notes.length ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([id]) });
 }
 let namesReady = false;
@@ -6005,11 +6006,11 @@ const sheetFiles: SheetFileDeps = {
   rowHeights: (s) => sheetMode?.view.autoHeights(s) ?? new Map(),
   // structures as ChemDraw objects (Settings ▸ General): ChemDraw's data, and an EMF to show until opened
   // (the EMF with any photos in it, as for Word and PowerPoint objects: coordinators #866)
-  chemdraw: async (s, style) => {
+  chemdraw: async (s, style, notes) => {
     const d = structureDoc(s.contents, style);
     const pic = recordPicture(d, FIGURE_MARGIN);
     if (!pic) return null;
-    const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText }));
+    const cdx = cdxmlToCdx(writeCdxml(d, { name: 'Sheet structure.cdxml', textMeasure: measureText }), notes);
     return { cdx, emf: await pictureEmfWithPictures(pic).catch(() => pictureEmf(pic)), w: pic.box.x2 - pic.box.x1, h: pic.box.y2 - pic.box.y1 };
   },
   readChemdraw: (cdx, style) => docRead.chemdraw!(cdx, style),
@@ -8434,7 +8435,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
   // (the library keeps the molfile written for files, labels and stereo flags and all; the engine's is
   // only weighed. Which chiral flag goes with which structure is worked out once for the drawing.)
   const owners = flagOwners(d);
-  const kept = parts.map((p) => saltMolfile(d, p, true, owners));
+  const kept = parts.map((p) => { const ms: MolNoteSource[] = []; const mb = saltMolfile(d, p, true, owners, ms); return { mb, src: ms[0] }; });
   // each drawing is taken now, with its molfile: `d` may show another drawing by the time the weights come back
   const drawn = parts.map((p) => {
     const atoms = new Set(p.atoms);
@@ -8452,7 +8453,7 @@ async function structuresFor(d: Doc, given: { atoms: number[]; label?: string }[
     const r = w[i];
     if (!r) return;
     const generic = named[i] || r.smiles.includes('*');
-    out.push({ molfile: kept[i], smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}) });
+    out.push({ molfile: kept[i].mb, smiles: r.smiles, formula: generic ? '' : r.formula, mw: generic ? 0 : r.mw, drawing: drawn[i], ...(p.label ? { label: p.label } : {}), ...(kept[i].src ? { molSource: kept[i].src } : {}) });
   });
   return out;
 }
@@ -8693,7 +8694,9 @@ async function addToCompoundLibrary(): Promise<void> {
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
-  flash(r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`, 5000,
+  const molNotes = molNoteSentences(got.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
+  const extra = molNotes.length ? ` ${molNotes.join(' ')}` : '';
+  flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
 }
 
@@ -8814,7 +8817,7 @@ const INDEX_KEY = 'library/file-index.json';
 /** How files found in a folder are read: with the app's own readers, ChemDraw objects in Word files read as structures. */
 const folderReaders: FileReaders = {
   document: async (bytes, name) => (await (await import('./io/doc-files')).readDocumentFile(bytes, name, { ...docRead, convertChemDraw: true, keepBibliography: undefined })).doc,
-  sheet: async (bytes, name) => (await (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles)).book,
+  sheet: async (bytes, name, query) => (await (await import('./io/sheet-files')).readSheetFile(bytes, name, sheetFiles, query)).book,
   slides: async (bytes) => (await import('./io/pptx-read')).readPptx(bytes).slides.map((s) => s.contents),
 };
 
@@ -8837,7 +8840,7 @@ const findHost = {
   },
   deps: {
     read: (path) => readPath(path),
-    found: (bytes, path) => foundInFile(bytes, path, folderReaders),
+    found: (bytes, path, query) => foundInFile(bytes, path, folderReaders, query),
     smiles: async (mbs) => (await weighMolfiles(mbs)).map((r) => r?.smiles ?? null),
     contains: async (q, smiles) => (await chem.substructure(q, smiles)).results,
   },
@@ -11358,8 +11361,9 @@ function loadSiMode(): Promise<SiMode> {
         const m = structureMolfile(c, siStyleNow());
         if (!m.molblock) return m;
         const d = structureDoc(c, siStyleNow());
+        const notes: string[] = [];
         // (its text boxes too: a counterion typed as text, BF4−, is part of the compound)
-        return { molblock: drawingMolfileToKeep(d) };
+        return { molblock: drawingMolfileToKeep(d, notes), ...(notes.length ? { notes } : {}) };
       },
       pictureOf: (mol) => {
         const d = keptMolfileDoc(mol, siStyleNow());
@@ -17966,7 +17970,11 @@ async function runAnalysis(force: boolean): Promise<void> {
   if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
-  nmrPanel.attach(panel, results.map((r, i) => (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map })));
+  nmrPanel.attach(panel, results.map((r, i) => {
+    if (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial) return null;
+    const notes = molNoteSentences([exports[i]], { v3000: false });
+    return { molblock: exports[i].molblock, map: exports[i].map, ...(notes.length ? { notes } : {}) };
+  }));
   // the NMR section goes where its row is in the order
   for (const frag of panel.querySelectorAll<HTMLElement>(':scope > .frag')) {
     const slot = frag.querySelector('.an-nmr-slot'), nmr = frag.querySelector(':scope > details.nmr');

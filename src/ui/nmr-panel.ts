@@ -332,7 +332,7 @@ export function siText(rows: NmrRow[], solvent: string, mhz = 400): string {
   return `¹H NMR (${mhz} MHz, ${sol}) δ ${merged.map((h) => `${h.v.toFixed(2)} (${h.m ? `${h.m}, ` : ''}${h.n}H)`).join(', ')}; ¹³C NMR (${c} MHz, ${sol}) δ ${cs.map((v) => v.toFixed(1)).join(', ')}${x}.`;
 }
 
-interface Item { molblock: string; map: number[] }
+interface Item { molblock: string; map: number[]; notes?: string[] }
 
 /** Check Data for one structure: the pasted text, and the result per nucleus. */
 /**
@@ -418,7 +418,7 @@ export interface NmrHost {
   /** Puts a PNG picture on the drawing; optional. */
   placePicture?(png: Uint8Array): void;
   /** Keeps peak reports with the structure in the Compound Library; optional. */
-  saveSpectra?(molblock: string, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[]): Promise<void>;
+  saveSpectra?(molblock: string, entries: { kind: 'predicted' | 'measured'; text: string; solvent: string; quality?: string }[], notes?: string[]): Promise<void>;
   /** The measured peak reports kept with the structure in the Compound Library, newest first; optional. */
   savedReports?(molblock: string): Promise<string[]>;
   /** Opens Settings ▸ NMR Prediction (the Spectrum window's gear); optional. */
@@ -775,7 +775,7 @@ export class NmrPanel {
     ];
     const st = this.checkState(i, false);
     if (st?.text.trim()) entries.push({ kind: 'measured', text: st.text.trim(), solvent: parsePeakLists(st.text).find((l) => l.solvent)?.solvent ?? '' });
-    await this.host.saveSpectra(item.molblock, entries);
+    await this.host.saveSpectra(item.molblock, entries, item.notes);
   }
 
   /** Fills the paste box with the newest measured report saved with this compound. */

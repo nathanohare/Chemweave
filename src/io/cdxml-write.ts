@@ -19,7 +19,7 @@ import { kids, descendants, wellFormed, withoutDoctype } from './xml';
 import { CD_OBJECTS, type CdObject } from './chemdraw-objects';
 import { withoutCdxOnly } from './cdx';
 import { arialWidth } from '../text-metrics';
-import { toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
+import { chemDrawSafeText, toSymbolPieces, isSymbolFont, faceFromStyle } from '../richtext';
 import { readMark } from '../chem/label-marks';
 import { layoutText, SINGLE } from '../text/layout';
 import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
@@ -1165,7 +1165,7 @@ class CdxmlWriter {
     const font = keepFont && (keptName === undefined || keptName === want.toLowerCase() || (!a.font && isSymbolFont(keptName))) ? keepFont : this.fontId(want);
     for (const r of runs) {
       const s = this.el('s', { font, size: f2(size).replace(/\.00$/, ''), color: color ?? '0', face: (faceOf(r) ?? 0) | italicUnder | (bold ? 1 : 0) });
-      s.textContent = r.text;
+      s.textContent = chemDrawSafeText(r.text);
       t.appendChild(s);
     }
     n.appendChild(t);
@@ -1645,7 +1645,7 @@ class CdxmlWriter {
   /**
    * What names an element by id (a reaction step's lists, a represent, a calculated property, a
    * bracketed group, any object's SupersededBy) follows elements whose ids were changed (old id →
-   * new). This program's own tags that hold ids in their JSON are not changed here.
+   * new), including this program's own objecttags that hold ids.
    */
   private renameRefs(renamed: Map<string, string>): void {
     const swap = (e: Element, name: string) => {
@@ -1660,6 +1660,13 @@ class CdxmlWriter {
       else if (e.nodeName === 'represent') swap(e, 'object');
       else if (e.nodeName === 'chemicalproperty') { swap(e, 'BasisObjects'); swap(e, 'ChemicalPropertyDisplayID'); }
       else if (e.nodeName === 'bracketedgroup') swap(e, 'BracketedObjectIDs');
+      else if (e.nodeName === 'objecttag') {
+        const tagName = e.getAttribute('Name'), tagVal = e.getAttribute('Value');
+        if (tagName && tagVal !== null) {
+          const next = renameOwnTagValue(tagName, tagVal, renamed);
+          if (next !== null) e.setAttribute('Value', next);
+        }
+      }
     }
   }
 
@@ -2487,11 +2494,11 @@ class CdxmlWriter {
     // any order)
     // (both in grid order; where either can't be, both as listed, as before: never one of each)
     const la = kids(a).filter((k) => k.nodeName === 'page'), lb = kids(b).filter((k) => k.nodeName === 'page');
-    const ga = pagesInGridOrder(la), gb = ga && pagesInGridOrder(lb);
-    const [pa, pb] = ga && gb ? [ga, gb] : [la, lb];
-    if (pa.length !== pb.length) return;
-    pb.forEach((page, i) => {
-      const old = pa[i];
+    const ga = pagesByGridPlace(la), gb = ga && pagesByGridPlace(lb);
+    const pairs: [Element, Element][] = ga && gb
+      ? [...gb].flatMap(([place, page]) => { const old = ga.get(place); return old ? [[old, page] as [Element, Element]] : []; })
+      : la.length === lb.length ? la.map((old, i) => [old, lb[i]]) : [];
+    for (const [old, page] of pairs) {
       const keepId = (to: Element, from: Element | undefined) => { const id = from?.getAttribute('id'); if (id) to.setAttribute('id', id); };
       keepId(page, old);
       // what ChemDraw copies onto each cell from the document (page size, header, footer) is kept
@@ -2523,7 +2530,7 @@ class CdxmlWriter {
           else if (k === 'LineWidth') bd.removeAttribute(k);
         }
       }
-    });
+    }
   }
 
   private tableElement(s: Shape, t: NonNullable<Shape['table']>, outerId: string): Element {
@@ -3594,11 +3601,97 @@ function faceOf(r: TextRun): number | null {
 }
 
 /**
+ * Remaps element ids inside this program's own objecttags (JSON or space-separated id lists) when
+ * element ids are reused (renameRefs). Returns the updated tag Value, or null when nothing changed.
+ */
+export function renameOwnTagValue(name: string, value: string, renamed: ReadonlyMap<string, string>): string | null {
+  if (!renamed.size) return null;
+  const mapId = (x: unknown): [unknown, boolean] => {
+    const key = typeof x === 'string' || typeof x === 'number' ? String(x) : null;
+    if (key === null || !renamed.has(key)) return [x, false];
+    return [renamed.get(key)!, true];
+  };
+  const mapList = (arr: unknown): boolean => {
+    if (!Array.isArray(arr)) return false;
+    let hit = false;
+    for (let i = 0; i < arr.length; i++) { const [v, ok] = mapId(arr[i]); if (ok) { arr[i] = v; hit = true; } }
+    return hit;
+  };
+  if (name === INSIDE_TAG) {
+    const list = value.trim().split(/\s+/).filter(Boolean);
+    return list.some((x) => renamed.has(x)) ? list.map((x) => renamed.get(x) ?? x).join(' ') : null;
+  }
+  if (![ATTACH_TAG, RING_TAG, GLUE_TAG, PIN_TAG, MORPH_TAG, TURN_MORPH_TAG, MORE_TAG].includes(name)) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return null; }
+  let hit = false;
+  if (name === RING_TAG) {
+    if (Array.isArray(parsed)) {
+      hit = mapList(parsed);
+    } else if (parsed && typeof parsed === 'object') {
+      const v = parsed as Record<string, unknown>;
+      if (mapList(v.ring)) hit = true;
+      const seen = v.seen as Record<string, unknown> | undefined;
+      if (seen && typeof seen === 'object' && typeof seen.attachments === 'string') {
+        const list = seen.attachments.trim().split(/\s+/).filter(Boolean);
+        if (list.some((x) => renamed.has(x))) { seen.attachments = list.map((x) => renamed.get(x) ?? x).join(' '); hit = true; }
+      }
+    }
+  } else if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const v = parsed as Record<string, unknown>;
+    if (name === ATTACH_TAG) {
+      if (v.on !== undefined) { const [n, ok] = mapId(v.on); if (ok) { v.on = n; hit = true; } }
+    } else if (name === GLUE_TAG) {
+      for (const k of ['from', 'to']) {
+        const g = v[k] as Record<string, unknown> | undefined;
+        if (g && typeof g === 'object' && g.shape !== undefined) { const [n, ok] = mapId(g.shape); if (ok) { g.shape = n; hit = true; } }
+      }
+    } else if (name === PIN_TAG) {
+      for (const k of ['tail', 'head']) {
+        const p = v[k] as Record<string, unknown> | undefined;
+        if (p && typeof p === 'object' && mapList(p.ref)) hit = true;
+      }
+    } else if (name === MORPH_TAG || name === TURN_MORPH_TAG) {
+      for (const k of ['pairs', 'shifts']) if (Array.isArray(v[k])) for (const e of v[k] as unknown[]) if (mapList(e)) hit = true;
+      if (Array.isArray(v.slides)) for (const e of v.slides as unknown[]) if (Array.isArray(e)) for (const side of e) if (mapList(side)) hit = true;
+    } else if (name === MORE_TAG) {
+      if (v.reagentFor !== undefined) { const [n, ok] = mapId(v.reagentFor); if (ok) { v.reagentFor = n; hit = true; } }
+      const p = v.pin as Record<string, unknown> | undefined;
+      if (p && typeof p === 'object' && mapList(p.ref)) hit = true;
+      const fm = v.frame as Record<string, unknown> | undefined;
+      if (fm && typeof fm === 'object') for (const k of ['atoms', 'captions', 'arrows', 'shapes']) if (mapList(fm[k])) hit = true;
+      if (Array.isArray(v.depth)) {
+        for (const e of v.depth as unknown[]) {
+          if (!Array.isArray(e)) continue;
+          const [n, ok] = mapId(e[1]);
+          if (ok) { e[1] = n; hit = true; }
+          if (typeof e[2] === 'string') {
+            const at = e[2].indexOf(':');
+            if (at >= 0) {
+              const ids = e[2].slice(at + 1).split(',').filter(Boolean);
+              if (ids.some((x) => renamed.has(x))) { e[2] = `${e[2].slice(0, at + 1)}${ids.map((x) => renamed.get(x) ?? x).sort().join(',')}`; hit = true; }
+            }
+          }
+        }
+      }
+      if (Array.isArray(v.z)) {
+        for (const e of v.z as unknown[]) {
+          if (!Array.isArray(e)) continue;
+          const [n, ok] = mapId(e[1]);
+          if (ok) { e[1] = n; hit = true; }
+        }
+      }
+    }
+  }
+  return hit ? JSON.stringify(parsed) : null;
+}
+
+/**
  * A ChemDraw table's cell pages in the order of their places, row by row, as gridOf puts them when
  * the table is read (each cell's box read as the reader reads it, cellPageBox); null when a cell
  * has no box, two share a place or they don't make a grid.
  */
-function pagesInGridOrder(pages: Element[]): Element[] | null {
+function pagesByGridPlace(pages: Element[]): Map<string, Element> | null {
   const of = new Map<ReadCell, Element>();
   for (const p of pages) {
     const bb = cellPageBox(p);
@@ -3607,8 +3700,13 @@ function pagesInGridOrder(pages: Element[]): Element[] | null {
     of.set({ x1, y1, x2, y2, cell: { runs: [] }, borders: { left: 0, top: 0, bottom: 0, right: 0 } }, p);
   }
   const grid = gridOf([...of.keys()]);
-  const out = grid ? grid.rows.flat().map((c) => of.get(c)).filter((p): p is Element => !!p) : [];
-  return out.length === pages.length ? out : null;
+  if (!grid) return null;
+  const out = new Map<string, Element>();
+  grid.rows.forEach((row, r) => row.forEach((c, k) => {
+    const p = of.get(c);
+    if (p) out.set(`${r},${k}`, p);
+  }));
+  return out.size === pages.length ? out : null;
 }
 
 function nums(v: string | null): number[] {

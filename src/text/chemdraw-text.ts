@@ -8,7 +8,7 @@
 
 import type { ParaStyle, TextRun } from '../model';
 import type { BreakKind, SectionBreak } from '../document/document';
-import { applyStyle, normalizeRuns, plainText, replaceRange, styleOf, symbolFontShown } from '../richtext';
+import { applyStyle, chemDrawSafeText, normalizeRuns, plainText, replaceRange, styleOf, symbolFontShown } from '../richtext';
 import { linkSpans } from '../links';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, listMarkers, paraCount, paraRange, splitParagraphs, storedParas } from './paragraphs';
@@ -79,16 +79,19 @@ export function markerPrefix(p: ParaStyle, marker: string | null): string {
  * ChemDraw can't hold).
  */
 export function runsForChemDraw(c: { runs: TextRun[]; paras?: ParaStyle[]; lineSpacing?: number }): { runs: TextRun[]; tag: TextTag | null } {
-  const text = plainText(c.runs);
+  const safeRuns = c.runs.some((r) => /[\u2103\u2109]/.test(r.text))
+    ? c.runs.map((r) => ({ ...r, text: chemDrawSafeText(r.text) }))
+    : c.runs;
+  const text = plainText(safeRuns);
   const paras = fitParas(c.paras, paraCount(text));
   const stored = storedParas(paras);
   const spacing = c.lineSpacing && c.lineSpacing !== 1 ? c.lineSpacing : undefined;
-  const linked = c.runs.some((r) => r.link);
-  const looked = c.runs.some((r) => lookOf(r));
-  if (!stored && !spacing && !linked && !looked) return { runs: c.runs, tag: null };
+  const linked = safeRuns.some((r) => r.link);
+  const looked = safeRuns.some((r) => lookOf(r));
+  if (!stored && !spacing && !linked && !looked) return { runs: safeRuns, tag: null };
   const markers = listMarkers(paras);
   const out: TextRun[] = [];
-  splitParagraphs(c.runs).forEach((pr, i) => {
+  splitParagraphs(safeRuns).forEach((pr, i) => {
     if (i > 0) out.push({ ...(out[out.length - 1] ? styleOf(out[out.length - 1]) : {}), text: '\n' });
     const prefix = markerPrefix(paras[i], markers[i]);
     if (prefix) {

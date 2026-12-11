@@ -137,7 +137,7 @@ export interface SiModeHost {
   /** A molfile as a drawing (null when it can't be read). */
   contentsOf(molfile: string): Contents | null;
   /** A drawing as one molfile, or why it can't be. */
-  molfileOf(c: Contents): { molblock: string | null; problem?: string };
+  molfileOf(c: Contents): { molblock: string | null; problem?: string; notes?: string[] };
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
   /** Formula and masses, with a flag for isotope labels omitted from the formula. */
@@ -7657,7 +7657,8 @@ export class SiMode {
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
+        let saved = false;
+        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); saved = true; }).then(() => { if (saved && m.notes?.length) this.host.flash(m.notes.join(' '), 8000); });
       });
     });
   }
@@ -7808,13 +7809,17 @@ export class SiMode {
     const got = await this.clipboard(e);
     if (!got) return;
     let molblock: string | null = null;
+    let molNotes: string[] = [];
     if (got.kind === 'drawing') {
       const m = this.host.molfileOf(got.doc.contents());
       if (!m.molblock) { this.host.flash(m.problem ?? 'The copied drawing could not be read as one structure.', 6000); return; }
       molblock = m.molblock;
+      molNotes = m.notes ?? [];
     } else if (got.kind === 'text' && got.text.includes('M  END')) {
       const contents = this.host.contentsOf(got.text);
-      molblock = contents ? this.host.molfileOf(contents).molblock : null;
+      const m = contents ? this.host.molfileOf(contents) : null;
+      molblock = m?.molblock ?? null;
+      molNotes = m?.notes ?? [];
     }
     if (!molblock) { this.host.flash('The clipboard has no structure. Copy one in ChemDraw or Chemweave first, then paste.', 6000); return; }
     if (p.hasStructure(c)) {
@@ -7823,7 +7828,9 @@ export class SiMode {
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = molblock;
-    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); });
+    let saved = false;
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); saved = true; });
+    if (saved && molNotes.length) this.host.flash(molNotes.join(' '), 8000);
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -7857,7 +7864,7 @@ export class SiMode {
     let done = false;
     await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
-    if (done) this.nameNotes(got.notes);
+    if (done) this.nameNotes([...got.notes, ...(m.notes ?? [])]);
   }
 
   private async addFiles(c: SiCompound, def: FieldDef): Promise<void> {

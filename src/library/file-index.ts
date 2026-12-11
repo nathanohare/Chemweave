@@ -5,6 +5,7 @@
 // read again. It is kept on this computer only (in the app's data folder), never in a shared one.
 
 import type { Found, Spot } from './structures';
+import { addQueryCounts, type QueryCounts } from '../io/chem-formats';
 
 export interface IndexedStructure {
   spot: Spot;
@@ -23,6 +24,8 @@ export interface IndexedFile {
   read: number;
   /** Why it couldn't be read. */
   error?: string;
+  /** Atom lists, query atoms and query bonds narrowed while reading this file. */
+  query?: QueryCounts;
 }
 
 export interface FileIndex {
@@ -94,7 +97,7 @@ export interface SearchDeps {
   /** A file's bytes. */
   read(path: string): Promise<Uint8Array>;
   /** The structures in a file (see foundInFile). */
-  found(bytes: Uint8Array, path: string): Promise<Found[]>;
+  found(bytes: Uint8Array, path: string, query?: QueryCounts): Promise<Found[]>;
   /** RDKit's SMILES for each molfile (null where it can't be read). */
   smiles(molblocks: string[]): Promise<(string | null)[]>;
   /** Which of these SMILES contain the query (see substructureMatches). */
@@ -114,6 +117,8 @@ export interface SearchResult {
   /** Files that couldn't be read, with why. */
   failed: { path: string; why: string }[];
   stopped: boolean;
+  /** Atom lists, query atoms and query bonds narrowed across the searched files. */
+  query?: QueryCounts;
 }
 
 /**
@@ -148,9 +153,11 @@ export async function searchFiles(files: { path: string; size: number; modified:
     else await check();
     if (!entry) {
       try {
-        const found = await deps.found(await deps.read(f.path), f.path);
+        const q: QueryCounts = {};
+        const found = await deps.found(await deps.read(f.path), f.path, q);
         const smiles = found.length ? await deps.smiles(found.map((s) => s.molblock)) : [];
         entry = indexEntry(f, found, smiles);
+        if (Object.keys(q).length) entry.query = q;
       } catch (e) {
         entry = { size: f.size, modified: f.modified, read: Date.now(), structures: [], error: e instanceof Error ? e.message : String(e) };
       }
@@ -158,6 +165,7 @@ export async function searchFiles(files: { path: string; size: number; modified:
       out.read++;
     }
     if (entry.error) out.failed.push({ path: f.path, why: entry.error });
+    if (entry.query) addQueryCounts(out.query ??= {}, entry.query);
     const withSmiles = entry.structures.filter((s) => s.smiles);
     if (mode === 'contains') {
       for (const s of withSmiles) waiting.push({ path: f.path, s });

@@ -16,7 +16,7 @@ import {
 import type { Library } from '../library/library-store';
 import type { Contents } from '../model';
 import { ask } from './ask';
-import { molfileToSave, molNoteSentences } from '../io/chem-formats';
+import { molfileToSave, molNoteSentences, type MolNoteSource } from '../io/chem-formats';
 import { structureDoc } from '../sheet/structure-doc';
 import { ACS_1996 } from '../style';
 
@@ -46,6 +46,8 @@ export interface StructureIn {
   name?: string;
   /** Its CAS RN, when it came from one. */
   cas?: string;
+  /** Molfile export details for any notes shown when added to the library (not stored). */
+  molSource?: MolNoteSource;
 }
 
 export interface CompoundLibraryHost {
@@ -470,9 +472,10 @@ export class CompoundLibraryWindow {
     this.reveal(this.selected);
     this.fill();
     const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
+    const allNotes = [...molNoteSentences(list.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...notes];
     this.host.flash([r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
-      : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, ...notes].join(' '), notes.length ? 12000 : 7000);
+      : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, ...allNotes].join(' '), allNotes.length ? 12000 : 7000);
     return r;
   }
 
