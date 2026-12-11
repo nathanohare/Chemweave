@@ -279,19 +279,17 @@ const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
 /**
  * A metal formula as drawn (Species.drawn): each ligand's lone pair given to its metal kept as a
- * coordination bond. Undefined, so the formula is drawn as its salt and free ligands as before,
- * where that bond would misstate the ligand: a π ligand's (the C=C of cod or dba, which a bond from
- * one carbon does not show; only carbon monoxide's C is a lone-pair donor), or a ligand that holds a
- * metal of its own written apart (dppf's iron), which would be left as a lone ion.
+ * coordination bond. A π ligand (the C=C of cod or nbd, which a bond from one carbon does not show;
+ * only carbon monoxide's C is a lone-pair donor) is left free beside the metal, as before; and the
+ * whole formula is drawn as its salt and free ligands (undefined) when a ligand holds a metal of its
+ * own written apart (dppf's iron), which would be left as a lone ion.
  */
 function drawnComplex(g: MiniGraph, body: string): MiniGraph | undefined {
   const d = givenPairs(g, body, { files: true });
   if (!d) return undefined;
-  for (const b of d.bonds) {
-    if (b.order !== 9) continue;
-    const a = d.atoms[b.a];
-    if (!LONE_PAIR_Z.has(a.z) && !(a.z === 6 && a.charge === -1)) return undefined;
-  }
+  // (a π ligand's bond left out, so it is drawn free beside the metal as before, its other ligands still bonded: Mo(CO)4(nbd))
+  d.bonds = d.bonds.filter((b) => b.order !== 9 || LONE_PAIR_Z.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1));
+  if (!d.bonds.some((b) => b.order === 9)) return undefined;
   const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
   if (d.atoms.some((a, i) => isMetal(a.z) && !a.dummy && !bonded.has(i)) && d.atoms.filter((a) => isMetal(a.z)).length > 1) return undefined;
   return d;

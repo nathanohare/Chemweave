@@ -77,7 +77,7 @@ describe('Expand Label of a contracted chelate over another group with the same 
   });
 });
 
-describe('Expand Text of a metal salt with neutral ligands in brackets', () => {
+describe('Expand Label on a text box with a metal salt and neutral ligands in brackets', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let RDKit: any;
   beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
@@ -103,9 +103,12 @@ describe('Expand Text of a metal salt with neutral ligands in brackets', () => {
     // (a dative bond from one alkene carbon would misstate η2,η2-cod; dppf's Fe would be left as a lone ion)
     expect(speciesSmiles(readSpecies('Ni(cod)2')!)).not.toContain('<-');
     expect(speciesSmiles(readSpecies('PdCl2(dppf)')!)).not.toContain('<-');
+    // (a π ligand left free does not take the carbonyls' bonds with it: Mo(CO)4(nbd))
+    expect(speciesSmiles(readSpecies('Mo(CO)4(nbd)')!).match(/<-|->/g)).toHaveLength(4);
   });
   it('draws a complex with more rings than SMILES ring numbers reach as its parts, so it can still be expanded', () => {
     const smi = speciesSmiles(readSpecies('Pd(PPh3)34')!);
     expect(smi).not.toMatch(/%\d{3}/);
+    expect(smilesMolblock(RDKit, smi)).toBeTruthy();
   });
 });
