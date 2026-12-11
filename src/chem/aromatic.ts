@@ -256,13 +256,16 @@ export function kekulize(doc: Doc, bonds: Iterable<number>): number {
  * double bond; N, O, S and charged atoms (tropylium's C⁺, cyclopentadienide's C⁻) may go
  * without. Null when no such pattern exists. The drawing is not changed.
  */
-export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<number> | null {
+export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, written?: ReadonlyMap<number, number>): Set<number> | null {
+  // (a bond outside these already written with another order, as a molfile writes the bond an η⁵
+  // ring shares with a fused ring, counts with that order, not as the 1½ the drawing has)
+  const ord = (b: Bond) => written?.get(b.id) ?? b.order;
   const atoms = [...new Set([...todo].flatMap((id) => { const b = doc.bonds.get(id)!; return [b.a1, b.a2]; }))];
   // an atom already double-bonded outside the rings (a quinone's C=O) needs none inside
   const optional = (id: number) => {
     const a = doc.atoms.get(id)!;
     if (a.z !== 6 || a.charge !== 0 || (strict && a.label)) return true;
-    return [...(doc.adj.get(id) ?? [])].some((bid) => !todo.has(bid) && doc.bonds.get(bid)!.order === 2);
+    return [...(doc.adj.get(id) ?? [])].some((bid) => !todo.has(bid) && ord(doc.bonds.get(bid)!) === 2);
   };
   // (strict: only an atom with room for one more bond takes a double bond, so the neutral O of
   // a ring ether isn't made an oxonium. A dative or partial bond, and a bond to a metal, take
@@ -277,7 +280,8 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
       const b = doc.bonds.get(bid)!;
       if (todo.has(bid)) { used += 1; continue; }
       if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) continue;
-      used += b.order === 1.5 ? 1 : b.order;
+      const o = ord(b);
+      used += o === 1.5 ? 1 : o;
     }
     return takesBonds(a, used + 1);
   };
@@ -309,11 +313,13 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
   // to the patterns (review F380).
   let steps = 0;
   const STEPS = 20000;
+  const SEARCH_MAX_ATOMS = 2000;
   const solve = (i: number): boolean | null => {
     if (++steps > STEPS) return null;
+    // (atoms already paired are stepped over here, not by recursing once for each)
+    while (i < part.length && paired.has(part[i])) i++;
     if (i === part.length) return true;
     const a = part[i];
-    if (paired.has(a)) return solve(i + 1);
     for (const bid of doc.adj.get(a) ?? []) {
       if (!todo.has(bid)) continue;
       const b = doc.bonds.get(bid)!;
@@ -331,13 +337,14 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false): Set<
     part = atoms.filter((a) => comp.get(a) === k);
     // Match the drawing's hydrogen placement for ring N, P and singly charged carbons.
     // The search below also handles systems with no pattern under these rules.
-    const sys = systemKekule(doc, todo, part);
+    const sys = systemKekule(doc, todo, part, written);
     if (sys) {
       for (const bid of sys.doubles) { const b = doc.bonds.get(bid)!; chosen.add(bid); paired.set(b.a1, b.a2); paired.set(b.a2, b.a1); }
       continue;
     }
     steps = 0;
-    const r = solve(0);
+    // (a very large system goes straight to the matching: the search recurses once per atom it pairs)
+    const r = part.length > SEARCH_MAX_ATOMS ? null : solve(0);
     if (r === false) return null;
     if (r === true) continue;
     // too many steps: this system's part of the search is undone and a matching is used
@@ -442,7 +449,7 @@ function maximumMatching(adj: number[][]): number[] {
  */
 type KekuleRole = 'must' | 'none' | 'nh' | 'pair' | 'free';
 
-function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[]): { roles: Map<number, KekuleRole>; hasCarbonIon: boolean } {
+function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: ReadonlyMap<number, number>): { roles: Map<number, KekuleRole>; hasCarbonIon: boolean } {
   const roles = new Map<number, KekuleRole>();
   let hasCarbonIon = false;
   for (const id of atoms) {
@@ -454,7 +461,7 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[]): { roles: Map
       else if (b.display === 'dative') extra = true;
       else if (outsideValence(b)) continue;
       else if (isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1))) extra = true;
-      else { other += b.order === 1.5 ? 1 : b.order; if (b.order >= 2) double = true; }
+      else { const o = written?.get(bid) ?? b.order; other += o === 1.5 ? 1 : o; if (o >= 2) double = true; }
     }
     let role: KekuleRole = 'free';
     // (an atom with a double bond already, a quinone's C=O or a ring bond drawn double, needs none)
@@ -615,8 +622,8 @@ function blossomMatcher(adj: number[][]) {
  * matching, without recursion. The drawing (Doc.valenceSum) and the files written from it
  * (toMolfile, through kekuleDoubles) use the same rules for placing those hydrogens.
  */
-export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[]): { doubles: Set<number>; nh: Set<number> } | null | undefined {
-  const { roles, hasCarbonIon } = kekuleRoles(doc, todo, atoms);
+export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[], written?: ReadonlyMap<number, number>): { doubles: Set<number>; nh: Set<number> } | null | undefined {
+  const { roles, hasCarbonIon } = kekuleRoles(doc, todo, atoms, written);
   const near = (id: number) => (doc.adj.get(id) ?? []).filter((bid) => todo.has(bid)).map((bid) => { const b = doc.bonds.get(bid)!; return b.a1 === id ? b.a2 : b.a1; });
   // an N between two 1½ bonds that are in a ring through it (not O≈N≈O, an open chain)
   const ring = new Map<number, number[]>();
@@ -663,7 +670,7 @@ export function systemKekule(doc: Doc, todo: Set<number>, atoms: number[]): { do
   const oxo = (id: number) => doc.atoms.get(id)!.z === 6 && (doc.adj.get(id) ?? []).some((bid) => {
     const b = doc.bonds.get(bid)!;
     const o = doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
-    return !todo.has(bid) && b.order === 2 && (o.z === 8 || o.z === 16) && (!o.label || o.label === SYMBOLS[o.z]);
+    return !todo.has(bid) && (written?.get(bid) ?? b.order) === 2 && (o.z === 8 || o.z === 16) && (!o.label || o.label === SYMBOLS[o.z]);
   });
   // (a five-membered ring of carbons whose other aromatic bonds all lead into rings fused to it, as
   // in indole, carbazole and pyrrolopyrroles)
@@ -784,9 +791,10 @@ function systemRingBonds(doc: Doc, root: number): Map<number, boolean> {
  * pyranose: the ring and its OH, OMe and anomeric bonds, all Order="1.5"). A 1½ bond is read as
  * single when it is in no ring of 1½ bonds, or when its ring system has no Kekulé structure
  * (its carbons can't each get a double bond). The drawing is not changed, so it saves as it came.
- * Bonds in `written` already have their order and are not part of any ring system here.
+ * Bonds in `written` already have their order (the value) and are not part of any ring system
+ * here; atoms next to them count them with that order.
  */
-export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: ReadonlySet<number> = new Set()): Set<number> {
+export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: ReadonlyMap<number, number> = new Map()): Set<number> {
   const out = new Set<number>();
   const ring = new Set<number>();
   for (const id of bonds) {
@@ -808,7 +816,7 @@ export function aromaticAsSingle(doc: Doc, bonds: Iterable<number>, written: Rea
         }
       }
     }
-    if (kekuleDoubles(doc, part, true)) for (const bid of part) ring.add(bid);
+    if (kekuleDoubles(doc, part, true, written)) for (const bid of part) ring.add(bid);
     else for (const bid of part) out.add(bid);
   }
   return out;

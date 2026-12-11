@@ -1,7 +1,6 @@
 // Descriptor signatures (coordinators #605): a descriptor attached to a structure keeps the
 // signature of the structure it was worked out for, and is worked out again when that changes.
-// The structures here are textbook hydrocarbons: two cyclopropanes (C3H6 each) against one
-// cyclohexane (C6H12), decalin (bicyclo[4.4.0]decane) against 1,1'-bi(cyclopentyl), and 51- against
+// The structures here are textbook hydrocarbons: decalin (bicyclo[4.4.0]decane) against 1,1'-bi(cyclopentyl), and 51- against
 // 61-methylicosahectane (a methyl on a 120-carbon chain, more than 24 bonds from either end).
 // Each pair has the same formula, and its atoms look alike from close by, so only how far apart
 // the atoms are tells the two apart.
@@ -25,6 +24,7 @@ const sig = (g: { doc: Doc; atoms: Set<number> }) => descriptorSig(g.doc, g.atom
 
 describe('descriptor signatures', () => {
   it('tell apart structures in which every atom looks alike from close by', () => {
+    // (two cyclopropanes against a cyclohexane: two atom sets, not one attached fragment, but still told apart)
     expect(sig(graph(6, [...ring(0, 3), ...ring(3, 3)]))).not.toBe(sig(graph(6, ring(0, 6))));
     // decalin: two six-rings sharing the 0-5 bond; bicyclopentyl: two five-rings joined by a bond
     const decalin = graph(10, [...ring(0, 6), [5, 6], [6, 7], [7, 8], [8, 9], [9, 0]]);
