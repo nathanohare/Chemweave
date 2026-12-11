@@ -900,9 +900,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   let imageNo = 0, drawingNo = 0, tableNo = 0, chartNo = 0, notesNo = 0, pivotNo = 0, vmlNo = 0;
   // embedded objects kept from the file read (their parts are numbered across the workbook)
   const oleState: OleWriteState = { embedNo: 0, mediaNo: 0 };
-  // ChemDraw objects built for cells, by structure id (a structure repeated across cells or sheets
-  // is built once, including any photos encoded into its EMF)
-  const chemdrawFor = new Map<number, { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null>();
+  // ChemDraw objects built for cells, by the structure's drawing (structurePrint: the same drawing in
+  // several cells or sheets, also one read back from a file once per cell, is built once, with any
+  // photos encoded into its EMF); each structure's print is worked out once
+  const chemdrawFor = new Map<string, { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null>();
+  const printOf = new Map<number, string>();
   const pivotCaches: string[] = [];
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
@@ -1202,16 +1204,18 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           })() : null;
         let asObject: { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null = null;
         if (objBox && cell?.structure) {
-          const cached = chemdrawFor.get(cell.structure.id);
+          let print = printOf.get(cell.structure.id);
+          if (print === undefined) printOf.set(cell.structure.id, print = structurePrint(cell.structure.contents));
+          const cached = chemdrawFor.get(print);
           if (cached !== undefined) asObject = cached;
           else {
             try { asObject = (await deps.chemdraw!(cell.structure, book.drawingStyle)) ?? null; } catch { asObject = null; }
-            chemdrawFor.set(cell.structure.id, asObject);
+            chemdrawFor.set(print, asObject);
           }
         }
         if (asObject && objBox) {
           const { x, y, w, h } = objBox;
-          // the object at the structure's own shape, fitted in the cell (or merged block) and centred
+          // the object at the structure's own shape, fitted in the cell (or merged block) and centered
           const k = Math.min(1, (w - 2) / Math.max(1, asObject.w / 0.75), (h - 2) / Math.max(1, asObject.h / 0.75));
           const ow = (asObject.w / 0.75) * k, oh = (asObject.h / 0.75) * k;
           const ox = x + (w - ow) / 2, oy = y + (h - oh) / 2;

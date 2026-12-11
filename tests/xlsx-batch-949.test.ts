@@ -119,6 +119,19 @@ describe('Excel ChemDraw objects cached by structure', () => {
     expect(warnings.join(' ')).not.toMatch(/embedded object/i);
   });
 
+  it('builds the same drawing once also when each cell has its own copy (as read back from a file)', async () => {
+    const a = makeStructure(mol('CCO')), b = makeStructure(mol('CCO')), c = makeStructure(mol('CC(=O)C'));
+    const wb = new Workbook(['Sheet1']);
+    wb.edit('fill', () => {
+      wb.sheet.setCell(1, 1, { structure: a });
+      wb.sheet.setCell(2, 1, { structure: b });
+      wb.sheet.setCell(3, 1, { structure: c });
+    });
+    const calls: number[] = [];
+    await writeXlsx(wb, { ...pictures, chemdrawObjects: true, chemdraw: async (s) => { calls.push(s.id); return { cdx: cdxOf(s.id), emf: EMF, w: 30, h: 20 }; } });
+    expect(calls).toEqual([a.id, c.id]);
+  });
+
   it('caches a null result and falls back to pictures without rebuilding per cell', async () => {
     const ethanol = makeStructure(mol('CCO'));
     const wb = new Workbook(['Sheet1']);
@@ -168,8 +181,11 @@ describe('.xlsx pictures cut to a preset shape (a:prstGeom)', () => {
       // the picture's border follows the clip shape, not a rectangle
       const border = Array.from(svg.getElementsByTagName('path')).find((p) => p.parentElement?.localName !== 'clipPath');
       expect(border?.getAttribute('d')).toBe(clipD);
-      const dr = strFromU8(unzipSync(await writeXlsx(book, pictures))['xl/drawings/drawing1.xml']);
+      const saved = await writeXlsx(book, pictures);
+      const dr = strFromU8(unzipSync(saved)['xl/drawings/drawing1.xml']);
       expect(dr).toContain(`<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>`);
+      // and opened again, still that shape
+      expect((await readXlsx(saved)).book.sheet.objects[0].clip).toBe(prst);
     }
   });
 
