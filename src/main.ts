@@ -406,7 +406,7 @@ import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
 import { DEFAULT_AI, type AiPrefs } from './ai/link';
 import type { AssistantAction, AssistantMode, SendItem } from './ai/assistant';
-import { cappedText, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assistant';
+import { cappedText, proposalLeftOut, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assistant';
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
@@ -2629,7 +2629,9 @@ setLinkHost({
     // drawings, documents, slides, sheets and workspaces open in a tab here
     if (!/\.(cdxml|cdx|cds|mol|rxn|mrv|ket|cml|docx|pptx|xlsx|xlsm|xls|ods|csv|tsv|sdf|sd)$/i.test(path) && !path.toLowerCase().endsWith(`.${WORKSPACE.extension}`)) return false;
     if (!isTauri()) return false;
-    await openRecent(path);
+    // (a workspace opened from a link asks before reading the files it lists on another computer)
+    ws.fromLink++;
+    try { await openRecent(path); } finally { ws.fromLink--; }
     return true;
   },
   folder: () => (ws.active.ref.kind === 'path' ? folderOf(ws.active.ref.path) : null),
@@ -4230,7 +4232,8 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   }
   selectNewAtoms(ids);
   await keepPasteInside();
-  return old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.';
+  // (a CXSMILES's polymer brackets and the like are not drawn: said, as pasting one says)
+  return (old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.') + proposalLeftOut(a.smiles);
 }
 
 
@@ -11648,13 +11651,16 @@ const SI_NOTE_RETRY_MS = 2000, SI_NOTE_RETRY_MOST_MS = 60000;
  * changes not in any file yet (a converted folder, a recovered copy, a zip that isn't a project file).
  */
 async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?: string; unsaved?: boolean; readOnly?: boolean; stamp?: FileStamp | null; suggest?: string; recovered?: boolean } = {}): Promise<SiProjectT | null> {
-  const [{ SiProject, SiProjectError }, { DiskFolder }, { ChangeCounter }, { setSnapshotFolder }] = await Promise.all([import('./si/project'), import('./si/folder'), import('./si/packed'), import('./si/snapshot-docx')]);
+  const [{ SiProject, SiProjectError }, { DiskFolder }, { ChangeCounter, renamedNote }, { setSnapshotFolder }] = await Promise.all([import('./si/project'), import('./si/folder'), import('./si/packed'), import('./si/snapshot-docx')]);
   const counter = new ChangeCounter(new DiskFolder(w.root, siCall));
   let project: SiProjectT;
   try {
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
+    // (files Windows can't make under their own names were kept under another, and saving keeps them
+    // so: a problem shown on the project's page, which stays, not a passing message)
+    if (w.renamed?.length) project.warnings.push(renamedNote(w.renamed));
     if (!project.readOnly) {
       const me = await invoke<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
       await project.acquireLock(me.user || 'Chemweave', me.host);
