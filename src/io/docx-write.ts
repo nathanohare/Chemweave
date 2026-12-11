@@ -2973,18 +2973,68 @@ function diagramFrame(c: Contents): Contents['shapes'][number] | null {
   return frame;
 }
 
+/** Lists in a geometry that say nothing while empty (ECMA-376 Part 1, 20.1.9: avLst, gdLst, ahLst, cxnLst). */
+const EMPTY_SAYS_NOTHING = new Set(['avLst', 'gdLst', 'ahLst', 'cxnLst']);
+/** A line's join (20.1.8.52 round, 20.1.8.43 miter, 20.1.8.9 bevel): Word adds, drops or changes it without the line looking otherwise here. */
+const LINE_JOINS = new Set(['round', 'miter', 'bevel']);
+
+/**
+ * An element as what it draws: its local names, attributes (sorted, namespace declarations left
+ * out) and children, whatever prefixes and spacing a program writes it with, less what Word adds
+ * or drops on its own when it saves the file: an empty adjust or guide list, a line join, a line
+ * end of no kind (20.1.8.38 headEnd, 20.1.8.57 tailEnd: type none is the default), a solid dash
+ * (the default), a line's cap and alignment (cap, algn: not drawn differently here) and a single
+ * line's compound (cmpd sng, the default: a double or other compound line is Word's change), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
+ */
+function canonical(el: Element | undefined): string {
+  if (!el) return '';
+  const name = el.localName;
+  const kids = Array.from(el.children);
+  if (EMPTY_SAYS_NOTHING.has(name) && !kids.length) return '';
+  if (LINE_JOINS.has(name)) return '';
+  if ((name === 'headEnd' || name === 'tailEnd') && (el.getAttribute('type') ?? 'none') === 'none') return '';
+  if (name === 'prstDash' && (el.getAttribute('val') ?? 'solid') === 'solid') return '';
+  const hidden = name === 'ln' && kids.some((k) => k.localName === 'noFill');
+  const attrs = Array.from(el.attributes)
+    .filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:'))
+    .filter((a) => !(name === 'ln' && (['cap', 'algn'].includes(a.localName) || (a.localName === 'cmpd' && a.value === 'sng') || (hidden && a.localName === 'w'))))
+    .filter((a) => !((name === 'headEnd' || name === 'tailEnd') && ['w', 'len'].includes(a.localName) && a.value === 'med'))
+    .map((a) => `${a.localName}=${name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value}`).sort();
+  return `${name}(${attrs.join(' ')})[${kids.map(canonical).join('')}]`;
+}
+
+/** A shape's fill (ECMA-376 Part 1, 20.1.8: the fill element in its spPr). */
+const FILLS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
+
 /**
  * What tells one of a group's shapes (wps:wsp) apart: its name, its place and size (a:off and
- * a:ext, its turn and flips) and its text, as numbers and text Word keeps when it saves the file.
+ * a:ext, its turn and flips), its text, and its geometry, fill and outline (spPr's prstGeom or
+ * custGeom, fill and a:ln), as Word keeps them when it saves the file. (Computed alike for the
+ * shapes as written now and as read: nothing of it is stored in the file.)
  */
 export function wspPrint(sp: Element): string {
   const name = Array.from(sp.getElementsByTagNameNS('*', 'cNvPr'))[0]?.getAttribute('name') ?? '';
   const spPr = Array.from(sp.children).find((k) => k.localName === 'spPr');
-  const x = spPr ? Array.from(spPr.children).find((k) => k.localName === 'xfrm') : undefined;
+  const own = spPr ? Array.from(spPr.children) : [];
+  const x = own.find((k) => k.localName === 'xfrm');
   const at = (el: Element | undefined, ...names: string[]) => names.map((n) => el?.getAttribute(n) ?? '').join(',');
   const kid = (n: string) => (x ? Array.from(x.children).find((k) => k.localName === n) : undefined);
   const text = Array.from(sp.getElementsByTagNameNS(W_NS, 't')).map((t) => t.textContent ?? '').join('');
-  return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text]);
+  const geom = canonical(own.find((k) => k.localName === 'prstGeom' || k.localName === 'custGeom'));
+  const fill = canonical(own.find((k) => FILLS.has(k.localName)));
+  const ln = canonical(own.find((k) => k.localName === 'ln'));
+  return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text, geom, fill, ln]);
+}
+
+/** Whether two shapes' prints (wspPrint) have the same geometry, fill and outline. */
+export function sameShapeLook(a: string, b: string): boolean {
+  const x = JSON.parse(a) as string[], y = JSON.parse(b) as string[];
+  return x[5] === y[5] && x[6] === y[6] && x[7] === y[7];
+}
+
+/** Whether a group (wpg:wgp) holds shapes other than wps:wsp (a picture, a group, a chart, ink put in it in Word). */
+export function groupHasOtherShapes(group: Element): boolean {
+  return Array.from(group.children).some((k) => !['wsp', 'cNvPr', 'cNvGrpSpPr', 'grpSpPr', 'extLst'].includes(k.localName));
 }
 
 /**
