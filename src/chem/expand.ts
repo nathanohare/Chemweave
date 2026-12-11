@@ -7,7 +7,7 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, sameDonorAtoms, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
@@ -497,6 +497,18 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   const sym = SYMBOLS[head.z];
   if (!sym || head.charge) return null;
   if (!a.group && (!a.label.startsWith(sym) || a.label[sym.length] === 'H')) return null;
+  // (nor one whose bonds meet other atoms of it, by the label characters they meet: ChemDraw's
+  // BeginAttach and EndAttach, which the molfile writer follows; F–CH2CH2–Cl has F and Cl on
+  // different carbons, whether or not the label keeps a group from its file)
+  // (only where the label's group is its text read as written, as the writer asks: a kept group
+  // that differs, C(C)C for CH2CH2, has every bond on its first atom)
+  const own = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
+  if (!a.group || readAsWritten(labelGraph(a.label, own), g)) for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
+    const k = at ? labelAtomAt(a.label, own, at) : null;
+    if (k !== null && k !== 0) return null;
+  }
   // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,
   // hydrogen or ionic bond; the others count by their order (a =N– bridge is three, not two)
   const outside = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => {
@@ -615,5 +627,22 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
     const display: BondDisplay = i === 0 || !st ? 'solid' : (st === 1) !== mirror ? 'wedge' : 'hashWedge';
     doc.addBond(ids[i], ids[j], ord === 4 ? 1.5 : ord, display, extra);
   }
+  // An element with no rule for its hydrogens here (Al, Ga, Zn) gets the ones the engine states
+  // drawn as atoms, as a label with one bond does (expandWithMolblock): for the head atom, its
+  // stated valence less its bonds inside the label (the engine saw none of the drawing's bonds)
+  raw.atoms.forEach((p, i) => {
+    const z = elementNumber(p.sym);
+    if (ids[i] < 0 || z === undefined || z === 1 || hasImplicitH(z) || !p.val) return;
+    const used = raw.bonds.filter(([u, v]) => u === i || v === i).reduce((t, [, , o]) => t + (o === 4 ? 1.5 : o), 0);
+    const h = Math.round(p.val - used);
+    if (h <= 0 || h > 8) return;
+    const at = doc.atoms.get(ids[i])!;
+    const dirs = doc.neighbors(at.id).map((n) => angleOf({ x: n.x - at.x, y: n.y - at.y }));
+    for (const ang of freeAngles(dirs, h)) {
+      const hAtom = doc.addAtom(at.x + L * Math.cos(ang), at.y + L * Math.sin(ang), 1, { ...extra, ...colour });
+      doc.addBond(at.id, hAtom.id, 1, 'solid', extra);
+      ids.push(hAtom.id);
+    }
+  });
   return ids;
 }

@@ -141,10 +141,26 @@ export function chemDrawCurves(steps: GeoStep[]): { points: Vec[]; closed: boole
 }
 
 export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
-  const text = new CdxmlWriter(doc, opts).write();
+  const w = new CdxmlWriter(doc, opts);
+  const text = w.write();
   // (the CDX properties kept from a CDX file go on to CDX and our own clipboard only)
-  return opts.cdx || opts.own ? text : withoutCdxOnly(text);
+  const out = opts.cdx || opts.own ? text : withoutCdxOnly(text);
+  // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
+  // was written, its atoms gone, is not in the file)
+  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !out.includes(` id="${id}"`) ? undefined : id)), kept: doc.kept });
+  return out;
 }
+
+/**
+ * For each of Doc.kept, where the last file written for the drawing holds it: its element's id
+ * (null when it has none), or undefined when it was left out (its atoms gone). Undefined when
+ * `text` is not that file, or Doc.kept has changed since.
+ */
+export function keptWritten(doc: Doc, text: string): (string | null | undefined)[] | undefined {
+  const l = lastKept.get(doc);
+  return l && l.text === text && l.kept === doc.kept ? l.els : undefined;
+}
+const lastKept = new WeakMap<Doc, { text: string; els: (string | null | undefined)[]; kept: Doc['kept'] }>();
 
 class CdxmlWriter {
   private x!: XMLDocument;
@@ -213,7 +229,7 @@ class CdxmlWriter {
     this.raiseSymbols();
     this.writeRepeatGroups();
     // (saved in place, the file's own are where they were: only those added since, a paste's, are written)
-    this.writeKept(src ? src.kept ?? doc.kept.map(keptKey) : []);
+    this.writeKept(src ? src.kept ?? doc.kept.map(keptKey) : [], src?.keptEls);
     this.writeSteps();
     this.writeGroups();
     this.writePieces();
@@ -3181,21 +3197,37 @@ class CdxmlWriter {
     return false;
   }
 
+  /** For each of Doc.kept, its element's id in the file written (null: none), or undefined when left out. */
+  keptEls: (string | null | undefined)[] = [];
+
   /**
    * ChemDraw objects this program keeps but doesn't show (plain bracketed groups, chemical
    * properties), for a drawing written afresh (a copy): each one with its ids pointed at the
    * things written now. A name whose thing is gone is dropped, and the object too when nothing
    * it names is left. (A file saved in place still holds them where they were.)
    */
-  private writeKept(held: readonly string[]): void {
+  private writeKept(held: readonly string[], heldEls?: readonly (string | null)[]): void {
     // (the ones the file holds already, each copy once: the rest are written)
-    const inFile = new Map<string, number>();
-    for (const k of held) inFile.set(k, (inFile.get(k) ?? 0) + 1);
-    const added = this.doc.kept.filter((k) => {
-      const key = keptKey(k), n = inFile.get(key) ?? 0;
-      if (n) inFile.set(key, n - 1);
-      return !n;
+    const inFile = new Map<string, number[]>();
+    held.forEach((k, j) => { const l = inFile.get(k); if (l) l.push(j); else inFile.set(k, [j]); });
+    const els = this.keptEls = this.doc.kept.map((): string | null | undefined => undefined);
+    const added: { k: Doc['kept'][number]; i: number }[] = [];
+    this.doc.kept.forEach((k, i) => {
+      const j = inFile.get(keptKey(k))?.shift();
+      if (j === undefined) added.push({ k, i });
+      else els[i] = heldEls?.[j] ?? null;
     });
+    // One the file holds that the drawing no longer has (a paste saved, then undone) is taken out,
+    // where its element is known.
+    const gone = new Set([...inFile.values()].flat().map((j) => heldEls?.[j]).filter((id): id is string => !!id));
+    if (gone.size) {
+      for (const e of descendants(this.page)) {
+        if (!gone.has(e.getAttribute('id') ?? '') || !e.parentNode) continue;
+        gone.delete(e.getAttribute('id')!);
+        e.parentNode.removeChild(e);
+        this.changed = true;
+      }
+    }
     if (!added.length) return;
     const ided = this.idedFinder();
     const idOf = (key: string): string | null => {
@@ -3211,7 +3243,7 @@ class CdxmlWriter {
       const e = this.elementOf(kind, id, ided);
       return e && this.page.contains(e) ? e.getAttribute('id') : null;
     };
-    for (const k of added) {
+    for (const { k, i } of added) {
       let el: Element;
       try {
         // (as above: withoutDoctype)
@@ -3237,7 +3269,10 @@ class CdxmlWriter {
       if (el.nodeName === 'chemicalproperty' && !el.hasAttribute('ChemicalPropertyDisplayID')) continue;
       for (const c of descendants(el)) if (c !== el && c.parentNode && !repoint(c)) c.parentNode.removeChild(c);
       for (const c of [el, ...descendants(el)]) if (c.hasAttribute('id')) c.setAttribute('id', String(this.id()));
+      // (its own element always has an id, so a save in place can find it again)
+      if (!el.hasAttribute('id')) el.setAttribute('id', String(this.id()));
       this.page.appendChild(el);
+      els[i] = el.getAttribute('id');
       this.changed = true;
     }
   }

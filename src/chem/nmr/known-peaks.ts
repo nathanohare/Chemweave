@@ -27,41 +27,108 @@ const SOLVENT_PEAKS: Record<string, { h: string; c: string | null; water: string
 };
 
 /** The names a column label or a solvent cell may give each solvent, as people write them (its
- *  deuterated name, its plain name, its formula); matched as whole words, case aside. */
+ *  deuterated name, its formula, and a plain name that is rarely an impurity's); matched as whole
+ *  words, case aside. */
 const SOLVENT_NAMES: Record<string, string[]> = {
   CDCl3: ['CDCl3', 'chloroform-d', 'deuterochloroform'],
   'acetone-d6': ['acetone-d6', 'acetone', '(CD3)2CO', '[D6]acetone'],
-  'DMSO-d6': ['DMSO-d6', 'DMSO', '(CD3)2SO', '[D6]DMSO'],
+  'DMSO-d6': ['DMSO-d6', 'DMSO', '(CD3)2SO', '[D6]DMSO', 'dimethyl sulfoxide-d6'],
   C6D6: ['C6D6', 'benzene-d6', '[D6]benzene'],
   CD3CN: ['CD3CN', 'acetonitrile-d3', '[D3]acetonitrile'],
   CD3OD: ['CD3OD', 'methanol-d4', 'MeOD', 'MeOD-d4', '[D4]methanol'],
   D2O: ['D2O', 'deuterium oxide'],
   CD2Cl2: ['CD2Cl2', 'dichloromethane-d2', 'methylene chloride-d2', '[D2]dichloromethane'],
-  'THF-d8': ['THF-d8', 'THF', 'tetrahydrofuran-d8', '[D8]THF'],
-  'toluene-d8': ['toluene-d8', 'toluene', '[D8]toluene'],
-  'pyridine-d5': ['pyridine-d5', 'pyridine', '[D5]pyridine'],
+  'THF-d8': ['THF-d8', 'THF', 'tetrahydrofuran-d8', 'C4D8O', '[D8]THF'],
+  'toluene-d8': ['toluene-d8', 'toluene', 'C6D5CD3', 'C7D8', '[D8]toluene'],
+  'pyridine-d5': ['pyridine-d5', 'pyridine', 'C5D5N', '[D5]pyridine'],
+};
+/** Plain names that are also common impurities (chloroform, benzene, methanol, acetonitrile,
+ *  dichloromethane): a solvent only in a cell of a column headed Solvent, never in a shift
+ *  column's label or a column found by its contents, where they name the impurity. */
+const PLAIN_NAMES: Record<string, string[]> = {
+  CDCl3: ['chloroform'], C6D6: ['benzene'], CD3OD: ['methanol'], CD3CN: ['acetonitrile'], CD2Cl2: ['dichloromethane'],
 };
 
 const isWordChar = (ch: string | undefined) => ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'));
+const norm = (t: string) => t.normalize('NFKC').replace(/[\u2010-\u2014\u2212]/g, '-').toLowerCase();
 /** Whether text holds a name as a whole word (not inside a longer word), case aside. */
 function holdsWord(text: string, name: string): boolean {
-  // (NFKC: a label written with real subscripts, "1H CDCl₃", holds CDCl3)
-  const t = text.normalize('NFKC').toLowerCase(), n = name.toLowerCase();
+  // (NFKC: a label written with real subscripts, "1H CDCl₃", holds CDCl3; Unicode hyphens count as "-")
+  const t = norm(text), n = norm(name);
+  if (!n) return false;
   for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
     if (!isWordChar(t[i - 1]) && !isWordChar(t[i + n.length])) return true;
   }
   return false;
 }
-/** The names of a solvent as asked for: its own list when it is one of the solvents above. */
 // (NFKC first: a name written with real subscripts, CDCl₃, is CDCl3)
 const squash = (t: string) => t.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
-function namesOf(solvent: string): string[] {
+/** Letters or digits outside ASCII left after NFKC ("CDCl3/水"). */
+const nonAscii = (t: string) => /[^\x00-\x7f]/.test(norm(t).replace(/[^\p{L}\p{N}]/gu, ''));
+/** The canonical key in SOLVENT_NAMES for a solvent name (subscripts, case and aliases aside), or
+ *  null; `plain`: a plain name (PLAIN_NAMES) counts too. */
+function solventKey(solvent: string, plain = false): string | null {
+  // (a name with letters outside A-Z left after NFKC, "CDCl3/水", is compared only as text, so a
+  // mixture never squashes into its first solvent)
+  if (nonAscii(solvent)) return null;
   const s = squash(solvent);
-  for (const names of Object.values(SOLVENT_NAMES)) if (names.some((n) => squash(n) === s)) return names;
-  return [solvent.trim()];
+  if (!s) return null;
+  for (const [k, names] of Object.entries(SOLVENT_NAMES)) if (names.some((n) => squash(n) === s)) return k;
+  if (plain) for (const [k, names] of Object.entries(PLAIN_NAMES)) if (names.some((n) => squash(n) === s)) return k;
+  return null;
 }
+/** The names of a solvent as asked for: its own list when it is one of the solvents above (`plain`:
+ *  with its plain name). */
+function namesOf(solvent: string, plain = false): string[] {
+  const k = solventKey(solvent, true);
+  if (k) return [...SOLVENT_NAMES[k], ...(plain ? PLAIN_NAMES[k] ?? [] : [])];
+  const t = solvent.trim();
+  return norm(t).trim() ? [t] : [];
+}
+/** A solvent name compared as text: subscripts, Unicode hyphens, case and outer spaces aside (any script). */
+const asText = (t: string) => norm(t).trim();
 /** Whether a column's label names one of the solvents (a column of one solvent's shifts). */
-const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
+export const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
+
+/** The value in `values` (a column headed Solvent) naming the same NMR solvent as `wanted`
+ *  (subscripts, case and aliases aside, plain names too), or null. */
+export function matchSolvent(values: string[], wanted: string): string | null {
+  const key = (v: string) => solventKey(v, true) ?? asText(v);
+  const w = key(wanted);
+  if (!w) return null;
+  // (the spelling asked for when the table has it, so CDCl₃ stays CDCl₃ beside CDCl3)
+  return values.find((v) => typeof v === 'string' && v.trim() === wanted.trim()) ?? values.find((v) => typeof v === 'string' && key(v) === w) ?? null;
+}
+
+/** Whether a column heading names the solvent or medium ("Solvent", "NMR Solvent", "Deuterated
+ *  solvent", "Solvent name", "Medium", not "Solvent class" or "Solvent-free"). */
+export function isSolventHeading(label: unknown): boolean {
+  return typeof label === 'string' && /^(nmr\s+|deuterated\s+)?(solvents?|medium|media)(\s+(names?|used))?(\s*\([^)]*\))?$/i.test(label.normalize('NFKC').trim());
+}
+
+/** Whether a cell names one of the NMR solvents by a deuterated name or formula (not a plain name). */
+export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
+/** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
+ *  plain name that also names an impurity (acetone, toluene, THF). */
+export const looksDeuterated = (v: string) => /cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
+
+/**
+ * The best column headed Solvent or Medium among `ok` ones: one whose cells name NMR solvents
+ * first, then one after the first column, then a plain Solvent heading over Medium or one with a
+ * note in brackets. So a later "Medium" column never overrides an earlier "Solvent" one.
+ */
+export function bestSolventHeading(t: { columns: KbColumn[]; rows: Record<string, Cell>[] }, ok: (c: KbColumn, k: number) => boolean): { col: KbColumn; k: number } | undefined {
+  let best: { col: KbColumn; k: number; score: number } | undefined;
+  t.columns.forEach((col, k) => {
+    if (!ok(col, k) || !isSolventHeading(col.label)) return;
+    const label = String(col.label).normalize('NFKC').trim();
+    // (a column after the first beats the first, which may list the compounds, unless the first
+    // holds deuterated names; then a plain Solvent heading beats Medium or one with a note in brackets)
+    const score = (t.rows.some((r) => isNmrSolventName(r[col.key])) ? 4 : 0) + (k > 0 ? 2 : 0) + (/^(medium|media)\b|\(/i.test(label) ? 0 : 1);
+    if (!best || score > best.score) best = { col, k, score };
+  });
+  return best && { col: best.col, k: best.k };
+}
 
 // (a range's two ends, "7.40−7.28", not a negative second shift)
 const nums = (c: Cell | undefined) => (c === undefined || c === null ? [] : cellShiftRanges(c).flatMap(([lo, hi]) => (lo === hi ? [lo] : [lo, hi])));
@@ -69,9 +136,9 @@ const nums = (c: Cell | undefined) => (c === undefined || c === null ? [] : cell
 /** Solvent and impurity peaks for a solvent (case-insensitive name, as a peak list writes it).
  *  imported: the Knowledge Base's imported tables (JSON) or null. */
 export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: string | null = null): Promise<KnownPeak[]> {
-  const key = Object.keys(SOLVENT_PEAKS).find((k) => k.toLowerCase() === solvent.toLowerCase()) ?? solvent;
+  const key = solventKey(solvent, true) ?? solvent;
   const out: KnownPeak[] = [];
-  const row = SOLVENT_PEAKS[key];
+  const row = Object.hasOwn(SOLVENT_PEAKS, key) ? SOLVENT_PEAKS[key] : undefined;
   if (row) {
     for (const v of nums(nuc === '1H' ? row.h : row.c)) out.push({ name: `Residual ${subscriptFormula(key)}`, shift: v });
     if (nuc === '1H') for (const v of nums(row.water)) out.push({ name: 'Water', shift: v });
@@ -89,11 +156,25 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
  * counts only by its header: a table of acetone, THF and toluene as impurities is never one.
  */
 function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean): { col: KbColumn; headed: boolean } | undefined {
+  const headed = bestSolventHeading(t, (c) => !c.shift);
+  if (headed) return { col: headed.col, headed: headed.k > 0 };
   const label = (c: KbColumn) => (typeof c.label === 'string' ? c.label.normalize('NFKC') : '');
-  const headed = t.columns.findIndex((c) => !c.shift && /^\s*(nmr\s+|deuterated\s+)?(solvents?|medium|media)(\s+(names?|used))?\s*(\([^)]*\))?\s*$/i.test(label(c)));
-  if (headed >= 0) return { col: t.columns[headed], headed: headed > 0 };
-  const other = t.columns.find((c, k) => k > 0 && !c.shift && !/compound|impurit|substance|\bname\b|analyte|species|chemical|reagent|note|remark|comment|reference|source/i.test(label(c)) && t.rows.some((r) => sameSolvent(r[c.key])));
+  const other = t.columns.find((c, k) => k > 0 && !c.shift && !/compound|impurit|substance|\bname\b|analyte|species|chemical|reagent|formula|smiles|\bcas\b|inchi|note|remark|comment|reference|source/i.test(label(c)) && t.rows.some((r) => sameSolvent(r[c.key])));
   return other ? { col: other, headed: false } : undefined;
+}
+
+/** An impurity's name from its shift column's label, without the nucleus, unit or "chemical shift"
+ *  ("13C Acetone", "1H NMR: Acetone (ppm)" -> Acetone), or '' when the label names nothing else
+ *  ("Chemical shift, 1H (ppm)"). */
+function columnName(c: KbColumn): string {
+  if (typeof c.label !== 'string') return '';
+  let l = c.label.normalize('NFKC')
+    .replace(/\(\s*ppm\s*\)|\/\s*ppm|\bppm\b|\b(?:chemical\s+)?shifts?\b|\bnmr\b|δ\s*[HC]?\b|δ|\b1H\b|\b13C\b/gi, ' ')
+    .replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ')
+    .replace(/^[\s:,;\-–/]+|[\s:,;\-–/]+$/g, '').trim();
+  const outer = /^\((.*)\)$/.exec(l);
+  if (outer && !/[()]/.test(outer[1])) l = outer[1].trim();
+  return /[\p{L}\p{N}]/u.test(l) ? l : '';
 }
 
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a
@@ -106,7 +187,11 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
   if (!Array.isArray(tables)) return [];
   const out: KnownPeak[] = [];
   const names = namesOf(solvent);
-  const sameSolvent = (v: Cell | undefined) => typeof v === 'string' && names.some((n) => squash(n) === squash(v));
+  // (a cell with letters outside A-Z, "CDCl3/水", is compared only as text, as in solventKey)
+  const same = (list: string[]) => (v: Cell | undefined) => typeof v === 'string' && list.some((n) => asText(n) === asText(v) || (!!squash(n) && !nonAscii(v) && squash(n) === squash(v)));
+  // (in a column headed Solvent a plain name, Chloroform, is the solvent; in a column found by its
+  // contents only a deuterated name or formula is, so a column of impurities is never taken for one)
+  const sameSolvent = same(names), sameHeaded = same(namesOf(solvent, true));
   for (const t of tables) {
     if (!t || !Array.isArray(t.rows) || !Array.isArray(t.columns)) continue;
     const shiftCols = t.columns.filter((c) => c.shift === nuc);
@@ -115,16 +200,37 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // none for this solvent gives nothing (never another solvent's shifts) when its columns name
     // solvents, or when it has two or more of this nucleus (one per solvent, by names not known here)
     // and no column of solvents for its rows
-    const perSolvent = shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
     const solventCol = solventColumn(t, sameSolvent);
-    if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)))) continue;
+    // (a first column of NMR solvents: a row per solvent, so the shift columns are impurities, "13C
+    // C5D5N" pyridine's, never this solvent's. A Solvent column after the first, beside "1H CDCl3" and
+    // "1H DMSO-d6", leaves those columns per solvent)
+    // (a later Solvent column is a row per solvent too when no shift column names a deuterated
+    // solvent: "Source, Solvent, 1H Acetone, 1H Toluene")
+    // (and so is a later one whose shift columns name no deuterated solvent: "Source, Solvent, 1H
+    // Acetone, 1H Water" beside CDCl3 rows is impurities, acetone among them; "1H CDCl3, 1H DMSO-d6"
+    // beside them is a column per solvent. Plain names in the labels, "1H Chloroform", stay impurities)
+    const labelsPerSolvent = solventCol?.col !== t.columns[0] && shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label) && looksDeuterated(c.label));
+    const rowsBySolvent = !!solventCol && t.rows.some((r) => isNmrSolventName(r?.[solventCol.col.key])) && !labelsPerSolvent;
+    const perSolvent = rowsBySolvent ? [] : shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
+    // (a plain name, Chloroform, is the solvent only in a column after the first headed Solvent: a
+    // first column so headed may list the impurities, Chloroform among them)
+    // (a first column so headed counts only deuterated names: acetone or toluene there are impurities)
+    const inCol = solventCol?.headed && isSolventHeading(solventCol.col.label) ? sameHeaded
+      : solventCol?.col === t.columns[0] ? (v: Cell | undefined) => sameSolvent(v) && typeof v === 'string' && looksDeuterated(v) : sameSolvent;
+    // (shift columns naming other solvents: a table per solvent with none for this one, unless its
+    // column of solvents holds NMR solvents, so its shift columns are impurities, "13C C5D5N" pyridine's)
+    if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || labelsPerSolvent || (!rowsBySolvent && shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label))))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;
+    // (rows by solvent with a column of names, "Solvent, Impurity, 1H": the row's name beside its solvent)
+    const nameCol = rowsBySolvent ? t.columns.find((c) => !c.shift && c !== solventCol?.col) : undefined;
+    const rowName = (r: KbTable['rows'][number]) => { const v = nameCol ? r[nameCol.key] : undefined; return typeof v === 'string' && v.trim() ? v : undefined; };
     for (const r of t.rows) {
       // (a column headed Solvent says which rows are for this solvent, also beside columns per solvent)
-      if (solventCol && (solventCol.headed || !perSolvent.length) && !sameSolvent(r[solventCol.col.key])) continue;
+      if (solventCol && (solventCol.headed || !perSolvent.length) && !inCol(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
-      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(String(r[nameKey] ?? t.title)), shift: v });
+      // (rows by solvent: each peak is the impurity its column names, "13C Acetone" -> Acetone)
+      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
     }
   }
   return out;
@@ -132,8 +238,8 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
 
 /** The residual peaks of a solvent (for referencing a measured spectrum). */
 export function residualPeaks(solvent: string, nuc: CheckNucleus): number[] {
-  const key = Object.keys(SOLVENT_PEAKS).find((k) => k.toLowerCase() === solvent.toLowerCase()) ?? solvent;
-  const row = SOLVENT_PEAKS[key];
+  const key = solventKey(solvent, true) ?? solvent;
+  const row = Object.hasOwn(SOLVENT_PEAKS, key) ? SOLVENT_PEAKS[key] : undefined;
   if (!row) return [];
   const cell = nuc === '1H' ? row.h : row.c;
   // methanol-d4's OH (4.87) moves; reference to the CHD2 line
