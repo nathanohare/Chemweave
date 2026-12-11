@@ -8,15 +8,61 @@ import { Doc } from '../src/model';
 import { labelAtomAt } from '../src/chem/labels';
 import { groupGraph } from '../src/chem/group-smiles';
 import { expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { writeMolFile } from '../src/io/chem-formats';
 
 describe('labelAtomAt reads bracketed and repeated labels as written', () => {
-  it('finds the N of (CH2)2NH2 and the F of CH2CF3, and no one copy inside (CH2)3', () => {
-    expect(labelAtomAt('(CH2)2NH2', 1, 6)).toBe(2);
-    expect(labelAtomAt('CH2CF3', 1, 4)).toBe(2);
-    expect(labelAtomAt('CH2CF3', 1, 3)).toBe(1);
+  it('finds the N of (CH2)2NH2 for a dative bond and the last CH2 of (CH2)2CH2, and no one copy of a repeat', () => {
+    expect(labelAtomAt('(CH2)2NH2', 1, 6, 0)).toBe(2);
+    expect(labelAtomAt('(CH2)2CH2', 1, 6)).toBe(2);
+    expect(labelAtomAt('C(O)CH2', 1, 4)).toBe(2);
+    // (which CH2 of (CH2)3, or which O of a carboxylate's O2, can't be told)
     expect(labelAtomAt('CH3(CH2)3', 1, 4)).toBeNull();
     expect(labelAtomAt('CH(CH3)2', 1, 3)).toBeNull();
+    expect(labelAtomAt('CH2CO2', 1, 4)).toBeNull();
     expect(labelAtomAt('CH2C6H5', 1, 3)).toBeNull();
+  });
+
+  it('gives no atom without room for the bond: the N of (CH2)2NH2 for a single bond', () => {
+    expect(labelAtomAt('(CH2)2NH2', 1, 6, 1)).toBeNull();
+  });
+
+  it('stops at once on a label too big to read', () => {
+    expect(labelAtomAt('C5000000H3', 1, 0)).toBeNull();
+    expect(labelAtomAt('(CH2)99999999NH2', 1, 9)).toBeNull();
+  });
+});
+
+describe('the molfile writer joins a dative bond at the N of a bracketed label', () => {
+  // 2-chloroethylamine, Cl(CH2)2NH2, on Pt through its N (an amine is a σ-donor through N)
+  it('bonds Pt to the N of (CH2)2NH2', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const cl = doc.addAtom(-14, 0, 17), l = doc.addAtom(14, 0, 6, { label: '(CH2)2NH2' }), pt = doc.addAtom(50, 0, 78);
+      doc.addBond(cl.id, l.id);
+      doc.addBond(l.id, pt.id, 1, 'dative', { beginAttach: 6 });
+    });
+    const mb = writeMolFile(doc).text;
+    expect(mb).toBeTruthy();
+    const lines = mb.split('\n');
+    const counts = lines.findIndex((x) => /V2000|V3000/.test(x));
+    const v3 = /V3000/.test(lines[counts]);
+    const syms: string[] = [];
+    const pairs: [number, number][] = [];
+    if (v3) {
+      for (const x of lines) {
+        const am = /^M {2}V30 (\d+) (\S+) /.exec(x);
+        if (am && lines.indexOf(x) < lines.findIndex((y) => /BEGIN BOND/.test(y))) syms[+am[1] - 1] = am[2];
+        const bm = /^M {2}V30 \d+ \d+ (\d+) (\d+)/.exec(x);
+        if (bm && lines.indexOf(x) > lines.findIndex((y) => /BEGIN BOND/.test(y))) pairs.push([+bm[1] - 1, +bm[2] - 1]);
+      }
+    } else {
+      const na = +lines[counts].slice(0, 3), nb = +lines[counts].slice(3, 6);
+      for (let i = 0; i < na; i++) syms.push(lines[counts + 1 + i].slice(31, 34).trim());
+      for (let i = 0; i < nb; i++) { const l = lines[counts + 1 + na + i]; pairs.push([+l.slice(0, 3) - 1, +l.slice(3, 6) - 1]); }
+    }
+    const ptAt = syms.indexOf('Pt');
+    const partner = pairs.filter(([p, q]) => p === ptAt || q === ptAt).map(([p, q]) => syms[p === ptAt ? q : p]);
+    expect(partner).toEqual(['N']);
   });
 });
 

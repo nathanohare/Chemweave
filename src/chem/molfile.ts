@@ -508,7 +508,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const endOf = (id: number, b: Bond): number => {
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i) : null;
+    // (a dative bond takes none of the atom's valence, any other its order)
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, outsideValence(b) || dative.has(b.id) ? 0 : b.order === 1.5 ? 1 : b.order) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];

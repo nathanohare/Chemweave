@@ -107,8 +107,8 @@ export function labelSmiles(a: Atom, ext: number): string | null {
 
 /**
  * The SMILES Expand Label draws a label with one bond (or none) out from: labelSmiles, except that a
- * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: Cl on the N
- * of CH2NH2, as the molfile writer joins it) is written from that atom, so the bond goes to it. A
+ * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: O on the
+ * CH2 of CH3CH2, as the molfile writer joins it) is written from that atom, so the bond goes to it. A
  * label kept with its own group that is the label as written can't be turned round here, so null:
  * left as it is rather than drawn joined at the wrong atom.
  */
@@ -123,8 +123,12 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return smi;
-  const k = labelAtomAt(a.label, own, at);
-  if (k === null || k === 0) return smi;
+  const takes = outsideValence(b!) ? 0 : b!.order === 1.5 ? 1 : b!.order;
+  const k = labelAtomAt(a.label, own, at, takes);
+  // (as before, from the first atom: a label whose own charge the writer keeps on its first atom,
+  // and one read in another order for the bond's valence than for drawing out, H2NCH2 on a dative
+  // bond, where which atom k is can't be told the same way)
+  if (k === null || k === 0 || a.charge || labelAtomAt(a.label, deg, at, takes) !== k) return smi;
   if (a.group) return null;
   const lg = labelGraph(a.label, deg);
   if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
@@ -535,7 +539,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   if (!a.group || readAsWritten(labelGraph(a.label, own), g)) for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
-    const k = at ? labelAtomAt(a.label, own, at) : null;
+    const k = at ? labelAtomAt(a.label, own, at, outsideValence(b) ? 0 : b.order === 1.5 ? 1 : b.order) : null;
     if (k !== null && k !== 0) return null;
   }
   // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,

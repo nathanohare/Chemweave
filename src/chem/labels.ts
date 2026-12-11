@@ -2223,10 +2223,15 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  * atoms in order, each with the hydrogens written after it (the N of (CH2)2NH2, a CF3's first F).
  * Null for a character in a repeated run (which copy of (CH2)3 it means can't be told) and for
  * anything else (abbreviations, rings such as C6H5, a label read backwards), where the caller
- * keeps the label's first atom.
+ * keeps the label's first atom. `takes`: the valence the bond takes (0 for a dative bond); an atom
+ * with no room for it is no answer either.
  */
-export function labelAtomAt(label: string, ext: number, at: number): number | null {
+export function labelAtomAt(label: string, ext: number, at: number, takes = 1): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
+  // (the graph first: it is null for a label too big to read, so the text is never spelled out past it)
+  const g = labelGraph(label, ext);
+  if (!g || g.atoms.length < 2) return null;
+  const cap = g.atoms.length;
   const toks = tokenize(label);
   // the atoms the text spells out, in order (element and hydrogens), and the atom each token is
   type Spelled = { z: number; h: number };
@@ -2248,8 +2253,9 @@ export function labelAtomAt(label: string, ext: number, at: number): number | nu
       runToks[runToks.length - 1].push(...innerToks);
       if (t.count > 1) for (const it of innerToks) atomOf.set(it, AMBIGUOUS);
       const outer = runs[runs.length - 1];
-      outer.push(...inner);
-      for (let c = 1; c < t.count; c++) outer.push(...inner.map((x) => ({ ...x })));
+      if (outer.length + inner.length * Math.max(1, t.count) > cap) return null;
+      for (const x of inner) outer.push(x);
+      for (let c = 1; c < t.count; c++) for (const x of inner) outer.push({ ...x });
       continue;
     }
     if (t.kind !== 'el') return null;
@@ -2263,16 +2269,18 @@ export function labelAtomAt(label: string, ext: number, at: number): number | nu
       else return null;
       continue;
     }
+    if (run.length + Math.max(1, t.count) > cap) return null;
     const made: Spelled[] = Array.from({ length: Math.max(1, t.count) }, (_, c) => ({ z, h: c === 0 && leadingH && !runs[0].length ? leadingH : 0 }));
     if (made[0].h) leadingH = 0;
-    run.push(...made);
-    atomOf.set(t, made[0]);
+    for (const x of made) run.push(x);
+    // (a counted element, the O2 of CO2 or the F3 of CF3, is no one atom either: its copies need not
+    // be alike, the C=O and C–O of a carboxylate)
+    atomOf.set(t, made.length > 1 ? AMBIGUOUS : made[0]);
   }
   if (runs.length !== 1 || leadingH) return null;
   const spelled = runs[0];
   for (const t of toks) if (t.kind === 'el' && t.text === 'H' && !atomOf.has(t)) atomOf.set(t, spelled[0]);
-  const g = labelGraph(label, ext);
-  if (!g || g.atoms.length !== spelled.length || spelled.length < 2) return null;
+  if (g.atoms.length !== spelled.length) return null;
   // (read as written: each atom the element and hydrogens of its place in the text)
   if (g.atoms.some((a, k) => a.z !== spelled[k].z || (a.hCount ?? 0) !== spelled[k].h)) return null;
   let hit = -1;
@@ -2280,7 +2288,14 @@ export function labelAtomAt(label: string, ext: number, at: number): number | nu
   if (hit < 0 || toks[hit].kind !== 'el') return null;
   const target = atomOf.get(toks[hit]);
   const k = target ? spelled.indexOf(target) : -1;
-  return k >= 0 ? k : null;
+  if (k < 0) return null;
+  // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
+  if (k > 0) {
+    const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
+    const max = maxValence(g.atoms[k].z, g.atoms[k].charge);
+    if (max !== undefined && used + takes > max) return null;
+  }
+  return k;
 }
 
 const groupGraphs = new Map<string, MiniGraph>();
