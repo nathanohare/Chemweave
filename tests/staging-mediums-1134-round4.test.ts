@@ -100,4 +100,15 @@ describe('Closing the window ▸ a cell held by a data validation alert', () => 
     expect(flashes.some((m) => /data validation alert/.test(m))).toBe(true);
     expect(await ws.close(ws.active)).toBe(false);
   });
+  it('waits before closing another window of the workbook, too', async () => {
+    let held = false;
+    const { ws } = workspace({ typingHeld: () => held });
+    const main = ws.newDocument();
+    const other = ws.newWindow()!;
+    ws.activate(other);
+    held = true;
+    expect(await ws.close(other)).toBe(false);
+    expect(ws.tabs).toContain(other);
+    expect(ws.tabs).toContain(main);
+  });
 });

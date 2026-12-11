@@ -1095,6 +1095,10 @@ export class Workspace {
 
   private async closeNow(tab: Tab): Promise<boolean> {
     this.hooks.closing?.(tab);
+    // (a cell whose typing a data validation alert holds is answered first: leaving the sheet would drop it)
+    if (this.heldTyping()) return false;
+    // (a split screen canvas: a caption still being typed in it is finished there first, so it is counted)
+    if (tab === this.pane && tab !== this.active) { this.hooks.paneLeave?.(tab); this.noteChange(tab); }
     // another window of a document: closing it closes nothing else (the document stays open in its other tabs)
     if (tab.windowOf) { this.drop(tab); return true; }
     // (a save of it being written first: the next window then takes over the file as that save left
@@ -1112,13 +1116,12 @@ export class Workspace {
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
-    let discarded = false;
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(tab))) return false;
-      if (answer === 'discard') { this.hooks.si?.discarded(tab); discarded = true; break; }
+      if (answer === 'discard') { this.hooks.si?.discarded(tab); break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
       // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
@@ -1127,7 +1130,6 @@ export class Workspace {
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
     if (!this.tabs.includes(tab)) return true;
-    if (!discarded && tab === this.active && this.heldTyping()) return false;
     this.drop(tab);
     return true;
   }
@@ -1159,7 +1161,6 @@ export class Workspace {
     this.hooks.changed();
   }
 
-  /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
   /** Whether the tab showing has typing a data validation alert holds (said, and the close waits). */
   private heldTyping(): boolean {
     if (!this.hooks.typingHeld?.(this.active)) return false;
@@ -1167,12 +1168,18 @@ export class Workspace {
     return true;
   }
 
+  /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
   async closeAll(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
     // (what each tab answered Don't Save had then: changed again while the window waits, it is asked about again)
     const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}|${t.mode === 'si' ? this.hooks.si?.changes?.(t) ?? '' : ''}`;
     const marks = new Map<Tab, string>();
+    // (a cell whose typing a data validation alert holds is answered first: going to another tab to ask
+    // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
+    if (this.heldTyping()) return false;
+    const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
+    paneLeave();
     for (;;) {
       for (const t of [...this.tabs]) {
         if (!t.dirty || t.windowOf || discard.includes(t)) continue;
@@ -1190,7 +1197,7 @@ export class Workspace {
       // (what is half done in the tab showing, a freeform or SI text still being typed, counted first)
       this.hooks.closing?.(this.active);
       // (and the split screen canvas beside it: a caption still being typed there)
-      if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); }
+      paneLeave();
       if (this.active.mode === 'si' && this.hooks.si) await this.hooks.si.flush(this.active);
       this.noteChange(this.active);
       for (let i = discard.length - 1; i >= 0; i--) {
