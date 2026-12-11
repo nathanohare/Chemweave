@@ -9,7 +9,8 @@ import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { blankRef } from '../src/document/references';
 // Loaded inside the tests, so this file also runs on the code before the helpers existed.
-const helpers = () => import('../src/deck/other-version');
+const HELPERS = '../src/deck/other-version';
+const helpers = (): Promise<typeof import('../src/deck/other-version')> => import(/* @vite-ignore */ HELPERS);
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
