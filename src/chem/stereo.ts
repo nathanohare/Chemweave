@@ -78,8 +78,9 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   // label is ¹³C); any other label (an abbreviation) is never a centre.
   const read = ids.map((id, i) => {
     const a = doc.atoms.get(id)!;
-    // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H)
-    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.max(0, implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0))).fill(0), label: '' };
+    // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H; a
+    // damaged file's fractional charge rounded, not a RangeError on save, #321 on #1148)
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0)).fill(0), label: '' };
     const g = atomLabelGraph(a, nb[i].length);
     const head = g?.atoms[0];
     const hydrogens = g ? g.atoms.slice(1) : [];
@@ -89,7 +90,7 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
     if (!oneAtom) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: null, label: a.label };
     const charge = (head!.charge ?? 0) + (a.charge ?? 0);
     const own = head!.hCount ?? Math.max(0, implicitHydrogens(head!.z, doc.valenceSum(id) + hydrogens.length, charge));
-    return { z: head!.z, charge, iso: a.isotope || head!.iso || 0, hIso: [...Array<number>(own).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
+    return { z: head!.z, charge, iso: a.isotope || head!.iso || 0, hIso: [...Array<number>(Math.max(0, Math.round(own) || 0)).fill(0), ...hydrogens.map((h) => h.iso ?? 0)].sort(), label: '' };
   });
   // (the hydrogens of each atom as one count, -1 for an abbreviation)
   const hs = read.map((r) => r.hIso?.length ?? -1);

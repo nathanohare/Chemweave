@@ -46,6 +46,7 @@ import { freshBox, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
+import { drawnDepthWedges } from '../chem/ring-views';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
 
@@ -230,6 +231,8 @@ function innerHasStereo(inner: Element): boolean {
 export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc: Doc; stats: ReadStats; fileIds: Map<string, { kind: RefKind; id: number }> } {
   const t0 = performance.now();
   let damaged = false;
+  /** Bonds drawn plain that the file wedges for other programs (a chair's configuration): the file's wedge, and whether its narrow end is the bond's first atom. */
+  const chairWedges = new Map<number, { display: BondDisplay; narrowFirst: boolean }>();
   // ChemDraw writes a DOCTYPE pointing at a web address; drop it so nothing is fetched.
   const parse = (t: string) => new DOMParser().parseFromString(withoutDoctype(t), 'application/xml');
   const failed = (x: Document) => x.getElementsByTagName('parsererror').length > 0;
@@ -716,6 +719,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       let display: BondDisplay = 'solid';
       const disp = b.getAttribute('Display');
       let swap = false;
+      let chairWedge: { display: BondDisplay; narrowFirst: boolean } | null = null;
       switch (disp) {
         case 'WedgeBegin': display = 'wedge'; break;
         case 'WedgeEnd': display = 'wedge'; swap = true; break;
@@ -741,7 +745,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (look.display && look.display !== 'solid' && ord === '1' && disp === (look.display === 'wavyWedge' ? 'Wavy' : 'Dash')) display = look.display;
       // (a wedge written only for other programs, for a chair's configuration: plain here, coordinators #388)
       // (only while the file still has the word written: a wedge another program put there is its own)
-      else if (look.display === 'solid' && look.as && ord === '1' && disp === look.as) { display = 'solid'; swap = false; }
+      // (kept as the file's wedge after all, below, if the drawing as read doesn't show that configuration itself: #321 on #1148)
+      else if (look.display === 'solid' && look.as && ord === '1' && disp === look.as) { chairWedge = { display, narrowFirst: !swap }; display = 'solid'; swap = false; }
       let line2: Bond['line2'];
       // (ChemDraw saves a double bond with a dashed second line as its dashed aromatic bond, Order 1.5)
       if (d2 === 'Dash' && (ord === '2' || (ord === '1.5' && look.line2 === 'dash'))) { order = 2; line2 = 'dash'; }
@@ -805,6 +810,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
       const bond = doc.addBond(a1, a2, order, display, extra);
+      if (chairWedge) chairWedges.set(bond.id, chairWedge);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
       allBondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -1866,6 +1872,22 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const atomOf = (n: Element) => { const id = atomOfNode.get(n.getAttribute('id') ?? ''); return id === undefined ? undefined : doc.atoms.get(id); };
       const bondOf = (el: Element) => { const r = byFileId.get(el.getAttribute('id') ?? ''); return r?.kind === 'b' ? doc.bonds.get(r.id) : undefined; };
       fragMoreIn(v, f, atomOf, bondOf, zNow);
+    }
+    // a wedge written for other programs is drawn plain only where the drawing, as read (its
+    // depths back, or its chair's shape), still shows that configuration: a structure changed in
+    // another program, its depths dropped, keeps the file's wedge, so its stereo is not lost
+    // (#321 on #1148)
+    if (chairWedges.size) {
+      const shown = new Map<number, Map<number, { display: BondDisplay; a1: number; a2: number }>>();
+      for (const [id, w] of chairWedges) {
+        const bd = doc.bonds.get(id);
+        if (!bd) continue;
+        const first = Math.min(...doc.fragmentOf(bd.a1));
+        if (!shown.has(first)) shown.set(first, drawnDepthWedges(doc, doc.fragmentOf(bd.a1)));
+        const got = shown.get(first)!.get(id), narrow = w.narrowFirst ? bd.a1 : bd.a2;
+        if (got && got.display === w.display && got.a1 === narrow) continue;
+        doc.updateBond(id, { display: w.display, ...(narrow === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
+      }
     }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)

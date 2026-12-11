@@ -1708,12 +1708,15 @@ class CdxmlWriter {
     if (!this.depthWedgeMap) {
       this.depthWedgeMap = new Map();
       const doc = this.doc;
-      // (only structures with depths: most have none, and are passed over at once)
+      // (each structure with a ring and an atom of three or more bonds, with depths or not: a chair
+      // with no depths shows its configuration by its shape alone, #321 on #1148; most have no
+      // ring drawn in perspective and are passed over at once, drawnDepthWedges)
       const seen = new Set<number>();
       for (const a of doc.atoms.values()) {
-        if (a.depth === undefined || seen.has(a.id)) continue;
+        if (seen.has(a.id) || a.multi || doc.degree(a.id) < 3) continue;
         const f = doc.fragmentOf(a.id);
         for (const id of f) seen.add(id);
+        if (f.size < 6) continue;
         for (const [k, v] of drawnDepthWedges(doc, f)) this.depthWedgeMap.set(k, v);
       }
     }
@@ -1739,7 +1742,12 @@ class CdxmlWriter {
     if (want !== null) {
       e.setAttribute('Display', want);
       e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify({ display: 'solid', as: want }), Visible: 'no' }));
-    } else if (b.display === 'solid' && e.getAttribute('Display') === had) e.removeAttribute('Display');
+    } else if (b.display === 'solid' && had !== null) {
+      // (the word written, or its twin from the other end: patchBond turns a WedgeEnd round to a
+      // WedgeBegin when it writes the bond's ends afresh, #321 on #1148)
+      const d = e.getAttribute('Display'), twin = had.endsWith('Begin') ? had.replace(/Begin$/, 'End') : had.replace(/End$/, 'Begin');
+      if (d === had || d === twin) e.removeAttribute('Display');
+    }
     return true;
   }
 

@@ -911,7 +911,51 @@ export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { di
       if (f.view !== 'flat' && f.misfit < FITS) rings.push(r);
     }
   }
-  return rings.length ? depthWedges(doc, rings, null) : new Map();
+  const out = rings.length ? depthWedges(doc, rings, null) : new Map<number, { display: BondDisplay; a1: number; a2: number }>();
+  if (!rings.length) return out;
+  // a configuration the engine reads from the shape alone (a chair with no depths, as a file or a
+  // hand drawing gives it: flatStandIn's wedges on the ring redrawn flat), moved to the drawn
+  // places: for each centre not wedged above, the plain bond that, wedged or hashed where it is
+  // drawn, gives the handedness the stand-in's wedge gives (#321 on #1148)
+  const st = flatStandIn(doc, atoms);
+  if (!st) return out;
+  const wedged = new Set([...out.values()].map((w) => w.a1)), used = new Set(out.keys());
+  const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
+  const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
+  const hand = (v: number[][]) => {
+    const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+    return { sign: Math.abs(d) < 0.05 ? 0 : Math.sign(d), size: Math.abs(d) };
+  };
+  const unit = (p: { x: number; y: number }, q: { x: number; y: number }) => { const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+  const wedges = [...st.bonds.entries()].filter(([, w]) => w.display === 'wedge' || w.display === 'hashWedge').sort(([x], [y]) => x - y);
+  for (const [bid, w] of wedges) {
+    const c = w.a1;
+    if (wedged.has(c)) continue;
+    const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x));
+    if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
+    const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
+    nbrs.sort((u, v) => other(u) - other(v));
+    // the handedness the stand-in shows: its wedge's neighbour out of the page, the rest in it
+    const laid = (id: number) => st.moves.get(id) ?? doc.atoms.get(id)!;
+    const want = hand(nbrs.map((x) => [...unit(laid(c), laid(other(x))), x.id === bid ? (w.display === 'wedge' ? 1 : -1) : 0])).sign;
+    if (!want) continue;
+    const here = doc.atoms.get(c)!;
+    const flat = nbrs.map((x) => unit(here, doc.atoms.get(other(x))!));
+    let best: { bond: Bond; sign: number; size: number } | null = null;
+    nbrs.forEach((x, k) => {
+      if (x.display !== 'solid' || used.has(x.id)) return;
+      for (const sign of [1, -1]) {
+        const h = hand(flat.map((v, j) => [v[0], v[1], j === k ? sign : 0]));
+        if (h.sign === want && (!best || h.size > best.size)) best = { bond: x, sign, size: h.size };
+      }
+    });
+    const b = best as { bond: Bond; sign: number; size: number } | null;
+    if (!b) continue;
+    used.add(b.bond.id);
+    wedged.add(c);
+    out.set(b.bond.id, { display: b.sign > 0 ? 'wedge' : 'hashWedge', a1: c, a2: other(b.bond) });
+  }
+  return out;
 }
 
 /** Was this bond drawn wavy by a chair or boat (and is it still as it drew it)? */

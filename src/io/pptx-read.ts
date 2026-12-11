@@ -76,6 +76,7 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
+import { depthCentres } from '../chem/ring-views';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -177,7 +178,7 @@ const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', '
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
 const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
 
-/** Does a structure added since `before` show a configuration (a wedge or hash, or an H-Dot or H-Dash)? */
+/** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
 function chiralShown(doc: Doc, before: number): boolean {
   for (const b of doc.bonds.values()) {
     if (b.a1 < before || b.a2 < before) continue;
@@ -185,6 +186,15 @@ function chiralShown(doc: Doc, before: number): boolean {
     if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
   }
   for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
+  // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its
+  // bonds plain, #321 on #1148)
+  const seen = new Set<number>();
+  for (const a of doc.atoms.values()) {
+    if (a.id < before || seen.has(a.id)) continue;
+    const f = doc.fragmentOf(a.id);
+    for (const x of f) seen.add(x);
+    if (f.size >= 6 && depthCentres(doc, f).size) return true;
+  }
   return false;
 }
 
@@ -1714,6 +1724,7 @@ class Reader {
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
         if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
+        this.noteMirror(doc, from, box);
         return true;
       }
     } else {
@@ -1733,6 +1744,8 @@ class Reader {
     }
     const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
+    // (a ChemDraw object in a flipped group comes in mirrored too: said so as for a picture, #321 on #1148)
+    this.noteMirror(doc, from, box);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
       this.oleKept.set(mark.id, {
