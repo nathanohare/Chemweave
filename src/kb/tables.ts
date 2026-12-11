@@ -5,7 +5,8 @@
 // filtered to one value.
 
 import type { Template } from '../chem/templates';
-import { plainScripts } from '../text/plain-scripts';
+import { hasScripts, plainScripts, scriptsRegExp } from '../text/plain-scripts';
+import { prettyChem } from './pretty';
 import { elementNumber } from '../chem/elements';
 
 export type Cell = string | number | null;
@@ -197,6 +198,22 @@ export function rowText(row: Record<string, Cell>): string {
   return s;
 }
 
+const ROW_SHOWN = new WeakMap<Record<string, Cell>, string>();
+
+/**
+ * A row's text as the table shows it, for a search with subscripts or superscripts: CDCl3 is shown
+ * CDCl₃ and SO3- SO₃⁻ (prettyChem, as the cells are drawn), so O³⁻ must not find it. Lower case, kept.
+ */
+function rowShown(row: Record<string, Cell>): string {
+  let s = ROW_SHOWN.get(row);
+  if (s === undefined) {
+    s = Object.entries(row).filter(([, v]) => v !== null && v !== undefined)
+      .map(([k, v]) => (typeof v !== 'string' || k === 'atom' ? String(v) : prettyChem(v, k === 'nucleus'))).join(' • ').toLowerCase();
+    ROW_SHOWN.set(row, s);
+  }
+  return s;
+}
+
 /** Is this a CAS Registry Number with a correct check digit (109-99-9)? */
 export function isCas(text: string): boolean {
   const m = /^(\d{2,7})-(\d{2})-(\d)$/.exec(text.trim());
@@ -302,8 +319,9 @@ export function findRows(t: KbTable, query: string, filters: Record<string, stri
     if (hit.length) return hit.map((row) => ({ row }));
   }
   if (isCas(q) && t.columns.some((c) => c.key === 'cas')) return rows.filter((r) => r.cas === q).map((row) => ({ row }));
-  const words = plainScripts(q.toLowerCase()).split(/\s+/);
-  return rows.filter((r) => { const s = rowText(r); return words.every((w) => s.includes(w)); }).map((row) => ({ row }));
+  // (a word with a subscript or superscript keeps it: O²⁻ finds oxide, not the O₂⁻ of nitrite NO₂⁻)
+  const words = q.toLowerCase().split(/\s+/).map((w) => (hasScripts(w) ? scriptsRegExp(w, 'u', true) : plainScripts(w)));
+  return rows.filter((r) => words.every((w) => (typeof w === 'string' ? rowText(r).includes(w) : !!w?.test(rowShown(r))))).map((row) => ({ row }));
 }
 
 /** The values a filter list offers for a column: each value once, in order of first appearance. */

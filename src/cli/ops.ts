@@ -22,7 +22,7 @@ import { hasWildcard, smilesHasWildcard } from '../chem/formula';
 import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
-import { cxSmiles } from '../chem/reaction-io';
+import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 import { picturePng, type PngOptions } from './png';
 import { cliMeasure } from './png-fonts';
 import { basename } from 'node:path';
@@ -221,7 +221,7 @@ export async function readStructureText(text: string, kind?: 'smiles' | 'name'):
   if (kind === 'smiles' || (kind !== 'name' && (!/\s/.test(t) || cxSmiles(t)))) {
     // (only a SMILES the engine can't read falls through; an engine that broke is told, so a valid SMILES isn't taken for a name)
     const mb = await smilesToMol(t).catch((e) => { if (e instanceof EngineBrokeError || e instanceof WebAssembly.RuntimeError) throw e; return null; });
-    if (mb) return { molblock: mb, smiles: t, warnings: [], attach: [] };
+    if (mb) { const note = cxLeftOutNote(t); return { molblock: mb, smiles: t, warnings: note ? [note] : [], attach: [] }; }
     if (kind === 'smiles') throw new Error(`The SMILES "${t}" could not be read (check valences, ring closures and brackets).`);
   }
   const r = parseReply(await parseName(cleanName(t)));
