@@ -497,7 +497,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     expect(doc.arrows.size).toBe(0);
     expect(doc.captions.size).toBe(0);
     expect(flashes.join(' ')).toMatch(/could not be read/);
-    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c);');
+    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c, quiet);');
   });
   it('a paste that fails half-way for another reason is taken back whole', async () => {
     const rxn = `$RXN\n\n      Example\n\n  1  1\n$MOL\n${METHANE}$MOL\n${METHANE}`;
@@ -665,6 +665,7 @@ describe('Batch Convert writes nothing when every input failed', () => {
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
       smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', uniqueName: () => 'x',
       writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts, batchSummary,
+      sdProgress: () => {}, endSdProgress: () => {},
     });
     await batchConvert();
     expect(written).toHaveLength(0);

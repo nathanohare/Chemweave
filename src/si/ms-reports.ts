@@ -20,6 +20,7 @@
 // by hand is never changed, and a warning says when it differs from the reports'.
 
 import { zipEntryBytes } from '../io/ooxml';
+import { charOfNumber } from '../text/char-number';
 import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
@@ -1107,7 +1108,9 @@ export function readTableText(text: string): ReportData {
 
 const XLSX_MAX_COLUMN = 16384, XLSX_MAX_COLUMNS = 256, XLSX_MAX_CELLS = 1_000_000;
 
-const xmlText = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
+/** A character written by its number, or the entity as written when the number has no character (past U+10FFFF, NUL or a surrogate half). */
+const entityChar = (m: string, n: number): string => charOfNumber(n) ?? m;
+const xmlText = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, n) => entityChar(m, Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => entityChar(m, parseInt(n, 16))).replace(/&amp;/g, '&');
 
 function columnIndex(ref: string): number {
   const m = /^[A-Z]{1,8}/.exec(ref.toUpperCase());

@@ -172,7 +172,7 @@ export function extensionOf(name: string): string {
  * Ask for a file and read its bytes. `extensions` lists what may be picked (the first group
  * named `label` holds them all, for "any file this can open"). Null when the user cancels.
  */
-export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef } | null> {
+export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null } | null> {
   const exts = [...new Set([...types.map((t) => t.extension), ...extra])];
   if (desktop) {
     const path = await pickPath([{ name: label, extensions: exts }, ...types.map((t) => ({ name: t.description, extensions: [t.extension] }))]);
@@ -184,7 +184,8 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
       const accept: Record<string, string[]> = { 'application/octet-stream': exts.map((e) => '.' + e) };
       const [handle] = await pw.showOpenFilePicker({ types: [{ description: label, accept }] });
       const file = await handle.getFile();
-      return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'handle', handle } };
+      // (the stamp of the same snapshot of the file as the bytes)
+      return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'handle', handle }, stamp: { modified: file.lastModified, size: file.size } };
     } catch (e) {
       if (isAbort(e)) return null;
       throw e;
@@ -199,10 +200,13 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
  * window), with that place as its ref so Save writes back to it. Files with an extension in
  * `pathOnly` are opened by where they are and not read here (an SI project file, which can be large).
  */
-export async function readOpenedPath(path: string, pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef }> {
+export async function readOpenedPath(path: string, pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null }> {
   if (pathOnly.includes(extensionOf(path))) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path } };
+  // stamped before it is read: a file another program writes just after the read then has a newer
+  // stamp than this, so the next save asks instead of writing over that change
+  const stamp = await stampOf({ kind: 'path', path });
   const buf = await invoke<ArrayBuffer>('read_binary_file', { path });
-  return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path } };
+  return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path }, stamp };
 }
 
 /**
@@ -336,6 +340,18 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
     }
   } catch { /* gone, or no way to tell */ }
   return null;
+}
+
+/**
+ * A file read with `read` (a dropped file's own reader, say), with its stamp taken first when it
+ * has a place on disk (`path`): a file another program writes just after the read then has a newer
+ * stamp than this, so the next save asks instead of writing over that change. A stamp that can't
+ * be taken is null (the file is then not checked at a save), never one taken after the read.
+ */
+export async function readStamped(path: string | undefined, read: () => Promise<Uint8Array>): Promise<{ bytes: Uint8Array; stamp?: FileStamp | null }> {
+  const stamp = path ? await stampOf({ kind: 'path', path }) : undefined;
+  const bytes = await read();
+  return stamp === undefined ? { bytes } : { bytes, stamp };
 }
 
 /** What a file holds on disk now (null when it can't be read). */

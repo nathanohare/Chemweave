@@ -140,7 +140,11 @@ export function tickNear(v: number, origin: number, g: Pick<CanvasGuides, 'major
   if (g.snapOff) return null;
   if (g.snap === 'major') return near(v, g.major, origin);
   const m = near(v, g.minor, origin);
-  if (g.snap === 'both') return m;
+  if (g.snap === 'both') {
+    // (majors are drawn off the minor grid when the spacings don't divide: the nearer of the two wins)
+    const big = near(v, g.major, origin);
+    return Math.abs(big - v) < Math.abs(m - v) ? big : m;
+  }
   // minor only: the minor ticks between the major ones
   const isMajor = (t: number) => Math.abs(near(t, g.major, origin) - t) < 1e-6;
   if (!isMajor(m)) return m;

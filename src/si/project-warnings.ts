@@ -259,7 +259,7 @@ async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; n
     else {
       const st = structureFromCif(blocks.find((b) => b.name === wanted) ?? blocks[0]);
       grow(st);
-      note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps }) ?? '';
+      note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps, sharedSites: st.sharedSites }) ?? '';
     }
   } catch (e) {
     error = e instanceof CrystalError ? e.message : `${name} could not be read: ${e instanceof Error ? e.message : String(e)}`;

@@ -9,6 +9,7 @@ import type { SlideSize } from '../deck/deck';
 import { GRID_SPACINGS, rulerSteps, rulerText, type RulerPrefs, type SlideView } from '../deck/guides';
 import type { Rect } from '../geom';
 import { ask } from './ask';
+import { dragPress } from './drag-press';
 
 const R = 18;
 
@@ -39,8 +40,8 @@ export class SlideRulers {
     for (const el of [this.h, this.v, this.corner]) { el.hidden = true; host.append(el); }
     this.h.title = 'Drag down for a guide across the slide';
     this.v.title = 'Drag across for a guide down the slide';
-    this.h.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); this.hooks.newGuide('y', e); } });
-    this.v.addEventListener('pointerdown', (e) => { if (e.button === 0) { e.preventDefault(); this.hooks.newGuide('x', e); } });
+    this.h.addEventListener('pointerdown', (e) => { if (dragPress(e)) { e.preventDefault(); this.hooks.newGuide('y', e); } });
+    this.v.addEventListener('pointerdown', (e) => { if (dragPress(e)) { e.preventDefault(); this.hooks.newGuide('x', e); } });
   }
 
   show(on: boolean): void {

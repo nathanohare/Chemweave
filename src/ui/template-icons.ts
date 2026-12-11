@@ -4,7 +4,7 @@
 // structure you get.
 
 import type { Template } from '../chem/templates';
-import { Doc } from '../model';
+import { Doc, outsideValence } from '../model';
 import { labelSpec, layoutLabel, type LabelLayout } from '../chem/labels';
 import { elementNumber, isMetal, metalBondRoom, givesPairToMetal, saturatedOnium } from '../chem/elements';
 import { arialWidth } from '../text-metrics';
@@ -50,8 +50,10 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
   // bonds to a metal count only as far as the atom's usual valence allows (PPh3 on M is no PH)
   const metal = t.atoms.map(([, , el, , text]) => text === 'M' || (!text && isMetal(elementNumber(el) ?? 0)));
   const toMetal = new Array(n).fill(0), aromatic = new Array(n).fill(0);
-  for (const [a, b, o] of t.bonds) {
+  for (const [a, b, o, disp] of t.bonds) {
     nbrs[a].push(b); nbrs[b].push(a);
+    // a dative, hydrogen or ionic bond leaves both atoms' hydrogens as they were (H3N→BF3), as Doc.valenceSum
+    if (outsideValence({ display: disp ?? 'solid', order: o })) continue;
     if (metal[b]) toMetal[a] += o; else order[a] += o;
     if (metal[a]) toMetal[b] += o; else order[b] += o;
     if (o === 1.5) { aromatic[a]++; aromatic[b]++; }
@@ -69,7 +71,7 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     });
     aromatic.forEach((c, i) => { if (c > 0) { order[i] = d.valenceSum(ids[i]); counted.add(i); } });
   }
-  const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o]): [number, number][] => (a === i ? [[b, o]] : b === i ? [[a, o]] : []));
+  const bondsOf = (i: number): [number, number][] => t.bonds.flatMap(([a, b, o, disp]): [number, number][] => (outsideValence({ display: disp ?? 'solid', order: o }) ? [] : a === i ? [[b, o]] : b === i ? [[a, o]] : []));
   const onium = (j: number) => { const [, , el, charge, text] = t.atoms[j]; const bs = bondsOf(j); return !text && !metal[j] && saturatedOnium(elementNumber(el) ?? 6, charge ?? 0, bs.map(([, o]) => o), bs.some(([k]) => metal[k])); };
   // (a template atom's own radical, kept with it: its electrons take valence, as Doc.valenceSum counts them)
   const radOf = (i: number) => { const r = t.atoms[i][5]?.rad; return r === 'doublet' ? 1 : r === 'singlet' || r === 'triplet' ? 2 : 0; };
@@ -207,7 +209,21 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
       return;
     }
     if (disp === 'bold') { line(p, q, Math.max(2.4, 0.14 * k)); return; }
-    if (disp === 'dash' || disp === 'hash') { line(p, q, 1, true); return; }
+    if (disp === 'dash' || disp === 'hash' || disp === 'ionic') { line(p, q, 1, true); return; }
+    if (disp === 'hydrogen') {
+      // round dots spread evenly end to end, as the drawing shows a hydrogen bond
+      const len = Math.hypot(dx, dy), n = Math.max(2, Math.floor(len / 3) + 1);
+      for (let i = 0; i < n; i++) parts.push(`<circle cx="${f(p.x + (dx * i) / (n - 1))}" cy="${f(p.y + (dy * i) / (n - 1))}" r="0.7" fill="currentColor" stroke="none"/>`);
+      return;
+    }
+    if (disp === 'dative') {
+      // a coordinate bond: an arrow from the donor (the first atom) to the acceptor (its head no
+      // longer than the bond, which may have no length at all)
+      const head = Math.min(Math.hypot(dx, dy), Math.max(2.4, 0.22 * k)), back = { x: q.x - (dx / d) * head, y: q.y - (dy / d) * head };
+      line(p, back);
+      parts.push(`<polygon points="${f(q.x)},${f(q.y)} ${f(back.x + nx * head * 0.45)},${f(back.y + ny * head * 0.45)} ${f(back.x - nx * head * 0.45)},${f(back.y - ny * head * 0.45)}" fill="currentColor" stroke="none"/>`);
+      return;
+    }
     if (o === 4) {
       // a metal–metal quadruple bond: four lines
       for (const u of [-1.5, -0.5, 0.5, 1.5]) line({ x: p.x + nx * off * u, y: p.y + ny * off * u }, { x: q.x + nx * off * u, y: q.y + ny * off * u });

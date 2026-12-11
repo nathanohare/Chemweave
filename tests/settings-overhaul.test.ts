@@ -74,7 +74,7 @@ import { TypingDialog } from '../src/ui/typing-dialog';
 import { editDrawingStyle } from '../src/ui/style-dialog';
 import { appearanceSettingsPage, type AppearanceApplied } from '../src/ui/appearance-settings';
 import { HotkeysDialog } from '../src/ui/hotkeys-dialog';
-import { keyBoard, NUMPAD } from '../src/ui/key-board';
+import { keyBoard, NUMPAD, rowAction } from '../src/ui/key-board';
 import { CONTEXTS } from '../src/editor/keymap';
 import { newmanSettings } from '../src/ui/newman-settings';
 import { DEFAULT_NEWMAN_PREFS, parseNewmanPrefs } from '../src/design/newman-prefs';
@@ -408,6 +408,24 @@ describe('Consolidated Appearance & Colors page', () => {
     expect(applied).not.toBeNull();
     expect(applied!.appTheme).toBe('light');
   });
+
+  it('names each Restore standard color button with the mode in Title Case', () => {
+    document.body.replaceChildren();
+    void appearanceSettingsPage({
+      get: () => ({
+        appTheme: 'light', density: 'cozy', shadows: 'light', animations: 'fast', uiScale: 1, canScale: true,
+        modeColours: { ...DEFAULT_MODE_COLOURS }, darkOn: false, darkPalette: 'Graphite', darkOwn: [],
+        docStyle: { ...STYLE_PRESETS[0].style },
+      }),
+      apply: () => {},
+    });
+    const dlg = document.querySelector<HTMLDialogElement>('dialog.appearance-dialog')!;
+    const si = dlg.querySelector<HTMLInputElement>('input[type="color"][data-mode="si"]')!;
+    const btn = si.parentElement!.querySelector('button')!;
+    expect(btn.getAttribute('aria-label')).toBe('Restore the standard color for SI Projects');
+    expect(btn.title).toBe('Restore the standard color for SI Projects');
+    dlg.close();
+  });
 });
 
 describe('New workflow settings round-trip and Editor snapAngleStep', () => {
@@ -535,7 +553,8 @@ describe('Keyboard Shortcuts (Canvas) contexts, Numpad preview, and live mini-ca
     search.dispatchEvent(new Event('input', { bubbles: true }));
     const items = [...remap.querySelectorAll<HTMLButtonElement>('.kb-remap-item')];
     expect(items.length).toBeGreaterThanOrEqual(1);
-    expect(items[0].dataset.action).toBe('command smart-clean');
+    expect(rowAction(items[0])).toBe('command smart-clean');
+    expect(items[0].hasAttribute('data-action')).toBe(false);
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(bound.at(-1)).toEqual(['command', 'F9', 'command smart-clean']);
 
@@ -548,7 +567,8 @@ describe('Keyboard Shortcuts (Canvas) contexts, Numpad preview, and live mini-ca
     atomSearch.dispatchEvent(new Event('input', { bubbles: true }));
     const customRow = kb.querySelector<HTMLButtonElement>('.kb-remap-item.kb-remap-custom')!;
     expect(customRow).toBeTruthy();
-    expect(customRow.dataset.action).toBe('label OTBS');
+    expect(rowAction(customRow)).toBe('label OTBS');
+    expect(customRow.hasAttribute('data-action')).toBe(false);
     customRow.click();
     expect(bound.at(-1)).toEqual(['atom', 'q', 'label OTBS']);
   });

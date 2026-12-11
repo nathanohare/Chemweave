@@ -604,7 +604,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
   if (sp?.expected !== undefined) {
     const what = sp.name ? sp.name[0].toUpperCase() + sp.name.slice(1) : sp.body;
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
-    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
+    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Edit ▸ Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
   }
   if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
   if (!r.species && r.why === 'unread') {

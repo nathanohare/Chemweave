@@ -181,40 +181,58 @@ export function v2000BondEnds(line: string): [number, number] | null {
 }
 
 /**
- * The atom and bond lines of a V2000 molfile (split into lines), or null for V3000 or an
- * unreadable atom count. A blank count reads as zero. The atom scan stops at "M  END" or
- * the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
+ * The atom and bond lines of a V2000 molfile (split into lines; `start`, its name line's index in
+ * them, for one record of an SD file), or null for V3000 or an unreadable atom count. A blank
+ * count reads as zero. The atom scan stops at "M  END", an SD file's "$$$$", 999 atoms (the most
+ * three columns can state) or the end of the file, even if the counts line claims 1e8 atoms. Every line in that range
  * counts as an atom because the engine accepts some unusually written coordinates.
  * The bonds start after those atoms. With a whole bond count they are that many lines (fewer when
  * the file ends or a line isn't shaped like a bond); a bond line naming an atom the file hasn't got
- * is left out and counted in `skipped` (with a damaged count it also ends the bonds), and `short` says the file gave fewer bond lines than stated.
+ * is left out and counted in `skipped` and reading goes on, and `short` says the file gave fewer
+ * bond lines than stated.
  * A damaged count (such as "1x" or "???") reads bond lines until the first line that isn't a bond
  * between two of the atoms, and no more than 999, the most three columns can state.
  */
-export function v2000Lines(lines: readonly string[]): { atoms: string[]; bonds: string[]; skipped: number; short: boolean } | null {
-  const counts = lines[3] ?? '';
+export function v2000Lines(lines: readonly string[], start = 0): { atoms: string[]; bonds: string[]; skipped: number; short: boolean } | null {
+  const counts = lines[start + 3] ?? '';
   if (/V3000/.test(counts)) return null;
-  const stated = Number(counts.slice(0, 3));
-  if (!Number.isFinite(stated)) return null;
-  const bondField = counts.slice(3, 6);
-  const whole = FIELD_INT.test(bondField) || /^ *$/.test(bondField);
-  const m = whole ? parseInt(bondField, 10) || 0 : 999;
+  const c = v2000Counts(counts);
+  if (!c) return null;
+  // (no more than the 999 atoms three columns can state; review of PR #1085)
+  const stated = Math.min(c.atoms, 999);
+  const whole = c.bonds !== null;
+  const m = c.bonds ?? 999;
+  const first = start + 4;
   let n = 0;
-  while (n < stated && 4 + n < lines.length && !lines[4 + n].startsWith('M  END')) n++;
+  // (and never past the record's end: an SD file's next record isn't this one's atoms, so a damaged
+  // record doesn't rescan the rest of the file; review of PR #1085)
+  while (n < stated && first + n < lines.length && !lines[first + n].startsWith('M  END') && !lines[first + n].startsWith('$$$$')) n++;
   const bonds: string[] = [];
   let skipped = 0, k = 0;
-  for (; k < m && 4 + n + k < lines.length; k++) {
-    const l = lines[4 + n + k];
+  for (; k < m && first + n + k < lines.length; k++) {
+    const l = lines[first + n + k];
     const ends = v2000BondEnds(l);
     if (!ends) break;
-    if (ends[0] > n || ends[1] > n) {
-      skipped++;
-      if (!whole) break;
-      continue;
-    }
+    // (a bond to an atom past the count is skipped, and reading goes on to the first line that isn't
+    // a bond, whether the count is whole or damaged; review of PR #1085)
+    if (ends[0] > n || ends[1] > n) { skipped++; continue; }
     bonds.push(l);
   }
-  return { atoms: lines.slice(4, 4 + n), bonds, skipped, short: whole && k < m };
+  return { atoms: lines.slice(first, first + n), bonds, skipped, short: whole && k < m };
+}
+
+/**
+ * A V2000 counts line's atom and bond counts (columns 1–3 and 4–6), or null when the atom count
+ * isn't a number (blank is 0; the atoms read stop at "M  END" whatever it says). A bond count
+ * that isn't a whole number (a damaged "1x" or "???") is null: the bonds are then read as long as
+ * lines look like bonds (v2000Lines), the same in every reader.
+ */
+export function v2000Counts(counts: string): { atoms: number; bonds: number | null } | null {
+  const atomField = counts.slice(0, 3), bondField = counts.slice(3, 6);
+  const atoms = Number(atomField);
+  if (!Number.isFinite(atoms)) return null;
+  const whole = FIELD_INT.test(bondField) || /^ *$/.test(bondField);
+  return { atoms, bonds: whole ? parseInt(bondField, 10) || 0 : null };
 }
 
 /** A structure's atoms (0…n−1) and bonds, enough to bound the engine's walk. */

@@ -227,6 +227,7 @@ const SAMPLES: Record<string, Record<string, Sample>> = {
     z: { v: 3 },
     crossing: { v: (i) => [i.b2] },
     line2: { v: 'dash', with: { order: 2 } },
+    fileOrder: { v: '2.5', with: { order: 2 } },
     beginAttach: { v: 1, setup: (doc, i) => Object.assign(doc.atoms.get(i.a1)!, { label: 'OMe' }) },
     endAttach: { v: 1, setup: (doc, i) => Object.assign(doc.atoms.get(i.a2)!, { label: 'NMe' }) },
     ignoreWarnings: { v: true },

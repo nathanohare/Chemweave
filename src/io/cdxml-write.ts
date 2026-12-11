@@ -9,7 +9,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
 import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
@@ -29,7 +29,7 @@ import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../ch
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
-import { BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
+import { TORSION_NAMED, BOND_LOOK_TAG, RING_TAG, PAGE_TAG, GUIDES_TAG, ARROW_TEXT_TAG, MAP_LOOK_TAG, KEKULE_TAG, ALT_TAG, FOCAL_TAG, ECOUNT_TAG, CHART_TAG, MATH_TAG, PLATE_TAG, PICTURE_FX_TAG, PICTURE_TAG, PICTURE_TAG_FIELDS, pictureSeen, OWN_PICTURE, OWN_CROP, CIRCLE_TAG, FILL_TAG, FRAME_TAG, ORBITAL_TAG, INSIDE_TAG, STEP_TAG, GROUP_TAG, GEO_TAG, MORPH_TAG, TURN_MORPH_TAG, MAP_TAG, PIECE_TAG, FRAME_DATA, frameTexts, BRACKET_PAIR_TAG, PIN_TAG, GLUE_TAG, CURVE_ARROW_TAG, ARROW_LOOK_TAG, TURN_TAG, GEO_BOX_ATTR, DOTTED_ATTR, DOTTED_TAG, HIGHLIGHT_TAG, HIGHLIGHT_LOOK_TAG, SPOKES_TAG, FACE_GUESSED_TAG, STACK_TAG, decodeTags, encodeTags, hoistOwnTags, lowerOwnTags, labelLookOfText } from './cdxml';
 import { stackItems, usesStacking } from '../editor/stacking';
 import { frameTag } from '../editor/frames';
 import { tableContents } from '../editor/table-figs';
@@ -42,7 +42,7 @@ import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
-import { TABLE_TAG, TABLE_PART_TAG, isTableGroup, savedBorders, type TableTag } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
@@ -209,7 +209,8 @@ class CdxmlWriter {
     this.writeRingCircles();
     this.raiseSymbols();
     this.writeRepeatGroups();
-    if (!src) this.writeKept();
+    // (saved in place, the file's own are where they were: only those added since, a paste's, are written)
+    this.writeKept(src ? src.kept ?? doc.kept.map(keptKey) : []);
     this.writeSteps();
     this.writeGroups();
     this.writePieces();
@@ -1259,7 +1260,9 @@ class CdxmlWriter {
     if (!k || k.label !== a.label) return false;
     let f: Element;
     try {
-      const d = new DOMParser().parseFromString(k.xml, 'application/xml');
+      // (its DOCTYPE cut out, and one declaring entities refused, as for a whole file: these strings come
+      // from pasted drawings too)
+      const d = new DOMParser().parseFromString(withoutDoctype(k.xml), 'application/xml');
       if (d.getElementsByTagName('parsererror').length || d.documentElement.nodeName !== 'fragment') return false;
       f = this.x.importNode(d.documentElement, true) as Element;
     } catch {
@@ -1700,7 +1703,9 @@ class CdxmlWriter {
     this.bondAttach(e, b, fileB);
     // a bond read from a file whose order and look haven't changed keeps ChemDraw's own words for
     // them (orders such as 2.5), which we don't draw
-    if (!o || o.order !== b.order || o.display !== b.display || !o.plain !== !b.plain || !o.circle !== !b.circle || o.line2 !== b.line2) {
+    // (and one whose ChemDraw order was let go, though changed back to the order it was drawn as: 2.5 made
+    // triple, then double again, is a double bond now)
+    if (!o || o.order !== b.order || o.display !== b.display || !o.plain !== !b.plain || !o.circle !== !b.circle || o.line2 !== b.line2 || o.fileOrder !== b.fileOrder) {
       // ChemDraw draws Order="1.5" alone as one line, and with a dashed second line (Display2 Dash)
       // as its dashed aromatic bond, as it saves one; one-line and ring-circle aromatic bonds are 1.5 alone
       const dashed = b.order === 1.5 && !b.circle && !b.plain && b.display !== 'dative';
@@ -1714,7 +1719,7 @@ class CdxmlWriter {
       else if (b.display === 'wavyWedge') { display = 'Wavy'; look.display = b.display; }
       const line2 = b.order === 2 && b.display !== 'dative' && !look.display ? b.line2 : undefined;
       if (line2) look.line2 = line2;
-      this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : orderAttr(b.order));
+      this.set(e, 'Order', b.display === 'dative' ? 'dative' : b.display === 'hydrogen' || b.display === 'ionic' ? null : (b.fileOrder && fileOrderShown(b.fileOrder) === b.order ? b.fileOrder : orderAttr(b.order)));
       this.set(e, 'Display', display);
       this.set(e, 'Display2', dashed || line2 === 'dash' ? 'Dash' : null);
       for (const c of kids(e)) if (c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG) e.removeChild(c);
@@ -2172,7 +2177,8 @@ class CdxmlWriter {
     }
     let el: Element;
     try {
-      const parsed = new DOMParser().parseFromString(cd.xml, 'application/xml').documentElement;
+      // (as above: withoutDoctype)
+      const parsed = new DOMParser().parseFromString(withoutDoctype(cd.xml), 'application/xml').documentElement;
       if (!CD_OBJECTS.includes(parsed.nodeName) || parsed.getElementsByTagName('parsererror').length) return;
       el = this.x.importNode(parsed, true) as Element;
     } catch {
@@ -2378,7 +2384,7 @@ class CdxmlWriter {
     const texts = s.frame && FRAME_DATA.some((k) => s[k]) ? frameTexts(this.doc, s) : null;
     // (a turned shape's group goes round its turned corners)
     const gb = turn ? boxOf(turnedCorners(b, mid, turn)) : b;
-    g.appendChild(this.el('objecttag', { TagType: 'String', Name: GEO_TAG, Value: JSON.stringify({ ...look, savedBox: box(gb), ...(first || written || texts ? { seen: { ...(first ? { curve: first } : {}), ...(written ? { text: written } : {}), ...(texts ? { texts } : {}) } } : {}) }), Visible: 'no' }));
+    g.appendChild(this.el('objecttag', { TagType: 'String', Name: GEO_TAG, Value: JSON.stringify({ ...look, savedBox: box(gb), ...(s.torsion ? { [TORSION_NAMED]: true } : {}), ...(first || written || texts ? { seen: { ...(first ? { curve: first } : {}), ...(written ? { text: written } : {}), ...(texts ? { texts } : {}) } } : {}) }), Visible: 'no' }));
     this.set(g, 'BoundingBox', box(gb));
     g.removeAttribute(GEO_BOX_ATTR);
     this.changed = true;
@@ -2419,7 +2425,12 @@ class CdxmlWriter {
     const tableIn = (e: Element) => (e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table'));
     const a = tableIn(was), b = tableIn(now);
     if (!a || !b) return;
-    const pa = kids(a).filter((k) => k.nodeName === 'page'), pb = kids(b).filter((k) => k.nodeName === 'page');
+    // (each matched by its place in the grid, as the table was read: a file may list its cells in
+    // any order)
+    // (both in grid order; where either can't be, both as listed, as before: never one of each)
+    const la = kids(a).filter((k) => k.nodeName === 'page'), lb = kids(b).filter((k) => k.nodeName === 'page');
+    const ga = pagesInGridOrder(la), gb = ga && pagesInGridOrder(lb);
+    const [pa, pb] = ga && gb ? [ga, gb] : [la, lb];
     if (pa.length !== pb.length) return;
     pb.forEach((page, i) => {
       const old = pa[i];
@@ -2430,6 +2441,18 @@ class CdxmlWriter {
       fill(page, old);
       const frags = kids(old).filter((k) => k.nodeName === 'fragment');
       if (frags.length) this.cellFrags.set(page, frags);
+      // what else the cell held that this program doesn't read (a picture, a graphic) stays in it,
+      // as such things stay where they are elsewhere in a file saved in place
+      const made = new Set(kids(page).map((k) => k.nodeName));
+      // (moved with its cell, where the table or its rows and columns have moved)
+      const [ox, oy] = cellPageBox(old) ?? [NaN, NaN], [nx, ny] = cellPageBox(page) ?? [NaN, NaN];
+      const dx = Number.isFinite(nx - ox) ? nx - ox : 0, dy = Number.isFinite(ny - oy) ? ny - oy : 0;
+      for (const k of kids(old)) {
+        if (CELL_OWN.has(k.nodeName) || made.has(k.nodeName)) continue;
+        const copy = k.cloneNode(true) as Element;
+        if (dx || dy) moveCdObject(copy, (x, y) => [x + dx, y + dy]);
+        page.appendChild(copy);
+      }
       const ta = kids(old).filter((k) => k.nodeName === 't'), tb = kids(page).filter((k) => k.nodeName === 't');
       tb.forEach((t, j) => { keepId(t, ta[j]); if (same && ta[j]) fill(t, ta[j]); });
       for (const bd of kids(page).filter((k) => k.nodeName === 'border')) {
@@ -3098,8 +3121,16 @@ class CdxmlWriter {
    * things written now. A name whose thing is gone is dropped, and the object too when nothing
    * it names is left. (A file saved in place still holds them where they were.)
    */
-  private writeKept(): void {
-    if (!this.doc.kept.length) return;
+  private writeKept(held: readonly string[]): void {
+    // (the ones the file holds already, each copy once: the rest are written)
+    const inFile = new Map<string, number>();
+    for (const k of held) inFile.set(k, (inFile.get(k) ?? 0) + 1);
+    const added = this.doc.kept.filter((k) => {
+      const key = keptKey(k), n = inFile.get(key) ?? 0;
+      if (n) inFile.set(key, n - 1);
+      return !n;
+    });
+    if (!added.length) return;
     const ided = this.idedFinder();
     const idOf = (key: string): string | null => {
       const frag = key.startsWith('frag:');
@@ -3114,10 +3145,11 @@ class CdxmlWriter {
       const e = this.elementOf(kind, id, ided);
       return e && this.page.contains(e) ? e.getAttribute('id') : null;
     };
-    for (const k of this.doc.kept) {
+    for (const k of added) {
       let el: Element;
       try {
-        const x = new DOMParser().parseFromString(k.xml, 'application/xml');
+        // (as above: withoutDoctype)
+        const x = new DOMParser().parseFromString(withoutDoctype(k.xml), 'application/xml');
         if (x.getElementsByTagName('parsererror').length) continue;
         el = this.x.importNode(x.documentElement, true) as Element;
       } catch {
@@ -3495,6 +3527,24 @@ function faceOf(r: TextRun): number | null {
   return faceFromStyle(r);
 }
 
+/**
+ * A ChemDraw table's cell pages in the order of their places, row by row, as gridOf puts them when
+ * the table is read (each cell's box read as the reader reads it, cellPageBox); null when a cell
+ * has no box, two share a place or they don't make a grid.
+ */
+function pagesInGridOrder(pages: Element[]): Element[] | null {
+  const of = new Map<ReadCell, Element>();
+  for (const p of pages) {
+    const bb = cellPageBox(p);
+    if (!bb) return null;
+    const [x1, y1, x2, y2] = bb;
+    of.set({ x1, y1, x2, y2, cell: { runs: [] }, borders: { left: 0, top: 0, bottom: 0, right: 0 } }, p);
+  }
+  const grid = gridOf([...of.keys()]);
+  const out = grid ? grid.rows.flat().map((c) => of.get(c)).filter((p): p is Element => !!p) : [];
+  return out.length === pages.length ? out : null;
+}
+
 function nums(v: string | null): number[] {
   return v ? v.trim().split(/\s+/).map(Number) : [];
 }
@@ -3562,6 +3612,8 @@ function moveCdObject(e: Element, map: (x: number, y: number) => [number, number
 /** Are two entities equal, ignoring the listed fields? */
 /** Attributes that name other objects by id (in kept ChemDraw objects: BracketedObjectIDs, BasisObjects, GraphicID…). */
 export const REF_ATTR = /(ID|IDs|Objects)$/;
+/** What a table cell's page holds that this program writes itself (keepTableParts). */
+const CELL_OWN = new Set(['t', 'border', 'fragment']);
 
 /** What a closed curve can hold: a path shape with any other setting is written as a design shape. */
 const PATH_CURVE_KEYS = new Set(['id', 'grp', 'grpPath', 'grpName', 'stack', 'piece', 'kind', 'geo', 'x1', 'y1', 'x2', 'y2', 'color', 'z', 'filled', 'dashed', 'bold', 'lineWidth']);

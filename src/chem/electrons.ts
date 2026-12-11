@@ -960,7 +960,7 @@ export function countsDiffer(c: MetalCount): string | null {
 /** A signed whole number with a real minus sign (+1, 0, −2). */
 export const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 
-/** Settings ▸ Preferences ▸ Electron Counting Method: both columns, or only one of them. */
+/** Settings ▸ Analysis ▸ Electron counting: both columns, or only one of them. */
 export type ElectronMethod = 'both' | 'neutral' | 'ionic';
 export const ELECTRON_METHODS: ElectronMethod[] = ['both', 'neutral', 'ionic'];
 /** The method in use (set from the saved settings when the program starts and when Preferences is saved). */

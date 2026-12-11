@@ -164,7 +164,7 @@ describe('links with spaces or control characters before their scheme', () => {
 describe('Add to Compound Library (Chemistry menu)', () => {
   it('takes the file and the structures before waiting for the library to load', () => {
     const b = body('async function addToCompoundLibrary(');
-    const tab = b.indexOf('const t = ws.mainOf(ws.active);'), read = b.indexOf('selectedForLibrary()'), wait = b.indexOf('await useLibrary()');
+    const tab = b.indexOf('const t = ws.mainOf(focusTab());'), read = b.indexOf('selectedForLibrary()'), wait = b.indexOf('await useLibrary()');
     expect(tab).toBeGreaterThan(-1);
     expect(read).toBeGreaterThan(-1);
     expect(tab).toBeLessThan(wait);
@@ -244,7 +244,7 @@ describe('a web SI project keeps its file name when its title is edited', () => 
   it('Reload reads the project file again by its file name', () => {
     const b = body('async function reloadSiWeb(');
     expect(b).toContain('const name = st.name;');
-    expect(b).toContain('await openSiWeb(bytes, name, ref);');
+    expect(b).toContain('await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp);');
   });
 });
 
@@ -471,7 +471,7 @@ describe('high-severity app fixes (set app)', () => {
     const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
       siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
       askChoice: async () => { pausedWhileAsked = st.autoPaused; return 'cancel'; },
-      siSavesDone: async () => {}, readRef: async () => null, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+      siSavesDone: async () => {}, stampOf: async () => null, readRef: async () => null, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
       siWebReloading: new WeakSet(),
     });
     await reload(p);
@@ -488,7 +488,7 @@ describe('high-severity app fixes (set app)', () => {
     const reload = run<(p: unknown) => Promise<void>>(body('async function reloadSiWeb('), {
       siTabOf: () => tab, siWebStates: new Map([[p, st]]), flash: () => {}, siMode: { saved: async () => {} },
       askChoice: () => { asked.push(1); if (asked.length > 1) throw new Error('asked twice'); return new Promise<string>((r) => { answer = r; }); },
-      siSavesDone: async () => {}, readRef: async () => { throw new Error('the file is gone'); }, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
+      siSavesDone: async () => {}, stampOf: async () => null, readRef: async () => { throw new Error('the file is gone'); }, showError: async () => {}, ws: { noteChange: () => {}, close: async () => true }, openSiWeb: async () => {},
       siWebReloading: new WeakSet(),
     });
     const first = reload(p);

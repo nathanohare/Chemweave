@@ -109,7 +109,16 @@ export interface Structure {
   noSymmetry?: string;
   /** How many of the symmetry operations the CIF lists could not be read (and were left out). */
   unreadOps?: number;
+  /**
+   * Sites the CIF shares between two or more elements (a mixed-occupancy Fe/Mn site): each is drawn
+   * as one atom, the element with the largest share (the first listed on a tie), and listed here with
+   * every element's share, so what was left out is said.
+   */
+  sharedSites?: SharedSite[];
 }
+
+/** A site shared by two or more elements: the label drawn and each element's share (its occupancy). */
+export interface SharedSite { label: string; shares: { element: string; occupancy: number }[] }
 
 export interface GrownAtom {
   site: number;
@@ -285,7 +294,31 @@ export function structureFromCif(block: CifBlock): Structure {
     atoms.push({ label, element, frac: frac as V3, u, anisotropic, occupancy: occ ?? 1, part: part === '.' || part === '?' ? '' : part });
   }
   if (!atoms.length) throw new CrystalError("The CIF's atoms have no positions.");
-  return { name: block.name, cell: c6, symops, atoms, orth, ...(noSymmetry ? { noSymmetry } : {}), ...(unread ? { unreadOps: unread } : {}) };
+  const { kept, shared } = oneAtomPerSite(atoms);
+  return { name: block.name, cell: c6, symops, atoms: kept, orth, ...(noSymmetry ? { noSymmetry } : {}), ...(unread ? { unreadOps: unread } : {}), ...(shared.length ? { sharedSites: shared } : {}) };
+}
+
+/**
+ * A site shared by two or more elements (substitutional disorder: one place, the same disorder part,
+ * an Fe and an Mn listed with their occupancies) as one atom, the element with the largest share (the
+ * first listed on a tie), the way crystallography programs show such a site by default (Diamond draws
+ * its representative atom; the CSD keeps a single representative position), rather than two atoms on
+ * top of each other that a formula would count in full. The sites are given back so the figure can say
+ * which they are (review of PR #1074).
+ */
+function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: SharedSite[] } {
+  const at = (a: XAtomSite) => `${a.part}|${a.frac.map((v) => Math.round((v - Math.floor(v + 1e-6)) * 2000) % 2000).join(',')}`;
+  const bySite = new Map<string, XAtomSite[]>();
+  for (const a of atoms) { const k = at(a); const l = bySite.get(k); if (l) l.push(a); else bySite.set(k, [a]); }
+  const drop = new Set<XAtomSite>();
+  const shared: SharedSite[] = [];
+  for (const l of bySite.values()) {
+    if (new Set(l.map((a) => a.element)).size < 2) continue;
+    const main = l.reduce((m, a) => (a.occupancy > m.occupancy ? a : m), l[0]);
+    for (const a of l) if (a !== main) drop.add(a);
+    shared.push({ label: main.label, shares: l.map((a) => ({ element: a.element, occupancy: a.occupancy })) });
+  }
+  return { kept: drop.size ? atoms.filter((a) => !drop.has(a)) : atoms, shared };
 }
 
 const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);

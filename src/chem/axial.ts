@@ -311,11 +311,38 @@ interface End { atom: number; groups: [number, number] }
  * to it, or (for a biaryl's ring atoms, `viaGroup`) from it to one of its own substituents.
  * An allene's groups may be stereocentres with wedges of their own, so only the end's bonds count there.
  */
-/** A flat ring atom: one with a double bond, or an N with three bonds and no H beside one (pyrrole). */
-function flat(m: Mol, g: number): boolean {
-  if (multiple(m, g)) return true;
+/**
+ * A flat atom next to the axis end `end`: a carbon or nitrogen with a double bond (not a
+ * sulfoxide's S or a phosphine oxide's P, which are tetrahedral), or a neutral N, O, S or Se with
+ * a lone pair in a ring with another sp2 C or N than the end (pyrrole's N or NH, furan's O,
+ * thiophene's S, written Kekulé or aromatic). A dialkylamino N, or an open-chain ether O, beside
+ * the end is not flat: the bond from it turns freely.
+ */
+function flat(m: Mol, g: number, end: number): boolean {
   const a = m.atoms[g];
-  return a.z === 7 && !a.charge && a.h === 0 && m.nbrs[g].length === 3 && m.nbrs[g].some((n) => multiple(m, n.to));
+  if (sp2(m, g)) return true;
+  if (a.charge) return false;
+  // (an S, O or Se of a ring written with aromatic bonds still has two neighbours and a lone pair)
+  // (its H counted from aromatic bonds as 1½ each are not real: thiophene's S has none)
+  const valence = m.nbrs[g].length + (m.nbrs[g].some((x) => x.order === 4) ? 0 : a.h);
+  const lonePair = (a.z === 7 && valence === 3) || ((a.z === 8 || a.z === 16 || a.z === 34) && valence === 2);
+  return lonePair && m.nbrs[g].some((n) => n.to !== end && sp2(m, n.to) && ringBond(m, g, n.to, n.bond));
+}
+
+/** Whether the bond `bond` from `a` to `b` is in a ring: `b` reached from `a` without it. */
+function ringBond(m: Mol, a: number, b: number, bond: number): boolean {
+  const seen = new Set([a]);
+  const stack = [a];
+  while (stack.length) {
+    const x = stack.pop()!;
+    for (const n of m.nbrs[x]) {
+      if (n.bond === bond || seen.has(n.to)) continue;
+      if (n.to === b) return true;
+      seen.add(n.to);
+      stack.push(n.to);
+    }
+  }
+  return false;
 }
 
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
@@ -326,8 +353,8 @@ function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
     if (nb.to === g && b.a === end && sense(b)) return sense(b);
   }
   // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
-  // a pyrrole-type N beside one): on a tetrahedral atom it is that atom's own stereocentre)
-  if (!viaGroup || !flat(m, g)) return 0;
+  // a pyrrole-type N, furan O or thiophene S beside one): on a tetrahedral atom it is that atom's own stereocentre)
+  if (!viaGroup || !flat(m, g, end)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
     if (nb.to !== end && b.a === g && sense(b)) return sense(b);
@@ -432,6 +459,8 @@ function twoGroups(m: Mol, atom: number, not: number[]): [number, number] | null
 }
 
 const multiple = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 || n.order === 4);
+/** A carbon or nitrogen with a double or aromatic bond: flat. A sulfoxide's S or a phosphine oxide's P is tetrahedral. */
+const sp2 = (m: Mol, i: number) => (m.atoms[i].z === 6 || m.atoms[i].z === 7) && multiple(m, i);
 
 export interface AxialTags {
   /** On a single bond (biaryls) or on the double bond of an alkylidenecycloalkane. */
@@ -450,7 +479,7 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
   m.bonds.forEach((b, i) => {
     if (skipped.has(b.a) || skipped.has(b.b)) return;
     // biaryls and other hindered single bonds between two flat (sp2) atoms
-    if (b.order === 1 && !rings.has(i) && multiple(m, b.a) && multiple(m, b.b)) {
+    if (b.order === 1 && !rings.has(i) && sp2(m, b.a) && sp2(m, b.b)) {
       const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
       if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return;
       const l = axialDescriptor(m, { atom: b.a, groups: ga }, { atom: b.b, groups: gb }, true);
@@ -475,16 +504,15 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
       for (const [ringAtom, outer] of [[b.a, b.b], [b.b, b.a]]) {
         const across = acrossRing(m, ringAtom, rings);
         if (across === null || skipped.has(across)) continue;
-        // (only when the ring's two halves from the ring atom tie: a ring with a substituent on
-        // one side, as 2-methyl, makes the double bond E or Z instead, and the atom across a
-        // centre of its own; P-93.5.1.1)
-        const sides = m.nbrs[ringAtom].filter((n) => rings.has(n.bond)).map((n) => n.to);
-        if (sides.length !== 2 || rankPair(m, ringAtom, sides[0], sides[1]) !== 0) continue;
         const ga = twoGroups(m, outer, [ringAtom]);
         const ringNbrs = m.nbrs[across].filter((n) => rings.has(n.bond)).map((n) => n.to);
         if (ringNbrs.length !== 2) continue;
         const gb = twoGroups(m, across, ringNbrs);
         if (!ga || !gb) continue;
+        // (only when the ring's two ways round from the double bond are the same: otherwise the
+        // double bond is E or Z and the atom across is a stereocentre)
+        const sides = m.nbrs[ringAtom].filter((n) => rings.has(n.bond)).map((n) => n.to);
+        if (sides.length !== 2 || rankPair(m, ringAtom, sides[0], sides[1]) !== 0) continue;
         const l = axialDescriptor(m, { atom: outer, groups: ga }, { atom: across, groups: gb });
         if (l) out.bonds.push([b.a, b.b, l]);
       }

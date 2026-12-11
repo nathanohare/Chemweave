@@ -250,8 +250,8 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   };
 
   /** Pair along the bonds out from the pairs already made, as far as it goes. */
-  const grow = (m: NodeMap, used: Set<string>) => {
-    const queue = [...m];
+  const grow = (m: NodeMap, used: Set<string>, from: [string, string][] = [...m], added?: [string, string][]) => {
+    const queue = from.slice();
     for (let q = 0; q < queue.length; q++) {
       const [a, b] = queue[q];
       for (const y of B.nbr.get(b) ?? []) {
@@ -266,6 +266,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         m.set(best, y);
         used.add(y);
         queue.push([best, y]);
+        added?.push([best, y]);
       }
     }
   };
@@ -282,8 +283,8 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     return n;
   };
 
-  let m: NodeMap = sameElement(doc, forced);
-  let used = new Set(m.values());
+  const m: NodeMap = sameElement(doc, forced);
+  const used = new Set(m.values());
   grow(m, used);
   const empty: string[] = [];
   /** The most bonds a starting material's pairing can keep: every one, with its order. */
@@ -309,10 +310,12 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // N or O rather than every carbon) and those the animation paired, to keep this quick. Rarest
       // among the kinds the products still have, so a lone Cl that leaves doesn't leave no seed
       const count = new Map<Kind, number>();
-      // (a kind with a partner on the other side: a Ph label with none there seeds nothing)
-      const partner = new Map<Kind, boolean>();
+      // (a kind with a partner on the other side: a Ph label with none there seeds nothing; kept by
+      // the atom's exact kind, which decides its buckets, so a CO2Me label with no partner doesn't
+      // stand for a plain carbon that has one)
+      const partner = new Map<string, boolean>();
       const has = (x: string) => {
-        const k = z(x);
+        const k = info(x)?.key ?? '';
         if (!partner.has(k)) partner.set(k, bucketsFor(byKindB, x).some((list) => list.some((y) => !used.has(y))));
         return partner.get(k)!;
       };
@@ -341,12 +344,16 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         tries = tries.map((t, i) => ({ t, r: rank(t), i })).sort((p, q) => q.r - p.r || p.i - q.i).slice(0, budget).map((o) => o.t);
       }
       const before = keeps(m, frag), most = allKept(frag);
-      let best: { m: NodeMap; used: Set<string>; score: number; kept: number } | null = null;
+      let best: { pairs: [string, string][]; score: number; kept: number } | null = null;
+      // Each try is laid on the pairing so far and taken off again, keeping only the pairs it adds:
+      // the pairing so far has already grown as far as it goes, so only the new seed's pairs can grow
+      // (copying the whole pairing for every try made a step of many small structures slow).
+      const tm = m;
       for (const [x, y] of tries) {
-        const tm: NodeMap = new Map(m), tu = new Set(used);
+        const added: [string, string][] = [[x, y]];
         tm.set(x, y);
-        tu.add(y);
-        grow(tm, tu);
+        used.add(y);
+        grow(tm, used, [[x, y]], added);
         let agree = 0, like = 0;
         for (const k of frag) {
           if (!tm.has(k)) continue;
@@ -356,12 +363,16 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         // most bonds kept, then atoms most like their partners (a methyl to a methyl, not to a ring carbon)
         const kept = keeps(tm, frag);
         const score = kept * 1000 + like * 10 + frag.filter((k) => tm.has(k)).length * 5 + agree;
-        if (!best || score > best.score) best = { m: tm, used: tu, score, kept };
+        if (!best || score > best.score) best = { pairs: added, score, kept };
+        for (const [a, b] of added) { tm.delete(a); used.delete(b); }
         // (cut short, a structure laid on with every bond kept: nothing better to find)
         if (pruned && kept === most) break;
       }
       if (best && round === 0 && !late && best.kept === 0 && frag.length > 1) { queue.push({ frag, late: true }); continue; }
-      if (best && (round === 0 || best.kept > before)) { m = best.m; used = best.used; more = true; }
+      if (best && (round === 0 || best.kept > before)) {
+        for (const [a, b] of best.pairs) { m.set(a, b); used.add(b); }
+        more = true;
+      }
     }
   }
   // Then a group label beside a pair already made, with the atom it is bonded through drawn out

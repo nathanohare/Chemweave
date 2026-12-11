@@ -13,7 +13,7 @@
 // elements with none in nature (Tc, Pm…) from isotope-masses.ts (NIST SRD 144, as SI Assistant
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
-import { ISOTOPES, hydrogenLabelKey } from '../chem/analysis';
+import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
 import { ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
@@ -450,13 +450,19 @@ export interface Peak {
 const PRUNE = 1e-7;
 const patterns = new Map<string, Peak[]>();
 
-/** The most atoms of one element whose isotope pattern is worked out (no molecule has more). */
-const PATTERN_MOST_ATOMS = 20_000;
+/** The most compositions a pattern may step through (atom by atom, then element by element) before
+ *  it is given up, about a second's work: twenty tin atoms, each with ten isotopes, took seconds,
+ *  a protein of 16,000 atoms 14 s, and W12Sn6Br6Cl6 ran out of memory. A protein of 6,000 atoms
+ *  (about 3 million) or Sn14 (about 6 million) still gets its pattern. */
+export const PATTERN_MOST_WORK = 8_000_000;
+/** The compositions the last pattern worked out stepped through (for the tests: bounded by PATTERN_MOST_WORK). */
+export let patternWork = 0;
 
 /** The ion's main isotope peaks, most intense first: one per isotopic composition (⁸¹Br, one ¹³C…). */
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
   // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
-  for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
+  // (the same limits on atoms, of one element and in all, as the Analysis panel's pattern)
+  if (tooManyForPattern(info.counts)) return [];
   const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.trim().replace(/ /g, '')}|${minPercent}|${maxPeaks}`;
   // (the adduct as parseAdduct reads it, ends trimmed and spaces taken out: one written with many spaces keeps a short
   // key; one longer than an adduct can be written is refused by parseAdduct, so never kept)
@@ -473,6 +479,13 @@ export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 
 interface PatternState { mass: number; p: number; heavy: boolean; prev: PatternState | null; sym: string; comp: number[] | null }
 
 function computePattern(info: MolInfo, adductLabel: string, minPercent: number, maxPeaks: number): Peak[] {
+  patternWork = 0;
+  // (counted before each step, so a step that would pass the bound is never begun)
+  const pay = (steps: number): boolean => {
+    if (patternWork + steps > PATTERN_MOST_WORK) return false;
+    patternWork += steps;
+    return true;
+  };
   const adduct = parseAdduct(adductLabel);
   const counts = ionCounts(info, adduct);
   let fixedMass = 0;
@@ -498,6 +511,8 @@ function computePattern(info: MolInfo, adductLabel: string, minPercent: number, 
     type Comp = { c: number[]; p: number; key: number | string };
     let element: Comp[] = [{ c: isotopes.map(() => 0), p: 1, key: 0 }];
     for (let a = 0; a < n; a++) {
+      // (too much work: no pattern, as for too many atoms; the caller has the main peak by itself)
+      if (!pay(element.length * K)) return [];
       const next = new Map<number | string, Comp>();
       for (const { c, p, key } of element) {
         isotopes.forEach(([, , frac], k) => {
@@ -515,6 +530,7 @@ function computePattern(info: MolInfo, adductLabel: string, minPercent: number, 
     }
     const masses = element.map(({ c }) => c.reduce((s, x, k) => s + x * isotopes[k][1], 0));
     const heavies = element.map(({ c }) => c.some((x, k) => k > 0 && x > 0));
+    if (!pay(states.length * element.length)) return [];
     const combined: PatternState[] = [];
     for (const st of states) {
       element.forEach(({ c, p: q }, j) => {

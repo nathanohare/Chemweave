@@ -5,6 +5,7 @@
 // kept-parts.ts), and each cell's pointer while the cell is unchanged, so Excel shows the
 // picture again in a file saved here.
 
+import { parseNoDoctype } from './xml';
 import { kid, kids, partKey, type Package, type PackageReader } from './ooxml';
 import { elementXml, readTree, relativeTarget, type KeptTree } from './kept-parts';
 import { fromDataUrl } from '../render/images';
@@ -163,7 +164,8 @@ export function pruneRichValues(rich: RichValues, used: Set<number>): { rich: Ri
   const find = (type: string) => rich.trees.find((t) => t.type.endsWith(type));
   const parse = (text: string | undefined): Document | null => {
     try {
-      const doc = text ? new DOMParser().parseFromString(text, 'application/xml') : null;
+      // (DOCTYPE cut out: a kept part's entities are never expanded; review of PR #1085)
+      const doc = text ? parseNoDoctype(text) : null;
       return doc && !doc.getElementsByTagName('parsererror').length ? doc : null;
     } catch { return null; }
   };

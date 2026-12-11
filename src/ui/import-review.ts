@@ -84,7 +84,7 @@ export function openReview(o: ReviewOptions): void {
   const list = el('div', { className: 'import-list' });
   const place = el('button', { type: 'button', className: 'primary', textContent: 'Place' });
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
-  const sends = o.alt?.sends ? 'Sends the pictures to the AI model you linked (Edit ▸ Settings ▸ AI Model)' : 'Reads them on this computer';
+  const sends = o.alt?.sends ? 'Sends the pictures to the AI model you linked (Edit ▸ Settings ▸ AI and Online)' : 'Reads them on this computer';
   const aiAll = o.alt ? el('button', { type: 'button', textContent: `Read Doubtful Ones with ${o.alt.name}`, title: sends }) : null;
   const all = el('button', { type: 'button', textContent: 'Select All' });
   const none = el('button', { type: 'button', textContent: 'Deselect All' });
@@ -160,8 +160,6 @@ export function openReview(o: ReviewOptions): void {
       // (read as nothing: a failed correction too)
       if (!closed && row.gen === gen && (!row.checked || row.checked.smiles === null)) {
         row.failed = true;
-        // (the box keeps what was typed, for the person to correct)
-        row.smiles.value = t;
       }
     }, (e) => {
       if (!closed && row.gen === gen) {
@@ -206,7 +204,8 @@ export function openReview(o: ReviewOptions): void {
     row.el.classList.remove('doubtful');
   }
 
-  async function show(row: Row, result: ReadResult, tickIt: boolean, gen: number): Promise<void> {
+  /** `boxThen`: what the box said when the reading or check began (typing more since is kept, not overwritten). */
+  async function show(row: Row, result: ReadResult, tickIt: boolean, gen: number, boxThen = row.smiles.value): Promise<void> {
     row.out.textContent = 'Checking…';
     count();
     let checked: Awaited<ReturnType<typeof o.check>>;
@@ -221,7 +220,8 @@ export function openReview(o: ReviewOptions): void {
     const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
     if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) }));
     else row.out.textContent = 'Nothing read';
-    row.smiles.value = checked.smiles ?? '';
+    // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
+    if (row.smiles.value === boxThen && checked.smiles !== null) row.smiles.value = checked.smiles;
     row.notes.textContent = '';
     for (const p of checked.problems) row.notes.append(el('div', { className: 'import-problem', textContent: '⚠ ' + p }));
     row.el.classList.toggle('doubtful', checked.problems.length > 0);
@@ -245,10 +245,12 @@ export function openReview(o: ReviewOptions): void {
     row.failed = false;
     const gen = ++row.gen;
     count();
+    // (the box as the reading begins: typing in it while the picture is read is kept)
+    const boxThen = row.smiles.value;
     try {
       const r = await read(row.found.pixels);
       if (!closed && row.gen === gen) {
-        await show(row, r, read === o.alt?.read, gen);
+        await show(row, r, read === o.alt?.read, gen, boxThen);
         // (a reading asked for after a SMILES was typed replaces it: the row is no longer the person's own)
         if (row.gen === gen && row.result === r) row.typed = false;
       }
@@ -263,9 +265,11 @@ export function openReview(o: ReviewOptions): void {
   place.addEventListener('click', async () => {
     // corrections still being typed or checked are placed as typed, not the reading before them
     const typing = rows.filter((r) => !r.el.hidden);
-    for (const r of typing) commit(r);
-    const waiting = typing.map((r) => r.pending).filter((p): p is Promise<void> => !!p);
-    if (waiting.length) {
+    // (again after each wait, for typing done while the checks ran: what the boxes say at the end is placed)
+    for (let round = 0; round < 10; round++) {
+      for (const r of typing) commit(r);
+      const waiting = typing.map((r) => r.pending).filter((p): p is Promise<void> => !!p);
+      if (!waiting.length) break;
       place.disabled = true;
       await Promise.all(waiting);
       if (closed) return;
@@ -274,8 +278,8 @@ export function openReview(o: ReviewOptions): void {
     // going in, whether it was checked on leaving the box or here (the row keeps the failure, so a
     // check the box's change event started before this click counts too)
     // (once: a second Place goes ahead with the rows still ticked, the failed one left out)
-    const failed = typing.filter((r) => r.failed);
-    if (failed.length) { for (const r of failed) r.failed = false; count(); return; }
+    const failedRows = typing.filter((r) => r.failed);
+    if (failedRows.length) { for (const r of failedRows) r.failed = false; count(); return; }
     const chosen = ticked().filter((r) => r.result && r.checked && !busy(r)).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();
     if (chosen.length) o.place(chosen);

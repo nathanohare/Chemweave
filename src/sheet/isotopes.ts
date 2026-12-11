@@ -6,7 +6,7 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
 import { hasWildcard, withoutCharge } from '../chem/formula';
@@ -169,6 +169,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     kept.set(key, list);
   }
   if (!list) {
+    if (tooManyForPattern(ion)) return ERR.value('This formula has too many atoms for an isotope pattern');
     // (named: tritium and elements with no stable isotope, such as Tc, have no natural pattern)
     const odd = [...ion.keys()].filter((e) => !/^\d/.test(e) && !isotopesOf(e));
     if (odd.length) return ERR.value(`There is no isotope pattern for ${odd.join(', ')}: ${odd.length > 1 ? 'these elements have' : 'this element has'} no stable isotopes found in nature`);

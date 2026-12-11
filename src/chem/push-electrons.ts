@@ -200,10 +200,10 @@ export function readPushes(doc: Doc, m: Measure, arrows: Arrow[]): PushReading {
     const about = { arrows: arrowsAt([a1, a2]), atoms: [a1, a2], bonds: b ? [b.id] : [] };
     // (a bond that can't be read is left out of the atoms' counts below, so it adds no octet error of its own)
     if (b && b.order === 1.5) { say('error', 'Arrows can\'t be read around an aromatic ring drawn with a circle or dashed bonds. Draw it with alternating single and double bonds.', about); de.delete(kk); continue; }
-    if (b && (outsideValence(b) || b.display === 'dative')) { say('error', 'Arrows into or out of a partial, dative or hapto bond can\'t be read.', about); de.delete(kk); continue; }
+    if (b && (outsideValence(b) || b.display === 'dative')) { say('error', 'Arrows into or out of a partial, dative, hydrogen or ionic bond can\'t be read.', about); de.delete(kk); continue; }
     const after = (b?.order ?? 0) + d / 2;
     if (!Number.isInteger(after)) say('error', 'A bond would be left with one electron. Each fishhook arrow moves one electron, so a bond formed or broken this way needs two fishhooks, one from each side.', about);
-    else if (after < 0) say('error', `This bond hasn't the electrons to give: ${(b?.order ?? 0) === 1 ? 'a single bond holds one pair' : `it has ${b?.order ?? 0} pairs`}, and the arrows take ${-d / 2}.`, about);
+    else if (after < 0) say('error', `This bond doesn't have enough electrons: ${(b?.order ?? 0) === 1 ? 'a single bond holds one pair' : `it has ${b?.order ?? 0} pairs`}, and the arrows take ${-d / 2}.`, about);
     else if (after > 3) say('error', 'This would make a bond of more than three pairs.', about);
   }
 

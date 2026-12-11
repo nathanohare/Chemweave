@@ -886,11 +886,12 @@ export function laneSplit(text: string): { lane: string; step: string } | null {
  * A line's words as its shape shows them, and what the layout keeps round them: a swimlane step's
  * "Lane: " in front, a dated line's ": when" after.
  */
-function splitLine(layout: string, text: string, level: number): { lead: string; words: string; tail: string } {
+function splitLine(layout: string, text: string, depth: number): { lead: string; words: string; tail: string } {
   let shown = '';
   let at = -1;
   if (layout === 'swimlane') {
-    const step = level === 0 ? laneSplit(text)?.step : '';
+    // (a step is a top line of the outline: the least indented, even when every line is indented)
+    const step = depth === 0 ? laneSplit(text)?.step : '';
     if (step) { shown = step; at = text.lastIndexOf(step); }
   } else if (layout === 'gantt' || layout === 'dated-timeline') {
     const name = parseTaskLine(text)?.name;
@@ -1238,6 +1239,10 @@ export function heldLines(s: Pick<Shape, 'name'>): number[] | null {
 export function textFromShapes(doc: Doc, frame: Shape): string {
   const d = frame.diagram!;
   let text = d.text;
+  // each item's depth in the outline, by its number (how parseOutline makes the tree)
+  const depths = new Map<number, number>();
+  const walk = (items: DiagramItem[]) => { for (const it of items) { depths.set(it.n, it.depth); walk(it.kids); } };
+  walk(parseOutline(d.text, readsIcons(d.layout)));
   for (const id of frame.frame?.shapes ?? []) {
     const s = doc.shapes.get(id);
     const held = s && heldLines(s);
@@ -1252,7 +1257,7 @@ export function textFromShapes(doc: Doc, frame: Shape): string {
       // a step's lane and a task's dates aren't in its shape: they go back round the new words
       const icons = readsIcons(d.layout);
       const { level, text: lineText } = lineParts(was, icons);
-      const { lead, words, tail } = splitLine(d.layout, lineText, level);
+      const { lead, words, tail } = splitLine(d.layout, lineText, depths.get(n) ?? level);
       if (now && now !== shownText(words)) text = setItemText(text, n, lead + now + tail, icons);
     });
   }
