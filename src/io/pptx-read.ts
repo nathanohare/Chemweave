@@ -142,6 +142,7 @@ function gradClear(spPr: Element | null): number {
 const EXT_MIME: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(MIME_EXT).map(([m, e]) => [e, m])));
 EXT_MIME.jpg = 'image/jpeg';
 EXT_MIME.tif = 'image/tiff';
+EXT_MIME.jpe = EXT_MIME.jfif = 'image/jpeg';
 
 /** Picture types a web page can show. */
 export { imageSize };
