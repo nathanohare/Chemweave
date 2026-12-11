@@ -483,5 +483,26 @@ describe('outside review of #796', () => {
     const copy = schemeCopy(doc, planOf(doc));
     expect([...copy.shapes.values()].filter((x) => x.orbital).length).toBe(near.length);
   }));
+
+  it('a stored step still takes an intermediate drawn in later that the next step also reads (A → B → C)', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const chain = (x: number) => doc.edit('c', () => { const a = doc.addAtom(x, 0, 6), b = doc.addAtom(x + 0.87 * L, -L / 2, 6); doc.addBond(a.id, b.id); return a.id; });
+    const arrowAt = (x1: number, x2: number) => doc.edit('a', () => doc.addArrow({ tail: { x: x1, y: 0 }, head: { x: x2, y: 0 }, sweep: 0, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }).id);
+    chain(0);
+    const one = arrowAt(2 * L, 5 * L);
+    // a by-product, "+ P", stored with step 1 from a file, before B was drawn nearer its head
+    doc.edit('plus', () => { doc.addCaption({ x: 8.4 * L, y: 3, runs: [{ text: '+' }], justify: 'left' }); });
+    chain(9.5 * L);
+    const two = arrowAt(12 * L, 15 * L);
+    chain(16 * L);
+    doc.edit('store', () => doc.updateArrow(one, { step: interpretArrow(doc.arrows.get(one)!, schemeItems(doc, plainMeasure(doc)), L) }));
+    const b = chain(6 * L);
+    const items = schemeItems(doc, plainMeasure(doc));
+    const ref = items.find((it) => it.atoms.includes(b))!.ref;
+    // (the next step reads B too)
+    expect(interpretArrow(doc.arrows.get(two)!, items, L).reactants).toContain(ref);
+    expect(rolesOf(doc.arrows.get(one)!, items, L, doc).products).toContain(ref);
+  });
 });
 

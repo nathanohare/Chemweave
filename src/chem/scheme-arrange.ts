@@ -900,9 +900,9 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
       const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
-      // (nor keep half heads or a retrosynthetic arrow's open (angle) head, or a kind chosen for its straight look)
-      if (a.sweep && (r.equilibrium || r.shaftSpacing || r.kind || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle))) {
-        Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, kind: undefined, headStyle: 'full', tailStyle: 'none', ...(r.headType === 'angle' ? { headType: 'solid' } : {}) });
+      // (nor keep half heads or a retrosynthetic arrow's open (angle) head; a kind chosen by hand stays)
+      if (a.sweep && (r.equilibrium || r.shaftSpacing || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle))) {
+        Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, headStyle: 'full', tailStyle: 'none', ...(r.headType === 'angle' ? { headType: 'solid' } : {}) });
       }
       // an arrow drawn backwards (its head at the tail end) keeps pointing the same way (its ends
       // swapped, so a head put at the head end above points the way the old one did)

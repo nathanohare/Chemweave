@@ -31,7 +31,11 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
     // to them, lone pairs, charges, orbitals, so a cut copies all it deletes)
     if (mem.atoms.size) {
       const on = (p: Pin | undefined) => !!p && p.ref.slice(0, p.on === 'atom' ? 1 : 2).every((x) => mem.atoms.has(x)) && p.ref.length > 0;
-      for (const c of doc.captions.values()) if (c.attach?.atoms.some((a) => mem.atoms.has(a))) mem.captions.add(c.id);
+      // (text linked to a structure outside it as well stays, with that structure)
+      for (const c of doc.captions.values()) {
+        const at = c.attach?.atoms.filter((a) => doc.atoms.has(a));
+        if (at?.length && at.every((a) => mem.atoms.has(a))) mem.captions.add(c.id);
+      }
       for (const s of doc.shapes.values()) if (on(s.pin)) mem.shapes.add(s.id);
       for (const r of doc.arrows.values()) if (on(r.pin?.tail) || on(r.pin?.head)) mem.arrows.add(r.id);
     }

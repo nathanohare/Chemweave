@@ -288,8 +288,24 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     // something new in line)
     const newIn = added(now.reactants), newOut = added(now.products);
     const theirs = doc && (newIn.length || newOut.length) ? otherStepsSpecies(doc, r.id, items, bond, find) : new Set<Item | string>();
-    const mine = (refs: string[]) => refs.filter((ref) => !theirs.has(find(ref) ?? ref));
-    const more = mine(newIn), after = mine(newOut);
+    // (but a species shared by two steps, the B of A → B → C drawn in later, is this step's too:
+    // one read by another step is still taken when it sits nearest the arrow of all this side's species)
+    const end = (before: boolean) => (before ? r.tail : r.head);
+    const nearest = (refs: string[], before: boolean) => {
+      let best: string | undefined, d = Infinity;
+      for (const ref of refs) {
+        const it = find(ref);
+        if (!it) continue;
+        const e = end(before), dd = Math.hypot((it.box.x1 + it.box.x2) / 2 - e.x, (it.box.y1 + it.box.y2) / 2 - e.y);
+        if (dd < d) { d = dd; best = ref; }
+      }
+      return best;
+    };
+    const mine = (refs: string[], before: boolean) => {
+      const shared = nearest([...(before ? out.reactants : out.products), ...refs], before);
+      return refs.filter((ref) => ref === shared || !theirs.has(find(ref) ?? ref));
+    };
+    const more = mine(newIn, true), after = mine(newOut, false);
     if (!up.length && !down.length && !more.length && !after.length) return out;
     // (a + sign next to another step's species, not to one of this step's, stays out too)
     const kept = [...out.reactants, ...out.products, ...more, ...after].map(find).filter((x): x is Item => !!x);
@@ -315,14 +331,25 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
  * stored roles less what has moved out of line, or worked out from where things are), as items where found.
  */
 function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, find: (ref: string) => Item | undefined): Set<Item | string> {
-  const out = new Set<Item | string>();
-  for (const a of doc.arrows.values()) {
-    if (a.id === id || !isStepArrow(doc, a)) continue;
-    const st = rolesOf(a, items, bond);
-    for (const ref of [...st.reactants, ...st.products]) out.add(find(ref) ?? ref);
+  // (each arrow's species worked out once for these items, so a drawing's steps read each other in
+  // linear time, not once per arrow per arrow)
+  // (kept while the drawing's arrows are the same objects: an edited arrow is a new one)
+  const arrows = [...doc.arrows.values()];
+  let per = speciesCache.get(items);
+  if (!per || per.doc !== doc || per.arrows.length !== arrows.length || per.arrows.some((a, i) => a !== arrows[i])) {
+    per = { doc, arrows, by: new Map() };
+    for (const a of arrows) {
+      if (!isStepArrow(doc, a)) continue;
+      const st = rolesOf(a, items, bond);
+      per.by.set(a.id, [...st.reactants, ...st.products].map((ref) => find(ref) ?? ref));
+    }
+    speciesCache.set(items, per);
   }
+  const out = new Set<Item | string>();
+  for (const [a, refs] of per.by) if (a !== id) for (const x of refs) out.add(x);
   return out;
 }
+const speciesCache = new WeakMap<Item[], { doc: Doc; arrows: Arrow[]; by: Map<number, (Item | string)[]> }>();
 
 /**
  * Is a thing stacked over (side 1) or under (-1) an arrow's shaft: centred within its length (a
