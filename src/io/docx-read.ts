@@ -889,6 +889,21 @@ class DocxReader {
     return { p: mergeP(...list.map((s) => s.p)), r: mergeR(...list.map((s) => s.r)) };
   }
 
+  /** Whether a paragraph style's chain (or lower/upper layers, up to any explicit `fill="auto"` reset) gives a non-white paragraph shading. */
+  private styleHasShade(id: string | undefined, lower?: PProps, upper?: PProps): boolean {
+    if (upper?.shade === null) return false;
+    if (upper?.shade && upper.shade !== '#ffffff') return true;
+    const seen = new Set<string>();
+    for (let s = id ? this.wstyles.get(`paragraph:${id}`) : undefined; s && !seen.has(s.id); s = s.basedOn ? this.wstyles.get(`paragraph:${s.basedOn}`) : undefined) {
+      seen.add(s.id);
+      if (s.p.shade === null) return false;
+      if (s.p.shade && s.p.shade !== '#ffffff') return true;
+    }
+    if (lower?.shade === null) return false;
+    if (lower?.shade && lower.shade !== '#ffffff') return true;
+    return !!this.docDefaults.p.shade && this.docDefaults.p.shade !== '#ffffff';
+  }
+
   /** Character styles kept as styles here, met in the text. */
   private usedChar = new Set<string>();
 
@@ -1826,6 +1841,7 @@ class DocxReader {
     // a frame of paragraphs as this program writes them (ParaStyle.frame), in the body; others are kept as Word had them
     const fr = kid(pPr, 'framePr');
     const frame = !this.capture && !this.cellLook && inBody(el) ? frameOf(fr, (n) => this.a(fr, n)) : undefined;
+    const underShade = this.styleHasShade(style, this.cellLook?.p, level?.p);
     const ps: ParaStyle = {
       style: ours === 'Normal' ? undefined : ours,
       align: p.align && p.align !== 'left' ? p.align : this.displayMath && !p.align ? 'center' : undefined,
@@ -1836,7 +1852,7 @@ class DocxReader {
       keepLines: p.keepLines || undefined, noWidow: p.widow === false || undefined, rtl: p.bidi || undefined,
       pageBreak: p.pageBreak, section: brk, list, level: list ? ilvl : undefined, noLineNumbers: p.noLineNumbers, noHyphen: p.noHyphen || undefined,
       tabs: finalTabs(p), scheme, bullet,
-      border: cleanBorders(p.border), shade: p.shade && p.shade !== '#ffffff' ? p.shade : undefined,
+      border: cleanBorders(p.border), shade: p.shade && (p.shade !== '#ffffff' || underShade) ? p.shade : undefined,
       wpx: this.keptPPr(pPr, !!frame),
       clear: this.clearNext || undefined,
       frame,
@@ -3156,8 +3172,11 @@ class DocxReader {
       if (fx) fl.effect = fx;
       if (rh !== null) this.stack.push({ fl, rh });
       const pr = kid(pic, 'nvPicPr', 'cNvPr');
+      const pane = this.paneOf(pr, box);
+      if (pane.name) fl.name = pane.name;
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
-      this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
+      const name = this.model?.floats?.[Number(pr?.getAttribute('id'))]?.was ?? pr?.getAttribute('name') ?? '';
+      this.wordPicture(pic, name, descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
     }
   }
 
@@ -3645,7 +3664,9 @@ class DocxReader {
     const style = this.a(kid(tblPr, 'tblStyle'));
     const styleId = style ? this.tableStyleOf(style) : null;
     // (a style that only draws lines, such as Table Grid, picks out no parts)
-    const linesOnly = !!styleId && !styleIsRich(this.tableStyles[styleId] ?? builtInStyle(styleId)!);
+    const styleDef = styleId ? (this.tableStyles[styleId] ?? builtInStyle(styleId)) : undefined;
+    const linesOnly = !!styleDef && !styleIsRich(styleDef);
+    const styleShades = !!styleDef && Object.values(styleDef.parts).some((p) => !!p?.fill && p.fill.toLowerCase() !== '#ffffff');
     // what the table's style (or Word's default one) gives its cells' paragraphs
     const paraLook = this.cellLookOf(style, !!styleId);
     // each row's height, as Word sets it
@@ -3679,7 +3700,7 @@ class DocxReader {
           let cell: TableCell;
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; }
           const fill = this.a(kid(tcPr, 'shd'), 'fill');
-          if (fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff') cell.fill = `#${fill.toLowerCase()}`;
+          if (fill && /^[0-9a-f]{6}$/i.test(fill) && (fill.toLowerCase() !== 'ffffff' || styleShades)) cell.fill = `#${fill.toLowerCase()}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
           const mar = readMargins(kid(tcPr, 'tcMar'), this.a.bind(this));
@@ -4244,7 +4265,7 @@ class DocxReader {
       indent: round(p.left ?? 0), firstLine: round(p.first ?? 0), keepNext: !!p.keepNext,
       ...(p.keepLines ? { keepLines: true } : {}), ...(p.widow === false ? { noWidow: true } : {}), ...(p.bidi ? { rtl: true } : {}),
       // its lines and shading
-      ...(cleanBorders(p.border) ? { border: cleanBorders(p.border) } : {}), ...(p.shade && p.shade !== '#ffffff' ? { shade: p.shade } : {}),
+      ...(cleanBorders(p.border) ? { border: cleanBorders(p.border) } : {}), ...(p.shade && (p.shade !== '#ffffff' || this.styleHasShade(wordId)) ? { shade: p.shade } : {}),
       next: next && next !== ours ? next : ours === 'Normal' ? undefined : dflt?.next,
       ...(parent && parent !== 'Normal' && parent !== ours && ours !== 'Normal' ? { basedOn: parent } : {}),
       ...(numId && /^\d+$/.test(numId) && numId !== '0' && ours !== 'Normal' ? { wnum: { num: numId, ...(ilvl >= 0 && ilvl <= 8 ? { ilvl } : {}) } } : {}),

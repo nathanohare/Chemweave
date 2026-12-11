@@ -1,0 +1,321 @@
+// @vitest-environment jsdom
+//
+// Word, RTF and ODT batch (coordinators #844): explicit white shading over a shaded style,
+// break-only comments, grouped picture Selection Pane names, ODT repeated table cells/rows,
+// ODT linked inline pictures/page fields, percent-encoded ODT image hrefs, RTF fonttbl
+// whitespace, RTF stylesheet/group paragraph scoping, RTF/ODT table alignment, and RTF
+// \leveltext UTF-16 length counting. All test files are built here in code.
+
+import { describe, it, expect, vi } from 'vitest';
+import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
+import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
+import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
+import { readRtf, writeRtf } from '../src/io/rtf';
+import { newDocument, paraFromStyle, runStyleOf, OBJECT_CHAR, type DocObject, type DocText } from '../src/document/document';
+import { resolveTable } from '../src/document/table-styles';
+import { ownSchemeId } from '../src/text/paragraphs';
+import type { PictureFx, TableData } from '../src/model';
+
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const PNG_BYTES = Uint8Array.from(atob(PNG_B64), (c) => c.charCodeAt(0));
+const PNG_URL = `data:image/png;base64,${PNG_B64}`;
+const deps: DocxDeps = { async picture() { return { png: PNG_BYTES, w: 20, h: 10 }; }, async svgToPng() { return PNG_BYTES; } };
+
+const W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+  + 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+  + 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" '
+  + 'xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"';
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+
+function docxFile(body: string, extra: { styles?: string; media?: Record<string, Uint8Array>; rels?: string } = {}): Uint8Array {
+  const files: Record<string, Uint8Array> = {
+    '[Content_Types].xml': strToU8('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="png" ContentType="image/png"/></Types>'),
+    '_rels/.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL_NS}officeDocument" Target="word/document.xml"/></Relationships>`),
+    'word/_rels/document.xml.rels': strToU8(`<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${extra.styles ? `<Relationship Id="rIdS" Type="${REL_NS}styles" Target="styles.xml"/>` : ''}${extra.rels ?? ''}</Relationships>`),
+    'word/document.xml': strToU8(`<?xml version="1.0"?><w:document ${W_NS}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`),
+  };
+  if (extra.styles) files['word/styles.xml'] = strToU8(`<?xml version="1.0"?><w:styles ${W_NS}>${extra.styles}</w:styles>`);
+  if (extra.media) for (const [k, v] of Object.entries(extra.media)) files[k] = v;
+  return zipSync(files);
+}
+
+const ODF_NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+  + 'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+  + 'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+  + 'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"';
+
+function odtFile(body: string, extra: Record<string, Uint8Array> = {}): Uint8Array {
+  const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${ODF_NS} office:version="1.3"><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
+  return zipFiles([
+    ['mimetype', strToU8('application/vnd.oasis.opendocument.text'), false],
+    ['content.xml', strToU8(content), true],
+    ...Object.entries(extra).map(([k, v]): [string, Uint8Array, boolean] => [k, v, false]),
+  ]);
+}
+
+const rtfBytes = (s: string) => new TextEncoder().encode(s);
+const asLatin1 = (b: Uint8Array) => Array.from(b, (c) => String.fromCharCode(c)).join('');
+
+describe('DOCX explicit white shading over shaded styles', () => {
+  it('keeps explicit white paragraph shading when a style would shade it, and drops it on unshaded Normal', async () => {
+    const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+      + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="Boxed"><w:name w:val="Boxed"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="EEF2E6"/></w:pPr></w:style>'
+      + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="WhiteBox"><w:name w:val="WhiteBox"/><w:basedOn w:val="Boxed"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr></w:style>';
+    const body = '<w:p><w:pPr><w:pStyle w:val="Boxed"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Override</w:t></w:r></w:p>'
+      + '<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Plain</w:t></w:r></w:p>'
+      + '<w:p><w:pPr><w:pStyle w:val="WhiteBox"/></w:pPr><w:r><w:t>Child</w:t></w:r></w:p>';
+    const { doc } = await readDocx(docxFile(body, { styles }));
+    expect(doc.paras[0].shade).toBe('#ffffff');
+    expect(doc.paras[1].shade).toBeUndefined();
+    expect(doc.paras[2].shade).toBe('#ffffff');
+    const saved = await writeDocx(doc, deps);
+    const back = (await readDocx(saved)).doc;
+    expect(back.paras[0].shade).toBe('#ffffff');
+    expect(back.paras[2].shade).toBe('#ffffff');
+  });
+
+  it('drops needless white paragraph shading when a style resets shading with fill="auto" in the basedOn chain', async () => {
+    const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+      + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="Boxed"><w:name w:val="Boxed"/><w:basedOn w:val="Normal"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="EEF2E6"/></w:pPr></w:style>'
+      + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="ClearedBox"><w:name w:val="ClearedBox"/><w:basedOn w:val="Boxed"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="auto"/></w:pPr></w:style>'
+      + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="ChildOfCleared"><w:name w:val="ChildOfCleared"/><w:basedOn w:val="ClearedBox"/></w:style>'
+      + '<w:style w:type="paragraph" w:customStyle="1" w:styleId="WhiteAfterCleared"><w:name w:val="WhiteAfterCleared"/><w:basedOn w:val="ClearedBox"/><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr></w:style>';
+    const body = '<w:p><w:pPr><w:pStyle w:val="ClearedBox"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Direct on cleared</w:t></w:r></w:p>'
+      + '<w:p><w:pPr><w:pStyle w:val="ChildOfCleared"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Direct on child</w:t></w:r></w:p>'
+      + '<w:p><w:pPr><w:pStyle w:val="WhiteAfterCleared"/></w:pPr><w:r><w:t>White style after clear</w:t></w:r></w:p>';
+    const { doc } = await readDocx(docxFile(body, { styles }));
+    expect(doc.paras[0].shade).toBeUndefined();
+    expect(doc.paras[1].shade).toBeUndefined();
+    expect(doc.paras[2].shade).toBeUndefined();
+    expect(doc.styles.WhiteAfterCleared?.shade).toBeUndefined();
+  });
+
+  it('keeps explicit white table-cell shading when a table style would shade the cell', async () => {
+    const styles = '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>'
+      + '<w:style w:type="table" w:customStyle="1" w:styleId="ShadedGrid"><w:name w:val="Shaded Grid"/>'
+      + '<w:tblStylePr w:type="firstRow"><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="4472C4"/></w:tcPr></w:tblStylePr>'
+      + '<w:tblStylePr w:type="band1Horz"><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="D9E2F3"/></w:tcPr></w:tblStylePr></w:style>';
+    const tbl = '<w:tbl><w:tblPr><w:tblStyle w:val="ShadedGrid"/><w:tblLook w:firstRow="1" w:noHBand="0"/></w:tblPr>'
+      + '<w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
+      + '<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:tcPr><w:p><w:r><w:t>White</w:t></w:r></w:p></w:tc>'
+      + '<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Styled</w:t></w:r></w:p></w:tc></w:tr>'
+      + '<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Band</w:t></w:r></w:p></w:tc>'
+      + '<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Row</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+    const { doc } = await readDocx(docxFile(tbl, { styles }));
+    const obj = Object.values(doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
+    expect(obj.table.rows[0][0].fill).toBe('#ffffff');
+    const resolved = resolveTable(obj.table, doc.tableStyles);
+    expect(resolved.fill[0][0]).toBe('#ffffff');
+    expect(resolved.fill[0][1]).toBe('#4472c4');
+    const xml = strFromU8(unzipSync(await writeDocx(doc, deps))['word/document.xml']);
+    expect(xml).toContain('w:fill="FFFFFF"');
+  });
+});
+
+describe('ODT repeated cells and rows reserve fresh object ids', () => {
+  it('gives each cloned cell and row its own picture object id', () => {
+    const pic = '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
+    const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="2"/><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="2"><text:p>${pic}</text:p></table:table-cell></table:table-row></table:table>`;
+    const { doc } = readOdt(odtFile(body, { 'Pictures/a.png': PNG_BYTES }));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
+    expect(tb.table.rows).toHaveLength(2);
+    const ids = tb.table.rows.flat().map((c) => c.runs.find((r) => r.obj !== undefined)?.obj);
+    expect(ids.every((id) => typeof id === 'number' && doc.objects[id]?.kind === 'picture')).toBe(true);
+    expect(new Set(ids).size).toBe(4);
+  });
+
+  it('computes repeated cell weight once without re-serializing cloned copies', () => {
+    const pic = '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/a.png"/></draw:frame>';
+    const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="4"/><table:table-row><table:table-cell table:number-columns-repeated="4"><text:p>${pic}</text:p></table:table-cell></table:table-row></table:table>`;
+    const spy = vi.spyOn(JSON, 'stringify');
+    try {
+      const { doc } = readOdt(odtFile(body, { 'Pictures/a.png': PNG_BYTES }));
+      const tb = Object.values(doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
+      expect(tb.table.rows[0]).toHaveLength(4);
+      const picCalls = spy.mock.calls.filter(([v]) => !!v && typeof v === 'object' && 'kind' in v && (v as { kind?: unknown }).kind === 'picture');
+      expect(picCalls).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('ODT hyperlinks on inline pictures and page fields', () => {
+  it('reads and writes hyperlinks wrapping inline pictures and page number fields', async () => {
+    const body = '<text:p>'
+      + '<text:a xlink:type="simple" xlink:href="https://example.org/pic"><draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/a.png"/></draw:frame></text:a>'
+      + ' '
+      + '<text:a xlink:type="simple" xlink:href="https://example.org/pg"><text:page-number text:select-page="current">1</text:page-number></text:a>'
+      + '</text:p>';
+    const { doc } = readOdt(odtFile(body, { 'Pictures/a.png': PNG_BYTES }));
+    const picRun = doc.runs.find((r) => r.obj !== undefined && doc.objects[r.obj]?.kind === 'picture');
+    const pgRun = doc.runs.find((r) => r.obj !== undefined && doc.objects[r.obj]?.kind === 'field');
+    expect(picRun?.link).toBe('https://example.org/pic');
+    expect(pgRun?.link).toBe('https://example.org/pg');
+    const saved = await writeOdt(doc);
+    const content = strFromU8(unzipSync(saved)['content.xml']);
+    expect(content).toContain('<text:a xlink:type="simple" xlink:href="https://example.org/pic"><draw:frame ');
+    expect(content).toMatch(/<text:a xlink:type="simple" xlink:href="https:\/\/example\.org\/pg">(?:<text:span[^>]*>)?<text:page-number /);
+    const again = readOdt(saved).doc;
+    expect(again.runs.find((r) => r.obj !== undefined && again.objects[r.obj]?.kind === 'picture')?.link).toBe('https://example.org/pic');
+    expect(again.runs.find((r) => r.obj !== undefined && again.objects[r.obj]?.kind === 'field')?.link).toBe('https://example.org/pg');
+  });
+});
+
+describe('ODT percent-decoded packaged image href', () => {
+  it('loads a packaged picture whose href is percent-encoded and ignores malformed escapes safely', () => {
+    const body = '<text:p>'
+      + '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/my%20image.png"/></draw:frame>'
+      + '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/bad%ZZ.png"/></draw:frame>'
+      + '</text:p>';
+    const { doc } = readOdt(odtFile(body, { 'Pictures/my image.png': PNG_BYTES }));
+    const pics = Object.values(doc.objects).filter((o) => o.kind === 'picture');
+    expect(pics).toHaveLength(1);
+    expect(pics[0]).toMatchObject({ kind: 'picture', w: 20, h: 10 });
+  });
+});
+
+describe('DOCX comment marking only a paragraph break', () => {
+  it('writes anchors for a break-only comment so it is preserved on reopen', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const P = paraFromStyle(d.styles.Normal, {});
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'Benzene' }, { ...N, text: '\n', cmt: '0' }, { ...N, text: 'Toluene' }],
+      paras: [P, P],
+      comments: { 0: { author: 'Researcher', date: '2026-01-05T10:00:00Z', text: 'Check transition' } },
+    };
+    const out = await writeDocx(t, deps);
+    const files = unzipSync(out);
+    const xml = strFromU8(files['word/document.xml']);
+    expect(strFromU8(files['word/comments.xml'])).toContain('Check transition');
+    expect(xml).toContain('<w:commentRangeStart w:id="0"/>');
+    expect(xml).toContain('<w:commentRangeEnd w:id="0"/>');
+    expect(xml).toContain('<w:commentReference w:id="0"/>');
+    const again = (await readDocx(out)).doc;
+    expect(Object.values(again.comments ?? {}).map((c) => c.text)).toEqual(['Check transition']);
+  });
+});
+
+describe('RTF reader fonttbl whitespace', () => {
+  it('keeps the previous font name when whitespace appears between fonttbl groups', () => {
+    const src = '{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fswiss Arial;} {\\f1\\froman Georgia;}}\\pard\\f0 Benzene\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    expect(doc.runs.find((r) => r.text === 'Benzene')?.font).toBe('Arial');
+  });
+});
+
+describe('RTF reader stylesheet leak and group-scoped paragraph properties', () => {
+  it('does not leak stylesheet paragraph properties into body text when \\pard is omitted', () => {
+    const src = '{\\rtf1\\ansi{\\stylesheet{\\s0 Normal;}{\\s1\\sb240\\keepn\\outlinelevel0 heading 1;}}Plain body.\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    expect(doc.paras[0].style).toBeUndefined();
+    expect(doc.paras[0].spaceBefore).toBeUndefined();
+    expect(doc.paras[0].keepNext).toBeUndefined();
+  });
+
+  it('scopes paragraph properties to their RTF group', () => {
+    const src = '{\\rtf1\\ansi\\pard{\\qc\\sb120 Centered\\par}Plain after.\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    expect(doc.paras[0]).toMatchObject({ align: 'center', spaceBefore: 6 });
+    expect(doc.paras[1].align).toBe('left');
+    expect(doc.paras[1].spaceBefore).toBeUndefined();
+  });
+});
+
+describe('RTF and ODT table column and cell alignment', () => {
+  it('writes TableData.align and cell.align as default paragraph alignment in RTF and ODT', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const table: TableData = {
+      cols: [80, 80], head: 1, lines: 'grid', align: ['left', 'right'],
+      rows: [
+        [{ runs: [{ text: 'Entry' }] }, { runs: [{ text: 'Yield' }] }],
+        [{ runs: [{ text: '1' }], align: 'center' }, { runs: [{ text: '85%' }] }],
+      ],
+    };
+    const t: DocText = { ...d, runs: [{ ...N, obj: 1, text: OBJECT_CHAR }], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'table', table } } };
+    const rtf = await writeRtf(t);
+    const rtfTb = Object.values(readRtf(rtf).doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
+    expect(rtfTb.table.rows[0][1].paras?.[0].align).toBe('right');
+    expect(rtfTb.table.rows[1][0].paras?.[0].align).toBe('center');
+    expect(rtfTb.table.rows[1][1].paras?.[0].align).toBe('right');
+    const odt = await writeOdt(t);
+    const odtTb = Object.values(readOdt(odt).doc.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }>;
+    expect(odtTb.table.rows[0][1].paras?.[0].align).toBe('right');
+    expect(odtTb.table.rows[1][0].paras?.[0].align).toBe('center');
+    expect(odtTb.table.rows[1][1].paras?.[0].align).toBe('right');
+  });
+});
+
+describe('DOCX grouped picture Selection Pane names', () => {
+  it('restores and writes each grouped picture Selection Pane name on pic:cNvPr', async () => {
+    const EMU = 12700;
+    const pic = (id: number, name: string, x: number, y: number) => `<pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${name}"/><pic:cNvPicPr/></pic:nvPicPr>`
+      + `<pic:blipFill><a:blip r:embed="rId5"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>`
+      + `<pic:spPr><a:xfrm><a:off x="${x}" y="${y}"/><a:ext cx="${50 * EMU}" cy="${25 * EMU}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>`;
+    const grp = '<w:p><w:r><mc:AlternateContent><mc:Choice Requires="wpg"><w:drawing>'
+      + '<wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="3" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
+      + `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>`
+      + `<wp:extent cx="${100 * EMU}" cy="${50 * EMU}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapTopAndBottom/><wp:docPr id="3" name="Group 3"/><wp:cNvGraphicFramePr/>`
+      + `<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup"><wpg:wgp><wpg:cNvGrpSpPr/>`
+      + `<wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${100 * EMU}" cy="${50 * EMU}"/><a:chOff x="0" y="0"/><a:chExt cx="${100 * EMU}" cy="${50 * EMU}"/></a:xfrm></wpg:grpSpPr>`
+      + pic(31, 'Spectrum A', 0, 0) + pic(32, 'Spectrum B', 50 * EMU, 25 * EMU)
+      + '</wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>';
+    const file = docxFile(grp, { media: { 'word/media/image1.png': PNG_BYTES }, rels: `<Relationship Id="rId5" Type="${REL_NS}image" Target="media/image1.png"/>` });
+    const { doc } = await readDocx(file);
+    const names = (d: DocText) => Object.values(d.objects).filter((o) => o.kind === 'picture').map((o) => (o as { float?: { name?: string } }).float?.name);
+    expect(names(doc)).toEqual(['Spectrum A', 'Spectrum B']);
+    const saved = await writeDocx(doc, deps);
+    const wgp = /<wpg:wgp>[\s\S]*?<\/wpg:wgp>/.exec(strFromU8(unzipSync(saved)['word/document.xml']))?.[0] ?? '';
+    expect(wgp).toMatch(/<pic:cNvPr id="\d+" name="Spectrum A"\/>/);
+    expect(wgp).toMatch(/<pic:cNvPr id="\d+" name="Spectrum B"\/>/);
+    expect(names((await readDocx(saved)).doc)).toEqual(['Spectrum A', 'Spectrum B']);
+  });
+
+  it('keeps background-removal tolerance on grouped pictures with custom Selection Pane names', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const fxA: PictureFx = { bg: { tol: 0.25 } };
+    const fxB: PictureFx = { bg: { tol: 0.4 } };
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, obj: 1, text: OBJECT_CHAR }, { ...N, obj: 2, text: OBJECT_CHAR }],
+      paras: [paraFromStyle(d.styles.Normal, {})],
+      objects: {
+        1: { kind: 'picture', src: PNG_URL, w: 40, h: 30, px: { w: 1, h: 1 }, fx: fxA, float: { wrap: 'topBottom', x: 0, y: 0, group: 1, name: 'Spectrum A' } },
+        2: { kind: 'picture', src: PNG_URL, w: 40, h: 30, px: { w: 1, h: 1 }, fx: fxB, float: { wrap: 'topBottom', x: 50, y: 0, group: 1 } },
+      },
+    };
+    const saved = await writeDocx(t, { ...deps, async bakePicture() { return PNG_BYTES; } });
+    const xml = strFromU8(unzipSync(saved)['word/document.xml']);
+    expect(xml).toContain('<wpg:wgp>');
+    expect(xml).toMatch(/<pic:cNvPr id="\d+" name="Spectrum A"\/>/);
+    const { doc } = await readDocx(saved);
+    const pics = Object.values(doc.objects).filter((o): o is Extract<DocObject, { kind: 'picture' }> => o.kind === 'picture');
+    expect(pics).toHaveLength(2);
+    expect(pics.find((p) => p.float?.name === 'Spectrum A')?.fx?.bg?.tol).toBe(0.25);
+    expect(pics.find((p) => !p.float?.name)?.fx?.bg?.tol).toBe(0.4);
+  });
+});
+
+describe('RTF \\leveltext UTF-16 code unit length', () => {
+  it('counts UTF-16 surrogates for supplementary-plane bullets and numbered prefixes', async () => {
+    const d = newDocument();
+    const N = runStyleOf(d.styles.Normal);
+    const scheme = ownSchemeId([{ fmt: 'decimal', text: '\u{1F539}%1.' }])!;
+    const t: DocText = {
+      ...d,
+      runs: [{ ...N, text: 'First bullet\nPlain\nFirst numbered' }],
+      paras: [
+        paraFromStyle(d.styles.Normal, { list: 'bullet', bullet: '\u{1F539}' }),
+        paraFromStyle(d.styles.Normal, {}),
+        paraFromStyle(d.styles.Normal, { list: 'number', scheme }),
+      ],
+    };
+    const out = asLatin1(await writeRtf(t));
+    expect(out).toContain("{\\leveltext\\'02\\u-10179?\\u-8903?;}");
+    expect(out).toContain("{\\leveltext\\'04\\u-10179?\\u-8903?\\'00.;}{\\levelnumbers\\'03;}");
+  });
+});

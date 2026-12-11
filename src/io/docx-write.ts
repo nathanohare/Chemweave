@@ -256,6 +256,8 @@ class DocxWriter {
   /** How much of each comment's text is still to be written (its range closes when none is left). */
   private cmtLeft = new Map<number, number>();
   private cmtOpen = new Set<number>();
+  /** Comments marking only paragraph break(s), keyed by the paragraph index of their first break. */
+  private cmtBreak = new Map<number, number[]>();
   /** Word's ids of the footnotes and endnotes, by our object id (each kind from 1, in order). */
   private noteIds = new Map<number, number>();
   private charStyles: Record<string, CharStyle>;
@@ -437,16 +439,31 @@ class DocxWriter {
     // comments: replies are comments of their own in Word; all numbered in the order of the
     // text, each comment's replies right after it, as Word numbers them
     const placed = placedComments(t.runs, t.comments);
-    let next = 0;
-    for (const p of placed) this.cmts.set(p.id, { c: p.c, wid: next++, replies: (p.c.replies ?? []).map(() => next++) });
-    // (and how many characters each marks, an emoji or other character past U+FFFF counted as one)
-    const chars = new Map<number, number>();
+    // (how many non-break characters each marks, an emoji or other character past U+FFFF counted as one,
+    // and the first paragraph break it marks in case it marks only breaks)
+    const left = new Map<number, number>(), chars = new Map<number, number>(), firstBreak = new Map<number, number>();
+    let paraAt = 0;
     for (const r of t.runs) {
-      const text = r.text.replace(/\n/g, ''), n = text.length;
-      const ids = cmtIds(r.cmt).filter((id) => this.cmts.has(id));
-      if (!ids.length) continue;
-      const c = [...text].length;
-      for (const id of ids) { this.cmtLeft.set(id, (this.cmtLeft.get(id) ?? 0) + n); chars.set(id, (chars.get(id) ?? 0) + c); }
+      const ids = cmtIds(r.cmt);
+      if (ids.length) {
+        const text = r.text.replace(/\n/g, ''), n = text.length;
+        const c = [...text].length;
+        for (const id of ids) { left.set(id, (left.get(id) ?? 0) + n); chars.set(id, (chars.get(id) ?? 0) + c); }
+      }
+      for (const ch of r.text) {
+        if (ch !== '\n') continue;
+        for (const id of ids) if (!firstBreak.has(id)) firstBreak.set(id, paraAt);
+        paraAt++;
+      }
+    }
+    let next = 0;
+    for (const p of placed) {
+      const n = left.get(p.id) ?? 0;
+      const brk = n === 0 ? firstBreak.get(p.id) : undefined;
+      if (n === 0 && brk === undefined) continue;
+      this.cmts.set(p.id, { c: p.c, wid: next++, replies: (p.c.replies ?? []).map(() => next++) });
+      if (n > 0) this.cmtLeft.set(p.id, n);
+      else { const list = this.cmtBreak.get(brk!) ?? []; list.push(p.id); this.cmtBreak.set(brk!, list); }
     }
     // (a comment Word had on a point, still on its one character: written as a point again)
     for (const [id, w] of this.cmts) if (w.c.point && chars.get(id) === 1) w.point = w.c.point;
@@ -597,6 +614,14 @@ class DocxWriter {
       // a section ending with a table, contents or bibliography: an empty paragraph after it holds the section's properties
       const before = out.length;
       const close = () => { if (sectXml && out.length > before) out.push(`<w:p><w:pPr>${sectXml}</w:pPr></w:p>`); if (sectXml) lastWasTable = false; };
+      const flushBreak = () => {
+        const mark = this.cmtBreakXml(p);
+        if (!mark) return;
+        const last = out[out.length - 1];
+        const at = last?.lastIndexOf('</w:p>') ?? -1;
+        if (at >= 0) out[out.length - 1] = last.slice(0, at) + mark + last.slice(at);
+        else out.push(`<w:p>${mark}</w:p>`);
+      };
       // a paragraph holding just a table: Word's own table
       const only = runs.length === 1 && runs[0].obj !== undefined && runs[0].text === OBJECT_CHAR ? t.objects[runs[0].obj] : undefined;
       if (only?.kind === 'table') {
@@ -606,6 +631,7 @@ class DocxWriter {
         out.push(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align)));
         lastWasTable = true;
         lastFloats = !!only.table.float;
+        flushBreak();
         close();
         continue;
       }
@@ -615,6 +641,7 @@ class DocxWriter {
         out.push(this.cmtRound(runs[0], this.table(runs[0].obj!, table, ps.align ?? styleOf(t, ps).align)));
         lastWasTable = true;
         lastFloats = false;
+        flushBreak();
         close();
         continue;
       }
@@ -647,6 +674,7 @@ class DocxWriter {
             : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps)));
         }
         if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara());
+        flushBreak();
         close();
         plain = null;
       } else if (plain?.p === p - 1 && plain.at === out.length - 1 && !sectXml && !endsSection.has(p - 1) && !markRev[p - 1] && !markRev[p] && joins(paras[p - 1], ps) && !emptyBreak(ps, runs)) {
@@ -660,7 +688,7 @@ class DocxWriter {
     }
     blockTo(undefined);
     // comments still open (on a table, say) close in a paragraph of their own
-    const left = [...this.cmtOpen].map((id) => this.cmtEnd(id)).join('');
+    const left = [...this.cmtOpen].map((id) => this.cmtEnd(id)).join('') + [...this.cmtBreak.keys()].map((p) => this.cmtBreakXml(p)).join('');
     if (left) { out.push(`<w:p>${left}</w:p>`); lastWasTable = false; }
     // Word ends the text with a paragraph
     if (lastWasTable || !out.length) out.push('<w:p/>');
@@ -779,6 +807,14 @@ class DocxWriter {
   private cmtZero(id: number): string {
     const w = this.cmts.get(id)!;
     return [w.wid, ...w.replies].map((x) => `<w:commentRangeStart w:id="${x}"/>`).join('') + this.cmtEnd(id);
+  }
+
+  /** Comments that marked only paragraph break(s) at paragraph `p`: written once as point comments there. */
+  private cmtBreakXml(p: number): string {
+    const ids = this.cmtBreak.get(p);
+    if (!ids) return '';
+    this.cmtBreak.delete(p);
+    return ids.map((id) => this.cmtZero(id)).join('');
   }
 
   private cmtEnd(id: number): string {
@@ -1022,6 +1058,7 @@ class DocxWriter {
     controlTo(undefined);
     linkTo(undefined);
     for (const m of marks) out.push(`<w:bookmarkEnd w:id="${m.id}"/>`);
+    if (index >= 0) out.push(this.cmtBreakXml(index));
     // a line after a line break: just its runs, to go in the paragraph before it
     if (bodyOnly) return out.join('');
     return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${colBreak}${out.join('')}</w:p>`;
@@ -1453,8 +1490,13 @@ class DocxWriter {
       const [l, t] = lookExtent(lookOf(o));
       const fx = fl.effect;
       const e = lookExtent(lookOf(o)).map((v, i) => emu(v + (fx ? [fx.l, fx.t, fx.r, fx.b][i] : 0)));
-      // its id and alt text on the picture itself, where Word looks for them inside a group
-      pic = pic.replace(/<pic:cNvPr id="0" name="([^"]*)"\/>/, (_, n: string) => `<pic:cNvPr id="${docPr[1]}" name="${n}"${docPr[2] !== undefined ? ` descr="${docPr[2]}"` : ''}/>`);
+      // its id, Selection Pane name and alt text on the picture itself, where Word looks for them inside a group
+      let was: string | undefined;
+      pic = pic.replace(/<pic:cNvPr id="0" name="([^"]*)"\/>/, (_, n: string) => {
+        was = n;
+        return `<pic:cNvPr id="${docPr[1]}" name="${fl.name ? xmlAttr(fl.name) : n}"${docPr[2] !== undefined ? ` descr="${docPr[2]}"` : ''}/>`;
+      });
+      if (fl.name) (this.model.floats ??= {})[Number(docPr[1])] = { name: fl.name, ...(was !== undefined ? { was } : {}) };
       items.push({ pic, blip: blip[1], id, x: emu(fl.x + l), y: emu(fl.y + t), cx: Number(ext[1]), cy: Number(ext[2]), e });
     }
     const x0 = minOf(items.map((i) => i.x)), y0 = minOf(items.map((i) => i.y));

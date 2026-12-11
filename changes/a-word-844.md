@@ -1,0 +1,10 @@
+Fixed: Files: opening a Word document keeps a paragraph's or table cell's white shading when its style would otherwise shade it.
+Fixed: Files: saving a Word document keeps a comment that is only on a paragraph mark, so it is still there when the document is opened again.
+Fixed: Files: a picture in a group keeps its own name in the Selection Pane when a Word document is saved and opened again.
+Fixed: Files: opening an OpenDocument (.odt) table with repeated cells or rows gives each copy its own pictures and fields.
+Fixed: Files: OpenDocument (.odt) files keep the hyperlinks on pictures and page numbers when opened and saved.
+Fixed: Files: opening an OpenDocument (.odt) file reads pictures whose file names have spaces or other escaped characters.
+Fixed: Files: opening an RTF file keeps each font's name when the font table has spaces between its entries.
+Fixed: Files: opening an RTF file keeps paragraph formatting inside the group it was set in, and a style's settings no longer spill into the text.
+Fixed: Files: saving a table as RTF or OpenDocument (.odt) keeps the alignment of its columns and cells, such as right-aligned numbers.
+Fixed: Files: saving a list with an emoji bullet or an emoji in its numbers as RTF writes the list so other programs read it correctly.
