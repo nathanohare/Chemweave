@@ -20,6 +20,7 @@ import { Workbook } from '../src/sheet/workbook';
 import { chartData, MAX_LEVEL_CHARS, type Chart } from '../src/sheet/chart';
 import { refreshChartCaches } from '../src/io/xlsx-chart';
 import type { DocObject } from '../src/document/document';
+import { Doc } from '../src/model';
 
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
@@ -71,6 +72,14 @@ describe('a text box of its own outline in a rotated Word group (#1163 outside r
   });
 });
 
+describe('a preset shape that points a way in a flipped Word group (#1163 review)', () => {
+  it('says it came in unflipped', async () => {
+    const arrow = `<wps:wsp><wps:cNvPr id="6" name="Right Arrow 6"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 60, 30)}<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>`;
+    const { warnings } = await readDocx(wordFile(group(200, 100, ' flipH="1"', arrow)));
+    expect(warnings.join(' ')).toContain('unflipped');
+  });
+});
+
 describe('a rotated Word group with no height (#1163 outside review)', () => {
   it('places each connector where the turn has it, not all on one line', async () => {
     // (two connectors end to end along a line, the group as high as nothing, turned a quarter turn)
@@ -97,12 +106,29 @@ describe('a curved arrow swept past a turn (#1163 outside review)', () => {
     for (const p of pts) expect(Math.hypot(p.x, p.y)).toBeLessThan(1000);
   });
 
+  it('keeps every arrow that comes into a drawing (pasted, opened, added) to less than a turn, so the screen, hit tests and files see the arc the path does', () => {
+    const d = new Doc();
+    const look = { headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 10, headWidth: 2.5 } as const;
+    let a = 0, b = 0;
+    d.edit('arrows', () => {
+      a = d.addArrow({ ...look, tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: (540 * Math.PI) / 180 }).id;
+      b = d.addArrow({ ...look, tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: Number.NaN }).id;
+    });
+    // (540 degrees is what is left past a turn: 180; one that is no number is straight)
+    expect((d.arrows.get(a)!.sweep * 180) / Math.PI).toBeCloseTo(180, 6);
+    expect(d.arrows.get(b)!.sweep).toBe(0);
+    const copy = new Doc();
+    copy.loadFrom(d);
+    expect((copy.arrows.get(a)!.sweep * 180) / Math.PI).toBeCloseTo(180, 6);
+  });
+
   it('keeps a ChemDraw arc on an ellipse to just under a turn, as it is kept and written back', () => {
     const c = [60, 60], E = (t: number) => [c[0] + 35 * Math.cos(t), c[1] + 25.4 * Math.sin(t)];
     const T = E(0.5), H = E(0.5 - (200 * Math.PI) / 180);
     const d = readCdxml(`<?xml version="1.0" encoding="UTF-8" ?><CDXML><page id="1"><arrow id="5" ArrowheadHead="Full" Head3D="${H[0]} ${H[1]} 0" Tail3D="${T[0]} ${T[1]} 0" Center3D="60 60 0" MajorAxisEnd3D="95 60 0" MinorAxisEnd3D="60 85.4 0" AngularSize="900"/></page></CDXML>`).doc;
     const r = d.arrows.get(5)!;
-    expect(Math.abs(r.ellipse?.angular ?? 0)).toBeLessThan(360);
+    // (900 degrees is what is left past two turns, 180, as a circle's arc is)
+    expect(r.ellipse?.angular).toBeCloseTo(180, 6);
   });
 });
 

@@ -1236,8 +1236,9 @@ export class DocumentMode {
     }
     f.listener = (kind) => this.changed(kind);
     // a picture in a figure loaded while this document wasn't shown: its figures measured again
-    const seen = this.loadSeen.get(f);
-    if (seen !== undefined && seen !== figures.loadTick) f.relayout();
+    // (counted from when it was made if never shown; only a document with figures is measured again)
+    const seen = this.loadSeen.get(f) ?? f.figuresTick;
+    if (seen !== figures.loadTick && Object.values(f.t.objects).some((o) => o.kind === 'drawing')) f.relayout();
     this.loadSeen.set(f, figures.loadTick);
     // the SI changed while this document wasn't shown (or it was just opened): its labels and pages follow it now
     if (f.t.siLink && this.siSeen.get(f) !== this.siTick) {

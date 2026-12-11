@@ -27,7 +27,7 @@ import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
-import { DEG } from '../geom';
+import { DEG, boundArcDegrees } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
@@ -1111,10 +1111,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const ang = a.getAttribute('AngularSize');
     if (ang !== null && Number(ang) !== 0) {
       // CDXML angles run anticlockwise (y up); ours run with y down.
-      // (what is left past whole turns, just under a whole turn at most, the most a circle's arc through two points
-      // can be: a huge angle in a damaged or hostile file is read as that, an endless one as none)
-      const turns = Number.isFinite(Number(ang)) ? Number(ang) : 0, past = Math.abs(turns) > 360 ? Math.abs(turns) % 360 : Math.abs(turns);
-      sweep = -Math.sign(turns) * Math.min(359.9, past) * DEG;
+      // (less than a whole turn, as an arc through two points is: a huge or endless angle in a damaged or hostile file is read as boundArcDegrees has it)
+      sweep = -boundArcDegrees(Number(ang)) * DEG;
       const c = pts(a.getAttribute('Center3D'));
       if (c.length >= 2) {
         const a0 = Math.atan2(tail[1] - c[1], tail[0] - c[0]);
@@ -1146,8 +1144,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (!(cs > 0 && hs > 0 && cs === Math.round(hs * 0.75))) arrow.headCenter = cs > 0 && hs > 0 ? Math.min(1, cs / hs) : 0.875;
     // an arc of an ellipse (its axes differ): drawn along the ellipse, as Bézier pieces, instead of
     // the circle through the tail
-    // (no more than just under a whole turn either way, as a circle's arc above: what is kept and written back too)
-    const angular = Math.sign(Number(ang ?? 0) || 0) * Math.min(Math.abs(Number(ang ?? 0) || 0), 359.9);
+    // (less than a whole turn, as a circle's arc above: what is kept and written back too)
+    const angular = boundArcDegrees(Number(ang ?? 0));
     const ell = ellipseArcBez(a, tail, head, angular);
     if (ell) {
       arrow.sweep = 0;

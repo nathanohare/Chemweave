@@ -91,9 +91,9 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
   // (the points of the paths done, for MAX_PATH_POINTS)
   let total = 0;
   for (const path of kids(kid(geom, 'pathLst'), 'path')) {
-    // (a size given that can't be read, too big to be a number: the shape isn't read, rather than drawn at the wrong scale)
+    // (a size given that can't be read, too big to be a number, or less than none: the shape isn't read (none is the shape's own size, as the default), rather than drawn at the wrong scale)
     const wIn = path.getAttribute('w'), hIn = path.getAttribute('h');
-    if ((wIn !== null && num(wIn) === null) || (hIn !== null && num(hIn) === null)) return null;
+    if ((wIn !== null && !((num(wIn) ?? -1) >= 0)) || (hIn !== null && !((num(hIn) ?? -1) >= 0))) return null;
     const pw = num(wIn) || emu.w, ph = num(hIn) || emu.h;
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
     const filled = path.getAttribute('fill') !== 'none';

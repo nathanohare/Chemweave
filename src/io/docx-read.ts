@@ -141,7 +141,7 @@ const WARN = {
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
   boxes: 'Some Word shapes came in as boxes.',
-  upright: 'Some shapes in a rotated Word group came in upright.',
+  upright: 'Some shapes in a rotated or flipped Word group came in upright and unflipped.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
   chartCut: 'Some charts have more data than can be kept here, so some of their numbers were left out.',
   vmerge: 'Table cells merged down a column were split (merging across a row is kept).',
@@ -3130,11 +3130,16 @@ class DocxReader {
       // turned with it when the group's turn leaves the box as it is (half turns); a box can't be turned
       // by a quarter or less, so the outline then stays upright in it, and that is said
       const sideways = upright(groupTurn);
-      if (!geo && kid(spPr, 'custGeom') && !Number(kid(spPr, 'xfrm')?.getAttribute('rot'))) {
-        const paths = wordShapePaths(spPr, shown.w, shown.h, emu, sideways ? { ...groupTurn, rot: 0 } : groupTurn);
+      // (a preset shape that points a way, an arrow or a triangle, in a turned or flipped group: it can't turn here)
+      if (geo && turnsLook(groupTurn) && !SYMMETRIC_GEO.has(geo)) this.warn('upright');
+      if (!geo && kid(spPr, 'custGeom')) {
+        // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)
+        const own = !!Number(kid(spPr, 'xfrm')?.getAttribute('rot'));
+        const paths = own ? null : wordShapePaths(spPr, shown.w, shown.h, emu, sideways ? { ...groupTurn, rot: 0 } : groupTurn);
         if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
+        else this.warn('boxes');
+        if (sideways) this.warn('upright');
       }
-      if (sideways) this.warn('upright');
       // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
       // the middle when Word has it there, rather than the box shrinking to its text
       if (!geo && inGroup && kid(wsp, 'bodyPr')?.getAttribute('anchor') === 'ctr') geo = 'rect';
@@ -3156,8 +3161,8 @@ class DocxReader {
     const grad = gradOf(kid(spPr, 'gradFill'));
     const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
     const float = place(look);
-    // (a box in a group turned other than by half turns stays upright: said)
-    if (upright(groupTurn)) this.warn('upright');
+    // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
+    if (upright(groupTurn) || (turnsLook(groupTurn) && !SYMMETRIC_GEO.has(bareGeo))) this.warn('upright');
     this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
     return true;
   }
@@ -4633,6 +4638,14 @@ function vmlSize(style: string): { w: number; h: number } {
 
 /** How a picture or drawing is turned (degrees clockwise, 0 to 360) and flipped: as an object keeps it. */
 type Turn = { rot?: number; flipH?: boolean; flipV?: boolean };
+
+/** Preset shapes that look the same turned half way round or flipped: a group's half turn or flip leaves them as they are. */
+const SYMMETRIC_GEO = new Set(['rect', 'ellipse', 'roundRect', 'octagon', 'plus', 'frame', 'donut', 'diamond', 'hexagon']);
+
+/** A Word group's turn or flips, any of them (a preset shape that points a way would show it). */
+function turnsLook(t: Turn | undefined): boolean {
+  return !!t && (!!t.rot || !!t.flipH || !!t.flipV);
+}
 
 /** A Word group's turn that a box in it can't take (anything but whole half turns): the box stays upright. */
 function upright(t: Turn | undefined): boolean {

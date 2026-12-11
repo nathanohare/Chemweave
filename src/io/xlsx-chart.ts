@@ -868,19 +868,21 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     // (read a level at a time, and no more than MAX_LEVEL_LABELS labels in all, as a chart here shows: a crafted cache
     // with thousands of levels over a tall block is left as it was rather than read into memory whole; nor more than
     // MAX_LEVEL_CHARS characters: many cells of one long shared text would be written out in full for each)
+    // (counted against the budget only when the whole cache is brought up to date: one over it is left as it was,
+    // and doesn't take the budget from the later ones)
+    let bl = 0, bc = 0;
     for (let li = 0; li < block.levels; li++) {
       const v = valuesOf(block.ref(li), true);
-      if (!v || labels + v.length > MAX_LEVEL_LABELS) break;
-      labels += v.length;
+      if (!v || labels + bl + v.length > MAX_LEVEL_LABELS) break;
+      bl += v.length;
       const pts = v.map((x) => (x === null || x === '' ? null : String(x)));
-      // (counted only when the level is kept: one over the budget leaves this cache as it was, not the later ones)
-      let n = 0;
-      for (const x of pts) if (x) n += x.length;
-      if (chars + n > MAX_LEVEL_CHARS) break;
-      chars += n;
+      for (const x of pts) if (x) bc += x.length;
+      if (chars + bc > MAX_LEVEL_CHARS) break;
       now.push(pts);
     }
     if (now.length !== block.levels) continue;
+    labels += bl;
+    chars += bc;
     const count = now[0].length;
     const had = lvls.map((l) => new Map(kids(l, 'pt').map((pt): [number, string] => [Number(pt.getAttribute('idx')), kid(pt, 'v')?.textContent ?? '']).filter(([, t]) => t !== '')));
     const same = Number(kid(cache, 'ptCount')?.getAttribute('val') ?? -1) === count && lvls.length === now.length &&

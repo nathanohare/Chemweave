@@ -3,7 +3,7 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect } from './geom';
+import { Vec, Rect, boundSweep, boundArcDegrees } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
@@ -2823,7 +2823,7 @@ export class Doc {
   addArrow(a: Omit<Arrow, 'id'> & { id?: number }): Arrow {
     const id = a.id ?? this.newId();
     this.touch('r', id);
-    const arr: Arrow = { ...a, id };
+    const arr: Arrow = arcInBounds({ ...a, id });
     this.rawSet('r', id, arr);
     return arr;
   }
@@ -2832,7 +2832,7 @@ export class Doc {
     const a = this.arrows.get(id);
     if (!a) return;
     this.touch('r', id);
-    this.rawSet('r', id, { ...a, ...patch, id });
+    this.rawSet('r', id, arcInBounds({ ...a, ...patch, id }));
   }
 
   removeArrow(id: number): void {
@@ -2892,7 +2892,7 @@ export class Doc {
     for (const a of other.atoms.values()) this.rawSet('a', a.id, take(a));
     for (const b of other.bonds.values()) this.rawSet('b', b.id, take(b));
     for (const c of other.captions.values()) this.rawSet('c', c.id, take(c));
-    for (const r of other.arrows.values()) this.rawSet('r', r.id, take(r));
+    for (const r of other.arrows.values()) this.rawSet('r', r.id, arcInBounds(take(r)));
     for (const s of other.shapes.values()) this.rawSet('s', s.id, take(s));
     this.undoStack.length = 0;
     this.redoStack.length = 0;
@@ -2949,7 +2949,7 @@ export class Doc {
       for (const a of c.atoms) this.rawSet('a', a.id, clone(a));
       for (const b of c.bonds) this.rawSet('b', b.id, clone(b));
       for (const x of c.captions) this.rawSet('c', x.id, clone(x));
-      for (const x of c.arrows) this.rawSet('r', x.id, clone(x));
+      for (const x of c.arrows) this.rawSet('r', x.id, arcInBounds(clone(x)));
       for (const x of c.shapes) this.rawSet('s', x.id, clone(x));
     });
     this.allDirty = true;
@@ -3267,4 +3267,19 @@ function unchanged(tx: UndoEntry): boolean {
 export function fileOrderShown(order: string): number | null {
   const n = /^\s*\d+(\.\d+)?\s*$/.test(order) ? Number(order) : NaN;
   return [2.5, 3.5, 4.5, 5, 5.5, 6].includes(n) ? Math.min(4, Math.floor(n)) : null;
+}
+
+/**
+ * The arrow with its arc less than a whole turn, as an arc between two points is (boundSweep): a
+ * pasted drawing's or a file's sweep of turns upon turns, or one that is no number, would otherwise
+ * be drawn as a huge or misshapen arc, or not at all. Every way an arrow comes into a drawing goes
+ * through here, so the screen, hit tests, paths and files all see the same arc. The same object when
+ * nothing changes.
+ */
+export function arcInBounds<A extends Pick<Arrow, 'sweep'> & Partial<Pick<Arrow, 'ellipse'>>>(a: A): A {
+  const sweep = boundSweep(a.sweep ?? 0);
+  const ang = a.ellipse ? boundArcDegrees(a.ellipse.angular) : 0;
+  const sweepOk = sweep === (a.sweep ?? 0) || (a.sweep === undefined && !sweep);
+  if (sweepOk && (!a.ellipse || ang === a.ellipse.angular)) return a;
+  return { ...a, ...(sweepOk ? {} : { sweep }), ...(a.ellipse && ang !== a.ellipse.angular ? { ellipse: { ...a.ellipse, angular: ang } } : {}) };
 }

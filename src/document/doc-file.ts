@@ -81,6 +81,9 @@ export class DocFile {
    */
   box: Box | null = null;
 
+  /** figures.loadTick when this document was made: one laid out before it is first shown is checked against it (DocMode.show). */
+  readonly figuresTick = figures.loadTick;
+
   constructor(t: DocText = newDocument()) {
     this.layouter = new DocLayouter({ measure: docMeasure, drawingSize: (c, s) => figures.size(c, s) });
     this.ed = new TextEditing(t, runStyleOf(styleOf(t, t.paras[0])), docMeasure, t.styles.Normal?.size ?? 11);
