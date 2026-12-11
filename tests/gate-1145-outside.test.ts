@@ -102,12 +102,42 @@ describe('Join leaves a radical ion as the charge command would (review of #1145
 });
 
 describe('Join shows one radical mark in its place (round 2 of #321 on #1145)', () => {
+  /** C2-C1-N in one structure, each end given its patch and a sign stuck to it; N joined onto C2. */
+  const chain = (cPatch: object, cSign: string, nPatch: object, nSign: string) => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let c2 = 0, n = 0;
+    doc.edit('Draw', () => {
+      c2 = doc.addAtom(100, 100).id;
+      const c1 = doc.addAtom(100 + L, 100).id;
+      n = doc.addAtom(100 + L + L / 2, 100 + L * 0.87, 7).id;
+      doc.addBond(c2, c1, 1);
+      doc.addBond(c1, n, 1);
+      doc.updateAtom(c2, cPatch);
+      doc.updateAtom(n, { label: 'N', ...nPatch });
+      for (const [id, sym] of [[c2, cSign], [n, nSign]] as const) {
+        const at = { x: doc.atoms.get(id)!.x + 6, y: doc.atoms.get(id)!.y - 6 };
+        doc.addShape({ kind: 'symbol', symbol: sym, x1: at.x - 3, y1: at.y - 3, x2: at.x + 3, y2: at.y + 3, pin: makePin(doc, 'atom', [id], at) ?? undefined });
+      }
+    });
+    doc.edit('Join', () => joinAtoms(doc, c2, n));
+    return { doc, kept: doc.atoms.get(c2)! };
+  };
   it('leaves the kept atom\'s own radical sign where it was as it turns to a dot', () => {
-    const { doc, kept } = ethaneAndN({ charge: -1, hideCharge: true }, 'CircleMinus', { patch: { charge: 1, hideCharge: true, radical: 'doublet' }, sign: 'RadicalCation' });
+    // (in one structure, so the join's shift from the N to C2 is not zero)
+    const { doc, kept } = chain({ charge: 1, hideCharge: true, radical: 'doublet' }, 'RadicalCation', { charge: -1, hideCharge: true }, 'CircleMinus');
     expect(kept.charge).toBe(0);
     const dots = [...doc.shapes.values()].filter((s) => s.symbol === 'Electron');
     expect(dots).toHaveLength(1);
     expect(Math.hypot(dots[0].x1 - (kept.x + 6), dots[0].y1 - (kept.y - 6))).toBeLessThan(1);
+  });
+  it('keeps the radical sign that shows the charge when the kept atom shows its own dot', () => {
+    const { doc, kept } = chain({ radical: 'doublet' }, 'Electron', { charge: 1, hideCharge: true, radical: 'doublet' }, 'RadicalCation');
+    expect(kept.charge).toBe(1);
+    expect(kept.hideCharge).toBe(true);
+    const marks = [...doc.shapes.values()].filter((s) => ['Electron', 'RadicalCation', 'RadicalAnion'].includes(s.symbol ?? ''));
+    expect(marks.map((s) => s.symbol)).toEqual(['RadicalCation']);
+    expect(marks[0].pin?.ref[0]).toBe(kept.id);
   });
   it('gives two radicals joined into one a single dot', () => {
     const { doc, kept } = ethaneAndN({ charge: 1, hideCharge: true, radical: 'doublet' }, 'RadicalCation', { patch: { charge: 1, hideCharge: true, radical: 'doublet' }, sign: 'RadicalCation' });

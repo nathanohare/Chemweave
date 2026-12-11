@@ -102,9 +102,13 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
       }
     }
     if (dots.length) patch.radical = d.radical;
-    // (`keep` a radical too, or given its dot above: `drop`'s dots and radical signs would show
-    // a second, #321 on #1145)
-    else if (d.radical && k.radical && hasDot()) for (const sg of stuck(drop, ['Electron', ...RADICAL_IONS])) doc.removeShape(sg.id);
+    // (one radical shows one mark: where `keep` and `drop` both show one, the •+ or •− that shows
+    // the charge stays, else `keep`'s own, and the rest go, #321 on #1145; a triplet's two dots stay)
+    if ((d.radical || k.radical) && (patch.radical ?? k.radical) !== 'triplet') {
+      const marks = [...stuck(keep, ['Electron', ...RADICAL_IONS]), ...stuck(drop, ['Electron', ...RADICAL_IONS])];
+      const one = marks.find((sg) => RADICAL_IONS.includes(sg.symbol ?? '')) ?? marks[0];
+      for (const sg of marks) if (sg !== one) doc.removeShape(sg.id);
+    }
     if (Object.keys(patch).length) doc.updateAtom(keep, patch);
   }
   // what is stuck to `drop` (a lone pair, an electron-pushing arrow's end) is stuck to `keep`
