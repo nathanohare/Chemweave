@@ -45,14 +45,17 @@ const reloadOf = (ws: Workspace, old: Tab, name: string, bytes: Uint8Array) =>
 
 describe('Reload ▸ another window of the document showing', () => {
   it('shows the reloaded document in the window showing, so what is typed there is saved', async () => {
-    const enter = vi.fn();
-    const { ws } = workspace({ enter });
+    const enter = vi.fn(), leave = vi.fn();
+    const { ws } = workspace({ enter, leave });
     const main = ws.newDocument();
     Object.assign(main, { ref: { kind: 'path', path: '/files/report.docx' }, name: 'report.docx' });
     const other = ws.newWindow()!;
     ws.activate(other);
     expect(ws.active).toBe(other);
     enter.mockClear();
+    let leftWith: unknown = null;
+    leave.mockImplementation((w: Tab) => { leftWith = w.document; });
+    const before = other.document;
     const t = await reloadOf(ws, main, 'report.docx', new Uint8Array([80, 75, 3, 4]));
     expect(t).not.toBeNull();
     expect(ws.active).toBe(other);
@@ -60,6 +63,22 @@ describe('Reload ▸ another window of the document showing', () => {
     expect(other.document).toBe(t!.document);
     // (the window is shown again with the new copy: Document mode takes its new file)
     expect(enter).toHaveBeenCalledWith(other, false);
+    // (left first, while it still had the old copy: Read Mode, Find and typing end there)
+    expect(leftWith).toBe(before);
+  });
+
+  it('is not reloaded while a structure for a figure is drawn in the document showing', async () => {
+    let drawing = true;
+    const { ws } = workspace({ drawingStructure: () => drawing });
+    const main = ws.newDocument();
+    Object.assign(main, { ref: { kind: 'path', path: '/files/report.docx' }, name: 'report.docx' });
+    const other = ws.newWindow()!;
+    ws.activate(other);
+    expect(ws.drawnOver(main)).toBe(true);
+    expect(await reloadOf(ws, main, 'report.docx', new Uint8Array([80, 75, 3, 4]))).toBeNull();
+    expect(ws.tabs).toContain(main);
+    drawing = false;
+    expect(ws.drawnOver(main)).toBe(false);
   });
 });
 

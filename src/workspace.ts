@@ -108,6 +108,8 @@ export interface WorkspaceHooks {
   paneLeave?(tab: Tab): void;
   /** Another tab came into the split screen's canvas beside the document or sheet showing (its file reloaded): draw it there. */
   paneEntered?(tab: Tab): void;
+  /** A structure for a figure or cell is being drawn now (Done or Cancel still to come). */
+  drawingStructure?(): boolean;
   /** After a tab shows. `opened` is true for a file just opened or a new tab. */
   enter(tab: Tab, opened: boolean): void;
   /** Tabs were added, closed, renamed, or their unsaved marks changed. */
@@ -374,11 +376,17 @@ export class Workspace {
 
   /**
    * A structure for a figure or cell is being drawn in the app's document while this tab is the
-   * split screen's canvas beside the document or sheet showing: its drawing waits aside until Done
-   * or Cancel, so it can't be replaced (reloaded from disk, or an AutoSave version restored) meanwhile.
+   * split screen's canvas beside the document or sheet showing (its drawing waits aside until Done
+   * or Cancel), or is the tab the structure goes into: it can't be replaced (reloaded from disk, or
+   * an AutoSave version restored) meanwhile.
    */
   drawnOver(t: Tab): boolean {
-    return !!this.aside && this.pane === t;
+    if (this.aside && this.pane === t) return true;
+    // (or for the tab showing, the document it is a window of, or a window of it: Done puts the
+    // structure into that document, which a reload would drop)
+    if (!this.hooks.drawingStructure?.()) return false;
+    const a = this.active;
+    return t === a || this.mainOf(a) === this.mainOf(t);
   }
 
   /** The tab beside this one in the split screen (null when it is in none). */
@@ -1019,11 +1027,13 @@ export class Workspace {
         if (b && bothLive(t.mode, b.mode)) this.activate(b);
       }
       // the other windows of the document show the new copy (and save to its file)
-      let shownWindow = false;
+      // (one of them showing is left first, as on going to another tab: Read Mode, Find and a cell
+      // being typed in end on the old copy, so the new one shows afresh)
+      const shownWindow = this.active.windowOf === old;
+      if (shownWindow) this.hooks.leave(this.active);
       for (const w of this.tabs) {
         if (w.windowOf !== old) continue;
         Object.assign(w, { windowOf: t, document: t.document, book: t.book, stamp: t.stamp, sheetState: null });
-        if (w === this.active) shownWindow = true;
       }
       this.syncWindows(t);
       this.tabs.splice(this.tabs.indexOf(t), 1);

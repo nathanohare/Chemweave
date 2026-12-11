@@ -6072,9 +6072,10 @@ const ws: Workspace = new Workspace(doc, {
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
   closing: () => finishTab(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform or pen letters still being drawn end in it)
-  paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); },
+  paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); editor.closeCaption(); },
   // (a canvas beside a document or sheet reloaded from disk: at the zoom and scroll it had there)
-  paneEntered: (p) => { p.view ??= { ...renderer.view }; paneEntered(); },
+  paneEntered: (p) => { p.view ??= { ...renderer.view }; editor.setKeyHot(null); editor.lastEdited = null; editor.cropping = null; paneEntered(); },
+  drawingStructure: () => !!cellEdit,
   changed: () => { renderTabs(); updateTitle(); layoutSplit(); tickAutoSave(); },
   flash,
   pptx: pptxOptions(),
