@@ -7,7 +7,7 @@ import { VectorContext, VecPath, Item, itemBounds } from './vector';
 import { itemsToEmf, itemsToEmfWithPictures, EmfBox } from './emf';
 import { imagePixels } from './images';
 import { cropPicturesForSvg, itemsToSvg } from './svg';
-import { hidesPart } from './picture-fx';
+import { fxCanvas, hidesPart } from './picture-fx';
 
 export interface Picture {
   items: Item[];
@@ -67,10 +67,34 @@ export function holdsCroppedPicture(doc: Doc): boolean {
   return false;
 }
 
-/** An SVG file of the picture to give someone, its cropped pictures cut down to the part shown (cropPicturesForSvg). */
-export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number }> {
+/**
+ * The pictures (ids) cut to a shape or with their background removed whose effects picture isn't
+ * there, their image not decoded in time or not decodable: recorded now, each would be the whole
+ * original. Asked after fxPicturesReady.
+ */
+export function unreadFxPictures(doc: Doc): number[] {
+  // (a hidden one isn't drawn, so it isn't one left out: as the renderer's sortedShapes)
+  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && !s.hidden && !s.ole?.hidden && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
+}
+
+/**
+ * `doc` (a copy, the caller's) without the pictures unreadFxPictures gives, so an SVG to give away
+ * leaves them out instead of holding the whole original; how many were taken out (to be said with
+ * the ones that couldn't be read).
+ */
+export function dropUnreadFx(doc: Doc): number {
+  const ids = unreadFxPictures(doc);
+  if (ids.length) doc.bulk(() => { for (const id of ids) doc.removeShape(id); });
+  return ids.length;
+}
+
+/**
+ * An SVG file of the picture to give someone, its cropped pictures cut down to the part shown
+ * (cropPicturesForSvg); `empty`: nothing was left to draw in it.
+ */
+export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number; empty: boolean }> {
   const cut = await cropPicturesForSvg(p.items, imagePixels);
-  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed + (p.missed ?? 0) };
+  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed + (p.missed ?? 0), empty: !cut.items.length };
 }
 
 // Bitmaps are kept below these sizes so a huge drawing does not run the computer out of memory.

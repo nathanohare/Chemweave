@@ -628,7 +628,8 @@ class RtfReader {
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
     if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
     if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
-    this.b.endPara(ps);
+    // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
+    this.b.endPara(ps, this.look().rev);
     this.soft = soft;
   }
 

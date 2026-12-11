@@ -3155,11 +3155,12 @@ export class Editor {
     const doc = this.doc;
     const r = Math.max(this.tol(10), doc.style.bondLength * 0.2);
     let best: Atom | null = null, bestD = r;
-    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to one)
+    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to
+    // one; nor is an atom of a hidden ChemDraw object, not shown)
     const self = doc.atoms.get(id);
     if (!self || self.multi || self.attach) return null;
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
@@ -7883,7 +7884,9 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    const frags = this.doc.fragments();
+    // (not a structure of a ChemDraw object hidden in the Selection Pane: it can't be picked, so
+    // Delete or a move after Tab never reaches what isn't shown)
+    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;
@@ -8017,7 +8020,14 @@ export class Editor {
     if ((chord === 'Space' || chord === 'Tab') && this.keyHot && hs && (hs.kind === 'atom' || hs.kind === 'bond')) {
       e.preventDefault();
       this.keyHot = null;
-      this.selectFragment(hs.kind === 'atom' ? hs.id : this.doc.bonds.get(hs.id)!.a1, false);
+      // (a highlight on what has since been hidden, Selection Pane, starts nothing; and what of the
+      // molecule is hidden isn't selected with it, so Delete can't take what isn't drawn)
+      const at = hs.kind === 'atom' ? this.doc.atoms.get(hs.id) : undefined;
+      const bond = hs.kind === 'bond' ? this.doc.bonds.get(hs.id) : undefined;
+      if (at ? !oleHidden(at) : bond && !bondOleHidden(this.doc, bond)) {
+        this.selectFragment(at ? at.id : bond!.a1, false);
+        this.dropHiddenFromSelection();
+      }
       if (chord === 'Tab') this.selectNextStructure(1);
       return;
     }

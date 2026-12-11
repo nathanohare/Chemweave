@@ -56,6 +56,13 @@ const isObject = (ole: OleMark | undefined): boolean => !!ole && !ole.plain;
  */
 const inPicture = (ole: OleMark | undefined): boolean => !!ole && (!ole.plain || !!ole.hidden);
 
+/**
+ * A shape of a plain structure hidden in the Selection Pane (one converted from a ChemDraw object:
+ * OleMark.plain) that PowerPoint keeps as a picture, table or shape of its own: hidden with it, as
+ * the writers read a shape's own Hide (a copy; the slide's shape is left as it is).
+ */
+const hiddenWith = (sh: Shape): Shape => (sh.ole?.hidden && !sh.hidden ? { ...sh, hidden: true } : sh);
+
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
 
 /**
@@ -101,14 +108,14 @@ export function splitSlide(doc: Doc, measure: Measure = arialMeasure): SlidePart
     if (dia.shapes.has(sh.id)) continue;
     // everything from a ChemDraw object goes back in it (its boxes, tables and pictures too)
     if (isObject(sh.ole)) { items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ole: sh.ole }); continue; }
-    if (sh.kind === 'picture') { pictures.push(sh); continue; }
-    if (sh.kind === 'table') { if (sh.table) tables.push(sh); continue; }
+    if (sh.kind === 'picture') { pictures.push(hiddenWith(sh)); continue; }
+    if (sh.kind === 'table') { if (sh.table) tables.push(hiddenWith(sh)); continue; }
     // a Smart Scheme's frame goes in its scheme's picture (in the scheme's ChemDraw data), so it finds its scheme again when read back
     // (and so does the dashed box a species or reagent waits in, which its steps name)
     if (sh.smart || sh.holder) { items.push({ box: shapeBox(sh), chem: true, add: (s) => s.shapes.add(sh.id), shape: sh, ...(sh.piece !== undefined ? { piece: sh.piece } : {}) }); continue; }
     // design shapes stay PowerPoint shapes even beside structures (boxes round a structure, flasks under one),
     // and so do boxes, ovals and lines drawn in PowerPoint (a white box over part of a scheme)
-    if (sh.kind === 'geo' || (sh.ppt && (sh.kind === 'rect' || sh.kind === 'oval' || sh.kind === 'line'))) { geos.push(sh); continue; }
+    if (sh.kind === 'geo' || (sh.ppt && (sh.kind === 'rect' || sh.kind === 'oval' || sh.kind === 'line'))) { geos.push(hiddenWith(sh)); continue; }
     // ring fills sit under their structure, in its picture (and so does an orbital's sphere or
     // ring, whose settings its picture's ChemDraw data keeps)
     const chem = sh.kind === 'bracket' || sh.kind === 'symbol' || sh.kind === 'ring' || (sh.kind === 'oval' && !!sh.orb);

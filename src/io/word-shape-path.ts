@@ -1,0 +1,151 @@
+/**
+ * The outline of one of Word's shapes (wps:wsp) that the shape library has no shape for: a line or
+ * connector (prstGeom line, straightConnector1, bentConnector2 to 5, curvedConnector2 to 5) or a
+ * shape of its own geometry (custGeom), as Bézier paths in points. A diagram changed in Word, or
+ * one of Word's own, is read with these as arrows and freeforms instead of leaving them out.
+ */
+import type { Vec } from '../geom';
+import { kid, kids } from './ooxml';
+
+/** One path: its Bézier points (the start, then two handles and a point for each segment), whether it is closed, and whether it may be filled. */
+export interface WordPath { pts: Vec[]; closed: boolean; filled: boolean }
+
+/** The lines and connectors Word draws with no fill (ECMA-376 Part 1, 20.1.10.56 ST_ShapeType). */
+export const WORD_LINE_PRST = /^(?:line|lineInv|straightConnector1|bentConnector[2-5]|curvedConnector[2-5])$/;
+
+/** A straight segment as a Bézier one (its handles a third of the way along). */
+function lineTo(pts: Vec[], to: Vec): void {
+  const a = pts[pts.length - 1];
+  pts.push({ x: a.x + (to.x - a.x) / 3, y: a.y + (to.y - a.y) / 3 }, { x: a.x + (2 * (to.x - a.x)) / 3, y: a.y + (2 * (to.y - a.y)) / 3 }, to);
+}
+
+/** A preset's adjust value (a:avLst's a:gd "val n", in 100000ths), or its default. */
+function adjust(geom: Element | null, name: string, dflt: number): number {
+  const gd = kids(kid(geom, 'avLst'), 'gd').find((g) => g.getAttribute('name') === name);
+  const m = /^val\s+(-?\d+)$/.exec(gd?.getAttribute('fmla')?.trim() ?? '');
+  return m ? Number(m[1]) / 100000 : dflt;
+}
+
+/**
+ * A line or connector preset in its box `w` × `h` (before it is flipped or turned), as the preset
+ * shape definitions of ECMA-376 Part 1 (presetShapeDefinitions.xml) draw them: bentConnector3's
+ * corner at adj1 of the width, curvedConnector3's two curves meeting at adj1 of the width halfway
+ * down. bentConnector4 and 5 turn at adj1, adj2 (and adj3); curvedConnector4 and 5 are drawn as
+ * curvedConnector3, between the same ends (the box's opposite corners).
+ */
+function presetPath(geom: Element, prst: string, w: number, h: number): WordPath | null {
+  const pts: Vec[] = [];
+  const at = (x: number, y: number) => ({ x, y });
+  const line = (...to: Vec[]) => { for (const p of to) lineTo(pts, p); };
+  const a1 = adjust(geom, 'adj1', 0.5), a2 = adjust(geom, 'adj2', 0.5), a3 = adjust(geom, 'adj3', 0.5);
+  switch (prst) {
+    case 'line': case 'straightConnector1': pts.push(at(0, 0)); line(at(w, h)); break;
+    case 'lineInv': pts.push(at(0, h)); line(at(w, 0)); break;
+    case 'bentConnector2': pts.push(at(0, 0)); line(at(w, 0), at(w, h)); break;
+    case 'bentConnector3': pts.push(at(0, 0)); line(at(w * a1, 0), at(w * a1, h), at(w, h)); break;
+    case 'bentConnector4': pts.push(at(0, 0)); line(at(w * a1, 0), at(w * a1, h * a2), at(w, h * a2), at(w, h)); break;
+    case 'bentConnector5': pts.push(at(0, 0)); line(at(w * a1, 0), at(w * a1, h * a2), at(w * a3, h * a2), at(w * a3, h), at(w, h)); break;
+    case 'curvedConnector2': pts.push(at(0, 0), at(w / 2, 0), at(w, h / 2), at(w, h)); break;
+    case 'curvedConnector3': case 'curvedConnector4': case 'curvedConnector5': {
+      // (4 and 5 bend through more adjust values: drawn here as 3, between the same ends)
+      const x2 = w * a1;
+      pts.push(at(0, 0), at(x2 / 2, 0), at(x2, h / 4), at(x2, h / 2), at(x2, (3 * h) / 4), at((w + x2) / 2, h), at(w, h));
+      break;
+    }
+    default: return null;
+  }
+  return { pts, closed: false, filled: false };
+}
+
+/** A number of a custom geometry's point (a guide's name, not worked out here, is null). */
+function num(v: string | null): number | null {
+  if (v === null || !/^-?\d+(\.\d+)?$/.test(v.trim())) return null;
+  return Number(v);
+}
+
+/**
+ * A custom geometry's paths (a:custGeom's a:pathLst, ECMA-376 Part 1, 20.1.9.15) in its box
+ * `w` × `h` points; `emu` is the box in the shape's own units, which a path without its own w and
+ * h is drawn in. Null when a point is given by a guide (a formula, not worked out here) or a path
+ * has nothing to draw.
+ */
+function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: number }): WordPath[] | null {
+  const out: WordPath[] = [];
+  for (const path of kids(kid(geom, 'pathLst'), 'path')) {
+    const pw = num(path.getAttribute('w')) || emu.w, ph = num(path.getAttribute('h')) || emu.h;
+    const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
+    const filled = path.getAttribute('fill') !== 'none';
+    let cur: WordPath | null = null;
+    const pt = (el: Element | undefined): Vec | null => {
+      const x = num(el?.getAttribute('x') ?? null), y = num(el?.getAttribute('y') ?? null);
+      return x === null || y === null ? null : { x: x * sx, y: y * sy };
+    };
+    const done = () => { if (cur && cur.pts.length >= 4) out.push(cur); cur = null; };
+    for (const step of kids(path)) {
+      const ps = kids(step, 'pt').map(pt);
+      if (ps.some((p) => !p)) return null;
+      const p = ps as Vec[];
+      const n = step.localName;
+      if (n === 'moveTo' && p[0]) { done(); cur = { pts: [p[0]], closed: false, filled }; continue; }
+      if (!cur) continue;
+      const c: WordPath = cur;
+      const last = c.pts[c.pts.length - 1];
+      if (n === 'lnTo' && p[0]) lineTo(c.pts, p[0]);
+      else if (n === 'cubicBezTo' && p.length === 3) c.pts.push(p[0], p[1], p[2]);
+      else if (n === 'quadBezTo' && p.length === 2) {
+        // (a quadratic curve as the cubic one it is: its handle two thirds of the way from each end)
+        c.pts.push({ x: last.x + (2 * (p[0].x - last.x)) / 3, y: last.y + (2 * (p[0].y - last.y)) / 3 }, { x: p[1].x + (2 * (p[0].x - p[1].x)) / 3, y: p[1].y + (2 * (p[0].y - p[1].y)) / 3 }, p[1]);
+      } else if (n === 'arcTo') {
+        // an arc of an ellipse wR × hR from where the path is, its angles in 60000ths of a degree (20.1.9.3)
+        const wr = num(step.getAttribute('wR')), hr = num(step.getAttribute('hR')), st = num(step.getAttribute('stAng')), sw = num(step.getAttribute('swAng'));
+        if (wr === null || hr === null || st === null || sw === null) return null;
+        const rx = wr * sx, ry = hr * sy;
+        const a0 = (st / 60000) * (Math.PI / 180), da = (sw / 60000) * (Math.PI / 180);
+        const cx = last.x - rx * Math.cos(a0), cy = last.y - ry * Math.sin(a0);
+        const parts = Math.max(1, Math.ceil(Math.abs(da) / (Math.PI / 2)));
+        const d = da / parts, k = (4 / 3) * Math.tan(d / 4);
+        for (let i = 0; i < parts; i++) {
+          const t0 = a0 + i * d, t1 = t0 + d;
+          c.pts.push(
+            { x: cx + rx * (Math.cos(t0) - k * Math.sin(t0)), y: cy + ry * (Math.sin(t0) + k * Math.cos(t0)) },
+            { x: cx + rx * (Math.cos(t1) + k * Math.sin(t1)), y: cy + ry * (Math.sin(t1) - k * Math.cos(t1)) },
+            { x: cx + rx * Math.cos(t1), y: cy + ry * Math.sin(t1) },
+          );
+        }
+      } else if (n === 'close') {
+        const first = c.pts[0], end = c.pts[c.pts.length - 1];
+        if (Math.hypot(first.x - end.x, first.y - end.y) > 1e-6) lineTo(c.pts, { ...first });
+        c.closed = true;
+        done();
+      }
+    }
+    done();
+  }
+  return out.length ? out : null;
+}
+
+/**
+ * The paths of a Word shape's outline (its spPr) `w` × `h` points big, flipped and turned as its
+ * a:xfrm says (about its middle, ECMA-376 Part 1, 20.1.7.6): a line's or connector's, or a custom
+ * geometry's. Null for any other shape, or one not read here.
+ */
+export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: { w: number; h: number }): WordPath[] | null {
+  const prst = kid(spPr, 'prstGeom');
+  const cust = kid(spPr, 'custGeom');
+  let paths: WordPath[] | null = null;
+  if (prst && WORD_LINE_PRST.test(prst.getAttribute('prst') ?? '')) {
+    const one = presetPath(prst, prst.getAttribute('prst')!, w, h);
+    paths = one ? [one] : null;
+  } else if (cust) paths = customPaths(cust, w, h, emu);
+  if (!paths) return null;
+  const xf = kid(spPr, 'xfrm');
+  const flipH = xf?.getAttribute('flipH') === '1' || xf?.getAttribute('flipH') === 'true';
+  const flipV = xf?.getAttribute('flipV') === '1' || xf?.getAttribute('flipV') === 'true';
+  const rot = ((Number(xf?.getAttribute('rot')) || 0) / 60000) * (Math.PI / 180);
+  const cx = w / 2, cy = h / 2, cos = Math.cos(rot), sin = Math.sin(rot);
+  const place = (p: Vec): Vec => {
+    const x = (flipH ? w - p.x : p.x) - cx, y = (flipV ? h - p.y : p.y) - cy;
+    return { x: cx + x * cos - y * sin, y: cy + x * sin + y * cos };
+  };
+  return paths.map((p) => ({ ...p, pts: p.pts.map(place) }));
+}
