@@ -2011,7 +2011,7 @@ export class Player {
         this.idle();
         return;
       }
-      this.videos(false);
+      this.videos(false, false, false);
       // (the view's glide eases in and out the same both ways, so time simply runs backwards)
       this.drawNow(ctx, m.len * (1 - f), this.firedAt(now));
       return;

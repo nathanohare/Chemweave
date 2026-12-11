@@ -268,7 +268,10 @@ describe('right-to-left text in a printed SVG (#962)', () => {
 });
 
 describe('a camera move on a slide with a video', () => {
-  it('keeps the video\'s blob: URL through the move and uses it again after, rather than making the file again', () => {
+  it.each([
+    ['flying to the next place', (t0: number, dur: number) => ({ kind: 'fly', from: 0, to: 0, t0, dur })],
+    ['going back (a click undone)', (t0: number, dur: number) => ({ kind: 'back', t0, dur, len: 1 })],
+  ])('keeps the video\'s blob: URL through the move (%s) and uses it again after, rather than making the file again', (_what, move) => {
     const d = Deck.blank(new Doc());
     d.attach();
     d.setLayout('blank' as never);
@@ -293,12 +296,12 @@ describe('a camera move on a slide with a video', () => {
       expect(made).toEqual(['blob:test/0']);
       // (a camera move under way, as a canvas slide's view flies from one place to the next)
       const priv = p as unknown as { moving: unknown; paintOn(ctx: CanvasRenderingContext2D): void };
-      priv.moving = { kind: 'fly', from: 0, to: 0, t0: performance.now(), dur: 100 };
+      priv.moving = move(performance.now(), 100);
       priv.paintOn(ctx2d as CanvasRenderingContext2D);
       priv.paintOn(ctx2d as CanvasRenderingContext2D);
       expect(revoked).toEqual([]);
       // the move ends: the video is shown again from the same copy of its file
-      priv.moving = { kind: 'fly', from: 0, to: 0, t0: performance.now() - 1e6, dur: 0.1 };
+      priv.moving = move(performance.now() - 1e6, 0.1);
       priv.paintOn(ctx2d as CanvasRenderingContext2D);
       expect(host.querySelector('video')!.getAttribute('src')).toBe('blob:test/0');
       expect(made).toEqual(['blob:test/0']);
