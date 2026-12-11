@@ -1811,29 +1811,41 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
  */
 export function drawingMolfileToKeep(doc: Doc): string {
   const ids = [...doc.atoms.keys()];
-  // (a charge written in a label counts too: NH3+, CO2- (atomCharge, as the molfile writes it))
-  const left = ids.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? atomCharge(a) : 0); }, 0);
+  if (!ids.length) return molfileToKeep(doc, ids, []);
+  // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
+  // ions taken balance what is written, not a count of our own that could differ from it)
+  const plain = molfileToKeep(doc, ids, []);
+  const left = (readMolfile(plain)?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+  if (!left) return plain;
+  // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
+  // large structure; any atom of a drawing whose charge is in a contracted group only)
+  const own = ids.map((id) => doc.atoms.get(id)!);
+  const signed = own.filter((a) => Math.sign(atomCharge(a)) === Math.sign(left) || (a.group && !a.charge));
+  const charged = signed.length ? signed : own;
+  const dist = (x: number, y: number) => minOf(charged.map((a) => Math.hypot(x - a.x, y - a.y)));
+  const near = allSpecies(doc)
+    .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
+    .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left) && Math.abs(x.q) <= Math.abs(left) && Number.isFinite(x.d))
+    .sort((a, b) => a.d - b.d);
   const ions: ReturnType<typeof allSpecies> = [];
-  if (left && ids.length) {
-    // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a large structure)
-    const charged = ids.map((id) => doc.atoms.get(id)!).filter((a) => atomCharge(a));
-    const dist = (x: number, y: number) => minOf(charged.map((a) => Math.hypot(x - a.x, y - a.y)));
-    const near = allSpecies(doc)
-      .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
-      .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left))
-      .sort((a, b) => a.d - b.d)
-      .slice(0, 10);
-    // (the nearest set of them that balances the charge exactly, or none: a nearer Cl− beside Mg²⁺ with
-    // SO4²− typed further off is not taken alone to leave MgCl⁺; at most the ten nearest are tried)
-    let best = -1, bestD = Infinity;
+  if (near.length <= 12) {
+    // (the set that balances the charge exactly with its farthest ion nearest, then least in all; none when no set
+    // does: a nearer Cl− beside Mg²⁺ with SO4²− typed further off is not taken alone to leave MgCl⁺)
+    let best = 0, bestMax = Infinity, bestSum = Infinity;
     for (let mask = 1; mask < 1 << near.length; mask++) {
-      let q = left, d = 0;
-      for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; d += near[i].d; }
-      if (!q && d < bestD) { best = mask; bestD = d; }
+      let q = left, far = 0, sum = 0;
+      for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; far = Math.max(far, near[i].d); sum += near[i].d; }
+      if (!q && (far < bestMax || (far === bestMax && sum < bestSum))) { best = mask; bestMax = far; bestSum = sum; }
     }
-    if (best > 0) near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.sp); });
+    near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.sp); });
+  } else {
+    // (many: nearest first, each that still fits, kept only if they balance it in the end)
+    let q = left;
+    const took: typeof ions = [];
+    for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.sp); q += x.q; } if (!q) break; }
+    if (!q) ions.push(...took);
   }
-  return molfileToKeep(doc, ids, ions);
+  return ions.length ? molfileToKeep(doc, ids, ions) : plain;
 }
 
 /** What sceneToDoc says about the file it drew. */

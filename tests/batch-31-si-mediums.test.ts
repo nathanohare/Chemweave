@@ -230,3 +230,63 @@ describe('the counterions taken balance the charge exactly', () => {
     try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(6); } finally { rd.delete(); }
   });
 });
+
+describe('the counterions balance the charge the kept molfile writes', () => {
+  const kept = async (d: Doc): Promise<{ heavy: number; charge: number }> => {
+    const m = await formats();
+    const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
+    const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
+    try {
+      const smi: string = rd.get_smiles();
+      const charge = [...smi.matchAll(/\[[^\]]*?([+-])(\d*)\]/g)].reduce((t, x) => t + (x[1] === '+' ? 1 : -1) * (x[2] ? Number(x[2]) : 1), 0);
+      return { heavy: JSON.parse(rd.get_descriptors()).NumHeavyAtoms, charge };
+    } finally { rd.delete(); }
+  };
+
+  it('takes two chlorides nearer than a sulfate for a dication', async () => {
+    // magnesium chloride, MgCl2: 3 heavy atoms, neutral (CRC Handbook, 97th ed.)
+    const d = new Doc();
+    d.edit('salt', () => {
+      d.addAtom(0, 0, 12, { charge: 2 });
+      d.addCaption({ x: L, y: 0, runs: textRuns('Cl−'), justify: 'left' });
+      d.addCaption({ x: -L, y: 0, runs: textRuns('Cl−'), justify: 'left' });
+      d.addCaption({ x: L * 4, y: 0, runs: textRuns('SO₄²⁻'), justify: 'left' });
+    });
+    expect(await kept(d)).toEqual({ heavy: 3, charge: 0 });
+  });
+
+  it('takes many ions when more than a dozen are typed', async () => {
+    // sodium chloride, NaCl, drawn as 13 ion pairs: 26 heavy atoms, neutral (CRC Handbook, 97th ed.)
+    const d = new Doc();
+    d.edit('salt', () => {
+      for (let i = 0; i < 13; i++) {
+        d.addAtom(i * L * 3, 0, 11, { charge: 1 });
+        d.addCaption({ x: i * L * 3, y: L, runs: textRuns('Cl−'), justify: 'left' });
+      }
+    });
+    expect(await kept(d)).toEqual({ heavy: 26, charge: 0 });
+  });
+
+  it('balances a contracted group\'s charge', async () => {
+    // methylammonium tetrafluoroborate again, its NH3+ a contracted label: 7 heavy atoms, neutral (CRC Handbook, 97th ed.)
+    const d = new Doc();
+    d.edit('salt', () => {
+      const c = d.addAtom(0, 0), n = d.addAtom(L, 0, 7);
+      d.addBond(c.id, n.id);
+      d.updateAtom(n.id, { label: 'NH3', group: '[NH3+]' });
+      d.addCaption({ x: L * 2.5, y: 0, runs: textRuns('BF4−'), justify: 'left' });
+    });
+    expect(await kept(d)).toEqual({ heavy: 7, charge: 0 });
+  });
+
+  it('balances a label written with a charge of its own too', async () => {
+    // methylammonium tetrafluoroborate, CH6N+ BF4−: 7 heavy atoms, neutral (CRC Handbook, 97th ed.)
+    const d = new Doc();
+    d.edit('salt', () => {
+      const c = d.addAtom(0, 0), n = d.addAtom(L, 0, 7, { label: 'NH3+' });
+      d.addBond(c.id, n.id);
+      d.addCaption({ x: L * 2.5, y: 0, runs: textRuns('BF4−'), justify: 'left' });
+    });
+    expect(await kept(d)).toEqual({ heavy: 7, charge: 0 });
+  });
+});
