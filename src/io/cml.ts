@@ -595,8 +595,10 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       // (a look of Chem4Word's own that isn't a wedge's or a plain line's: a dative, hydrogen, ionic or dashed bond, which the valence doesn't count as a bond)
       const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
       const looks = !own || own === 'solid' || own in STEREO_OUT;
-      const kind = own && (SIG_KINDS as readonly string[]).includes(own) ? own : '';
-      return { a, b: z, order: orderOut(orderValue(cmlOrder(b))), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks };
+      // (a dashed partial bond's dashes are its order's, as writeCml's sigBonds has them: no look of its own)
+      const order = orderValue(cmlOrder(b));
+      const kind = own && (SIG_KINDS as readonly string[]).includes(own) && !(own === 'dash' && order === PARTIAL) ? own : '';
+      return { a, b: z, order: orderOut(order), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks };
     }) : [];
     const at = new Map(atoms.map((a) => [a.key, a]));
     for (const b of bonds) { const p = at.get(b.a), q = at.get(b.b); if (p && q && p !== q) { const l = Math.hypot(p.x - q.x, p.y - q.y); if (l > 0) lengths.push(l); } }

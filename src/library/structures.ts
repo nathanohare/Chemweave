@@ -179,8 +179,13 @@ export function foundInWorkbook(book: Workbook): Found[] {
 /** Every structure in a file (by its name's extension, or what its bytes are). */
 export async function foundInFile(bytes: Uint8Array, name: string, read: FileReaders, query?: QueryCounts): Promise<Found[]> {
   const ext = extensionOf(name);
-  if (ext === 'cdx' || isCdx(bytes)) return foundIn(readCdxml(cdxToCdxml(bytes)).doc, { kind: 'drawing' });
-  if (ext === 'cdxml') return foundIn(readCdxml(new TextDecoder().decode(bytes)).doc, { kind: 'drawing' });
+  // (a ChemDraw file's element lists counted with the other formats' atom lists, so the search says so)
+  const chemdraw = (r: ReturnType<typeof readCdxml>) => {
+    if (query && r.stats.elementLists) addQueryCounts(query, { queryElementLists: r.stats.elementLists });
+    return foundIn(r.doc, { kind: 'drawing' });
+  };
+  if (ext === 'cdx' || isCdx(bytes)) return chemdraw(readCdxml(cdxToCdxml(bytes)));
+  if (ext === 'cdxml') return chemdraw(readCdxml(new TextDecoder().decode(bytes)));
   // an SD file opens as a sheet, a structure to a row; the other chemistry files as a drawing
   if (ext === 'sdf' || ext === 'sd') return foundInWorkbook(await read.sheet(bytes, name, query));
   if (FOREIGN_EXTENSIONS.includes(ext)) {

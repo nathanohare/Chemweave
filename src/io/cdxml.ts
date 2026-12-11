@@ -65,6 +65,8 @@ export interface ReadStats {
   notes?: string[];
   /** The file was damaged (cut off, say) and only what could be read is here: set when it was opened anyway (`readCdxml`'s `damaged: 'open'`). */
   damaged?: boolean;
+  /** ChemDraw element lists read as a label or plain atom (a drawing has no list of elements for an atom): Find Structure in Files says so too. */
+  elementLists?: number;
   parseMs: number;
   buildMs: number;
 }
@@ -323,7 +325,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   // (bonds of an order this program has none for, 2.5 to 6: shown as the nearest, said once)
   let highOrders = 0;
   // (element lists, which a drawing holds as plain text labels: said once on opening)
-  let elementLists = 0;
+  let elementLists = 0, unlabelledLists = 0;
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
@@ -557,7 +559,11 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
       // read as plain atoms, which they aren't quite: said so in the read's warnings
       if (type === 'LinkNode') skip(`${type} node`);
-      if (type === 'ElementList' || type === 'ElementListNickname' || n.hasAttribute('ElementList')) elementLists++;
+      // (one with no label text, the list in its attribute only, is read as a plain atom, carbon unless it gives an element)
+      if (type === 'ElementList' || type === 'ElementListNickname' || n.hasAttribute('ElementList')) {
+        if (kids(n).some((k) => k.nodeName === 't')) elementLists++;
+        else unlabelledLists++;
+      }
       if (type === 'ExternalConnectionPoint') {
         // a point of attachment drawn on its own (the wavy line ending a substituent)
         const attachColor = color(n);
@@ -1868,6 +1874,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
     if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
     if (elementLists) (stats.notes ??= []).push(`${elementLists === 1 ? 'An element list' : `${elementLists} element lists`} in this file ${elementLists === 1 ? 'is' : 'are'} kept as ${elementLists === 1 ? 'a plain label' : 'plain labels'} (a drawing has no list of elements for an atom).`);
+    if (unlabelledLists) (stats.notes ??= []).push(`${unlabelledLists === 1 ? 'An element list' : `${unlabelledLists} element lists`} in this file ${unlabelledLists === 1 ? 'has no label and is' : 'have no labels and are'} read as ${unlabelledLists === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no list of elements for an atom).`);
+    if (elementLists + unlabelledLists) stats.elementLists = elementLists + unlabelledLists;
     for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {

@@ -144,6 +144,8 @@ export interface FScene {
   queryEmptyLists?: number;
   queryProps?: number;
   queryBonds?: number;
+  /** ChemDraw element lists read as a label or plain atom (Find Structure in Files; readCdxml says so on opening). */
+  queryElementLists?: number;
   /**
    * Each molecule is a molfile of its own (an SD file's records, an RXN file's components), whose AND and OR
    * groups are numbered from 1 in each: drawn together, a number one before it used goes to a free one. Not
@@ -1474,7 +1476,7 @@ function withLeftOut(s: FScene | null): FScene | null {
 }
 
 /** How many of a file's atoms and bonds a drawing can't hold as they are (see queryNotes). */
-export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds'>;
+export type QueryCounts = Pick<FScene, 'queryAtoms' | 'queryNotLists' | 'queryEmptyLists' | 'queryProps' | 'queryBonds' | 'queryElementLists'>;
 
 /** A molecule's atom lists and query bonds added to `into` (every reader's count goes through this one). */
 export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
@@ -1490,7 +1492,7 @@ export function countQueries(m: FMol, into: QueryCounts): QueryCounts {
 
 /** One set of counts added to another (a batch of files). */
 export function addQueryCounts(into: QueryCounts, from: QueryCounts): QueryCounts {
-  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
+  for (const k of ['queryAtoms', 'queryNotLists', 'queryEmptyLists', 'queryProps', 'queryBonds', 'queryElementLists'] as const) if (from[k]) into[k] = (into[k] ?? 0) + from[k]!;
   return into;
 }
 
@@ -1521,13 +1523,14 @@ export function molfileQueryNotes(molblocks: readonly string[]): string[] {
  * deliberate, so the reading says so). Empty when the file has none.
  */
 export function queryNotes(s: QueryCounts): string[] {
-  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, q = s.queryProps ?? 0, b = s.queryBonds ?? 0;
+  const a = s.queryAtoms ?? 0, not = s.queryNotLists ?? 0, none = s.queryEmptyLists ?? 0, q = s.queryProps ?? 0, b = s.queryBonds ?? 0, cd = s.queryElementLists ?? 0;
   return [
     ...(a ? [`${a} atom list${a === 1 ? ' was' : 's were'} read as ${a === 1 ? 'its first element' : 'their first element'} (a drawing has no list of elements for an atom)`] : []),
     ...(not ? [`${not} NOT atom list${not === 1 ? ' was' : 's were'} kept as text`] : []),
     ...(none ? [`${none} empty atom list${none === 1 ? ' was' : 's were'} read as A, any atom`] : []),
     ...(q ? [`${q} query atom${q === 1 ? ' was' : 's were'} read as ${q === 1 ? 'a plain atom' : 'plain atoms'} (a drawing has no query atom properties)`] : []),
     ...(b ? [`${b} query bond${b === 1 ? ' was' : 's were'} read as ${b === 1 ? 'a single bond' : 'single bonds'} (single or double, single or aromatic, double or aromatic, or any bond: a drawing has no such bond)`] : []),
+    ...(cd ? [`${cd} ChemDraw element list${cd === 1 ? ' was' : 's were'} read as ${cd === 1 ? 'a plain label or atom' : 'plain labels or atoms'} (a drawing has no list of elements for an atom)`] : []),
   ];
 }
 
@@ -1713,8 +1716,10 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
       mol.atoms[s0] = atom;
       continue;
     }
-    const ringAt = indicesAt(ends).filter((k) => ends.has(mol.bonds[k].a) && ends.has(mol.bonds[k].b));
-    const ring = ringAt.map((k) => mol.bonds[k]);
+    // (the bonds as the file has them: a bond shared with a fused η⁵ ring put back before, as the
+    // two rings of η⁵,η⁵-pentalenyl share one, is 1½ in the copy by now)
+    const ringAt = indicesAt(ends).filter((k) => ends.has(m.bonds[k].a) && ends.has(m.bonds[k].b));
+    const ring = ringAt.map((k) => m.bonds[k]);
     const at = (k: number) => ring.filter((b) => b.a === k || b.b === k);
     const stated = c.ends.filter((k) => mol.atoms[k].hCount !== undefined);
     if (ring.length !== ends.size || c.ends.some((k) => at(k).length !== 2 || mol.atoms[k].sym !== 'C' || mol.atoms[k].charge)) continue;
@@ -1736,6 +1741,7 @@ function haptoRings(m: FMol, centres: Map<number, { ends: number[]; variable: bo
     // (the copy made on the first ring put back; the bonds and atom changed are new objects)
     if (mol === m) mol = { ...m, atoms: m.atoms.slice(), bonds: m.bonds.slice() };
     for (const i of ringAt) {
+      if (circles.has(mol.bonds[i])) continue;
       const nb = { ...mol.bonds[i], order: 1.5 };
       mol.bonds[i] = nb;
       circles.add(nb);

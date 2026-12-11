@@ -3711,11 +3711,14 @@ async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum,
   const now = Date.now();
   // (the file the structure is in: a canvas live beside a document, once clicked, rather than the document)
   const t = ws.mainOf(focusTab());
-  let id = '', kept = 0;
+  let id = '', kept = 0, added = false;
   lib.change((l0) => {
     // (a generic structure, with a * for an R group or list, gets no formula or mass, as in structuresFor)
     const generic = w.smiles.includes('*');
-    const l = addStructures(l0, [{ molfile: molblock, smiles: w.smiles, formula: generic ? '' : w.formula, mw: generic ? 0 : w.mw }], t.ref.kind === 'path' ? t.ref.path : '', now).lib;
+    const r = addStructures(l0, [{ molfile: molblock, smiles: w.smiles, formula: generic ? '' : w.formula, mw: generic ? 0 : w.mw }], t.ref.kind === 'path' ? t.ref.path : '', now);
+    const l = r.lib;
+    // (what the molfile couldn't hold is said only when this molfile is the one the library keeps, as Add to Compound Library says it)
+    added = r.added.length > 0;
     const c = compoundBySmiles(l, w.smiles);
     if (!c) return l0;
     id = c.id;
@@ -3726,8 +3729,9 @@ async function saveSpectraToLibrary(molblock: string, entries: Omit<LibSpectrum,
   });
   if (!id) { flash('This structure could not be added to the Compound Library.'); return; }
   const what = entries.length > 1 ? 'predicted and measured spectra' : 'predicted spectrum';
-  const extra = notes.length ? ` ${notes.join(' ')}` : '';
-  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, notes.length ? 9000 : 5000,
+  const told = added && notes.length ? notes : [];
+  const extra = told.length ? ` ${told.join(' ')}` : '';
+  flash((kept ? `Saved the ${what} to the Compound Library.` : `The ${what} ${entries.length > 1 ? 'are' : 'is'} already saved in the Compound Library.`) + extra, told.length ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([id]) });
 }
 let namesReady = false;

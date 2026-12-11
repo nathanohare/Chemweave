@@ -479,9 +479,9 @@ class CdxmlWriter {
     else e.setAttribute(name, String(v));
   }
 
-  /** Whether a setting is "yes" for a node from what holds it (its fragment, page, document; the page and document for a node not yet placed). */
-  private onAbove(n: Element, name: string): boolean {
-    let p = n.parentElement;
+  /** Whether a setting is "yes" for a node from what holds it (its fragment, page, document; `holder`, the fragment it goes in, for a node not yet placed). */
+  private onAbove(n: Element, name: string, holder?: Element): boolean {
+    let p = n.parentElement ?? holder ?? null;
     for (; p; p = p.parentElement) {
       const v = p.getAttribute(name);
       if (v === 'yes' || v === 'no') return v === 'yes';
@@ -734,7 +734,7 @@ class CdxmlWriter {
     const e = this.source('a', a.id, ['n']);
     const o = this.orig<Atom>('a', a.id);
     if (!e || !o) {
-      const n = this.buildNode(a);
+      const n = this.buildNode(a, target);
       target.insertBefore(n, this.child(target, 'b') ?? this.child(target, 'graphic'));
       this.changed = true;
       return true;
@@ -817,7 +817,7 @@ class CdxmlWriter {
     f.setAttribute('BoundingBox', box({ x1, y1, x2, y2 }));
   }
 
-  private buildNode(a: Atom): Element {
+  private buildNode(a: Atom, holder?: Element): Element {
     if (a.multi) {
       const n = this.el('n', { id: a.id, p: pt(a), NodeType: a.variable ? 'VariableAttachment' : 'MultiAttachment', Attachments: this.attachments(a) });
       this.kekuleTag(n, a);
@@ -826,7 +826,7 @@ class CdxmlWriter {
     }
     if (a.attach) return this.el('n', { id: a.id, p: pt(a), NodeType: 'ExternalConnectionPoint', ExternalConnectionType: a.attach === 'Unspecified' ? null : a.attach, ExternalConnectionNum: a.attachNum ?? null, color: this.colorAttr(a.color) });
     const n = this.el('n', { id: a.id, p: pt(a) });
-    this.nodeCore(n, a);
+    this.nodeCore(n, a, holder);
     this.nodeLabel(n, a, true);
     this.atomStereo(n, a, true);
     this.atomNumber(n, a);
@@ -1137,7 +1137,7 @@ class CdxmlWriter {
   }
 
   /** Element, charge, isotope, colour and size of a node. */
-  private nodeCore(n: Element, a: Atom): void {
+  private nodeCore(n: Element, a: Atom, holder?: Element): void {
     const labelled = a.label !== null;
     this.set(n, 'Element', !labelled && a.z !== 6 ? a.z : labelled ? n.getAttribute('Element') : null);
     this.set(n, 'Charge', a.charge || null);
@@ -1151,7 +1151,7 @@ class CdxmlWriter {
     // ends a chain or not (each counts only for its kind of carbon, in ChemDraw and when read here);
     // off, both go, or are "no" where the fragment, page or document turns them on
     const show = !!a.showCarbon && !labelled;
-    for (const k of ['ShowTerminalCarbonLabels', 'ShowNonTerminalCarbonLabels']) this.set(n, k, show ? 'yes' : !labelled && a.z === 6 && this.onAbove(n, k) ? 'no' : null);
+    for (const k of ['ShowTerminalCarbonLabels', 'ShowNonTerminalCarbonLabels']) this.set(n, k, show ? 'yes' : !labelled && a.z === 6 && this.onAbove(n, k, holder) ? 'no' : null);
     this.set(n, 'Radical', a.radical ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
     // a ring-fusion H drawn as a filled (toward the viewer) or hashed (away) dot
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);

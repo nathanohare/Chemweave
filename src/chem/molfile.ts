@@ -41,7 +41,7 @@ export interface MolExport {
   multicentreLeft?: number;
   /** Quadruple bonds written as single bonds: neither V2000 nor V3000 has a quadruple bond type. */
   quadrupleAsSingle?: number;
-  /** Ionic and partial bonds left out of a file (only with `files`), by kind: a molfile has no bond type for them. */
+  /** Ionic and partial bonds left out, by kind: a molfile has no bond type for them. */
   ionicLeft?: number;
   partialLeft?: number;
 }
@@ -1036,9 +1036,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
       if (outsideValence(b)) {
         if (files && (b.display === 'dative' || b.display === 'hydrogen')) bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 });
-        // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say so)
-        else if (files && b.display === 'ionic') ionicLeft++;
-        else if (files) partialLeft++;
+        // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
+        // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
+        else if (b.display === 'ionic') ionicLeft++;
+        else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
         continue;
       }
       if (dative.has(b.id)) {

@@ -6,11 +6,11 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { Doc, keptKey } from '../src/model';
+import { Doc, keptKey, PARTIAL } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import {
   drawingMolfileToKeep, molfileToKeep, molNoteSentences, queryNotes, readKet, readMolfile,
-  readRxnFile, readScene, writeKetFile, type MolNoteSource, type QueryCounts,
+  readRxnFile, readScene, sceneToDoc, writeKetFile, writeMolFile, type MolNoteSource, type QueryCounts,
 } from '../src/io/chem-formats';
 import { readCdxml, INSIDE_TAG, PIN_TAG, GLUE_TAG, MORPH_TAG, RING_TAG } from '../src/io/cdxml';
 import { MORE_TAG } from '../src/io/cdxml-more';
@@ -797,5 +797,149 @@ describe('review of #1026', () => {
     expect(first.showCarbon).toBe(true);
     inherited.edit('Hide Carbon', () => inherited.updateAtom(first.id, { showCarbon: false }));
     expect(flags(writeCdxml(inherited))).toEqual([false, false, true]);
+  });
+});
+
+describe('outside review of #1026', () => {
+  /** Two ring carbons' Cp, with `centres` multicentre points over the same five carbons, each bonded to its own iron. */
+  const bridgingCp = (centres: number) => {
+    const d = new Doc();
+    d.edit('cp', () => {
+      const ring: number[] = [];
+      for (let i = 0; i < 5; i++) { const t = (-90 + i * 72) * Math.PI / 180; ring.push(d.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.85).id); }
+      for (let i = 0; i < 5; i++) d.addBond(ring[i], ring[(i + 1) % 5], 1.5, 'solid', { circle: true });
+      for (let k = 0; k < centres; k++) {
+        const fe = d.addAtom(0, k ? -40 : 40, 26).id;
+        const c = d.addAtom(0, 0, 0, { multi: ring.slice() }).id;
+        d.addBond(fe, c);
+      }
+    });
+    return d;
+  };
+
+  it('gives a Cp ring bridging two metals through two multicentre points one anionic carbon, as for one', () => {
+    // cyclopentadienide is C5H5⁻, one negative charge on the ring (PubChem, cyclopentadienide)
+    const charges = (mb: string) => [...mb.matchAll(/CHG=(-?\d+)/g)].map((m) => +m[1]);
+    for (const n of [1, 2]) {
+      const d = bridgingCp(n);
+      const engine = toMolfile(d, d.atoms.keys(), '', { v3000: true }).molblock;
+      expect(charges(engine).filter((q) => q < 0)).toEqual([-1]);
+      // (the metal on the ring's anion is +1; the other, with no second anion, stays as drawn)
+      expect(charges(engine).filter((q) => q > 0)).toEqual([1]);
+      const file = toMolfile(d, d.atoms.keys(), '', { files: true, v3000: true }).molblock;
+      expect(file.match(/VAL=3/g)).toHaveLength(1);
+    }
+  });
+
+  it('counts the ionic and partial bonds the engine molfile leaves out, so NMR ▸ Save to Library can say so', () => {
+    // sodium acetate drawn with an ionic Na–O bond (textbook salt), and a dashed partial C···H bond
+    const d = new Doc();
+    d.edit('salt', () => {
+      const c1 = d.addAtom(0, 0).id, c2 = d.addAtom(L, 0).id;
+      const o1 = d.addAtom(L * 1.5, L * 0.87, 8).id, o2 = d.addAtom(L * 1.5, -L * 0.87, 8, { charge: -1 }).id;
+      const na = d.addAtom(L * 2.5, -L * 0.87, 11, { charge: 1 }).id;
+      const h = d.addAtom(-L, 0, 1).id;
+      d.addBond(c1, c2); d.addBond(c2, o1, 2); d.addBond(c2, o2);
+      d.addBond(o2, na, 1, 'ionic');
+      d.addBond(c1, h, PARTIAL, 'dash');
+    });
+    const ex = toMolfile(d, d.atoms.keys());
+    expect(ex.ionicLeft).toBe(1);
+    expect(ex.partialLeft).toBe(1);
+    expect(molNoteSentences([ex], { v3000: false }).join(' ')).toMatch(/ionic/);
+  });
+
+  it('says what NMR ▸ Save to Library\'s molfile could not hold only when the structure was added to the library', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    const start = src.indexOf('async function saveSpectraToLibrary(');
+    const body = src.slice(start, src.indexOf('\n}\n', start));
+    expect(body).toMatch(/\.added\.length/);
+    expect(body).toMatch(/added && notes\.length/);
+  });
+
+  const elementLists = `<?xml version="1.0"?><CDXML><page id="1"><fragment id="2">
+      <n id="3" p="10 10"/><n id="4" p="24 10" NodeType="ElementList" ElementList="7 8 16"><t p="24 10"><s font="3" size="10">[N,O,S]</s></t></n>
+      <n id="5" p="38 10" NodeType="ElementListNickname" ElementList="9 17 35 53"><t p="38 10"><s font="3" size="10">Hal</s></t></n>
+      <b id="6" B="3" E="4"/><b id="7" B="4" E="5"/>
+    </fragment></page></CDXML>`;
+
+  it('gives Find Structure in Files the ChemDraw element lists of .cdxml and .cdx files', async () => {
+    const readers: FileReaders = { document: async () => { throw new Error('unused'); }, sheet: async () => { throw new Error('unused'); }, slides: async () => [] };
+    const q1: QueryCounts = {};
+    await foundInFile(new TextEncoder().encode(elementLists), 'lists.cdxml', readers, q1);
+    expect(q1.queryElementLists).toBe(2);
+    expect(queryNotes(q1).join(' ')).toMatch(/2 ChemDraw element lists were/);
+    const q2: QueryCounts = {};
+    await foundInFile(cdxmlToCdx(elementLists), 'lists.cdx', readers, q2);
+    expect(q2.queryElementLists).toBe(2);
+  });
+
+  it('says an element list with no label text is read as an atom, not kept as a label', () => {
+    const xml = `<?xml version="1.0"?><CDXML><page id="1"><fragment id="2">
+      <n id="3" p="10 10"/><n id="4" p="24 10" NodeType="ElementList" ElementList="7 8 16"/>
+      <b id="6" B="3" E="4"/>
+    </fragment></page></CDXML>`;
+    const notes = (readCdxml(xml).stats.notes ?? []).join(' ');
+    expect(notes).toMatch(/element list in this file has no label and is read as a plain atom/);
+    expect(notes).not.toMatch(/plain label/);
+  });
+
+  it('opens two fused η⁵ rings it wrote (η⁵,η⁵-pentalenyl) as two rings of 1½ bonds again', () => {
+    // CpFe(μ-η⁵:η⁵-C8H6)FeCp: pentalene is C8H6 (PubChem, pentalene), two five-rings sharing one bond
+    const d = new Doc();
+    const pent: number[] = [];
+    d.edit('pent', () => {
+      const a = d.addAtom(0, -L * 0.5).id, b = d.addAtom(0, L * 0.5).id;
+      const l = [d.addAtom(-L * 0.9, -L * 0.8).id, d.addAtom(-L * 1.4, 0).id, d.addAtom(-L * 0.9, L * 0.8).id];
+      const r = [d.addAtom(L * 0.9, -L * 0.8).id, d.addAtom(L * 1.4, 0).id, d.addAtom(L * 0.9, L * 0.8).id];
+      pent.push(a, b, ...l, ...r);
+      const left = [a, l[0], l[1], l[2], b], right = [a, r[0], r[1], r[2], b];
+      for (const ring of [left, right]) for (let i = 0; i < 4; i++) d.addBond(ring[i], ring[i + 1], 1.5, 'solid', { circle: true });
+      d.addBond(a, b, 1.5, 'solid', { circle: true });
+      for (const [ring, x] of [[left, -L * 1.2], [right, L * 1.2]] as const) {
+        const fe = d.addAtom(x, -60, 26).id;
+        bondHapto(d, fe, ring);
+      }
+    });
+    const back = sceneToDoc(readScene('mol', writeMolFile(d).text)!, d.style, null, { fromFile: true }).doc;
+    const carbonsOnly = (id: number) => back.atoms.get(id)!.z === 6 && !back.atoms.get(id)!.multi;
+    const cc = [...back.bonds.values()].filter((b) => carbonsOnly(b.a1) && carbonsOnly(b.a2));
+    expect(cc).toHaveLength(9);
+    expect(cc.every((b) => b.order === 1.5)).toBe(true);
+  });
+
+  it('keeps a Chem4Word name when a partial bond says c4w:display="dash", the look its order has anyway', () => {
+    // diborane's B–H–B bridge drawn with one dashed partial bond (textbook three-centre bond)
+    const orig = `<?xml version="1.0" encoding="utf-8"?>
+<cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml">
+  <c4w:customXmlPartGuid>g1</c4w:customXmlPartGuid>
+  <cml:molecule id="m1">
+    <cml:name>bridge kept name</cml:name>
+    <cml:atomArray>
+      <cml:atom id="a1" elementType="B" x2="0" y2="0"/>
+      <cml:atom id="a2" elementType="H" x2="20" y2="10"/>
+      <cml:atom id="a3" elementType="B" x2="40" y2="0"/>
+    </cml:atomArray>
+    <cml:bondArray>
+      <cml:bond id="b1" atomRefs2="a1 a2" order="S"/>
+      <cml:bond id="b2" atomRefs2="a2 a3" order="partial01" c4w:display="dash"/>
+    </cml:bondArray>
+  </cml:molecule>
+</cml:cml>`;
+    expect(writeCml(readCml(orig)!, 'g1', orig)).toContain('bridge kept name');
+  });
+
+  it('writes "no" for Show Carbon on a new carbon in a fragment that shows carbon labels', () => {
+    // propane, then a fourth carbon added at one end (butane; textbook)
+    const xml = `<?xml version="1.0"?><CDXML><page id="1"><fragment id="2" ShowTerminalCarbonLabels="yes">
+        <n id="3" p="0 0"/><n id="4" p="14 0"/><n id="5" p="28 0"/>
+        <b id="6" B="3" E="4"/><b id="7" B="4" E="5"/>
+      </fragment></page></CDXML>`;
+    const { doc } = readCdxml(xml);
+    const end = [...doc.atoms.values()][2];
+    doc.edit('Add Carbon', () => { const n = doc.addAtom(end.x + 14, end.y + 8); doc.addBond(end.id, n.id); });
+    const back = [...readCdxml(writeCdxml(doc)).doc.atoms.values()];
+    expect(back).toHaveLength(4);
+    expect(back[3].showCarbon ?? false).toBe(false);
   });
 });
