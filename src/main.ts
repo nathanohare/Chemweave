@@ -106,7 +106,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, ionCharge, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -332,7 +332,6 @@ import { NameDialog } from './ui/name-dialog';
 import { SequenceDialog } from './ui/sequence-dialog';
 import { ArrangeDialog } from './ui/arrange-dialog';
 import { atomSignature } from './group-signature';
-import { atomCharge } from './label-charge';
 import { openTurn3d, type Turn3dShape } from './ui/turn3d-dialog';
 import type { AnimateDialog } from './ui/animate-dialog';
 import { PeriodicTable } from './ui/periodic-table';
@@ -5088,7 +5087,7 @@ function groupCounterion(id: number, charge: number): void {
     const f = doc.fragmentOf(a.id);
     for (const x of f) seen.add(x);
     let q = 0, d = Infinity;
-    for (const x of f) { const at = doc.atoms.get(x)!; q += atomCharge(at); d = Math.min(d, gap(at)); }
+    for (const x of f) { const at = doc.atoms.get(x)!; q += ionCharge(at); d = Math.min(d, gap(at)); }
     if (q * charge < 0 && d <= reach && (!best || d < best.d)) best = { d, atoms: [...f] };
   }
   for (const o of doc.captions.values()) {
@@ -5672,7 +5671,9 @@ function copyMolfile(): Promise<void> {
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
 function copyCdxmlText(): Promise<void> | void {
-  const part = extractDrawing(doc, chemistrySelection(doc, editor.sel, editor.hasSelection()));
+  // (with nothing picked, what is shown: not a hidden figure or other hidden thing, as Copy As Molfile, withoutHidden)
+  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
+  const part = extractDrawing(sel ? doc : withoutHidden(doc), sel);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }

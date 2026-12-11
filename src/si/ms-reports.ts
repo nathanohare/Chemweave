@@ -250,7 +250,7 @@ export function readBytes(content: Uint8Array, name = ''): ReportData {
     if (root === 'mzData') return readMzdata(text);
     if (['.mzml', '.mzxml', '.mzdata'].includes(ext)) throw new ReportReadError(`${name} is not a readable ${ext.slice(1)} file.`);
   }
-  if (ext === '.mgf' || /^\s*BEGIN IONS/m.test(text)) return readMgf(text);
+  if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return readMgf(text);
   if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return readJcamp(text);
   return readTableText(text);
 }
