@@ -13,6 +13,7 @@ import { addCloseX } from './window-x';
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
+import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
@@ -106,21 +107,25 @@ function cellExplained(text: string, list: boolean, nuclei = false): DocumentFra
 
 /** A table's NMR solvent filter column (an impurity table's), if it has one: a table of shifts with a Solvent column. */
 function solventColumn(t: KbTable): KbColumn | undefined {
-  if (!t.columns.some((c) => c.shift)) return undefined;
-  return t.columns.find((c) => c.filter === true && /^(nmr )?solvent$/i.test(c.label));
+  const shiftCols = t.columns.filter((c) => c.shift);
+  if (!shiftCols.length) return undefined;
+  const multiPerNucleus = shiftCols.filter((c) => c.shift === '1H').length > 1 || shiftCols.filter((c) => c.shift === '13C').length > 1;
+  // (two shift columns of one nucleus are one per solvent only when the first column doesn't list
+  // NMR solvents: "Solvent, 1H observed, 1H literature" is a row per solvent)
+  // (a first column of NMR solvents is a row per solvent: its shift columns are impurities, "13C
+  // C5D5N" pyridine's, even when they name solvents; the rows are read only under a Solvent heading)
+  const first = t.columns[0];
+  // (or one whose names all say they are deuterated, CD3NO2 and other solvents not listed)
+  const firstCells = () => t.rows.map((r) => r?.[first.key]).filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+  const firstNamesSolvents = !!first && isSolventHeading(first.label)
+    && (t.rows.some((r) => isNmrSolventName(r?.[first.key])) || ((cs) => cs.length > 0 && cs.every(looksDeuterated))(firstCells()));
+  const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
+  const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
+  // (the best such column, so a later Medium column never overrides an earlier Solvent one)
+  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || !perSolvent))?.col;
 }
 
-/** The same NMR solvent under another name: "CDCl3", "Chloroform-d", "cdcl3". */
-const SOLVENT_NAMES = [
-  ['cdcl3', 'chloroform-d', 'chloroform'], ['acetone-d6', '(cd3)2co', 'acetone'], ['dmso-d6', '(cd3)2so', 'dmso', 'dimethyl sulfoxide-d6'],
-  ['cd3cn', 'acetonitrile-d3', 'acetonitrile'], ['cd3od', 'methanol-d4', 'methanol'], ['d2o', 'deuterium oxide'], ['c6d6', 'benzene-d6', 'benzene'],
-  ['thf-d8', 'tetrahydrofuran-d8', 'c4d8o'], ['toluene-d8', 'c6d5cd3', 'c7d8'], ['cd2cl2', 'dichloromethane-d2'], ['c5d5n', 'pyridine-d5'],
-];
-export function matchSolvent(values: string[], wanted: string): string | null {
-  const key = (v: string) => { const l = v.trim().toLowerCase(); return SOLVENT_NAMES.find((n) => n.includes(l))?.[0] ?? l; };
-  const w = key(wanted);
-  return values.find((v) => key(v) === w) ?? null;
-}
+export { matchSolvent };
 
 const NMR_SOLVENT_KEY = 'chem-illustrator.kb.nmrSolvent';
 /** Compact rows (one line each, structures behind the name): kept on this computer. */
@@ -467,13 +472,25 @@ export class KnowledgeBaseWindow {
     return [...found];
   }
 
+  /** findRows, with the NMR solvent picked matching every spelling of it (CDCl3, CDCl₃; MeOD, CD3OD). */
+  private findIn(t: KbTable, query: string, filters: Record<string, string>): RowMatch[] {
+    const col = solventColumn(t);
+    const v = col ? filters[col.key] : undefined;
+    if (!col || !v || v === PRESENT) return findRows(t, query, filters);
+    const { [col.key]: _picked, ...rest } = filters;
+    // (each spelling checked once, not once per row)
+    const seen = new Map<string, boolean>();
+    const same = (c: string) => { let y = seen.get(c); if (y === undefined) seen.set(c, (y = c === v || matchSolvent([c], v) !== null)); return y; };
+    return findRows(t, query, rest).filter((m) => { const c = m.row[col.key]; return typeof c === 'string' && same(c); });
+  }
+
   private findMatches(t: KbTable, filters: Record<string, string>): RowMatch[] {
     // a table read whole: every row, whatever is typed
-    if (t.noSearch) return findRows(t, '', filters);
+    if (t.noSearch) return this.findIn(t, '', filters);
     // a structure: the same compound first, then the ones containing it
     if (this.queryCanon) {
       const same: RowMatch[] = [], inside: RowMatch[] = [];
-      for (const m of findRows(t, '', filters)) {
+      for (const m of this.findIn(t, '', filters)) {
         const s = m.row.smiles;
         if (typeof s !== 'string') continue;
         if (this.canon.get(s) === this.queryCanon) same.push({ ...m, same: true });
@@ -481,17 +498,17 @@ export class KnowledgeBaseWindow {
       }
       return [...same, ...inside];
     }
-    let found = findRows(t, this.search.value, filters);
+    let found = this.findIn(t, this.search.value, filters);
     // a CAS number typed also finds rows without CAS numbers, by the compound PubChem gives it
     if (this.casCid !== null) {
       const seen = new Set(found.map((m) => m.row));
-      found = [...found, ...findRows(t, '', filters).filter((m) => m.row.cid === this.casCid && !seen.has(m.row))];
+      found = [...found, ...this.findIn(t, '', filters).filter((m) => m.row.cid === this.casCid && !seen.has(m.row))];
     }
     // an abbreviation typed (THF, DCM, DMAP) also finds the rows that spell it out
     const full = !this.queryCanon && t.id !== 'glossary' ? glossaryEntry(this.search.value)?.full.replace(/\s*\(.*?\)/g, '').trim() : '';
     if (!full) return found;
     const seen = new Set(found.map((m) => m.row));
-    return [...found, ...findRows(t, full, filters).filter((m) => !seen.has(m.row))];
+    return [...found, ...this.findIn(t, full, filters).filter((m) => !seen.has(m.row))];
   }
 
   private searchChanged(): void {
@@ -881,12 +898,13 @@ export class KnowledgeBaseWindow {
     if (this.findBtn) this.findBtn.hidden = !!t.noSearch;
     if (t.noSearch) this.closeDraw(true);
     // filter lists
-    this.filters.replaceChildren(...t.columns.filter((c) => c.filter).map((c) => {
+    const solCol = solventColumn(t);
+    this.filters.replaceChildren(...t.columns.filter((c) => c.filter || c === solCol).map((c) => {
       const s = el('select', { title: `Show only one ${prettyChem(c.label.toLowerCase())}` });
       s.append(el('option', { value: '', textContent: 'All' }));
       if (c.filter === 'present') s.append(el('option', { value: PRESENT, textContent: `With ${prettyChem(c.label.toLowerCase())}` }));
       else s.append(...filterValues(t, c.key).map((v) => el('option', { value: v, textContent: prettyChem(v, c.key === 'nucleus') })));
-      const solvent = c === solventColumn(t);
+      const solvent = c === solCol;
       s.value = (solvent ? this.filtersFor(t)[c.key] : this.picked[c.key]) ?? '';
       s.addEventListener('change', () => {
         this.picked = { ...this.picked, [c.key]: s.value };

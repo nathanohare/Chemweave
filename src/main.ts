@@ -106,7 +106,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, ionCharge, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -333,7 +333,6 @@ import { NameDialog } from './ui/name-dialog';
 import { SequenceDialog } from './ui/sequence-dialog';
 import { ArrangeDialog } from './ui/arrange-dialog';
 import { atomSignature } from './group-signature';
-import { atomCharge } from './label-charge';
 import { openTurn3d, type Turn3dShape } from './ui/turn3d-dialog';
 import type { AnimateDialog } from './ui/animate-dialog';
 import { PeriodicTable } from './ui/periodic-table';
@@ -5089,7 +5088,7 @@ function groupCounterion(id: number, charge: number): void {
     const f = doc.fragmentOf(a.id);
     for (const x of f) seen.add(x);
     let q = 0, d = Infinity;
-    for (const x of f) { const at = doc.atoms.get(x)!; q += atomCharge(at); d = Math.min(d, gap(at)); }
+    for (const x of f) { const at = doc.atoms.get(x)!; q += ionCharge(at); d = Math.min(d, gap(at)); }
     if (q * charge < 0 && d <= reach && (!best || d < best.d)) best = { d, atoms: [...f] };
   }
   for (const o of doc.captions.values()) {
@@ -5673,7 +5672,9 @@ function copyMolfile(): Promise<void> {
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
 function copyCdxmlText(): Promise<void> | void {
-  const part = extractDrawing(doc, chemistrySelection(doc, editor.sel, editor.hasSelection()));
+  // (with nothing picked, what is shown: not a hidden figure or other hidden thing, as Copy As Molfile, withoutHidden)
+  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
+  const part = extractDrawing(sel ? doc : withoutHidden(doc), sel);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
@@ -20199,13 +20200,14 @@ function scrollMainTools(): void {
   const dock = box.parentElement!;
   const across = dock.classList.contains('dock-h');
   const floating = box.classList.contains('floating');
-  // floating, the box ends above the window's foot (it scrolls from there)
-  if (floating) box.style.maxHeight = `${Math.max(120, Math.round(innerHeight - Math.max(0, box.getBoundingClientRect().top) - 8))}px`;
-  else box.style.removeProperty('max-height');
+  // floating, the box ends above the status bar (it scrolls from there): the toolboxes' own rule alone sets
+  // that height, so two rules never undo each other as the window is drawn or resized (a box hidden for now,
+  // in another kind of tab, gets its height when it shows)
+  if (floating) { if (toolboxesBuilt) toolboxes.keepOnScreen(); } else box.style.removeProperty('max-height');
   let scrolls = false;
   if (!box.classList.contains('collapsed') && !across) {
     const own = box.offsetHeight - body.clientHeight + body.scrollHeight;
-    if (floating) scrolls = own > parseFloat(box.style.maxHeight);
+    if (floating) scrolls = !!box.style.maxHeight && own > parseFloat(box.style.maxHeight);
     else {
       const kids = [...dock.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetParent !== null);
       const gap = parseFloat(getComputedStyle(dock).rowGap) || 0, pad = parseFloat(getComputedStyle(dock).paddingTop) + parseFloat(getComputedStyle(dock).paddingBottom);
