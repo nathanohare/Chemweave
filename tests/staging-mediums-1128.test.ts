@@ -45,7 +45,7 @@ describe('Paste in a document ▸ a picture the same size as the one copied', ()
 
 describe('Paste in a document ▸ telling two line drawings of the same size apart', () => {
   it('needs every part of the thumbnail close, not the average', async () => {
-    const { sameThumb } = await import('../src/io/picture-thumb');
+    const { sameThumb } = await import(/* @vite-ignore */ ['..', 'src', 'io', 'picture-thumb'].join('/'));
     const white = new Array(3072).fill(255);
     // one bond moved: a few places differ a lot, the rest not at all
     const moved = white.slice();
