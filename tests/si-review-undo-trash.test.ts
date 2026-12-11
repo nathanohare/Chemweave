@@ -50,7 +50,7 @@ function fakeDisk(mem: MemoryFolder): SiFolder {
   const invoke = async <T,>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }): Promise<T> => {
     const a = args as Record<string, string>;
     switch (cmd) {
-      case 'read_binary_file': return (await mem.readBytes(rel(a.path)))!.buffer as T;
+      case 'read_binary_file': case 'si_read_file': return (await mem.readBytes(rel(a.path)))!.buffer as T;
       case 'make_folder': return undefined as T;
       case 'write_text_file': await mem.writeText(rel(a.path), a.contents); return undefined as T;
       case 'write_binary_file': await mem.writeBytes(rel(decodeURIComponent(opts!.headers.path)), args as unknown as Uint8Array); return undefined as T;

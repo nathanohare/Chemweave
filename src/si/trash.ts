@@ -56,8 +56,11 @@ export const RESTORABLE = new Set(['section', 'compound', 'scheme', 'gp', 'figur
 /** Everything in the Trash, newest first. */
 export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   const out: TrashEntry[] = [];
+  // (a trash folder that is itself a link, to a folder elsewhere, holds no entry of the project's; coordinators #808)
+  if ((await p.folder.entries('')).some((e) => e.name === TRASH_DIR && e.link)) return out;
   for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
-    if (!e.folder) continue;
+    // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
+    if (!e.folder || e.link) continue;
     let info: unknown = null;
     const text = await p.folder.readText(join(TRASH_DIR, e.name, 'entry.json')).catch(() => null);
     if (text !== null) { try { info = parsePyJson(text); } catch { info = null; } }

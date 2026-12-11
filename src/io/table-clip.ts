@@ -7,6 +7,7 @@ import { htmlToRich, runsHtml } from '../text/html';
 import { fitParas, lineGroups, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
+import { safeColor } from '../render/css-string';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -159,7 +160,12 @@ function plainRuns(runs: TextRun[]): TextRun[] {
  */
 export function tableHtml(t: TableData): string {
   const rule = '0.75pt solid #000';
-  const look = { font: null, defaultSize: t.size ?? null };
+  // (every value put in a style attribute is one CSS can only read as that value: an alignment
+  // from a file, a fill or a size with a quote or a ';' in it would end the attribute or add a rule;
+  // coordinators #808, from #742)
+  const okAlign = (a: unknown): string | null => (a === 'left' || a === 'center' || a === 'right' || a === 'justify' ? a : null);
+  const size = typeof t.size === 'number' && Number.isFinite(t.size) && t.size > 0 ? t.size : null;
+  const look = { font: null, defaultSize: size };
   const out: string[] = [];
   if (t.title?.length) out.push(`<p>${runsHtml(t.title, look)}</p>`);
   out.push('<table border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">');
@@ -175,16 +181,17 @@ export function tableHtml(t: TableData): string {
       if (below.has(`${r},${c}`)) return;
       const down = Math.max(1, Math.min(cell.rowSpan ?? 1, t.rows.length - r));
       for (let d = 1; d < down; d++) for (let k = 0; k < span; k++) below.add(`${r + d},${c + k}`);
-      const align = cell.align ?? t.align?.[c] ?? (c === 0 ? 'left' : 'center');
+      const align = okAlign(cell.align) ?? okAlign(t.align?.[c]) ?? (c === 0 ? 'left' : 'center');
       const css: string[] = [`text-align:${align}`];
       if (t.lines === 'grid') css.push(`border:${rule}`);
       else if (t.lines === 'acs') {
         if (r === 0) css.push(`border-top:${rule}`);
         if (r + down - 1 === t.head - 1 || r + down - 1 === t.rows.length - 1) css.push(`border-bottom:${rule}`);
       }
-      if (cell.fill) css.push(`background:${cell.fill}`);
+      const fill = safeColor(cell.fill);
+      if (fill) css.push(`background:${fill}`);
       if (cell.valign) css.push(`vertical-align:${cell.valign === 'center' ? 'middle' : 'bottom'}`);
-      if (t.size) css.push(`font-size:${t.size}pt`);
+      if (size) css.push(`font-size:${size}pt`);
       // a cell of several paragraphs: one <p> each, with its own alignment, and the lines after a
       // line break (Shift+Enter, `soft`) in the paragraph above, after a <br>
       const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
@@ -192,7 +199,7 @@ export function tableHtml(t: TableData): string {
       const lineHtml = (k: number) => runsHtml(lines[k], look) || '&nbsp;';
       const body = groups.length > 1
         ? groups.map((g) => {
-          const a = cell.paras?.[g[0]]?.align;
+          const a = okAlign(cell.paras?.[g[0]]?.align);
           return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${g.map(lineHtml).join('<br>')}</p>`;
         }).join('')
         : (groups[0] ?? []).map((k, j) => (j ? lineHtml(k) : runsHtml(lines[k], look))).join('<br>');
