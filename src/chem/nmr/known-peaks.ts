@@ -163,10 +163,17 @@ function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean
   return other ? { col: other, headed: false } : undefined;
 }
 
-/** An impurity's name from its shift column's label, without the nucleus ("13C Acetone" -> Acetone). */
-function columnName(c: KbColumn, title: string): string {
-  const l = typeof c.label === 'string' ? c.label.replace(/^\s*(?:1H|13C|¹H|¹³C)\b\s*(?:shift|δ)?\s*[:(]?\s*/i, '').replace(/\)\s*$/, '').trim() : '';
-  return l || title;
+/** An impurity's name from its shift column's label, without the nucleus or unit ("13C Acetone",
+ *  "1H NMR: Acetone (ppm)" -> Acetone), or '' when the label names only the nucleus. */
+function columnName(c: KbColumn): string {
+  if (typeof c.label !== 'string') return '';
+  let l = c.label.normalize('NFKC').trim()
+    .replace(/^(?:1H|13C|δ[HC]?)\b(?:\s*NMR)?(?:\s*shifts?)?(?:\s*δ)?\s*[:,\-–]?\s*/i, '')
+    .replace(/\s*(?:\(\s*ppm\s*\)|\/\s*ppm|\bppm)\s*$/i, '')
+    .replace(/\s+(?:1H|13C)$/i, '').trim();
+  const outer = /^\((.*)\)$/.exec(l);
+  if (outer && !/[()]/.test(outer[1])) l = outer[1].trim();
+  return /^(?:ppm|δ|shifts?|nmr)?$/i.test(l) ? '' : l;
 }
 
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a
@@ -196,7 +203,10 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // (a first column of NMR solvents: a row per solvent, so the shift columns are impurities, "13C
     // C5D5N" pyridine's, never this solvent's. A Solvent column after the first, beside "1H CDCl3" and
     // "1H DMSO-d6", leaves those columns per solvent)
-    const rowsBySolvent = !!solventCol && solventCol.col === t.columns[0] && t.rows.some((r) => isNmrSolventName(r?.[solventCol.col.key]));
+    // (a later Solvent column is a row per solvent too when no shift column names a deuterated
+    // solvent: "Source, Solvent, 1H Acetone, 1H Toluene")
+    const rowsBySolvent = !!solventCol && t.rows.some((r) => isNmrSolventName(r?.[solventCol.col.key]))
+      && (solventCol.col === t.columns[0] || !shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label) && looksDeuterated(c.label)));
     const perSolvent = rowsBySolvent ? [] : shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
     // (a plain name, Chloroform, is the solvent only in a column after the first headed Solvent: a
     // first column so headed may list the impurities, Chloroform among them)
@@ -206,12 +216,15 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || (!rowsBySolvent && shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label))))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;
+    // (rows by solvent with a column of names, "Solvent, Impurity, 1H": the row's name beside its solvent)
+    const nameCol = rowsBySolvent ? t.columns.find((c) => !c.shift && c !== solventCol?.col) : undefined;
+    const rowName = (r: KbTable['rows'][number]) => { const v = nameCol ? r[nameCol.key] : undefined; return typeof v === 'string' && v.trim() ? v : undefined; };
     for (const r of t.rows) {
       // (a column headed Solvent says which rows are for this solvent, also beside columns per solvent)
       if (solventCol && (solventCol.headed || !perSolvent.length) && !inCol(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
       // (rows by solvent: each peak is the impurity its column names, "13C Acetone" -> Acetone)
-      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? columnName(c, t.title) : String(r[nameKey] ?? t.title)), shift: v });
+      for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(rowsBySolvent ? (columnName(c) || String(rowName(r) ?? t.title)) : String(r[nameKey] ?? t.title)), shift: v });
     }
   }
   return out;

@@ -181,6 +181,21 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
       rows: [{ s: 'CDCl3', a: '207.07' }],
     }]);
     expect(importedPeaks(transposed, 'CDCl3', '13C')).toEqual([{ name: 'Acetone', shift: 207.07 }]);
+    // (repair check: a later Solvent column beside impurity columns is a row per solvent too; a
+    // column of names beside the solvent names the peak; units and brackets leave the label)
+    const laterRows = JSON.stringify([{
+      id: 'user-later-rows', title: 'Example later rows',
+      columns: [{ key: 'r', label: 'Source' }, { key: 's', label: 'Solvent' }, { key: 'a', label: '1H Acetone (ppm)', shift: '1H' }, { key: 't', label: '1H NMR: (Toluene)', shift: '1H' }],
+      rows: [{ r: 'Ref A', s: 'CDCl3', a: '2.17', t: '2.36' }, { r: 'Ref A', s: 'DMSO-d6', a: '2.09', t: '2.30' }],
+    }]);
+    // (toluene CH3 2.36 in CDCl3, 2.30 in DMSO-d6: same source)
+    expect(importedPeaks(laterRows, 'CDCl3', '1H')).toEqual([{ name: 'Acetone', shift: 2.17 }, { name: 'Toluene', shift: 2.36 }]);
+    const nameColumn = JSON.stringify([{
+      id: 'user-name-column', title: 'Example name column',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'n', label: 'Impurity' }, { key: 'h', label: '1H', shift: '1H' }],
+      rows: [{ s: 'CDCl3', n: 'Acetone', h: '2.17' }, { s: 'DMSO-d6', n: 'Acetone', h: '2.09' }],
+    }]);
+    expect(importedPeaks(nameColumn, 'CDCl3', '1H')).toEqual([{ name: 'Acetone', shift: 2.17 }]);
     // (a Formula column is never the solvent column, so every compound's row is read)
     const withFormula = JSON.stringify([{
       id: 'user-formula', title: 'Example formula',
