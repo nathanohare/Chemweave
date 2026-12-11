@@ -26,6 +26,7 @@ import { chemFormatOf, FOREIGN_EXTENSIONS, queryNotes, readScene, sceneToDoc, wr
 import type { PptxOptions } from './io/pptx-write';
 import { zipHas } from './io/ooxml';
 import { pathKey, samePath } from './io/same-path';
+import { networkPath } from './io/path-name';
 import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
@@ -1426,6 +1427,13 @@ export class Workspace {
   }
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
+  /**
+   * How many links in files the app is following now (a count, so two followed at once each
+   * keep it set until both are done). While any is, a workspace opened from one: the
+   * files it lists on another computer are read only once the person says yes, as the link's own
+   * file is (links-ui.ts), since the link and the workspace may come from anyone.
+   */
+  fromLink = 0;
 
   private async openWorkspaceFiles(text: string, path: string): Promise<void> {
     let list;
@@ -1438,8 +1446,14 @@ export class Workspace {
     const folder = folderOf(path);
     const opened: (Tab | null)[] = [];
     const missing: string[] = [];
+    // (opened from a link: files on another computer are asked about once, and left closed on No)
+    const far = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)))] : [];
+    const farSet = new Set(far);
+    const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
+    const leftClosed: string[] = [];
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);
+      if (!farOk && farSet.has(full)) { leftClosed.push(e.file); opened.push(null); continue; }
       let bytes: Uint8Array;
       // (stamped before it is read, so a change written meanwhile is seen at the next save)
       const stamp = await stampOf({ kind: 'path', path: full });
@@ -1471,6 +1485,6 @@ export class Workspace {
     this.workspacePath = path;
     this.hooks.remember?.(path);
     const n = opened.filter((t) => t).length;
-    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : ''), missing.length ? 15000 : 4000);
+    this.hooks.flash(`Opened workspace ${baseName(path)}: ${n} file${n === 1 ? '' : 's'}.` + (missing.length ? ` Not found: ${missing.join(', ')}.` : '') + (leftClosed.length ? ` Not opened (on another computer): ${leftClosed.join(', ')}.` : ''), missing.length || leftClosed.length ? 15000 : 4000);
   }
 }
