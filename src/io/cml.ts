@@ -26,7 +26,8 @@
 // again, as Chem4Word writes only the attributes it knows.
 
 import type { Atom, Bond, Contents } from '../model';
-import { isMetalAtom, outsideValence, PARTIAL } from '../model';
+import { Doc, isMetalAtom, outsideValence, PARTIAL } from '../model';
+import { toMolfile } from '../chem/molfile';
 import { AROMATIC_CHALCOGENS, elementNumber, givesPairToMetal, hasImplicitH, implicitHydrogens, isMetal, metalBondRoom, saturatedOnium, spinOneIsSinglet, SYMBOLS } from '../chem/elements';
 import { labelHydrogens, labelWithoutCharge, radicalElectrons, ruleHydrogens, statedHLabel } from '../chem/hydrogen-count';
 import { bytesHash, xml } from './ooxml';
@@ -646,6 +647,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
  * (`old`), a molecule that is still the same chemistry (its stereo as drawn included) keeps Chem4Word's names and formulae.
  */
 export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: string) => void): string {
+  c = ionicHapto(c);
   const names = keptNames(old);
   // (signatures are worked out only when some molecule of the old CML has names to give back)
   const anyNames = [...names.values()].some((l) => l.some((e) => e.names.length));
@@ -714,6 +716,60 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
   const own = keptFor(mols, names);
   const out = mols.map((w, i) => `<cml:molecule id="m${i + 1}">${own[i].join('')}${w.body}</cml:molecule>`);
   return `<?xml version="1.0" encoding="utf-8"?>\n<cml:cml${ROOT_NS.map(([p, uri]) => ` xmlns:${p}="${uri}"`).join('')} conventions="convention:molecular"><c4w:customXmlPartGuid>${xml(guid)}</c4w:customXmlPartGuid>${out.join('')}</cml:cml>`;
+}
+
+/**
+ * A hapto complex in the ionic form CML has without hapto bonds (Cp⁻ Fe²⁺ Cp⁻), as the molfile
+ * writer gives formats with none (toMolfile, `multicentres` false): each η-bonded ring or chain
+ * written Kekulé with its anion's charge, and the metal's charge raised to match, so Chem4Word reads
+ * the rings with their hydrogens and the complex whole. Other atoms and bonds are as drawn.
+ */
+function ionicHapto(c: Contents): Contents {
+  const byId = new Map(c.atoms.map((a) => [a.id, a]));
+  const hapto = c.atoms.filter((a) => a.multi && !a.variable && a.multi.length % 2 === 1);
+  if (!hapto.length) return c;
+  const d = new Doc();
+  d.restoreContents(c);
+  const ex = toMolfile(d, c.atoms.map((a) => a.id), '', { files: true, v3000: true, multicentres: false });
+  // the atoms of each ring or chain, and the 1½ bonds joined to them (a fused benzo ring), whose bonds are written as the molfile has them
+  const system = new Set<number>(hapto.flatMap((a) => a.multi!));
+  const adj = new Map<number, Bond[]>();
+  for (const b of c.bonds) for (const k of [b.a1, b.a2]) { const l = adj.get(k); if (l) l.push(b); else adj.set(k, [b]); }
+  const stack = [...system];
+  while (stack.length) {
+    const m = stack.pop()!;
+    for (const b of adj.get(m) ?? []) {
+      const o = b.a1 === m ? b.a2 : b.a1;
+      if (b.order === 1.5 && !system.has(o) && !isMetalAtom(byId.get(o))) { system.add(o); stack.push(o); }
+    }
+  }
+  const charge = new Map<number, number>();
+  const order = new Map<string, number>();
+  const key = (p: number, q: number) => (p < q ? `${p},${q}` : `${q},${p}`);
+  let part = '';
+  for (const line of ex.molblock.split('\n')) {
+    const begin = /^M {2}V30 (BEGIN|END) (ATOM|BOND)/.exec(line);
+    if (begin) { part = begin[1] === 'BEGIN' ? begin[2] : ''; continue; }
+    // (V3000 atom lines: index, type, x, y, z, map, then key=value fields; bond lines: index, type, its two atoms)
+    const f = line.startsWith('M  V30 ') ? line.slice(7).trim().split(/\s+/) : [];
+    if (part === 'ATOM' && f.length >= 6) {
+      const id = ex.map[+f[0] - 1];
+      const chg = f.slice(6).find((x) => x.startsWith('CHG='));
+      if (id !== undefined && id >= 0) charge.set(id, chg ? +chg.slice(4) : 0);
+    } else if (part === 'BOND' && f.length >= 4) {
+      const p = ex.map[+f[2] - 1], q = ex.map[+f[3] - 1];
+      if (p !== undefined && q !== undefined && p >= 0 && q >= 0 && +f[1] >= 1 && +f[1] <= 3) order.set(key(p, q), +f[1]);
+    }
+  }
+  const metals = new Set(hapto.flatMap((h) => c.bonds.filter((b) => b.a1 === h.id || b.a2 === h.id).map((b) => (b.a1 === h.id ? b.a2 : b.a1))));
+  return {
+    ...c,
+    atoms: c.atoms.map((a) => ((system.has(a.id) || metals.has(a.id)) && charge.has(a.id) && charge.get(a.id) !== a.charge ? { ...a, charge: charge.get(a.id)! } : a)),
+    bonds: c.bonds.map((b) => {
+      const o = order.get(key(b.a1, b.a2));
+      return system.has(b.a1) && system.has(b.a2) && o !== undefined && o !== b.order ? { ...b, order: o } : b;
+    }),
+  };
 }
 
 /** A molecule written: its chemistry with its hydrogens (sig) and without (loose), its signature atoms and bonds, and the middle of its atoms (in bond lengths). */

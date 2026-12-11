@@ -105,3 +105,25 @@ describe('η-bonded ligands in molfiles: the anion chosen over the whole π-syst
     expect(formulas(d)).toEqual(['C9H9FeN', 'C9H9FeN']);
   });
 });
+
+describe('Chem4Word CML of a hapto complex', () => {
+  it('writes ferrocene in its ionic form: Fe²⁺, each Cp⁻ Kekulé with one C⁻ and a hydrogen on every carbon', () => {
+    // ferrocene, C10H10Fe, Fe²⁺ between two C5H5⁻ (Elschenbroich, ch. 15)
+    const d = new Doc();
+    d.edit('a', () => {
+      const fe = d.addAtom(0, 0, 26).id;
+      for (const dy of [-30, 30]) { const r = pentagon(d, dy); circled(d, r); bondHapto(d, fe, r); }
+    });
+    const out = cml.writeCml(d.contents(), 'g');
+    const atoms = [...out.matchAll(/<cml:atom [^>]*\/>/g)].map((m) => m[0]);
+    expect(atoms.filter((a) => /elementType="Fe"/.test(a)).map((a) => /formalCharge="(-?\d+)"/.exec(a)?.[1])).toEqual(['2']);
+    const carbons = atoms.filter((a) => /elementType="C"/.test(a));
+    expect(carbons).toHaveLength(10);
+    expect(carbons.filter((a) => /formalCharge="-1"/.test(a))).toHaveLength(2);
+    expect(carbons.every((a) => /hydrogenCount="1"/.test(a))).toBe(true);
+    expect(out).not.toMatch(/order="A"/);
+    // read back, the hydrogens come to C10H10Fe
+    const back = cml.readCml(out)!;
+    expect(back.atoms.filter((a) => a.z === 6)).toHaveLength(10);
+  });
+});
