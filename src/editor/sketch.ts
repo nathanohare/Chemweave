@@ -528,6 +528,8 @@ export class Sketcher {
         const L = bondLength(doc, cur);
         // ending on an atom: join it (along a bond already there: one order higher)
         const end = atomAt(doc, v[i], 0.35 * L, new Set([cur.id]));
+        // (Lock Structures: ending on an atom of a locked structure would join it; only the chain's own may be)
+        if (end && this.h.locked?.() && !made.has(end.id)) { stopped = true; break; }
         if (end) {
           const ex = doc.bondBetween(cur.id, end.id);
           if (ex) { doc.updateBond(ex.id, { order: Math.min(3, Math.floor(ex.order) + 1), display: 'solid' }); straightenAt(doc, ex.id); }
@@ -550,10 +552,13 @@ export class Sketcher {
         cur = bondTo(doc, cur, to);
         made.add(cur.id);
       }
+      // (a chain stopped by Lock Structures is refused whole: nothing of it is kept, and nothing to undo)
+      if (stopped) { doc.abandon(); return; }
       last = cur.id;
     });
+    if (stopped) { this.passLocked(); return; }
     if (last !== null) this.h.setHot(last);
-    if (stopped) this.passLocked(); else this.h.done();
+    this.h.done();
   }
 }
 

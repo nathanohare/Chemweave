@@ -59,9 +59,29 @@ describe('Crystal Structure ▸ a disordered molecule partly there', () => {
     expect(formulaOf(ethanol)).toBe('C2H6O');
   });
 
-  it('still counts a half-there molecule with a short bond between two like atoms whole', () => {
-    // dinitrogen, N2, N≡N 1.098 Å (CRC Handbook, bond lengths), a half-there N2 is still N2
-    expect(formulaOf([{ el: 'N', occ: 0.5, xyz: [0, 0, 0] }, { el: 'N', occ: 0.5, xyz: [1.098, 0, 0] }])).toBe('N2');
+  it('counts a half-there molecule with two disorder regions whole', () => {
+    // chloromethanol, ClCH2OH, CH3ClO (PubChem, chloromethanol), half there: its O (with its H) over parts 1 and 2,
+    // its Cl over parts 3 and 4, each region adding up to the molecule's half
+    const atoms = [
+      { el: 'C', occ: 0.5 }, { el: 'H', occ: 0.5 }, { el: 'H', occ: 0.5 },
+      { el: 'O', part: '1', occ: 0.3 }, { el: 'H', part: '1', occ: 0.3 }, { el: 'O', part: '2', occ: 0.2 }, { el: 'H', part: '2', occ: 0.2 },
+      { el: 'Cl', part: '3', occ: 0.25 }, { el: 'Cl', part: '4', occ: 0.25 },
+    ];
+    expect(formulaOf(atoms)).toBe('CH3ClO');
+  });
+
+  it('still counts a half-there halogen molecule whole, and reads two half-there O sites with no H as one O', () => {
+    // iodine, I2, I–I 2.666 Å (CRC Handbook, bond lengths): a half-there I2 is still I2
+    expect(formulaOf([{ el: 'I', occ: 0.5, xyz: [0, 0, 0] }, { el: 'I', occ: 0.5, xyz: [2.666, 0, 0] }])).toBe('I2');
+    // (a water's O over two places 1.3 Å apart, its H not found: one O, not O2)
+    const notes: string[] = [];
+    expect(formulaOf([{ el: 'O', occ: 0.5, xyz: [0, 0, 0] }, { el: 'O', occ: 0.5, xyz: [1.3, 0, 0] }], notes)).toBe('O');
+    // (with a note saying so, as a half-there O2 would look the same)
+    expect(notes.join(' ')).toMatch(/one O atom over 2 places/);
+    // fluorine, F2, F–F 1.412 Å (CRC Handbook, bond lengths): a half-there F2 is still F2
+    expect(formulaOf([{ el: 'F', occ: 0.5, xyz: [0, 0, 0] }, { el: 'F', occ: 0.5, xyz: [1.412, 0, 0] }])).toBe('F2');
+    // (an O with a C, half there, methanol's heavy atoms with no H found: still scaled whole)
+    expect(formulaOf([{ el: 'C', occ: 0.5, xyz: [0, 0, 0] }, { el: 'O', occ: 0.5, xyz: [1.43, 0, 0] }])).toBe('CO');
   });
 
   it('counts a half-there water whose H atoms are split over two disorder parts whole', () => {

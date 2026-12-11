@@ -97,6 +97,22 @@ describe('Lock Structures ▸ other Sketch strokes over a locked structure', () 
     sk.stroke(ink);
     expect(doc.bonds.size - m).toBe(4);
   });
+  it('a chain ending by an atom of a locked structure drawn with longer bonds changes nothing and leaves nothing to undo', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    // (a locked ethane drawn with bonds twice the style's length)
+    doc.edit('Ethane', () => { const a = doc.addAtom(200, 200).id, b = doc.addAtom(200 + 2 * L, 200).id; doc.addBond(a, b, 1); });
+    const steps = doc.undoLabels().length;
+    const said: string[] = [];
+    const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: (m: string) => { said.push(m); }, locked: () => true };
+    const sk = new Sketcher(h);
+    // (straight up toward the locked atom from below, ending 0.6 of a bond short of it)
+    for (const short of [0.55, 0.6, 0.65]) {
+      const ink = Array.from({ length: 21 }, (_, i) => ({ x: 200, y: 200 + 2.6 * L - i * (2.6 - short) * L / 20 }));
+      sk.stroke(ink);
+    }
+    expect([doc.atoms.size, doc.bonds.size, doc.undoLabels().length]).toEqual([2, 1, steps]);
+  });
   it('a circle round a lone locked atom draws no ring over it', () => {
     const doc = new Doc();
     const L = doc.style.bondLength;
