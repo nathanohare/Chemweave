@@ -305,7 +305,7 @@ describe('outside review of #796', () => {
     took.shapes.delete(pic);
     const ed = editorOn(doc);
     ed.sel = took;
-    ed.deleteSelection(true);
+    ed.deleteSelection({ asIs: true });
     expect(doc.shapes.has(id)).toBe(false);
     expect(doc.shapes.has(pic)).toBe(true);
   });

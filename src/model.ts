@@ -2081,6 +2081,8 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
+  lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
 
   /** Start collecting the ids of atoms that change (an atom's bonds changing counts too). */
@@ -2201,9 +2203,12 @@ export class Doc {
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
    */
-  amend(label: string, fn: () => void): void {
+  amend(label: string, fn: () => void, onto?: object): void {
     if (this.tx) { fn(); return; }
-    const last = this.undoStack[this.undoStack.length - 1];
+    // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
+    // coordinators #932, from #916)
+    const top = this.undoStack[this.undoStack.length - 1];
+    const last = onto === undefined || top === onto ? top : undefined;
     this.begin(label);
     const tx = this.tx!;
     try {

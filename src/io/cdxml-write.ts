@@ -43,7 +43,7 @@ import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
-import { TABLE_TAG, TABLE_PART_TAG, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
@@ -3726,9 +3726,8 @@ function cellStructures(e: Element): boolean {
   const table = e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table');
   if (!table) return false;
   return kids(table).some((pg) => pg.nodeName === 'page' && kids(pg).some((f) => {
-    if (f.nodeName !== 'fragment') return false;
-    const nodes = kids(f).filter((k) => k.nodeName === 'n');
-    return nodes.length !== 1 || kids(f).some((k) => k.nodeName === 'b') || !kids(nodes[0]).some((k) => k.nodeName === 't');
+    // (as the reader tells them apart: a lone Na+ or BF4- is a structure; coordinators #932)
+    return f.nodeName === 'fragment' && !cellLabelText(f);
   }));
 }
 
