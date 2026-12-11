@@ -48,6 +48,20 @@ describe('Check NMR Data ▸ an imported impurity table with solvents among its 
     expect(importedPeaks(sub, 'CDCl3', '1H').map((x) => x.shift)).toEqual([7.26]);
   });
 
+  it('takes a column headed Solvent name, or a Medium column with unlisted solvents, as the solvents', () => {
+    // (the numbers are parse inputs only, no chemistry claim)
+    const named = JSON.stringify([{ id: 'user-10', title: 'Example', columns: [{ key: 'i', label: 'Impurity' }, { key: 's', label: 'Solvent name' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ i: 'Example A', s: 'CDCl3', h: '1.11' }, { i: 'Example A', s: 'DMSO-d6', h: '2.22' }] }]);
+    expect(importedPeaks(named, 'DMSO-d6', '1H').map((x) => x.shift)).toEqual([2.22]);
+    const medium = JSON.stringify([{ id: 'user-11', title: 'Example', columns: [{ key: 'c', label: 'Compound' }, { key: 'm', label: 'Medium' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ c: 'Example A', m: 'CDCl3', h: '1.11' }, { c: 'Example A', m: 'Example-d9', h: '3.33' }, { c: 'Example A', m: 'Example-d7', h: '4.44' }] }]);
+    expect(importedPeaks(medium, 'CDCl3', '1H').map((x) => x.shift)).toEqual([1.11]);
+  });
+
+  it('keeps to the Solvent column\u2019s rows also beside a shift column labelled with a solvent', () => {
+    // (the numbers are parse inputs only, no chemistry claim)
+    const json = JSON.stringify([{ id: 'user-12', title: 'Example', columns: [{ key: 'n', label: 'Name' }, { key: 's', label: 'Solvent' }, { key: 'h', label: '1H CDCl₃', shift: '1H' }], rows: [{ n: 'Example A', s: 'CDCl3', h: '1.11' }, { n: 'Example A', s: 'DMSO-d6', h: '2.22' }] }]);
+    expect(importedPeaks(json, 'CDCl3', '1H').map((x) => x.shift)).toEqual([1.11]);
+  });
+
   it('takes a Solvent column after the names over the first column', () => {
     // (the numbers are parse inputs only, no chemistry claim)
     const json = JSON.stringify([{ id: 'user-5', title: 'Example', columns: [{ key: 'name', label: '' }, { key: 'sol', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ name: 'Acetone', sol: 'CDCl3', h: '2.17' }, { name: 'Acetone', sol: 'DMSO-d6', h: '2.09' }] }]);

@@ -133,6 +133,31 @@ fn windows_safe_name(n: &str) -> String {
     s
 }
 
+/// A name cut to fit Windows' 255 characters (UTF-16 units) for a folder or file name, keeping its
+/// extension: a name made longer by renaming ("_" in front) still fits.
+fn fit_name(s: String) -> String {
+    const MOST: usize = 255;
+    if s.encode_utf16().count() <= MOST {
+        return s;
+    }
+    let (stem, ext) = match s.rfind('.') {
+        Some(i) if i > 0 && s.len() - i <= 16 => (&s[..i], &s[i..]),
+        _ => (s.as_str(), ""),
+    };
+    let room = MOST.saturating_sub(ext.encode_utf16().count());
+    let mut out = String::new();
+    let mut used = 0;
+    for c in stem.chars() {
+        if used + c.len_utf16() > room {
+            break;
+        }
+        used += c.len_utf16();
+        out.push(c);
+    }
+    out.push_str(ext);
+    out
+}
+
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
 /// project's own folder is in it: `into` itself, or the one folder inside that holds the
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
@@ -167,44 +192,63 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     // (the zip's own names, so a renamed file never takes the name of another in it)
     // (in lower case: Windows tells names apart without it, so "_AUX.cdxml" takes "_aux.cdxml" there)
     // (each as the file it is unpacked to, so "sections//_aux.cdxml" or "sections\\_aux.cdxml" is "sections/_aux.cdxml" too)
-    let names: std::collections::HashSet<String> = zip.file_names().filter_map(|n| n.ok()).map(|n| name_key(&n)).collect();
+    // (and each folder they imply, "sections" for "sections/a.cdxml", so a renamed file never takes a folder's name)
+    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for n in zip.file_names().filter_map(|n| n.ok()) {
+        let key = name_key(&n);
+        let mut at = 0;
+        while let Some(i) = key[at..].find('/') {
+            names.insert(key[..at + i].to_string());
+            at += i + 1;
+        }
+        names.insert(key);
+    }
     let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // (the names given to renamed files in this unpack: never given twice)
-    let mut given: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // (the files made so far in this unpack, as name_key gives them: none is made twice, so a
+    // second entry for the same file, "/a.cdxml" after "a.cdxml", is renamed rather than written over it)
+    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
     // (how many "_" a renamed name last needed: the next of the same name starts there, so many
     // spellings of one name, "x/aux.txt", "x//aux.txt" ..., don't each try every count again)
     let mut bumps: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for i in 0..zip.len() {
+    'entries: for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
         let rel: PathBuf = if rename_devices {
             // (a name that would leave the folder, "../x", is left out; a root or a drive, "/x" or
             // "C:/x", is only a first name, made safe like any other)
             let Ok(raw) = entry.name().map(|n| n.into_owned()) else { continue };
             let Some(parts) = zipped_names(&raw) else { continue };
-            let safe: Vec<String> = parts.iter().map(|p| windows_safe_name(p)).collect();
+            let safe: Vec<String> = parts.iter().map(|p| { let n = windows_safe_name(p); if n == *p { n } else { fit_name(n) } }).collect();
             let mut rel: PathBuf = safe.iter().collect();
-            // (a file renamed gets one more "_" in front while that name is taken, by a file
-            // already made or another file of the zip, so it is kept, under a name that can be made)
-            if safe != parts && !entry.is_dir() && !entry.is_symlink() {
+            let file_entry = !entry.is_dir() && !entry.is_symlink();
+            // (a file renamed, or a second entry for a file already made, gets one more "_" in front
+            // while that name is taken, by a file already made, another file of the zip or a folder
+            // it implies, so it is kept, under a name that can be made)
+            if file_entry && (safe != parts || written.contains(&name_key(&rel.to_string_lossy()))) {
                 let last = safe.last().cloned().unwrap_or_default();
                 let start = name_key(&rel.to_string_lossy());
                 let mut n = bumps.get(&start).copied().unwrap_or(0);
                 loop {
                     if n > 0 {
-                        rel.set_file_name(format!("{}{last}", "_".repeat(n)));
+                        rel.set_file_name(fit_name(format!("{}{last}", "_".repeat(n))));
                     }
                     let k = name_key(&rel.to_string_lossy());
-                    if !(into.join(&rel).exists() || names.contains(&k) || given.contains(&k)) {
-                        given.insert(k);
+                    if !(into.join(&rel).exists() || names.contains(&k) || written.contains(&k)) {
                         break;
                     }
                     n += 1;
+                    // (a zip made to use up every name: the file is left out rather than tried for ever)
+                    if n > 1000 {
+                        continue 'entries;
+                    }
                 }
                 bumps.insert(start, n);
                 let note = format!("{} → {}", parts.join("/"), rel.to_string_lossy().replace('\\', "/"));
                 if noted.insert(note.clone()) {
                     renamed.push(note);
                 }
+            }
+            if file_entry {
+                written.insert(name_key(&rel.to_string_lossy()));
             }
             rel
         } else {
@@ -797,6 +841,35 @@ mod tests {
         assert_eq!(windows_safe_name("aux.cdxml"), "_aux.cdxml");
         assert_eq!(windows_safe_name("draft. "), "draft. _");
         assert_eq!(windows_safe_name("Scheme 1.cdxml"), "Scheme 1.cdxml");
+        // (255 characters on a Linux-made project; one more with the "_" in front)
+        let long = format!("aux.{}.cdxml", "x".repeat(245));
+        assert_eq!(long.len(), 255);
+        let fitted = fit_name(windows_safe_name(&long));
+        assert_eq!(fitted.encode_utf16().count(), 255);
+        assert!(fitted.starts_with("_aux") && fitted.ends_with(".cdxml"));
+        assert_eq!(fit_name("short.md".to_string()), "short.md");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn unpacks_a_second_entry_for_a_file_and_a_folder_name_without_losing_either() {
+        let base = tmp("devices3");
+        let file = base.join("SI.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            // (a rooted name for a file already there, and a renamed file whose new name a later entry's folder takes)
+            for name in ["project.json", "sections/a.md", "/sections/a.md", "sections/plot:.cdxml", "sections/plot_.cdxml/data.txt"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (root, renamed) = unpack(&file, &base.join("open"), true).unwrap();
+        assert_eq!(std::fs::read(root.join("sections/a.md")).unwrap(), b"sections/a.md");
+        assert_eq!(std::fs::read(root.join("sections/_a.md")).unwrap(), b"/sections/a.md");
+        assert_eq!(std::fs::read(root.join("sections/_plot_.cdxml")).unwrap(), b"sections/plot:.cdxml");
+        assert_eq!(std::fs::read(root.join("sections/plot_.cdxml/data.txt")).unwrap(), b"sections/plot_.cdxml/data.txt");
+        assert_eq!(renamed, vec!["sections/a.md → sections/_a.md".to_string(), "sections/plot:.cdxml → sections/_plot_.cdxml".to_string()]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 

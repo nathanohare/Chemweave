@@ -2,7 +2,7 @@
 // the user imported into the Knowledge Base (their own copy of a published impurity table). Check
 // Data names extra peaks from these.
 
-import { cellShiftRanges, type Cell, type KbTable } from '../../kb/tables';
+import { cellShiftRanges, type Cell, type KbColumn, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
@@ -61,8 +61,6 @@ function namesOf(solvent: string): string[] {
   return [solvent.trim()];
 }
 /** Whether a column's label names one of the solvents (a column of one solvent's shifts). */
-/** Whether a cell names a solvent (any of them). */
-const anySolvent = (v: Cell | undefined) => typeof v === 'string' && Object.values(SOLVENT_NAMES).some((names) => names.some((n) => squash(n) === squash(v)));
 const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
 
 // (a range's two ends, "7.40−7.28", not a negative second shift)
@@ -83,20 +81,18 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
 }
 
 /**
- * A table's column of solvents, which its rows are for: one whose header is Solvent (or NMR
- * Solvent, as the Knowledge Base's own Solvent filter column is: ui/knowledge-base.ts), or else a
- * column holding this solvent's name in which most names are solvents', under a header that
- * doesn't say it holds compounds (a table of acetone, THF and toluene as impurities, under
- * Compound or Impurity, is never one; one under Medium is).
+ * A table's column of solvents, which its rows are for (`headed`: its header says so): one whose
+ * header names solvents or the medium ("Solvent", "NMR Solvent", "Solvent name", "Medium", not
+ * "Solvent-free"); or else a column after the first that holds this solvent's name, under a
+ * header that doesn't say it holds compounds. The first column, where the compounds' names are,
+ * counts only by its header: a table of acetone, THF and toluene as impurities is never one.
  */
-function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean) {
-  const headed = t.columns.find((c) => !c.shift && typeof c.label === 'string' && /^\s*(nmr\s+)?solvents?\s*$/i.test(c.label));
-  if (headed) return headed;
-  return t.columns.find((c) => {
-    if (c.shift || (typeof c.label === 'string' && /compound|impurit|substance|name|analyte|species/i.test(c.label))) return false;
-    const filled = t.rows.map((r) => r[c.key]).filter((v) => v !== null && v !== undefined && v !== '');
-    return filled.some(sameSolvent) && filled.filter(anySolvent).length * 3 >= filled.length * 2;
-  });
+function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean): { col: KbColumn; headed: boolean } | undefined {
+  const label = (c: KbColumn) => (typeof c.label === 'string' ? c.label.normalize('NFKC') : '');
+  const headed = t.columns.find((c) => !c.shift && /\b(solvents?|medium|media)\b(?![-\u2010\u2011]|\s*free)/i.test(label(c)) && !/\bresidual\b/i.test(label(c)));
+  if (headed) return { col: headed, headed: true };
+  const other = t.columns.find((c, k) => k > 0 && !c.shift && !/compound|impurit|substance|\bname\b|analyte|species|chemical|reagent/i.test(label(c)) && t.rows.some((r) => sameSolvent(r[c.key])));
+  return other ? { col: other, headed: false } : undefined;
 }
 
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a
@@ -124,7 +120,8 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;
     for (const r of t.rows) {
-      if (!perSolvent.length && solventCol && !sameSolvent(r[solventCol.key])) continue;
+      // (a column headed Solvent says which rows are for this solvent, also beside columns per solvent)
+      if (solventCol && (solventCol.headed || !perSolvent.length) && !sameSolvent(r[solventCol.col.key])) continue;
       // (the name with its formulas written properly, CH₂Cl₂ not CH2Cl2, as the Knowledge Base shows it)
       for (const c of cols) for (const v of nums(r[c.key])) out.push({ name: prettyChem(String(r[nameKey] ?? t.title)), shift: v });
     }

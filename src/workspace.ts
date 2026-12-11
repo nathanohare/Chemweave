@@ -1447,12 +1447,13 @@ export class Workspace {
     const opened: (Tab | null)[] = [];
     const missing: string[] = [];
     // (opened from a link: files on another computer are asked about once, and left closed on No)
-    const far = this.fromLink > 0 ? list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)) : [];
+    const far = this.fromLink > 0 ? [...new Set(list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)))] : [];
+    const farSet = new Set(far);
     const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
     const leftClosed: string[] = [];
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);
-      if (!farOk && far.includes(full)) { leftClosed.push(e.file); opened.push(null); continue; }
+      if (!farOk && farSet.has(full)) { leftClosed.push(e.file); opened.push(null); continue; }
       let bytes: Uint8Array;
       // (stamped before it is read, so a change written meanwhile is seen at the next save)
       const stamp = await stampOf({ kind: 'path', path: full });
