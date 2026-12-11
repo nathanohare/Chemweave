@@ -382,29 +382,21 @@ pub(crate) mod win {
     pub fn call(job: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<(), String> {
         let (hwnd, tx) = THREAD.get().ok_or("Editing drawings for other programs isn't running.")?;
         let (done_tx, done_rx) = channel();
-        // A job the caller gave up on (its wake couldn't be sent, or the answer came too late) must not
-        // run later, when nobody waits for it.
-        let given_up = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let skip = given_up.clone();
+        // A job still runs when its caller stopped waiting (the other program was busy past the
+        // minute): the only jobs are a save and a close, and both must still happen (a close
+        // skipped would leave the drawing open in the other program with its tab already gone).
         tx.lock()
             .unwrap_or_else(|e| e.into_inner())
             .send(Box::new(move || {
-                if !skip.load(std::sync::atomic::Ordering::SeqCst) {
-                    let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
-                        .unwrap_or_else(|_| Err("Editing the drawing failed.".to_string()));
-                    let _ = done_tx.send(answer);
-                }
+                let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job))
+                    .unwrap_or_else(|_| Err("Editing the drawing failed.".to_string()));
+                let _ = done_tx.send(answer);
             }))
             .map_err(|_| "Editing drawings for other programs has stopped.")?;
-        let give_up = |e: String| {
-            given_up.store(true, std::sync::atomic::Ordering::SeqCst);
-            e
-        };
-        unsafe { PostMessageW(Some(HWND(*hwnd as *mut core::ffi::c_void)), WAKE, WPARAM(0), LPARAM(0)) }
-            .map_err(|e| give_up(e.to_string()))?;
+        unsafe { PostMessageW(Some(HWND(*hwnd as *mut core::ffi::c_void)), WAKE, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
         done_rx
             .recv_timeout(std::time::Duration::from_secs(60))
-            .map_err(|_| give_up("The other program did not answer.".to_string()))?
+            .map_err(|_| "The other program did not answer.".to_string())?
     }
 
     thread_local! {

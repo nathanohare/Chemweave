@@ -15,6 +15,7 @@ import { countElectrons } from '../src/chem/electrons';
 import { addMolfile } from '../src/io/chem-formats';
 import { buildPose } from '../src/chem/pose3d';
 import { anglesTurn } from '../src/chem/perspective';
+import { flatStandIn, stepRing, viewRingOf } from '../src/chem/ring-views';
 import { prepareTurn, stillMeans, structuresOf, type PerspectiveHost } from '../src/editor/perspective';
 
 let RDKit: any;
@@ -84,6 +85,49 @@ describe('a chloride bridging two transition metals (#795 review)', () => {
   });
 });
 
+describe('bridging chlorides spread their pairs over the metals (#1136 outside review)', () => {
+  // Al2Cl6 has two bridging Cl, each giving a pair to the other Al, so each Al is four-coordinate
+  // with one formal negative charge (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.,
+  // 1997, ch. 7, the Al2Cl6 dimer); the mixed Al/Ga dimer is written the same way.
+  const dimer = (m1: number, m2: number, flip: boolean) => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(-20, 0, m1), b = doc.addAtom(20, 0, m2);
+      const top = doc.addAtom(0, -15, 17), bot = doc.addAtom(0, 15, 17);
+      // (drawn either way round: which metal each bridge was drawn to first)
+      for (const [x, y] of flip ? [[b, top], [a, top], [a, bot], [b, bot]] : [[top, a], [top, b], [bot, b], [bot, a]]) doc.addBond(x.id, y.id);
+      for (const [m, dx] of [[a, -1], [b, 1]] as const) for (const dy of [-1, 1]) doc.addBond(m.id, doc.addAtom(m.x + 15 * dx, 12 * dy, 17).id);
+    });
+    const lines = toMolfile(doc, doc.atoms.keys()).molblock.split('\n');
+    const el = (n: number) => lines[3 + n].slice(31, 34).trim();
+    const charges = new Map<string, number[]>();
+    for (const l of lines.filter((x) => x.startsWith('M  CHG'))) {
+      const p = l.trim().split(/\s+/).slice(3).map(Number);
+      for (let i = 0; i < p.length; i += 2) charges.set(el(p[i]), [...(charges.get(el(p[i])) ?? []), p[i + 1]]);
+    }
+    return { metals: [m1, m2].map((z) => (z === 13 ? 'Al' : 'Ga')), charges };
+  };
+  for (const [m1, m2] of [[13, 13], [13, 31]]) for (const flip of [false, true]) {
+    it(`gives each metal of ${m1 === m2 ? 'Al2Cl6' : 'AlGaCl6'} one pair (${flip ? 'drawn the other way' : 'as drawn'})`, () => {
+      const { metals, charges } = dimer(m1, m2, flip);
+      const neg = [...new Set(metals)].flatMap((m) => (charges.get(m) ?? []).filter((q) => q < 0));
+      expect(neg).toEqual([-1, -1]);
+      expect(charges.get('Cl')).toEqual([1, 1]);
+    });
+  }
+  it('keeps a Ti=O double bond when the O also bonds a lighter metal', () => {
+    const doc = new Doc();
+    doc.edit('Draw', () => {
+      const ti = doc.addAtom(0, 0, 22), o = doc.addAtom(15, 0, 8), mg = doc.addAtom(30, 0, 12);
+      doc.addBond(ti.id, o.id, 2);
+      doc.addBond(o.id, mg.id, 1);
+    });
+    const lines = toMolfile(doc, doc.atoms.keys()).molblock.split('\n');
+    const tio = lines.slice(7, 9).find((l) => +l.slice(0, 3) === 1 && +l.slice(3, 6) === 2)!;
+    expect(tio.slice(6, 9).trim()).toBe('2');
+  });
+});
+
 describe('fused and bridged templates drawn in perspective read their configuration by depth (#795, from #393)', () => {
   const placed = (id: string, mirror = false) => {
     const doc = new Doc();
@@ -110,6 +154,70 @@ describe('fused and bridged templates drawn in perspective read their configurat
     expect([canon('C[C@@]12CC[C@@H](C1(C)C)CC2=O'), canon('C[C@]12CC[C@H](C1(C)C)CC2=O')]).toContain(got);
     expect(got).toBe(canon(templateXyzSmiles('camphor')));
     expect(placed('camphor', true)).toBe(got);
+  });
+});
+
+describe('a cage bonded to a ring drawn as a chair keeps its configuration (#1136 outside review)', () => {
+  // cis-bicyclo[3.3.0]octane with a cyclohexyl on C3, the cyclohexane then drawn as a chair: a
+  // redraw changes no configuration, so the SMILES read before and after are the same (the ring
+  // fusion cis, as the template is named; C3's face, never drawn, stays open)
+  for (const mirror of [false, true]) it(`reads the same after Chair${mirror ? ' (placed mirrored)' : ''}`, () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ring: number[] = [];
+    doc.bulk(() => {
+      placeTemplate(doc, templateById('bicyclo330')!, { ...freePlacement({ x: 200, y: 200 }, L), mirror });
+      const a0 = [...doc.atoms.values()].reduce((m, a) => (a.x > m.x ? a : m));
+      for (let k = 0; k < 6; k++) { const t = (180 + 60 * k) * Math.PI / 180; ring.push(doc.addAtom(a0.x + 2 * L + L * Math.cos(t), a0.y + L * Math.sin(t)).id); }
+      ring.forEach((id, k) => doc.addBond(id, ring[(k + 1) % 6], 1));
+      doc.addBond(a0.id, ring[0], 1);
+    });
+    const before = smilesOf(doc);
+    expect(before).toBe(canon('C1CCC(C2C[C@H]3CCC[C@H]3C2)CC1'));
+    const got = viewRingOf(doc, ring);
+    if (!('ring' in got)) throw new Error(got.why);
+    doc.edit('Chair', () => { stepRing(doc, got.ring, 'chair'); });
+    expect(smilesOf(doc)).toBe(before);
+  });
+});
+
+describe('a cage reads no configuration for atoms it didn\'t draw (#1136 outside review)', () => {
+  // cis-bicyclo[3.3.0]octane with a sec-butyl on C3 (its centre's face never drawn)
+  const build = (mark: (doc: Doc, fusion: number[], centre: number) => void) => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let centre = 0;
+    doc.bulk(() => {
+      placeTemplate(doc, templateById('bicyclo330')!, freePlacement({ x: 200, y: 200 }, L));
+      const a0 = [...doc.atoms.values()].reduce((m, a) => (a.x > m.x ? a : m));
+      const c = doc.addAtom(a0.x + L, a0.y);
+      const me = doc.addAtom(c.x + L / 2, c.y - L * 0.8);
+      const et = doc.addAtom(c.x + L / 2, c.y + L * 0.8);
+      const et2 = doc.addAtom(et.x + L, et.y);
+      doc.addBond(a0.id, c.id, 1); doc.addBond(c.id, me.id, 1); doc.addBond(c.id, et.id, 1); doc.addBond(et.id, et2.id, 1);
+      centre = c.id;
+    });
+    const fusion = [...doc.atoms.keys()].filter((id) => doc.degree(id) === 3 && id !== centre && [...doc.adj.get(id)!].every((b) => doc.atoms.get(doc.bonds.get(b)!.a1 === id ? doc.bonds.get(b)!.a2 : doc.bonds.get(b)!.a1)!.depth !== undefined));
+    doc.edit('Mark', () => mark(doc, fusion, centre));
+    return { doc, centre, fusion };
+  };
+  const wedgedFrom = (doc: Doc) => new Set([...(flatStandIn(doc, new Set(doc.atoms.keys()))?.bonds.values() ?? [])].filter((b) => b.display === 'wedge' || b.display === 'hashWedge').map((b) => b.a1));
+  it('a centre placed by Turn in 3-D (an xyz, the conformer\'s guess) gets no wedge', () => {
+    const { doc, centre } = build((d, _f, c) => {
+      // as Turn in 3-D leaves the chain: depths and an xyz on each atom it placed
+      for (const id of [...d.fragmentOf(c)].filter((id) => d.atoms.get(id)!.depth === undefined)) {
+        const a = d.atoms.get(id)!;
+        const z = id === c ? 0 : (id % 2 ? 9 : -9);
+        d.updateAtom(id, { depth: z, xyz: [a.x, a.y, z] });
+      }
+    });
+    expect(wedgedFrom(doc).has(centre)).toBe(false);
+  });
+  it('a ring-fusion atom with an H-Dot gets no wedge (its dot says its face)', () => {
+    const { doc, fusion } = build((d, f) => { d.updateAtom(f[0], { hDot: 'dot' }); });
+    expect(fusion.length).toBe(2);
+    expect(wedgedFrom(doc).has(fusion[0])).toBe(false);
+    expect(wedgedFrom(doc).has(fusion[1])).toBe(true);
   });
 });
 
