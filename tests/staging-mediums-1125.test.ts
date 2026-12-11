@@ -6,10 +6,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 const asked: string[] = [];
+const answers: ('save' | 'discard' | 'cancel')[] = [];
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () => { throw new Error('no desktop'); } }));
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
-  askSaveChanges: async (name: string) => { asked.push(name); return 'cancel'; },
+  askSaveChanges: async (name: string) => { asked.push(name); return answers.shift() ?? 'cancel'; },
 }));
 
 import { Doc } from '../src/model';
@@ -39,5 +40,23 @@ describe('Closing the window ▸ a change made while it waits for a save', () =>
     release();
     expect(await closing).toBe(false);
     expect(asked).toEqual([ws.active.name]);
+  });
+
+  it('asks again about a tab answered Don\u2019t Save and changed while it waits', { timeout: 3000 }, async () => {
+    asked.length = 0;
+    const host = new Doc();
+    const ws = new Workspace(host, hooks);
+    host.edit('Draw', () => host.addAtom(0, 0, 6));
+    ws.noteChange();
+    expect(ws.active.dirty).toBe(true);
+    let release!: () => void;
+    (ws as unknown as { writing: Map<unknown, Promise<unknown>> }).writing.set('another tab', new Promise<void>((r) => { release = r; }));
+    answers.push('discard');
+    const closing = ws.closeAll();
+    await new Promise((r) => setTimeout(r, 10));
+    host.edit('Draw', () => host.addAtom(14, 0, 6));
+    release();
+    expect(await closing).toBe(false);
+    expect(asked).toEqual([ws.active.name, ws.active.name]);
   });
 });

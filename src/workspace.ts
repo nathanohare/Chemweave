@@ -1083,13 +1083,17 @@ export class Workspace {
     if (this.handOver(tab)) { this.drop(tab); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
-    if (tab.dirty) {
+    // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
+    while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(tab))) return false;
-      if (answer === 'discard') this.hooks.si?.discarded(tab);
+      if (answer === 'discard') { this.hooks.si?.discarded(tab); break; }
+      this.hooks.closing?.(tab);
+      if (tab === this.active || tab === this.pane) this.noteChange(tab);
     }
+    if (!this.tabs.includes(tab)) return true;
     this.drop(tab);
     return true;
   }
@@ -1125,6 +1129,9 @@ export class Workspace {
   async closeAll(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
+    // (what each tab answered Don't Save had then: changed again while the window waits, it is asked about again)
+    const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}`;
+    const marks = new Map<Tab, string>();
     for (;;) {
       for (const t of [...this.tabs]) {
         if (!t.dirty || t.windowOf || discard.includes(t)) continue;
@@ -1132,15 +1139,21 @@ export class Workspace {
         const answer = await askSaveChanges(t.name);
         if (answer === 'cancel') return false;
         if (answer === 'save' && !(await this.save(t))) return false;
-        if (answer === 'discard') discard.push(t);
+        if (answer === 'discard') { discard.push(t); marks.set(t, mark(t)); }
       }
       // a save still being written (AutoSave's, or one started just before) is finished before the
       // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
       await this.finishWrites();
       // (the window can still be worked in meanwhile: a change made then is asked about too, not
       // closed unsaved with its recovery copy deleted)
+      // (what is half done in the tab showing, a freeform or SI text still being typed, counted first)
+      this.hooks.closing?.(this.active);
+      if (this.active.mode === 'si' && this.hooks.si) await this.hooks.si.flush(this.active);
       this.noteChange(this.active);
-      if (this.pane) this.noteChange(this.pane);
+      for (let i = discard.length - 1; i >= 0; i--) {
+        const t = discard[i];
+        if (t.mode !== 'si' && this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) discard.splice(i, 1);
+      }
       if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
     }
     for (const t of discard) this.hooks.si?.discarded(t);
