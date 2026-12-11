@@ -77,6 +77,7 @@ import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
 import { depthCentres } from '../chem/ring-views';
+import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -182,8 +183,17 @@ const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide 
 function chiralShown(doc: Doc, before: number): boolean {
   for (const b of doc.bonds.values()) {
     if (b.a1 < before || b.a2 < before) continue;
-    // (a bold bond is a line weight, not a configuration)
     if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
+  }
+  // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
+  // Haworth ring's front edge, #321 on #1148)
+  let centres: Set<number> | null = null;
+  for (const b of doc.bonds.values()) {
+    if (b.a1 < before || b.a2 < before || (b.display !== 'bold' && b.display !== 'dash')) continue;
+    const at = stereoAnchor(doc, b);
+    if (at === null) continue;
+    centres ??= possibleStereocentres(doc, [...doc.atoms.keys()].filter((id) => id >= before));
+    if (centres.has(at)) return true;
   }
   for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
   // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its

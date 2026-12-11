@@ -194,6 +194,17 @@ describe('a mirrored structure in a flipped PowerPoint group is noted (#321 on #
   it('when it is a ChemDraw object', async () => {
     expect(said(await flipped(wedged, true))).toBe(true);
   });
+  it('when its configuration is shown by a Haworth ring\'s plain bold edge', async () => {
+    for (const id of ['b-glc', 'b-rib']) expect(said(await flipped((doc) => placeTemplate(doc, templateById(id)!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)), false))).toBe(true);
+  });
+  it('but not for a bold bond that is only a line weight', async () => {
+    expect(said(await flipped((doc) => {
+      const L = doc.style.bondLength;
+      const c = [0, 1, 2].map((k) => doc.addAtom(200 + k * L * 0.87, 200 + (k % 2) * L * 0.5, 6).id);
+      doc.addBond(c[0], c[1], 1, 'bold');
+      doc.addBond(c[1], c[2], 1);
+    }, false))).toBe(false);
+  });
   it('when its configuration is shown by a chair with plain bonds', async () => {
     expect(said(await flipped((doc) => placeTemplate(doc, templateById('b-glc-chair')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)), false))).toBe(true);
   });
