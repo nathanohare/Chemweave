@@ -662,6 +662,18 @@ export function putMark(doc: Doc, d: NewmanData, color: string): NewmanData['mar
  * and the projections whose structure changed (an atom, label, bond or wedge) are returned, to be
  * worked out again. One whose bond is gone lets go of it. Call inside an edit (doc.beforeCommit).
  */
+/** The undo step a stale projection's recalculation joins, with the structure as that step left it. */
+export interface StaleStep { step: object | undefined; key: string }
+
+/**
+ * The step a projection reported stale again belongs to: the one it had while the structure is as
+ * that step left it (a move since changes no structure: the recalculation still belongs to the
+ * edit that changed it), otherwise the last step, which changed it again. (coordinators #932)
+ */
+export function staleStep(had: StaleStep | undefined, key: string, last: object | undefined): StaleStep {
+  return had && had.key === key ? had : { step: last, key };
+}
+
 export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): number[] {
   const stale: number[] = [];
   let bondsTouched = false;
@@ -685,7 +697,17 @@ export function refitNewman(doc: Doc, before: ReadonlyMap<string, unknown>): num
       const mark = moved ? { ...d.mark, at: [f.x, f.y, b.x, b.y] as [number, number, number, number] } : putMark(doc, d, d.mark.color);
       doc.updateShape(s.id, { newman: { ...d, mark } });
     }
-    if (structureKey(doc, doc.fragmentOf(link.front)) !== link.key) stale.push(s.id);
+    // reported only when this change touched the projection's own structure: one still waiting
+    // for its recalculation is not reported again by an edit elsewhere, which would fold the
+    // recalculation into that unrelated step (coordinators #932)
+    const frag = doc.fragmentOf(link.front);
+    const touched = [...before.entries()].some(([k, was]) => {
+      if (k[0] === 'a') return frag.has(Number(k.slice(1)));
+      if (k[0] !== 'b') return false;
+      const id = Number(k.slice(1));
+      return [was, doc.bonds.get(id)].some((x) => !!x && typeof x === 'object' && 'a1' in x && 'a2' in x && (frag.has((x as { a1: number }).a1) || frag.has((x as { a2: number }).a2)));
+    });
+    if (touched && structureKey(doc, frag) !== link.key) stale.push(s.id);
   }
   return stale;
 }

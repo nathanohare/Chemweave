@@ -6,11 +6,12 @@ import type { SheetView } from './sheet-view';
 import type { SheetCharts } from './sheet-chart-ui';
 import { ask, Field } from './ask';
 import { addInfo, withInfo } from './info-tip';
-import { refText, CHART_NAMES, ChartKind, hasLevels, isXY } from '../sheet/chart';
+import { refText, CHART_NAMES, ChartKind, hasLevels, isXY, mapChartRefs } from '../sheet/chart';
+import { qualifyRefs } from '../sheet/formula';
 import {
   Dashboard, Tile, TileKind, Source, Aggregate, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
   AGGREGATE_NAMES, TILE_NAMES, resolveSource, sourceKey, sourceName, columnOf, newTileId, freeSpot, chartOfColumns,
-  levelChartOfSource, hasFilters, withoutFilters, describePick, labelsName, type Resolved,
+  levelChartOfSource, hasFilters, withoutFilters, describePick, labelsName, tileChartData, tileMask, type Resolved,
 } from '../sheet/dashboard';
 
 export interface DashUiHost {
@@ -116,8 +117,11 @@ export class DashboardUi {
         if (!got) return;
         if (got.from !== 'new') {
           // (without the part an Excel file had for it, which is the sheet's chart's)
-          const { file: _file, ...c } = existing[Number(got.from)].c;
-          this.add({ id: newTileId(), kind: 'chart', ...this.place('chart'), chart: { ...c, id: newTileId() } });
+          const from = existing[Number(got.from)];
+          const { file: _file, ...c } = from.c;
+          // (a reference that names no sheet meant the chart's own sheet: on the dashboard it says so)
+          const chart = mapChartRefs({ ...c, id: newTileId() }, (f) => qualifyRefs(f, from.s.name));
+          this.add({ id: newTileId(), kind: 'chart', ...this.place('chart'), chart });
           return;
         }
       }
@@ -272,6 +276,11 @@ export class DashboardUi {
         this.update(id, (follow ? { chart, pick } : { chart }) as Partial<ChartTile>, label);
       },
       remove: () => this.view.dash.remove(id),
+      // (the pictures and the panel's readouts show what the tile shows: filtered and grouped as it is)
+      data: (chart) => {
+        const d = this.dash, t = d?.tiles.find((x): x is ChartTile => x.id === id && x.kind === 'chart');
+        return tileChartData(this.wb, chart, t?.group, d ? tileMask(this.wb, d, id) : new Map());
+      },
     };
   }
 

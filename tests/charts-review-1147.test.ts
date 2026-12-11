@@ -10,9 +10,9 @@
 
 import { describe, it, expect } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
-import { boxData, boxFromCaches, newChartBox, type ChartBox } from '../src/sheet/chart-box';
+import { boxData, boxFromCaches, newChartBox, sameBoxData, type ChartBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
-import { chartData, sameChartData, type Chart } from '../src/sheet/chart';
+import { chartData, outerLevelRefs, sameChartData, MAX_LEVEL_CHARS, MAX_OUTER_LEVELS, type Chart } from '../src/sheet/chart';
 import { readChartXml, refreshChartCaches } from '../src/io/xlsx-chart';
 import { PackageReader } from '../src/io/ooxml';
 import { readChart } from '../src/io/office-chart';
@@ -144,6 +144,15 @@ describe('outer category levels (#1147 review)', () => {
     expect(d[0].levels!.length).toBeGreaterThan(0);
   });
 
+  it('builds no more outer levels than MAX_OUTER_LEVELS, however many rows a crafted block has (#1147 outside review, round 3)', () => {
+    const wb = new Workbook(['Sheet1']);
+    // (a two-column block down to the sheet's last row, its categories its last row: a level for every other row)
+    const got = outerLevelRefs(wb, { xLevels: '=Sheet1!$A$1:$B$1048576', x: '=Sheet1!$A$1048576:$B$1048576', y: '=Sheet1!$C$1:$C$2' }, wb.sheet);
+    expect(got).not.toBeNull();
+    expect(got!.length).toBeLessThanOrEqual(MAX_OUTER_LEVELS);
+    expect(got![0]).toBe('=Sheet1!$A$1048575:$B$1048575');
+  });
+
   it('works out each row\'s group before hidden rows are taken away', () => {
     const wb = new Workbook(['Data']);
     const s = wb.sheet;
@@ -164,6 +173,17 @@ describe('outer category levels (#1147 review)', () => {
     const c = { id: 1, kind: 'scatter', at: AT, w: 400, h: 300, x: {}, y: {}, legend: 'none',
       series: [{ x: '=Data!$B$2:$B$5', xLevels: '=Data!$A$2:$B$5', y: '=Data!$C$2:$C$5' }] } as Chart;
     expect(sameChartData(c, { ...c, series: [{ ...c.series[0], xLevels: undefined }] })).toBe(true);
+  });
+
+  it('leaves levels out of the comparison and the data of a box and whisker chart, which Office saves without them (#1147 outside review, round 3)', () => {
+    const series = [{ x: '=Sheet1!$B$1:$B$3', xLevels: '=Sheet1!$A$1:$B$3', y: '=Sheet1!$C$1:$C$3' }];
+    const c = { id: 1, kind: 'box', at: AT, w: 400, h: 300, x: {}, y: {}, legend: 'none', series } as Chart;
+    const plain = { ...c, series: [{ ...series[0], xLevels: undefined }] };
+    expect(sameChartData(c, plain)).toBe(true);
+    const cells = [['Pd', 'THF', '1'], ['', 'Toluene', '2'], ['Ni', 'THF', '3']];
+    const box: ChartBox = { chart: c, cells };
+    expect(boxData(box)[0].levels).toBeUndefined();
+    expect(sameBoxData(box, { chart: plain, cells })).toBe(true);
   });
 
   it('reads Excel\'s setting to show the labels in one level (noMultiLvlLbl) as no outer levels', () => {
@@ -198,6 +218,16 @@ describe('outer category levels (#1147 review)', () => {
       return new Array<string | null>(100000).fill('y');
     });
     // (left as it was)
+    expect(out).toBe(xml);
+  });
+
+  it('leaves a crafted multi-level cache as it was rather than write labels longer than MAX_LEVEL_CHARS in all (#1147 outside review, round 3)', () => {
+    // (two levels over 600 rows, every outer label one 30,000-character text: 18 million characters to write)
+    const lvls = [`<c:lvl>${pt(0, 'x')}</c:lvl>`, `<c:lvl>${pt(0, 'y')}</c:lvl>`];
+    const xml = levelChart('Sheet1!$A$2:$B$601', lvls);
+    const long = 'L'.repeat(30000);
+    const out = refreshChartCaches(xml, (_ref, text) => (text ? new Array<string | null>(600).fill(long) : null));
+    expect(out.length).toBeLessThanOrEqual(xml.length + MAX_LEVEL_CHARS);
     expect(out).toBe(xml);
   });
 

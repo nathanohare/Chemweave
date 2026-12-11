@@ -244,6 +244,8 @@ export const isChartEx = (k: ChartKind): boolean => k === 'histogram' || k === '
 export const hasLevels = (k: ChartKind): boolean => ['sankey', 'treemap', 'decomp'].includes(k);
 /** Charts whose x values are numbers (an axis of values, not of categories). */
 export const isXY = (k: ChartKind): boolean => k === 'scatter' || k === 'bubble';
+/** Charts that show outer category levels: not x-y charts, nor histograms and box and whisker charts (Excel saves those with none). */
+export const showsLevels = (k: ChartKind): boolean => !isXY(k) && !isChartEx(k);
 
 /** Colour sets for series, the first as Excel's Office colours. */
 export const CHART_PALETTES: Record<string, { name: string; colors: string[] }> = {
@@ -283,8 +285,8 @@ export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => s
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   // (and the same category levels: an outer level added or taken away in Excel is Excel's edit)
-  // (levels only where the kind shows them: an x-y chart and a histogram have none)
-  const levels = (c: Chart, s: Series) => (isXY(c.kind) || c.kind === 'histogram' ? undefined : levelsInUse(s));
+  // (levels only where the kind shows them: an x-y chart, a histogram and a box and whisker chart have none)
+  const levels = (c: Chart, s: Series) => (showsLevels(c.kind) ? levelsInUse(s) : undefined);
   return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit)
     && norm(levels(a, s)) === norm(levels(b, b.series[i])));
 }
@@ -441,13 +443,20 @@ export function outerLevelRefs(wb: Workbook, s: Series, home: Sheet): string[] |
   const b = block.range, x = inner.range;
   const at = (r1: number, c1: number, r2: number, c2: number) => `=${quoteSheet(block.sheet.name)}!$${colName(c1)}$${r1 + 1}:$${colName(c2)}$${r2 + 1}`;
   const out: string[] = [];
-  if (b.c1 < b.c2 && x.c1 === b.c2 && x.c2 === b.c2 && x.r1 === b.r1 && x.r2 === b.r2) for (let c = b.c2 - 1; c >= b.c1; c--) out.push(at(b.r1, c, b.r2, c));
-  else if (b.r1 < b.r2 && x.r1 === b.r2 && x.r2 === b.r2 && x.c1 === b.c1 && x.c2 === b.c2) for (let r = b.r2 - 1; r >= b.r1; r--) out.push(at(r, b.c1, r, b.c2));
+  // (no more than MAX_OUTER_LEVELS, the next ones out first: a crafted block a million rows deep would build a reference for each)
+  const last = (from: number, to: number) => Math.max(to, from - MAX_OUTER_LEVELS + 1);
+  if (b.c1 < b.c2 && x.c1 === b.c2 && x.c2 === b.c2 && x.r1 === b.r1 && x.r2 === b.r2) for (let c = b.c2 - 1, end = last(c, b.c1); c >= end; c--) out.push(at(b.r1, c, b.r2, c));
+  else if (b.r1 < b.r2 && x.r1 === b.r2 && x.r2 === b.r2 && x.c1 === b.c1 && x.c2 === b.c2) for (let r = b.r2 - 1, end = last(r, b.r1); r >= end; r--) out.push(at(r, b.c1, r, b.c2));
   return out.length ? out : null;
 }
 
+/** The most outer category levels a series shows (the ones nearest its categories). */
+export const MAX_OUTER_LEVELS = 16;
+
 /** The most outer category labels a series keeps, over all its levels. */
 export const MAX_LEVEL_LABELS = 1_000_000;
+/** The most characters of outer category labels written to a kept chart's cache, over all its levels (labels may share one long text). */
+export const MAX_LEVEL_CHARS = 16_000_000;
 
 /**
  * The labels of an outer category level (a reference), each a group's where it starts and '' where
@@ -521,7 +530,7 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
     // many categories would take up all memory; counted by the cells each level reads, every row,
     // hidden and filtered ones too, not only the categories shown)
-    const refs = xv && cats.length && !isXY(chart.kind) ? outerLevelRefs(wb, s, home) : null;
+    const refs = xv && cats.length && showsLevels(chart.kind) ? outerLevelRefs(wb, s, home) : null;
     const per = refs?.length ? Math.max(1, cats.length, levelCells(wb, refs[0], home)) : 1;
     const outer = refs?.slice(0, Math.floor(budget / per));
     if (outer?.length) budget -= outer.length * per;

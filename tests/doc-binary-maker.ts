@@ -26,7 +26,10 @@ export interface TestStyle { sti: number; stk?: 1 | 2; base?: number; chpx?: num
 /** A list for the list tables: one level ([MS-DOC] 2.9.147 LSTF with fSimpleList), its number format (nfc: 0 1, 2, 3; 0x17 a bullet) and start; list override n (ilfo n) is list n. */
 export interface TestList { nfc: number; start?: number }
 
-export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = []): Uint8Array {
+/** A further list override ([MS-DOC] 2.9.131 LFO) of list `lsid` (from 1), after each list's own: the levels it starts again (LFOLVL with fStartAt, from iStartAt). Its ilfo is the number of lists plus its place, from 1. */
+export interface TestOverride { lsid: number; starts: { ilvl: number; start: number }[] }
+
+export function makeDoc(paras: { text: string; runs?: [number, number, number[]][]; pap?: number[]; istd?: number }[], notes: { at: number; text: string }[] = [], styles?: TestStyle[], damage: { ccpText?: number; pieceEnd?: number; pieceAt?: number; ccpAtn?: number; ccpEdn?: number } = {}, lists: TestList[] = [], overrides: TestOverride[] = []): Uint8Array {
   let main = paras.map((p) => p.text).join('');
   const ftn = notes.map((n) => `\x02 ${n.text}\r`).join('');
   const all = main + ftn + (ftn ? '\r' : '');
@@ -150,10 +153,14 @@ export function makeDoc(paras: { text: string; runs?: [number, number, number[]]
     }
     pair(73, lst, tb.length - lst);
     // PlfLfo: the count, an LFO (16 bytes: lsid, unused, clfolvl 0) for each, then each one's LFOData (its cp)
+    // (and the further overrides: an LFO with clfolvl, the count of its LFOLVLs, at byte 12; its LFOData
+    // the cp, then each LFOLVL: iStartAt, then iLvl in the low 4 bits with fStartAt, 0x10: 2.9.132, 2.9.133)
     const lfo = tb.length;
-    tb.u32(lists.length);
+    tb.u32(lists.length + overrides.length);
     lists.forEach((_, i) => { const at = tb.length; tb.u32(i + 1).at(at + 16); });
+    for (const o of overrides) { const at = tb.length; tb.u32(o.lsid).at(at + 12).u8(o.starts.length).at(at + 16); }
     for (let i = 0; i < lists.length; i++) tb.u32(0xffffffff);
+    for (const o of overrides) { tb.u32(0xffffffff); for (const l of o.starts) tb.u32(l.start).u32((l.ilvl & 0x0f) | 0x10); }
     pair(74, lfo, tb.length - lfo);
   }
   // fonts: Times New Roman, Arial

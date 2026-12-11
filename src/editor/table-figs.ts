@@ -21,7 +21,10 @@ function atomsMiddle(doc: Doc, f: Set<number>): Vec {
   return { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
 }
 
-/** The structures whose middles lie in a table's body cells, as `r,c` → atoms (the first one found in each cell). */
+/**
+ * The structures whose middles lie in a table's body cells, as `r,c` → atoms: every structure in a
+ * cell, as one (a salt drawn as a cation and an anion is two; coordinators #932, from #905).
+ */
 function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<number>[], pick: (f: Set<number>) => boolean): Map<string, Set<number>> {
   const out = new Map<string, Set<number>>();
   for (const f of frags) {
@@ -30,7 +33,9 @@ function inCells(doc: Doc, t: TableData, lay: TableLayout, at: Vec, frags: Set<n
     const part = partAt(t, lay, { x: c.x - at.x, y: c.y - at.y });
     if (!part || typeof part === 'string') continue;
     const k = `${part.r},${part.c}`;
-    if (!out.has(k)) out.set(k, f);
+    const had = out.get(k);
+    if (had) for (const id of f) had.add(id);
+    else out.set(k, new Set(f));
   }
   return out;
 }
@@ -85,7 +90,13 @@ export function refitTableFigures(doc: Doc, before: ReadonlyMap<string, Entity |
       moved = true;
     }
     if (gone.length) frags = doc.fragments();
-    const held = new Map([...kept, ...inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow)]);
+    // (a structure moved into a cell that holds one already joins it: a counter-ion added later)
+    const held = new Map(kept);
+    for (const [k, f] of inCells(doc, t, lay, { x: s.x1, y: s.y1 }, frags, movedNow)) {
+      const had = held.get(k);
+      if (had) for (const id of f) had.add(id);
+      else held.set(k, f);
+    }
     // the room each cell needs now
     const pad = 0.15 * L;
     let next: TableData = t;

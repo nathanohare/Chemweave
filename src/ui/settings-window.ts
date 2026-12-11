@@ -65,9 +65,11 @@ export function changedKeys(a: Record<string, unknown>, b: Record<string, unknow
 
 /** The values of a page's boxes and on/off format buttons (Bold, Italic), to tell whether anything was changed in it. */
 function formState(root: HTMLElement): string {
-  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>('input, select, textarea, button.md-toggle[aria-pressed]')]
+  // (a control that keeps its value outside any field, such as a color button, says it in data-state;
+  // coordinators #796, from #521)
+  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>('input, select, textarea, button.md-toggle[aria-pressed], [data-state]')]
     .filter((el) => !el.closest('.sw-foot, [data-no-dirty]') && el.type !== 'search')
-    .map((el) => (el instanceof HTMLButtonElement ? String(el.getAttribute('aria-pressed'))
+    .map((el) => (el.dataset.state !== undefined ? el.dataset.state : el instanceof HTMLButtonElement ? String(el.getAttribute('aria-pressed'))
       : el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value))
     .join('\u0001');
 }
@@ -126,6 +128,30 @@ export class SettingsWindow {
     void this.go(resolved.page, resolved.section);
     // keep initial focus on the window itself (not the search box or a page's first box) so opening Settings doesn't draw a heavy focus ring in the header; typing still searches (keydown above)
     requestAnimationFrame(() => { if (this.d?.open) this.d.focus({ preventScroll: true }); });
+  }
+
+  /**
+   * Settings were changed from outside the page showing (Import Settings): the page is built again
+   * from them, so they are what it starts from, and Discard or closing doesn't put the old ones back.
+   * True when a page was showing. `pages`: only these pages are built again (settings that touch no
+   * other page, as a file of shortcuts only), so what is typed on another page is kept; `keys`, the
+   * settings imported, become the starting point of the page left as it is, so its Discard or closing
+   * doesn't put them back.
+   */
+  reloadPage(pages?: readonly string[], keys?: readonly string[]): boolean {
+    if (!this.d?.open || !this.current) return false;
+    if (pages && !pages.includes(this.page)) {
+      if (this.start && keys) {
+        const now = this.snap();
+        const settings = { ...this.start.settings };
+        for (const k of keys) settings[k] = now[k];
+        this.start = { ...this.start, settings };
+        this.refreshBar();
+      }
+      return true;
+    }
+    this.show(this.page);
+    return true;
   }
 
   private resolveTarget(id: string): { page: string; section?: string } {
@@ -414,6 +440,13 @@ export class SettingsWindow {
     const resolved = this.resolveTarget(id);
     const targetId = resolved.page;
     const sec = section ?? resolved.section;
+    if (this.page === targetId && this.current) {
+      // the page already showing: keep what is typed on it (building it again would drop unapplied changes), only move to the section asked for
+      // (and the section asked for is not kept for the page's next rebuild, after Apply, to jump to)
+      this.targetSection = undefined;
+      if (sec) this.pane.querySelector<HTMLElement>(`[data-sec="${CSS.escape(sec)}"]`)?.scrollIntoView({ block: 'start' });
+      return;
+    }
     if (this.page && this.page !== targetId && this.current && !(await this.settle())) {
       for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === this.page);
       return;

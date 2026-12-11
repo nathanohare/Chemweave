@@ -92,7 +92,8 @@ describe('the desktop app’s side', () => {
     expect(await files.source(w.working)).toEqual({ file: '/me/NaBH4 SI.chemsi', title: 'NaBH4 SI', opened: '2026-11-24T22:00:00Z', unsaved: true, stamp: { modified: 5, size: 7 }, root: w.root });
     expect(await files.source('/data/si-working/2')).toBe(null);
     written.set('/data/si-working/3/source.json', '{"file": 4, "unsaved": "yes", "stamp": {"modified": "x"}}');
-    expect(await files.source('/data/si-working/3')).toEqual({ file: null, title: '', opened: '', unsaved: false, stamp: null, root: '' });
+    // (an "unsaved" that isn't false may hide unsaved changes: offered, not deleted)
+    expect(await files.source('/data/si-working/3')).toEqual({ file: null, title: '', opened: '', unsaved: true, stamp: null, root: '' });
   });
 });
 

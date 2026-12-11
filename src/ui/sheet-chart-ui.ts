@@ -12,7 +12,7 @@ import { MAX_ROWS, MAX_COLS, fitsOnSheet, colName, parseCellRef, type Range } fr
 import { placeBoxChart, presetSpot, type ChartPreset } from '../sheet/chart-box';
 import {
   Chart, ChartKind, ChartAxis, Series, SeriesFit, ErrorBars, MarkerShape, CHART_NAMES, CHART_PALETTES, MARKERS,
-  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef,
+  chartFromRange, chartData, readRef, refText, unionParts, isXY, hasLevels, comboAs, onSecondAxis, Bins, BoxOptions, retitle, titleIs, titleWithLook, withDir, newChartId, seriesNameIsCell, seriesCellFilled, nameIsRef, type SeriesData,
 } from '../sheet/chart';
 import { CHEM_FITS, FIT_NAMES, FitKind, fitEquation, fitResults, isChemFit, isTemperatureFit, r2Text, fitNumber } from '../sheet/fit';
 import { histogram } from '../sheet/chart-stats';
@@ -44,7 +44,7 @@ export class SheetCharts {
   private get view(): SheetView { return this.host.view; }
   private get sheet(): Sheet { return this.view.sheet!; }
   /** A chart kept somewhere other than on a sheet (a dashboard tile), while it is the one being changed. */
-  target: { get(): Chart | null; set(c: Chart, label: string): void; remove(): void } | null = null;
+  target: { get(): Chart | null; set(c: Chart, label: string): void; remove(): void; data?(c: Chart): SeriesData[] } | null = null;
   /** The chart keeps its own data (a chart in a document or on a slide): no sheet-only settings. */
   ownData = false;
 
@@ -58,6 +58,11 @@ export class SheetCharts {
   deleteChart(): void {
     if (this.target) this.target.remove();
     else this.view.deleteChart();
+  }
+
+  /** What the chart shows: on a dashboard, with its slicers, the other charts' picks and its grouping applied. */
+  private dataOf(c: Chart): SeriesData[] {
+    return this.target?.data?.(c) ?? chartData(this.view.wb!, this.sheet, c);
   }
 
   /** Change the picked chart. */
@@ -310,7 +315,7 @@ export class SheetCharts {
 
   /** The chart as shapes in points, and a bitmap of it. */
   private pictureOf(c: Chart, dpi = 300): { items: ReturnType<typeof chartItems>; canvas: HTMLCanvasElement } {
-    const data = chartData(this.view.wb!, this.sheet, c);
+    const data = this.dataOf(c);
     return { items: chartItems(c, data), canvas: chartCanvas(c, data, dpi / 96) };
   }
 
@@ -324,7 +329,7 @@ export class SheetCharts {
   async copySvg(): Promise<void> {
     const c = this.chart;
     if (!c) return;
-    const data = chartData(this.view.wb!, this.sheet, c);
+    const data = this.dataOf(c);
     this.host.flash(await copySvg(itemsToSvg(chartItems(c, data), { x1: 0, y1: 0, x2: c.w * 0.75, y2: c.h * 0.75 }), 'Save as Picture'));
   }
 
@@ -467,7 +472,7 @@ export class SheetCharts {
       out.push(row('Or bins', numberBox(b.count, (v) => setB({ count: v && v >= 1 ? Math.round(v) : undefined }), 'auto', 'of them')));
       out.push(row('Overflow', numberBox(b.overflow, (v) => setB({ overflow: v }), 'none', 'and above in one bin')));
       out.push(row('Underflow', numberBox(b.underflow, (v) => setB({ underflow: v }), 'none', 'and below in one bin')));
-      const h = histogram(chartData(this.view.wb!, this.sheet, c)[0]?.ys ?? [], b);
+      const h = histogram(this.dataOf(c)[0]?.ys ?? [], b);
       if (h.width) out.push(note(`Bins ${Number(h.width.toPrecision(4))} wide${h.widened ? ' (widened so the data fits in 1000 bins)' : b.width || b.count ? '' : ' (chosen by Scott\'s rule, as Excel does)'}.`));
     }
     if (c.kind === 'box') {
@@ -520,7 +525,7 @@ export class SheetCharts {
       if (c.kind === 'combo' && c.series.some((s, i) => onSecondAxis(s, i))) axis('y2', 'Second vertical axis (right)');
     }
 
-    const data = chartData(this.view.wb!, this.sheet, c);
+    const data = this.dataOf(c);
     const fits = chartFits(c, data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));

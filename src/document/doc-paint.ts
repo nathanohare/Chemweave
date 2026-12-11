@@ -30,7 +30,7 @@ import { linkKind, linkSpans, type LinkSpan } from '../links';
 import { bookmarkPara } from './bookmarks';
 import { tocEntries } from './toc';
 
-/** One piece of a header or footer line: its text, where it goes, and its font. */
+/** One piece of a header or footer line: its text, where it goes, and its font (as CSS reads it: quoted, with fallbacks). */
 export interface HfPart { where: 'header' | 'footer'; align: 'left' | 'center' | 'right'; text: string; font: string; size: number; w: number }
 
 const PLACES: Record<Exclude<NumberPlace, 'none'>, ['header' | 'footer', 'left' | 'center' | 'right']> = {
@@ -41,7 +41,9 @@ const PLACES: Record<Exclude<NumberPlace, 'none'>, ['header' | 'footer', 'left' 
 /** The header and footer text of a page, with its number put in its place (after any text there). `hf` is the page's section's (the document's when left out). */
 export function headerFooterText(t: DocText, label: string, hf: HeaderFooter = t.hf, page: { starts?: boolean; n?: number } = {}): HfPart[] {
   const st = styleOf(t, undefined);
-  const font = st.font, size = Math.min(10, st.size);
+  // (quoted, with its fallbacks: a font such as Source Serif 4 is no valid CSS font unquoted, and the
+  // canvas then ignores it, measuring and drawing in another font)
+  const font = withStack(st.font), size = Math.min(10, st.size);
   const out: HfPart[] = [];
   const aligns = ['left', 'center', 'right'] as const;
   for (const w of ['header', 'footer'] as const) {

@@ -1317,12 +1317,16 @@ export function seqStep(o: { switches?: string; text?: string }, n: number): num
   const r = /\\r\s*(\d+)/i.exec(sw);
   if (r) return Number(r[1]);
   const t = o.text?.trim() ?? '';
-  if (/\\s\b/i.test(sw)) {
+  // (\s written with or without a space before its heading level: \s 1, \s1)
+  if (/\\s(?![a-z])/i.test(sw)) {
     // (the number it showed, in arabic numbers, roman numerals (\* ROMAN, \* roman) or letters (\* ALPHABETIC: A to Z, then AA, BB…))
     if (/^\d+$/.test(t)) return Number(t);
     const roman = /\\\*\s*roman\b/i.test(sw) ? romanValue(t) : null;
     if (roman) return roman;
     if (/\\\*\s*alphabetic\b/i.test(sw) && /^([a-z])\1*$/i.test(t)) return (t.length - 1) * 26 + t.toLowerCase().charCodeAt(0) - 96;
+    // (another format led by its number, as \* Ordinal's 1st)
+    const lead = /^(\d+)/.exec(t);
+    if (lead) return Number(lead[1]);
   }
   return n + 1;
 }
@@ -1376,7 +1380,8 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     if (o?.kind !== 'seq') continue;
     const n = seqStep(o, counts.get(o.name) ?? 0);
     counts.set(o.name, n);
-    shown.set(id, o.text ?? String(n));
+    // (one kept as Word had it but with no result in its file: the number it counts to)
+    shown.set(id, o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
     const lined = flatRuns({ runs: top, objects: t.objects }, true);

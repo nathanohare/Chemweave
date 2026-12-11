@@ -152,7 +152,8 @@ export class SiFiles {
       const st = got.stamp && typeof got.stamp === 'object' && typeof got.stamp.modified === 'number' && typeof got.stamp.size === 'number' ? { modified: got.stamp.modified, size: got.stamp.size } : null;
       return {
         file: typeof got.file === 'string' ? got.file : null, title: typeof got.title === 'string' ? got.title : '', opened: typeof got.opened === 'string' ? got.opened : '',
-        unsaved: got.unsaved === true, stamp: st, root: typeof got.root === 'string' ? got.root : '',
+        // (only a note that says so in as many words has nothing unsaved: one without the word may hold the only copy of changes, and is offered)
+        unsaved: got.unsaved !== false, stamp: st, root: typeof got.root === 'string' ? got.root : '',
       };
     } catch {
       return null;
@@ -172,7 +173,8 @@ export const STRAY_COPY_DAYS = 14;
  * copy, or a copy with every change saved), or offered back. A copy whose note is missing or
  * can't be read is offered rather than deleted: it may hold the only copy of changes. One whose
  * project folder isn't found can't be opened as a project, so it is left alone, unless its note
- * says everything in it was saved, or it has no note at all (an unpack cut short, most likely)
+ * says everything in it was saved, or it has no note at all (an unpack cut short, most likely; a note that
+ * doesn't say whether changes are unsaved is kept, as unsaved)
  * and its folder was last changed more than STRAY_COPY_DAYS ago (`now`, ms), so it isn't kept
  * forever. A note that says changes are unsaved keeps it, however old.
  */

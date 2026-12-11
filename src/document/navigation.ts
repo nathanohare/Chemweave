@@ -8,6 +8,7 @@ import { fitParas, paraCount, splitParagraphs } from '../text/paragraphs';
 import { coveringCell } from '../table';
 import { cellHolding, objectOffsets, styleOf, type DocText } from './document';
 import { subtreeEnd } from './doc-views';
+import { sectionsInPlace } from './sections';
 import { findIn, type FindOptions } from './find';
 
 export interface NavHeading {
@@ -103,7 +104,8 @@ export function moveHeading(t: DocText, from: number, to: number): { t: DocText;
     runs.push(...body(p));
     if (i < order.length - 1) runs.push(brk(p));
   });
-  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: order.map((p) => paras[p]) }, para: order.indexOf(from) };
+  // (section breaks stay at their places: one moved to the top would be lost)
+  return { t: { ...t, runs: rt.normalizeRuns(runs), paras: sectionsInPlace(paras, order.map((p) => paras[p])) }, para: order.indexOf(from) };
 }
 
 /** Where a search found something: in the text, or in a table cell. */

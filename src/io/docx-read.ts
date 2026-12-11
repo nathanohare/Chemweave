@@ -1034,7 +1034,8 @@ class DocxReader {
     if (!out.some((p) => p.num || p.cellNums?.length)) return;
     const counters = new Map<string, (number | undefined)[]>(), pending = new Map<string, (number | undefined)[]>();
     const used = new Set<string>();
-    // (the last item counted began at a start override: Word's Restart Numbering, kept as restart beside its start number)
+    // (the last item counted began a count: at a start override, Word's Restart Numbering, or at its
+    // level's start, a list of other levels or a level begun again; kept as restart beside its start number)
     let began = false;
     const count = (nm: { id: string; abs: string; ilvl: number }) => {
       began = false;
@@ -1044,7 +1045,9 @@ class DocxReader {
       pending.set(nm.abs, pend);
       if (!used.has(nm.id)) { used.add(nm.id); for (const [l, v] of this.numOverrides.get(nm.id)?.starts ?? []) pend[l] = v; }
       const L = nm.ilvl;
-      if (pend[L] !== undefined) { c[L] = pend[L]; pend[L] = undefined; began = true; } else c[L] = c[L] === undefined ? levels[L]?.start ?? 0 : c[L]! + 1;
+      // (a level whose count begins here, at a start override or at its own start, begins afresh in
+      // Word even where the item before it here shows the same number: kept as restart too)
+      if (pend[L] !== undefined) { c[L] = pend[L]; pend[L] = undefined; began = true; } else if (c[L] === undefined) { c[L] = levels[L]?.start ?? 0; began = true; } else c[L] = c[L]! + 1;
       for (let m = L + 1; m < 9; m++) {
         const r = levels[m]?.restart;
         const after = r === undefined || r > m ? m : r;
@@ -2689,7 +2692,7 @@ class DocxReader {
     // (one hidden (\h) keeps the text Word showed; one starting again (\r, \s), repeating the last number (\c), not in
     // arabic numbers or with a numeric picture is kept as Word had it, showing that text and still counting, as rtf.ts does)
     if (seq && !/\\h\b/i.test(seq[3])) {
-      const other = /\\[rs]\b/i.test(seq[3]) || seqShowsOther(seq[3]);
+      const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
       const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;
@@ -3102,9 +3105,7 @@ class DocxReader {
       // a diagram's shapes may have been typed into in Word: their words go back into its text
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
-      const xf = kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm');
-      const rot = (((Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0) % 360) + 360) % 360;
-      const turn = { ...(rot ? { rot: round(rot) } : {}), ...(yes(xf?.getAttribute('flipH') ?? null) ? { flipH: true } : {}), ...(yes(xf?.getAttribute('flipV') ?? null) ? { flipV: true } : {}) };
+      const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
       this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
@@ -3132,9 +3133,24 @@ class DocxReader {
     const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
     // the group's own space to points on the page, at the size it is shown
     const kx = root.ext.w > 0 ? shown.w / root.ext.w : 0, ky = root.ext.h > 0 ? shown.h / root.ext.h : 0;
-    for (const { pic, x, y, w, h } of pics.found) {
+    // the group turned or flipped as a whole (its own a:xfrm): each picture's middle flipped and
+    // turned round the group's middle, and the picture turned and flipped with it
+    const gt = xfrmTurn(kid(group, 'grpSpPr', 'xfrm'));
+    const turned = !!(gt.rot || gt.flipH || gt.flipV);
+    const a = ((gt.rot ?? 0) * Math.PI) / 180;
+    for (const found of pics.found) {
+      const { pic, w, h } = found;
+      let { x, y } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
       if (size.w <= 0 || size.h <= 0) continue;
+      if (turned) {
+        let dx = (x + w / 2) * kx - shown.w / 2, dy = (y + h / 2) * ky - shown.h / 2;
+        if (gt.flipH) dx = -dx;
+        if (gt.flipV) dy = -dy;
+        const cx = shown.w / 2 + dx * Math.cos(a) - dy * Math.sin(a), cy = shown.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+        x = kx > 0 ? (cx - (w * kx) / 2) / kx : x;
+        y = ky > 0 ? (cy - (h * ky) / 2) / ky : y;
+      }
       // (each picture where the group puts it, its own border drawn round it; the group's effects,
       // what of them its border doesn't take, kept clear of by the text)
       const look = readLook(kid(pic, 'spPr'));
@@ -3147,7 +3163,7 @@ class DocxReader {
       if (rh !== null) this.stack.push({ fl, rh });
       const pr = kid(pic, 'nvPicPr', 'cNvPr');
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
-      this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl);
+      this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
     }
   }
 
@@ -3159,7 +3175,7 @@ class DocxReader {
   private groups: number | null = null;
 
   /** A picture (pic:pic) of Word's: its file, cropping, effects and turn. */
-  private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null): void {
+  private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null, outer?: Turn): void {
     const blip = kid(pic, 'blipFill', 'blip');
     const svg = blip ? Array.from(blip.getElementsByTagNameNS('*', 'svgBlip'))[0] : undefined;
     let target = this.relTarget(rAttr(svg, 'embed')) ?? this.relTarget(rAttr(blip, 'embed'));
@@ -3180,9 +3196,9 @@ class DocxReader {
     const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
-    const xf = kid(kid(pic, 'spPr'), 'xfrm');
-    const rot = (((Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0) % 360) + 360) % 360;
-    const turn = { ...(rot ? { rot: round(rot) } : {}), ...(yes(xf?.getAttribute('flipH') ?? null) ? { flipH: true } : {}), ...(yes(xf?.getAttribute('flipV') ?? null) ? { flipV: true } : {}) };
+    // (and, in a group turned or flipped as a whole, the group's turn with it)
+    const own = xfrmTurn(kid(kid(pic, 'spPr'), 'xfrm'));
+    const turn = outer ? turnInGroup(own, outer) : own;
     const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
     this.picture(target, shown, r, ctx, look, float, more);
   }
@@ -3270,8 +3286,10 @@ class DocxReader {
     // a picture pasted into Word from Chemweave: the drawing rides inside it
     const inside = mime === 'image/x-emf' && !more.embed ? drawingInEmf(bytes) : null;
     // (turned and flipped as Word shows the picture, as a picture pasted into PowerPoint is)
+    // (with its alt text, Word's pane settings and its cropping, as one of ours keeps them)
     const turn = { ...(more.rot ? { rot: more.rot } : {}), ...(more.flipH ? { flipH: true } : {}), ...(more.flipV ? { flipV: true } : {}) };
-    if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn)) return;
+    const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
+    if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn, keep)) return;
     const px = imageSize(bytes, mime) ?? undefined;
     this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
@@ -3281,14 +3299,16 @@ class DocxReader {
     const shape = Array.from(el.getElementsByTagNameNS('*', 'shape'))[0];
     const img = shape ? Array.from(shape.getElementsByTagNameNS('*', 'imagedata'))[0] : undefined;
     const shown = vmlSize(shape?.getAttribute('style') ?? '');
+    // (turned and flipped as Word shows it, the same on every path below)
+    const turn = vmlTurn(shape?.getAttribute('style') ?? '');
     let embed: Embedded | null = null;
     if (object) {
       const ole = Array.from(object.getElementsByTagNameNS('*', 'OLEObject'))[0];
       const prog = ole?.getAttribute('ProgID') ?? '';
       // one of our structures saved as a ChemDraw object, not changed in ChemDraw since: our drawing
-      if (isChemDraw(prog) && ole && this.ourChemdraw(ole, shape, shown, r, ctx)) return;
+      if (isChemDraw(prog) && ole && this.ourChemdraw(ole, shape, shown, r, ctx, turn)) return;
       // a ChemDraw object is kept with Word's picture of it unless asked to redraw it here (or it has no picture)
-      if (isChemDraw(prog) && (this.deps.convertChemDraw || !img) && this.chemdraw(ole, shown, r, ctx)) return;
+      if (isChemDraw(prog) && (this.deps.convertChemDraw || !img) && this.chemdraw(ole, shown, r, ctx, turn)) return;
       // anything else is kept whole with its picture, and goes back into the Word file as it came
       embed = ole && img ? this.embedded(ole, prog) : null;
       if (ole && !embed) this.warn('ole');
@@ -3300,7 +3320,7 @@ class DocxReader {
       return;
     }
     if (drawn.some((k) => k.localName !== 'shape') || el.getElementsByTagNameNS(VML_NS, 'imagedata').length > 1) this.warn('shapes');
-    this.picture(this.relTarget(rAttr(img, 'id')), shown, r, ctx, null, null, embed ? { embed } : {});
+    this.picture(this.relTarget(rAttr(img, 'id')), shown, r, ctx, null, null, { ...(embed ? { embed } : {}), ...turn });
   }
 
   /** An embedded (not linked) object's part, kept as it is. */
@@ -3319,7 +3339,7 @@ class DocxReader {
    * still holds the CDX written (one changed in ChemDraw since is ChemDraw's). It is saved as the
    * setting says next time, unless it came from ChemDraw (`ole` in our part).
    */
-  private ourChemdraw(ole: Element, shape: Element | undefined, shown: { w: number; h: number }, r: RProps, ctx: Ctx): boolean {
+  private ourChemdraw(ole: Element, shape: Element | undefined, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}): boolean {
     const drawings = this.model?.drawings;
     if (!drawings) return false;
     const path = this.relTarget(rAttr(ole, 'id'));
@@ -3335,10 +3355,10 @@ class DocxReader {
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = shape?.getAttribute('alt')?.trim() ?? '';
     const alt = descr && !/^Chemical structure( \(SMILES\): | or scheme$)/.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
-    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...alt }, r) !== null || ctx.cell;
+    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
-  private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx): boolean {
+  private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}): boolean {
     if (!this.deps.chemdraw) return false;
     const path = this.relTarget(rAttr(ole, 'id'));
     const bin = path ? this.pkg.bytes(path) : null;
@@ -3351,19 +3371,24 @@ class DocxReader {
     } catch {
       contents = null;
     }
-    return this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined);
+    return this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
   }
 
   /** A drawing in place of a picture, kept at the size the picture had (saved as a ChemDraw object with `ole`, its program name). False when there is none. */
-  private drawingAt(contents: Contents | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, ole?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): boolean {
+  private drawingAt(contents: Contents | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, ole?: string, turn: Turn = {}, keep: { alt?: string; wordPr?: WordPane; crop?: { l: number; t: number; r: number; b: number } } = {}): boolean {
     if (!contents) return false;
     const own = this.deps.drawingSize?.(contents, this.drawingStyle);
+    // (cropped in Word: the size it is shown at uncropped, as one of ours is read)
+    const c = keep.crop;
+    const fullW = c ? shown.w / cropFraction(c.l, c.r) : shown.w;
     let scale: number | undefined;
-    if (own && own.w > 0 && shown.w > 0) {
+    if (own && own.w > 0 && fullW > 0) {
       const natural = shownSize(own, 1, this.textW);
-      if (Math.abs(natural.w - shown.w) > 0.01 * shown.w) scale = round(shown.w / own.w, 1e4);
+      if (Math.abs(natural.w - fullW) > 0.01 * fullW) scale = round(fullW / own.w, 1e4);
     }
-    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn }, r) !== null || ctx.cell;
+    const alt = keep.alt && !contentsAlt(contents) ? { alt: keep.alt } : {};
+    const wordLook = c && own && own.w > 0 && own.h > 0 ? { wordLook: { crop: c, print: contentsPrint(contents), w: own.w, h: own.h } } : {};
+    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn, ...(keep.wordPr ? { wordPr: keep.wordPr } : {}), ...alt, ...wordLook }, r) !== null || ctx.cell;
   }
 
   // ---------------------------------------------------------------- tables
@@ -3684,7 +3709,9 @@ class DocxReader {
     cols = cols.map((w) => round(Math.max(6, w)));
     const table: TableData = { cols, rows: [], head: 0, lines: 'none' };
     // the cell each grid column's merge down started at (while it carries on)
-    const open = new Map<number, TableCell>();
+    // (a merge carries on only in a cell starting in its column and as wide as its first cell, as
+    // the drawn-table reader reads them: another is no part of it, and the merge ends there)
+    const open = new Map<number, { cell: TableCell; span: number }>();
     // each cell's own lines, where it sits in the table (a merged cell's from each of its rows)
     const own: (CellBorders | undefined)[][] = [];
     for (const row of grid) {
@@ -3699,12 +3726,13 @@ class DocxReader {
           const cb: CellBorders = { ...(bs.top ? { top: bs.top } : {}), ...(bs.bottom ? { bottom: bs.bottom } : {}), ...(bs.left ? { left: bs.left } : {}), ...(bs.right ? { right: bs.right } : {}) };
           if (Object.keys(cb).length) lines[at] = cb;
         }
-        const top = c.vm === 'continue' ? open.get(at) : undefined;
+        const was = c.vm === 'continue' ? open.get(at) : undefined;
+        const top = was && was.span === c.span ? was.cell : undefined;
         if (top) top.rowSpan = (top.rowSpan ?? 1) + 1;
-        else for (let k = 0; k < c.span; k++) open.delete(at + k);
+        else for (const [k, o] of [...open]) if (k < at + c.span && k + o.span > at) open.delete(k);
         const cell = top ? { runs: [] } : c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - at) } : c.cell;
         out.push(cell);
-        if (c.vm === 'restart') open.set(at, cell);
+        if (c.vm === 'restart') open.set(at, { cell, span: c.span });
         for (let k = 1; k < c.span && out.length < cols.length; k++) out.push({ runs: [] });
       }
       // a column the row has no cell in ends any merge in it
@@ -4447,6 +4475,43 @@ function vmlSize(style: string): { w: number; h: number } {
     return v * ({ pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, px: 0.75, pc: 12 } as Record<string, number>)[unit];
   };
   return { w: get('width'), h: get('height') };
+}
+
+/** How a picture or drawing is turned (degrees clockwise, 0 to 360) and flipped: as an object keeps it. */
+type Turn = { rot?: number; flipH?: boolean; flipV?: boolean };
+
+function turnOf(deg: number, flipH: boolean, flipV: boolean): Turn {
+  const rot = round(((deg % 360) + 360) % 360);
+  return { ...(rot && rot !== 360 ? { rot } : {}), ...(flipH ? { flipH: true } : {}), ...(flipV ? { flipV: true } : {}) };
+}
+
+/** A DrawingML a:xfrm's turn (rot, in 60000ths of a degree) and flips (ECMA-376 Part 1, 20.1.7.6). */
+export function xfrmTurn(xf: Element | null | undefined): Turn {
+  return turnOf(Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0, yes(xf?.getAttribute('flipH') ?? null), yes(xf?.getAttribute('flipV') ?? null));
+}
+
+/**
+ * A VML shape's turn and flips, from its style (ECMA-376 Part 4, 19.1.2.19 style: rotation in
+ * degrees, or in 65536ths of one with "fd"; flip "x", "y" or both).
+ */
+export function vmlTurn(style: string): Turn {
+  const rm = /(?:^|;)\s*rotation\s*:\s*(-?[\d.]+)\s*(fd)?/i.exec(style);
+  const deg = rm ? parseFloat(rm[1]) / (rm[2] ? 65536 : 1) : 0;
+  const fm = /(?:^|;)\s*flip\s*:\s*([^;]*)/i.exec(style);
+  const flips = (fm?.[1] ?? '').toLowerCase().split(/\s+/);
+  return turnOf(Number.isFinite(deg) ? deg : 0, flips.includes('x'), flips.includes('y'));
+}
+
+/**
+ * A picture's turn inside a group that is itself turned and flipped (`outer`): flipped first, then
+ * turned, as DrawingML draws a shape (ECMA-376 Part 1, 20.1.7.6). A flip across one axis turns the
+ * picture's own turn the other way; flips across both axes are a half turn.
+ */
+export function turnInGroup(inner: Turn, outer: Turn): Turn {
+  let deg = outer.rot ?? 0, h = !!outer.flipH, v = !!outer.flipV;
+  if (h && v) { deg += 180; h = v = false; }
+  const own = inner.rot ?? 0;
+  return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */

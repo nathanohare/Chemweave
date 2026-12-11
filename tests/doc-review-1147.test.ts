@@ -108,6 +108,29 @@ describe('SEQ fields kept as Word had them still count (#1147 review)', () => {
     expect(seqs(back)).toEqual(['1', '2', 'I', '2', 'B', '3']);
   });
 
+  // (#1147 outside review, round 3; Word's field reference, SEQ: \\r n resets the number to n, \\s n at each heading of level n)
+  it('reads \\r and \\s written without a space before the number (\\r7, \\s1)', () => {
+    const back = readRtf(bytes(rtf(`\\pard Compound ${rtfField('SEQ Compound \\\\r7', '7')}\\par\\pard Compound ${rtfField('SEQ Compound \\\\* ARABIC', '8')}\\par`
+      + `\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '1')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '2')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\s1 \\\\* ROMAN', 'I')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '2')}\\par`))).doc;
+    expect(seqs(back)).toEqual(['7', '8', '1', '2', 'I', '2']);
+  });
+
+  it('reads \\r written without a space before the number in a Word file (\\r7)', async () => {
+    const seq = (instr: string, shown: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${shown}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const { doc } = await readDocx(wordFile(`<w:p>${seq('SEQ Compound \\r7', '7')}</w:p><w:p>${seq('SEQ Compound \\* ARABIC', '8')}</w:p>`, PG));
+    expect(seqs(doc)).toEqual(['7', '8']);
+  });
+
+  it('shows the number of one that starts again with no result in the file, not a blank', () => {
+    const back = readRtf(bytes(rtf(`\\pard Compound ${rtfField('SEQ Compound \\\\r 7', '')}\\par\\pard Compound ${rtfField('SEQ Compound \\\\* ARABIC', '8')}\\par`))).doc;
+    expect(seqs(back)).toEqual(['7', '8']);
+  });
+
+  it('counts on from one that starts again at a heading in ordinal numbers (\\s with \\* Ordinal: 1st)', () => {
+    const back = readRtf(bytes(rtf(`\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '1')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '2')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\s 1 \\\\* Ordinal', '1st')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '2')}\\par`))).doc;
+    expect(seqs(back)).toEqual(['1', '2', '1st', '2']);
+  });
+
   it('keeps the zeros of a numeric picture in an RTF file (\\# "000")', () => {
     const back = readRtf(bytes(rtf(`\\pard Compound ${rtfField('SEQ Compound \\\\# "000"', '001')}\\par`))).doc;
     expect(documentPlainText(back)).toContain('Compound 001');

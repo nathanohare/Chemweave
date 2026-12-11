@@ -9,7 +9,7 @@ import type { Range } from './refs';
 import { inRange } from './refs';
 import type { Value } from './values';
 import { isError } from './values';
-import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY } from './chart';
+import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY, chartData } from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
 /** Where a tile's rows come from: a table by name (it grows with the table), or a block of cells with a header row. */
@@ -317,6 +317,16 @@ export function aggregate(agg: Aggregate, vals: Value[]): Value {
       return Math.sqrt(nums.reduce((a, b) => a + (b - mean) ** 2, 0) / (nums.length - 1));
     }
   }
+}
+
+/**
+ * What a chart tile shows: its chart's data with the rows `rowsOut` leaves out taken away (the
+ * slicers' and the other charts' picks, tileMask) and rows of the same label combined as the tile
+ * groups them. The tile on the dashboard, its pictures (Copy, Save as Picture) and its settings
+ * panel all read it from here.
+ */
+export function tileChartData(wb: Workbook, chart: Chart, group: Aggregate | undefined, rowsOut: Map<Sheet, Set<number>>): SeriesData[] {
+  return groupSeries(chartData(wb, wb.sheet, chart, rowsOut), chart.kind, group);
 }
 
 /**
