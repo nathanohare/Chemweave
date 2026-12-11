@@ -110,7 +110,7 @@ export function isSolventHeading(label: unknown): boolean {
 export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
 /** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
  *  plain name that also names an impurity (acetone, toluene, THF). */
-const looksDeuterated = (v: string) => /cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
+export const looksDeuterated = (v: string) => /cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
 
 /**
  * The best column headed Solvent or Medium among `ok` ones: one whose cells name NMR solvents

@@ -317,6 +317,17 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
         ],
       },
       {
+        id: 'user-observed-unlisted',
+        title: 'Unlisted Observed Table',
+        about: '',
+        sources: [],
+        columns: [{ key: 's', label: 'Solvent' }, { key: 'o', label: '1H observed', shift: '1H' }, { key: 'l', label: '1H literature', shift: '1H' }],
+        rows: [
+          { s: 'CD3NO2', o: '1.00', l: '1.01' },
+          { s: 'CD3COOD', o: '2.00', l: '2.01' },
+        ],
+      },
+      {
         id: 'user-matrix-unknown',
         title: 'Unknown Matrix Table',
         about: '',
@@ -375,6 +386,10 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     openTab('Observed Table');
     expect(nmrSelect()?.value).toBe('CDCl3');
     expect(rowCount()).toBe(1);
+
+    // (outside round 2: a Solvent column of deuterated solvents not listed still filters)
+    openTab('Unlisted Observed Table');
+    expect(nmrSelect()).not.toBeNull();
 
     openTab('Unknown Matrix Table');
     expect(nmrSelect()).toBeNull();

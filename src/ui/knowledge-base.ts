@@ -13,7 +13,7 @@ import { addCloseX } from './window-x';
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
-import { bestSolventHeading, isNmrSolventName, isSolventHeading, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
+import { bestSolventHeading, isNmrSolventName, isSolventHeading, looksDeuterated, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
@@ -115,7 +115,10 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   // (a first column of NMR solvents is a row per solvent: its shift columns are impurities, "13C
   // C5D5N" pyridine's, even when they name solvents; the rows are read only under a Solvent heading)
   const first = t.columns[0];
-  const firstNamesSolvents = !!first && isSolventHeading(first.label) && t.rows.some((r) => isNmrSolventName(r?.[first.key]));
+  // (or one whose names all say they are deuterated, CD3NO2 and other solvents not listed)
+  const firstCells = () => t.rows.map((r) => r?.[first.key]).filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+  const firstNamesSolvents = !!first && isSolventHeading(first.label)
+    && (t.rows.some((r) => isNmrSolventName(r?.[first.key])) || ((cs) => cs.length > 0 && cs.every(looksDeuterated))(firstCells()));
   const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
   // (the best such column, so a later Medium column never overrides an earlier Solvent one)
