@@ -8,7 +8,8 @@ import { Deck, defaultMaster, layoutDef } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { blankRef } from '../src/document/references';
-import { otherVersionOfDeck, otherVersionOfFile } from '../src/deck/other-version';
+// Loaded inside the tests, so this file also runs on the code before the helpers existed.
+const helpers = () => import('../src/deck/other-version');
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const opts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
@@ -28,7 +29,7 @@ describe('the other version in Compare Presentations', () => {
   it('read from a PowerPoint file, keeps its references and sections, and Accept brings the reference in', async () => {
     const d = cited();
     const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((s, i) => ({ layout: s.layout, doc: d.docOf(i), notes: s.notes, refs: s.refs })), sections: d.sectionCounts(), settings: d.settings }, opts);
-    const theirs = otherVersionOfFile(readPptx(bytes));
+    const theirs = (await helpers()).otherVersionOfFile(readPptx(bytes));
     expect(theirs.settings.refs?.list.map((r) => r.id)).toEqual(['r-a']);
     expect(theirs.sectionCounts()?.map((s) => s.name)).toEqual(['Intro', 'Results']);
     const mine = Deck.blank(new Doc());
@@ -37,8 +38,8 @@ describe('the other version in Compare Presentations', () => {
     expect(mine.settings.refs?.list.map((r) => r.id)).toEqual(['r-a']);
   });
 
-  it('from another open deck, keeps its references and sections', () => {
-    const theirs = otherVersionOfDeck(cited());
+  it('from another open deck, keeps its references and sections', async () => {
+    const theirs = (await helpers()).otherVersionOfDeck(cited());
     expect(theirs.settings.refs?.list.map((r) => r.id)).toEqual(['r-a']);
     expect(theirs.sectionCounts()?.map((s) => s.name)).toEqual(['Intro', 'Results']);
     expect(theirs.copySlides([1]).refs?.map((r) => r.id)).toEqual(['r-a']);
