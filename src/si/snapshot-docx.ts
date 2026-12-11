@@ -328,7 +328,7 @@ export class SnapshotKeeper {
       const gen = s.gen;
       s.runningGen = gen;
       const notes: string[] = [];
-      const got = await writeSnapshotDocx(p, { compileHost: (q) => this.keeping(this.host.compileHost(q)), docx: (d, q) => this.host.docx(d, q, notes) }, s.known);
+      const got = await writeSnapshotDocx(p, { compileHost: (q) => this.keeping(this.host.compileHost(q)), docx: (d, q, n) => this.host.docx(d, q, n) }, s.known, notes);
       if (got === 'theirs') {
         out = 'theirs';
         if (!s.said || why === 'manual') this.host.flash(`“${snapshotDocxName(p.title)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
