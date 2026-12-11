@@ -7,6 +7,7 @@
 import { templateById } from './templates';
 import { ligandByAbbr } from './ligands';
 import { elementNumber, hasImplicitH, lowestValence } from './elements';
+import { DONOR_ELEMENTS } from './labels';
 
 /** Ligand abbreviations with a template, by the label written on the drawing. */
 // (no prototype: a label such as "constructor" names no template)
@@ -67,9 +68,6 @@ export function givesLonePair(z: number, charge: number, sum: number, x: number)
   return !charge && low !== undefined && sum <= low + 1e-6 && (!x || !hasImplicitH(z) || sum >= low - 1e-6);
 }
 
-/** The elements whose atoms give a lone pair in the ligands drawn here: N, O, P, S, As, Se, Sb, Te. */
-const DONORS = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
-
 /**
  * The atoms of a ligand (`n` atoms, joined as `adj`, not through the metal) that give its metal the
  * rest of its lone pairs, besides `first`, bonded already: one for each other atom its drawing bonds
@@ -78,11 +76,14 @@ const DONORS = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
  * second N of bipyrimidine that closes a five-membered ring, never one across the ring; never a
  * Xantphos ether O, which its drawing doesn't bond). Atoms equally placed are taken in order. Null
  * when the drawing's donors can't all be found so, or one is no lone-pair donor (a PCP pincer's aryl
- * C), or the ligand is bonded side-on: then it stays bonded by `first` alone.
+ * C), or the ligand is bonded side-on, or the search runs past its bound: then it stays bonded by
+ * `first` alone.
  */
 export function moreDonors(how: LigandBonding, adj: readonly number[][], first: number, z: (i: number) => number, can: (i: number) => boolean): number[] | null {
-  if (how.pi || how.donors.length < 2 || how.donors.some((e) => !DONORS.has(e))) return null;
+  if (how.pi || how.donors.length < 2 || how.donors.some((e) => !DONOR_ELEMENTS.has(e))) return null;
   const far = new Map<number, number[]>();
+  // (a bounded search: a ligand's donors are a few, but a hand-made group could hold many equally placed)
+  let steps = 0;
   const apart = (i: number, j: number) => { let d = far.get(i); if (!d) far.set(i, d = distances(adj, i)); return d[j]; };
   for (let k = 0; k < how.donors.length; k++) {
     if (how.donors[k] !== z(first)) continue;
@@ -92,6 +93,7 @@ export function moreDonors(how: LigandBonding, adj: readonly number[][], first: 
     const used = new Set([first]);
     const place = (r: number): boolean => {
       if (r === rest.length) return true;
+      if (++steps > 20_000) return false;
       const want = rest[r];
       for (let i = 0; i < adj.length; i++) {
         if (used.has(i) || z(i) !== how.donors[want] || !can(i)) continue;
