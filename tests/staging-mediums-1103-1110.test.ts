@@ -103,3 +103,26 @@ describe('Hide and Lock ▸ a figure with structures drawn in it', () => {
     expect(held.hidden.atoms?.size ?? 0).toBe(0);
   });
 });
+
+describe('Labels ▸ a dative bond and a charged group read from a file', () => {
+  it('the tooltip of PPh3 on a dative bond to a metal gives PPh3 its own formula, with no extra hydrogen', async () => {
+    const { labelTip, labelTipBonds } = await import('../src/chem/label-tip');
+    // triphenylphosphine, C18H15P (PubChem CID 11776)
+    const doc = new Doc();
+    const p = doc.edit('d', () => {
+      const pd = doc.addAtom(0, 0, 46);
+      const p = doc.addAtom(15, 0, 15, { label: 'PPh3' });
+      doc.addBond(p.id, pd.id, 1, 'dative');
+      return doc.atoms.get(p.id)!;
+    });
+    expect(labelTip('PPh3', labelTipBonds(doc, p))!.formula).toBe('C18H15P');
+  });
+  it('a label with its own charged group, BF4− as a file keeps it, is charged once', async () => {
+    const { groupGraph } = await import('../src/chem/group-smiles');
+    // tetrafluoroborate, BF4−, charge −1 (PubChem CID 26255)
+    const doc = new Doc();
+    const id = doc.edit('d', () => doc.addAtom(0, 0, 5, { label: 'BF4', group: '[B-](F)(F)(F)F', charge: -1 }).id);
+    const g = groupGraph(doc, new Set([id]), id)!;
+    expect(g.atoms.reduce((q, a) => q + (a.charge ?? 0), 0)).toBe(-1);
+  });
+});
