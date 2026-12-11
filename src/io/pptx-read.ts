@@ -42,7 +42,7 @@ import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
 import { readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
-import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
+import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, type FillContext } from './pptx-background';
@@ -1166,6 +1166,26 @@ class Reader {
     // PowerPoint. A slide saved here with its own text not showing keeps that text in a tag)
     if (ftrText !== null && ftrText.trim() !== m.footer.trim()) own.footerText = ftrText.trim() ? ftrText : '';
     else if (ftrText === null && typeof tags[TAG.slideFooterText] === 'string') own.footerText = tags[TAG.slideFooterText];
+    // a date of its own: another form of today's date, or fixed text other than the master's (Header & Footer > Apply; #965)
+    const dt = kids(s.tree, 'sp').find((sp) => phOf(sp)?.type === 'dt');
+    if (dt) {
+      const fld = dt.getElementsByTagNameNS(NS.a, 'fld')[0];
+      if (fld) {
+        const f = safeDateFormat(fld.getAttribute('type') ?? undefined);
+        if (m.dateFixed?.trim()) own.dateFixed = '';
+        if (f !== (m.dateFormat ?? 'datetime1')) own.dateFormat = f;
+      } else {
+        const t = this.plain(dt).trim();
+        if (t && t !== (m.dateFixed?.trim() ?? '')) own.dateFixed = t;
+      }
+    } else if (typeof tags[TAG.slideDate] === 'string') {
+      // (one not showing, saved here)
+      try {
+        const v = JSON.parse(tags[TAG.slideDate]) as { dateFormat?: unknown; dateFixed?: unknown };
+        if (typeof v.dateFormat === 'string') own.dateFormat = safeDateFormat(v.dateFormat);
+        if (typeof v.dateFixed === 'string') own.dateFixed = v.dateFixed;
+      } catch { /* none */ }
+    }
     const hf = Object.keys(own).length ? own : undefined;
     // a canvas slide saved here
     const canvas = readCanvasTag(tags[TAG.canvas]);
@@ -2386,18 +2406,20 @@ class Reader {
     }
     // a straight one moved in PowerPoint goes where it is now
     const box = boxOf(kid(kid(el, 'spPr'), 'xfrm'), t);
+    // (turned in PowerPoint: about its box's middle, as ECMA-376 Part 1, 20.1.7.6 xfrm has it; #968)
+    const turned = (p: Vec): Vec => (box && box.rot ? turnAbout(p, { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, box.rot) : p);
     if (box && a.sweep && !a.elbow) {
-      // a curved one: its ends go where the curve's box now is
+      // a curved one: its ends go where the curve's box now is (flipped there too)
       const was = pointsBox(arrowPoints(a, 32));
-      const at = (p: { x: number; y: number }) => ({
-        x: box.x1 + (was.x2 > was.x1 ? ((p.x - was.x1) / (was.x2 - was.x1)) * (box.x2 - box.x1) : 0),
-        y: box.y1 + (was.y2 > was.y1 ? ((p.y - was.y1) / (was.y2 - was.y1)) * (box.y2 - box.y1) : 0),
-      });
+      const at = (p: { x: number; y: number }) => {
+        const u = was.x2 > was.x1 ? (p.x - was.x1) / (was.x2 - was.x1) : 0, v = was.y2 > was.y1 ? (p.y - was.y1) / (was.y2 - was.y1) : 0;
+        return turned({ x: box.x1 + (box.flipH ? 1 - u : u) * (box.x2 - box.x1), y: box.y1 + (box.flipV ? 1 - v : v) * (box.y2 - box.y1) });
+      };
       arrow.tail = at(a.tail);
       arrow.head = at(a.head);
     } else if (box && !a.elbow) {
-      arrow.tail = { x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 };
-      arrow.head = { x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 };
+      arrow.tail = turned({ x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 });
+      arrow.head = turned({ x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 });
     } else if (box && a.elbow) {
       // an elbow moved, resized, flipped or turned in PowerPoint: its ends taken through the
       // change of its frame from the frame as written (pptx-write's connector: a bent connector's,

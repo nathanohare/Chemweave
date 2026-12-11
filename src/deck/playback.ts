@@ -7,7 +7,7 @@
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
 import { Doc, applyBase, captionBase, type Caption, type Media, type Shape } from '../model';
-import { playWindow, volumeAt } from './media';
+import { playableUrl, playWindow, volumeAt } from './media';
 import { layoutText, PPT_SINGLE } from '../text/layout';
 import { measureText } from '../render/renderer';
 import { linkAtPoint } from '../links';
@@ -1041,9 +1041,9 @@ export class Player {
     this.videos(false, changing);
   }
 
-  private vids = new Map<number, { el: HTMLMediaElement; media: Media; tick: number }>();
+  private vids = new Map<number, { el: HTMLMediaElement; media: Media; tick: number; release: () => void }>();
   /** Sounds playing on from slides before (Play Across Slides). */
-  private carried: { el: HTMLMediaElement; media: Media; tick: number }[] = [];
+  private carried: { el: HTMLMediaElement; media: Media; tick: number; release: () => void }[] = [];
   private hush = false;
   /**
    * Media on the slides play without sound (presenter view: the audience's window has it). Set
@@ -1095,7 +1095,9 @@ export class Player {
         if (el instanceof HTMLVideoElement) el.playsInline = true;
         el.muted = this.quiet || !!m.mute;
         el.preload = 'auto';
-        el.src = m.src;
+        // (a file kept in the drawing as a data: URL plays from a blob: URL, let go when the element is: see playableUrl)
+        const { url, done: release } = playableUrl(m.src);
+        el.src = url;
         el.style.position = 'absolute';
         el.style.pointerEvents = 'none';
         el.style.objectFit = 'fill';
@@ -1123,7 +1125,7 @@ export class Player {
           if (m.rewind) el.currentTime = win().start;
           this.fullScreen(v!, false);
         });
-        v = { el, media: m, tick };
+        v = { el, media: m, tick, release };
         this.vids.set(s.id, v);
         if (m.start !== 'click') this.play(v);
       }
@@ -1161,10 +1163,11 @@ export class Player {
     if (s) this.place(v.el, s);
   }
 
-  private drop(v: { el: HTMLMediaElement; tick: number }): void {
+  private drop(v: { el: HTMLMediaElement; tick: number; release: () => void }): void {
     clearInterval(v.tick);
     v.el.pause();
     v.el.remove();
+    v.release();
   }
 
   /** A click in the show on a video or a sound's icon starts or pauses it; false when there is none there. */

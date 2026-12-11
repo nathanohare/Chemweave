@@ -667,6 +667,16 @@ export interface SlideHF {
   number?: boolean; footer?: boolean; date?: boolean;
   /** Footer text typed for this slide alone (Apply, or a slide's own footer in PowerPoint), in place of the master's. */
   footerText?: string;
+  /** The form of today's date picked for this slide alone (Apply, or a slide's own date field in PowerPoint), in place of the master's. */
+  dateFormat?: DateFormat;
+  /** Fixed date text typed for this slide alone, in place of the master's ('': today's date, though the master's is fixed). */
+  dateFixed?: string;
+}
+
+/** The date a slide shows when it shows one: its own form or fixed text (Apply), else the master's (for dateText). */
+export function slideDate(m: Pick<Master, 'dateFixed' | 'dateFormat'>, hf?: SlideHF): Pick<Master, 'dateFixed' | 'dateFormat'> {
+  const fixed = hf?.dateFixed ?? m.dateFixed, format = hf?.dateFormat ?? m.dateFormat;
+  return { ...(fixed !== undefined ? { dateFixed: fixed } : {}), ...(format !== undefined ? { dateFormat: format } : {}) };
 }
 
 /**
@@ -2625,8 +2635,11 @@ export class Deck {
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
     // Apply: the footer text typed goes on the picked slides alone, as PowerPoint does; the master's
     // stays as it was for the rest (coordinators #234). Apply to All: the master's for every slide.
-    const master: Master = picked ? { ...m, footer: beforeMaster.footer } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
+    // (so do the date's form and fixed text: #965)
+    const master: Master = picked ? { ...m, footer: beforeMaster.footer, dateFormat: beforeMaster.dateFormat, dateFixed: beforeMaster.dateFixed } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
+    if (master.dateFormat === undefined) delete master.dateFormat;
+    if (master.dateFixed === undefined) delete master.dateFixed;
     // Apply: the other slides go on showing what they showed, though the master's settings changed
     const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
     const kept = (s: Slide, k: number): SlideHF | undefined => {
@@ -2641,6 +2654,8 @@ export class Deck {
     const own = (s: Slide): SlideHF => {
       const hf: SlideHF = { ...show };
       if (m.footer !== master.footer) hf.footerText = m.footer;
+      if ((m.dateFixed?.trim() ?? '') !== (master.dateFixed?.trim() ?? '')) hf.dateFixed = m.dateFixed?.trim() ?? '';
+      if (m.dateFormat && m.dateFormat !== (master.dateFormat ?? 'datetime1')) hf.dateFormat = m.dateFormat;
       if (titleLook(m, s.layout)) {
         if (show.number && !m.numberTitleSlides) delete hf.number;
         if (show.footer && m.footerOffTitle) delete hf.footer;

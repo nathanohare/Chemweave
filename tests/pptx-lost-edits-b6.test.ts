@@ -155,6 +155,48 @@ describe('an elbow connector moved in PowerPoint', () => {
   });
 });
 
+describe('a straight or curved connector turned in PowerPoint (#968)', () => {
+  // (a line drawn in PowerPoint, written back as a connector)
+  const STRAIGHT: Omit<Arrow, 'id'> = { ...ELBOW, elbow: false, ppt: true, tail: { x: 100, y: 200 }, head: { x: 300, y: 260 } };
+
+  it('comes back turned about its box\'s middle (straight)', async () => {
+    const d = new Doc();
+    d.bulk(() => { d.addArrow({ ...STRAIGHT }); });
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Straight Arrow Connector ', (el) => el.replace('<a:xfrm>', '<a:xfrm rot="5400000">'));
+    });
+    // a quarter turn clockwise (y down) about the box's middle (200, 230), ECMA-376 Part 1, 20.1.7.6:
+    // (100, 200) is (-100, -30) from it and goes to (30, -100); (300, 260) is (100, 30) and goes to (-30, 100)
+    const r = readPptx(file).slides[0].contents.arrows[0];
+    expect(r.tail.x).toBeCloseTo(230, 1);
+    expect(r.tail.y).toBeCloseTo(130, 1);
+    expect(r.head.x).toBeCloseTo(170, 1);
+    expect(r.head.y).toBeCloseTo(330, 1);
+  });
+
+  it('comes back turned about its box\'s middle (curved)', async () => {
+    const d = new Doc();
+    // (a curve is written as a connector when an end is stuck to a shape: its other end is the one to follow)
+    d.bulk(() => {
+      const box = d.addShape({ kind: 'geo', geo: 'rect', x1: 40, y1: 180, x2: 100, y2: 220 });
+      d.addArrow({ ...STRAIGHT, ppt: false, sweep: 60, from: { shape: box.id, port: 1 } });
+    });
+    const unturned = readPptx(await save(d)).slides[0].contents.arrows[0];
+    let mid = { x: 0, y: 0 };
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Curved Arrow ', (el) => {
+        const off = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(el)!;
+        mid = { x: (Number(off[1]) + Number(off[3]) / 2) / 12700, y: (Number(off[2]) + Number(off[4]) / 2) / 12700 };
+        return el.replace('<a:xfrm>', '<a:xfrm rot="10800000">');
+      });
+    });
+    // a half turn about the box's middle takes each end to the far side of it
+    const r = readPptx(file).slides[0].contents.arrows[0];
+    expect(r.head.x).toBeCloseTo(2 * mid.x - unturned.head.x, 1);
+    expect(r.head.y).toBeCloseTo(2 * mid.y - unturned.head.y, 1);
+  });
+});
+
 describe('text realigned in a shape in PowerPoint', () => {
   it('is aligned as PowerPoint has it', async () => {
     const d = new Doc();

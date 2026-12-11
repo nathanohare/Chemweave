@@ -17,7 +17,7 @@ import { pctToSlider, sliderToPct } from './ui/zoom-slider';
 import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing } from './ui/info-tip';
 import { focusedTab, canvasFocused } from './ui/focus-tab';
 import { boxLendsTab } from './ui/drawing-box';
-import { showSlideViewButtons } from './ui/slide-view-buttons';
+import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
 import { answeredWithError } from './web-error';
 import { SI_FOLDER_IN_BROWSER, SI_NO_SAVE_WHY } from './si/messages';
 import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
@@ -9862,7 +9862,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
   void loadShows().then((s) => (notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts)), (err: unknown) => {
-    editor.paused = false;
+    editor.paused = editorPausedAfterShow({ view: slideViewNow(), mode: ws.active.mode, drawing: !!cellEdit || splitDrawing });
     void showError(`The slide show could not be loaded: ${String(err)}`);
   });
 }
@@ -9943,7 +9943,8 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   };
 
   presenter.onEnd = presenterView.onEnd = (i, shown) => {
-    editor.paused = false;
+    // (Slide Sorter and Notes Page keep the slide's keys off: they cover it)
+    editor.paused = editorPausedAfterShow({ view: slideViewNow(), mode: ws.active.mode, drawing: !!cellEdit || splitDrawing });
     // carry on editing the slide the show ended on (when its presentation is still the one showing)
     const d = shown?.deck;
     const k = shown ? bySlideNow(shown, new Map([[i, i]])).keys().next().value : undefined;
