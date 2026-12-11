@@ -202,7 +202,7 @@ export const KEYS: [string, RegExp][] = [
   ['hrms', rx('\\b(?:HRMS|HR-?MS|HR\\s?-?(?:ESI|EI|APCI|CI|FAB|MALDI)\\s?-?(?:TOF\\s?-?)?MS|(?:ESI|EI|APCI)-?HRMS)\\b')],
   ['ir', rx('\\b(?:FT-?)?IR\\b(?=\\s*[(:ν=]|\\s*\\(|\\s+\\d|\\s*ν)')],
   ['rf', rx('\\bR\\s?f\\b(?=\\s*[=:(]|\\s+\\d|\\s*\\()')],
-  ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(]|\\s+\\d|\\s*[–-])', '', notFollowing(WORD_POINT))],
+  ['mp', rx('(?:m\\.\\s?p\\.|mp|Mp|M\\.p\\.|[Mm]elting\\s+point)(?=\\s*[=:(]|\\s+\\d|\\s*[–−-])', '', notFollowing(WORD_POINT))],
   ['rotation', rx('\\[\\s*[αa]\\s*\\]')],
   ['ea', rx('\\b(?:Anal\\.|Elemental\\s+analysis|Anal\\s+[Cc]alcd)')],
   ['ee', rx('\\b[Ee]nantiomeric\\s+(?:[Ee]xcess|[Rr]atio)\\b|\\b(?:HPLC|SFC|chiral\\s+GC|GC)\\b(?=\\s*[(:]|\\s+analysis)|\\d+(?:\\.\\d+)?\\s*%\\s*ee\\b|\\b(?:ee|er|e\\.r\\.)\\s*[=:]', '',
@@ -552,7 +552,7 @@ export function parseYield(text: string): [Values, string, boolean] {
 export function parseMp(text: string): Values {
   // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
   // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
-  const m = search(rx('(?P<s1>[-−–]\\s?)?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–])?\\s*(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
+  const m = search(rx('(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
   if (!m) return {};
   const minus = (sign: string | null | undefined) => (sign ? '−' : '');
   const value: Values = { value: minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
@@ -803,7 +803,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     let f: string;
     // (electron ionization with no adduct printed gives the radical cation, M⁺•: an empty adduct would be read as
     // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)
-    if (!value.adduct && /^\s*EI(?![a-z])/i.test(value.ionization ?? '') && !/^\s*EI\s*[-−]/i.test(value.ionization ?? '')) value.adduct = '[M]+•';
+    // (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI or negative-ion "EI−")
+    const ion = value.ionization ?? '';
+    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion) && !/(?:^|[^A-Za-z])EI\s*[-−](?![A-Za-z])/.test(ion)) value.adduct = '[M]+•';
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

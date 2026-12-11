@@ -1202,10 +1202,15 @@ export function readXlsx(content: Uint8Array): ReportData {
     else if (d && !d.mz.length && d.calculated.length) calcOnly ??= d;
   }
   if (best) return best;
-  // (a table of calculated values only, under its header, gives no found m/z: read again as running text,
-  // its lone header would not count as one and the calculated value would be taken for a found one)
-  if (calcOnly) return calcOnly;
-  return parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
+  const prose = parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
+  // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
+  // lone header would not count as one, so the calculated value would be taken for a found one: the table
+  // is kept unless the text, a label beside a value or another sheet, gives a found m/z that is not calculated)
+  if (!calcOnly) return prose;
+  const isCalc = (v: number) => calcOnly.calculated.some((c) => Math.abs(c - v) < 5e-5);
+  const keep = prose.mz.map((v, i) => (isCalc(v) ? -1 : i)).filter((i) => i >= 0);
+  if (!keep.length) return calcOnly;
+  return { ...prose, mz: keep.map((i) => prose.mz[i]), intensity: keep.map((i) => prose.intensity[i] ?? NaN), calculated: [...new Set([...prose.calculated, ...calcOnly.calculated])] };
 }
 
 // ---------------------------------------------------------------- picking the found m/z

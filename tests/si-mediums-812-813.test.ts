@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Medium findings from coordination batches #812 and #813 (SI Project).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { zipSync, strToU8 } from 'fflate';
 import * as I from '../src/si/si-import';
@@ -25,6 +25,15 @@ describe('Import SI', () => {
     expect(I.parseMp('120-122 °C').value).toBe('120–122');
   });
 
+  it('never reads a dash after the mp label as a minus sign', () => {
+    const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
+    const mp = (t: string) => (I.parseCompound('1', 'aspirin', [para(t)]).values as Record<string, Record<string, string>>).mp?.value;
+    expect(mp('mp – 120-122 °C.')).toBe('120–122');
+    expect(mp('mp - 85 °C.')).toBe('85');
+    expect(mp('mp −20 °C.')).toBe('−20');
+    expect(mp('mp: -20 to -15 °C.')).toBe('−20–−15');
+  });
+
   it('keeps a yield written as less than a value', () => {
     expect(I.parseYield('colorless oil (3 mg, <5%)')[0].percent).toBe('<5');
     expect(I.parseYield('colorless oil (3 mg, ≤5%)')[0].percent).toBe('≤5');
@@ -34,6 +43,9 @@ describe('Import SI', () => {
     const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
     const c = I.parseCompound('1', 'methyl benzoate', [para('HRMS (EI) calcd for C8H8O2 136.0524, found 136.0520.')]);
     expect((c.values as Record<string, Record<string, string>>).hrms.adduct).toBe('[M]+•');
+    const adduct = (ion: string) => (I.parseCompound('1', 'methyl benzoate', [para(`HRMS (${ion}) calcd for C8H8O2 136.0524, found 136.0520.`)]).values as Record<string, Record<string, string>>).hrms.adduct;
+    for (const ion of ['EI+', 'EI-TOF', 'GC-EI', 'EIMS', '70 eV, EI']) expect(adduct(ion), ion).toBe('[M]+•');
+    for (const ion of ['ESI', 'EI−', 'EI-']) expect(adduct(ion), ion).not.toBe('[M]+•');
   });
 
   it('counts the charge of an abbreviation drawn as one label (BF₄⁻), kept on the atoms inside it', () => {
@@ -50,6 +62,8 @@ describe('Import SI', () => {
 });
 
 describe('SI adducts', () => {
+  // formulas (PubChem): methanol CH4O, acetonitrile C2H3N, dimethyl sulfoxide C2H6OS, formic acid CH2O2,
+  // trifluoroacetate (the TFA counter-ion, CF3CO2−) C2F3O2
   it('reads the solvent abbreviations the Analysis panel reads (MeOH, MeCN, ACN, DMSO, FA)', () => {
     const delta = (a: string) => Object.fromEntries(parseAdduct(a).delta);
     expect(delta('[M+MeOH+H]+')).toEqual({ C: 1, H: 5, O: 1 });
@@ -63,14 +77,26 @@ describe('SI adducts', () => {
 });
 
 describe('HRMS report files', () => {
+  // 137.0597 = [M+H]+ of methyl benzoate, C8H9O2+, from the monoisotopic masses of AME2020 (Wang et al.,
+  // Chin. Phys. C 2021, 45, 030003: 1H 1.007825, 12C 12.000000, 16O 15.994915) less one electron (0.000549)
   it('a table of calculated values only gives no found m/z (CSV and Excel alike)', async () => {
-    const csv = readTableText('Ion,Calculated m/z\n[M+H]+,137.0603\n');
+    const csv = readTableText('Ion,Calculated m/z\n[M+H]+,137.0597\n');
     expect(csv.mz).toEqual([]);
-    expect(csv.calculated).toEqual([137.0603]);
-    const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Calculated m/z</t></is></c></row><row r="2"><c r="A2"><v>137.0603</v></c></row></sheetData></worksheet>';
+    expect(csv.calculated).toEqual([137.0597]);
+    const sheet = '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Calculated m/z</t></is></c></row><row r="2"><c r="A2"><v>137.0597</v></c></row></sheetData></worksheet>';
     const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': strToU8(sheet) });
     const d = await readReport(xlsx, 'calc.xlsx');
     expect(d.mz).toEqual([]);
+  });
+
+  it('still reads a found m/z written beside its label when another sheet holds only calculated values', async () => {
+    const text = (r: string, t: string) => `<c r="${r}" t="inlineStr"><is><t>${t}</t></is></c>`;
+    const calc = `<worksheet><sheetData><row r="1">${text('A1', 'Calculated m/z')}</row><row r="2"><c r="A2"><v>137.0597</v></c></row></sheetData></worksheet>`;
+    const found = `<worksheet><sheetData><row r="1">${text('A1', 'Found m/z:')}<c r="B1"><v>137.0594</v></c></row></sheetData></worksheet>`;
+    const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': strToU8(calc), 'xl/worksheets/sheet2.xml': strToU8(found) });
+    const d = await readReport(xlsx, 'calc.xlsx');
+    expect(d.mz).toContain(137.0594);
+    expect(d.mz).not.toContain(137.0597);
   });
 
   it('reads a turned (landscape) PDF page as it is shown', () => {
@@ -83,6 +109,26 @@ describe('HRMS report files', () => {
     const src = readFileSync('src/si/ms-read.ts', 'utf8');
     const at = src.indexOf('export async function readPdf(');
     expect(src.slice(at, src.indexOf('\n}\n', at))).toMatch(/shownPage\(page,/);
+  });
+
+  it('reads an HRMS report PDF with a turned (landscape) page row by row, as it is shown', async () => {
+    // a page with /Rotate 90: pdf.js's view at scale 1 is [0, 1, 1, 0, 0, 0] and 612 high; text shown
+    // upright on it is set at [0, 1, -1, 0, x, y] in the page's own places (shown x = y, shown top = 612 - x)
+    const piece = (str: string, x: number, y: number) => ({ str, transform: [0, 1, -1, 0, x, y], width: 30, height: 10 });
+    const items = [piece('m/z', 112, 50), piece('found', 112, 150), piece('137.0597', 132, 50), piece('137.0594', 132, 150)];
+    const page = { rotate: 90, view: [0, 0, 612, 792], getViewport: () => ({ transform: [0, 1, 1, 0, 0, 0], height: 612, width: 792 }), getTextContent: async () => ({ items }), cleanup: () => {} };
+    vi.resetModules();
+    vi.doMock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
+      GlobalWorkerOptions: { workerSrc: 'worker.js' },
+      getDocument: () => ({ promise: Promise.resolve({ numPages: 1, getPage: async () => page }), destroy: async () => {} }),
+    }));
+    try {
+      const { pdfText } = await import('../src/render/pdf-page');
+      const lines = (await pdfText(new Uint8Array(4))).split('\n').map((l) => l.trim().split(/\s+/));
+      expect(lines).toEqual([['m/z', 'found'], ['137.0597', '137.0594']]);
+    } finally {
+      vi.doUnmock('pdfjs-dist/legacy/build/pdf.mjs');
+    }
   });
 });
 
@@ -99,19 +145,37 @@ describe('SI Warnings: texts that cite references', () => {
     const p = {
       readFrontText: async (k: string) => (k === 'general' ? '!figure{f-1} \n' : ''),
       ownerFigures: async () => ({ 'f-1': { file: 'a.png', caption: 'See @cite{r-2}.' } }),
-      sections: [{ id: 'x1', type: 'xray', name: 'X-ray', folder: 'x1', items: [], data: { caption: 'Data from @cite{r-1}.' } }],
+      sections: [
+        { id: 'x1', type: 'xray', name: 'X-ray', folder: 'x1', items: [], data: { caption: 'Data from @cite{r-1}.', table_caption: 'After @cite{r-3}.' } },
+        // (a table that is not shown: its caption is not printed, so it cites nothing)
+        { id: 'x2', type: 'xray', name: 'X-ray 2', folder: 'x2', items: [], data: { table: false, table_caption: 'After @cite{r-4}.' } },
+      ],
       generalProcedures: () => [],
       folder: { readText: async () => null },
     } as unknown as SiProject;
     const all = (await otherTexts(p)).map((t) => t.text).join('\n');
     expect(all).toContain('@cite{r-1}');
     expect(all).toContain('@cite{r-2}');
+    expect(all).toContain('@cite{r-3}');
+    expect(all).not.toContain('@cite{r-4}');
   });
 });
 
 describe('Live Preview editing', () => {
   it('typing after the literal asterisk of (1R*) in a compound name lands after it', () => {
     expect(applyToRaw('(1R*)-Sample__A', '(1R*)-Sample__A', 4, 4, ',2S', 'name')).toBe('(1R*,2S)-Sample__A');
+  });
+
+  it('edits a compound name as a name: only an italic asterisk is markup', () => {
+    // (_, ^, }, \ and # print as they are and are typed as they are)
+    expect(applyToRaw('Sample A', 'Sample A', 8, 8, '_x^2}\\#', 'name')).toBe('Sample A_x^2}\\#');
+    // (deleting a literal __ or a stereo asterisk deletes it)
+    expect(applyToRaw('Sample__A', 'Sample__A', 6, 8, '', 'name')).toBe('SampleA');
+    expect(applyToRaw('(1R*)-Sample', '(1R*)-Sample', 3, 4, '', 'name')).toBe('(1R)-Sample');
+    // (in a name with typed italics a typed asterisk is escaped, and emptied italics go)
+    expect(applyToRaw('*tert*-butyl', 'tert-butyl', 10, 10, '*', 'name')).toBe('*tert*-butyl\\*');
+    expect(applyToRaw('*tert*-butyl', 'tert-butyl', 0, 4, '', 'name')).toBe('-butyl');
+    expect(applyToRaw('*tert*-butyl', 'tert-butyl', 0, 4, 'sec', 'name')).toBe('*sec*-butyl');
   });
 
   it('typing into an empty stretch of custom text puts the text in it, not before it', () => {
@@ -124,6 +188,9 @@ describe('NMR panel check', () => {
   it('reads headings with a space after the mass number ("1 H NMR", "13 C NMR")', () => {
     const lists = parsePeakLists('1 H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 2.10 (s, 3H). 13 C NMR (101 MHz) δ 170.1, 20.9.');
     expect(lists.map((l) => [l.nuc, l.peaks.length])).toEqual([['1H', 2], ['13C', 2]]);
+    // (a tab or two spaces, and a decoupling note in braces, spaced too)
+    const more = parsePeakLists('1\tH NMR (400 MHz) δ 7.26 (s, 1H). 13  C {1 H} NMR (101 MHz) δ 170.1, 20.9.');
+    expect(more.map((l) => [l.nuc, l.peaks.length])).toEqual([['1H', 1], ['13C', 2]]);
   });
 });
 
@@ -132,6 +199,9 @@ describe('Spectrum types', () => {
     expect(typeFromText('1D NOESY')).toBe('1H');
     expect(typeFromText('2D NMR')).toBe('2D NMR');
     expect(typeFromText('HSQC')).toBe('2D NMR');
+    // (the first nucleus named wins, and a lowercase 2d is a compound's number)
+    expect(typeFromText('1H NMR of 3, with 2D NMR data in Figure S4')).toBe('1H');
+    expect(typeFromText('2d NMR')).not.toBe('2D NMR');
   });
 });
 
@@ -157,5 +227,16 @@ describe('Assistant changes to an SI project (live link)', () => {
     const paste = src.slice(a, src.indexOf('\n  }\n', a));
     expect(paste.indexOf('const rev = p.revision;')).toBeGreaterThan(0);
     expect(paste.indexOf('p.revision !== rev')).toBeLessThan(paste.indexOf('await this.act('));
+  });
+  it('a pasted, named or drawn structure is not saved into a compound read again meanwhile (Undo)', () => {
+    for (const name of ['private async pasteStructure(', 'private async structureFromName(', 'private editStructure(']) {
+      const a = src.indexOf(name);
+      const body = src.slice(a, src.indexOf('\n  }\n', a));
+      expect(body.indexOf('const rev = p.revision;'), name).toBeGreaterThan(0);
+      expect(body.indexOf('this.sameCompound(p, c, rev'), name).toBeGreaterThan(body.indexOf('const rev = p.revision;'));
+      expect(body.indexOf('this.sameCompound(p, c, rev'), name).toBeLessThan(body.indexOf('this.act('));
+    }
+    const a = src.indexOf('private sameCompound(');
+    expect(src.slice(a, src.indexOf('\n  }\n', a))).toMatch(/p\.revision === rev && p\.compounds\.includes\(c\)/);
   });
 });

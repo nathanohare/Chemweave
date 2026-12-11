@@ -48,10 +48,11 @@ export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, ty
 
 /** The spectrum type a header or title names ('' if none). */
 export function typeFromText(text: string): string {
-  // ("2D NMR" is not a nucleus ²D; "1D NOESY" is a 1-D proton experiment: the file-name guess's list, twoD)
-  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*NMR\b/i.test(text)) return '2D NMR';
+  // ("1D NOESY" is a 1-D proton experiment: the file-name guess's list, twoD)
   const m = NUCLEUS.exec(text);
   if (m) {
+    // (the first nucleus named wins; "2D NMR" read as one is not deuterium but a 2-D spectrum, and "2d NMR" is compound 2d's)
+    if (plainDigits(m.groups!.mass) === '2' && m.groups!.el === 'D' && twoD(text.slice(m.index))) return '2D NMR';
     const nucleus = `${plainDigits(m.groups!.mass)}${m.groups!.el}`;
     return OWN_TYPES.includes(nucleus) ? nucleus : 'Other NMR';
   }

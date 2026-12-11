@@ -52,6 +52,30 @@ function namePlainWithPlaces(name: string): { plain: string; at: number[] } {
   return { plain, at };
 }
 
+/**
+ * A compound name with its stored [ra, rb) replaced by `typed`. A name is markup only for its
+ * italics, so nothing but an asterisk is escaped, and only where it would turn italics on or off;
+ * the italic asterisks in what is taken out stay (an emptied *…* goes).
+ */
+function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
+  const insert = rb <= ra;
+  // (an escaped asterisk is taken out, or typed before, with its backslash)
+  if (raw[ra] === '*' && raw[ra - 1] === '\\') ra--;
+  if (insert) rb = ra;
+  const toggles = typedItalics(raw);
+  const kept = toggles ? raw.slice(ra, rb).replace(/\\\*/g, '').replace(/[^*]/g, '') : '';
+  let put = typed;
+  if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = typed.replace(/\*/g, '\\*');
+  let out = raw.slice(0, ra) + put + kept + raw.slice(rb);
+  // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl")
+  if (toggles && !put) {
+    for (let i = Math.max(0, ra - 1); i <= ra + kept.length && i < out.length - 1;) {
+      if (out[i] === '*' && out[i + 1] === '*' && out[i - 1] !== '\\') { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
+    }
+  }
+  return out;
+}
+
 /** Whether a source's value can hold more than one paragraph (a text kept in its own file). */
 export const manyParagraphs = (src: string): boolean => parseSrc(src)?.path === '@text';
 
@@ -246,6 +270,7 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
     }
   }
   let rb = pb > pa ? map[pb - 1] + 1 : ra;
+  if (markup === 'name') return nameEdit(raw, ra, rb, typed);
   // (a change that would land inside a mention or citation: its printed label was matched to letters of its id)
   if (markup && insideLink(raw, ra, rb)) return null;
   // (an escaped character starts with its backslash: what is typed before it goes before that)

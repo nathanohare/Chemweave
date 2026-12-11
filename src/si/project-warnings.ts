@@ -122,9 +122,9 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       const caps = figureCaptions(t, isObj(s.data.figures) ? s.data.figures : {});
       if (caps) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps });
     }
-    // an X-ray section's own captions, of its picture and of its table (the ones written: not the automatic ones)
+    // an X-ray section's own captions, of its picture and of its table when the table is shown (the ones written: not the automatic ones)
     if (s.type === 'xray') {
-      const caps = [text(s.data.caption), text(s.data.table_caption)].filter((c) => c.trim());
+      const caps = [text(s.data.caption), s.data.table !== false ? text(s.data.table_caption) : ''].filter((c) => c.trim());
       if (caps.length) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ caption`, text: caps.join('\n') });
     }
     if (s.type !== 'data') continue;

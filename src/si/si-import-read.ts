@@ -550,7 +550,7 @@ function mostCommon<K>(counts: Map<K, number>): K | undefined {
 }
 
 
-// (shownPage lives beside pdfSpans, where the HRMS report reader uses it too)
+// (shownPage is shared by the manuscript, SI and HRMS report PDF readers)
 export { shownPage } from './ms-read';
 /** Text pieces into lines: pieces whose baselines are within about half a line of each other make one line. */
 export function toLines(spans: Span[]): Line[] {

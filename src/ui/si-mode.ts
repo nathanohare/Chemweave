@@ -7623,16 +7623,29 @@ export class SiMode {
   private editStructure(c: SiCompound): void {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const rev = p.revision;
     void p.readStructure(c).then((mol) => {
       const contents = mol ? this.host.contentsOf(mol) : null;
       this.host.editStructure(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
-        if (!got) return;
+        if (!got || !this.sameCompound(p, c, rev, 'structure')) return;
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
         void this.act(async () => { await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
       });
     });
+  }
+
+  /**
+   * Whether a compound is still the one a change was started on (its project open and unchanged
+   * since `rev`): a change waiting on the clipboard, a question or a window is refused, said, when
+   * Undo or a change from outside read the project again meanwhile (it would go to a compound no
+   * longer in the project, or over what the reload brought in).
+   */
+  private sameCompound(p: SiProject, c: SiCompound, rev: number, what: string): boolean {
+    if (this.project === p && p.revision === rev && p.compounds.includes(c)) return true;
+    if (this.project === p) this.host.flash(`The SI project changed meanwhile (Undo, or a change from outside). The ${what} was not put in: do it again.`, 7000);
+    return false;
   }
 
   /** The clipboard read (or a paste event's), with a message when it can't be. */
@@ -7757,6 +7770,7 @@ export class SiMode {
   private async pasteStructure(c: SiCompound, e?: ClipboardEvent): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const rev = p.revision;
     const got = await this.clipboard(e);
     if (!got) return;
     let molblock: string | null = null;
@@ -7773,6 +7787,7 @@ export class SiMode {
       const go = await askChoice('Paste Structure', `Replace ${this.idOf(c)}’s structure with the copied structure? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go') return;
     }
+    if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = molblock;
     await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); });
   }
@@ -7794,6 +7809,7 @@ export class SiMode {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
+    const rev = p.revision;
     const got = await this.fromName(`It becomes ${this.idOf(c)}’s structure.`);
     if (!got || this.project !== p) return;
     const m = this.host.molfileOf(got.contents);
@@ -7802,6 +7818,7 @@ export class SiMode {
       const go = await askChoice('Structure from Name', `Replace ${this.idOf(c)}’s structure with this one? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go' || this.project !== p) return;
     }
+    if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = m.molblock;
     let done = false;
     await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
