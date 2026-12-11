@@ -182,6 +182,8 @@ export interface WorkspaceHooks {
   styleSheet?(tab: Tab, style: DocStyle): void;
   /** A tab is about to close (before asking to save it): finish any typing or structure being drawn. */
   closing?(tab: Tab): void;
+  /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
+  typingHeld?(tab: Tab): boolean;
   /** A tab was closed. */
   dropped?(tab: Tab): void;
   /**
@@ -1110,18 +1112,22 @@ export class Workspace {
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
     // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
+    let discarded = false;
     while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(tab))) return false;
-      if (answer === 'discard') { this.hooks.si?.discarded(tab); break; }
+      if (answer === 'discard') { this.hooks.si?.discarded(tab); discarded = true; break; }
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
+      // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
+      else if (tab === this.pane) this.hooks.paneLeave?.(tab);
       if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
     if (!this.tabs.includes(tab)) return true;
+    if (!discarded && tab === this.active && this.heldTyping()) return false;
     this.drop(tab);
     return true;
   }
@@ -1154,6 +1160,13 @@ export class Workspace {
   }
 
   /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
+  /** Whether the tab showing has typing a data validation alert holds (said, and the close waits). */
+  private heldTyping(): boolean {
+    if (!this.hooks.typingHeld?.(this.active)) return false;
+    this.hooks.flash('Answer the data validation alert for the cell being typed in first.');
+    return true;
+  }
+
   async closeAll(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
@@ -1176,12 +1189,16 @@ export class Workspace {
       // closed unsaved with its recovery copy deleted)
       // (what is half done in the tab showing, a freeform or SI text still being typed, counted first)
       this.hooks.closing?.(this.active);
+      // (and the split screen canvas beside it: a caption still being typed there)
+      if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); }
       if (this.active.mode === 'si' && this.hooks.si) await this.hooks.si.flush(this.active);
       this.noteChange(this.active);
       for (let i = discard.length - 1; i >= 0; i--) {
         const t = discard[i];
         if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) discard.splice(i, 1);
       }
+      // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
+      if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
       if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
     }
     for (const t of discard) this.hooks.si?.discarded(t);

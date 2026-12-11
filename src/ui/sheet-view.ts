@@ -2877,6 +2877,11 @@ export class SheetView {
    * cell's data validation rule stays in the cell while its alert asks what to do (`force` puts
    * it in anyway).
    */
+  /** Typing a data validation alert holds out of the cell while it asks (not put in yet). */
+  get typingHeld(): boolean {
+    return this.alerting && !!this.editing;
+  }
+
   commitEdit(dr = 0, dc = 0, allSelected = false, force = false): boolean {
     const e = this.editing;
     const wb = this.wb;

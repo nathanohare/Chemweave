@@ -374,6 +374,11 @@ export class SheetMode {
     if (this.tab?.book) this.view.commitEdit();
   }
 
+  /** Whether typing is still held out of its cell by a data validation alert. */
+  typingHeld(): boolean {
+    return !!this.tab?.book && this.view.typingHeld;
+  }
+
   /** Before another tab shows: finish typing and keep the selection and scroll. */
   leave(): void {
     const t = this.tab;

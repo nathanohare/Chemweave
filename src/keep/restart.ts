@@ -12,7 +12,7 @@ import type { Workspace, Tab } from '../workspace';
 import type { View } from '../render/renderer';
 import type { FileStamp } from './recovery';
 import type { KeepStore } from './store';
-import { getText, putText, keyPart } from './store';
+import { getText, getChecked, putText, keyPart } from './store';
 import { sameStamp } from './shared';
 import { readPath, pathExists, stampOf, baseName, extensionOf, type FileRef } from '../io/files';
 import { samePath } from '../io/same-path';
@@ -250,7 +250,7 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
   }
   // (a copy set aside at a later start joins those set aside before, in the same folder)
   // (a list there that can't be read, or is damaged, is never written over: the copies it names stay listed)
-  const beforeText = await getText(store, `${to}/${LIST}`).catch(() => undefined);
+  const beforeText = await getChecked(store, `${to}/${LIST}`).then((b) => (b ? new TextDecoder().decode(b) : null), () => undefined);
   const before = parseRestart(beforeText ?? null);
   // (one there that couldn't be read or is damaged stays as it is: this list goes beside it, under a name of its own)
   const listKey = beforeText !== null && !before ? `${to}/list-${Date.now()}.json` : `${to}/${LIST}`;
