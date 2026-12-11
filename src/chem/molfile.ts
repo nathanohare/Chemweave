@@ -3,10 +3,10 @@
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isMetalAtom, joinValence, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, negativeChargeSite, valenceOfBonds } from './elements';
-import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, readAsWritten, MiniGraph } from './labels';
+import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
@@ -508,7 +508,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   const endOf = (id: number, b: Bond): number => {
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i) : null;
+    // (a dative bond takes none of the atom's valence, any other its order)
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) ? 0 : joinValence(b)) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
@@ -770,6 +771,25 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const doubles = kekuleDoubles(doc, part, true, kekule);
     if (doubles) for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1);
   }
+  // A metal's single line to a later atom of a label that is full with the label's own bonds and
+  // hydrogens, the N of CH2NH2 on Pt, is that atom's lone pair given (labelJoinAt): a dative bond,
+  // in a file too (a coordination bond there), so the label's first atom and the donor keep their
+  // hydrogens. A metal's bond to any other later atom is that atom's, never its first atom's lone pair.
+  const joinedLater = new Set<number>();
+  for (const id of ids) {
+    const a = doc.atoms.get(id)!;
+    if (!a.label || a.group || isMetalAtom(a)) continue;
+    const mb = metalBonds(id);
+    if (!mb.length) continue;
+    const ext = valenceOfBonds((doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => kekule.get(b.id) ?? b.order));
+    for (const b of mb) {
+      const at = b.a1 === id ? b.beginAttach : b.endAttach;
+      if (!at) continue;
+      const j = labelJoinAt(a.label, ext, at, joinValence(b), true);
+      if (j.gives) dative.add(b.id);
+      if (j.k) joinedLater.add(b.id);
+    }
+  }
   // (pairs given to each metal so far, by the metal's id)
   const took = new Map<number, number>();
   if (!files) for (const id of ids) {
@@ -779,7 +799,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (!mb.length) continue;
     if (a.label) {
       const others = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !mb.includes(b)).reduce((s, b) => s + b.order, 0);
-      if (labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined)) for (const b of mb) dative.add(b.id);
+      // (a label whose first atom gives its lone pair, NH3 or PPh3 on a metal: the bonds that meet that atom)
+      if (labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined)) for (const b of mb) if (!joinedLater.has(b.id)) dative.add(b.id);
       continue;
     }
     // as many as the atom's hydrogens were worked out with stay ordinary (see Doc.valenceSum)

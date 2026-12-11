@@ -4,10 +4,10 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
-import { isMetalAtom, outsideValence } from '../model';
+import { isMetalAtom, joinValence, otherIsMetal, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, labelJoinAt, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
@@ -103,6 +103,54 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   if (isGenericLabel(a.label)) return null;
   const g = labelGraph(a.label, ext);
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
+}
+
+/**
+ * The SMILES Expand Label draws a label with one bond (or none) out from: labelSmiles, except that a
+ * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: O on the
+ * CH2 of CH3CH2, as the molfile writer joins it) is written from that atom, so the bond goes to it. A
+ * label kept with its own group that is the label as written can't be turned round here, so null:
+ * left as it is rather than drawn joined at the wrong atom.
+ */
+export function oneBondSmiles(doc: Doc, a: Atom): string | null {
+  const deg = doc.degree(a.id);
+  const smi = labelSmiles(a, deg);
+  if (!smi || deg !== 1 || !a.label) return smi;
+  const b = doc.bonds.get((doc.adj.get(a.id) ?? [])[0]);
+  if (!b) return smi;
+  const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
+  // (the label read for the valence the bond really gives it, as the writer reads it: none for a
+  // dative bond, or for a metal's line to a later donor atom, so CH2O on a metal at its O is
+  // formaldehyde's C=O)
+  const j = at && !a.group ? labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
+  const own = j?.gives ? 0 : joinValence(b);
+  // (from its first atom, too: a dative CH2O is formaldehyde wherever it joins)
+  const read = own === 0 ? labelSmiles(a, 0) : smi;
+  if (!at || !read) return read;
+  // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
+  const g = atomLabelGraph(a, own);
+  if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
+  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b));
+  if (k === null || k === 0) return read;
+  // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
+  // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
+  if (a.group || a.charge) return null;
+  const lg = labelGraph(a.label, own);
+  if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
+  // (the label's graph with atom k first, so its SMILES starts there)
+  const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
+  const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
+  return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
+}
+
+/** Does a label's one bond give a metal the lone pair of a later atom of it (labelJoinAt), the N of CH2NH2 on Pt? */
+export function oneBondGives(doc: Doc, labelId: number): boolean {
+  const a = doc.atoms.get(labelId);
+  const bonds = doc.adj.get(labelId) ?? [];
+  const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
+  if (!a?.label || a.group || !b || outsideValence(b)) return false;
+  const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
+  return !!at && labelJoinAt(a.label, joinValence(b), at, joinValence(b), otherIsMetal(doc, b, a.id)).gives;
 }
 
 /** The elements whose atoms inside a label get the hydrogens their valence asks for (miniSmiles): B, C, N, O, F, Si, P, S, Cl, Br, I. */
@@ -312,13 +360,13 @@ function passNumbers(doc: Doc, from: Atom, to: number): void {
 /**
  * The SMILES the chemistry engine is asked for to expand a label: with a * where it joins when it
  * hangs by one ordinary bond. One hanging by a dative, ionic, hydrogen or partial bond (a pyridine
- * on a metal) has none: that bond isn't part of the group's valence, and is drawn again as it was
+ * on a metal), or by a metal's line to a later donor atom of it (oneBondGives), has none: that bond isn't part of the group's valence, and is drawn again as it was
  * (review of PR #1074).
  */
 export function expandSmiles(doc: Doc, labelId: number, smiles: string): string {
   const bonds = doc.adj.get(labelId) ?? [];
   const b = bonds.length === 1 ? doc.bonds.get(bonds[0]) : undefined;
-  return (b && !outsideValence(b) ? '*' : '') + smiles;
+  return (b && !outsideValence(b) && !oneBondGives(doc, labelId) ? '*' : '') + smiles;
 }
 
 /**
@@ -333,6 +381,8 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
   const nb = old ? doc.atoms.get(old.a1 === a.id ? old.a2 : old.a1)! : null;
+  // (a metal's line to a later donor atom of the label, the N of CH3CH2NH2: that atom's lone pair)
+  const gives = oneBondGives(doc, labelId);
   const dummy = raw.atoms.findIndex((x) => isDummy(x.sym));
   const first = dummy >= 0 ? raw.bonds.find((b) => b[0] === dummy || b[1] === dummy) : undefined;
   const f = first ? (first[0] === dummy ? first[1] : first[0]) : 0;
@@ -420,7 +470,15 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // in-place expansion below keeps them on the atom it keeps)
     passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);
     doc.removeAtom(a.id);
-    if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
+    // (a lone pair given, drawn as the dative arrow from the donor it is, so the drawn N or O keeps
+    // the hydrogens the label gave it: a plain line from a drawn N to a metal is the N's own bond)
+    if (gives) {
+      // (the label's characters are gone with it: no attach character on the new bond)
+      const { beginAttach: _b, endAttach: _e, ...plain } = rest;
+      void _b; void _e;
+      doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
+    }
+    else if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
     else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
     // A chelate's label on a metal over a group other than the one its name stands for, with the
     // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor atoms,
@@ -506,8 +564,8 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   if (!a.group || readAsWritten(labelGraph(a.label, own), g)) for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
-    const k = at ? labelAtomAt(a.label, own, at) : null;
-    if (k !== null && k !== 0) return null;
+    const j = at ? labelJoinAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id)) : null;
+    if (j && (j.gives || (j.k !== null && j.k !== 0))) return null;
   }
   // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,
   // hydrogen or ionic bond; the others count by their order (a =N– bridge is three, not two)
