@@ -1,0 +1,4 @@
+Fixed: Structures: a contracted label is read by its own group when that group is a different isomer of the one its name stands for (m-tolyl under Tol, 1,4-cyclooctadiene under COD), so Expand Label and the label's tip no longer swap in the named structure.
+Fixed: Structures: Expand Label on a contracted chelate over a group with the same donor atoms as its name (a different pincer under PNP) bonds every donor atom to the metal, not only the first, so the electron count stays the same.
+Fixed: Structures: Expand Text on a metal salt with neutral ligands in brackets, such as PdCl2(MeCN)2, draws one complex with each ligand bonded to the metal by a dative bond, not the salt and free ligands.
+Fixed: Spreadsheet: Copy as SMILES says how many structures were left out, and why, when some structures in the selection were copied and others refused.

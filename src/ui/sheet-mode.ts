@@ -2580,8 +2580,12 @@ export class SheetMode {
     if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target);
   }
 
-  /** Copy as SMILES: the structures in the selection, one per line. */
-  async copySmiles(): Promise<string | null> {
+  /**
+   * Copy as SMILES: the structures in the selection, one per line. `leftOut` is told, when some were
+   * copied and others refused (an atom with too many bonds), how many were left out and why, for the
+   * message saying what was copied.
+   */
+  async copySmiles(leftOut?: (note: string) => void): Promise<string | null> {
     const v = this.view;
     const s = v.sheet;
     if (!s) return null;
@@ -2592,6 +2596,7 @@ export class SheetMode {
     let failure: ChemistryEngineError | undefined;
     // (the first structure that couldn't be read for another reason, a structure the engine refuses)
     let other: CellError | undefined;
+    let refused = 0;
     for (const k of s.keysIn(R).sort((a, b) => a - b)) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
       const st = s.cells.get(k)?.structure;
@@ -2600,14 +2605,14 @@ export class SheetMode {
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
         else if (p instanceof ChemistryEngineError) failure ??= p;
-        else other ??= p;
+        else { other ??= p; refused++; }
         continue;
       }
       out.push(p.smiles);
     }
     if (busy) {
       await this.chem.settled();
-      return this.copySmiles();
+      return this.copySmiles(leftOut);
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
@@ -2616,6 +2621,7 @@ export class SheetMode {
       this.host.flash(other ? `No SMILES were copied: ${other.detail || other.code}` : 'Select cells with structures in them to copy their SMILES.', other ? 10000 : undefined);
       return null;
     }
+    if (other) leftOut?.(`${refused} structure${refused === 1 ? ' was' : 's were'} left out: ${other.detail || other.code}`);
     return out.join('\n');
   }
 

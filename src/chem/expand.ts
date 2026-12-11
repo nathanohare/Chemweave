@@ -7,7 +7,8 @@ import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
+import { DONOR_ELEMENTS, NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, sameDonorAtoms, type MiniGraph } from './labels';
+import { chelateSites } from './electrons';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
 import { v2000Lines } from './engine-guard';
@@ -430,6 +431,16 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     doc.removeAtom(a.id);
     if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
     else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
+    // A chelate's label on a metal over a group other than the one its name stands for, with the
+    // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor sites,
+    // not one: its other donor atoms get a dative bond to the metal each, the nearest first, as many
+    // as the name's class has sites, so the metal's electron count is the same after Expand Label
+    const sites = isMetalAtom(nb) && a.label && !nameStandsForGroup(a) && sameDonorAtoms(a) ? chelateSites(a.label) : 0;
+    if (sites > 1) {
+      const donors = raw.atoms.map((_, i) => i).filter((i) => i !== f && ids[i] >= 0 && DONOR_ELEMENTS.has(elementNumber(raw.atoms[i].sym) ?? 0))
+        .sort((p, q) => dist(pts[p], nb) - dist(pts[q], nb) || p - q);
+      for (const i of donors.slice(0, sites - 1)) doc.addBond(ids[i], nb.id, 1, 'dative', extra);
+    }
   } else {
     // (or, when that atom isn't drawn, the first that is)
     passNumbers(doc, a, ids[f] >= 0 ? ids[f] : ids.find((id) => id >= 0) ?? -1);

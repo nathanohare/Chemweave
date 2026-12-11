@@ -35,6 +35,12 @@ export interface Species {
   expected?: number;
   /** Why the ion read is worth a second look (an antiaromatic ring ion), shown as a warning after its name. */
   caution?: string;
+  /**
+   * A metal formula's atoms and bonds as drawn (Expand Text): each neutral ligand's lone pair given
+   * to its metal kept as a coordination bond (order 9) from its donor atom, where `graph`, which
+   * counts the formula and mass, leaves those bonds out.
+   */
+  drawn?: MiniGraph;
 }
 
 const SUP: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁺': '+', '⁻': '-' };
@@ -238,6 +244,7 @@ function readFormula(body: string, written: number): Species | null {
   if (!g || g.atoms.some((a) => a.dummy)) return null;
   const over = labelOverValent(label, 0);
   let dative: MiniGraph | null = null;
+  let drawn: MiniGraph | undefined;
   if (over.length) {
     // a neutral ligand's lone pair given to a metal (the N of MeCN or py, the O of THF or DME, the S
     // or O of DMSO) is no bond that over-fills it: the atoms are over-valent only until the pairs
@@ -245,7 +252,7 @@ function readFormula(body: string, written: number): Species | null {
     // (only for a ligand written in brackets after the metal salt, PdCl2(MeCN)2: PdMeCN may as well be
     // methylpalladium cyanide, so it is left unread)
     const given = bareDonor(body) ? null : givenPairs(g, body);
-    if (given && !stillOverValent(g, given, over)) { g = given; dative = given; }
+    if (given && !stillOverValent(g, given, over)) { drawn = givenPairs(g, body, { files: true }) ?? undefined; g = given; dative = given; }
     else {
       // a nitro group inside a formula (CH3NO2, PhNO2) is N⁺(=O)O⁻
       g = chargedNitro(g);
@@ -260,11 +267,11 @@ function readFormula(body: string, written: number): Species | null {
   // no H off the atom that gives it, which keeps the H it has as a free molecule
   if (!dative) {
     dative = givenPairs(g, body);
-    if (dative) g = dative;
+    if (dative) { drawn = givenPairs(g, body, { files: true }) ?? undefined; g = dative; }
   }
   const h = writtenH(body, !!dative);
   if (h === null || h !== hydrogens(groupFormula(g, 0))) return null;
-  return { body, written, charge: netCharge(g), graph: g, kind: 'formula' };
+  return { body, written, charge: netCharge(g), graph: g, kind: 'formula', ...(drawn ? { drawn } : {}) };
 }
 
 /** Whether a neutral ligand's name is written in the formula outside any brackets (PdCl2MeCN, not PdCl2(MeCN)2). */
@@ -422,9 +429,12 @@ export function readSpecies(text: string, opts: ReadOptions = {}): Species | nul
   return readFormula(body, written) ?? (opts.fragments && !written ? readFragment(body) : null);
 }
 
-/** A species' SMILES, molecules joined by dots. */
+/**
+ * A species' SMILES, molecules joined by dots, to draw it (Expand Text): a metal's ligands joined to
+ * it by their lone pairs as dative bonds (Cl[Pd](Cl)(<-N#CC)<-N#CC for PdCl2(MeCN)2), not as free molecules.
+ */
 export function speciesSmiles(sp: Species): string {
-  const g = sp.graph;
+  const g = sp.drawn ?? sp.graph;
   const comp = g.atoms.map(() => -1);
   let n = 0;
   for (let i = 0; i < g.atoms.length; i++) {

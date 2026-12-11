@@ -11047,11 +11047,13 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'select-all': () => sheetMode.selectAll(),
   'copy-smiles': async () => {
     if (!chem.ready) { flash(engineDownText('')); return; }
-    const smiles = await sheetMode.copySmiles();
+    // (and, when some structures were refused and others copied, how many were left out and why)
+    let left = '';
+    const smiles = await sheetMode.copySmiles((note) => { left = note; });
     // (copySmiles has said why when there is nothing to copy: no structure in the cells, or why one was refused)
     if (!smiles) return;
     const n = smiles.split('\n').length;
-    await copyText(smiles, n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles);
+    await copyText(smiles, (n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles) + (left ? ` ${left}` : ''));
   },
   'paste-smiles': async () => {
     let text = '';
