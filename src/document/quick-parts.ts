@@ -178,8 +178,8 @@ export function insertCover(t: DocText, design: CoverDesign, accent: string, bas
   const first = old[0] ?? {};
   // the document's own first paragraph starts on the page after the cover
   const rest = [{ ...first, pageBreak: true }, ...old.slice(1)];
-  // (the break after the last line takes its look, not its field)
-  const { obj: _o, ...lastLook } = runs.length ? rt.styleOf(runs[runs.length - 1]) : base;
+  // (the break after the last line takes its look only: not its field, link or tracked change)
+  const lastLook = rt.lookOnly(runs.length ? rt.styleOf(runs[runs.length - 1]) : base);
   doc = {
     ...doc,
     objects,

@@ -104,8 +104,9 @@ export function dashboardStandIn(book: Workbook, s: Sheet): { sheet: Sheet; data
               if (ec !== null) { put(r0, ec, `${d.name} ${d.dir === 'minus' || mc !== null ? (d.dir === 'minus' ? '−' : '+') : d.dir === 'plus' ? '+' : '±'}`); (d.dir === 'minus' ? d.minus! : d.plus!).forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, ec, e); }); }
               if (mc !== null) { put(r0, mc, `${d.name} −`); d.minus!.forEach((e, j) => { if (Number.isFinite(e)) put(r0 + 1 + j, mc, e); }); }
             });
-            // (the series' own size reference reads the whole source, slicers or not: the stand-in's column replaces it)
-            const { size: _size, ...own } = t.chart.series[i] ?? { y: '' };
+            // (the series' own size reference reads the whole source, slicers or not: the stand-in's column replaces it;
+            // and so do its outer category levels, a block of the whole source that the stand-in's categories are not part of)
+            const { size: _size, xLevels: _levels, ...own } = t.chart.series[i] ?? { y: '' };
             series.push({
               ...own,
               ...(sc !== null && n ? { size: ref(sc, r0 + 1, r0 + n) } : {}),

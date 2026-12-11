@@ -10,6 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
 import { Doc, type Arrow, type Contents } from '../src/model';
+import { arrowPoints } from '../src/objects';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx, type PptxSlide } from '../src/io/pptx-read';
@@ -155,6 +156,99 @@ describe('an elbow connector moved in PowerPoint', () => {
   });
 });
 
+describe('a straight or curved connector turned in PowerPoint (#968)', () => {
+  // (a line drawn in PowerPoint, written back as a connector)
+  const STRAIGHT: Omit<Arrow, 'id'> = { ...ELBOW, elbow: false, ppt: true, tail: { x: 100, y: 200 }, head: { x: 300, y: 260 } };
+
+  it('comes back turned about its box\'s middle (straight)', async () => {
+    const d = new Doc();
+    d.bulk(() => { d.addArrow({ ...STRAIGHT }); });
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Straight Arrow Connector ', (el) => el.replace('<a:xfrm>', '<a:xfrm rot="5400000">'));
+    });
+    // a quarter turn clockwise (y down) about the box's middle (200, 230), ECMA-376 Part 1, 20.1.7.6:
+    // (100, 200) is (-100, -30) from it and goes to (30, -100); (300, 260) is (100, 30) and goes to (-30, 100)
+    const r = readPptx(file).slides[0].contents.arrows[0];
+    expect(r.tail.x).toBeCloseTo(230, 1);
+    expect(r.tail.y).toBeCloseTo(130, 1);
+    expect(r.head.x).toBeCloseTo(170, 1);
+    expect(r.head.y).toBeCloseTo(330, 1);
+  });
+
+  it('comes back turned about its box\'s middle (curved)', async () => {
+    const d = new Doc();
+    // (a curve is written as a connector when an end is stuck to a shape: its other end is the one to follow)
+    d.bulk(() => {
+      const box = d.addShape({ kind: 'geo', geo: 'rect', x1: 40, y1: 180, x2: 100, y2: 220 });
+      d.addArrow({ ...STRAIGHT, ppt: false, sweep: 60, from: { shape: box.id, port: 1 } });
+    });
+    const unturned = readPptx(await save(d)).slides[0].contents.arrows[0];
+    let mid = { x: 0, y: 0 };
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Curved Arrow ', (el) => {
+        const off = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(el)!;
+        mid = { x: (Number(off[1]) + Number(off[3]) / 2) / 12700, y: (Number(off[2]) + Number(off[4]) / 2) / 12700 };
+        return el.replace('<a:xfrm>', '<a:xfrm rot="10800000">');
+      });
+    });
+    // a half turn about the box's middle takes each end to the far side of it
+    const r = readPptx(file).slides[0].contents.arrows[0];
+    expect(r.head.x).toBeCloseTo(2 * mid.x - unturned.head.x, 1);
+    expect(r.head.y).toBeCloseTo(2 * mid.y - unturned.head.y, 1);
+  });
+});
+
+describe('a curved connector flipped or turned a quarter in PowerPoint (#968)', () => {
+  const STRAIGHT: Omit<Arrow, 'id'> = { ...ELBOW, elbow: false, ppt: true, tail: { x: 100, y: 200 }, head: { x: 300, y: 260 } };
+  /** A curved connector stuck to a box, saved; then saved again with its xfrm changed by `xfrm`, and both read back with its box's middle. */
+  const curve = async (xfrm: string) => {
+    const d = new Doc();
+    d.bulk(() => {
+      const box = d.addShape({ kind: 'geo', geo: 'rect', x1: 40, y1: 180, x2: 100, y2: 220 });
+      d.addArrow({ ...STRAIGHT, ppt: false, sweep: 60, from: { shape: box.id, port: 1 } });
+    });
+    const before = readPptx(await save(d)).slides[0].contents.arrows[0];
+    let mid = { x: 0, y: 0 };
+    const file = edited(await save(d), (parts) => {
+      onElement(parts, 'Curved Arrow ', (el) => {
+        const off = /<a:off x="(-?\d+)" y="(-?\d+)"\/><a:ext cx="(\d+)" cy="(\d+)"\/>/.exec(el)!;
+        mid = { x: (Number(off[1]) + Number(off[3]) / 2) / 12700, y: (Number(off[2]) + Number(off[4]) / 2) / 12700 };
+        return el.replace('<a:xfrm>', `<a:xfrm ${xfrm}>`);
+      });
+    });
+    return { before, after: readPptx(file).slides[0].contents.arrows[0], mid };
+  };
+  /** Which side of the line from its tail to its head the curve bulges to (+1 or -1), from the point halfway along it as drawn. */
+  const side = (a: Omit<Arrow, 'id'>) => {
+    const m = arrowPoints(a as Arrow, 32)[16];
+    return Math.sign((a.head.x - a.tail.x) * (m.y - a.tail.y) - (a.head.y - a.tail.y) * (m.x - a.tail.x));
+  };
+
+  it('flipped upside down, its free end is mirrored in its box and it bulges to the other side', async () => {
+    const { before, after, mid } = await curve('flipV="1"');
+    // a vertical flip mirrors every point about the box's middle line (ECMA-376 Part 1, 20.1.7.6
+    // xfrm), and a mirror image turns left into right as it goes from tail to head (its tail stays
+    // stuck to the box it was stuck to)
+    expect(after.head.x).toBeCloseTo(before.head.x, 1);
+    expect(after.head.y).toBeCloseTo(2 * mid.y - before.head.y, 1);
+    expect(side(before)).not.toBe(0);
+    expect(side(after)).toBe(-side(before));
+  });
+
+  it('flipped both ways (a half turn), it bulges to the same side as before', async () => {
+    const { before, after } = await curve('flipH="1" flipV="1"');
+    expect(side(after)).toBe(side(before));
+  });
+
+  it('turned a quarter, its free end turns about its box\'s middle and it bulges to the same side', async () => {
+    const { before, after, mid } = await curve('rot="5400000"');
+    // a quarter turn clockwise (y down) about the box's middle: (dx, dy) from it goes to (-dy, dx)
+    expect(after.head.x).toBeCloseTo(mid.x - (before.head.y - mid.y), 1);
+    expect(after.head.y).toBeCloseTo(mid.y + (before.head.x - mid.x), 1);
+    expect(side(after)).toBe(side(before));
+  });
+});
+
 describe('text realigned in a shape in PowerPoint', () => {
   it('is aligned as PowerPoint has it', async () => {
     const d = new Doc();
@@ -203,6 +297,16 @@ describe('a table changed in PowerPoint', () => {
     expect(t.rowH?.[0]?.h).toBeCloseTo(60, 1);
     expect(t.rowH?.[0]?.exact).toBeUndefined();
     expect(t.rowH?.[1]?.h).toBeGreaterThan(0);
+  });
+
+  it('hidden, has its title and notes saved hidden too', async () => {
+    const d = new Doc();
+    d.bulk(() => {
+      d.addShape({ kind: 'table', x1: 400, y1: 250, x2: 600, y2: 320, hidden: true, table: { cols: [100, 100], rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }]], head: 0, lines: 'grid', title: [{ text: 'Table 1. Yields' }], notes: [{ text: 'a Isolated yield.' }] } } as never);
+    });
+    const xml = strFromU8(unzipSync(await save(d))['ppt/slides/slide1.xml']);
+    const shapeWith = (words: string) => { const at = xml.indexOf(words); expect(at).toBeGreaterThan(-1); return xml.slice(xml.lastIndexOf('<p:sp>', at), at); };
+    for (const words of ['Table 1. Yields', 'Isolated yield.']) expect(shapeWith(words)).toContain('hidden="1"');
   });
 
   it('has no row heights of its own when none was changed', async () => {

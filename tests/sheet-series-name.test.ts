@@ -1,7 +1,17 @@
+// @vitest-environment jsdom
+//
 // Add Series: a series name that reads both as a cell and as a formula (C10, CO2, B2).
 
-import { describe, expect, it } from 'vitest';
-import { seriesNameIsCell, seriesCellFilled } from '../src/sheet/chart';
+import { describe, expect, it, vi } from 'vitest';
+
+// (Add Series' dialog, answered as a person would fill it in)
+const answer: { got: Record<string, string> | null; fields: { name: string; label: string; help?: string }[] } = { got: null, fields: [] };
+vi.mock('../src/ui/ask', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/ui/ask')>()),
+  ask: vi.fn(async (_title: string, fields: { name: string; label: string; help?: string }[]) => { answer.fields = fields; return answer.got; }),
+}));
+import { seriesNameIsCell, seriesCellFilled, nameIsRef, type Chart } from '../src/sheet/chart';
+import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { Workbook } from '../src/sheet/workbook';
 import { isotopeCell, listedPeaks, readsAsFormula, anyElement } from '../src/sheet/isotopes';
 
@@ -108,3 +118,61 @@ describe('Add Series and Isotope Pattern: re-check of the #921 fixes', () => {
   });
 });
 
+
+describe('the chart panel\'s series Name field (outside review)', () => {
+  /** A chart on a sheet whose cell CO2 (row 2, column CO) and B1 hold something, its panel, and the chart after each change. */
+  function setup() {
+    const wb = new Workbook(['Data']);
+    const s = wb.sheets[0];
+    // CO is column 93 (index 92); B1 a series' heading
+    wb.edit('fill', () => { s.setInput(1, 92, '7'); s.setInput(0, 1, 'Yield'); s.setInput(1, 1, '1'); s.setInput(2, 1, '2'); });
+    let chart: Chart = { id: 'c1', kind: 'column', x: 0, y: 0, w: 300, h: 200, legend: 'right', series: [{ y: '=Data!$B$2:$B$3', name: '=Data!$B$1' }] } as unknown as Chart;
+    const charts = new SheetCharts({ view: { sheet: s, wb }, flash: () => {} } as never);
+    charts.target = { get: () => chart, set: (c) => { chart = c; }, remove: () => {} };
+    const typeName = (v: string) => {
+      // (the row's label, less the "i" beside it)
+      const el = charts.panel(chart).find((r) => r.firstElementChild?.firstChild?.textContent === 'Name');
+      const input = el!.querySelector('input')!;
+      input.value = v;
+      input.dispatchEvent(new Event('change'));
+      return chart.series[0];
+    };
+    const addSeries = async (name: string) => {
+      answer.got = { name, y: 'B2:B3', x: '' };
+      await charts.addSeries();
+      return chart.series[chart.series.length - 1];
+    };
+    return { typeName, addSeries, get chart() { return chart; } };
+  }
+
+  it('keeps a formula typed there, such as CO2 or H2, as the name, even when that cell has something in it', () => {
+    const { typeName } = setup();
+    expect(typeName('CO2').name).toBe('CO2');
+    expect(nameIsRef(typeName('CO2'))).toBe(false);
+    expect(nameIsRef(typeName('H2'))).toBe(false);
+  });
+
+  it('takes a cell written with = or $ as the cell', () => {
+    const { typeName } = setup();
+    expect(nameIsRef(typeName('=B1'))).toBe(true);
+    expect(nameIsRef(typeName('$B$1'))).toBe(true);
+  });
+
+  it('keeps a series name that is a reference (as a file has it) a reference', () => {
+    const { typeName } = setup();
+    // (the field shows the reference as stored; changed back to it, it is still the cell)
+    expect(nameIsRef(typeName('=Data!$B$1'))).toBe(true);
+  });
+
+  it('Add Series keeps CO2 or H2 typed as the name the same way, even when that cell has something in it', async () => {
+    const { addSeries } = setup();
+    const got = await addSeries('CO2');
+    expect(got.name).toBe('CO2');
+    expect(nameIsRef(got)).toBe(false);
+    expect(answer.fields.find((f) => f.name === 'name')?.label).toBe('Name');
+    expect(answer.fields.find((f) => f.name === 'name')?.help).toBeTruthy();
+    // (a cell written as one is the cell)
+    expect(nameIsRef(await addSeries('=B1'))).toBe(true);
+    expect(nameIsRef(await addSeries('$B$1'))).toBe(true);
+  });
+});

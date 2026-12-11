@@ -32,7 +32,7 @@ import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringSh
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrc, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
@@ -61,7 +61,7 @@ const PROMPTS = { title: 'Click to add title', subtitle: 'Click to add subtitle'
 const HOLDER_HINT: { runs: TextRun[] } = { runs: [{ text: 'Draw the structure here, or select the box and paste', color: '#8a909b' }] };
 
 /** Something that can record a picture instead of drawing it (the vector recorder). */
-interface PictureSink { picture(s: Shape, radius?: number): void }
+interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number }
 
 export interface View {
   /** Screen pixels per point. */
@@ -1242,13 +1242,22 @@ export class Renderer {
       if (r.ole?.hidden || held.has(r.id)) continue;
       const lo = Math.min(r.tail.x, r.head.x), hi = Math.max(r.tail.x, r.head.x);
       const top = Math.min(r.tail.y, r.head.y), bot = Math.max(r.tail.y, r.head.y);
-      if (r.sweep && !r.bez?.length && Math.abs(r.sweep) > Math.PI) {
+      if (r.sweep && !bezPoints(r) && Math.abs(r.sweep) > Math.PI) {
         // more than half a turn bulges out past the chord by more than its length: the arc's circle
         const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
         const reach = radius + 10 + r.headLength + (r.shaftSpacing ?? 0);
         if (center.x + reach < vis.x1 || center.x - reach > vis.x2 || center.y + reach < vis.y1 || center.y - reach > vis.y2) continue;
+      } else if (r.bez?.length && bezPoints(r)) {
+        // a curve lies inside its control points (the convex hull of a Bézier curve), which can
+        // reach far past a short chord: a loop whose head comes back near its tail (#797, from #720)
+        // (only a well-formed curve: one drawn by its sweep instead is culled as below; #797 review)
+        const m = 10 + r.headLength + (r.shaftSpacing ?? 0);
+        let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+        for (const p of bezPoints(r)!) { x1 = Math.min(x1, p.x); x2 = Math.max(x2, p.x); y1 = Math.min(y1, p.y); y2 = Math.max(y2, p.y); }
+        if (x2 + m < vis.x1 || x1 - m > vis.x2 || y2 + m < vis.y1 || y1 - m > vis.y2) continue;
       } else {
-        const pad = r.sweep || r.bez ? Math.hypot(hi - lo, bot - top) * (r.bez ? 1.5 : 1) : 10;
+        // (an elbow's legs reach 12 past its ends; #797 review)
+        const pad = r.sweep ? Math.hypot(hi - lo, bot - top) : r.elbow ? 12 + r.headLength : 10;
         if (hi + pad < vis.x1 || lo - pad > vis.x2 || bot + pad < vis.y1 || top - pad > vis.y2) continue;
       }
       this.drawArrow(ctx, r, r.lineWidth ?? st.lineWidth);
@@ -2231,13 +2240,20 @@ export class Renderer {
       }
       if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
       else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else (ctx as unknown as PictureSink).picture({ ...s, src: s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrc(s) }, r);
+      else {
+        // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
+        const sink = ctx as unknown as PictureSink;
+        const src = s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrcToShare(s);
+        if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
+        sink.picture({ ...s, src }, r);
+      }
       edge();
       return;
     }
     // (a picture with effects worked out at about the pixels it is drawn at here: screen, zoom, export)
     const tm = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-    const img = s.src && !s.chart && !s.math ? fxCanvas(s, tm ? fxSideFor(w, h, Math.hypot(tm.a, tm.b), s.crop) : undefined) ?? imageFor(s.src) : null;
+    // (one whose effects hide part of it is never drawn whole: a gray box while its copy with them can't be made, as the vector path leaves it out)
+    const img = s.src && !s.chart && !s.math ? fxCanvas(s, tm ? fxSideFor(w, h, Math.hypot(tm.a, tm.b), s.crop) : undefined) ?? (hidesPart(s.fx) ? null : imageFor(s.src)) : null;
     ctx.save();
     if (look?.shadow) {
       // canvas shadows ignore the zoom, so they are scaled by it here

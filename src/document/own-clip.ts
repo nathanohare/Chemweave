@@ -159,7 +159,7 @@ const KINDS: Record<string, Spec> = {
   drawing, picture, textbox,
   table: obj({ kind: oneOf('table'), table }, 'kind', 'table'),
   note: obj({ kind: oneOf('note'), end: 'bool', runs, paras, lead: 'str' }, 'kind', 'runs'),
-  seq: obj({ kind: oneOf('seq'), name: 'str', si: { make: (v) => (isObj(v) && Object.values(v).every((x) => typeof x === 'string' && x.length <= MAX_STR) ? { ...v } : undefined) } }, 'kind', 'name'),
+  seq: obj({ kind: oneOf('seq'), name: 'str', switches: 'str', text: 'str', si: { make: (v) => (isObj(v) && Object.values(v).every((x) => typeof x === 'string' && x.length <= MAX_STR) ? { ...v } : undefined) } }, 'kind', 'name'),
   ref: obj({ kind: oneOf('ref'), target: int(-1, Number.MAX_SAFE_INTEGER) }, 'kind', 'target'),
   cite: obj({ kind: oneOf('cite'), refs: list('str', 1000) }, 'kind', 'refs'),
   bib: obj({ kind: oneOf('bib') }, 'kind'),

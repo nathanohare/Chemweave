@@ -343,3 +343,29 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   }
   return null;
 }
+
+/** A graph's SMILES, molecules joined by dots (graphSmiles writes only the molecule of atom 0), atom 0's first. */
+export function graphSmilesOf(g: MiniGraph): string {
+  const comp = g.atoms.map(() => -1);
+  let n = 0;
+  for (let i = 0; i < g.atoms.length; i++) {
+    if (comp[i] >= 0) continue;
+    const stack = [i];
+    comp[i] = n;
+    while (stack.length) {
+      const x = stack.pop()!;
+      for (const b of g.bonds) {
+        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
+        if (y >= 0 && comp[y] < 0) { comp[y] = n; stack.push(y); }
+      }
+    }
+    n++;
+  }
+  const out: string[] = [];
+  for (let k = 0; k < n; k++) {
+    const ids = comp.map((c, i) => (c === k ? i : -1)).filter((i) => i >= 0);
+    const at = new Map(ids.map((old, i) => [old, i]));
+    out.push(graphSmiles({ atoms: ids.map((i) => g.atoms[i]), bonds: g.bonds.filter((b) => at.has(b.a)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) }));
+  }
+  return out.join('.');
+}

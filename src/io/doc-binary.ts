@@ -217,6 +217,8 @@ class DocReader {
   private overrides: ListOverride[] = [];
   /** The numbers the paragraphs of each list have had, by level, as Word counts them (a list goes on past plain paragraphs). */
   private wordCount = new Map<string, (number | undefined)[]>();
+  /** The levels of each list override (ilfo:level) that it has started again already. */
+  private lfoBegun = new Set<string>();
   /** The numbers as the reader's own list counting gives them, to tell where Word's differ (a list starting at another number, or again). */
   private counter = new ListCounter();
   /** A list paragraph was cut at a page break: its second part goes on in the same item. */
@@ -348,10 +350,14 @@ class DocReader {
     if (lvl.nfc === NFC_BULLET) return { kind: 'bullet', level, want: 0 };
     // (no number at all: a paragraph that is indented as a list item is, with nothing in front of it)
     if (lvl.nfc === NFC_NONE) return { kind: 'none', level, want: 0 };
-    const restarts = [...o.levels.values()].some((v) => v.start !== undefined);
-    const key = restarts ? `lfo${p.ilfo}` : `lst${o.lsid}`;
+    // (the list's paragraphs count on together, whichever override they name; an override starts again
+    // only the levels its LFOLVL says so for, fStartAt, from iStartAt, where it is first used at that level:
+    // [MS-DOC] 2.9.133 LFOLVL; a level it only reformats, fFormatting, counts on with the list)
+    const key = `lst${o.lsid}`;
     const seen = this.wordCount.get(key) ?? [];
-    const want = seen[level] === undefined ? over?.start ?? lvl.start : seen[level]! + 1;
+    const begins = over?.start !== undefined && !this.lfoBegun.has(`${p.ilfo}:${level}`);
+    if (begins) this.lfoBegun.add(`${p.ilfo}:${level}`);
+    const want = begins ? over!.start! : seen[level] === undefined ? lvl.start : seen[level]! + 1;
     seen[level] = want;
     seen.length = level + 1;
     this.wordCount.set(key, seen);

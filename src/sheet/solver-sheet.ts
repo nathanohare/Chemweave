@@ -103,12 +103,13 @@ export function buildProblem(wb: Workbook, s: Sheet, m: SolverModel): Built | st
     const lk = cellsCapped(lb, MAX_SIDE_CELLS);
     if (!lk) return `Constraint ${c.lhs}: a constraint can cover at most ${MAX_SIDE_CELLS.toLocaleString('en-US')} cells.`;
     if (c.rel === 'int' || c.rel === 'bin' || c.rel === 'dif') {
-      const idx = lk.map((k) => varIndex.get(k));
+      // (each cell once: areas that overlap name some twice, and an all-different group of k cells holds 1 to k)
+      const idx = [...new Set(lk)].map((k) => varIndex.get(k));
       if (idx.some((i) => i === undefined)) return `${c.lhs}: whole-number, binary and all-different constraints can only be on variable cells.`;
       for (const i of idx as number[]) {
         integer[i] = true;
         if (c.rel === 'bin') { lower[i] = Math.max(lower[i], 0); upper[i] = Math.min(upper[i], 1); }
-        if (c.rel === 'dif') { lower[i] = Math.max(lower[i], 1); upper[i] = Math.min(upper[i], lk.length); }
+        if (c.rel === 'dif') { lower[i] = Math.max(lower[i], 1); upper[i] = Math.min(upper[i], idx.length); }
       }
       if (c.rel === 'dif') allDifferent.push(idx as number[]);
       continue;

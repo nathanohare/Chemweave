@@ -195,3 +195,15 @@ describe('Word files: w:bidi', () => {
     expect(bidiXml('', true, true)).toBe('');
   });
 });
+
+describe('relation signs in right-to-left text', () => {
+  it('turns ≤, ≥, ∈ and ⊂ round among right-to-left letters, so the comparison keeps its sense', () => {
+    // these are mirrored pairs in the Unicode Character Database (BidiMirroring.txt: U+2264/2265,
+    // U+2208/220B, U+2282/2283), drawn turned round in right-to-left text (UAX #9, rule L4)
+    for (const [sign, seen] of [['≤', '≥'], ['≥', '≤'], ['∈', '∋'], ['⊂', '⊃']]) {
+      const text = `א ${sign} ב`;
+      const out = visualText(text, [...text].map(() => 5), true).text;
+      expect(out, sign).toBe(`ב ${seen} א`);
+    }
+  });
+});

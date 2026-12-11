@@ -13,7 +13,7 @@
 // is Word's TOC field for a caption label (\c "Figure").
 
 import { chartPictureNow } from '../render/chart-box-paint';
-import { allHf, hfFieldText, numbersFor, zonesFor } from '../document/hf-bodies';
+import { allHf, hfFieldText, numbersFor, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -624,8 +624,9 @@ class DocxWriter {
       // numbered lists: a new Word list where our numbers start again
       if (ps.list === 'number' && lists[p].start) listNum = this.newList(`n${ps.scheme ?? ''}`, ps.startAt);
       // an item further in with its own number: the list carries on in a Word list of the same levels that starts that level again from it
-      else if (ps.list === 'number' && !ps.cont && ps.startAt !== undefined && lists[p].n === ps.startAt && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
-        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt });
+      // (and an item that starts its level again at 1, Restart Numbering on a level further in: a start override of 1)
+      else if (ps.list === 'number' && !ps.cont && (ps.startAt !== undefined || ps.restart) && lists[p].n === (ps.startAt ?? 1) && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
+        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt ?? 1 });
       }
       // the number shown here, which an item of a list kept from the file must get from Word too (G2-13)
       this.shownN = ps.list === 'number' && !ps.cont ? lists[p]?.n : undefined;
@@ -1299,7 +1300,8 @@ class DocxWriter {
     const shown = this.shown.get(id) ?? '';
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
-      return field(rPr, ` SEQ ${xml(name)} \\* ARABIC \\* CHARFORMAT `, shown);
+      // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      return field(rPr, ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, shown);
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
@@ -1492,8 +1494,8 @@ class DocxWriter {
     return ps.map((p, i) => {
       const key = `n${p.scheme ?? ''}`;
       if (p.list === 'number' && info[i]?.start) cur = this.newList(key, p.startAt);
-      else if (p.list === 'number' && !p.cont && p.startAt !== undefined && info[i]?.n === p.startAt && cur > 0 && this.numKeys[cur - 1] === key) {
-        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt });
+      else if (p.list === 'number' && !p.cont && (p.startAt !== undefined || p.restart) && info[i]?.n === (p.startAt ?? 1) && cur > 0 && this.numKeys[cur - 1] === key) {
+        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt ?? 1 });
       }
       return { num: cur, n: p.list === 'number' && !p.cont ? info[i]?.n : undefined };
     });
@@ -1606,14 +1608,14 @@ class DocxWriter {
       return '';
     }
     const img = this.media(main, bytes, ext);
-    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim());
+    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
   /**
    * An object's part and its picture (`img`, a relationship id) as Word writes them: a VML shape
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
-  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string): string {
+  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
     let n = ++this.oleCount;
     // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
     while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
@@ -1626,8 +1628,11 @@ class DocxWriter {
     this.oleTypes.add(main);
     const pt = (v: number) => Math.round(v * 100) / 100;
     const r = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
+    // (turned and flipped as it was in Word: VML's rotation and flip, ECMA-376 Part 4, 19.1.2.19)
+    const rot = turn.rot && Number.isFinite(turn.rot) ? `;rotation:${pt(turn.rot)}` : '';
+    const flip = turn.flipH || turn.flipV ? `;flip:${[turn.flipH ? 'x' : '', turn.flipV ? 'y' : ''].filter(Boolean).join(' ')}` : '';
     return `<w:r>${r}<w:object xmlns:v="${V_NS}" xmlns:o="${O_NS}" w:dxaOrig="${twips(own.w)}" w:dyaOrig="${twips(own.h)}">${type}` +
-      `<v:shape id="${shape}" type="#_x0000_t75"${alt ? ` alt="${xmlAttr(alt)}"` : ''} style="width:${pt(size.w)}pt;height:${pt(size.h)}pt" o:ole=""><v:imagedata r:id="${img}" o:title=""/></v:shape>` +
+      `<v:shape id="${shape}" type="#_x0000_t75"${alt ? ` alt="${xmlAttr(alt)}"` : ''} style="width:${pt(size.w)}pt;height:${pt(size.h)}pt${rot}${flip}" o:ole=""><v:imagedata r:id="${img}" o:title=""/></v:shape>` +
       `<o:OLEObject Type="Embed" ProgID="${xml(prog)}" ShapeID="${shape}" DrawAspect="${icon ? 'Icon' : 'Content'}" ObjectID="_${1800000000 + n}" r:id="${rel}"/></w:object></w:r>`;
   }
 
@@ -1821,7 +1826,7 @@ class DocxWriter {
       splitParagraphs(runs).forEach((rs, i) => {
         blockTo(ps[i]?.cc, rs.map((r) => r.obj));
         const ppr = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="${JC[ps[i]?.align ?? jc]}"/></w:pPr>`;
-        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => tableRun(r, font, size * k, rs), ps[i]?.cc)}</w:p>`);
+        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, rs)), ps[i]?.cc)}</w:p>`);
       });
       blockTo(undefined);
       return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
@@ -1941,8 +1946,8 @@ class DocxWriter {
           const cps = { ...ps[i], align: ps[i]?.align ?? ca };
           const key = `n${cps.scheme ?? ''}`;
           if (cps.list === 'number' && shownHere[i]?.start) cellList = this.newList(key, cps.startAt);
-          else if (cps.list === 'number' && !cps.cont && cps.startAt !== undefined && shownHere[i]?.n === cps.startAt && cellList > 0 && this.numKeys[cellList - 1] === key) {
-            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt });
+          else if (cps.list === 'number' && !cps.cont && (cps.startAt !== undefined || cps.restart) && shownHere[i]?.n === (cps.startAt ?? 1) && cellList > 0 && this.numKeys[cellList - 1] === key) {
+            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt ?? 1 });
           }
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
           if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
@@ -2013,17 +2018,31 @@ class DocxWriter {
     const hf = sec.hf;
     const fullW = Math.max(36, pg.w - pg.left - pg.right);
     const refs: string[] = [];
+    // (a linked section with a first page of its own, whose owner's first page part holds the other pages' text, only
+    // without its number: Word would show that text on this section's first page, so it gets first page parts of its own,
+    // blank or the owner's kept first page header and footer, as shown here (linkedHf))
+    const owner = sec.linked ? secs.slice(0, sec.index).reverse().find((s) => !s.linked)?.hf : undefined;
+    const ownFirst = !!owner && sec.titlePg === true && !owner.firstPage && hasTitlePg(owner);
     const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean, asDefault = false) => {
-      if (sec.linked) return;
+      if (sec.linked && !(ownFirst && type === 'first')) return;
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
-      const body = hf.bodies?.[key];
+      // (a first page that is only without its number, not one of its own (Different First Page off):
+      // the other pages' text there, plain or not, whatever first page header was kept from before;
+      // only for this section's own first page, not one asked for by a linked section after it,
+      // which shows this section's first page header and footer as they are)
+      const numberOnly = type === 'first' && !hf.firstPage && hasTitlePg(hf);
+      const kept = hf.bodies?.[numberOnly ? kind : key];
+      // (and there without its page number fields, as shown here on such a first page)
+      const body = numberOnly && kept ? withoutPageFields(kept, t.objects) : kept;
+      const zones = numberOnly ? hf[kind] : zonesFor(hf, key);
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
-        : this.headerFooter(kind, numbered, hf, fullW, pg, zonesFor(hf, key), numbersFor(hf, key));
+        : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));
       // a blank one in a section after the first (not linked to the one before) is written as an
       // empty part: without a reference of its own Word shows the one before's (17.10.5;
-      // coordinators #224)
-      if (!xmlText && sec.index > 0) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
+      // coordinators #224); and a blank first page's in the first section too, so the file says
+      // it is blank (docx-read reads it so), not a first page without its number
+      if (!xmlText && (sec.index > 0 || (type === 'first' && !!hf.firstPage))) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
       if (!xmlText) return;
       this.hfParts[kind]++;
       this.pkg.add(`word/${name}`, xmlText, kind === 'header' ? DOCX_CT.header : DOCX_CT.footer);
@@ -2954,18 +2973,68 @@ function diagramFrame(c: Contents): Contents['shapes'][number] | null {
   return frame;
 }
 
+/** Lists in a geometry that say nothing while empty (ECMA-376 Part 1, 20.1.9: avLst, gdLst, ahLst, cxnLst). */
+const EMPTY_SAYS_NOTHING = new Set(['avLst', 'gdLst', 'ahLst', 'cxnLst']);
+/** A line's join (20.1.8.52 round, 20.1.8.43 miter, 20.1.8.9 bevel): Word adds, drops or changes it without the line looking otherwise here. */
+const LINE_JOINS = new Set(['round', 'miter', 'bevel']);
+
+/**
+ * An element as what it draws: its local names, attributes (sorted, namespace declarations left
+ * out) and children, whatever prefixes and spacing a program writes it with, less what Word adds
+ * or drops on its own when it saves the file: an empty adjust or guide list, a line join, a line
+ * end of no kind (20.1.8.38 headEnd, 20.1.8.57 tailEnd: type none is the default), a solid dash
+ * (the default), a line's cap and alignment (cap, algn: not drawn differently here) and a single
+ * line's compound (cmpd sng, the default: a double or other compound line is Word's change), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
+ */
+function canonical(el: Element | undefined): string {
+  if (!el) return '';
+  const name = el.localName;
+  const kids = Array.from(el.children);
+  if (EMPTY_SAYS_NOTHING.has(name) && !kids.length) return '';
+  if (LINE_JOINS.has(name)) return '';
+  if ((name === 'headEnd' || name === 'tailEnd') && (el.getAttribute('type') ?? 'none') === 'none') return '';
+  if (name === 'prstDash' && (el.getAttribute('val') ?? 'solid') === 'solid') return '';
+  const hidden = name === 'ln' && kids.some((k) => k.localName === 'noFill');
+  const attrs = Array.from(el.attributes)
+    .filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:'))
+    .filter((a) => !(name === 'ln' && (['cap', 'algn'].includes(a.localName) || (a.localName === 'cmpd' && a.value === 'sng') || (hidden && a.localName === 'w'))))
+    .filter((a) => !((name === 'headEnd' || name === 'tailEnd') && ['w', 'len'].includes(a.localName) && a.value === 'med'))
+    .map((a) => `${a.localName}=${name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value}`).sort();
+  return `${name}(${attrs.join(' ')})[${kids.map(canonical).join('')}]`;
+}
+
+/** A shape's fill (ECMA-376 Part 1, 20.1.8: the fill element in its spPr). */
+const FILLS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
+
 /**
  * What tells one of a group's shapes (wps:wsp) apart: its name, its place and size (a:off and
- * a:ext, its turn and flips) and its text, as numbers and text Word keeps when it saves the file.
+ * a:ext, its turn and flips), its text, and its geometry, fill and outline (spPr's prstGeom or
+ * custGeom, fill and a:ln), as Word keeps them when it saves the file. (Computed alike for the
+ * shapes as written now and as read: nothing of it is stored in the file.)
  */
 export function wspPrint(sp: Element): string {
   const name = Array.from(sp.getElementsByTagNameNS('*', 'cNvPr'))[0]?.getAttribute('name') ?? '';
   const spPr = Array.from(sp.children).find((k) => k.localName === 'spPr');
-  const x = spPr ? Array.from(spPr.children).find((k) => k.localName === 'xfrm') : undefined;
+  const own = spPr ? Array.from(spPr.children) : [];
+  const x = own.find((k) => k.localName === 'xfrm');
   const at = (el: Element | undefined, ...names: string[]) => names.map((n) => el?.getAttribute(n) ?? '').join(',');
   const kid = (n: string) => (x ? Array.from(x.children).find((k) => k.localName === n) : undefined);
   const text = Array.from(sp.getElementsByTagNameNS(W_NS, 't')).map((t) => t.textContent ?? '').join('');
-  return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text]);
+  const geom = canonical(own.find((k) => k.localName === 'prstGeom' || k.localName === 'custGeom'));
+  const fill = canonical(own.find((k) => FILLS.has(k.localName)));
+  const ln = canonical(own.find((k) => k.localName === 'ln'));
+  return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text, geom, fill, ln]);
+}
+
+/** Whether two shapes' prints (wspPrint) have the same geometry, fill and outline. */
+export function sameShapeLook(a: string, b: string): boolean {
+  const x = JSON.parse(a) as string[], y = JSON.parse(b) as string[];
+  return x[5] === y[5] && x[6] === y[6] && x[7] === y[7];
+}
+
+/** Whether a group (wpg:wgp) holds shapes other than wps:wsp (a picture, a group, a chart, ink put in it in Word). */
+export function groupHasOtherShapes(group: Element): boolean {
+  return Array.from(group.children).some((k) => !['wsp', 'cNvPr', 'cNvGrpSpPr', 'grpSpPr', 'extLst'].includes(k.localName));
 }
 
 /**

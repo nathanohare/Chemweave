@@ -272,13 +272,21 @@ export function savedPath(path: string, types: { extension: string }[]): string 
 export async function saveFileDialog(suggestedName: string, type: FileType | FileType[]): Promise<{ name: string; ref: FileRef } | null> {
   const types = Array.isArray(type) ? type : [type];
   if (desktop) {
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const path = await save({ defaultPath: suggestedName, filters: types.map((t) => ({ name: t.description, extensions: [t.extension] })) });
-    if (!path) return null;
-    // some systems leave off the extension when the user types a bare name (a dot inside the
-    // name, "Compound 1.5", is not an extension: only the offered types' are; review F575)
-    const full = savedPath(path, types);
-    return { name: baseName(full), ref: { kind: 'path', path: full } };
+    const { save, ask } = await import('@tauri-apps/plugin-dialog');
+    let start = suggestedName;
+    for (;;) {
+      const path = await save({ defaultPath: start, filters: types.map((t) => ({ name: t.description, extensions: [t.extension] })) });
+      if (!path) return null;
+      // some systems leave off the extension when the user types a bare name (a dot inside the
+      // name, "Compound 1.5", is not an extension: only the offered types' are; review F575)
+      const full = savedPath(path, types);
+      // the window asked about the name typed, not the one with the extension added: a file of
+      // that name is asked about here, as the window would have (No asks for a name again). The
+      // system's own question: window.confirm does not wait for an answer in the desktop app
+      if (full !== path && await stampOf({ kind: 'path', path: full })
+        && !(await ask(`${baseName(full)} already exists. Do you want to replace it?`, { title: 'Confirm Save As', kind: 'warning', okLabel: 'Yes', cancelLabel: 'No' }))) { start = full; continue; }
+      return { name: baseName(full), ref: { kind: 'path', path: full } };
+    }
   }
   if (pw.showSaveFilePicker) {
     try {
