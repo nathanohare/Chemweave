@@ -18,6 +18,7 @@ import { Doc, sameData, Arrow, Caption, Placeholder, TextBase, TextRun, ParaStyl
 import { DocStyle, ACS_1996, scaleOwnWidths } from '../style';
 import { applyStyle, type RestyleHow } from '../drawing-styles';
 import { freshGroups } from '../editor/groups';
+import { mapArrowPins, mapPin } from '../chem/pins';
 import { remapFrames, remapField, REF_FIELDS, type IdOf, type RefKind } from '../io/remap-refs';
 import type { Rect } from '../geom';
 import { ASCENT } from '../text/layout';
@@ -666,6 +667,16 @@ export interface SlideHF {
   number?: boolean; footer?: boolean; date?: boolean;
   /** Footer text typed for this slide alone (Apply, or a slide's own footer in PowerPoint), in place of the master's. */
   footerText?: string;
+  /** The form of today's date picked for this slide alone (Apply, or a slide's own date field in PowerPoint), in place of the master's. */
+  dateFormat?: DateFormat;
+  /** Fixed date text typed for this slide alone, in place of the master's ('': today's date, though the master's is fixed). */
+  dateFixed?: string;
+}
+
+/** The date a slide shows when it shows one: its own form or fixed text (Apply), else the master's (for dateText). */
+export function slideDate(m: Pick<Master, 'dateFixed' | 'dateFormat'>, hf?: SlideHF): Pick<Master, 'dateFixed' | 'dateFormat'> {
+  const fixed = hf?.dateFixed ?? m.dateFixed, format = hf?.dateFormat ?? m.dateFormat;
+  return { ...(fixed !== undefined ? { dateFixed: fixed } : {}), ...(format !== undefined ? { dateFormat: format } : {}) };
 }
 
 /**
@@ -780,6 +791,9 @@ export function deckLayouts(m: Master | undefined): LayoutDef[] {
     ...own.filter((x) => !isBuiltinLayout(x.id)),
   ];
 }
+
+/** Two layouts alike in all but their ids (whatever order their fields were stored in). */
+const sameLayout = (a: LayoutDef, b: LayoutDef): boolean => sameData({ ...a, id: '' }, { ...b, id: '' });
 
 /** A layout of the deck (Title and Content in place of one the deck doesn't have). */
 export function layoutDef(m: Master | undefined, id: LayoutId): LayoutDef {
@@ -973,13 +987,19 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     const dx = (to.w - from.w) / 2, dy = (to.h - from.h) / 2;
     d.moveAtoms([...d.atoms.keys()], dx, dy);
   } else {
-    for (const a of [...d.atoms.values()]) d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    for (const a of [...d.atoms.values()]) {
+      // (a 3-D place kept with it, and its depth, go with it as Scale takes them)
+      const q = a.xyz && at(a.xyz[0], a.xyz[1]);
+      d.updateAtom(a.id, { ...at(a.x, a.y), s: (a.s ?? 1) * k, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * k } : {}) });
+    }
     for (const b of [...d.bonds.values()]) d.updateBond(b.id, { s: (b.s ?? 1) * k, ...scaleOwnWidths(b, k) });
   }
   for (const c of [...d.captions.values()]) if (!c.ph || placeholders) d.updateCaption(c.id, at(c.x, c.y));
   for (const r of [...d.arrows.values()]) {
     d.updateArrow(r.id, {
       tail: at(r.tail.x, r.tail.y), head: at(r.head.x, r.head.y),
+      // (an end stuck to a structure, which goes with it, stays stuck where it was put)
+      ...(r.pin ? { pin: mapArrowPins(r.pin, (p) => at(p.x, p.y)) } : {}),
       ...(k !== 1 ? {
         headLength: r.headLength * k, headWidth: r.headWidth * k,
         // (its own line width, a bold shaft, the gap between shafts and a dashed one's dashes go with it)
@@ -992,6 +1012,7 @@ function scaleContents(d: Doc, from: SlideSize, to: SlideSize, k: number, placeh
     const p1 = at(s.x1, s.y1), p2 = at(s.x2, s.y2);
     d.updateShape(s.id, {
       x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y,
+      ...(s.pin ? { pin: mapPin(s.pin, (p) => at(p.x, p.y)) } : {}),
       // a freeform's corners and a table's columns, rows and drawn structures go with the box (text keeps its size)
       ...(s.poly ? { poly: s.poly.map((q) => at(q.x, q.y)) } : {}),
       ...(k !== 1 && s.lineWidth !== undefined ? { lineWidth: s.lineWidth * k } : {}),
@@ -1098,7 +1119,8 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     const captions = new Map<number, number>(), arrows = new Map<number, number>(), shapes = new Map<number, number>();
     for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); const id = d.addCaption(rest).id; captions.set(x.id, id); added.captions.add(id); }
     for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); const id = d.addArrow(rest).id; arrows.set(x.id, id); added.arrows.add(id); }
-    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
+    // (shapes in id order: an orbital's parts are told apart by their order)
+    for (const x of [...c.shapes].sort((a, b) => a.id - b.id)) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
     // a diagram's frame (Smart Scheme, energy diagram) names the copies of its members, not the master's
     remapFrames(d, { atoms, captions, arrows, shapes });
     // and so does every other reference: a scheme arrow's roles, pins, a ring fill's atoms, crossings
@@ -1582,6 +1604,23 @@ export class Deck {
     });
   }
 
+  /**
+   * Take back `step`, the newest step and one of the deck's own, as if it had never been made, with
+   * nothing to redo (Cancel in the Add Section window). False, with nothing changed, when it is not
+   * the newest.
+   */
+  dropStep(step: object | undefined): boolean {
+    const e = this.undoList[this.undoList.length - 1];
+    if (!step || e !== step || e.kind !== 'deck') return false;
+    this.undoList.pop();
+    this.showSlide(e.slide);
+    e.undo();
+    this.edits--;
+    if (this.view) this.syncView();
+    this.onChange();
+    return true;
+  }
+
   canUndo(): boolean { return this.undoList.length > 0; }
   canRedo(): boolean { return this.redoList.length > 0; }
   /** Developer ▸ Command Log: the newest undo step, to count the steps a command makes (stepsSince). */
@@ -1622,18 +1661,36 @@ export class Deck {
     return redo ? d.redoLabel : d.undoLabel;
   }
 
+  /**
+   * Undo or Redo is under way (it may go to another slide): what is half drawn on the slide left
+   * is dropped rather than finished, since finishing it would be a new step in the middle of
+   * Undo or Redo (and would end what Redo can do again).
+   */
+  get inHistory(): boolean { return this.historyDepth > 0; }
+  private historyDepth = 0;
+
   /** Undo the last change, going to the slide it was on. */
   undo(): boolean {
+    this.historyDepth++;
+    try { return this.undoStep(); } finally { this.historyDepth--; }
+  }
+
+  redo(): boolean {
+    this.historyDepth++;
+    try { return this.redoStep(); } finally { this.historyDepth--; }
+  }
+
+  private undoStep(): boolean {
     const e = this.undoList.pop();
     if (!e) return false;
     if (e.kind === 'slide') {
       const i = this.slides.indexOf(e.slide);
-      if (i < 0) return this.undo(); // the slide has gone (should not happen: its removal is undone first)
+      if (i < 0) return this.undoStep(); // the slide has gone (should not happen: its removal is undone first)
       this.go(i);
       // the drawing turns it down while a step is still being made (a drag): the step stays
       if (!this.host.undo()) {
         // a slide keeps fewer steps of its own than the deck lists (500 against 2000): one the slide has let go is dropped, so Undo goes on to the older steps (F853)
-        if (!this.host.inStep && !this.host.canUndo()) return this.undo();
+        if (!this.host.inStep && !this.host.canUndo()) return this.undoStep();
         this.undoList.push(e);
         return false;
       }
@@ -1648,12 +1705,12 @@ export class Deck {
     return true;
   }
 
-  redo(): boolean {
+  private redoStep(): boolean {
     const e = this.redoList.pop();
     if (!e) return false;
     if (e.kind === 'slide') {
       const i = this.slides.indexOf(e.slide);
-      if (i < 0) return this.redo();
+      if (i < 0) return this.redoStep();
       this.go(i);
       if (!this.host.redo()) { this.redoList.push(e); return false; }
     } else {
@@ -2496,11 +2553,48 @@ export class Deck {
   /** Slides made from copies out of a deck, for this one (and this deck's master with any layouts they bring). */
   private adopt(from: SlideSource, keep: boolean): { slides: Slide[]; master: Master | undefined } {
     // layouts made in the other deck's master come with its slides, as in PowerPoint
-    const missing = [...new Set(from.slides.map((c) => c.layout))].filter((id) => !hasLayout(this.master, id) && hasLayout(from.master, id));
-    const master: Master | undefined = missing.length
-      ? { ...this.master, layouts: [...(this.master.layouts ?? []).map(copyLayout), ...missing.map((id) => copyLayout(layoutDef(from.master, id)))] }
-      : undefined;
+    const used = [...new Set(from.slides.map((c) => c.layout))].filter((id) => hasLayout(from.master, id));
+    const missing = used.filter((id) => !hasLayout(this.master, id));
+    const added = missing.map((id) => copyLayout(layoutDef(from.master, id)));
+    // (a layout of its own with the id of another one here: each deck numbers its own u1, u2…, so the
+    // same id can be another layout; it comes in under a new id, its slides with it)
+    // (not from this deck itself: its slides follow its own layouts as they are now, edited in
+    // Slide Master since the copy or not; and one pasted before, from the same deck or another, is
+    // used again rather than added once more)
+    const renamed = new Map<LayoutId, LayoutId>();
+    const all = [...deckLayouts(this.master), ...added];
+    const sameDeck = from.origin !== undefined && from.origin === this.uid;
+    for (const id of used) {
+      if (sameDeck || isBuiltinLayout(id) || missing.includes(id)) continue;
+      const theirs = layoutDef(from.master, id);
+      if (sameLayout(layoutDef(this.master, id), theirs)) continue;
+      const twin = all.find((l) => !isBuiltinLayout(l.id) && sameLayout(l, theirs));
+      if (twin) { renamed.set(id, twin.id); continue; }
+      const def = { ...copyLayout(theirs), id: newLayoutId(all) };
+      added.push(def);
+      all.push(def);
+      renamed.set(id, def.id);
+    }
+    const master: Master | undefined = added.length ? { ...this.master, layouts: [...(this.master.layouts ?? []).map(copyLayout), ...added] } : undefined;
+    // (a PowerPoint template's artwork of an added layout comes with it, under its id here, when
+    // this deck has the same template's art: the same size, theme and color map its colors go through)
+    // (artwork left here under an added layout's id belongs to a layout deleted since, never to it)
+    const ours = this.master.art, theirs = from.master.art;
+    if (master && ours) {
+      const same = !!theirs?.layouts && sameData(ours.size, theirs.size) && sameData(ours.theme ?? null, theirs.theme ?? null) && sameData(ours.clrMap ?? null, theirs.clrMap ?? null);
+      const layers = { ...(ours.layouts ?? {}) };
+      let copied = false;
+      for (const def of added) {
+        const src = [...renamed].find(([, to]) => to === def.id)?.[0] ?? def.id;
+        const layer = same ? theirs!.layouts![src] : undefined;
+        if (layer) { layers[def.id] = structuredClone(layer); copied = true; }
+        else if (layers[def.id]) { delete layers[def.id]; copied = true; }
+      }
+      if (copied) master.art = { ...ours, layouts: layers };
+    }
     const target = master ?? this.master;
+    /** A pasted slide's layout here. */
+    const here = (id: LayoutId): LayoutId => { const to = renamed.get(id) ?? id; return hasLayout(target, to) ? to : 'title-content'; };
     const dx = (this.size.w - from.size.w) / 2, dy = (this.size.h - from.size.h) / 2;
     const resized = Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6;
     const restyle = !sameStyle(from.master.drawing, this.master.drawing);
@@ -2514,13 +2608,13 @@ export class Deck {
           // the look it had: its background, and its placeholders' text in the fonts and colours of its master
           if (!motion.background) {
             const bg = slideBackground(from.master, c.layout);
-            if (!sameBackground(bg, slideBackground(this.master, c.layout))) motion.background = copyBackground(bg);
+            if (!sameBackground(bg, slideBackground(target, here(c.layout)))) motion.background = copyBackground(bg);
           }
           const styles = textStyles(from.master, c.layout);
           for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]) });
           // and its template's shapes (a band behind a white title, say) in place of this deck's
           const theirs = masterGraphics(from.size, from.master, c.layout, 0);
-          const ours = masterGraphics(this.size, target, hasLayout(target, c.layout) ? c.layout : 'title-content', 0);
+          const ours = masterGraphics(this.size, target, here(c.layout), 0);
           if (!motion.hideGraphics && JSON.stringify(theirs) !== JSON.stringify(ours)) {
             motion.hideGraphics = true;
             const z = Math.min(0, ...[...d.shapes.values()].map((x) => x.z ?? 0)) - 1;
@@ -2530,7 +2624,7 @@ export class Deck {
         if (restyle) applyStyle(d, this.master.drawing, keep ? 'new-only' : 'restyle');
         if (resized) scaleContents(d, from.size, this.size, 1, keep);
       });
-      const lay = hasLayout(target, c.layout) ? c.layout : 'title-content';
+      const lay = here(c.layout);
       const made = this.makeSlide(lay, d.contents(), c.notes, motion, target);
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
       // white title on its band, say, rather than moving to this size's places off the band)
@@ -2541,7 +2635,6 @@ export class Deck {
     // when they still name the same slide in this deck, and are let go when they would name another slide here
     const copyOf = new Map<number, number>();
     from.slides.forEach((c, k) => { if (c.id !== undefined) copyOf.set(c.id, slides[k].id); });
-    const sameDeck = from.origin === this.uid;
     for (const made of slides) {
       made.doc.bulk(() => relinkSlides(made.doc, (link) => {
         const n = slideOfLink(link);
@@ -2569,8 +2662,11 @@ export class Deck {
     const picked = indices ? new Set(indices.map((i) => this.slides[i]).filter(Boolean)) : null;
     // Apply: the footer text typed goes on the picked slides alone, as PowerPoint does; the master's
     // stays as it was for the rest (coordinators #234). Apply to All: the master's for every slide.
-    const master: Master = picked ? { ...m, footer: beforeMaster.footer } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
+    // (so do the date's form and fixed text: #965)
+    const master: Master = picked ? { ...m, footer: beforeMaster.footer, dateFormat: beforeMaster.dateFormat, dateFixed: beforeMaster.dateFixed } : { ...m, slideNumbers: show.number, dateOn: show.date, footerOff: show.footer ? undefined : true };
     if (!master.footerOff) delete master.footerOff;
+    if (master.dateFormat === undefined) delete master.dateFormat;
+    if (master.dateFixed === undefined) delete master.dateFixed;
     // Apply: the other slides go on showing what they showed, though the master's settings changed
     const shown = (mm: Master, s: Slide, hf?: SlideHF) => ({ number: showsNumber(mm, s.layout, hf), footer: showsFooter(mm, s.layout, hf), date: showsDate(mm, s.layout, hf) });
     const kept = (s: Slide, k: number): SlideHF | undefined => {
@@ -2585,6 +2681,8 @@ export class Deck {
     const own = (s: Slide): SlideHF => {
       const hf: SlideHF = { ...show };
       if (m.footer !== master.footer) hf.footerText = m.footer;
+      if ((m.dateFixed?.trim() ?? '') !== (master.dateFixed?.trim() ?? '')) hf.dateFixed = m.dateFixed?.trim() ?? '';
+      if (m.dateFormat && m.dateFormat !== (master.dateFormat ?? 'datetime1')) hf.dateFormat = m.dateFormat;
       if (titleLook(m, s.layout)) {
         if (show.number && !m.numberTitleSlides) delete hf.number;
         if (show.footer && m.footerOffTitle) delete hf.footer;

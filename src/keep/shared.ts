@@ -15,6 +15,17 @@ export function sameStamp(a: FileStamp | null, b: FileStamp | null): boolean {
   return a.size === b.size && Math.abs(a.modified - b.modified) < 1000;
 }
 
+/**
+ * Before saving over a file: was it changed since it was opened or saved here? `changed` when its
+ * stamp differs; `unknown` when no stamp was taken (a recovered copy set aside before one was) and
+ * the file is there, since it may have changed meanwhile; null when it is safe to save over.
+ */
+export function savedOverCheck(kept: FileStamp | null, stampUnknown: boolean, now: FileStamp | null): 'changed' | 'unknown' | null {
+  if (!now) return null;
+  if (!kept) return stampUnknown ? 'unknown' : null;
+  return sameStamp(kept, now) ? null : 'changed';
+}
+
 // (splitPath: a path's folder, with its separator, and file name; a backslash splits only a Windows path)
 export { splitPath };
 
@@ -42,8 +53,12 @@ export interface Holder {
   host: string;
   /** As written in the lock file. */
   since: string;
-  /** Which program: 'app' (another copy of this one), 'libreoffice' or 'office'. */
-  by: 'app' | 'libreoffice' | 'office';
+  /**
+   * Which program: 'app' (another copy of this one), 'libreoffice' or 'office'; 'unknown' for a
+   * lock file that is there but can't be read (no permission, or open in another program), which
+   * says that someone holds the file but not who.
+   */
+  by: 'app' | 'libreoffice' | 'office' | 'unknown';
   /** This app's session that wrote it. */
   session?: string;
 }
@@ -71,6 +86,18 @@ export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder
   if (!text.startsWith('held:')) return null;
   const holder = parseLock(text.slice('held:'.length));
   return { holder, mine: !!holder && holder.by === 'app' && holder.session === session };
+}
+
+/**
+ * The session of this app that wrote a lock file (its fifth field after "chem-illustrator:"), or
+ * null for anyone else's; read whether or not it names a user or computer, as the desktop shell's
+ * remove_lock_file does (src-tauri/src/keep.rs, lock_session).
+ */
+export function lockSession(text: string): string | null {
+  const f = text.replace(/[\s\uFEFF]+$/, '').replace(/;$/, '').split(',');
+  if (f.length < 5) return null;
+  const url = f.slice(4).join(',').replace(/^[\s\uFEFF]+|[\s\uFEFF]+$/g, '');
+  return url.startsWith(MARK) ? url.slice(MARK.length) : null;
 }
 
 export function parseLock(text: string): Holder | null {
@@ -103,6 +130,7 @@ export function parseOfficeOwner(bytes: Uint8Array): Holder | null {
 
 /** Who has it open, in words: "Sam on LAB-PC (in LibreOffice)". */
 export function holderText(h: Holder): string {
+  if (h.by === 'unknown') return 'someone unknown (its lock file can\'t be read)';
   const where = h.host ? ` on ${h.host}` : '';
   const app = h.by === 'office' ? ' (in Word, Excel or PowerPoint)' : h.by === 'libreoffice' ? ' (in LibreOffice)' : ' (in Chemweave)';
   return `${h.user || 'someone'}${where}${app}${h.since ? `, since ${h.since}` : ''}`;

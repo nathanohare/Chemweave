@@ -17,11 +17,77 @@ export function elementNumber(sym: string): number | undefined {
   return BY_SYMBOL.get(sym);
 }
 
+/**
+ * The mass number of each element's most abundant isotope (IUPAC CIAAW, Isotopic Compositions of the
+ * Elements 2021), by atomic number from hydrogen to uranium; 0 for an element with no stable isotope
+ * and no terrestrial isotopic composition (Tc, Pm, Po to Ac), and none past uranium.
+ */
+const MOST_ABUNDANT = [
+  0,
+  1, 4, 7, 9, 11, 12, 14, 16, 19, 20, 23, 24, 27, 28, 31, 32, 35, 40, 39, 40, 45, 48, 51,
+  52, 55, 56, 59, 58, 63, 64, 69, 74, 75, 80, 79, 84, 85, 88, 89, 90, 93, 98, 0, 102, 103, 106,
+  107, 114, 115, 120, 121, 130, 127, 132, 133, 138, 139, 140, 141, 142, 0, 152, 153, 158, 159, 164, 165, 166, 169,
+  174, 175, 180, 181, 184, 187, 192, 193, 195, 197, 202, 205, 208, 209, 0, 0, 0, 0, 0, 0, 232, 231, 238,
+];
+
+/**
+ * The mass number a V2000 atom line's mass difference (-3 to 4) gives an element. CTfile Formats
+ * (BIOVIA, 2020, V2000 atom block) defines it as the "difference from mass in periodic table"; read
+ * here as RDKit and CDK read it, added to the mass number of the element's most abundant isotope, so
+ * a file opens as those programs open it (Br with 2 is 81Br, Cu with 2 is 65Cu). Undefined for an
+ * element with no such isotope (MOST_ABUNDANT), and for a difference that would give a mass number
+ * of 0 or less (H with -2): such a difference is left unread.
+ */
+export function massFromDifference(z: number, difference: number): number | undefined {
+  const base = MOST_ABUNDANT[z] ?? 0;
+  return base && base + difference > 0 ? base + difference : undefined;
+}
+
+/**
+ * The mass number a V2000 atom line gives its atom through its mass difference (columns 35 and 36,
+ * -3 to 4: massFromDifference), or undefined for none (and for D and T, whose symbol is their mass).
+ * Every V2000 reader goes through this one, and each drops what it gives once the molfile has an M  ISO
+ * line: CTfile Formats (BIOVIA, 2020, V2000 atom block) says the M  ISO line takes precedence over the
+ * mass difference, read here as it reads M  CHG over the charge column, for the whole molecule (RDKit
+ * keeps the difference of an atom no M  ISO line lists).
+ */
+export function v2000LineMass(line: string): number | undefined {
+  const dd = parseInt(line.slice(34, 36), 10);
+  const sym = line.slice(31, 34).trim();
+  if (!dd || dd < -3 || dd > 4 || sym === 'D' || sym === 'T') return undefined;
+  const z = elementNumber(sym);
+  return z === undefined ? undefined : massFromDifference(z, dd);
+}
+
 /** Normal valences for main-group elements that take implicit hydrogens. */
 const VALENCES: Record<number, number[]> = {
   1: [1], 5: [3], 6: [4], 7: [3], 8: [2], 9: [1], 14: [4], 15: [3, 5], 16: [2, 4, 6], 17: [1],
   32: [4], 33: [3, 5], 34: [2, 4, 6], 35: [1], 50: [4], 51: [3, 5], 52: [2, 4, 6], 53: [1, 3, 5],
 };
+
+/** The valence a neutral singlet uses: a carbene-like atom's (C, Si, Ge, Sn) is two, a nitrene-like atom's (N, P, As) one. */
+const SINGLET_USES: Record<number, number> = { 6: 2, 14: 2, 32: 2, 50: 2, 7: 1, 15: 1, 33: 1 };
+
+/**
+ * Whether a CML atom's spinMultiplicity="1" is a singlet (a carbene, a silylene, a nitrene). The
+ * schema makes 1 every ordinary atom's, so where a file gives it on every atom it says nothing,
+ * and is read as a singlet only where the atom's bonds and stated hydrogens `used` leave exactly
+ * the singlet's valence; where the file gives it to some atoms of an element and not others, it marks them, and any
+ * neutral one using no more than that valence (`own`: its double bonds to metals left out, as a
+ * Fischer carbene's to its metal, but not its single bonds to them; its hydrogens, when the file
+ * states them) is a singlet. With its hydrogens not stated (`hStated` false), its bonds alone must
+ * use exactly that valence (a carbene :C(OMe)CH3 another program saved again), or it must have
+ * none (a lone :CH2): a marked CH3 with one bond is not taken for CH3–CH: (outside review of
+ * #1078). A marked CH2 between two carbons can't be told from a carbene without its hydrogen count,
+ * and is read as the mark says. A singlet written here also carries radical="divalent1", which says
+ * so whatever its bonds.
+ */
+export function spinOneIsSinglet(z: number | undefined, used: number, own: number, marksSome: boolean, hStated = true): boolean {
+  const u = z === undefined ? undefined : SINGLET_USES[z];
+  if (u === undefined) return false;
+  if (!marksSome) return Math.abs(used - u) < 1e-6;
+  return hStated ? own <= u + 1e-6 : Math.abs(own - u) < 1e-6 || Math.abs(own) < 1e-6;
+}
 
 export function hasImplicitH(z: number): boolean {
   return z in VALENCES;
@@ -62,6 +128,9 @@ export function implicitHydrogens(z: number, bondOrderSum: number, charge: numbe
 export function maxValence(z: number, charge = 0): number | undefined {
   const max = MAX_VALENCE[z];
   if (max === undefined) return undefined;
+  // a fluoronium ion R2F+ has two bonds to its F (IUPAC Gold Book, "halonium ions"); the heavier
+  // halogens' cations already have room for two under the rule below
+  if (z === 9 && charge === 1) return 2;
   let adj = 0;
   if (charge !== 0) {
     if (z === 6 || z === 14) adj = -Math.abs(charge);
@@ -70,6 +139,18 @@ export function maxValence(z: number, charge = 0): number | undefined {
     else adj = -Math.abs(charge);
   }
   return Math.max(0, max + adj);
+}
+
+/**
+ * The bonds a heavier group 14 or 15 atom with a negative charge may make: one more for each
+ * charge, up to six, as in hexafluorosilicate [SiF6]2−, hexafluorophosphate [PF6]− and
+ * hexafluoroantimonate [SbF6]− (Greenwood and Earnshaw, Chemistry of the Elements, 2nd ed.,
+ * ch. 9 and 12). Undefined for any other atom.
+ */
+export function hypervalentAnionMax(z: number, charge: number): number | undefined {
+  if (charge >= 0 || ![14, 32, 50, 82, 15, 33, 51, 83].includes(z)) return undefined;
+  const max = maxValence(z, 0);
+  return max === undefined ? undefined : Math.min(6, max - charge);
 }
 
 const GROUP_13 = new Set([5, 13, 31, 49, 81]);
@@ -153,18 +234,27 @@ export function isMetal(z: number): boolean {
 export const GROUP_LIKE: ReadonlySet<string> = new Set(['Ac', 'Pr', 'Np', 'Am', 'Cm', 'Pm', 'Es', 'No', 'Bk', 'Ts']);
 
 /**
+ * The element symbol a label starts with, past "[", "L" or "Ln" (Lₙ, L_n, L₂): letters that run on
+ * past a symbol make a word, not that element (Ala, Alloc are not aluminum). Shared by every reader
+ * of a metal label (isMetalLabel, leadingMetal and through it the electron count).
+ */
+const LEADING_SYMBOL = /^\[?(?:\(?L\)?[nₙ\d₀-₉_]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/;
+
+/**
  * Does label text stand for a metal (with or without its ligands): Pd, PdCl2, Pd(PPh3)4, LnPd,
- * [M], M, MLn? The first element written decides, after any L or Ln before it; letters that run
+ * [M], M, MLn? The first element written decides, after any L or Ln before it (Lₙ, L_n and L₂ too); letters that run
  * on past a symbol make a word, not that element (Ala, Alloc are not aluminum).
  */
 export function isMetalLabel(label: string): boolean {
   const t = label.trim();
   if (startsAsGroup(t)) return false;
-  const m = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t);
+  const m = LEADING_SYMBOL.exec(t);
   const sym = m?.[1];
   if (!sym) return false;
-  // a generic metal M, MLn, [M]; not the M of a group written on (MOMO, MEM)
-  if (sym === 'M') return !/^[A-KM-Z]/.test(t.slice(m!.index + m![0].length));
+  // a generic metal M, MLn, [M], with its ligands (MCl2, MX2, MH, MO, MCp2); not the M of a group
+  // that starts with one (MOM and MEM, caught above, MPM, MTM, MMTr, MMT, MTPA, MDP, MACHO, MTBE,
+  // MIDA, MVK, MAO, MBn, MTHP)
+  if (sym === 'M') return !/^M(?:PM|TM|MT|TPA|DP|ACHO|TBE|IDA|VK|AO|Bn|THP)/.test(t.slice(m!.index + m![0].length - 1));
   return leadingMetal(t) !== null;
 }
 
@@ -183,7 +273,7 @@ export function startsAsGroup(label: string): boolean {
 export function leadingMetal(label: string): number | null {
   const t = label.trim();
   if (startsAsGroup(t)) return null;
-  const sym = /^\[?(?:\(?L\)?[n\d]*)?\]?\s*\[?([A-Z][a-z]?)(?![a-z])/.exec(t)?.[1];
+  const sym = LEADING_SYMBOL.exec(t)?.[1];
   if (!sym || GROUP_LIKE.has(sym)) return null;
   const z = elementNumber(sym);
   return z !== undefined && isMetal(z) ? z : null;

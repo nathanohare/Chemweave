@@ -35,9 +35,12 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
   if (!isCfb(b)) throw new Error('Not a compound file');
   const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
   const u32 = (at: number) => (at + 4 <= b.length ? dv.getUint32(at, true) : END);
-  const shift = dv.getUint16(0x1e, true);
+  // (sectors of 512 or 4096 bytes and mini sectors of 64, the only sizes [MS-CFB] 2.2 allows: a
+  // damaged header's other shifts give sectors of 1 byte or a gigabyte, or negative offsets)
+  const shift = dv.getUint16(0x1e, true), miniShift = dv.getUint16(0x20, true);
+  if ((shift !== 9 && shift !== 12) || miniShift !== 6) throw new Error('Not a compound file');
   const size = 1 << shift;
-  const miniSize = 1 << dv.getUint16(0x20, true);
+  const miniSize = 1 << miniShift;
   const cutoff = u32(0x38);
   const sectorAt = (n: number) => (n + 1) * size;
 
@@ -61,8 +64,10 @@ function read(b: Uint8Array, want: 'streams' | 'all' | 'class'): Map<string, Uin
   fatSectors.length = Math.min(fatSectors.length, sectors);
   const fat: number[] = [];
   for (const s of fatSectors) {
+    // (a FAT sector past the file's end holds nothing: its entries end their chains, keeping the
+    // later FAT sectors' entries at their own sector numbers)
     const at = sectorAt(s);
-    for (let i = 0; i < size / 4; i++) fat.push(u32(at + 4 * i));
+    for (let i = 0; i < size / 4; i++) fat.push(at + 4 * i + 4 <= b.length ? u32(at + 4 * i) : END);
   }
 
   /** A chain of sectors joined up (stopping at a loop or the file's end). */

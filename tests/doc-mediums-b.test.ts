@@ -315,18 +315,20 @@ describe('Document mode', () => {
     const { f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'picture', src: 'data:image/png;base64,', w: 100, h: 50, px: { w: 200, h: 100 }, crop } } as never }, { copyPicture });
     f.ed.select(0, 1);
     ta.dispatchEvent(clipEvent('copy').e);
-    expect(copyPicture).toHaveBeenCalledWith('data:image/png;base64,', crop);
+    // (not turned or flipped)
+    await vi.waitFor(() => expect(copyPicture).toHaveBeenCalledWith('data:image/png;base64,', crop, null, { w: 100, h: 50 }, expect.any(Function)));
   }, 60000);
 
   it('pastes a figure cut here back with its frame', async () => {
     const { docMode } = await import('./doc-mode-harness');
     const contents = { atoms: [{ id: 1, x: 0, y: 0, el: 'C' }], bonds: [], captions: [], arrows: [], shapes: [] };
     const copyDrawing = vi.fn(async () => 'Copied the structure.');
-    const { dm, f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'drawing', contents, look: { frame: 1 } } } as never }, { copyDrawing, lastCopyStamp: () => 7 });
+    // (Cut deletes the figure once the clipboard has taken it: batch 984)
+    const copyDrawingTold = vi.fn(async () => ({ message: 'Copied the structure.', onClipboard: true }));
+    const { dm, f, ta } = await docMode({ runs: [objectRun(1, {})], paras: [{}], objects: { 1: { kind: 'drawing', contents, look: { frame: 1 } } } as never }, { copyDrawing, copyDrawingTold, lastCopyStamp: () => 7 });
     f.ed.select(0, 1);
     ta.dispatchEvent(clipEvent('cut').e);
-    await Promise.resolve(); await Promise.resolve();
-    expect(f.t.runs.some((r) => r.obj !== undefined)).toBe(false);
+    await vi.waitFor(() => expect(f.t.runs.some((r) => r.obj !== undefined)).toBe(false));
     withClipboard(dm, async () => ({ drawing: contents, own: 7 }));
     await dm.paste(null);
     const id = f.t.runs.find((r) => r.obj !== undefined)?.obj;

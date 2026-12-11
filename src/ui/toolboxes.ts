@@ -3,6 +3,7 @@
 // and commands. Unlocked, a toolbox is dragged by its title to float anywhere, or to an edge of
 // the drawing to dock there. Where each one is, and what is in your own, is kept with the settings.
 
+import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import { enter } from './motion';
 import { BOX_COLS, fullCols } from './toolbox-defaults';
@@ -11,6 +12,7 @@ import { commandIcon } from './command-icons';
 import { COMMAND_NAMES } from '../editor/keymap';
 import { parseSideLayouts, type SideLayout } from './side-sections';
 import { listToGrid, narrowed, parseGrid, withoutGone, type Grid } from './toolbox-grid';
+import { dragPress } from './drag-press';
 
 export type Dock = 'left' | 'right' | 'top' | 'bottom' | 'float';
 export const DOCKS: Dock[] = ['left', 'right', 'top', 'bottom', 'float'];
@@ -228,7 +230,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
       const { id, title } = b as Record<string, unknown>;
       if (typeof id !== 'string' || !OWN_ID.test(id) || seen.has(id)) continue;
       seen.add(id);
-      s.own.push({ id, title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 60) : 'Custom Toolbox' });
+      s.own.push({ id, title: typeof title === 'string' && title.trim() ? cutAt(title.trim(), 60) : 'Custom Toolbox' });
     }
     if (!s.own.length) delete s.own;
   }
@@ -240,7 +242,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
   }
   if (r.titles && typeof r.titles === 'object') {
     const by: Record<string, string> = {};
-    for (const [id, v] of Object.entries(r.titles as Record<string, unknown>)) if ((TOOLBOX_IDS as readonly string[]).includes(id) && typeof v === 'string' && v.trim()) by[id] = v.trim().slice(0, 60);
+    for (const [id, v] of Object.entries(r.titles as Record<string, unknown>)) if ((TOOLBOX_IDS as readonly string[]).includes(id) && typeof v === 'string' && v.trim()) by[id] = cutAt(v.trim(), 60);
     if (Object.keys(by).length) s.titles = by;
   }
   const removed = list(r.removed)?.filter((id) => (TOOLBOX_IDS as readonly string[]).includes(id) && !KEEP.includes(id));
@@ -257,7 +259,7 @@ export function parseToolboxes(raw: unknown): ToolboxState {
   }
   if (Array.isArray(r.ownFlyouts)) {
     const own = (r.ownFlyouts as unknown[]).filter((x): x is OwnBox => !!x && typeof x === 'object' && isOwnFlyout(String((x as OwnBox).id)) && typeof (x as OwnBox).title === 'string')
-      .map((x) => ({ id: x.id, title: x.title.slice(0, 60) })).filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i).slice(0, 100);
+      .map((x) => ({ id: x.id, title: cutAt(x.title, 60) })).filter((x, i, a) => a.findIndex((y) => y.id === x.id) === i).slice(0, MAX_OWN_FLYOUTS);
     if (own.length) s.ownFlyouts = own;
   }
   if (r.jiggle === false) s.jiggle = false;
@@ -306,22 +308,27 @@ export function boxItems(st: ToolboxState, id: string, given: readonly string[] 
 /**
  * The toolboxes without buttons, palettes and fly-out tools the app no longer has (a palette taken
  * off the tool bar, a template hidden): kept in old settings, they would show as empty cells.
- * `item` says whether a toolbox button is still there, `tool` whether a fly-out still has a tool.
+ * `item` says whether a toolbox button is still there, `tool` whether a fly-out still has a tool,
+ * `palette` whether the app still has a fly-out palette.
  */
-export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean, tool: (palette: string, name: string) => boolean): ToolboxState {
+export function withoutGoneItems(st: ToolboxState, item: (k: string) => boolean, tool: (palette: string, name: string) => boolean, palette: (id: string) => boolean = () => true): ToolboxState {
   const keep = (k: string) => k === 'sep' || item(k);
   const lists = (by: Record<string, string[]> | undefined, ok: (id: string, k: string) => boolean) =>
     by && Object.fromEntries(Object.entries(by).map(([id, l]) => [id, l.filter((k) => ok(id, k))]));
   const grids = (by: Record<string, Grid> | undefined, ok: (id: string, k: string) => boolean) =>
     by && Object.fromEntries(Object.entries(by).map(([id, g]) => [id, withoutGone(g, (k) => ok(id, k))]));
-  // a fly-out left with nothing (its palette gone) goes back to what it comes with
-  const some = <T extends string[] | Grid>(by: Record<string, T> | undefined) =>
-    by && Object.fromEntries(Object.entries(by).filter(([, v]) => (Array.isArray(v) ? v : v.cells).some((k) => k)));
+  // a fly-out left with nothing (its palette gone) goes back to what it comes with; one emptied on
+  // purpose (Customize Toolboxes, every tool taken off) stays empty
+  const full = (v: string[] | Grid) => (Array.isArray(v) ? v : v.cells).some((k) => k);
+  // (and an empty entry of a palette the app no longer has goes, emptied on purpose or not: kept, it
+  // would stay for good. One with tools still in it is left alone)
+  const some = <T extends string[] | Grid>(by: Record<string, T> | undefined, before: Record<string, T> | undefined) =>
+    by && Object.fromEntries(Object.entries(by).filter(([id, v]) => full(v) || (palette(id) && (!before || !full(before[id])))));
   const out: ToolboxState = { ...st, custom: st.custom.filter(keep) };
   if (st.items) out.items = lists(st.items, (_, k) => keep(k));
   if (st.grids) out.grids = grids(st.grids, (_, k) => keep(k));
-  if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool));
-  if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool));
+  if (st.flyouts) out.flyouts = some(lists(st.flyouts, tool), st.flyouts);
+  if (st.flyGrids) out.flyGrids = some(grids(st.flyGrids, tool), st.flyGrids);
   return out;
 }
 
@@ -351,23 +358,28 @@ export function withFlyout(st: ToolboxState, palette: string, tools: string[] | 
   return { ...st, flyouts, flyGrids };
 }
 
+/** The most fly-outs of your own there can be (more are dropped when the settings are read). */
+export const MAX_OWN_FLYOUTS = 100;
+/** Whether another fly-out of your own can be made (no more than are kept when the settings are read again). */
+export const ownFlyoutRoom = (st: ToolboxState): boolean => (st.ownFlyouts?.length ?? 0) < MAX_OWN_FLYOUTS;
+
 /**
  * A new fly-out of your own holding `cells` (tool names, or "cmd:name" for a command), named
- * "Fly-out N" unless a title is given.
+ * "Fly-out N" unless a title is given. Check ownFlyoutRoom first.
  */
 export function withNewFlyout(st: ToolboxState, cells: readonly string[] = [], title?: string, id = `fly-${Date.now().toString(36)}`): { state: ToolboxState; id: string } {
   const own = st.ownFlyouts ?? [];
   const names = new Set(own.map((f) => f.title));
   let n = own.length + 1;
   while (names.has(`Fly-out ${n}`)) n++;
-  const state: ToolboxState = { ...st, ownFlyouts: [...own, { id, title: (title ?? `Fly-out ${n}`).slice(0, 60) }] };
+  const state: ToolboxState = { ...st, ownFlyouts: [...own, { id, title: cutAt(title ?? `Fly-out ${n}`, 60) }] };
   if (cells.length) state.flyouts = { ...st.flyouts, [id]: [...cells] };
   return { state, id };
 }
 
 /** A fly-out of your own renamed. */
 export function withFlyoutTitle(st: ToolboxState, id: string, title: string): ToolboxState {
-  const t = title.trim().slice(0, 60);
+  const t = cutAt(title.trim(), 60);
   if (!t || !st.ownFlyouts?.some((f) => f.id === id)) return st;
   return { ...st, ownFlyouts: st.ownFlyouts.map((f) => (f.id === id ? { ...f, title: t } : f)) };
 }
@@ -402,7 +414,7 @@ export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 12
   while (st.own?.some((b) => b.id === id)) id += 'a';
   const state: ToolboxState = {
     ...st,
-    own: [...(st.own ?? []), { id, title: title.trim().slice(0, 60) || 'Custom Toolbox' }],
+    own: [...(st.own ?? []), { id, title: cutAt(title.trim(), 60) || 'Custom Toolbox' }],
     items: { ...st.items, [id]: [] },
     places: { ...st.places, [id]: { shown: true, dock: 'float', x: at.x, y: at.y, locked: false } },
     ...(st.order ? { order: [...st.order, id] } : {}),
@@ -412,7 +424,7 @@ export function withNewBox(st: ToolboxState, title: string, at = { x: 160, y: 12
 
 /** A toolbox renamed (one of the app's keeps the new name in `titles`). */
 export function withTitle(st: ToolboxState, id: string, title: string): ToolboxState {
-  const t = title.trim().slice(0, 60);
+  const t = cutAt(title.trim(), 60);
   if (!t) return st;
   if (isOwnBox(id)) return { ...st, own: st.own?.map((b) => (b.id === id ? { ...b, title: t } : b)) };
   return { ...st, titles: { ...st.titles, [id]: t } };
@@ -506,7 +518,7 @@ export interface ToolboxHooks {
   rendered?(): void;
 }
 
-type Box = { left: number; top: number; right: number; bottom: number };
+export type Box = { left: number; top: number; right: number; bottom: number };
 
 /**
  * Where a newly shown floating toolbox of size w × h goes: the first place inside the area,
@@ -520,6 +532,39 @@ export function freeSpot(w: number, h: number, area: Box, taken: Box[], gap = 8,
     for (let y = area.top + gap; y <= bottom; y += step) if (clear(x, y)) return { x: Math.round(x), y: Math.round(y) };
   }
   return { x: Math.round(Math.max(area.left + gap, right)), y: Math.round(area.top + gap) };
+}
+
+/**
+ * The open canvas area inside `work`, trimmed clear of visible panes docked inside it
+ * (the slide list, outline or shape library on the left—or along the top in a narrow window—and
+ * the chart pane or Slide Master panel on the right), so corner-anchored floating toolboxes
+ * sit over the canvas instead of covering those panes.
+ */
+export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: readonly Box[], least: { w: number; h: number } = { w: 0, h: 0 }): Box {
+  let { left, top, right, bottom } = work;
+  const width = right - left, height = bottom - top;
+  // (a pane that would leave the canvas less than this share of the area, or less than `least`, the room a
+  // toolbox needs, as the slide list along the top of a short window, is covered instead: a toolbox pushed past
+  // it would run off the window or over the status bar)
+  const ROOM = 0.4;
+  const roomH = Math.max(ROOM * height, least.h), roomW = Math.max(ROOM * width, least.w);
+  for (const p of leftPanes) {
+    const pw = p.right - p.left, ph = p.bottom - p.top;
+    if (pw <= 0 || ph <= 0) continue;
+    if (width > 0 && pw >= width * 0.8 && p.top <= top + 4 && p.bottom > top && p.bottom < bottom) {
+      if (bottom - p.bottom >= roomH) top = Math.max(top, p.bottom);
+    } else if (p.left <= left + 4 && p.right > left && p.right < right) {
+      if (right - p.right >= roomW) left = Math.max(left, p.right);
+    }
+  }
+  // (outermost first: a pane only touches the edge once the one beyond it is trimmed off, as the
+  // chart pane beside the Slide Master panel)
+  for (const p of [...rightPanes].sort((a, b) => b.right - a.right)) {
+    const pw = p.right - p.left, ph = p.bottom - p.top;
+    if (pw <= 0 || ph <= 0) continue;
+    if (p.right >= right - 4 && p.left > left && p.left < right && p.left - left >= roomW) right = Math.min(right, p.left);
+  }
+  return { left, top, right: Math.max(left, right), bottom: Math.max(top, bottom) };
 }
 
 const DOCK_LABEL: Record<Dock, string> = { left: 'Dock Left', right: 'Dock Right', top: 'Dock at the Top', bottom: 'Dock at the Bottom', float: 'Float' };
@@ -552,10 +597,10 @@ export class Toolboxes {
 
   private rowWatch: ResizeObserver | null = null;
   private watched = new WeakSet<Element>();
-  /** Watch the drawing's area and the rows above it (ribbons are made as their kind of tab first opens). */
+  /** Watch the drawing's area, docked panes inside it, and the rows above it (ribbons are made as their kind of tab first opens). */
   private watchRows(): void {
     if (!this.rowWatch) return;
-    for (const el of [this.hooks.work(), ...document.querySelectorAll('body > header, #tabs, .ribbon')]) {
+    for (const el of [this.hooks.work(), ...document.querySelectorAll('body > header, #tabs, .ribbon, #canvas-host, #slide-list, #slide-outline, #design-lib, #master-panel, #chart-pane')]) {
       if (el && !this.watched.has(el)) { this.watched.add(el); this.rowWatch.observe(el); }
     }
   }
@@ -572,8 +617,10 @@ export class Toolboxes {
       if (!place?.shown) { f?.remove(); continue; }
       if (!f) { f = this.frame(def); this.frames.set(def.id, f); }
       // (renamed in Customize Toolboxes)
-      f.querySelector('.tb-title')!.textContent = def.title;
+      { const t = f.querySelector<HTMLElement>('.tb-title')!; t.textContent = def.title; t.title = def.title; }
       f.setAttribute('aria-label', def.title);
+      const head = f.querySelector<HTMLElement>(':scope > .tb-head');
+      if (head) head.title = `${def.title} — Drag to move: to an edge of the drawing to dock it, anywhere else to float. Hold Ctrl to float it at an edge. Right-click for more.`;
       const vertical = place.dock === 'left' || place.dock === 'right';
       f.classList.toggle('vertical', vertical);
       f.classList.toggle('floating', place.dock === 'float');
@@ -601,7 +648,7 @@ export class Toolboxes {
         document.body.append(f);
         f.style.left = `${place.x}px`;
         f.style.top = `${place.y}px`;
-        if (place.corner) this.toCorner(f);
+        if (place.corner && f.offsetWidth) this.toCorner(f);
       } else {
         f.style.left = f.style.top = '';
         this.docks[place.dock].append(f);
@@ -708,6 +755,7 @@ export class Toolboxes {
     const name = document.createElement('span');
     name.className = 'tb-title';
     name.textContent = def.title;
+    name.title = def.title; // the full name when a narrow header cuts it short
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'tb-close';
@@ -747,7 +795,14 @@ export class Toolboxes {
     body.className = 'tb-body';
     f.append(head, tab, body);
     if (def.id === 'details') this.stripEdge(f, body);
-    head.addEventListener('pointerdown', (e) => { if (e.button === 0 && !(e.target as Element).closest('button')) this.drag(def.id, f, e); });
+    // (the header's buttons drag it too once the pointer moves, so a narrow header full of buttons,
+    // the upright Drawing Tools, can still be moved; a press that doesn't move is the button's click)
+    head.addEventListener('pointerdown', (e) => {
+      if (!dragPress(e)) return;
+      const onButton = !!(e.target as Element).closest('button');
+      if (onButton && boxLocked(this.hooks.get(), def.id)) return;
+      this.drag(def.id, f, e, onButton);
+    });
     // right-click the title, or the box round its buttons (a locked docked box has no title showing)
     f.addEventListener('contextmenu', (e) => {
       if ((e.target as Element).closest('.tb-body button, .tb-body input, .tb-body select')) return;
@@ -776,7 +831,7 @@ export class Toolboxes {
       f.style.setProperty('--strip-h', `${stripHeight(this.hooks.get(), innerHeight)}px`);
     };
     edge.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || !docked()) return;
+      if (!dragPress(e) || !docked()) return;
       e.preventDefault();
       const from = e.clientY;
       const start = body.getBoundingClientRect().height;
@@ -790,6 +845,8 @@ export class Toolboxes {
         edge.removeEventListener('pointerup', up);
         edge.removeEventListener('pointercancel', up);
         edge.classList.remove('dragging');
+        // (a drag the browser called off keeps the height it had: nothing is saved)
+        if (ev.type === 'pointercancel') { f.style.setProperty('--strip-h', `${stripHeight(this.hooks.get(), innerHeight)}px`); return; }
         keep(height(ev.clientY));
         window.dispatchEvent(new Event('resize'));
       };
@@ -839,14 +896,15 @@ export class Toolboxes {
   }
 
   /** Drag a toolbox by its title: it follows the pointer, and the dock it would go to lights up. */
-  private drag(id: string, f: HTMLElement, e: PointerEvent): void {
+  private drag(id: string, f: HTMLElement, e: PointerEvent, fromButton = false): void {
     if (boxLocked(this.hooks.get(), id)) {
       // say once why nothing moves
       if (!this.toldLocked) this.hooks.say?.('This toolbox is locked in place. Click its padlock, or the Locked button at the top, to move it.');
       this.toldLocked = true;
       return;
     }
-    e.preventDefault();
+    // (a button keeps its own press: only a plain header press stops the browser's selection)
+    if (!fromButton) e.preventDefault();
     const r = f.getBoundingClientRect();
     const dx = e.clientX - r.left, dy = e.clientY - r.top;
     let moved = false;
@@ -878,6 +936,12 @@ export class Toolboxes {
       for (const el of Object.values(this.docks)) el.classList.remove('drop');
       f.classList.remove('dragging');
       if (!moved) return;
+      // (dragged by one of its buttons: the click the release makes is not a press of that button)
+      if (fromButton) {
+        const swallow = (c: Event) => { c.stopPropagation(); c.preventDefault(); };
+        window.addEventListener('click', swallow, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+      }
       // a drag the system cancelled: the toolbox goes back where it was
       if (ev?.type === 'pointercancel') { this.render(); return; }
       const fr = f.getBoundingClientRect();
@@ -888,17 +952,29 @@ export class Toolboxes {
     window.addEventListener('pointercancel', up);
   }
 
-  /** The drawing's area, less the chart pane while it is open beside the page (a toolbox at the corner stays clear of it). */
+  /** The open canvas area inside `work`, clear of visible side panes (a corner-anchored toolbox stays clear of them). */
   private workRect(): DOMRect {
     const w = this.hooks.work().getBoundingClientRect();
-    const cp = document.getElementById('chart-pane');
-    if (!cp || cp.hidden || !cp.offsetWidth) return w;
-    const left = cp.getBoundingClientRect().left;
-    return left > w.left && left < w.right ? new DOMRect(w.left, w.top, left - w.left, w.height) : w;
+    const boxes = (ids: readonly string[]): Box[] => ids.flatMap((id) => {
+      const el = document.getElementById(id);
+      return el && !el.hidden && el.offsetWidth && el.offsetHeight ? [el.getBoundingClientRect()] : [];
+    });
+    const left = boxes(['slide-list', 'slide-outline', 'design-lib']);
+    const right = boxes(['chart-pane', 'master-panel']);
+    if (!left.length && !right.length) return w;
+    // (height for the floating toolboxes' headers, to drag them by, and a row of their tools; widths are left
+    // to the share alone, so one wide panel doesn't make another cover a pane it fits beside)
+    let h = 0;
+    for (const f of this.frames.values()) {
+      if (!f.classList.contains('floating') || !f.offsetWidth) continue;
+      h = Math.max(h, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 48);
+    }
+    const a = workArea(w, left, right, { w: 0, h });
+    return new DOMRect(a.left, a.top, a.right - a.left, a.bottom - a.top);
   }
 
   /** Floating toolboxes stay inside the window when it gets smaller. */
-  private keepOnScreen(): void {
+  keepOnScreen(): void {
     this.watchRows();
     const st = this.hooks.get();
     // (the bottom of the drawing's area: a floating toolbox never hangs over the status bar below it,

@@ -58,6 +58,16 @@ export const RULES: EntryRule[] = [
     known: {},
     why: 'R groups, Ar and element lists are found one way for the Analysis panel and the Stoichiometry Table; each had its own copy before (#1028, coordinators #466, #652)',
   },
+  {
+    use: 'kindIn',
+    home: 'src/morph/kind.ts',
+    raw: 'kindOf',
+    // (where atoms are paired; elsewhere kindOf names other, unrelated functions)
+    scope: ['src/morph/', 'src/chem/', 'src/deck/compare.ts'],
+    owners: ['src/morph/kind.ts'],
+    known: {},
+    why: 'an atom of a drawing is read with its bonds there: a carbonyl written OC on a metal was read through its oxygen, and Map Atoms and the animation must read every atom the same way (#471)',
+  },
 ];
 
 function walk(dir: string, out: string[] = []): string[] {

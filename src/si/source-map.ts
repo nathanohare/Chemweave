@@ -69,8 +69,13 @@ export function nodeOfSrc(src: string): string | null {
 
 const isObj = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** The path's steps: names, and "#n" for the nth item of a list. */
-const steps = (path: string): (string | number)[] => path.split('.').filter(Boolean).map((s) => (/^#\d+$/.test(s) ? Number(s.slice(1)) : s));
+const ESCAPES: Record<string, string> = { '%25': '%', '%2E': '.', '%23': '#' };
+
+/** A name as one step of a path: its dots (and a "#", which would read as a list item) escaped, so it stays one step. */
+export const pathKey = (name: string): string => name.replace(/[%.#]/g, (c) => (c === '%' ? '%25' : c === '.' ? '%2E' : '%23'));
+
+/** The path's steps: names, and "#n" for the nth item of a list (a name's escapes, see pathKey, undone). */
+const steps = (path: string): (string | number)[] => path.split('.').filter(Boolean).map((s) => (/^#\d+$/.test(s) ? Number(s.slice(1)) : s.replace(/%(?:25|2E|23)/g, (e) => ESCAPES[e])));
 
 function getAt(v: unknown, path: string): unknown {
   let at = v;

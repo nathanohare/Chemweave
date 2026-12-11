@@ -9,7 +9,7 @@ import type { Range } from './refs';
 import { inRange } from './refs';
 import type { Value } from './values';
 import { isError } from './values';
-import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY } from './chart';
+import { Chart, CategoryPick, SeriesData, readRef, refText, mapChartRefs, levelChart, cellLabel, unionParts, isXY, chartData } from './chart';
 import { adjustFormula, renameSheetInFormula, SheetChange } from './formula';
 
 /** Where a tile's rows come from: a table by name (it grows with the table), or a block of cells with a header row. */
@@ -320,6 +320,16 @@ export function aggregate(agg: Aggregate, vals: Value[]): Value {
 }
 
 /**
+ * What a chart tile shows: its chart's data with the rows `rowsOut` leaves out taken away (the
+ * slicers' and the other charts' picks, tileMask) and rows of the same label combined as the tile
+ * groups them. The tile on the dashboard, its pictures (Copy, Save as Picture) and its settings
+ * panel all read it from here.
+ */
+export function tileChartData(wb: Workbook, chart: Chart, group: Aggregate | undefined, rowsOut: Map<Sheet, Set<number>>): SeriesData[] {
+  return groupSeries(chartData(wb, wb.sheet, chart, rowsOut), chart.kind, group);
+}
+
+/**
  * Series with rows of the same label combined (bars per catalyst, not per run). Labels keep the
  * order they first appear in; with an average or median, the error bars become the standard
  * deviation of each group when the chart has error bars. Scatter charts are left as they are.
@@ -339,7 +349,8 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
       const v = aggregate(agg, groups.get(c)!.map((y) => (Number.isFinite(y) ? y : null)));
       return typeof v === 'number' ? v : NaN;
     });
-    const out: SeriesData = { ...d, cats: order, xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined };
+    // (the outer category levels were the rows' own: the groups have none)
+    const out: SeriesData = { ...d, cats: order, xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined, levels: undefined };
     if (d.plus && (agg === 'average' || agg === 'median')) {
       const sds = order.map((c) => {
         const sd = aggregate('stdev', groups.get(c)!.map((y) => (Number.isFinite(y) ? y : null)));

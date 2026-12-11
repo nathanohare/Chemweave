@@ -8,12 +8,15 @@
 // the slide's text boxes (which can be hidden and renamed too), structures and arrows, front
 // to back, with Show All and Hide All.
 
-import type { Caption, Doc, Shape } from '../model';
+import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
+import { figureHeld, isFigureFrame } from '../editor/frames';
+import { energyDrawn } from '../design/energy';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
+import { dragPress } from './drag-press';
 
 const icon = (body: string) => `<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const ICONS = {
@@ -65,9 +68,22 @@ export function reorderLayers(frontToBack: number[], ids: number[], to: number):
   return [...rest.slice(0, before), ...moving, ...rest.slice(before)];
 }
 
+/**
+ * The shapes a figure draws itself: an energy diagram's lines, a Newman projection's lines and
+ * circle, a torsional energy chart's lines and box (isFigureFrame). They have no row of their own:
+ * they go with the figure's row (its text and arrows go with it too: figureHeld). A shape put on an
+ * energy diagram by hand keeps a row of its own.
+ */
+function figureShapes(doc: Doc, s: Shape): number[] {
+  if (!isFigureFrame(s)) return [];
+  return s.frame!.shapes.filter((id) => { const x = doc.shapes.get(id); return !!x && (!s.energy || energyDrawn(x)); });
+}
+
 export class LayersPanel {
   private list: HTMLDivElement;
   private key = '';
+  /** Counts each show() for another drawing or panel, so a name typed for one drawing isn't put on another (renameWith). */
+  private shown = 0;
   private doc: Doc | null = null;
   private heading: HTMLHeadingElement;
   private note: HTMLParagraphElement;
@@ -95,7 +111,7 @@ export class LayersPanel {
     };
     this.bar.append(
       button('Show All', 'Show every hidden object on the slide', () => this.showAll(false)),
-      button('Hide All', 'Hide every picture, shape and text box on the slide (they stay in the file)', () => this.showAll(true)),
+      button('Hide All', 'Hide every picture, shape, text box and ChemDraw object on the slide (they stay in the file)', () => this.showAll(true)),
       button('Close', 'Close the Selection Pane', () => this.onClose()),
     );
     this.list = document.createElement('div');
@@ -110,6 +126,8 @@ export class LayersPanel {
 
   /** Show the panel for a drawing: Design's Layers, or (with `pane`) Slides' Selection Pane. */
   show(doc: Doc | null, pane = false): void {
+    // (shown again for the same drawing, as each time the tab's ribbon is set up: a name being typed stays)
+    if (doc !== this.doc || pane !== this.pane) this.shown++;
     this.doc = doc;
     this.pane = pane;
     this.section.hidden = !doc;
@@ -127,12 +145,18 @@ export class LayersPanel {
   private showAll(hide: boolean): void {
     const doc = this.doc;
     if (!doc) return;
-    const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin);
-    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide);
-    if (!shapes.length && !caps.length) return;
+    // (a part of a ChemDraw object hides with its object, below, not by its own Hide as well: Show
+    // All still clears a Hide of its own)
+    const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin && !(hide && x.ole));
+    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
+    // (and ChemDraw objects from PowerPoint, every part of each)
+    const oles = new Set<number>();
+    for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);
+    if (!shapes.length && !caps.length && !oles.size) return;
     this.hooks.edit(hide ? 'Hide All' : 'Show All', () => {
       for (const x of shapes) doc.updateShape(x.id, { hidden: hide || undefined });
       for (const x of caps) doc.updateCaption(x.id, { hidden: hide || undefined });
+      for (const id of oles) this.setOleHidden(doc, id, hide);
     });
   }
 
@@ -147,9 +171,9 @@ export class LayersPanel {
     const key = `${doc.version}|${sel.join(',')}|${now ? JSON.stringify(now) : ''}`;
     if (key === this.key) return;
     this.key = key;
-    // an energy diagram's own lines are part of it, not layers of their own
+    // a figure's own lines are part of it, not layers of their own
     const parts = new Set<number>();
-    for (const x of doc.shapes.values()) if (x.energy && x.frame) for (const id of x.frame.shapes) if (doc.shapes.get(id)?.kind === 'line') parts.add(id);
+    for (const x of doc.shapes.values()) for (const id of figureShapes(doc, x)) parts.add(id);
     // ring fills, lone pairs and charges belong to their structures
     const order = shapeOrder([...doc.shapes.values()].filter((x) => !parts.has(x.id) && !(this.pane && (x.kind === 'ring' || x.pin)))).reverse();
     const picked = new Set(sel);
@@ -171,23 +195,66 @@ export class LayersPanel {
   private topRows(doc: Doc, now: Picked | undefined): HTMLElement[] {
     const picked = (k: keyof Picked, ids: number[]) => !!now && ids.length > 0 && ids.every((id) => now[k].includes(id));
     const rows: HTMLElement[] = [];
+    // (a hidden figure's text, arrows and structures go with the figure's own row, not rows of their own: figureHeld)
+    const fig = figureHeld(doc).hidden;
     for (const c of doc.captions.values()) {
-      const row = this.plainRow(textBoxName(c), picked('captions', [c.id]), !!c.hidden, (add) => this.pick({ captions: [c.id] }, add));
-      if (!c.hidden) row.dataset.caption = String(c.id);
+      if (fig.captions.has(c.id)) continue;
+      const gone = !!c.hidden || !!c.ole?.hidden;
+      const row = this.plainRow(textBoxName(c), picked('captions', [c.id]), gone, (add) => this.pick({ captions: [c.id] }, add));
+      if (!gone) row.dataset.caption = String(c.id);
       const name = row.querySelector<HTMLElement>('.layer-name')!;
       name.title = 'Double-click to rename';
       name.addEventListener('dblclick', () => this.renameText(c, name));
-      row.append(this.toggle(c.hidden ? ICONS.hidden : ICONS.shown, c.hidden ? 'Show' : 'Hide', () => this.hooks.edit(c.hidden ? 'Show' : 'Hide', () => this.doc!.updateCaption(c.id, { hidden: c.hidden ? undefined : true }))));
+      row.append(this.eye(doc, !!c.hidden, c.ole, (hide) => doc.updateCaption(c.id, { hidden: hide || undefined })));
       rows.push(row);
     }
     // structures, top to bottom as they sit on the slide
-    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length)
+    // (not a hidden figure's, an energy diagram's or a Newman projection's, which isn't drawn: figureHeld)
+    const held = fig.atoms;
+    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id)))
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
-    frags.forEach((f, i) => rows.push(this.plainRow(`Structure ${i + 1}${f.ids.length > 1 ? '' : ' (one atom)'}`, picked('atoms', f.ids), false, (add) => this.pick({ atoms: f.ids }, add))));
+    frags.forEach((f, i) => {
+      // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)
+      const ole = f.ids.map((id) => doc.atoms.get(id)?.ole).find((o) => o);
+      const hidden = !!ole?.hidden;
+      const row = this.plainRow(ole?.name || `Structure ${i + 1}${f.ids.length > 1 ? '' : ' (one atom)'}`, picked('atoms', f.ids), hidden, (add) => this.pick({ atoms: f.ids }, add));
+      if (ole) row.append(this.eye(doc, false, ole, () => {}));
+      rows.push(row);
+    });
     let n = 0;
     // (by its name, where it has one: a PowerPoint line's or connector's)
-    for (const r of doc.arrows.values()) { ++n; rows.push(this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), false, (add) => this.pick({ arrows: [r.id] }, add))); }
+    // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
+    for (const r of doc.arrows.values()) {
+      if (fig.arrows.has(r.id)) continue;
+      ++n;
+      const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
+      if (r.ole) row.append(this.eye(doc, false, r.ole, () => {}));
+      rows.push(row);
+    }
     return rows;
+  }
+
+  /**
+   * An item's eye (one undo step): a part of a ChemDraw object from PowerPoint hides and shows the
+   * whole object, so one made only of text, arrows or shapes can be shown again too; anything else
+   * just itself (`own`, its own Hide, and `set`).
+   */
+  private eye(doc: Doc, own: boolean, ole: OleMark | undefined, set: (hide: boolean) => void): HTMLButtonElement {
+    const hidden = own || !!ole?.hidden;
+    return this.toggle(hidden ? ICONS.hidden : ICONS.shown, hidden ? 'Show' : 'Hide', () => this.hooks.edit(hidden ? 'Show' : 'Hide', () => {
+      if (!ole) { set(!hidden); return; }
+      this.setOleHidden(doc, ole.id, !hidden);
+      if (hidden && own) set(false);
+    }));
+  }
+
+  /** Hide or show every part of one ChemDraw object from PowerPoint (its atoms, text, arrows and shapes carry the same mark). */
+  private setOleHidden(doc: Doc, id: number, hide: boolean): void {
+    const mark = (o: OleMark): OleMark => { const { hidden: _h, ...rest } = o; return hide ? { ...rest, hidden: true } : rest; };
+    for (const a of [...doc.atoms.values()]) if (a.ole?.id === id) doc.updateAtom(a.id, { ole: mark(a.ole) });
+    for (const c of [...doc.captions.values()]) if (c.ole?.id === id) doc.updateCaption(c.id, { ole: mark(c.ole) });
+    for (const r of [...doc.arrows.values()]) if (r.ole?.id === id) doc.updateArrow(r.id, { ole: mark(r.ole) });
+    for (const s of [...doc.shapes.values()]) if (s.ole?.id === id) doc.updateShape(s.id, { ole: mark(s.ole) });
   }
 
   /** A row that is not a picture or shape: no grip (it can't move behind shapes) and no lock. */
@@ -228,7 +295,7 @@ export class LayersPanel {
   }
 
   private renameText(c: Caption, name: HTMLElement): void {
-    this.renameWith(c.name ?? textBoxName(c), name, (v) => { if (v !== (c.name ?? '') && !(v === textBoxName(c) && !c.name)) this.hooks.edit('Rename', () => this.doc!.updateCaption(c.id, { name: v || undefined })); else this.refresh(); });
+    this.renameWith(c.name ?? textBoxName(c), name, (d) => d.captions.has(c.id), (v) => { if (v !== (c.name ?? '') && !(v === textBoxName(c) && !c.name)) this.hooks.edit('Rename', () => this.doc!.updateCaption(c.id, { name: v || undefined })); else this.refresh(); });
   }
 
   private row(s: Shape, index: number, order: Shape[], picked: Set<number>): HTMLElement {
@@ -237,7 +304,7 @@ export class LayersPanel {
     row.setAttribute('role', 'option');
     row.setAttribute('aria-selected', String(picked.has(s.id)));
     row.classList.toggle('picked', picked.has(s.id));
-    row.classList.toggle('is-hidden', !!s.hidden);
+    row.classList.toggle('is-hidden', !!s.hidden || !!s.ole?.hidden);
     row.dataset.id = String(s.id);
     const grip = document.createElement('span');
     grip.className = 'layer-grip';
@@ -247,13 +314,16 @@ export class LayersPanel {
     name.className = 'layer-name';
     name.textContent = layerName(s);
     name.title = 'Double-click to rename';
-    const eye = this.toggle(s.hidden ? ICONS.hidden : ICONS.shown, s.hidden ? 'Show' : 'Hide', () => this.hooks.edit(s.hidden ? 'Show' : 'Hide', () => this.doc!.updateShape(s.id, { hidden: s.hidden ? undefined : true })));
-    const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => this.doc!.updateShape(s.id, { locked: s.locked ? undefined : true })));
+    // (a figure's lines, which have no row of their own, are hidden, shown, locked and unlocked with it;
+    // its text and arrows follow its frame, figureHeld)
+    const own = [s.id, ...figureShapes(this.doc!, s)];
+    const eye = this.eye(this.doc!, !!s.hidden, s.ole, (hide) => { for (const id of own) this.doc!.updateShape(id, { hidden: hide || undefined }); });
+    const lock = this.toggle(s.locked ? ICONS.locked : ICONS.unlocked, s.locked ? 'Unlock (clicks select it again)' : 'Lock (clicks pass through it)', () => this.hooks.edit(s.locked ? 'Unlock' : 'Lock', () => { for (const id of own) this.doc!.updateShape(id, { locked: s.locked ? undefined : true }); }));
     lock.classList.toggle('on', !!s.locked);
     row.append(grip, name, eye, lock);
     row.addEventListener('click', (e) => {
       if ((e.target as HTMLElement).closest('button')) return;
-      if (s.hidden || s.locked) return;
+      if (s.hidden || s.ole?.hidden || s.locked) return;
       const add = e.shiftKey || e.ctrlKey || e.metaKey;
       if (this.pane && this.hooks.pick) { this.pick({ shapes: [s.id] }, add); return; }
       const now = this.hooks.selected();
@@ -277,11 +347,18 @@ export class LayersPanel {
   }
 
   private rename(s: Shape, name: HTMLElement): void {
-    this.renameWith(s.name ?? layerName(s), name, (v) => { if (v !== (s.name ?? '') && !(v === layerName(s) && !s.name)) this.hooks.edit('Rename', () => this.doc!.updateShape(s.id, { name: v || undefined })); else this.refresh(); });
+    this.renameWith(s.name ?? layerName(s), name, (d) => d.shapes.has(s.id), (v) => { if (v !== (s.name ?? '') && !(v === layerName(s) && !s.name)) this.hooks.edit('Rename', () => this.doc!.updateShape(s.id, { name: v || undefined })); else this.refresh(); });
   }
 
-  /** Rename in place: a box over the name; Enter or leaving it keeps the new name (blank for the usual one), Esc doesn't. */
-  private renameWith(value: string, name: HTMLElement, keep: (v: string) => void): void {
+  /**
+   * Rename in place: a box over the name; Enter or leaving it keeps the new name (blank for the
+   * usual one), Esc doesn't. Nor is it kept when the panel was shown for another drawing meanwhile,
+   * or the drawing's contents were swapped for another tab's or slide's (a tab or slide switched
+   * from the keyboard), or the object is gone (`has`): the name was for an object of the drawing
+   * that was showing, which the panel's drawing (the one shared Doc) may no longer hold.
+   */
+  private renameWith(value: string, name: HTMLElement, has: (d: Doc) => boolean, keep: (v: string) => void): void {
+    const at = this.shown, contents = this.doc?.contentsKey;
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'layer-rename';
@@ -297,7 +374,7 @@ export class LayersPanel {
       const v = input.value.trim();
       input.remove();
       this.key = '';
-      if (ok) keep(v);
+      if (ok && at === this.shown && this.doc && this.doc.contentsKey === contents && has(this.doc)) keep(v);
       else this.refresh();
     };
     input.addEventListener('keydown', (e) => {
@@ -310,7 +387,7 @@ export class LayersPanel {
 
   /** Drag a row up or down: the picked shapes (or this one) move to where it is dropped. */
   private drag(e: PointerEvent, row: HTMLElement, s: Shape, from: number, order: Shape[]): void {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     e.preventDefault();
     // (the shapes' rows only: the Selection Pane's text, structure and arrow rows above them are not in `order`)
     const rows = [...this.list.querySelectorAll<HTMLElement>('.layer[data-id]')];
@@ -345,13 +422,24 @@ export class LayersPanel {
       // back to front: the first drawn gets the lowest place
       const doc = this.doc!;
       this.hooks.edit('Reorder', () => {
-        const backToFront = next.slice().reverse();
+        const rows = next.slice().reverse();
+        // (a figure's lines go with it, just in front of it, whose frame may be filled as its
+        // background, in the order they had)
+        const lines = (id: number): number[] => {
+          const x = doc.shapes.get(id);
+          return x ? shapeOrder(figureShapes(doc, x).map((l) => doc.shapes.get(l)!)).map((l) => l.id) : [];
+        };
+        const backToFront = rows.flatMap((id) => [id, ...lines(id)]);
         if (!usesStacking(doc)) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1 })); return; }
-        // with structures, text and arrows in the order too (Format > Order), the shapes swap
-        // places among themselves and keep the places they held between the other things
-        const slots = backToFront.map((id) => doc.shapes.get(id)?.stack).filter((v): v is number => v !== undefined).sort((a, b) => a - b);
-        if (slots.length !== backToFront.length) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1, stack: undefined })); return; }
-        backToFront.forEach((id, i) => doc.updateShape(id, { z: slots[i], stack: slots[i] }));
+        // with structures, text and arrows in the order too (Format > Order), the rows swap places
+        // among themselves and keep the places they held between the other things; a figure's
+        // lines take its place (one with none of its own would be sent to the very back)
+        const slots = rows.map((id) => doc.shapes.get(id)?.stack).filter((v): v is number => v !== undefined).sort((a, b) => a - b);
+        if (slots.length !== rows.length) { backToFront.forEach((id, i) => doc.updateShape(id, { z: i + 1, stack: undefined })); return; }
+        rows.forEach((id, i) => {
+          doc.updateShape(id, { z: slots[i], stack: slots[i] });
+          for (const l of lines(id)) doc.updateShape(l, { z: slots[i], stack: slots[i] });
+        });
       });
     };
     window.addEventListener('pointermove', move);

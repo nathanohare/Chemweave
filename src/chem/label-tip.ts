@@ -2,11 +2,15 @@
 // out as SMILES (with * where it joins the structure), its formula and, for the common
 // abbreviations, its full name.
 
-import { SYMBOLS, hasImplicitH, implicitHydrogens } from './elements';
-import { hillFormula } from './formula';
-import { isGenericLabel, kekulize, labelGraph, type MiniGraph } from './labels';
-import { graphSmiles } from './group-smiles';
+import { groupFormula } from './group-formula';
+import { givenPairs } from './given-pairs';
+import { atomLabelGraph, isGenericLabel, labelDonates, labelGraph, nameStandsForGroup, type MiniGraph } from './labels';
+import { isMetalAtom, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { graphSmilesOf } from './group-smiles';
+
 import { ligandByAbbr } from './ligands';
+
+export { groupFormula };
 
 /** Full names of the common abbreviations (IUPAC substituent names where there is one). */
 export const GROUP_NAMES: Record<string, string> = {
@@ -52,22 +56,30 @@ export interface LabelTip {
  * The tooltip for a label, or null when there is nothing to show: a single atom (OH, Cl, NH2
  * still counts as one heavy atom), a group that stands for anything (R, Ar), or text that
  * can't be read as chemistry. `ext` lists the order of each bond the label makes to the
- * structure (all join at the label's first atom).
+ * structure (all join at the label's first atom), 0 for a dative bond to a metal. `group` is the
+ * SMILES a contracted label keeps: when the label's name stands for another group (Ind over a
+ * propyl group), the tip shows the group, not the name's entry.
  */
-export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
+export function labelTip(label: string, ext: number[] = [1], group?: string): LabelTip | null {
   const text = label.trim();
   if (!text || isGenericLabel(text)) return null;
-  const sum = ext.reduce((s, o) => s + o, 0) || 1;
-  const g = labelGraph(text, Math.round(sum));
+  // (a bond to a metal is given as 0: a dative bond, which takes none of the label's valence)
+  const sum = ext.length ? ext.reduce((s, o) => s + o, 0) : 1;
+  const own = !!group && !nameStandsForGroup({ label: text, group });
+  const g = own ? atomLabelGraph({ label: text, group }, 0) : labelGraph(text, Math.round(sum));
   if (!g || !g.atoms.length) return null;
   const heavy = g.atoms.filter((a) => !a.dummy && a.z !== 1).length;
   if (heavy < 2) return null;
-  const formula = groupFormula(g, sum);
+  // (a neutral ligand in it, PdCl2(dppe), keeps its own hydrogens: its bond to the metal is a lone pair given)
+  const formula = groupFormula(givenPairs(g, text, { ext: Math.round(sum) }) ?? g, sum);
+  // (drawn with each such ligand's bond to the metal dative, N->[Pt], so the picture shows the same
+  // hydrogens as the formula; review of PR #1083)
+  const shown = givenPairs(g, text, { ext: Math.round(sum), files: true }) ?? g;
   // the bonds to the structure, as * atoms on the label's first atom
-  const withStar: MiniGraph = { atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) };
+  const withStar: MiniGraph = { atoms: shown.atoms.map((a) => ({ ...a })), bonds: shown.bonds.map((b) => ({ ...b })) };
   for (const o of ext.length ? ext : [1]) {
     withStar.atoms.push({ z: 0, charge: 0, aromatic: false, dummy: true });
-    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 ? 1 : o });
+    withStar.bonds.push({ a: 0, b: withStar.atoms.length - 1, order: o === 1.5 || o === 0 ? 1 : o });
   }
   // start the SMILES at a * so the drawing shows where the group joins
   const star = withStar.atoms.length - 1;
@@ -77,28 +89,9 @@ export function labelTip(label: string, ext: number[] = [1]): LabelTip | null {
     atoms: order.map((i) => withStar.atoms[i]),
     bonds: withStar.bonds.map((b) => ({ a: at.get(b.a)!, b: at.get(b.b)!, order: b.order })),
   };
-  const lig = ligandByAbbr(text);
-  return { smiles: graphSmiles(reordered), formula, name: GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
-}
-
-/** Formula of the group's own atoms, with hydrogens worked out as for a drawn atom. */
-export function groupFormula(g: MiniGraph, ext = 1): string {
-  const bonds = kekulize(g);
-  const used = g.atoms.map(() => 0);
-  for (const b of bonds) { used[b.a] += b.order; used[b.b] += b.order; }
-  used[0] += ext;
-  const counts: Record<string, number> = {};
-  let charge = 0;
-  g.atoms.forEach((a, i) => {
-    if (a.dummy) return;
-    const sym = a.iso === 2 && a.z === 1 ? 'D' : SYMBOLS[a.z];
-    if (!sym) return;
-    counts[sym] = (counts[sym] ?? 0) + 1;
-    charge += a.charge;
-    const h = a.hCount ?? (hasImplicitH(a.z) ? implicitHydrogens(a.z, used[i], a.charge) : 0);
-    if (h) counts.H = (counts.H ?? 0) + h;
-  });
-  return hillFormula(counts, charge);
+  const lig = own ? undefined : ligandByAbbr(text);
+  // (a ligand bonded side-on, Pd(dba)2, is drawn free beside the rest)
+  return { smiles: graphSmilesOf(reordered), formula, name: own ? undefined : GROUP_NAMES[text] ?? lig?.name, ...(lig ? { ligand: lig.tpl } : {}) };
 }
 
 /** Positions (in SMILES atom order, which the molfile keeps) of the * atoms in a SMILES string. */
@@ -110,4 +103,24 @@ export function starAtoms(smiles: string): number[] {
     i++;
   }
   return out;
+}
+
+/**
+ * The orders of a label's bonds for its tooltip (labelTip's `ext`): its bonds that count toward
+ * valence, a bond to a metal as 0 when the label gives the metal a lone pair (PPh3, NH3), as the
+ * valence check counts it, so PPh3 on Pd is still PPh3 while OAc or Ph on a metal is one bond.
+ * A label with none is a group on one bond.
+ */
+export function labelTipBonds(doc: Doc, a: Atom): number[] {
+  const bonds = (doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => b && !outsideValence(b));
+  const toMetal = (b: Bond) => { const o = doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1); return !!o && isMetalAtom(o); };
+  const others = bonds.filter((b) => !toMetal(b)).length;
+  const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
+  const ext = bonds.map((b) => (donor && toMetal(b) ? 0 : b.order === 4 ? 1 : b.order));
+  if (ext.length) return ext;
+  // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
+  // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
+  const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
+  if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
+  return [1];
 }

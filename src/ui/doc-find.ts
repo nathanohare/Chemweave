@@ -9,7 +9,7 @@ import { OBJECT_CHAR } from '../document/document';
 import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { findAll, lookPatch, replaceRanges, trackedReplaceRanges, withoutDeleted, type FindOptions, type ReplaceLook } from '../document/find';
+import { findIn, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
 import { addInfo } from './info-tip';
 
 export interface DocFindHost {
@@ -165,7 +165,7 @@ export class DocFind {
   /** Look again (the words or the text changed). */
   refresh(): void {
     const f = this.host.file();
-    this.hits = f && this.open ? withoutDeleted(f.t.runs, findAll(f.ed.text, this.findBox.value, this.options())) : [];
+    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options()) : [];
     this.showCount();
     this.host.redraw();
   }
@@ -293,10 +293,10 @@ export class DocFind {
     const who = keep ? null : f.ed.track?.();
     const next = who ? trackedReplaceRanges(f.t, this.hits, with_, this.look, f.ed.defaults, who).t : ({ ...f.t, runs: this.formatTracked(f.t.runs, replaceRanges(f.t.runs, this.hits, with_, this.look, f.ed.defaults), this.hits, keep) } as DocText);
     const at = Math.min(f.ed.start, rt.plainText(next.runs).length);
-    f.ed.update(next, 'Replace all', at, at);
+    f.ed.update(next, 'Replace All', at, at);
     this.refresh();
-    const what = n === 1 ? 'one place' : `${n} places`;
-    this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores it.` : with_ ? `Replaced ${what}. Ctrl+Z restores them.` : `Deleted ${what}. Ctrl+Z restores them.`);
+    const what = n === 1 ? 'one match' : `${n} matches`, them = n === 1 ? 'it' : 'them';
+    this.host.flash(keep ? `Changed the style of ${what}. Ctrl+Z restores ${them}.` : with_ ? `Replaced ${what}. Ctrl+Z restores ${them}.` : `Deleted ${what}. Ctrl+Z restores ${them}.`);
   }
 
   private key(e: KeyboardEvent): void {

@@ -14,7 +14,11 @@ import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 const REACH = 0.9;
 /** A charge sign may sit further off its atom (in the middle of its ring, as on tropylium). */
 const CHARGE_REACH = 1.6;
-const CHARGES = new Set(['CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+/** Symbols that show a charge of one: circled, or a + or − moved off a label. */
+export const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
+/** The radical cation and anion symbols (a dot and a sign). */
+export const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
+const CHARGES = new Set(CHARGE_SIGNS);
 /** A chiral flag sits a bond length or so below its structure, and may be moved further by hand and stay its flag. */
 const FLAG_REACH = 3;
 const EPS = 1e-3;
@@ -64,7 +68,7 @@ export function makePin(doc: Doc, on: Pin['on'], atoms: number[], p: Vec, axis?:
   const f = frameOf(doc, ref);
   if (!f) return null;
   const d = sub(p, f.o);
-  return { on, ref, at: { x: dot(d, f.u) / f.s, y: dot(d, f.v) / f.s }, hand: f.hand, was: { x: p.x, y: p.y }, ...(on === 'atom' && ref.length > 1 ? { len: f.s } : {}), ...(axis ? { dir: inFrame(f, axis) } : {}) };
+  return { on, ref, at: { x: dot(d, f.u) / f.s, y: dot(d, f.v) / f.s }, hand: f.hand, was: { x: p.x, y: p.y }, ...(on === 'atom' && ref.length > 1 ? { len: f.s } : {}), ...(axis ? { dir: inFrame(f, axis), turn: { x: f.u.x, y: f.u.y } } : {}) };
 }
 
 /**
@@ -116,6 +120,22 @@ export function pinPoint(doc: Doc, pin: Pin): Vec | null {
   return f && placed(f, pin);
 }
 
+/**
+ * A shape moved (and turned, when it points a way) to where its pin holds it in the atoms as they
+ * are now, for a copy of a structure whose atoms are placed differently from the source's (a
+ * Markush variant with a group moved to another ring atom). The pin is brought up to date too.
+ */
+export function repinned(doc: Doc, s: Shape): Partial<Shape> {
+  const pin = s.pin;
+  const f = pin && frameOf(doc, pin.ref);
+  if (!pin || !f) return {};
+  const at = placed(f, pin);
+  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+  const patch: Partial<Shape> = { x1: s.x1 + at.x - c.x, y1: s.y1 + at.y - c.y, x2: s.x2 + at.x - c.x, y2: s.y2 + at.y - c.y, pin: { ...pin, was: { x: at.x, y: at.y }, ...(pin.dir ? { turn: { x: f.u.x, y: f.u.y } } : {}) } };
+  if (pin.dir && shapeAxis(s)) Object.assign(patch, pointShape({ ...s, ...patch }, add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y))));
+  return patch;
+}
+
 /** The middle of what a pin is on: its atom, or the middle of its bond or gap. */
 function pinCentre(doc: Doc, pin: Pin): Vec | null {
   const a = doc.atoms.get(pin.ref[0]);
@@ -146,12 +166,16 @@ function settle(doc: Doc, pin: Pin, now: Vec, reach = REACH, axis: Vec | null = 
   const at = placed(f, pin);
   // the way it should point now, its atoms having turned
   const along = pin.dir && axis ? add(mul(f.u, pin.dir.x), mul(f.v, pin.dir.y)) : null;
-  if (dist(at, now) <= EPS && f.hand === pin.hand) {
+  // (its atoms turned about it, as a dz² ring's neighbours turn about its middle, though it is
+  // where it was: the frame's own way round tells that from a turn of the thing itself by hand)
+  const turn = { x: f.u.x, y: f.u.y };
+  const frameTurned = !!pin.dir && !!pin.turn && dist(pin.turn, turn) > 1e-6;
+  if (dist(at, now) <= EPS && f.hand === pin.hand && !frameTurned) {
     // turned by hand where it is (its atoms still): it keeps pointing the new way
-    if (along && axis && dist(along, axis) > 1e-6) return { pin: { ...pin, dir: inFrame(f, axis) } };
+    if (along && axis && dist(along, axis) > 1e-6) return { pin: { ...pin, dir: inFrame(f, axis), ...(pin.dir ? { turn } : {}) } };
     return { pin };
   }
-  return { pin: { ...pin, was: at, hand: f.hand }, at, flipped: f.hand !== pin.hand, ...(along ? { axis: along } : {}) };
+  return { pin: { ...pin, was: at, hand: f.hand, ...(pin.dir ? { turn } : {}) }, at, flipped: f.hand !== pin.hand, ...(along ? { axis: along } : {}) };
 }
 
 const swapHalf = (h: Arrow['headStyle']): Arrow['headStyle'] => (h === 'halfLeft' ? 'halfRight' : h === 'halfRight' ? 'halfLeft' : h);
@@ -166,15 +190,32 @@ export function mirrorBend(r: Arrow): Partial<Arrow> {
 }
 
 /** Symbols that sit on an atom and go with it. */
-const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+const ON_ATOM = new Set(['LonePair', 'LonePairBar', 'Electron', 'RadicalCation', 'RadicalAnion', 'CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 
-/** A lone pair, radical dot or circled charge, pinned to the atom it sits on (the nearest, within most of a bond length). */
+/**
+ * The atom a symbol not stuck to any sits on: the nearest within most of a bond length (not a
+ * multicentre point or a point of attachment), except that a radical ion's dot and sign belong to
+ * the radical atom whose charge it shows, though a neighbour is nearer. The one rule for which
+ * atom's a symbol is, for pinning it and for the editor's charge and radical commands.
+ */
+export function symbolOwner(doc: Doc, s: Shape): number | null {
+  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
+  const reach = 0.8 * doc.style.bondLength;
+  const sign = s.symbol === 'RadicalCation' ? 1 : s.symbol === 'RadicalAnion' ? -1 : 0;
+  const shows = (a: { hideCharge?: boolean; radical?: unknown; charge: number }) => !!sign && !!a.hideCharge && !!a.radical && Math.sign(a.charge) === sign;
+  for (const own of sign ? [true, false] : [false]) {
+    let best: number | null = null, bestD = reach;
+    for (const a of doc.atomsNear(c, reach)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach && (!own || shows(a))) { bestD = d; best = a.id; } }
+    if (best !== null) return best;
+  }
+  return null;
+}
+
+/** A lone pair, radical dot or circled charge, pinned to the atom it sits on (see symbolOwner). */
 export function pinSymbol(doc: Doc, s: Shape): Pin | undefined {
   if (s.kind !== 'symbol' || !ON_ATOM.has(s.symbol ?? '')) return undefined;
-  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  let best: number | null = null, bestD = 0.7 * doc.style.bondLength;
-  for (const a of doc.atomsNear(c, bestD)) { const d = dist(a, c); if (d < bestD && !a.multi && !a.attach) { bestD = d; best = a.id; } }
-  return best === null ? undefined : makePin(doc, 'atom', [best], c, shapeAxis(s)) ?? undefined;
+  const best = symbolOwner(doc, s);
+  return best === null ? undefined : makePin(doc, 'atom', [best], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s)) ?? undefined;
 }
 
 /** An orbital's sphere or ring (saved as a plain oval) stuck again to the atom at its middle. */
@@ -199,6 +240,8 @@ export function pinSymbols(doc: Doc): void {
     if (!at || dist(at, c) > 0.01) { s.pin = undefined; continue; }
     const axis = shapeAxis(s);
     if (axis && !s.pin.dir) s.pin = makePin(doc, s.pin.on, pinAtoms(s.pin), c, axis) ?? undefined;
+    // (one saved before the frame's way round was kept learns it, so its atoms' turns turn it)
+    else if (s.pin.dir && !s.pin.turn) { const f = frameOf(doc, s.pin.ref); if (f) s.pin = { ...s.pin, turn: { x: f.u.x, y: f.u.y } }; }
   }
 }
 
@@ -276,7 +319,7 @@ export function followPins(doc: Doc, before?: ReadonlyMap<string, Entity | null>
     const patch: Partial<Shape> = { pin: o.pin };
     if (o.at) {
       const dx = o.at.x - c.x, dy = o.at.y - c.y;
-      Object.assign(patch, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      Object.assign(patch, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });
     }
     // turned with its atoms: a lone pair's dots stay across its bond, a lobe keeps pointing along it
     if (o.axis) Object.assign(patch, pointShape({ ...s, ...patch }, o.axis));
@@ -322,6 +365,60 @@ export function hasPins(doc: Doc): boolean {
   for (const r of doc.arrows.values()) if (r.pin) return true;
   for (const s of doc.shapes.values()) if (s.pin) return true;
   return false;
+}
+
+/**
+ * A pin moved by `d` with what it holds, when every atom it is stuck to moved by `d` too (all of
+ * them, given null): where it was put moves with it, so it isn't taken as moved by hand (and,
+ * being further off its atoms than a hand may move it, let go).
+ */
+export function shiftPin<P extends Pin | undefined>(pin: P, d: Vec, moved: ReadonlySet<number> | null = null): P {
+  if (!pin || (moved && !pin.ref.every((id) => moved.has(id)))) return pin;
+  return { ...pin, was: { x: pin.was.x + d.x, y: pin.was.y + d.y } };
+}
+
+/** An arrow's pins moved by `d` with it (see shiftPin). */
+export function shiftArrowPins(pin: Arrow['pin'], d: Vec, moved: ReadonlySet<number> | null = null): Arrow['pin'] {
+  if (!pin) return pin;
+  return { ...(pin.tail ? { tail: shiftPin(pin.tail, d, moved) } : {}), ...(pin.head ? { head: shiftPin(pin.head, d, moved) } : {}) };
+}
+
+/**
+ * A pin carried by `f` (a turn, mirror image or uniform resize of the page, as Rotate, Flip and
+ * Scale make) with what it holds, when every atom it is stuck to was carried by `f` too (all of
+ * them, given null): where it was put goes with it, and the lengths it is measured in grow or
+ * shrink with it, so it isn't taken as moved by hand (and let go, being further off its atoms
+ * than a hand may move it), nor its atoms as turned over under it a second time.
+ */
+export function mapPin<P extends Pin | undefined>(pin: P, f: (p: Vec) => Vec, moved: ReadonlySet<number> | null = null): P {
+  if (!pin || (moved && !pin.ref.every((id) => moved.has(id)))) return pin;
+  const o = f({ x: 0, y: 0 });
+  const lin = (v: Vec): Vec => sub(f(v), o);
+  const ex = lin({ x: 1, y: 0 }), k = len(ex);
+  if (!(k > 1e-12)) return pin;
+  const mirror = cross(ex, lin({ x: 0, y: 1 })) < 0;
+  const unit = (v: Vec): Vec => mul(lin(v), 1 / k);
+  const out: Pin = { ...pin, was: f(pin.was), ...(pin.len !== undefined ? { len: pin.len * k } : {}) };
+  if (pin.on === 'atom' && pin.ref.length < 2) {
+    // (a point on an atom with nothing to measure by is held in points, along the page's own axes)
+    out.at = lin(pin.at);
+    if (pin.dir) out.dir = unit(pin.dir);
+  } else {
+    if (pin.turn) out.turn = unit(pin.turn);
+    if (mirror) {
+      // a third atom turned over with it tells the mirror image by itself; without one the frame
+      // keeps its way round, and the point and its direction go to the other side of the line
+      if (pin.ref.length > 2) out.hand = -pin.hand;
+      else { out.at = { x: pin.at.x, y: -pin.at.y }; if (pin.dir) out.dir = { x: pin.dir.x, y: -pin.dir.y }; }
+    }
+  }
+  return out as P;
+}
+
+/** An arrow's pins carried by `f` with it (see mapPin). */
+export function mapArrowPins(pin: Arrow['pin'], f: (p: Vec) => Vec, moved: ReadonlySet<number> | null = null): Arrow['pin'] {
+  if (!pin) return pin;
+  return { ...(pin.tail ? { tail: mapPin(pin.tail, f, moved) } : {}), ...(pin.head ? { head: mapPin(pin.head, f, moved) } : {}) };
 }
 
 /** Ids of atoms in pins, renamed (for a copy pasted with new ids); a pin naming an atom not copied is dropped. */

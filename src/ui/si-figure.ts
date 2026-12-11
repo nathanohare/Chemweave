@@ -23,6 +23,11 @@ export interface SiFigureHost extends SiPictureHost {
   mentionable?(): { id: string; label: string; text: string }[];
   /** The caption the figure keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
   caption?(id: string): string;
+  /**
+   * A typed caption's save (`save`), with any older caption still on a line of the text moved
+   * first: one step of Undo, in the project's queue with the text's own saves.
+   */
+  captionStep?(save: () => Promise<void>): Promise<void>;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the figure is in the text (Go To Text). */
@@ -65,14 +70,16 @@ export class SiFigureEditor {
     const row = el('div', 'si-objrow');
     row.append(lab);
     if (host.caption && host.captionChanged) {
-      const changed = host.captionChanged;
       this.captionBox = new SiRichBox(host.caption(id), {
         label: (ref) => host.label?.(ref) ?? ref,
         mentionable: () => host.mentionable?.() ?? [],
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
-          changed(id, v);
-          void this.save({ [CAPTION_KEY]: v });
+          if (!host.captionStep) { void this.save({ [CAPTION_KEY]: v }); return; }
+          void host.captionStep(() => this.save({ [CAPTION_KEY]: v }).then(() => {})).catch((err: unknown) => {
+            host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+            this.captionBox?.unsaved();
+          });
         },
       }, false, 'Caption of the figure');
       if (host.captionSrc) this.captionBox.el.dataset.src = host.captionSrc(id);
@@ -89,7 +96,7 @@ export class SiFigureEditor {
   private get entry(): Json {
     const s = this.host.section;
     const figs = s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? (s.data.figures as Json) : {};
-    const e = figs[this.id];
+    const e = Object.hasOwn(figs, this.id) ? figs[this.id] : null;
     return e && typeof e === 'object' && !Array.isArray(e) ? (e as Json) : {};
   }
 
@@ -147,29 +154,41 @@ export class SiFigureEditor {
   }
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
-  private save(change: Json): Promise<void> {
-    this.pending = this.pending.then(() => this.saveNow(change)).then(() => {}, () => {});
-    return this.pending;
+  // (whether it was saved: a failed save has said so in a flash already)
+  private save(change: Json): Promise<boolean> {
+    const done = this.pending.then(() => this.saveNow(change));
+    this.pending = done.then(() => {}, () => {});
+    return done.catch(() => false);
   }
 
-  private async saveNow(change: Json): Promise<void> {
+  private async saveNow(change: Json): Promise<boolean> {
     const s = this.host.section;
-    const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-    const e = { ...this.entry };
-    // (an emptied caption stays, as an empty one: the figure has no caption, not an older one's on its line)
-    for (const [k, v] of Object.entries(change)) { if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY)) delete e[k]; else e[k] = v; }
-    // (a picture's file is kept even when emptied: the figure needs one)
-    if (!e.file && typeof this.entry.file === 'string') e.file = this.entry.file;
-    figs[this.id] = e;
-    try { await this.host.project.saveSection(s); } catch (err) { this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`); }
-    // (a caption typed: the picture is not drawn again)
-    if (Object.keys(change).every((k) => k === CAPTION_KEY)) return;
+    const caption = change[CAPTION_KEY];
+    try {
+      await this.host.project.setFigureEntry(s, this.id, (current) => {
+        const entry = current ?? {};
+        const file = entry.file;
+        // An explicitly cleared caption is saved as an empty string.
+        for (const [k, v] of Object.entries(change)) {
+          if (v === undefined || ((v === '' || v === 0) && k !== CAPTION_KEY)) delete entry[k];
+          else entry[k] = v;
+        }
+        if (!entry.file && typeof file === 'string') entry.file = file;
+        return entry;
+      });
+    } catch (err) {
+      this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
+      if (typeof caption === 'string') this.captionBox?.unsaved();
+      return false;
+    }
+    if (typeof caption === 'string') { this.host.captionChanged?.(this.id, caption); return true; }
     this.paint();
     this.host.chosen(this);
+    return true;
   }
 
   /** A width typed in cm; 0 clears it (the picture's own size), also an older project's "width_cm", which the figure falls back to. */
-  setWidth(cm: number): Promise<void> { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }); }
+  setWidth(cm: number): Promise<void> { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }).then(() => {}); }
 
   async command(cmd: string): Promise<void> {
     let rel: string | null = null;
@@ -182,8 +201,9 @@ export class SiFigureEditor {
     // (a new picture: the old one's crop and rotation go with it, and an older project's edited copy to the Trash)
     if (!rel) return;
     const was = pictureEditOf(this.entry);
-    await this.save({ file: rel, [EDIT_KEY]: undefined });
-    if (was?.copy && rel !== was.copy) {
+    // (only once the new picture is saved: a failed save leaves the entry pointing at that copy)
+    const saved = await this.save({ file: rel, [EDIT_KEY]: undefined });
+    if (saved && was?.copy && rel !== was.copy) {
       try { await this.host.project.removeEditedCopy(this.host.section, this.id, was.copy, was.original); } catch { /* left where it is */ }
     }
   }

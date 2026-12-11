@@ -39,6 +39,7 @@ import {
   type MoSpec,
 } from '../design/mo';
 import { newDSplitPlate, newPlate, type PlateData } from '../design/plates';
+import { radioArrowKeys, rovingTabStop } from './radio-keys';
 
 export interface MoDiatomicPreset {
   id: string;
@@ -244,7 +245,7 @@ export function askDSplit(
       <div class="dlg-periph-bar">
         <label class="ask-row"><span class="ask-name dsplit-ion-head">Metal Ion</span><input name="ion" type="text" placeholder="Co³⁺, Fe²⁺, Ni(II)…" /></label>
         <label class="ask-row"><span class="ask-name dsplit-d-head">dⁿ</span><input name="d" type="number" min="0" max="10" step="1" aria-label="d Electrons" /></label>
-        <div class="ask-row"><span class="ask-name">Spin</span><span class="plate-seg" role="group" aria-label="Spin"><button type="button" data-spin="low" aria-pressed="false">Low Spin</button><button type="button" data-spin="high" aria-pressed="false">High Spin</button></span></div>
+        <div class="ask-row"><span class="ask-name">Spin</span><span class="plate-seg dsplit-spin" role="radiogroup" aria-label="Spin"><button type="button" role="radio" data-spin="low" aria-checked="false">Low Spin</button><button type="button" role="radio" data-spin="high" aria-checked="false">High Spin</button></span></div>
         <label class="ask-row"><span class="ask-name">Splitting</span><input name="delta" type="text" placeholder="Δₒ" /></label>
         <label class="ask-row"><span class="ask-name">Size</span><span class="energy-pair"><input name="w" type="number" min="40" step="any" aria-label="Width" /> × <input name="h" type="number" min="40" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
       </div>
@@ -289,7 +290,7 @@ export function askDSplit(
     const spinBtns = [...form.querySelectorAll<HTMLButtonElement>('button[data-spin]')];
     const resetBtn = form.querySelector<HTMLButtonElement>('[data-act=reset-levels]');
 
-    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, Math.round(base.w), Math.round(base.h), { w: 40, h: 40 }, () => redraw());
+    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, base.w, base.h, { w: 40, h: 40 }, () => redraw());
 
     const syncIonValidity = () => {
       const unread = ionD(spec.dsplit!.ion) === null;
@@ -310,8 +311,9 @@ export function askDSplit(
       for (const b of spinBtns) {
         const v = b.dataset.spin as 'low' | 'high';
         b.disabled = !matters;
-        b.setAttribute('aria-pressed', String(matters && drawn === v));
+        b.setAttribute('aria-checked', String(matters && drawn === v));
       }
+      rovingTabStop(spinBtns, spinBtns.find((b) => b.dataset.spin === (drawn || ds.spin)));
       const grp = spinBtns[0]?.parentElement;
       if (grp) grp.title = matters ? '' : `High and low spin fill these levels the same way for d${supText(`^{${ds.d}}`)}`;
     };
@@ -445,6 +447,7 @@ export function askDSplit(
         redraw();
       });
     }
+    if (spinBtns[0]?.parentElement) radioArrowKeys(spinBtns[0].parentElement, () => spinBtns);
 
     deltaInp.addEventListener('input', () => {
       spec = setDSplit(spec, { label: deltaMarkup(deltaInp.value) });
@@ -614,7 +617,7 @@ export function askMo(
 
     const $ = <T extends Element>(q: string) => form.querySelector<T>(q)!;
     addInfo($('h2'), 'On the canvas, orbital levels can be dragged up or down, clicked to add or remove electrons, and double-clicked to rename.');
-    addInfo($('.mo-mix-head'), 'With 2s–2p mixing, the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it, σ lies below π, as in O₂ and F₂.');
+    addInfo($('.mo-mix-head'), 'With 2s–2p mixing, the π orbitals lie below σ in the p set, as in B₂, C₂ and N₂. Without it, σ lies below π, as in O₂ and F₂. This option requires both atoms to have more than one orbital.');
 
     const canvas = $<HTMLCanvasElement>('.plate-preview');
     canvas.hidden = !preview;
@@ -636,7 +639,7 @@ export function askMo(
     const hInp = $<HTMLInputElement>('input[name=h]');
     const sizeUnitSel = $<HTMLSelectElement>('select[name="size-unit"]');
 
-    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, Math.round(base.w), Math.round(base.h), { w: 40, h: 40 }, () => redraw());
+    const sizeBox = bindSizeInputs(wInp, hInp, sizeUnitSel, base.w, base.h, { w: 40, h: 40 }, () => redraw());
 
     const syncAll = () => {
       const sides = moSides(spec);

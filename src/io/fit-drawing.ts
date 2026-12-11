@@ -1,20 +1,19 @@
 // Resizing a drawing read from elsewhere (the clipboard, a ChemDraw object in a PowerPoint file)
 // for the document it goes into.
 
-import type { Bond, Doc, TextRun } from '../model';
+import type { Bond, Doc, ParaStyle, Pin, TableData, TextRun } from '../model';
 import { bondWidths, scaleOwnWidths, type DocStyle } from '../style';
-import type { Vec } from '../geom';
+import { TINY_BOND, typicalLength, type Vec } from '../geom';
 
-/** The usual bond length in a drawing (the median), or null when it has no bonds. */
+/** The usual bond length in a drawing (the median), or null when it has no bonds of any length. */
 export function typicalBondLength(doc: Doc): number | null {
   const ls: number[] = [];
   for (const b of doc.bonds.values()) {
     const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
     if (p && q) ls.push(Math.hypot(p.x - q.x, p.y - q.y));
   }
-  if (!ls.length) return null;
-  ls.sort((a, b) => a - b);
-  return ls[ls.length >> 1];
+  // (a bond between atoms drawn on top of each other, or all but, has no length to go by)
+  return typicalLength(ls, TINY_BOND * doc.style.bondLength);
 }
 
 /**
@@ -29,18 +28,22 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
   // labels keep their own look (ChemDraw's bold labels stay bold in a drawing whose labels are
   // plain), and bonds their wedge, hash and margin widths where the drawing's own differ
   const differs = (x: number, y: number) => Math.abs(x - y) > 1e-3;
+  // (an atom's size goes by its label size and a bond's by its line width, below: a width that
+  // follows the size is kept as its own wherever the target's, so scaled, isn't the source's, as
+  // when only the line width or the label size differs)
+  const atomK = from.labelSize / to.labelSize, bondK = from.lineWidth / to.lineWidth;
   src.bulk(() => {
     for (const a of [...src.atoms.values()]) {
       const face = a.face ?? from.labelFace ?? 0;
       const own = (face & 1) !== ((to.labelFace ?? 0) & 1) ? face : undefined;
-      const margin = a.marginWidth === undefined && differs(from.marginWidth, to.marginWidth) ? { marginWidth: from.marginWidth * (a.s ?? 1) } : {};
+      const margin = a.marginWidth === undefined && differs(from.marginWidth, to.marginWidth * atomK) ? { marginWidth: from.marginWidth * (a.s ?? 1) } : {};
       if (own !== a.face || 'marginWidth' in margin) src.updateAtom(a.id, { face: own, ...margin });
     }
     for (const b of [...src.bonds.values()]) {
       const w = bondWidths(from, b), mine: Partial<Bond> = {};
-      if (b.boldWidth === undefined && differs(from.boldWidth, to.boldWidth)) mine.boldWidth = w.boldWidth;
-      if (b.hashSpacing === undefined && differs(from.hashSpacing, to.hashSpacing)) mine.hashSpacing = w.hashSpacing;
-      if (b.marginWidth === undefined && differs(from.marginWidth, to.marginWidth)) mine.marginWidth = w.marginWidth;
+      if (b.boldWidth === undefined && differs(from.boldWidth, to.boldWidth * bondK)) mine.boldWidth = w.boldWidth;
+      if (b.hashSpacing === undefined && differs(from.hashSpacing, to.hashSpacing * bondK)) mine.hashSpacing = w.hashSpacing;
+      if (b.marginWidth === undefined && differs(from.marginWidth, to.marginWidth * bondK)) mine.marginWidth = w.marginWidth;
       if (Object.keys(mine).length) src.updateBond(b.id, mine);
     }
   });
@@ -57,15 +60,60 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
     if (Math.abs(size - to.captionSize) < 0.01) delete out.size;
     return out;
   };
+  // (a shape's text keeps a size of its own as its own: with none it takes the slide master's body
+  // size on a slide, not the caption size, so a size dropped for being the caption size would
+  // change it; coordinators #1133, from #1094. Text with no size of its own is as captions' is)
+  const shapeRun = (r: TextRun): TextRun => (r.size === undefined ? run(r) : { ...r, size: r.size * k });
   const len = (v: number | undefined) => (v === undefined ? undefined : v * k);
+  const para = (p: ParaStyle): ParaStyle => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) });
+  // what is stuck to a structure stays stuck: where it was put and the lengths it is measured in grow with it
+  const scalePin = (p: Pin): Pin => ({
+    ...p, was: at(p.was),
+    ...(p.len !== undefined ? { len: p.len * k } : {}),
+    // (a point on an atom with nothing to measure by is held in points)
+    ...(p.on === 'atom' && p.ref.length < 2 ? { at: at(p.at) } : {}),
+  });
+  // a table's columns, rows, cell margins and text grow or shrink with it (its lines keep their width, as outlines do);
+  // as with run(), a size that comes out the one it would take anyway is left to that
+  const scaleTable = (t: TableData): TableData => {
+    const size = (t.size ?? from.captionSize) * k, own = Math.abs(size - to.captionSize) < 0.01 ? undefined : size;
+    const cellRun = (r: TextRun): TextRun => {
+      if (r.size === undefined) return r;
+      const out: TextRun = { ...r, size: r.size * k };
+      if (Math.abs(r.size * k - size) < 0.01) delete out.size;
+      return out;
+    };
+    const out: TableData = {
+      ...t, cols: t.cols.map((w) => w * k),
+      rows: t.rows.map((row) => row.map((c) => ({
+        ...c, runs: c.runs.map(cellRun), ...(c.paras ? { paras: c.paras.map(para) } : {}),
+        ...(c.fig ? { fig: { w: c.fig.w * k, h: c.fig.h * k } } : {}),
+        ...(c.pad ? { pad: Object.fromEntries(Object.entries(c.pad).map(([side, v]) => [side, v * k])) } : {}),
+      }))),
+      ...(t.title ? { title: t.title.map(cellRun) } : {}),
+      ...(t.notes ? { notes: t.notes.map(cellRun) } : {}),
+      ...(t.pad ? { pad: { top: t.pad.top * k, bottom: t.pad.bottom * k, left: t.pad.left * k, right: t.pad.right * k } } : {}),
+      ...(t.rowH ? { rowH: t.rowH.map((h) => (h ? { ...h, h: h.h * k } : h)) } : {}),
+      ...(t.indent !== undefined ? { indent: t.indent * k } : {}),
+    };
+    if (own === undefined) delete out.size; else out.size = own;
+    return out;
+  };
   const line = (w: number) => (Math.abs(w - to.lineWidth) < 1e-3 ? undefined : w);
   src.bulk(() => {
-    for (const a of [...src.atoms.values()]) src.updateAtom(a.id, { ...at(a), s: rel(a.s, ka), ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}) });
+    for (const a of [...src.atoms.values()]) {
+      src.updateAtom(a.id, {
+        ...at(a), s: rel(a.s, ka), ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
+        // a kept 3-D place and depth grow or shrink with it, as Scale does
+        ...(a.xyz ? { xyz: [a.xyz[0] * k, a.xyz[1] * k, a.xyz[2] * k] as [number, number, number] } : {}),
+        ...(a.depth !== undefined ? { depth: a.depth * k } : {}),
+      });
+    }
     for (const b of [...src.bonds.values()]) src.updateBond(b.id, { s: rel(b.s, kb), ...scaleOwnWidths(b, k) });
     for (const c of [...src.captions.values()]) {
       src.updateCaption(c.id, {
         ...at(c), runs: c.runs.map(run), width: len(c.width), wrap: len(c.wrap), lineHeight: len(c.lineHeight), boxH: len(c.boxH),
-        paras: c.paras?.map((p) => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) })),
+        paras: c.paras?.map(para),
       });
     }
     for (const r of [...src.arrows.values()]) {
@@ -74,14 +122,31 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
         shaftSpacing: len(r.shaftSpacing), lineWidth: line((r.lineWidth ?? from.lineWidth) * k),
         // (its own bold width and dash length too, kept from ChemDraw; review F576)
         boldWidth: len(r.boldWidth), hashSpacing: len(r.hashSpacing),
+        ...(r.pin ? { pin: { ...(r.pin.tail ? { tail: scalePin(r.pin.tail) } : {}), ...(r.pin.head ? { head: scalePin(r.pin.head) } : {}) } } : {}),
       });
     }
     for (const s of [...src.shapes.values()]) {
       const p1 = at({ x: s.x1, y: s.y1 }), p2 = at({ x: s.x2, y: s.y2 });
-      // outlines keep the width they had (a ChemDraw frame drawn at its drawing's line width stays that wide)
+      // outlines keep the width they had (a ChemDraw frame drawn at its drawing's line width stays that wide),
+      // and one of their own grows or shrinks with the drawing
       const outlined = s.kind !== 'picture' && s.kind !== 'table' && s.kind !== 'ring';
-      const lw = s.bold ? from.lineWidth * 2.5 * k : line(from.lineWidth * k);
-      src.updateShape(s.id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, radius: len(s.radius), shadowSize: len(s.shadowSize), ...(outlined && s.lineWidth === undefined ? { lineWidth: lw } : {}) });
+      const lw = s.lineWidth !== undefined ? s.lineWidth * k : s.bold ? from.lineWidth * 2.5 * k : line(from.lineWidth * k);
+      src.updateShape(s.id, {
+        x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, radius: len(s.radius), shadowSize: len(s.shadowSize), hashSpacing: len(s.hashSpacing),
+        ...(s.poly ? { poly: s.poly.map(at) } : {}),
+        ...(outlined || s.lineWidth !== undefined ? { lineWidth: lw } : {}),
+        // its text as captions' text is, keeping its size as its own (shapeRun)
+        ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(shapeRun), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
+        ...(s.pin ? { pin: scalePin(s.pin) } : {}),
+        // its effects and pattern, measured in points, grow or shrink with it as its box does
+        shadowBlur: len(s.shadowBlur), softEdge: len(s.softEdge), patternSize: len(s.patternSize),
+        ...(s.glow ? { glow: { ...s.glow, size: s.glow.size * k } } : {}),
+        ...(s.bevel ? { bevel: { ...s.bevel, w: s.bevel.w * k, h: s.bevel.h * k } } : {}),
+        ...(s.reflection ? { reflection: { ...s.reflection, dist: s.reflection.dist * k, blur: len(s.reflection.blur) } } : {}),
+        // a frame's room round what it holds
+        ...(s.frame ? { frame: { ...s.frame, padX: s.frame.padX * k, padY: s.frame.padY * k } } : {}),
+        ...(s.table ? { table: scaleTable(s.table) } : {}),
+      });
     }
   });
   src.style = { ...to };

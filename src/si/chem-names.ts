@@ -10,6 +10,7 @@
 // is a plain asterisk.
 
 import { R } from './format';
+import { descriptorLetters } from '../chem/stereo-descriptors';
 import type { Run } from './markup';
 import { after, guardedAt } from '../regex-behind';
 
@@ -24,8 +25,8 @@ const RULES: RegExp[] = [
   // tert-, sec-, cis-, trans-, o-, m-, p- (in lower case)
   guardedAt(/(?:tert|sec|cis|trans|o|m|p)(?=-)/g, startsPrefix),
 ];
-/** Brackets of stereodescriptors only: (E), (2E,4Z), (1R,2S), (R*,S*), (S,E), and locants with a letter or primes: (3aR,7aS), (1′R,2S). */
-const STEREO = /\(((?:\d+[a-z]?[′″']*)?[RSEZ]\*?(?:,(?:\d+[a-z]?[′″']*)?[RSEZ]\*?)*)\)/g;
+/** Brackets of stereodescriptors only: (E), (2E,4Z), (1R,2S), (R*,S*), (S,E), (1r,4r), and locants with a letter or primes: (3aR,7aS), (1′R,2S). */
+const STEREO = /\(((?:\d+[a-z]?[′″']*)?[RSEZrs]\*?(?:,(?:\d+[a-z]?[′″']*)?[RSEZrs]\*?)*)\)/g;
 
 /** The parts of a name to print in italics, as [start, end) character ranges. */
 export function italicSpans(name: string): [number, number][] {
@@ -41,7 +42,7 @@ export function italicSpans(name: string): [number, number][] {
   }
   for (const m of name.matchAll(STEREO)) {
     const inner = m.index! + 1;
-    for (const x of m[1].matchAll(/[RSEZ]/g)) spans.push([inner + x.index!, inner + x.index! + 1]);
+    for (const i of descriptorLetters(m[1])) spans.push([inner + i, inner + i + 1]);
   }
   spans.sort((a, b) => a[0] - b[0]);
   return spans;
@@ -49,7 +50,7 @@ export function italicSpans(name: string): [number, number][] {
 
 /** Whether a name chooses its italics by hand: an asterisk that isn't escaped or a relative configuration's (R*). */
 export function typedItalics(name: string): boolean {
-  const plain = name.replace(/\\\*/g, '').replace(after(/\*(?=[,)])/g, /[RS]/), '');
+  const plain = name.replace(/\\\*/g, '').replace(after(/\*(?=[,)])/g, /[RSrs]/), '');
   return plain.includes('*');
 }
 

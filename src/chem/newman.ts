@@ -5,7 +5,7 @@
 // difference), which ranks the groups on each atom largest, middle and smallest.
 // No OpenChemLib here, so the drawing code and the window can use it cheaply.
 
-import { elementNumber } from './elements';
+import { elementNumber, SYMBOLS } from './elements';
 
 export type V3 = [number, number, number];
 
@@ -29,6 +29,8 @@ export interface NewmanGroup {
   ring?: number;
   /** Bond order from the atom to this group when not a single bond (2 for =O or =CH2, 3 for ≡N). */
   order?: number;
+  /** The group as SMILES from the atom where it joins, for a charged group written as a condensed formula (CH2NH2+CH3), whose label alone can't be read back. */
+  group?: string;
 }
 
 export interface NewmanView {
@@ -41,11 +43,9 @@ export interface NewmanView {
   dihedral: number;
 }
 
-const ELEMENT: Record<number, string> = {
-  1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 9: 'F', 11: 'Na', 12: 'Mg', 14: 'Si', 15: 'P', 16: 'S', 17: 'Cl', 19: 'K', 29: 'Cu', 30: 'Zn',
-  33: 'As', 34: 'Se', 35: 'Br', 50: 'Sn', 53: 'I',
-};
-export const elementSymbol = (z: number): string => ELEMENT[z] ?? '*';
+// (every element by its symbol, from the shared table: a short list of its own printed * for Li, Al, Fe, Pd
+// and the like; coordinators #796, from #523)
+export const elementSymbol = (z: number): string => (Number.isInteger(z) && z > 0 && SYMBOLS[z]) || '*';
 
 const sub3 = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
 const dot3 = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
@@ -118,6 +118,16 @@ export function sameAtomOrder(mol: NewmanMol, molblock: string): boolean {
   return true;
 }
 
+
+/**
+ * The molecule of a drawn pose, for naming the groups on it: the pose's elements and bonds, with
+ * each bond's order and each atom's charge from the molfile it was made from (the pose keeps the
+ * molfile's atoms first, in order), so a charged group keeps its + or - in its label.
+ */
+export function poseMol(z: number[], bonds: [number, number][], from: { atoms: { charge?: number }[]; bonds: { a: number; b: number; order: number }[] } | null | undefined): NewmanMol {
+  const orderOf = (a: number, b: number) => from?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
+  return { atoms: z.map((n, i) => ({ z: n, charge: from?.atoms[i]?.charge ?? 0 })), bonds: bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
+}
 /**
  * The bond's Newman projection in conformer `xyz` (Å, 3 numbers an atom): seen from `front`'s
  * side, with the largest front group straight up (or turned by `turn` degrees). `drawn` gives the
@@ -128,8 +138,13 @@ export function newmanView(mol: NewmanMol, xyz: number[], front: number, back: n
   const pf = at(xyz, front), pb = at(xyz, back);
   const k = norm3(sub3(pb, pf));
   const ring = ringThrough(mol, front, back, nb);
+  const labelled = (drawn: string | null, a: number, centre: number): { label: string; group?: string } => {
+    if (drawn !== null) return { label: drawn };
+    const group = chargedGroupSmiles(mol, a, centre, nb);
+    return { label: groupLabel(mol, a, centre, nb), ...(group ? { group } : {}) };
+  };
   const groups = (centre: number, other: number): NewmanGroup[] => nb[centre].filter((n) => n.atom !== other).map((n) => ({
-    atom: n.atom, angle: 0, label: opts.drawn?.(n.atom) ?? groupLabel(mol, n.atom, centre, nb),
+    atom: n.atom, angle: 0, ...labelled(opts.drawn?.(n.atom) ?? null, n.atom, centre),
     size: groupSize(mol, n.atom, centre, nb), ...(ring && ring.includes(n.atom) ? { ring: ring.indexOf(n.atom) } : {}),
     ...(n.order !== 1 ? { order: n.order } : {}),
   }));
@@ -289,8 +304,11 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
   const known = KNOWN[key] ?? (atoms ? KNOWN[benzylKey(mol, a, from, nb)] : undefined);
   if (known && atoms) return known[0];
   // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
+  // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
+  // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
+  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : ''; };
   const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
-  const head = el + (h ? 'H' + (h > 1 ? h : '') : '');
+  const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
   if (!atoms) return head;
   let text = head, prev = from, cur = a;
   for (let i = 0; i < 3; i++) {
@@ -299,9 +317,48 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
     if (next.length > 1 || next[0].order !== 1) break;
     prev = cur; cur = next[0].atom;
     const hh = hCount(mol, cur, nb);
-    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '');
+    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
   }
   return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
+}
+
+/**
+ * A charged group that groupLabel writes as a condensed formula (NH2+CH3, NH3²⁺, N+R), as SMILES from
+ * the atom where it joins ([NH2+][CH3]): a label reads a charge only at its end and only as a sign
+ * after the H count, so a charge inside the label, of two or more or behind an R is kept by the
+ * SMILES instead (as Contract Label keeps a group). Undefined for a group without a charge, one
+ * written by its known name, or one with a ring in it, which stays the generic group it was.
+ */
+export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string | undefined {
+  if (mol.atoms[a].z === 1 || isPhenyl(mol, a, from, nb)) return undefined;
+  const atoms = groupAtoms(mol, a, from, nb);
+  if (!atoms || KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
+  const hv = atoms.filter((x) => mol.atoms[x].z !== 1);
+  if (!hv.some((x) => mol.atoms[x].charge) || hv.length > 40) return undefined;
+  // (a branched group too, NMe3+ as [N+]([CH3])([CH3])[CH3], with its double and triple bonds, CH=NH2+; one
+  // with a ring or an aromatic bond in it is left to the label, R)
+  const inside = new Set(hv);
+  let edges = 0;
+  for (const x of hv) for (const n of heavy(mol, x, nb, -1)) if (inside.has(n.atom) && x < n.atom) { if (n.order !== 1 && n.order !== 2 && n.order !== 3) return undefined; edges++; }
+  if (edges !== hv.length - 1) return undefined;
+  const one = (x: number) => {
+    const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb), el = elementSymbol(mol.atoms[x].z);
+    if (!/^[A-Z][a-z]?$/.test(el)) return null;
+    return '[' + el + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
+  };
+  const walk = (x: number, prev: number): string | null => {
+    const me = one(x);
+    if (me === null) return null;
+    const kids: string[] = [];
+    for (const n of heavy(mol, x, nb, prev)) {
+      if (!inside.has(n.atom)) continue;
+      const k = walk(n.atom, x);
+      if (k === null) return null;
+      kids.push((n.order === 2 ? '=' : n.order === 3 ? '#' : '') + k);
+    }
+    return me + kids.slice(0, -1).map((k) => '(' + k + ')').join('') + (kids.length ? kids[kids.length - 1] : '');
+  };
+  return walk(a, from) ?? undefined;
 }
 
 /** CH2 joined to a benzene ring: written Bn. */

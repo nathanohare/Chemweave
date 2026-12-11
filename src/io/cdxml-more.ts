@@ -42,6 +42,8 @@ export function pinIn(v: unknown, ref: RefIn): Pin | undefined {
   return {
     on: p.on, ref: atoms as number[], at: { x: p.at.x, y: p.at.y }, hand: p.hand, was: { x: p.was.x, y: p.was.y },
     ...(num(p.len) ? { len: p.len } : {}), ...(vec(p.dir) ? { dir: { x: p.dir.x, y: p.dir.y } } : {}),
+    // (which way its atoms' frame ran when it was last put in place, so a turn of them about it is told from a turn by hand)
+    ...(vec(p.turn) ? { turn: { x: p.turn.x, y: p.turn.y } } : {}),
   };
 }
 
@@ -267,6 +269,12 @@ export function captionMore(c: Caption, fileWidth: number | undefined, at: strin
   if (c.cols !== undefined && num(c.cols)) v.cols = c.cols;
   if (c.colGap !== undefined && num(c.colGap)) v.colGap = c.colGap;
   if (c.fit) v.fit = c.fit;
+  // (its name and hidden, from the Selection Pane, the AutoFit box height and the text direction:
+  // ChemDraw's text has no place for them either, as shapeMore keeps a shape's)
+  if (c.name !== undefined) v.name = c.name;
+  if (c.hidden) v.hidden = true;
+  if (c.boxH !== undefined && num(c.boxH)) v.boxH = c.boxH;
+  if (c.dir) v.dir = c.dir;
   return Object.keys(v).length ? v : null;
 }
 
@@ -284,6 +292,11 @@ export function captionMoreIn(c: Caption, v: Record<string, unknown>, at: string
   if (num(v.cols) && v.cols >= 1) c.cols = Math.round(v.cols);
   if (num(v.colGap) && v.colGap >= 0) c.colGap = v.colGap;
   if (v.fit === 'shrink' || v.fit === 'fixed') c.fit = v.fit;
+  if (typeof v.name === 'string') c.name = v.name;
+  if (v.hidden === true) c.hidden = true;
+  // (no taller than a drawing can be: a damaged height would make the page grid millions of pages)
+  if (num(v.boxH) && v.boxH > 0) c.boxH = Math.min(v.boxH, 100000);
+  if (v.dir === 'vert' || v.dir === 'vert270') c.dir = v.dir;
 }
 
 /**

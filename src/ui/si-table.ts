@@ -11,13 +11,18 @@ import { blockAround, cellAt, colCount, deleteColumn, deleteRow, footnotesOf, in
 import { SiRichBox } from './si-rich';
 import { SiPictures, type SiPictureHost } from './si-picture';
 import { addInfo } from './info-tip';
-import { CAPTION_KEY } from '../si/object-captions';
 import { captionPart, goToTextButton } from './si-object-parts';
 import { scrollToItem } from './motion';
 import type { BorderLine, TableData } from '../model';
 import { PaintDrag, cellMargins, resolveTable, strokeOf, type CellBlock, type Edge, type ResolvedTable } from '../document/table-styles';
 import { nearestSide, shadeCells, valignCells } from '../table';
 import { autoFitContents, autoFitWindow, columnWidthsCm, distributeColumns, setColumnWidthCm, siTableData, storeTableData } from '../si/table-format';
+import { isCellBlock, withoutTrailingBlanks } from './paste-cells';
+
+/** Pasted rows as the cells to write: a single row's empty cells at its end are left out (see withoutTrailingBlanks). */
+function pastedBlock(rows: Parameters<typeof pastedCells>[0]): ReturnType<typeof pastedCells> {
+  return withoutTrailingBlanks(pastedCells(rows), (c) => !!c && !(c as { text?: unknown }).text);
+}
 
 export interface SiTableHost extends SiPictureHost {
   label(ref: string): string;
@@ -35,6 +40,11 @@ export interface SiTableHost extends SiPictureHost {
   step(label: string, f: () => Promise<void>): Promise<void>;
   /** The caption the table keeps (object-captions.ts); without it, its caption is its line in the text (an older project's, not yet moved). */
   caption?(id: string): string;
+  /**
+   * A typed caption's save (`save`), with any older caption still on a line of the text moved
+   * first: one step of Undo, in the project's queue with the text's own saves.
+   */
+  captionStep?(save: () => Promise<void>): Promise<void>;
   /** Its caption was typed. */
   captionChanged?(id: string, caption: string): void;
   /** Show where the table is in the text (Go To Text). */
@@ -281,7 +291,17 @@ export class SiTableEditor {
       this.captionBox = new SiRichBox(this.host.caption(this.id), {
         label: this.host.label,
         mentionable: this.host.mentionable,
-        changed: (v) => void this.change(() => { this.t![CAPTION_KEY] = v; changed(this.id, v); }, false),
+        changed: (v) => {
+          if (this.host.project.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+          for (const b of this.boxes) b.commit();
+          const done = (ok: boolean): void => { if (ok) changed(this.id, v); else this.captionBox?.unsaved(); };
+          if (!this.host.captionStep) { void this.save(v).then(done); return; }
+          let ok = false;
+          void this.host.captionStep(async () => { ok = await this.save(v); }).then(() => done(ok), (e: unknown) => {
+            this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
+            done(false);
+          });
+        },
       }, false, 'Caption of the table');
       if (this.host.captionSrc) this.captionBox.el.dataset.src = this.host.captionSrc(this.id);
       row.append(captionPart(this.captionBox, 'table'));
@@ -474,10 +494,15 @@ export class SiTableEditor {
   // ------------------------------------------------------------------ changes
 
   /** Save the table; false when it could not be (said to the person). */
-  private save(): Promise<boolean> {
+  private save(caption?: string): Promise<boolean> {
     let ok = true;
     this.pending = this.pending.then(async () => {
-      try { await this.host.project.writeTable(this.host.section, this.t!); } catch (e) { ok = false; this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`); }
+      try {
+        await this.host.project.saveTableEdits(this.host.section, this.id, this.t!, caption);
+      } catch (e) {
+        ok = false;
+        this.host.flash(`The table could not be saved: ${e instanceof Error ? e.message : String(e)}`);
+      }
     }).then(() => {}, () => {});
     return this.pending.then(() => ok);
   }
@@ -551,7 +576,7 @@ export class SiTableEditor {
   private async pasteButton(): Promise<void> {
     const at = { ...this.sel };
     const p = await this.host.readClipboard().catch(() => null);
-    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedCells(p.rows))); return; }
+    if (p?.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
     await this.put(at, p ? await this.pics.fromRead(p) : await this.pics.fromClipboard());
   }
 
@@ -561,14 +586,15 @@ export class SiTableEditor {
     const text = d.getData('text/plain');
     const files = [...d.files].some((f) => f.type.startsWith('image/'));
     // (plain text, one cell's worth, is typed into the cell as usual)
-    const cells = /<table[\s>]/i.test(d.getData('text/html')) || /\t|\n.*\S/.test(text.trim());
+    // (a tab it starts or ends with is an empty first or last cell, so it isn't trimmed off)
+    const cells = /<table[\s>]/i.test(d.getData('text/html')) || isCellBlock(text);
     const drawing = /<CDXML|^\s*<\?xml/i.test(text);
     if (!files && !cells && !drawing) return;
     e.preventDefault();
     e.stopPropagation();
     const at = { ...this.sel };
     void this.host.readClipboard(e).then(async (p) => {
-      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedCells(p.rows))); return; }
+      if (p.kind === 'table') { await this.change(() => pasteCells(this.t!, at.r, at.c, pastedBlock(p.rows))); return; }
       const rel = await this.pics.fromPasted(p);
       if (rel) await this.put(at, rel);
       else if (text) document.execCommand('insertText', false, text.replace(/\s*\n\s*/g, ' '));

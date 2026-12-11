@@ -5,7 +5,7 @@
 
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
-import { chartXml, readChartXml, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { chartXml, readChartXml, levelBlock, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -53,24 +53,41 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h) };
 }
 
-/** A cache's point count: a whole number from 0 to 100000. */
-function pointCount(v: string | null | undefined, pts: Element[]): number {
+/** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
+function pointCount(v: string | null | undefined, pts: Element[], cut?: { values: number }): number {
   const n = Math.floor(Number(v));
   // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
-  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < 100000 ? Math.max(m, i + 1) : m; }, 0));
-  return Math.max(0, Math.min(100000, counted));
+  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < MAX_POINTS ? Math.max(m, i + 1) : m; }, 0));
+  // (a count past the most kept: the points there are left out, so the reader can say so; and so are points placed past
+  // it where the count is missing or smaller)
+  const past = pts.reduce((k, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= MAX_POINTS ? k + 1 : k; }, 0);
+  if (cut) cut.values += counted > MAX_POINTS ? counted - MAX_POINTS : past;
+  return Math.max(0, Math.min(MAX_POINTS, counted));
 }
 
+/** The most points a cache keeps. */
+const MAX_POINTS = 100_000;
+
 /** The numbers and labels a chart part cached beside each of its references. */
-function cachesOf(doc: Document): { ref: string; values: string[] }[] {
+export function cachesOf(doc: Document, cut?: { values: number }): { ref: string; values: string[] }[] {
   const out: { ref: string; values: string[] }[] = [];
+  // (at most a million cached values in all, counted before each cache's room is made: a damaged
+  // file with many huge caches is cut short instead of using up memory)
+  let budget = CACHE_TOTAL;
+  const room = (n: number): boolean => {
+    if (n > budget) { budget = 0; if (cut) cut.values += n; return false; }
+    budget -= n;
+    return true;
+  };
   // a newer chart: each block of data's numbers and labels, with their references
   for (const dim of Array.from(doc.getElementsByTagNameNS(CX_NS, 'numDim')).concat(Array.from(doc.getElementsByTagNameNS(CX_NS, 'strDim')))) {
     const f = kids(dim, 'f')[0]?.textContent?.trim();
     const lvl = kids(dim, 'lvl')[0];
     if (!f || !lvl) continue;
     const pts = kids(lvl, 'pt');
-    const values: string[] = Array(pointCount(lvl.getAttribute('ptCount'), pts)).fill('');
+    const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
+    if (!room(count)) continue;
+    const values: string[] = Array(count).fill('');
     const text = dim.localName === 'strDim';
     for (const pt of pts) {
       const i = Number(pt.getAttribute('idx'));
@@ -91,7 +108,9 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const values: string[] = Array(pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts)).fill('');
+      const count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts, cut);
+      if (!room(count)) continue;
+      const values: string[] = Array(count).fill('');
       for (const pt of pts) {
         const i = Number(pt.getAttribute('idx'));
         const v = kids(pt, 'v')[0]?.textContent ?? '';
@@ -101,14 +120,35 @@ function cachesOf(doc: Document): { ref: string; values: string[] }[] {
       out.push({ ref: f, values });
     }
   }
+  // labels in several levels (categories from two or more columns or rows): each level is its own
+  // column or row of the reference, the first level the innermost, the last column or row
+  // (c:multiLvlStrRef, ECMA-376 part 1, 21.2.2.115 and 21.2.2.116)
+  for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
+    const cache = kids(el, 'multiLvlStrCache')[0];
+    const lvls = kids(cache, 'lvl');
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')), cut);
+    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length, n, seriesAcross(el));
+    if (!block) continue;
+    lvls.forEach((lvl, li) => {
+      if (li >= block.levels || !room(n)) return;
+      const values: string[] = Array(n).fill('');
+      for (const pt of kids(lvl, 'pt')) {
+        const i = Number(pt.getAttribute('idx'));
+        if (Number.isInteger(i) && i >= 0 && i < values.length) values[i] = textInput(kids(pt, 'v')[0]?.textContent ?? '');
+      }
+      out.push({ ref: block.ref(li), values });
+    });
+  }
   return out;
 }
+
+const CACHE_TOTAL = 1_000_000;
 
 /**
  * A chart from a Word or PowerPoint file (shown `w` × `h` points), with its data and its print (to
  * tell whether it is still the chart saved here); null when it has nothing this can show.
  */
-export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
+export function readChart(pkg: PackageReader, path: string, w: number, h: number, theme?: Record<string, string> | null, clrMap?: Record<string, string>): { box: ChartBox; partial: boolean; cut: boolean; print: string; legacyPrint: string; clrMap?: Record<string, string> } | null {
   let doc: Document | null;
   try {
     doc = pkg.xml(path);
@@ -124,7 +164,10 @@ export function readChart(pkg: PackageReader, path: string, w: number, h: number
   const own = chartColorMap(doc);
   const map = own ? { ...clrMap, ...own } : clrMap;
   if (theme) themeLook(got.chart, theme, map);
-  return { box: boxFromCaches(got.chart, cachesOf(doc)), partial: got.partial, print, legacyPrint, clrMap: map };
+  // (and whether some of its numbers were too many to keep: the reader says so)
+  const cut = { values: 0 };
+  const box = boxFromCaches(got.chart, cachesOf(doc, cut), cut);
+  return { box, partial: got.partial, cut: cut.values > 0, print, legacyPrint, clrMap: map };
 }
 
 /** A chart's own color map (c:clrMapOvr > a:overrideClrMapping), when it has one. */

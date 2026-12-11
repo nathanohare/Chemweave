@@ -3,9 +3,10 @@
 // window and the same way of following a link; what "a place in this file" means (a bookmark,
 // a slide, a cell) comes from the mode, through the LinkHost the app sets up.
 
+import { radioGroup } from './radio-keys';
 import { showDialog } from './dialog-host';
 import { addInfo } from './info-tip';
-import { baseName, joinPath, sepOf, trimEndSep, windowsPath } from '../io/path-name';
+import { baseName, joinPath, sepOf, trimEndSep, windowsPath, networkPath } from '../io/path-name';
 import { describeLink, doiOf, filePath, linkKind, normalizeLink, type LinkKind, type LinkPlace } from '../links';
 
 const isTauri = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -59,9 +60,17 @@ export function wholePath(p: string): string {
   return (/^[A-Za-z]:$/.test(base) ? base + sep : joinPath(base, '')) + whole;
 }
 
+/** Whether a file path is, or may be, on another computer: a server's share, written with two slashes or two
+ *  backslashes first (also \\?\UNC\ and \\.\), or a Windows NT path (\??\UNC\), with any spaces before it. */
+export { networkPath };
+
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */
-export async function followLink(link: string): Promise<void> {
-  const kind = linkKind(link);
+export async function followLink(given: string): Promise<void> {
+  // (read past spaces, control and invisible format characters before it, as the link it is:
+  // ' ms-msdt:' is still another program's address, ' https://' still a web page; coordinators #808, from #908)
+  const link = given.replace(/^[\s\p{Cc}\p{Cf}]+/u, '');
+  // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
+  const kind = /^[\p{Cc}\p{Cf}]*[ \u00a0]+#/u.test(given) ? 'file' : linkKind(link);
   if (kind === 'place') {
     if (!host.goTo(link)) host.flash(`The place this link goes to (${describeLink(link, (p) => host.placeName?.(p) ?? null)}) isn't in the file any more.`);
     return;
@@ -69,15 +78,23 @@ export async function followLink(link: string): Promise<void> {
   if (kind === 'file') {
     // another program's address (ms-msdt:, search-ms: and the like) is not a file: links like
     // these have been used to start programs from a document
-    if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) {
-      host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
-      return;
-    }
-    const path = wholePath(filePath(link));
+    const refuse = () => host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
+    if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) { refuse(); return; }
+    // (file:ms-msdt:… is ms-msdt:… once read as a path: tested before the document's folder goes in front)
+    if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
+    // (the path as written: a file whose name starts with a space keeps it; only control and
+    // invisible format characters before it are dropped)
+    const path = wholePath(filePath(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(/^[\p{Cc}\p{Cf}]+/u, '')));
+    // (nor once it is read as a path: file:ms-msdt:… is ms-msdt:… by then; a drive letter, C:, is one letter)
+    if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
+    // a path on another computer (\\server\share, //server/share) is read from that computer, which
+    // asks this one to sign in to it: the person says yes first, before anything is read, here too
+    const network = networkPath(path);
+    if (network && !window.confirm(`Open ${path}?\n\nIt is on another computer on the network, and it may open in your computer's default app for this file type. Only open files you trust, from computers you trust.`)) return;
     if (host.openHere && await host.openHere(path).catch(() => false)) return;
     if (!isTauri()) { window.open(/^file:/i.test(link) ? link : `file:///${path.replace(/\\/g, '/')}`, '_blank', 'noopener'); return; }
-    // a file could be a program: the person says yes first, as Word asks
-    if (!window.confirm(`Open ${path}?\n\nIt opens in your computer's default app for this file type. Only open files you trust.`)) return;
+    // a file could be a program: the person says yes first, as Word asks (once, for a network path)
+    if (!network && !window.confirm(`Open ${path}?\n\nIt opens in your computer's default app for this file type. Only open files you trust.`)) return;
     try {
       const { openPath } = await import('@tauri-apps/plugin-opener');
       await openPath(path);
@@ -214,6 +231,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const bar = document.createElement('div');
     bar.className = 'link-kinds';
     bar.setAttribute('role', 'radiogroup');
+    radioGroup(bar);
     bar.setAttribute('aria-label', 'Link to');
     const panes = new Map<LinkKind, HTMLElement>();
     const buttons = new Map<LinkKind, HTMLButtonElement>();
@@ -321,7 +339,7 @@ export function askLink(q: LinkAsk): Promise<LinkAnswer | null> {
     const ok = document.createElement('button');
     ok.type = 'submit';
     ok.className = 'primary';
-    ok.textContent = 'OK';
+    ok.textContent = q.link ? 'OK' : 'Insert';
     if (q.link) buttonsRow.append(remove, spacer);
     buttonsRow.append(cancel, ok);
     form.append(buttonsRow);

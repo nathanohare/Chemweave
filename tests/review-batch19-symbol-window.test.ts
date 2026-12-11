@@ -5,6 +5,8 @@
 //   F808: typing a symbol from the grid with the keyboard destroyed the focused tile, so the arrow
 //         keys and Esc stopped working.
 
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { SymbolWindow } from '../src/ui/symbol-window';
 
@@ -19,9 +21,9 @@ function make() {
   w.open();
   return { w, typed };
 }
-const pointer = (type: string, init: { clientX: number; clientY: number }) => {
-  const e = new Event(type, { bubbles: true }) as Event & { clientX: number; clientY: number };
-  e.clientX = init.clientX; e.clientY = init.clientY;
+const pointer = (type: string, init: { clientX: number; clientY: number; button?: number }) => {
+  const e = new Event(type, { bubbles: true }) as Event & { clientX: number; clientY: number; button: number };
+  e.clientX = init.clientX; e.clientY = init.clientY; e.button = init.button ?? 0;
   return e;
 };
 
@@ -58,5 +60,40 @@ describe('F807: a cancelled title-bar drag lets go of the window', () => {
     window.dispatchEvent(new Event('pointercancel'));
     window.dispatchEvent(pointer('pointermove', { clientX: 500, clientY: 500 }));
     expect(w.d.style.left).toBe('200px'); // not followed
+  });
+});
+
+describe('a right-click on the title (batch #818)', () => {
+  it('does not leave the window following the pointer', () => {
+    const { w } = make();
+    w.d.getBoundingClientRect = () => ({ left: 100, top: 100, right: 300, bottom: 300, width: 200, height: 200, x: 100, y: 100, toJSON: () => ({}) });
+    const title = w.d.querySelector('h2')!;
+    // (the menu it opens takes the button's release)
+    title.dispatchEvent(pointer('pointerdown', { clientX: 120, clientY: 110, button: 2 }));
+    window.dispatchEvent(pointer('pointermove', { clientX: 220, clientY: 210 }));
+    expect(w.d.style.left).toBe('');
+  });
+});
+
+describe('Recently used: hidden until a symbol has been used', () => {
+  it('hides the heading and its row with no recent symbols, and shows them after one is typed', () => {
+    const { w } = make();
+    const head = w.d.querySelector<HTMLElement>('.sym-head')!;
+    const row = w.d.querySelector<HTMLElement>('.sym-row')!;
+    expect(head.hidden).toBe(true);
+    expect(row.hidden).toBe(true);
+    w.d.querySelector<HTMLButtonElement>('.sym-grid button.sym')!.click();
+    expect(head.hidden).toBe(false);
+    expect(row.hidden).toBe(false);
+    expect(row.querySelectorAll('button.sym').length).toBe(1);
+  });
+});
+
+describe('Symbol window width', () => {
+  it('drops the small-question minimum width, so the window is 322 px and not 340 px', () => {
+    const css = readFileSync(join(__dirname, '../src/app.css'), 'utf8');
+    const rule = css.split('\n').find((l) => l.startsWith('dialog.symbol-window {'));
+    expect(rule).toContain('width: min(calc(100vw - 32px), 322px)');
+    expect(rule).toContain('min-width: 0');
   });
 });

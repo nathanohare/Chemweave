@@ -15,6 +15,7 @@
 // Both are saved in the PowerPoint file as PowerPoint's own transitions and animations, so they
 // play there too, and they are read back from PowerPoint files (other kinds come in as Fade).
 
+import { dmlFraction } from '../io/dml-color';
 import type { Doc, Media } from '../model';
 
 /** A video or sound on a slide, for the slide's timing: its PowerPoint shape and how it plays. */
@@ -94,8 +95,8 @@ export const EFFECTS: { id: Effect; name: string; sides: boolean; emph?: boolean
 /** The keyframe moves, as the ribbon offers them. */
 export const MOVES: { id: CameraMove; name: string; tip: string }[] = [
   { id: 'pan', name: 'Pan', tip: 'the view glides straight to the next keyframe, zooming as it goes' },
-  { id: 'fly', name: 'Fly-over', tip: 'the view pulls back on the way, so the audience sees where it is going: for long jumps and detours' },
-  { id: 'fade', name: 'Fade', tip: 'the next keyframe fades in over this one: for jumping somewhere unrelated' },
+  { id: 'fly', name: 'Fly-over', tip: 'the view pulls back on the way, so the audience sees where it is going; for long jumps and detours' },
+  { id: 'fade', name: 'Fade', tip: 'the next keyframe fades in over this one; for jumping somewhere unrelated' },
   { id: 'cut', name: 'Cut', tip: 'straight to the next keyframe' },
 ];
 
@@ -215,7 +216,7 @@ export const PATHS: { id: PathKind; name: string; tip: string }[] = [
   { id: 'square', name: 'Square', tip: 'around a square, back to where it started' },
   { id: 'loop', name: 'Loop', tip: 'to the right with a loop in the center' },
   { id: 'wave', name: 'Wave', tip: 'to the right in a wave' },
-  { id: 'custom', name: 'Custom Path', tip: 'along a path you click out on the slide (double-click to finish)' },
+  { id: 'custom', name: 'Custom Path', tip: 'along a custom path drawn on the slide' },
 ];
 
 const f4 = (v: number) => String(+v.toFixed(5));
@@ -917,7 +918,7 @@ export function readTiming(sld: Element, targetOfSpid: (spid: number) => AnimTar
             const e = readEmphasis(tn, preset, (s) => warns.push(s));
             if (sameByPara(e.effect)) { paras.add(para!); continue; }
             for (const w of warns) warn(w);
-            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (c.getAttribute('autoRev') === '1' ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
+            const durs = Array.from(tn.getElementsByTagNameNS(P, 'cTn')).map((c) => Number(c.getAttribute('dur')) * (['1', 'true'].includes(c.getAttribute('autoRev') ?? '') ? 2 : 1)).filter((d) => Number.isFinite(d) && d > 1);
             if (prev && node === 'withEffect' && prev.target.kind === target.kind && prev.target.id === target.id && prev.effect === e.effect) continue;
             out.push({ target, ...e, start: startOf, dur: (durs[0] ?? 2000) / 1000, delay: delayOf(tn), ...extra });
             paras = new Set(para !== undefined ? [para] : []);
@@ -967,9 +968,12 @@ function readEmphasis(tn: Element, preset: number, warn: (s: string) => void): P
   }
   if (preset === 6) {
     const by = first('by');
-    const x = Number(by?.getAttribute('x')), y = Number(by?.getAttribute('y'));
+    // (thousandths of a percent, or "150%" as Strict files write them, [MS-OI29500] 2.1.1239)
+    const x = dmlFraction(by?.getAttribute('x'), NaN), y = dmlFraction(by?.getAttribute('y'), NaN);
     const k = Number.isFinite(x) && x ? (Number.isFinite(y) && y ? (x + y) / 2 : x) : NaN;
-    return { effect: 'grow', scale: Number.isFinite(k) ? +(k / 100000).toFixed(3) : EMPH_DEFAULTS.scale };
+    // (within 1% and 100 times: a damaged size neither hides the object nor overflows when saved)
+    const scale = Number.isFinite(k) ? +Math.min(100, Math.max(0.01, k)).toFixed(3) : NaN;
+    return { effect: 'grow', scale: Number.isFinite(scale) && k > 0 ? scale : EMPH_DEFAULTS.scale };
   }
   if (preset !== 26) warn('Emphasis effects other than Pulse, Grow/Shrink, Spin, Transparency and color changes were imported as Pulse.');
   return { effect: 'pulse' };

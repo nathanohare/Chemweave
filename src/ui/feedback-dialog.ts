@@ -5,6 +5,7 @@
 // browser, to check and submit there), put it in an email, or copy it. Nothing leaves the computer
 // until Send is pressed.
 
+import { radioGroup } from './radio-keys';
 import { foldIntoInfo, infoIcon, setInfo } from './info-tip';
 import {
   feedbackIssue, feedbackText, issueUrl, mailUrl, pictureFromDataUrl, relayReport, sendReport, KIND_NAMES, PICTURE_LIMIT, RELAY_URL, REPO_URL,
@@ -131,10 +132,10 @@ export class FeedbackDialog {
     title.maxLength = 120;
     title.value = this.draft.title;
     const details = document.createElement('textarea');
-    details.rows = 6;
+    details.rows = 3;
     details.value = this.draft.details;
     const steps = document.createElement('textarea');
-    steps.rows = 4;
+    steps.rows = 2;
     steps.value = this.draft.steps ?? '';
     steps.placeholder = '1. Open a drawing\n2. …\n3. Then this happens:';
     const titleRow = row('Title (a few words)', title);
@@ -162,6 +163,7 @@ export class FeedbackDialog {
     const seg = document.createElement('span');
     seg.className = 'seg';
     seg.setAttribute('role', 'radiogroup');
+    radioGroup(seg);
     seg.setAttribute('aria-labelledby', visLab.id);
     const visTip = infoIcon(VIS_TIP[this.visibility]);
     const visButtons = (['private', 'public'] as Visibility[]).map((v) => {
@@ -170,14 +172,8 @@ export class FeedbackDialog {
       b.setAttribute('role', 'radio');
       b.dataset.vis = v;
       b.textContent = v === 'private' ? 'Only the Chemweave team' : 'Everyone (public on GitHub)';
+      // (the arrow keys: radioGroup, above)
       b.addEventListener('click', () => { this.visibility = v; show(); });
-      b.addEventListener('keydown', (e) => {
-        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-        e.preventDefault();
-        this.visibility = v === 'private' ? 'public' : 'private';
-        show();
-        seg.querySelector<HTMLButtonElement>(`[data-vis="${this.visibility}"]`)?.focus();
-      });
       seg.append(b);
       return b;
     });
@@ -259,7 +255,7 @@ export class FeedbackDialog {
     status.className = 'name-status';
     status.setAttribute('role', 'status');
 
-    const buttons = document.createElement('p');
+    const buttons = document.createElement('div');
     buttons.className = 'ask-buttons';
     const cancel = document.createElement('button');
     cancel.type = 'button';
@@ -275,9 +271,11 @@ export class FeedbackDialog {
     const github = link('Open on GitHub', `Open a new issue on ${REPO_URL.replace('https://', '')}, filled in, in your browser (needs a GitHub account)`);
     const mail = link('Email…', 'Open your email program with the feedback filled in');
     const copy = link('Copy Text', 'Copy the feedback, to paste into an email or message');
-    const others = document.createElement('span');
-    others.className = 'feedback-other-ways';
-    others.append('Or:', ...(relay ? [github] : []), mail, copy);
+    const others = document.createElement('details');
+    others.className = 'feedback-other-ways compact-actions';
+    const otherSummary = document.createElement('summary');
+    otherSummary.textContent = 'Other Ways to Send';
+    others.append(otherSummary, ...(relay ? [github] : []), mail, copy);
     const send = document.createElement('button');
     send.type = 'submit';
     send.className = 'primary';

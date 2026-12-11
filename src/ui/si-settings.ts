@@ -326,6 +326,8 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
     del.className = 'si-imp-del';
     del.textContent = '×';
     del.title = 'Remove this row';
+    // (named, so a click outside the window counts the removal as a change and asks first)
+    del.setAttribute('aria-label', 'Remove this row');
     del.addEventListener('click', () => { tr.remove(); choices(); });
     for (const [el, cell] of [[on, 'use'], [solvent, ''], [nucleus, ''], [shift, ''], [what, 'what'], [del, '']] as const) {
       const td = tr.insertCell();
@@ -367,7 +369,7 @@ async function impurities(p: SiProject, host: SiSettingsHost): Promise<void> {
   const got = await ask('NMR Impurities', [
     { name: 'tolH', label: 'Match ¹H within', value: tolH.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, step: 0.005, help: `Default ${DEFAULT_TOLERANCES[0].toFixed(3)} ppm.` },
     { name: 'tolC', label: 'Match ¹³C within', value: tolC.toFixed(3), unit: 'ppm', type: 'number', min: 0, max: 1, step: 0.05, help: `Default ${DEFAULT_TOLERANCES[1].toFixed(3)} ppm.` },
-  ], { ok: 'Save', body, note: 'A ¹H peak reported as a singlet, or any ¹³C peak, at one of these shifts (in the same solvent) gets a “check it isn’t a solvent or impurity peak” warning. The built-in values are from Fulmer et al., Organometallics 2010, 29, 2176. Uncheck a row to stop checking it; edit, add or remove rows. Changes apply to this project only.' });
+  ], { ok: 'Save', body, note: 'A ¹H peak reported as a singlet, or any ¹³C peak, at one of these shifts (in the same solvent) gets a “check it isn’t a solvent or impurity peak” warning. The built-in values are from “NMR Chemical Shifts of Trace Impurities: Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the Organometallic Chemist”, Organometallics 2010, 29, 2176. Uncheck a row to stop checking it; edit, add or remove rows. Changes apply to this project only.' });
   if (!got || p.readOnly) return;
   const table2 = rows().map((tr) => impurityRowFrom(...cells(tr))).filter((r): r is ImpurityRow => !!r);
   await host.save(() => {

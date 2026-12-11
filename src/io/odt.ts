@@ -3,18 +3,24 @@
 // with its paragraph and text styles (fonts, sizes, bold and italic, underline, strikethrough,
 // sub- and superscripts, colours; alignment, indents, spacing, page breaks), headings, lists,
 // tables, pictures, footnotes and endnotes, links, and the page's size and margins from
-// styles.xml. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
+// styles.xml, with the master page's headers and footers. The page number and page count stay live fields; what ODT can't hold of ours (other fields, citations) is saved as the text it shows.
 
 import { strFromU8, strToU8, zipSync } from 'fflate';
+import { xmlPart } from './xml';
 import * as rt from '../richtext';
-import { decideEverywhere } from '../document/revisions';
-import { CROP_PICTURE_NOTE, croppedPart, cuts } from './rtf';
-import { fromDataUrl, pictureMime as sniffPicture } from '../render/images';
-import type { Contents, Justify, ParaStyle, TableCell, TableData, TextRun } from '../model';
+import { countChanges, decideEverywhere } from '../document/revisions';
+import { BOX_MAX, CROP_PICTURE_NOTE, NO_CROP, boxLen, TURN_PICTURE_NOTE, croppedPart, cuts, shownSrc } from './rtf';
+import { fromDataUrl, imageSize, pictureMime as sniffPicture, turnedSize } from '../render/images';
+import { cropKeeps } from '../render/crop';
+import { chartPictureNow } from '../render/chart-box-paint';
+import { turnOf } from '../document/arrange';
+import type { Contents, Justify, ParaStyle, PictureFx, TableCell, TableData, TextRun } from '../model';
 import type { DocStyle } from '../style';
 import { fieldText } from '../document/fields';
-import { fieldTexts, styleOf, type DocObject, type DocText, type PageNumFormat } from '../document/document';
-import { fitParas, formatNumber, laidParas, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
+import { bibliography } from '../document/references';
+import { BOX_PAD, SHADOWS, defaultHeaderFooter, fieldTexts, styleOf, type DocObject, type DocText, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace, type PageNumFormat } from '../document/document';
+import { bodyEmpty, bodyFromZones, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { fitParas, formatNumber, laidParas, lineGroups, ListCounter, listInfo, paraCount, splitParagraphs, type ListInfo } from '../text/paragraphs';
 import { kid, kids, unzipPackage, ZipTooBigError, xml } from './ooxml';
 import { DocBuilder, headingId, styleIdOf } from './doc-build';
 import { isCovered, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE } from '../table';
@@ -37,12 +43,13 @@ const MIME = 'application/vnd.oasis.opendocument.text';
 
 export { isOdt } from './doc-sniff';
 
-/** A length ("2.5cm", "0.5in", "12pt", "10mm") in points. */
+/** A length ("2.5cm", "0.5in", "12pt", "10mm") in points; null when it isn't one, or is too long to be a number ("1.2.3cm", 400 digits). */
 export function points(v: string | null | undefined): number | null {
   const m = /^(-?[\d.]+)(cm|mm|in|pt|pc|px)$/.exec((v ?? '').trim());
   if (!m) return null;
   const per = { cm: 72 / 2.54, mm: 72 / 25.4, in: 72, pt: 1, pc: 12, px: 0.75 }[m[2] as 'cm']!;
-  return Math.round(Number(m[1]) * per * 100) / 100;
+  const n = Math.round(Number(m[1]) * per * 100) / 100;
+  return Number.isFinite(n) ? n : null;
 }
 
 // ---------------------------------------------------------------- reading
@@ -54,11 +61,18 @@ interface ListRun { n: (number | undefined)[] }
 /** Where a list paragraph is: its kind and level, the number the standard gives its item (`want`, for a numbered one), the list it counts in and its list style. */
 interface ListCtx { kind: 'bullet' | 'number'; level: number; cont?: boolean; want?: number; run: ListRun; style?: string }
 /** The text a block's paragraphs go into (a table cell, a note, a table's title), with a count of its own numbered items. */
-interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean }
+interface Into { runs: TextRun[]; paras: ParaStyle[]; counter?: ListCounter; /** The last list of each list style met in it, for text:continue-numbering (each cell and note counts apart). */ last?: Map<string, ListRun>; /** Its numbered paragraphs' lists, by text:list-id. */ numbered?: Map<string, ListRun>; /** Runs take no look from the paragraph style but their own (a table's title and notes). */ bare?: boolean; /** What holds it, when not a table cell: a note, a text box, or a header or footer. */ holder?: 'note' | 'box' | 'hf' }
 
 /** The largest number a list is started at (Word's own limit): a damaged file can give any, and a number past it is not written in digits. */
 const MAX_START = 32767;
 
+/** How deep notes and text boxes are read inside one another: a damaged file can nest them past what the reader's stack holds. */
+const MAX_NEST = 8;
+/** Said when notes or text boxes nested deeper than that are left out. */
+export const NESTED_NOTE = 'Notes and text boxes inside more than 8 others were left out.';
+
+/** Said when tracked deletions in an OpenDocument file are left out (the text opens as it will read). */
+export const TRACKED_DELETIONS_NOTE = 'Tracked deletions were left out (the text is as it will read).';
 /** Said when something in a table's title or notes can't be kept (only text and page numbers are). */
 export const ODT_CAPTION_NOTE = 'Pictures, notes and other objects in table titles and notes were left out.';
 
@@ -70,7 +84,7 @@ const NUM_FORMAT_OF: Record<PageNumFormat, string> = { decimal: '1', lowerRoman:
 const TITLE_STYLE = 'Table_20_Title';
 const NOTES_STYLE = 'Table_20_Notes';
 
-interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string }
+interface OdStyle { name: string; family: string; parent?: string; display?: string; text: TextProps; para: ParaProps; listStyle?: string; /** A frame's style (family graphic): its style:graphic-properties. */ graphic?: Element }
 
 const attr = (el: Element | null | undefined, ns: keyof typeof NS, name: string): string | null => el?.getAttributeNS(NS[ns], name) ?? null;
 
@@ -141,6 +155,8 @@ class OdtReader {
   private fonts = new Map<string, string>();
   /** List styles: whether each is numbered (by its first level). */
   private listKinds = new Map<string, 'bullet' | 'number'>();
+  /** List styles: whether each level is numbered (by text:level, from 1), as each level has a style of its own (ODF 1.3 Part 3, 16.31). */
+  private levelKinds = new Map<string, Map<number, 'bullet' | 'number'>>();
   /** The number each numbered level of a list style starts at (text:start-value on its level style), by style and level (1 is the first). */
   private listStarts = new Map<string, Map<number, number>>();
   /** Lists by their xml:id, for text:continue-list; and the last list of each list style, for text:continue-numbering. */
@@ -161,7 +177,9 @@ class OdtReader {
   }
 
   read(): { doc: DocText; warnings: string[] } {
-    const parse = (name: string) => (this.files[name] ? new DOMParser().parseFromString(strFromU8(this.files[name]), 'application/xml') : null);
+    // (its DOCTYPE cut out and one declaring entities refused, as the other XML readers do: an
+    // entity swelling into a huge text would hang the app; a part that isn't XML is left out)
+    const parse = (name: string) => xmlPart(this.files[name]);
     const content = parse('content.xml');
     const body = content?.getElementsByTagNameNS(NS.office, 'text')[0];
     if (!content || !body) throw new Error('This is not an OpenDocument text document.');
@@ -170,8 +188,138 @@ class OdtReader {
     if (stylesDoc) this.readPage(stylesDoc);
     const defaultTab = stylesDoc ? this.defaultTab(stylesDoc) : null;
     this.blocks(kids(body), { list: null });
+    // (frames anchored to the page after the last paragraph: in a paragraph of their own)
+    if (this.pageFrames.length) {
+      const runs: TextRun[] = [];
+      for (const f of this.pageFrames.splice(0)) this.frame(f, {}, runs, false);
+      for (const r of runs) this.b.object(this.pending.get(r.obj!)!, rt.styleOf(r));
+      this.pending.clear();
+      if (runs.length) this.b.endPara({});
+    }
     const page = { ...this.b.doc.page, ...this.page };
-    return { doc: this.b.finish({ page, ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+    const hf = this.masterHf(stylesDoc, content, body);
+    return { doc: this.b.finish({ page, hf, ...(defaultTab !== null ? { defaultTab } : {}), ...(this.pageFormat && this.pageFormat !== 'decimal' ? { numFormat: this.pageFormat } : {}) }), warnings: [...this.warnings] };
+  }
+
+  /**
+   * The headers and footers of the text's master page (style:master-page, ODF 1.3 Part 3, 16.9: the
+   * one its first paragraph's style names, style:master-page-name, else Standard, else the first):
+   * style:header and style:footer, style:header-left and style:footer-left (even pages: Different
+   * Odd & Even Pages), style:header-first and style:footer-first (the first page: Different First
+   * Page), one with style:display="false" being none. A plain one (one line of text, at most two
+   * tabs, at most one page number at the end of its part) is read as its left, centre and right
+   * parts and the page number's place, as docx-read and rtf.ts read Word's; others as their
+   * paragraphs. A file with none has no page numbers either.
+   */
+  private masterHf(stylesDoc: Document | null, content: Document, body: Element): HeaderFooter {
+    const hf = defaultHeaderFooter();
+    hf.numbers = 'none';
+    const masters = stylesDoc ? Array.from(stylesDoc.getElementsByTagNameNS(NS.style, 'master-page')) : [];
+    if (!masters.length) return hf;
+    // the master page the text starts on
+    const styleEls = new Map<string, Element>();
+    for (const d of [stylesDoc, content]) for (const e of Array.from(d?.getElementsByTagNameNS(NS.style, 'style') ?? [])) if (attr(e, 'style', 'family') === 'paragraph') styleEls.set(attr(e, 'style', 'name') ?? '', e);
+    let firstPara: Element | null = null;
+    for (const e of body.getElementsByTagNameNS(NS.text, '*')) if (isPara(e)) { firstPara = e; break; }
+    let named: string | null = null;
+    for (let st = styleEls.get(attr(firstPara, 'text', 'style-name') ?? ''), n = 0; st && !named && n < 20; st = styleEls.get(attr(st, 'style', 'parent-style-name') ?? ''), n++) named = attr(st, 'style', 'master-page-name') || null;
+    const master = masters.find((m) => attr(m, 'style', 'name') === named) ?? masters.find((m) => attr(m, 'style', 'name') === 'Standard') ?? masters[0];
+    // (one with style:display="false" is none: LibreOffice writes an empty style:header-left so when
+    // even pages share the odd pages' header, and style:header-first when the first page shares it)
+    const shown = (name: string): Element | null => {
+      const el = kid(master, name);
+      return el && attr(el, 'style', 'display') !== 'false' ? el : null;
+    };
+    const part = (name: string): HfBody | null => {
+      const el = shown(name);
+      if (!el) return null;
+      const into: Into = { runs: [], paras: [], holder: 'hf' };
+      this.blocks(kids(el), { list: null }, into);
+      return { runs: into.runs.length ? rt.normalizeRuns(into.runs) : [{ text: '' }], paras: into.paras.map((q) => Object.fromEntries(Object.entries(q).filter(([, v]) => v !== undefined)) as ParaStyle) };
+    };
+    const bodies: NonNullable<HeaderFooter['bodies']> = {};
+    const places = ['left', 'center', 'right'] as const;
+    const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
+    const titlePg = !!(shown('header-first') || shown('footer-first'));
+    const evenUsed = !!(shown('header-left') || shown('footer-left'));
+    let firstUsed = false, numberedFirst = false;
+    for (const kind of ['header', 'footer'] as const) {
+      const Kind = kind === 'header' ? 'Header' : 'Footer';
+      const b = part(kind);
+      let at: { zone: number; prefix: string } | null = null;
+      if (b && !bodyEmpty(b)) {
+        const p = this.plainHf(b);
+        // (one page number shows in a plain header or footer: a second one keeps its paragraphs)
+        if (p && !(p.page && hf.numbers !== 'none')) {
+          hf[kind] = p.zones;
+          if (p.page) { hf.numbers = `${kind}-${places[p.page.zone]}` as NumberPlace; hf.prefix = p.page.prefix; at = p.page; }
+        } else bodies[kind] = b;
+      }
+      if (titlePg) {
+        // (a first page without its own header or footer of this kind shows the usual one there)
+        const fb = shown(`${kind}-first`) ? part(`${kind}-first`) : b;
+        const p = fb ? this.plainHf(fb) : { zones: ['', '', ''] as [string, string, string], page: null };
+        if (p && (!p.page || (at && p.page.zone === at.zone && p.page.prefix === at.prefix))) {
+          first[kind] = p.zones;
+          if (p.page) numberedFirst = true;
+          if (p.zones.some((z) => z)) firstUsed = true;
+        } else if (fb && !bodyEmpty(fb)) { bodies[`first${Kind}`] = fb; firstUsed = true; }
+        // (the usual one there, or a first page's own, blank one where the others have one: a first page of its own)
+        if (b && !bodyEmpty(b)) firstUsed = true;
+      }
+      if (shown(`${kind}-left`)) {
+        const eb = part(`${kind}-left`);
+        const p = eb ? this.plainHf(eb) : { zones: ['', '', ''] as [string, string, string], page: null };
+        // (plain, with the page number, if any, on the other side from odd pages')
+        const mirrored = !!p && ((!p.page && !at) || (!!p.page && !!at && p.page.zone === 2 - at.zone && p.page.prefix === at.prefix));
+        if (p && mirrored) even[kind] = p.zones;
+        else if (eb) bodies[`even${Kind}`] = eb;
+      } else if (evenUsed && b && !bodyEmpty(b)) {
+        // (even pages as odd ones: the same header or footer, as its paragraphs where its number would move)
+        // (a header read as its paragraphs, with a picture or bold text, goes on even pages as it is)
+        if (bodies[kind]) bodies[`even${Kind}`] = b;
+        else if (!at || at.zone === 1) even[kind] = [...hf[kind]];
+        else bodies[`even${Kind}`] = b;
+      }
+    }
+    if (titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
+    // a first page of its own, unless it is the others' without the number
+    const sameAsOthers = !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
+    if (titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
+    if (evenUsed) { hf.oddEven = true; hf.even = even; }
+    if (Object.keys(bodies).length) hf.bodies = bodies;
+    return hf;
+  }
+
+  /**
+   * A header or footer as plain text, when that is all it is: one paragraph of unformatted text (its
+   * font and size aside), its parts after each tab (or at its alignment, with none), and at most one
+   * page number, at the end of its part after its prefix ("S" for S1). Null when it is more.
+   */
+  private plainHf(b: HfBody): { zones: [string, string, string]; page: { zone: number; prefix: string } | null } | null {
+    if (rt.plainText(b.runs).includes('\n')) return null;
+    const ps = b.paras?.[0] ?? {};
+    let zone = ps.align === 'center' ? 1 : ps.align === 'right' ? 2 : 0;
+    const texts: [string, string, string] = ['', '', ''];
+    let page: { zone: number; prefix: string } | null = null;
+    for (const r of b.runs) {
+      if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color.toLowerCase() !== '#000000')) return null;
+      if (r.obj !== undefined) {
+        const o = this.b.objects[r.obj];
+        if (o?.kind !== 'field' || o.code !== 'page' || page) return null;
+        const m = /(\S*)$/.exec(texts[zone]);
+        page = { zone, prefix: m ? m[1] : '' };
+        texts[zone] = texts[zone].slice(0, texts[zone].length - page.prefix.length);
+        continue;
+      }
+      for (const ch of r.text) {
+        if (ch === '\t') { zone++; if (zone > 2) return null; continue; }
+        // (text after the page number in its part)
+        if (page?.zone === zone && ch.trim()) return null;
+        texts[zone] += ch;
+      }
+    }
+    return { zones: texts.map((x) => x.trim()) as [string, string, string], page };
   }
 
   /**
@@ -207,12 +355,21 @@ class OdtReader {
       this.styles.set(styleKey(family, name), {
         name, family, parent: attr(s, 'style', 'parent-style-name') ?? undefined, display: attr(s, 'style', 'display-name') ?? undefined,
         text: textProps(kid(s, 'text-properties'), this.fonts), para: paraProps(kid(s, 'paragraph-properties')), listStyle: attr(s, 'style', 'list-style-name') ?? undefined,
+        ...(family === 'graphic' && kid(s, 'graphic-properties') ? { graphic: kid(s, 'graphic-properties')! } : {}),
       });
     }
     for (const l of Array.from(d.getElementsByTagNameNS(NS.text, 'list-style'))) {
       const name = attr(l, 'style', 'name');
       const first = kids(l).find((k) => /^list-level-style-/.test(k.localName));
       if (name && first) this.listKinds.set(name, first.localName === 'list-level-style-number' ? 'number' : 'bullet');
+      if (name) {
+        const byLevel = new Map<number, 'bullet' | 'number'>();
+        for (const lv of kids(l)) {
+          const at = Number(attr(lv, 'text', 'level'));
+          if (/^list-level-style-/.test(lv.localName) && at >= 1 && at <= 10) byLevel.set(at, lv.localName === 'list-level-style-number' ? 'number' : 'bullet');
+        }
+        this.levelKinds.set(name, byLevel);
+      }
       if (name) {
         // (text:start-value on a level's style, ODF 1.3 Part 3: the number its first item shows; 1 when not given)
         const starts = new Map<number, number>();
@@ -284,8 +441,9 @@ class OdtReader {
           // (a list with no list style of its own takes its surrounding list's, else the one its
           // paragraphs' style names, style:list-style-name: ODF 1.3 Part 3 §19.880 text:style-name, §19.509)
           const named = style ?? ctx.list?.style ?? this.paraListStyle(el);
-          const kind: 'bullet' | 'number' = (style ? this.listKinds.get(style) : undefined) ?? ctx.list?.kind ?? (named ? this.listKinds.get(named) : undefined) ?? 'bullet';
           const level = ctx.list ? ctx.list.level + 1 : 0;
+          // (numbered or bulleted as the list style's own level says: a list style's levels can differ)
+          const kind: 'bullet' | 'number' = (named ? this.kindAt(named, level) : undefined) ?? ctx.list?.kind ?? 'bullet';
           const run = this.listRun(el, ctx.list, level, named, into ? (into.last ??= new Map()) : this.lastList);
           const first = this.listStarts.get(named ?? '')?.get(level + 1) ?? 1;
           for (const item of kids(el)) {
@@ -303,30 +461,87 @@ class OdtReader {
             }
             // (a paragraph after the item's first goes on in the item: no number or bullet of its own, OpenDocument 1.3 part 3, 5.3.3)
             let cont = false;
-            for (const k of kids(item)) {
-              this.blocks([k], { list: header ? null : { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}), ...(cont ? { cont: true } : {}) } }, into);
-              if (k.localName === 'p' || k.localName === 'h') cont = true;
+            const ks = kids(item);
+            for (let j = 0; j < ks.length; j++) {
+              // (a table in the item is read with its title just above it and its notes just below, as one
+              // outside a list is: they are its title and notes, not paragraphs of the item)
+              let to = j + 1;
+              if (!into && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
+                const got = this.captionParas(ks, j, TITLE_STYLE);
+                if (ks[got.to]?.localName === 'table') to = got.to + 1;
+              }
+              if (ks[to - 1].localName === 'table') to = this.captionParas(ks, to, NOTES_STYLE).to;
+              const k = ks[j];
+              this.blocks(ks.slice(j, to), { list: header ? null : { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}), ...(cont ? { cont: true } : {}) } }, into);
+              if (to === j + 1 && (k.localName === 'p' || k.localName === 'h')) cont = true;
+              j = to - 1;
             }
           }
           break;
         }
+        case 'numbered-paragraph': this.numberedParagraph(el, ctx, into); break;
+        // a frame anchored to the page, which LibreOffice writes outside any paragraph (ODF 1.3 Part 3, 10.4.2, and
+        // 19.874 text:anchor-type): put in the next paragraph, which is on its page, or one of its own at the end
+        case 'frame': if (!into) this.pageFrames.push(el); else this.warnings.add('Pictures and text boxes anchored to the page inside a table cell, a note or a text box were left out.'); break;
         case 'table': {
-          if (into) { this.warnings.add('Tables inside table cells were left out.'); break; }
+          // (a header's or footer's table is one of its paragraphs)
+          if (into && into.holder !== 'hf') { this.warnings.add(into.holder === 'box' ? 'Tables inside text boxes were left out.' : into.holder === 'note' ? 'Tables inside notes were left out.' : 'Tables inside table cells were left out.'); break; }
           // (the paragraphs in the notes style just below it are its notes)
           const got = this.captionParas(els, i + 1, NOTES_STYLE);
           const notes = got.paras.length ? this.captionRuns(got.paras) : undefined;
-          this.table(el, title, notes);
+          this.table(el, title, notes, into);
           title = undefined;
           i = got.to - 1;
           break;
         }
         case 'section': case 'index-body': case 'table-of-content': case 'alphabetical-index': case 'illustration-index': case 'bibliography': this.blocks(kids(el).filter((k) => k.localName !== 'index-title-template' && !/-source$/.test(k.localName)), ctx, into); break;
         case 'index-title': this.blocks(kids(el), ctx, into); break;
-        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'tracked-changes': case 'forms': break;
+        // (tracked changes, ODF 1.3 Part 3, 5.5: the text reads as if they were accepted; deleted text, kept only in
+        // text:deletion here, is left out, and said so, as .doc files' are)
+        case 'tracked-changes': if (el.getElementsByTagNameNS(NS.text, 'deletion').length) this.warnings.add(TRACKED_DELETIONS_NOTE); break;
+        case 'soft-page-break': case 'sequence-decls': case 'variable-decls': case 'user-field-decls': case 'forms': break;
         default: break;
       }
     }
   }
+
+  /** Whether a list style's level (0 the first) is numbered or bulleted: its own level's style, else its first level's. */
+  private kindAt(style: string, level: number): 'bullet' | 'number' | undefined {
+    return this.levelKinds.get(style)?.get(level + 1) ?? this.listKinds.get(style);
+  }
+
+  /**
+   * A numbered paragraph (text:numbered-paragraph, ODF 1.3 Part 3, 5.3.6): a list item of its own, at
+   * its text:level (from 1), in its list style (text:style-name, else its paragraph's style's), numbered
+   * on from the numbered paragraphs with the same text:list-id, unless it has its own text:start-value.
+   * It is read as a list paragraph. Its text:number is the number it showed, which is worked out here again.
+   */
+  private numberedParagraph(el: Element, ctx: { list: ListCtx | null }, into?: Into): void {
+    const p = kids(el).find(isPara);
+    if (!p) return;
+    const level = Math.max(0, Math.min(9, Math.round(Number(attr(el, 'text', 'level') ?? '1')) - 1 || 0));
+    const own = attr(el, 'text', 'style-name');
+    const fromPara = this.resolved(attr(p, 'text', 'style-name'), 'paragraph').list;
+    const named = own ?? (fromPara && this.listKinds.has(fromPara) ? fromPara : undefined) ?? ctx.list?.style;
+    // (numbered, as its name says, unless its list style says it is bulleted)
+    const kind = (named ? this.kindAt(named, level) : undefined) ?? 'number';
+    // the numbered paragraphs of one list (text:list-id) count together; one without an id counts on its own
+    const id = attr(el, 'text', 'list-id');
+    const runs = into ? (into.numbered ??= new Map()) : this.numbered;
+    let run = id ? runs.get(id) : undefined;
+    if (!run) { run = { n: [] }; if (id) runs.set(id, run); }
+    run.n.length = Math.min(run.n.length, level + 1);
+    let want: number | undefined;
+    if (kind === 'number') {
+      const given = attr(el, 'text', 'start-value'), sv = Math.round(Number(given));
+      const first = this.listStarts.get(named ?? '')?.get(level + 1) ?? 1;
+      want = given !== null && Number.isFinite(sv) && sv >= 0 ? Math.min(MAX_START, sv) : run.n[level] === undefined ? first : run.n[level]! + 1;
+      run.n[level] = want;
+    }
+    this.blocks([p], { list: { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}) } }, into);
+  }
+  /** Numbered paragraphs' lists in the body, by text:list-id. */
+  private numbered = new Map<string, ListRun>();
 
   /**
    * The count a list numbers in. A list inside another goes on counting in it (its level starts
@@ -421,6 +636,7 @@ class OdtReader {
     counter.step(ps);
     const base = { ...(into?.bare ? {} : this.b.styleLook(ps)), ...cleanText(look.text) };
     const runs: TextRun[] = [];
+    if (!into) for (const f of this.pageFrames.splice(0)) this.frame(f, base, runs, false);
     this.inline(el, base, runs, undefined, !!into);
     // a line break (text:line-break) starts the paragraph's next line: a soft paragraph of its own
     const breaks = runs.filter((r) => r.text === '\n' && r.obj === undefined).length;
@@ -445,6 +661,12 @@ class OdtReader {
     this.pending.clear();
     this.b.endPara(cur);
   }
+
+  /** Frames anchored to the page met outside a paragraph, waiting for the next one. */
+  private pageFrames: Element[] = [];
+
+  /** How many notes and text boxes the text being read is inside. */
+  private nest = 0;
 
   /** Objects met in a paragraph's text (put in when the paragraph is), by a number of their own. */
   private pending = new Map<number, DocObject>();
@@ -475,23 +697,15 @@ class OdtReader {
         case 'line-break': out.push({ ...look, text: '\n' }); break;
         case 'note': {
           const body = kid(c, 'note-body');
-          const inner = { runs: [] as TextRun[], paras: [] as ParaStyle[] };
-          if (body) this.blocks(kids(body), { list: null }, inner);
+          const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'note' };
+          if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); break; }
+          this.nest++;
+          try { if (body) this.blocks(kids(body), { list: null }, inner); } finally { this.nest--; }
           const note: DocObject = { kind: 'note', ...(attr(c, 'text', 'note-class') === 'endnote' ? { end: true } : {}), runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], paras: inner.paras };
           this.holdObject(note, out, look, cell);
           break;
         }
-        case 'frame': {
-          const img = kid(c, 'image');
-          const href = attr(img, 'xlink', 'href');
-          const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
-          const w = points(attr(c, 'svg', 'width')), h = points(attr(c, 'svg', 'height'));
-          const mime = href ? pictureMime(href, bytes) : null;
-          if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); else if (kid(c, 'text-box')) this.warnings.add('Text boxes were left out.'); break; }
-          const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
-          this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}) }, out, look, cell);
-          break;
-        }
+        case 'frame': this.frame(c, look, out, cell); break;
         case 'page-number': case 'page-count': {
           // the page number and the number of pages (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7): live fields,
           // not the numbers they showed where they were saved. These show the text they had: a fixed one (text:fixed), the
@@ -514,7 +728,103 @@ class OdtReader {
     }
   }
 
-  private table(el: Element, title?: TextRun[], notes?: TextRun[]): void {
+  /** A frame (draw:frame, ODF 1.3 Part 3, 10.4.2): a picture (draw:image) or a text box (draw:text-box). */
+  private frame(c: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+    const img = kid(c, 'image');
+    const href = attr(img, 'xlink', 'href');
+    const bytes = href ? this.files[href.replace(/^\.\//, '')] : undefined;
+    // (a picture's size kept within a page's, as a text box's is: a damaged file can give any)
+    const size = (v: number | null) => (v && v > 0 ? boxLen(v, 1, 0) : null);
+    const w = size(points(attr(c, 'svg', 'width'))), h = size(points(attr(c, 'svg', 'height')));
+    const mime = href ? pictureMime(href, bytes) : null;
+    if (!img && kid(c, 'text-box')) { this.textBox(c, kid(c, 'text-box')!, look, out, cell); return; }
+    if (!img || !bytes || !w || !h || !mime) { if (img) this.warnings.add('Some pictures could not be read and were left out.'); return; }
+    const alt = kid(c, 'desc')?.textContent?.trim() || kid(c, 'title')?.textContent?.trim();
+    const crop = this.clipOf(attr(c, 'draw', 'style-name'), bytes, mime);
+    const px = crop ? imageSize(bytes, mime) : null;
+    this.holdObject({ kind: 'picture', src: `data:${mime};base64,${base64(bytes)}`, w, h, ...(alt ? { alt } : {}), ...(crop ? { crop } : {}), ...(px && mime !== 'image/svg+xml' ? { px } : {}) }, out, look, cell);
+  }
+
+  /**
+   * A text box (draw:frame holding draw:text-box, ODF 1.3 Part 3, 10.4.2 and 10.4.3): its paragraphs,
+   * its width, its height (fo:min-height on the text box, else the frame's svg:height) and its place
+   * (svg:x and svg:y from the page, the margins or the paragraph, by its style's style:horizontal-rel
+   * and style:vertical-rel, 20.290 and 20.387), its wrap (style:wrap and style:run-through, 20.393 and
+   * 20.352) and its fill. One in the line of text (as-char) is placed at its paragraph.
+   */
+  private textBox(frame: Element, box: Element, look: rt.RunStyle, out: TextRun[], cell: boolean): void {
+    const inner: Into = { runs: [] as TextRun[], paras: [] as ParaStyle[], holder: 'box' };
+    if (this.nest >= MAX_NEST) { this.warnings.add(NESTED_NOTE); return; }
+    this.nest++;
+    try { this.blocks(kids(box), { list: null }, inner); } finally { this.nest--; }
+    const g = this.graphicProps(attr(frame, 'draw', 'style-name'));
+    const get = (ns: keyof typeof NS, n: string) => { for (const e of g) { const v = attr(e, ns, n); if (v !== null) return v; } return null; };
+    // (one in the line of text, as-char, stays in it; one anchored to the page is placed from the page
+    // unless its style says otherwise: ODF 1.3 Part 3, 19.874 text:anchor-type, 20.290 and 20.387)
+    const anchor = attr(frame, 'text', 'anchor-type');
+    const inLine = anchor === 'as-char', onPage = anchor === 'page';
+    const hRel = get('style', 'horizontal-rel'), vRel = get('style', 'vertical-rel');
+    const wrapAttr = get('style', 'wrap'), through = get('style', 'run-through');
+    const wrap = wrapAttr === 'none' ? 'topBottom' : wrapAttr === 'run-through' ? (through === 'background' ? 'behind' : 'front') : 'square';
+    const fill = get('draw', 'fill') === 'none' ? null : get('draw', 'fill-color') ?? get('fo', 'background-color');
+    // its line: a solid border, "width solid color" (ODF 1.3 Part 3, 20.183 fo:border, as XSL's)
+    const border = (get('fo', 'border') ?? '').trim().split(/\s+/);
+    const lineW = border.includes('solid') ? border.map((v) => points(v)).find((v) => v !== null) ?? null : null;
+    const lineColor = border.find((v) => /^#[0-9a-f]{6}$/i.test(v));
+    const lineLook = lineW !== null && lineW > 0 ? { frame: Math.min(lineW, 72), ...(lineColor && lineColor.toLowerCase() !== '#000000' ? { frameColor: lineColor.toLowerCase() } : {}) } : null;
+    // (its size within a page's, and its place within a page's size either way of where it is measured from: a damaged file can give any)
+    const w = boxLen(points(attr(frame, 'svg', 'width')) ?? points(attr(box, 'fo', 'min-width')), 1, 144);
+    const h0 = points(attr(box, 'fo', 'min-height')) ?? points(attr(frame, 'svg', 'height'));
+    const h = h0 !== null && h0 > 0 ? boxLen(h0, 1, 0) : null;
+    const float = inLine
+      ? { wrap: 'topBottom' as const, x: 0, y: 0, inline: true }
+      : {
+        wrap: wrap as 'square' | 'topBottom' | 'behind' | 'front', x: boxLen(points(attr(frame, 'svg', 'x')), -BOX_MAX, 0), y: boxLen(points(attr(frame, 'svg', 'y')), -BOX_MAX, 0),
+        xFrom: hRel === 'page' || hRel === 'page-start-margin' || (hRel === null && onPage) ? 'page' as const : 'margin' as const,
+        yFrom: vRel === 'page' || (vRel === null && onPage) ? 'page' as const : vRel === 'page-content' ? 'margin' as const : 'para' as const,
+      };
+    const name = attr(frame, 'draw', 'name');
+    const o: DocObject = {
+      kind: 'textbox', runs: inner.runs.length ? rt.normalizeRuns(inner.runs) : [{ ...look, text: '' }], w, ...(h ? { h } : {}),
+      float: { ...float, ...(name && !/^Text Box \d+$/.test(name) ? { name } : {}) },
+      ...(fill && /^#[0-9a-f]{6}$/i.test(fill) ? { fill: fill.toLowerCase() } : {}),
+      ...(lineLook ? { look: lineLook } : {}),
+      ...(inner.paras.some((p) => Object.values(p).some((v) => v !== undefined)) ? { paras: inner.paras } : {}),
+    };
+    this.holdObject(o, out, look, cell);
+  }
+
+  /**
+   * A picture's cropping from its frame's style (fo:clip="rect(top, right, bottom, left)", ODF 1.3 Part 3,
+   * 20.180: lengths cut off each side of the picture at its own size), as fractions of that size, which
+   * is its pixels at the resolution the picture file gives (96 per inch when it gives none, as
+   * LibreOffice takes it). The frame's size is the part left. Null when it isn't cropped, or when it
+   * keeps next to nothing (as docx-read.ts reads such a crop); a negative side (a border) is read as 0.
+   */
+  private clipOf(style: string | null, bytes: Uint8Array, mime: string): { l: number; t: number; r: number; b: number } | null {
+    let clip: string | null = null;
+    for (const g of this.graphicProps(style)) { clip = attr(g, 'fo', 'clip'); if (clip !== null) break; }
+    const m = /^\s*rect\(([^)]*)\)\s*$/.exec(clip ?? '');
+    if (!m) return null;
+    const sides = m[1].split(/\s*,\s*|\s+/).filter(Boolean);
+    if (sides.length !== 4) return null;
+    const [t, r, b, l] = sides.map((v) => (v === 'auto' ? 0 : Math.max(0, points(v) ?? 0)));
+    const size = pictureSizePt(bytes, mime);
+    if (!size) return null;
+    const r4 = (v: number) => Math.round(v * 10000) / 10000;
+    const crop = { l: r4(l / size.w), t: r4(t / size.h), r: r4(r / size.w), b: r4(b / size.h) };
+    return cuts(crop) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? crop : null;
+  }
+
+  /** A frame style's graphic properties, its own first, then its parents'. */
+  private graphicProps(name: string | null): Element[] {
+    const out: Element[] = [];
+    let cur = name ? this.styles.get(styleKey('graphic', name)) : undefined;
+    for (let n = 0; cur && n < 20; n++) { if (cur.graphic) out.push(cur.graphic); cur = cur.parent ? this.styles.get(styleKey('graphic', cur.parent)) : undefined; }
+    return out;
+  }
+
+  private table(el: Element, title?: TextRun[], notes?: TextRun[], into?: Into): void {
     // (a table ends a numbered list: what follows it counts again)
     this.counter.step({});
     const cols: number[] = [];
@@ -527,7 +837,9 @@ class OdtReader {
     for (const c of colEls) {
       const name = attr(c, 'table', 'style-name');
       const w = points(name ? this.columnWidths.get(name) : null);
-      const rep = Math.min(MAX_COLS - cols.length, Number(attr(c, 'table', 'number-columns-repeated') ?? '1') || 1);
+      // (a whole number of at least 1: a damaged fraction would add a column too many; review of PR #1085)
+      const asked = Math.floor(Number(attr(c, 'table', 'number-columns-repeated') ?? '1'));
+      const rep = Math.min(MAX_COLS - cols.length, Number.isFinite(asked) && asked >= 1 ? asked : 1);
       for (let i = 0; i < rep; i++) cols.push(w ?? 72);
     }
     const rows: TableCell[][] = [];
@@ -583,8 +895,19 @@ class OdtReader {
     }
     const n = Math.max(cols.length, maxOf(rows.map((r) => r.length)));
     while (cols.length < n) cols.push(72);
+    // (a merged cell reaches no further than the table, table:number-columns-spanned and table:number-rows-spanned, ODF 1.3 Part 3: a damaged file can give any)
+    for (let r = 0; r < rows.length; r++) {
+      rows[r].forEach((c, k) => {
+        if (c.span !== undefined) { const a = Math.min(Math.floor(c.span), n - k); if (a > 1) c.span = a; else delete c.span; }
+        if (c.rowSpan !== undefined) { const d = Math.min(Math.floor(c.rowSpan), rows.length - r); if (d > 1) c.rowSpan = d; else delete c.rowSpan; }
+      });
+    }
     const table: TableData = { cols, rows: rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? { runs: [{ text: '' }] })), head, lines: 'grid', ...(title?.length ? { title } : {}), ...(notes?.length ? { notes } : {}) };
-    this.b.table({ kind: 'table', table });
+    if (!into) { this.b.table({ kind: 'table', table }); return; }
+    // (in a header or footer: a paragraph of its own there)
+    if (into.paras.length) into.runs.push({ text: '\n' });
+    into.runs.push({ obj: this.b.reserve({ kind: 'table', table }), text: '\uFFFC' });
+    into.paras.push({});
   }
 
 }
@@ -634,6 +957,35 @@ function pictureMime(name: string, b?: Uint8Array): string | null {
   return got && PICTURE_TYPES.has(got) ? got : null;
 }
 
+/**
+ * A picture's own size in points: its pixels at the resolution its file gives (a PNG's pHYs chunk in
+ * pixels a meter, PNG 1.2 section 4.2.4.2; a JPEG's JFIF density in pixels an inch or a centimeter),
+ * else at 96 an inch; an SVG's own size (CSS pixels, 96 an inch).
+ */
+function pictureSizePt(b: Uint8Array, mime: string): { w: number; h: number } | null {
+  const px = imageSize(b, mime);
+  if (!px || px.w <= 0 || px.h <= 0) return null;
+  let dx = 96, dy = 96;
+  const u32 = (at: number) => ((b[at] << 24) | (b[at + 1] << 16) | (b[at + 2] << 8) | b[at + 3]) >>> 0;
+  if (mime === 'image/png') {
+    // chunks from byte 8: length, type, data, CRC; pHYs comes before the image data
+    for (let at = 8; at + 8 <= b.length && at < 1 << 20;) {
+      const len = u32(at), type = String.fromCharCode(b[at + 4], b[at + 5], b[at + 6], b[at + 7]);
+      if (type === 'IDAT' || type === 'IEND') break;
+      if (type === 'pHYs' && len === 9 && at + 17 <= b.length && b[at + 16] === 1) {
+        const x = u32(at + 8), y = u32(at + 12);
+        if (x > 0 && y > 0) { dx = x * 0.0254; dy = y * 0.0254; }
+        break;
+      }
+      at += 12 + len;
+    }
+  } else if (mime === 'image/jpeg' && b.length > 18 && b[2] === 0xff && b[3] === 0xe0 && String.fromCharCode(b[6], b[7], b[8], b[9]) === 'JFIF') {
+    const unit = b[13], x = (b[14] << 8) | b[15], y = (b[16] << 8) | b[17];
+    if (x > 0 && y > 0 && (unit === 1 || unit === 2)) { dx = unit === 1 ? x : x * 2.54; dy = unit === 1 ? y : y * 2.54; }
+  }
+  return { w: (px.w * 72) / dx, h: (px.h * 72) / dy };
+}
+
 /** Open an OpenDocument text as a document. */
 export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] } {
   let files: Record<string, Uint8Array>;
@@ -653,14 +1005,37 @@ export function readOdt(bytes: Uint8Array): { doc: DocText; warnings: string[] }
 /** The media type (in the manifest) of each picture file extension written. */
 const PICTURE_MEDIA: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp' };
 
+/** Said when a later section's own headers and footers are left out of an OpenDocument file (the first section's go on its master page). */
+export const ODT_HF_NOTE = "A section's own headers and footers were left out (the whole document uses the first section's): save as .docx to keep them.";
+
+/**
+ * Whether a document has text in its headers or footers, or a header or footer of its own. (Page
+ * numbers alone, which every new document has, are not said: else every OpenDocument file saved would say so.)
+ */
+function hasHeaderFooter(hf: HeaderFooter): boolean {
+  const zones = (z?: HfZones) => !!z && [...z.header, ...z.footer].some((x) => x.trim());
+  return [...hf.header, ...hf.footer].some((x) => x.trim()) || (!!hf.firstPage && zones(hf.first)) || (!!hf.oddEven && zones(hf.even))
+    || Object.values(hf.bodies ?? {}).some((b) => !!b && !bodyEmpty(b));
+}
+
 /** Said when a picture whose data can't be read is left out of a saved OpenDocument file. */
 export const ODT_PICTURE_NOTE = 'Some pictures could not be read and were left out.';
+/** Said when a document's tracked changes (in its text, notes, text boxes, table cells, headers or footers) are accepted in a saved OpenDocument file. */
+export const ODT_CHANGES_NOTE = 'Tracked changes were accepted in the OpenDocument file (the text is as it will read): save as .docx to keep them.';
+/** Said when a text box's shape (Insert > Shapes) or gradient fill is saved as a plain box with one fill color in an OpenDocument file. */
+export const ODT_BOX_NOTE = 'Shapes and gradient fills of text boxes were saved as plain boxes with one fill color: save as .docx to keep them.';
+/** Said when a table of contents, table of figures, index or table of authorities is left out of a saved OpenDocument file (they aren't written as ODF's own indexes yet). */
+export const ODT_TABLES_NOTE = 'Tables of contents, tables of figures, indexes and tables of authorities were left out: save as .docx to keep them.';
+/** Said when anything else can't be put in a saved OpenDocument file (a drawing that couldn't be made a picture, a table inside a table cell...). */
+export const ODT_LEFT_OUT_NOTE = 'Some objects could not be saved in the OpenDocument file and were left out: save as .docx to keep them.';
 
 export interface OdtDeps {
+  /** A picture with its Picture Format effects worked in (Crop to Shape, Remove Background, recolor...), as PNG; null when it can't be made. */
+  effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's picture: PNG bytes and its size in points. */
   picture?(contents: Contents, style: DocStyle, frame?: { x: number; y: number; w: number; h: number }): Promise<{ png: Uint8Array; w: number; h: number } | null>;
-  /** The part of a cropped picture left, as PNG; without it (or when it fails) a cropped picture is left out, never saved whole. */
-  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  /** The part of a cropped picture left, as PNG (turned and flipped as shown, with `turn`); without it (or when it fails) a cropped picture is left out, never saved whole. */
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /** A picture Word and older versions of LibreOffice can't show (WebP) as PNG; null when it can't be read (it is then saved as it is). */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** An SVG picture as PNG, of this many pixels: a cropped SVG picture is drawn as PNG before it is cut down. */
@@ -730,8 +1105,14 @@ class OdtWriter {
   private autoPara = new Map<string, string>();
   private fonts = new Set<string>();
   private pictures: Record<string, Uint8Array> = {};
+  /** The text boxes' frame styles (family graphic), by what they set. */
+  private autoGraphic = new Map<string, string>();
   private fields: Map<number, string>;
   private frame = 0;
+  /** Text boxes written with no name of their own. */
+  private boxes = 0;
+  /** The frames' names so far (draw:name), each its own. */
+  private names = new Set<string>();
 
   constructor(private t: DocText, private deps: OdtDeps) {
     this.fields = fieldTexts(t);
@@ -754,7 +1135,7 @@ class OdtWriter {
     if (!p.length) return null;
     const key = p.join(' ');
     let name = this.autoText.get(key);
-    if (!name) { name = `T${this.autoText.size + 1}`; this.autoText.set(key, name); }
+    if (!name) { name = `${this.prefix}T${this.autoText.size + 1}`; this.autoText.set(key, name); }
     return name;
   }
 
@@ -770,9 +1151,11 @@ class OdtWriter {
     else p.push(`fo:line-height="${Math.round((ps.line ?? st.line) * 100)}%"`);
     if (ps.pageBreak) p.push('fo:break-before="page"');
     if (ps.keepNext ?? st.keepNext) p.push('fo:keep-with-next="always"');
-    const key = `${parent}|${p.join(' ')}`;
+    // a header's or footer's tab stops (style:tab-stops, ODF 1.3 Part 3, 17.7), where its left, centre and right parts line up
+    const tabs = this.prefix && ps.tabs?.length ? `<style:tab-stops>${ps.tabs.map((tb) => `<style:tab-stop style:position="${pt(tb.pos)}"${tb.kind === 'center' ? ' style:type="center"' : tb.kind === 'right' ? ' style:type="right"' : tb.kind === 'decimal' ? ' style:type="char" style:char="."' : ''}/>`).join('')}</style:tab-stops>` : '';
+    const key = `${parent}|${p.join(' ')}${tabs ? `\u0000${tabs}` : ''}`;
     let name = this.autoPara.get(key);
-    if (!name) { name = `P${this.autoPara.size + 1}`; this.autoPara.set(key, name); }
+    if (!name) { name = `${this.prefix}P${this.autoPara.size + 1}`; this.autoPara.set(key, name); }
     return name;
   }
 
@@ -797,7 +1180,8 @@ class OdtWriter {
   private async object(r: TextRun): Promise<string> {
     const o = this.t.objects[r.obj!];
     if (!o) return '';
-    const shown = this.fields.get(r.obj!);
+    // (a header's page number made for the writing has no text worked out: the first page's)
+    const shown = this.fields.get(r.obj!) ?? (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages') ? '1' : undefined);
     if (shown !== undefined && o.kind !== 'note') {
       // the page number and the number of pages stay live fields (text:page-number, text:page-count: ODF 1.3 Part 3, 7.7), with
       // what they show where saved (the first page: the pages aren't laid out here) as their text
@@ -815,22 +1199,31 @@ class OdtWriter {
     }
     if (o.kind === 'note') {
       const paras = splitParagraphs(o.runs);
-      const ps = fitParas(o.paras, paras.length);
-      const lists = new ListState(listInfo(ps));
-      let body = '';
-      for (let i = 0; i < paras.length; i++) body += `${lists.enter(ps[i], i)}<text:p text:style-name="${o.end ? 'Endnote' : 'Footnote'}">${await this.runs(paras[i])}</text:p>`;
-      body += lists.close();
+      const body = await this.paragraphs(paras, fitParas(o.paras, paras.length), () => `text:style-name="${o.end ? 'Endnote' : 'Footnote'}"`);
       return `<text:note text:id="ftn${r.obj}" text:note-class="${o.end ? 'endnote' : 'footnote'}"><text:note-citation/><text:note-body>${body}</text:note-body></text:note>`;
     }
     if (o.kind === 'picture') {
       // base64 or not, with or without parameters such as ;charset=utf-8 (a failed PDF page's stand-in has both)
       let got: { mime: string; bytes: Uint8Array };
-      try { got = fromDataUrl(o.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
+      // (a chart's picture drawn from its data now, not the one kept with it, which is old once the chart was changed another way)
+      // (drawn at the size it is placed at, so its text is the size it is shown)
+      const shown = await shownSrc(o.chart ? { ...o, src: chartPictureNow(o.chart, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.src) } : o, this.deps);
+      if (shown === null) return '';
+      try { got = fromDataUrl(shown.src); } catch { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       // (BMP has other names too: image/x-ms-bmp, image/x-bmp)
       const mime = got.mime === 'image/x-ms-bmp' || got.mime === 'image/x-bmp' ? 'image/bmp' : got.mime;
       const m = /^image\/(png|jpeg|jpg|gif|svg\+xml|bmp|webp)$/i.exec(mime);
       if (!m) { this.deps.warn?.(ODT_PICTURE_NOTE); return ''; }
       let bytes = got.bytes, ext = m[1].toLowerCase().replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+      // turned or flipped (Arrange > Rotate): the picture as it is seen, in its turned bounding box, cropped too (as rtf.ts)
+      const turn = turnOf(o);
+      if (turn) {
+        const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop ?? NO_CROP, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps, turn);
+        if (part) { const box = turnedSize(o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), turn.rot); return this.image(part, 'png', box.w, box.h, o.alt); }
+        // (a crop that can't be made leaves the picture out, as below; a turn that can't be made leaves it upright)
+        if (cuts(o.crop)) { this.deps.warn?.(CROP_PICTURE_NOTE); return ''; }
+        this.deps.warn?.(TURN_PICTURE_NOTE);
+      }
       // cropped: only the part shown goes in the file (fo:clip would keep the rest in it, to be uncropped by anyone)
       if (cuts(o.crop)) {
         const part = await croppedPart(bytes, `image/${m[1].toLowerCase()}`, o.crop, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), this.deps);
@@ -844,19 +1237,85 @@ class OdtWriter {
       }
       return this.image(bytes, ext, o.w * (o.scale ?? 1), o.h * (o.scale ?? 1), o.alt);
     }
+    // (a turned or flipped drawing goes upright: said so)
+    if (o.kind === 'drawing' && turnOf(o)) this.deps.warn?.(TURN_PICTURE_NOTE);
     if (o.kind === 'drawing' && this.deps.picture) {
       const pic = await this.deps.picture(o.contents, this.t.drawingStyle, o.frame);
       if (pic) return this.image(pic.png, 'png', pic.w * (o.scale ?? 1), pic.h * (o.scale ?? 1), o.alt);
     }
     if (o.kind === 'math') return this.span({ ...r, obj: undefined, text: o.tex });
+    // a bibliography in a line with other text, a table cell or a note: its entries on lines of their own (a paragraph of its own is written by body(), an entry to a paragraph)
+    if (o.kind === 'bib') return (await this.bibEntries(r)).join('<text:line-break/>');
+    if (o.kind === 'textbox') return await this.textBox(o);
+    // (nothing above was written: said so, rather than left out without a word)
+    this.deps.warn?.(o.kind === 'toc' || o.kind === 'tof' || o.kind === 'index' || o.kind === 'toa' ? ODT_TABLES_NOTE : ODT_LEFT_OUT_NOTE);
     return '';
+  }
+
+  /** The bibliography's entries, each its number or label, a tab and its text as the citation style prints it (as rtf.ts writes them). */
+  private async bibEntries(r: TextRun): Promise<string[]> {
+    const base: TextRun = { ...r, obj: undefined, link: undefined };
+    const out: string[] = [];
+    for (const e of bibliography(this.t)) {
+      out.push(await this.runs([{ ...base, text: `${e.label}\t` }, ...e.pieces.map((p): TextRun => ({ ...base, bold: p.bold, italic: p.italic, underline: p.underline, sup: p.sup, sub: p.sub, link: p.link, text: p.text }))]));
+    }
+    return out;
+  }
+
+  /**
+   * A text box as a frame holding its paragraphs (draw:frame with draw:text-box, ODF 1.3 Part 3,
+   * 10.4.2 and 10.4.3), anchored to its paragraph and placed from the page, the margins or the
+   * paragraph as it floats (style:horizontal-rel, style:vertical-rel, 20.290 and 20.387), with
+   * its wrap (style:wrap, 20.393): at least `h` tall (fo:min-height, 19.236), growing with its text.
+   */
+  private async textBox(o: Extract<DocObject, { kind: 'textbox' }>): Promise<string> {
+    const paras = splitParagraphs(o.runs);
+    // (its paragraphs start from a text box's own look: left, with no space round them, as rtf.ts's BOX_STYLE)
+    const body = await this.paragraphs(paras, fitParas(o.paras ?? [], paras.length), (ps) => `text:style-name="${this.paraStyle({ align: 'left', spaceBefore: 0, spaceAfter: 0, indent: 0, firstLine: 0, line: 1, ...ps }, 'Standard')}"`);
+    const f = o.float;
+    const lw = o.look?.frame;
+    const line = lw !== undefined && Number.isFinite(lw) && lw > 0 ? { w: Math.min(lw, 72), color: /^#[0-9a-f]{6}$/i.test(o.look?.frameColor ?? '') ? o.look!.frameColor!.toLowerCase() : '#000000' } : null;
+    // (a shape's outline and a gradient fill have no place here: the box is saved as a box, in the gradient's first color, and said so)
+    if (o.geo || o.wfill) this.deps.warn?.(ODT_BOX_NOTE);
+    // (one read in the line of text and still where it was: in the line again, text:anchor-type as-char, its top on the line's baseline)
+    const inLine = !!f.inline && f.wrap === 'topBottom' && !f.x && !f.y && !f.xFrom && !f.yFrom && !f.align;
+    const g: string[] = [
+      ...(inLine ? ['style:vertical-pos="top" style:vertical-rel="baseline"'] : [
+        `style:wrap="${f.wrap === 'square' ? 'parallel' : f.wrap === 'topBottom' ? 'none' : 'run-through'}"`,
+        ...(f.wrap === 'behind' ? ['style:run-through="background"'] : f.wrap === 'front' ? ['style:run-through="foreground"'] : []),
+        'style:horizontal-pos="from-left"', `style:horizontal-rel="${f.xFrom === 'page' ? 'page' : 'page-content'}"`,
+        'style:vertical-pos="from-top"', `style:vertical-rel="${f.yFrom === 'page' ? 'page' : f.yFrom === 'margin' ? 'page-content' : 'paragraph'}"`,
+      ]),
+      o.fill ? `draw:fill="solid" draw:fill-color="${esc(o.fill)}" fo:background-color="${esc(o.fill)}"` : 'draw:fill="none"',
+      // its line (Format > Line) as the frame's border and stroke (ODF 1.3 Part 3, 20.183 fo:border, 20.155 draw:stroke), and its shadow (20.349 style:shadow)
+      ...(line ? [`draw:stroke="solid" svg:stroke-width="${pt(line.w)}" svg:stroke-color="${esc(line.color)}" fo:border="${pt(line.w)} solid ${esc(line.color)}"`] : ['draw:stroke="none" fo:border="none"']),
+      ...(o.look?.shadow ? [`style:shadow="#808080 ${pt(SHADOWS[o.look.shadow].off)} ${pt(SHADOWS[o.look.shadow].off)}"`] : []),
+      `fo:padding-left="${pt(BOX_PAD.x)}" fo:padding-right="${pt(BOX_PAD.x)}" fo:padding-top="${pt(BOX_PAD.y)}" fo:padding-bottom="${pt(BOX_PAD.y)}"`,
+    ];
+    const key = g.join(' ');
+    let style = this.autoGraphic.get(key);
+    if (!style) { style = `${this.prefix}fr${this.autoGraphic.size + 1}`; this.autoGraphic.set(key, style); }
+    const n = ++this.frame;
+    // (each frame's name its own, ODF 1.3 Part 3, 19.197 draw:name: a second box of the same name is numbered)
+    const name = esc(this.ownName(f.name || `Text Box ${++this.boxes}`));
+    const h = o.h ? boxLen(o.h, 1, 0) : 0;
+    return `<draw:frame draw:style-name="${style}" draw:name="${name}" ${inLine ? 'text:anchor-type="as-char"' : `text:anchor-type="paragraph" svg:x="${pt(boxLen(f.x, -BOX_MAX, 0))}" svg:y="${pt(boxLen(f.y, -BOX_MAX, 0))}"`} svg:width="${pt(boxLen(o.w, 1, 144))}" draw:z-index="${n}"><draw:text-box${h ? ` fo:min-height="${pt(h)}"` : ''}>${body}</draw:text-box></draw:frame>`;
+  }
+
+  /** A frame's name not yet used (draw:name, each its own: ODF 1.3 Part 3, 19.197): the name wanted, else it with a number after it. */
+  private ownName(want: string): string {
+    let name = want;
+    for (let k = 2; this.names.has(name); k++) name = `${want} ${k}`;
+    this.names.add(name);
+    return name;
   }
 
   private image(bytes: Uint8Array, ext: string, w: number, h: number, alt?: string): string {
     const n = ++this.frame;
     const path = `Pictures/image${n}.${ext}`;
     this.pictures[path] = bytes;
-    return `<draw:frame draw:name="Image${n}" text:anchor-type="as-char" svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
+    const name = esc(this.ownName(`Image${n}`));
+    return `<draw:frame draw:name="${name}" text:anchor-type="as-char" svg:width="${pt(w)}" svg:height="${pt(h)}" draw:z-index="${n}"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${alt ? `<svg:desc>${esc(alt)}</svg:desc>` : ''}</draw:frame>`;
   }
 
   /** A table's title and notes as paragraphs just above and below it, in styles that say which they are (read back as its title and notes). */
@@ -891,12 +1350,10 @@ class OdtWriter {
         if (isCovered(tb, r, k)) { out += '<table:covered-table-cell/>'; continue; }
         const c = tb.rows[r][k] ?? { runs: [{ text: '' }] };
         const paras = splitParagraphs(c.runs);
-        const ps = fitParas(c.paras, paras.length);
-        let inner = '';
-        const lists = new ListState(listInfo(ps));
-        for (let i = 0; i < paras.length; i++) inner += `${lists.enter(ps[i], i)}<text:p text:style-name="${this.paraStyle(ps[i], 'Table_20_Contents')}">${await this.runs(paras[i])}</text:p>`;
-        inner += lists.close();
-        out += `<table:table-cell table:style-name="Cell" office:value-type="string"${c.span && c.span > 1 ? ` table:number-columns-spanned="${c.span}"` : ''}${c.rowSpan && c.rowSpan > 1 ? ` table:number-rows-spanned="${c.rowSpan}"` : ''}>${inner}</table:table-cell>`;
+        const inner = await this.paragraphs(paras, fitParas(c.paras, paras.length), (ps) => `text:style-name="${this.paraStyle(ps, 'Table_20_Contents')}"`);
+        // (a merge reaches no further than the table: ODF 1.3 Part 3, table:number-columns-spanned and table:number-rows-spanned)
+        const across = Math.min(Math.floor(c.span ?? 1), tb.cols.length - k), down = Math.min(Math.floor(c.rowSpan ?? 1), tb.rows.length - r);
+        out += `<table:table-cell table:style-name="${this.prefix}Cell" office:value-type="string"${across > 1 ? ` table:number-columns-spanned="${across}"` : ''}${down > 1 ? ` table:number-rows-spanned="${down}"` : ''}>${inner}</table:table-cell>`;
       }
       out += '</table:table-row>';
       if (r === head - 1) out += '</table:table-header-rows>';
@@ -906,40 +1363,135 @@ class OdtWriter {
 
   private colWidths: [string, number][] = [];
 
+  /** Written into styles.xml (a master page's headers and footers): its automatic styles' names start with this, apart from content.xml's. */
+  private prefix = '';
+
+  /**
+   * The master page's headers and footers (style:master-page, ODF 1.3 Part 3, 16.9: style:header and
+   * style:footer, style:header-left and style:footer-left for even pages, style:header-first and
+   * style:footer-first for the first page), each as its paragraphs, a plain one as its left, centre
+   * and right parts at a centre and a right tab stop with the page number a live field
+   * (text:page-number); and the automatic styles they use, which go in styles.xml with them.
+   */
+  async masterParts(): Promise<{ parts: string; auto: string }> {
+    const t = this.t, hf = t.hf;
+    const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
+    const newField = (): number => {
+      const id = Object.keys(t.objects).reduce((m, k) => Math.max(m, Number(k) || 0), 0) + 1;
+      t.objects[id] = { kind: 'field', code: 'page' };
+      return id;
+    };
+    const bodyOf = (key: HfKey): HfBody | null => {
+      const b = hf.bodies?.[key] ?? zonesAsBody(t, hf, key, textW, newField);
+      return bodyEmpty(b) ? null : b;
+    };
+    const saved = { text: this.autoText, para: this.autoPara, graphic: this.autoGraphic, cols: this.colWidths };
+    this.autoText = new Map(); this.autoPara = new Map(); this.autoGraphic = new Map(); this.colWidths = [];
+    this.prefix = 'M';
+    try {
+      const parts: Record<string, string> = {};
+      // (a first page's or even page's empty header still goes in: it is a first page or even pages without one)
+      const put = async (tag: string, b: HfBody | null, always = false) => { if (b || always) parts[tag] = `<style:${tag}>${b ? await this.hfBody(b) : '<text:p/>'}</style:${tag}>`; };
+      for (const kind of ['header', 'footer'] as const) {
+        await put(kind, bodyOf(kind));
+        if (hf.oddEven) await put(`${kind}-left`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), true);
+        if (hf.firstPage) await put(`${kind}-first`, bodyOf(kind === 'header' ? 'firstHeader' : 'firstFooter'), true);
+        else if (!hf.onFirst && hf.numbers !== 'none') {
+          // the first page as the others, without its number
+          const b = hf.bodies?.[kind] ?? bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+          await put(`${kind}-first`, bodyEmpty(b) ? null : b, true);
+        }
+      }
+      // (in the standard's order: header, header-left, header-first, footer, footer-left, footer-first)
+      const order = ['header', 'header-left', 'header-first', 'footer', 'footer-left', 'footer-first'];
+      return { parts: order.map((k) => parts[k] ?? '').join(''), auto: this.autoStyles(false) };
+    } finally {
+      this.autoText = saved.text; this.autoPara = saved.para; this.autoGraphic = saved.graphic; this.colWidths = saved.cols;
+      this.prefix = '';
+    }
+  }
+
+  /** A header's or footer's paragraphs and tables. */
+  private async hfBody(b: HfBody): Promise<string> {
+    const runsOf = splitParagraphs(b.runs);
+    const ps = fitParas(b.paras, runsOf.length);
+    let out = '';
+    for (let p = 0; p < runsOf.length; p++) {
+      const only = runsOf[p].filter((r) => r.text);
+      const o = only.length === 1 && only[0].obj !== undefined ? this.t.objects[only[0].obj] : undefined;
+      if (o?.kind === 'table') { out += await this.table(o.table, 1000 + ++this.hfTables); continue; }
+      out += `<text:p text:style-name="${this.paraStyle(ps[p] ?? {}, 'Standard')}">${await this.runs(runsOf[p])}</text:p>`;
+    }
+    return out || '<text:p/>';
+  }
+  private hfTables = 0;
+
   async body(): Promise<string> {
     const t = this.t;
     const runsOf = splitParagraphs(t.runs);
-    // a line after a line break (Shift+Enter) is a paragraph of its own here, with no space above it
-    const paras = laidParas(fitParas(t.paras, paraCount(rt.plainText(t.runs))));
+    const own = fitParas(t.paras, paraCount(rt.plainText(t.runs)));
+    // a line after a line break (Shift+Enter) that looks otherwise than the one above is a paragraph of its own here, with no space above it
+    const paras = laidParas(own);
     let out = '';
     let tables = 0;
     const lists = new ListState(listInfo(paras));
-    for (let p = 0; p < paras.length; p++) {
+    const blockAt = (p: number) => {
+      const only = (runsOf[p] ?? []).filter((r) => r.text);
+      const o = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      return o?.kind === 'table' || o?.kind === 'bib' ? o : undefined;
+    };
+    for (const g of lineGroups(own, (p) => !!blockAt(p))) {
+      const p = g[0];
       const rs = runsOf[p] ?? [];
-      const ps = paras[p];
       const only = rs.filter((r) => r.text);
-      const tb = only.length === 1 && only[0].obj !== undefined ? t.objects[only[0].obj] : undefined;
+      const tb = blockAt(p);
       if (tb?.kind === 'table') { out += lists.close(); out += await this.table(tb.table, ++tables); continue; }
+      // (a paragraph with lines after line breaks keeps the space below its last one)
+      const ps = g.length > 1 ? { ...paras[p], spaceAfter: paras[g[g.length - 1]].spaceAfter } : paras[p];
       out += lists.enter(ps, p);
+      // a bibliography on its own: each entry a paragraph of its own, in the paragraph's look
+      if (tb?.kind === 'bib') {
+        const name = this.paraStyle(ps, 'Standard');
+        for (const e of await this.bibEntries(only[0])) out += `<text:p text:style-name="${name}">${e}</text:p>`;
+        continue;
+      }
       const h = /^Heading(\d)$/.exec(ps.style ?? '');
       const parent = h ? `Heading_20_${h[1]}` : ps.style === 'Title' ? 'Title' : ps.style === 'Caption' ? 'Caption' : 'Standard';
       const name = this.paraStyle(ps, parent);
-      const inner = await this.runs(rs);
+      const inner = await this.lines(g, runsOf);
       const el = h ? `<text:h text:style-name="${name}" text:outline-level="${h[1]}">${inner}</text:h>` : `<text:p text:style-name="${name}">${inner}</text:p>`;
       out += el;
     }
     return out + lists.close();
   }
 
-  autoStyles(): string {
+  /** A paragraph's text with its lines (a group of lineGroups), each after a line break (text:line-break, ODF 1.3 Part 3, 6.1.5). */
+  private async lines(g: number[], runsOf: TextRun[][]): Promise<string> {
+    let out = '';
+    for (let k = 0; k < g.length; k++) out += (k ? '<text:line-break/>' : '') + await this.runs(runsOf[g[k]] ?? []);
+    return out;
+  }
+
+  /** Paragraphs of a note, table cell or text box, each with its lines, in their lists: `tag(ps)` opens each one. */
+  private async paragraphs(paras: TextRun[][], ps: ParaStyle[], tag: (ps: ParaStyle) => string): Promise<string> {
+    const lists = new ListState(listInfo(ps));
+    let out = '';
+    for (const g of lineGroups(ps)) out += `${lists.enter(ps[g[0]], g[0])}<text:p ${tag(ps[g[0]])}>${await this.lines(g, paras)}</text:p>`;
+    return out + lists.close();
+  }
+
+  autoStyles(cell = true): string {
     let out = '';
     for (const [key, name] of this.autoPara) {
-      const [parent, props] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)];
-      out += `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties ${props}/></style:style>`;
+      const [parent, all] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)];
+      const [props, inner] = all.split('\u0000');
+      out += `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties ${props}${inner ? `>${inner}</style:paragraph-properties>` : '/>'}</style:style>`;
     }
     for (const [props, name] of this.autoText) out += `<style:style style:name="${name}" style:family="text"><style:text-properties ${props}/></style:style>`;
+    for (const [props, name] of this.autoGraphic) out += `<style:style style:name="${name}" style:family="graphic"><style:graphic-properties ${props}/></style:style>`;
     for (const [name, w] of this.colWidths) out += `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${pt(w)}"/></style:style>`;
-    out += '<style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000"/></style:style>';
+    // (the table cells' style: content.xml's own, or, in styles.xml, its own copy when a header or footer has a table)
+    if (cell || this.colWidths.length) out += `<style:style style:name="${this.prefix}Cell" style:family="table-cell"><style:table-cell-properties fo:padding="2pt" fo:border="0.5pt solid #000000"/></style:style>`;
     return out;
   }
 
@@ -948,7 +1500,7 @@ class OdtWriter {
   }
 
   /** styles.xml: the named styles (Normal as Standard, the headings, title and caption), lists and the page. */
-  stylesXml(): string {
+  stylesXml(master: { parts: string; auto: string } = { parts: '', auto: '' }): string {
     const t = this.t;
     const text = (s: ReturnType<typeof styleOf>) => {
       this.fonts.add(s.font);
@@ -975,7 +1527,7 @@ class OdtWriter {
     st += `<text:list-style style:name="Bullets">${bullets}</text:list-style><text:list-style style:name="Numbering">${numbers}</text:list-style>`;
     const pg = t.page;
     const layout = `<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="${pt(pg.w)}" fo:page-height="${pt(pg.h)}" style:print-orientation="${pg.w > pg.h ? 'landscape' : 'portrait'}" fo:margin-top="${pt(pg.top)}" fo:margin-bottom="${pt(pg.bottom)}" fo:margin-left="${pt(pg.left)}" fo:margin-right="${pt(pg.right)}"/></style:page-layout>`;
-    return `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${nsDecl()} office:version="1.3"><office:font-face-decls>${this.fontFaces()}</office:font-face-decls><office:styles>${st}</office:styles><office:automatic-styles>${layout}</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"/></office:master-styles></office:document-styles>`;
+    return `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${nsDecl()} office:version="1.3"><office:font-face-decls>${this.fontFaces()}</office:font-face-decls><office:styles>${st}</office:styles><office:automatic-styles>${layout}${master.auto}</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"${master.parts ? `>${master.parts}</style:master-page>` : '/>'}</office:master-styles></office:document-styles>`;
   }
 
   get files(): Record<string, Uint8Array> {
@@ -989,11 +1541,16 @@ function nsDecl(): string {
 
 /** The document as an OpenDocument text. */
 export async function writeOdt(t: DocText, deps: OdtDeps = {}): Promise<Uint8Array> {
-  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here)
-  t = decideEverywhere(t, true);
+  // (tracked changes saved as the text will read, every one accepted: no revision marks are written here, and said so)
+  if (countChanges(t)) { deps.warn?.(ODT_CHANGES_NOTE); t = decideEverywhere(t, true); }
+  // (the objects copied: a plain header's page number is made a field object here, for the writing)
+  t = { ...t, objects: { ...t.objects } };
   const w = new OdtWriter(t, deps);
   const body = await w.body();
-  const styles = w.stylesXml();
+  // the headers and footers, on the master page (a later section's own are not written here: said so)
+  const master = await w.masterParts();
+  if (t.paras.some((p, i) => i > 0 && p.section?.hf && hasHeaderFooter(p.section.hf))) deps.warn?.(ODT_HF_NOTE);
+  const styles = w.stylesXml(master);
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${nsDecl()} office:version="1.3"><office:font-face-decls>${w.fontFaces()}</office:font-face-decls><office:automatic-styles>${w.autoStyles()}</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
   const pics = w.files;
   const manifest = `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="${NS.manifest}" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="${MIME}"/>` +

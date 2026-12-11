@@ -56,17 +56,24 @@ const NOT_DRAWN: Record<string, string> = {
 
 /**
  * Read a sequence. One-letter codes may have spaces, numbers and line breaks between them (as
- * copied from a FASTA file, whose > header line is skipped). With `lowercaseD`, a small letter
+ * copied from a FASTA file, whose > header line is skipped; a second record is refused). With `lowercaseD`, a small letter
  * is the D-amino acid (AaA is L-Ala, D-Ala, L-Ala). Three-letter codes are joined by hyphens
  * or spaces, each one may start with D- or L-, and the ends may name a protecting group or end
  * group (H-, Ac-, Boc-, Fmoc-, Cbz- or Z-, Bz-; -OH, -NH2, -OMe, -OEt, -OtBu, -OBn).
  */
 export function parsePeptide(text: string, lowercaseD = true): ParsedPeptide {
-  const lines = text.split(/\r?\n/).filter((l) => !l.trim().startsWith('>'));
-  const body = lines.join(' ').trim();
+  // (each > header line starts another FASTA record: two records are two chains, not one)
+  const records: string[][] = [[]];
+  for (const l of text.split(/\r?\n/)) {
+    if (l.trim().startsWith('>')) { if (records[records.length - 1].some((x) => x.trim())) records.push([]); } else records[records.length - 1].push(l);
+  }
+  const filled = records.filter((r) => r.some((x) => x.trim()));
+  if (filled.length > 1) return { residues: [], problems: [`The text holds ${filled.length} FASTA records. Paste one sequence at a time.`] };
+  const body = (filled[0] ?? []).join(' ').trim();
   if (!body) return { residues: [], problems: ['Type a sequence, such as GLYP or Boc-Ala-Phe-OMe.'] };
   const words = threeLetterWords(body);
-  if (words && (/[a-z]/.test(body) || words.length > 1)) return parseThree(words);
+  // (a D- or L- before a code, as in D-ALA, is only written with three-letter codes)
+  if (words && (/[a-z]/.test(body) || words.length > 1 || words.some((w) => /^[DLdl]~/.test(w)))) return parseThree(words);
   const residues: Residue[] = [];
   const problems: string[] = [];
   const bad = new Map<string, number[]>();

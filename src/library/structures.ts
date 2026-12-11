@@ -3,16 +3,16 @@
 // it has one. File > Find Structure in Files searches these, and the compound library notes the
 // files its compounds appear in from them.
 
-import { Doc, type Caption, type Contents } from '../model';
+import { Doc, type Caption, type Contents, type Shape } from '../model';
 import { plainMeasure, schemeItems } from '../chem/reaction';
 import { labelsOf } from '../chem/scheme-layout';
 import { plainText } from '../richtext';
 import { toMolfile } from '../chem/molfile';
-import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
+import { groupedIonFragments, groupedIons, ionCharge, placeSpecies } from '../chem/species';
 import { readCdxml } from '../io/cdxml';
 import { cdxToCdxml, isCdx } from '../io/cdx';
 import { extensionOf } from '../io/files';
-import { chemFormatOf, FOREIGN_EXTENSIONS, readScene, sceneToDoc } from '../io/chem-formats';
+import { chemFormatOf, FOREIGN_EXTENSIONS, molfileToKeep, readScene, sceneToDoc } from '../io/chem-formats';
 import type { DocText } from '../document/document';
 import { usedObjects } from '../document/document';
 import type { Workbook } from '../sheet/workbook';
@@ -89,7 +89,7 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
     if (p.atoms.some((a) => taken.has(a))) continue;
     const atoms = new Set(p.atoms);
     let ions: Caption[] = [];
-    if (p.atoms.reduce((q, id) => q + (doc.atoms.get(id)?.charge ?? 0), 0)) {
+    if (p.atoms.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? ionCharge(a) : 0); }, 0)) {
       for (const g of groupedIonFragments(doc, atoms)) for (const x of g) atoms.add(x);
       ions = groupedIons(doc, atoms);
     }
@@ -99,12 +99,20 @@ export function withSalts<P extends { atoms: number[] }>(doc: Doc, parts: P[]): 
   return out;
 }
 
-/** A structure's molfile, with the ions typed as text in its salt. */
-export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }): string {
-  return toMolfile(doc, s.atoms, '', { species: placeSpecies(doc, s.ions) }).molblock;
+/**
+ * A structure's molfile, with the ions typed as text in its salt: the chemistry engine's (for its
+ * formula and weight), or with `forFile` the one written for files and kept (molfileToKeep: labels
+ * as superatom groups, enhanced stereo and the chiral flag, as Save As MOL writes them, without atom maps).
+ */
+export function saltMolfile(doc: Doc, s: { atoms: number[]; ions: Caption[] }, forFile = false, flagOwners?: Map<number, Shape>): string {
+  const species = placeSpecies(doc, s.ions);
+  // (the engine's with the drawn and/or stereo groups and the Rac or Rel flag, as an SI compound's
+  // (engineMolfileOf): a racemate is the same library entry whichever way it was added)
+  return forFile ? molfileToKeep(doc, s.atoms, species, flagOwners) : toMolfile(doc, s.atoms, '', { species, enhanced: true }).molblock;
 }
 
-function foundIn(doc: Doc, spot: Spot): Found[] {
+/** The structures in a drawing, each with the counterions drawn or typed beside it, as the library keeps them. */
+export function foundIn(doc: Doc, spot: Spot): Found[] {
   return withSalts(doc, structuresIn(doc)).map((s) => ({ spot, atoms: s.atoms, ...(s.label ? { label: s.label } : {}), molblock: saltMolfile(doc, s) }));
 }
 
@@ -112,6 +120,23 @@ function foundIn(doc: Doc, spot: Spot): Found[] {
 export function foundInContents(c: Contents, spot: Spot, style = ACS_1996): Found[] {
   if (!c.atoms.length) return [];
   return foundIn(structureDoc(c, style), spot);
+}
+
+/**
+ * The structures on a presentation's slides (`docOf` gives each slide's drawing). A slide with no
+ * atoms is passed over before its drawing is copied: a long deck of text slides costs nothing.
+ * A slide with atoms is copied once (into the drawing the structures are read from), not first
+ * into its contents and then again.
+ */
+export function foundInSlides(count: number, docOf: (i: number) => Pick<Doc, 'atoms' | 'bonds' | 'captions' | 'arrows' | 'shapes' | 'style'>): Found[] {
+  const out: Found[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = docOf(i);
+    if (!d.atoms.size) continue;
+    const c: Contents = { atoms: [...d.atoms.values()], bonds: [...d.bonds.values()], captions: [...d.captions.values()], arrows: [...d.arrows.values()], shapes: [...d.shapes.values()] };
+    out.push(...foundInContents(c, { kind: 'slide', slide: i }, d.style));
+  }
+  return out;
 }
 
 /** How the other kinds of file are read (the app's own readers, loaded when needed). */
@@ -125,7 +150,8 @@ export interface FileReaders {
 /** The kinds of file searched. */
 export const SEARCHED_EXTENSIONS = ['cdxml', 'cdx', 'docx', 'pptx', 'xlsx', 'xlsm', 'sdf', 'sd', ...FOREIGN_EXTENSIONS];
 
-const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b;
+// (a ZIP's whole signature, as opening a file checks: PK\x03\x04, or an empty one's PK\x05\x06)
+const zip = (b: Uint8Array) => b[0] === 0x50 && b[1] === 0x4b && ((b[2] === 3 && b[3] === 4) || (b[2] === 5 && b[3] === 6));
 
 /** The structures in a document's figures, in the order they come in the text. */
 export function foundInDocument(t: DocText): Found[] {

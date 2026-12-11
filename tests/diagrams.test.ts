@@ -275,6 +275,141 @@ describe('Word', () => {
     // drawn again with the new words
     expect(o!.kind === 'drawing' && o!.contents.shapes.some((x) => words(x) === 'Reflux')).toBe(true);
   });
+
+  it('opens it as the diagram again after its Alt Text was changed in Word (#757)', async () => {
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Two steps of the work-up"$3').replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>'));
+    const { doc } = await readDocx(file);
+    const o = Object.values(doc.objects).find((x) => x.kind === 'drawing');
+    expect(o?.kind).toBe('drawing');
+    expect(o!.kind === 'drawing' ? o!.contents.shapes.find((x) => x.diagram)?.diagram?.text : undefined).toBe('Mix\nHeat');
+    expect(o!.kind === 'drawing' ? o!.alt : undefined).toBe('Two steps of the work-up');
+  });
+
+  it('takes a group whose shapes have the names written but were moved in Word, and whose Alt Text was changed, as Word\'s', async () => {
+    // shape names are generic (Rectangle 1), so they alone don't make it this diagram
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Changed"$3').replace(/(<wps:wsp>.*?<a:off x=")(\d+)/, (_, a: string, n: string) => `${a}${Number(n) + 91440}`));
+    const { doc } = await readDocx(file);
+    expect(Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram))).toBe(false);
+  });
+
+  it('takes a group with the names and places written but other words, and other Alt Text, as Word\'s (another document\'s diagram)', async () => {
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Changed"$3').replace(/>Mix</, '>Stir<'));
+    const { doc } = await readDocx(file);
+    expect(Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram))).toBe(false);
+  });
+
+  it('still takes a group whose shapes were changed in Word, and whose Alt Text was too, as Word\'s (#757)', async () => {
+    // a shape taken out of the group in Word: not the diagram as written
+    const file = edit(await writeDocx(docWith(newDiagram('process', 'Mix\nHeat')), deps), /word\/document\.xml$/, (x) =>
+      x.replace(/(<wp:docPr [^>]*?)( descr="[^"]*")?(\/>)/g, '$1 descr="Changed"$3').replace(/<wps:wsp>.*?<\/wps:wsp>/, ''));
+    const { doc } = await readDocx(file);
+    expect(Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram))).toBe(false);
+  });
+});
+
+describe('Word: a diagram changed in Word with its names, places and words kept', () => {
+  const deps: DocxDeps = {
+    async picture(c) {
+      const d = new Doc();
+      d.restoreContents(c);
+      const b = d.bounds()!;
+      return { png: PNG, w: b.x2 - b.x1, h: b.y2 - b.y1, x: b.x1, y: b.y1 };
+    },
+    async svgToPng() { return PNG; },
+  };
+  const written = async () => {
+    const x = new Doc();
+    x.edit('d', () => putDiagram(x, POINTS, newDiagram('process', 'Mix\nHeat'), { x: 0, y: 0 }));
+    const t = newDocument();
+    const n = runStyleOf(t.styles.Normal);
+    return writeDocx({ ...t, objects: { 1: { kind: 'drawing' as const, contents: x.contents() } }, runs: [objectRun(1, n)] }, deps);
+  };
+  /** Whether the file opens with the diagram as written (not as Word's shapes). */
+  const ours = async (f: (x: string) => string) => {
+    const file = edit(await written(), /word\/document\.xml$/, (x) => f(x.replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>')));
+    const { doc } = await readDocx(file);
+    return Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram));
+  };
+  // (the first shape's own properties, ECMA-376 Part 1, 20.1.2.2.35 spPr: its geometry, fill and outline)
+  const firstSpPr = (x: string, f: (sp: string) => string) => x.replace(/<wps:spPr>.*?<\/wps:spPr>/, (sp) => { const now = f(sp); expect(now).not.toBe(sp); return now; });
+
+  it('is the diagram while nothing in it was changed', async () => {
+    expect(await ours((x) => x)).toBe(true);
+  });
+
+  it('is Word\'s when a shape\'s fill was changed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/(<a:solidFill>.*?val=")[^"]*/, '$1FF0000')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s outline was changed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:ln w="\d+"/, '<a:ln w="50800"')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s geometry was changed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:prstGeom prst="[^"]*"/, '<a:prstGeom prst="ellipse"')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape was added to its group there, whatever its alt text says', async () => {
+    // (a copy of the group's second shape, an arrow, given a name and id of its own, as Word's Copy and Paste into a group does)
+    expect(await ours((x) => x.replace(/(<wps:wsp><wps:cNvPr id="2"[^>]*>.*?<\/wps:wsp>)/, (sp) => sp + sp.replace(/<wps:cNvPr id="2" name="[^"]*"/, '<wps:cNvPr id="9" name="Right arrow 9"')))).toBe(false);
+  });
+
+  // what Word does to a shape's own properties when it saves the file, without changing how it looks
+  // (ECMA-376 Part 1: 20.1.9.5 avLst may be left out when empty; 20.1.8.52 round is a line join;
+  // 20.1.8.38 headEnd and 20.1.8.57 tailEnd default to type none; 20.1.2.3.32 srgbClr val is hex
+  // either case; 20.1.2.2.24 ln's cap, cmpd and algn; an empty element may be written self-closing)
+  it.each([
+    ['drops the empty adjust lists', (x: string) => x.replace(/<a:avLst><\/a:avLst>/g, '')],
+    ['writes the empty adjust lists self-closing', (x: string) => x.replace(/<a:avLst><\/a:avLst>/g, '<a:avLst/>')],
+    ['drops the line joins', (x: string) => x.replace(/<a:round\/>/g, '')],
+    ['changes the line joins', (x: string) => x.replace(/<a:round\/>/g, '<a:miter lim="800000"/>')],
+    ['adds line ends of no kind', (x: string) => x.replace(/<\/a:ln>/g, '<a:headEnd/><a:tailEnd type="none" w="med" len="med"/></a:ln>')],
+    ['writes the colors in lower case', (x: string) => x.replace(/<a:srgbClr val="([0-9A-F]{6})"/g, (_m, v: string) => `<a:srgbClr val="${v.toLowerCase()}"`)],
+    ['adds the line\'s cap, compound and alignment', (x: string) => x.replace(/<a:ln w="(\d+)">/g, '<a:ln w="$1" cap="flat" cmpd="sng" algn="ctr">')],
+    ['gives a hidden line a width', (x: string) => x.replace(/<a:ln><a:noFill\/><\/a:ln>/g, '<a:ln w="9525"><a:noFill/></a:ln>')],
+    ['writes a solid dash', (x: string) => x.replace(/<a:round\/>/g, '<a:prstDash val="solid"/><a:round/>')],
+  ])('is still the diagram when Word %s', async (_what, f) => {
+    expect(await ours((x) => { const now = f(x); expect(now).not.toBe(x); return now; })).toBe(true);
+  });
+
+  it('is Word\'s when a shape\'s outline was made a double line there', async () => {
+    // (ECMA-376 Part 1, 20.1.10.15 ST_CompoundLine: dbl, two lines of equal width)
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:ln w="(\d+)"/, '<a:ln w="$1" cmpd="dbl"')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s outline was dashed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:round\/>/, '<a:prstDash val="dash"/><a:round/>')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s outline color was changed there, written in lower case', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/(<a:ln[^>]*><a:solidFill><a:srgbClr val=")[^"]*/, '$1ff0000')))).toBe(false);
+  });
+
+  it('opens as Word\'s shapes, with their words and the new fill, when a shape\'s fill was changed there', async () => {
+    const file = edit(await written(), /word\/document\.xml$/, (x) => firstSpPr(x.replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>'), (sp) => sp.replace(/(<a:solidFill>.*?val=")[^"]*/, '$1FF0000')));
+    const { doc, warnings } = await readDocx(file);
+    const boxes = Object.values(doc.objects).filter((o) => o.kind === 'textbox');
+    const text = (o: (typeof boxes)[number]) => (o.kind === 'textbox' ? o.runs.map((r) => r.text).join('') : '');
+    // the two steps typed above, each in a shape of its own, the first in the red it was given
+    expect(boxes.map(text).filter(Boolean)).toEqual(['Mix', 'Heat']);
+    expect(boxes.find((o) => text(o) === 'Mix')).toMatchObject({ fill: '#ff0000' });
+    expect(boxes.find((o) => text(o) === 'Heat')).not.toMatchObject({ fill: '#ff0000' });
+    // grouped together, as they were in Word
+    const groups = new Set(boxes.map((o) => o.float?.group));
+    expect(groups.size).toBe(1);
+    expect([...groups][0]).toBeTypeOf('number');
+    expect(warnings.some((w) => w.includes('diagrams were changed in Word'))).toBe(true);
+    expect(warnings.some((w) => w.includes('drawn shapes were left out'))).toBe(false);
+  });
+
+  it('is Word\'s when a picture was added to its group there', async () => {
+    // a picture in a group (ECMA-376 Part 1, 20.2.2.5 pic; [MS-ODRAWXML] 2.4 wgp holds pic:pic)
+    const pic = '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="99" name="Picture 99"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="91440" cy="91440"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>';
+    expect(await ours((x) => x.replace('</wpg:wgp>', `${pic}</wpg:wgp>`))).toBe(false);
+  });
 });
 
 describe('text sized to fit where it is drawn', () => {
@@ -292,5 +427,33 @@ describe('text sized to fit where it is drawn', () => {
       }
     }
     expect(bad).toEqual([]);
+  });
+});
+
+describe('Word: a diagram with connectors changed in Word', () => {
+  const deps: DocxDeps = {
+    async picture(c) {
+      const d = new Doc();
+      d.restoreContents(c);
+      const b = d.bounds()!;
+      return { png: PNG, w: b.x2 - b.x1, h: b.y2 - b.y1, x: b.x1, y: b.y1 };
+    },
+    async svgToPng() { return PNG; },
+  };
+  // an org chart (elbow connectors) and a cycle (curved arrows), each with a shape's fill changed in Word
+  it.each([['org', 'Lab\n\tSynthesis\n\tAnalysis'], ['cycle', 'Plan\nRun\nReview']] as const)('opens a changed %s diagram with every connector as an arrow, none left out', async (layout, words) => {
+    const x = new Doc();
+    x.edit('d', () => putDiagram(x, POINTS, newDiagram(layout, words), { x: 0, y: 0 }));
+    const lines = x.contents().arrows.length;
+    expect(lines).toBeGreaterThan(1);
+    const t = newDocument();
+    const n = runStyleOf(t.styles.Normal);
+    const file = await writeDocx({ ...t, objects: { 1: { kind: 'drawing' as const, contents: x.contents() } }, runs: [objectRun(1, n)] }, deps);
+    const changed = edit(file, /word\/document\.xml$/, (s) => s.replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>').replace(/(<wps:spPr>.*?<a:solidFill>.*?val=")[^"]*/, '$1FF0000'));
+    const { doc, warnings } = await readDocx(changed);
+    const arrows = Object.values(doc.objects).filter((o) => o.kind === 'drawing' && o.contents.arrows.length === 1);
+    expect(arrows).toHaveLength(lines);
+    expect(warnings.some((w) => w.includes('diagrams were changed in Word'))).toBe(true);
+    expect(warnings.some((w) => w.includes('drawn shapes were left out'))).toBe(false);
   });
 });

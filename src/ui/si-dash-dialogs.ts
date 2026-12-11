@@ -7,6 +7,7 @@ import { CORE_FIELDS, LIBRARY_FIELDS, fieldDef, type FieldEntry } from '../si/fi
 import { MENTION } from '../si/markup';
 import { ask } from './ask';
 import { fieldLabelNodes } from './field-label';
+import { dragPress } from './drag-press';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -195,7 +196,7 @@ export function idTableBody(groups: IdGroup[], opts: IdTableOptions = {}): { el:
   };
   /** A row's handle pressed: the row under the pointer when it is let go gets the ID. */
   const dragFrom = (e: PointerEvent, g: number, from: number): void => {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     const rows = inputsOf(g);
     // (not in a locked table: a project open read-only)
     if (rows[from]?.disabled) return;

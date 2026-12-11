@@ -8,7 +8,7 @@
 // Best-effort readings: anything unexpected is simply not counted, and the checks that use
 // them say they are approximate.
 //
-// Solvent and impurity shifts: G. R. Fulmer et al., "NMR Chemical Shifts of Trace Impurities:
+// Solvent and impurity shifts: "NMR Chemical Shifts of Trace Impurities:
 // Common Laboratory Solvents, Organics, and Gases in Deuterated Solvents Relevant to the
 // Organometallic Chemist", Organometallics 2010, 29, 2176–2179. Only ¹H singlets are listed (a
 // reported singlet at exactly one of these shifts is suspicious) and only distinctive ¹³C peaks.
@@ -17,6 +17,7 @@
 import { markFloat } from './pyjson';
 import { after, notAfter } from '../regex-behind';
 import { compactMultiplicity, peakCount } from '../chem/nmr/peak-details';
+import { J_LABEL, J_SPACE, J_VALUE } from '../chem/nmr/j-label';
 
 /** Each solvent's usual name, with the ways a report may write it (compared after `plainSolvent`). */
 export const SOLVENT_NAMES: Record<string, string[]> = {
@@ -120,9 +121,36 @@ export function dataPart(text: string): string {
   // (square-bracketed notes, such as "[MISSING: 13C NMR peak list]", are never peaks)
   text = text.replace(/\[[^\]]*\]/g, ' ');
   const d = text.indexOf('δ');
-  if (d >= 0) return text.slice(d + 1);
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
-  return m ? text.slice(m[0].length) : text;
+  const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
+  // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
+  return unlabelled(data.replace(/(^|[^\d.,])\d{2,4}(?:[.,]\d+)?\s*MHz\b/gi, '$1 '), d >= 0);
+}
+
+/**
+ * The peak list without the headings and atom labels Check NMR Data reads past too (chem/nmr/check.ts
+ * parseBlock): a δH or δC heading, glued to the first shift or not ("δH7.26", "δC 170.5"; though not
+ * the C of a label, "δC1 (170.5)", "δH-2 7.26"), and written again before later shifts; an atom label
+ * with its shift in brackets ("C1 (170.5)", "C-2 (77.2)"), read as the shift; a hyphenated label
+ * before a shift ("C-1 170.5", "H-2 7.26", "Cq-4 128.4"); and "ppm" between a shift and its brackets
+ * ("7.26 ppm (s, 1H)"). Labels are taken only where a peak starts (at the start, after a comma or
+ * semicolon, or after a δ) and outside any brackets, so "H-2 and H-6" in a peak's details and "C12
+ * (144.0000)" in an HRMS line after the list stay as written, and "T1 (2.50)" is not read as a shift.
+ */
+function unlabelled(data: string, afterDelta: boolean): string {
+  const outside = (text: string, at: number) => { const b = text.slice(0, at); return b.split('(').length === b.split(')').length; };
+  if (afterDelta) data = data.replace(/^\s*[HC](?=[−-]?\d)(?![−-]?\d{1,3}[a-z']*\s*\(\s*[−-]?\d+\.\d)(?![−-]\d+[a-z']*\s)/, '');
+  return data
+    // (a whole-number shift with its count, "δC128 (2C)", "δH0 (s, 9H)", too: only a label has a
+    // decimal shift in its brackets, "δC1 (170.5)")
+    .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d|\s*[−-]?\d+\s*\((?!\s*[−-]?\d+\.\d))/g, ' ')
+    .replace(/δ\s*(?=[HC][−-]?\d)/g, ', ')
+    // (a carbon's or hydrogen's label, "C1", "Cq-4", "Ha-2", "Ar-2", gives its shift, of at most three
+    // decimals, so an HRMS "C12 (144.0000)" stays as written; any other label, "T1 (2.50)", "F-2
+    // (141.2)", is dropped with its brackets, neither it nor its number a shift)
+    .replace(/(^\s*|[,;]\s*)([A-Z][a-z]?)-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?)\s*\)/g, (w, pre: string, label: string, v: string, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|Ar|Ph)$/.test(label) ? pre + v : pre))
+    .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+    .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
 
 const NUMBER = '[−-]?\\d+(?:\\.\\d+)?';
@@ -160,9 +188,13 @@ export function peaks(text: string): Peak[] {
 }
 
 // A coupling constant: "J = 8.3 Hz", "J = 8.3, 2.0 Hz", "2J = 14.0 Hz", "JH–F = 47.6 Hz",
-// "J(H,F) = 47.6 Hz", decimal commas. A number followed by "H" is an integration, not a J.
-const J_VALUE = '\\d+(?:[.,]\\d+)?(?!\\d|\\s*H(?![a-z]))';
-const COUPLING = notAfter(new RegExp(`J([^=;\\n]{0,15}?)\\s*=\\s*(${J_VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${J_VALUE}(?:\\s*Hz)?)*)`, 'g'), /[A-Za-z]/);
+// "J(H,F) = 47.6 Hz", decimal commas (each value as J_VALUE reads it). Before "=" the label may be
+// any short one ("Jgem", "Jcis", "JAB"); before a colon, ≈ or ~ only a position or nuclei label, as
+// Check NMR Data reads ("JH–F: 47.6 Hz", "JHF ≈ 47.6 Hz"), so "dr: 95:5" after a peak is none.
+// A value followed by ":" and a digit is a ratio ("30:1"), not a coupling.
+// (J_LABEL, J_SPACE and J_VALUE are literals: this joins their fixed sources, nothing from text)
+const [LABEL, SP, VALUE] = [J_LABEL.source, J_SPACE.source, J_VALUE.source];
+const COUPLING = notAfter(new RegExp(`J(?:([^=:≈~;\\n]{0,15}?)\\s*=|(${LABEL})${SP}[:≈~])${SP}(${VALUE}(?:\\s*Hz)?(?:\\s*(?:,|and|&)\\s*${VALUE}(?:\\s*Hz)?)*)(?!${SP}:${SP}\\d)`, 'g'), /[A-Za-z]/);
 
 export interface Coupling {
   /** Hz. */
@@ -177,9 +209,15 @@ export interface Coupling {
 export function couplings(text: string): Coupling[] {
   const out: Coupling[] = [];
   for (const m of text.matchAll(COUPLING)) {
-    const which = m[1].trim();
+    const which = (m[1] ?? m[2]).trim();
     if (which.length > 12 || /[A-Za-z]{4,}/.test(which)) continue;
-    for (const v of m[2].matchAll(new RegExp(J_VALUE, 'g'))) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
+    // (a label that closes a bracket it never opened, or holds an integration, runs on past the
+    // peak's details: "(d, J 8, 2H), dr = 95")
+    // (a nucleus's mass number, "1H-19F", "13C,1H" or "F-1H", is no integration)
+    const bare = which.replace(/\([^()]*\)/g, '')
+      .replace(/(?:^|\b)(\d{0,3})([A-Z][a-z]?)\s*[-–—−‐‑,]\s*(\d{0,3})([A-Z][a-z]?)\b/g, (w: string, a: string, x: string, b: string, y: string) => (a || b ? `${x}-${y}` : w));
+    if (/[()]/.test(bare) || /\d\s*H(?![a-z])/.test(bare)) continue;
+    for (const v of m[3].matchAll(J_VALUE)) out.push({ value: Number(v[0].replace(',', '.')), written: v[0], which });
   }
   return out;
 }
@@ -191,7 +229,8 @@ export const protonCount = (text: string): number => peaks(text).reduce((n, p) =
 
 // ---------------------------------------------------------------- solvent and impurity peaks
 
-/** ¹H singlets, by solvent. (The CD₃OD and CD₂Cl₂ rows checked against Fulmer et al. 2010, Table 1:
+/** ¹H singlets, by solvent. (The CD₃OD and CD₂Cl₂ rows checked against Table 1 of "NMR Chemical Shifts of Trace
+ * Impurities…Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176:
  * chloroform CH 7.90 in CD₃OD and 7.32 in CD₂Cl₂; in CD₂Cl₂ water 1.52, acetone 2.12, ethyl acetate CH₃CO 2.00,
  * methanol CH₃ 3.42.) */
 const PROTON_SINGLETS: Record<string, [number, string][]> = {

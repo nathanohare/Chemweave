@@ -11,8 +11,10 @@
 // proposal is checked here (structures again with RDKit by the app) and the person accepts or
 // rejects it; an accepted one is one undoable step.
 
+import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
+import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
 export interface SendItem {
@@ -31,7 +33,7 @@ export const TEXT_CAP = { selection: 20_000, document: 100_000 } as const;
 /** Text to send, cut at `max` characters, and how the "Will send" list names it then. */
 export function cappedText(label: string, text: string, max: number): { label: string; text: string } {
   if (text.length <= max) return { label, text };
-  return { label: `${label} (the first ${max.toLocaleString('en-US')} characters)`, text: text.slice(0, max) };
+  return { label: `${label} (the first ${max.toLocaleString('en-US')} characters)`, text: cutAt(text, max) };
 }
 
 export type Finding = { level: 'ok' | 'note' | 'warn'; text: string; step?: number };
@@ -95,6 +97,9 @@ export function sendSummary(items: readonly SendItem[]): string {
 }
 
 const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
+/** The characters a CXSMILES writes between its bars (atom labels, stereo groups, coordinates, S-groups:
+ *  ChemAxon's "ChemAxon Extended SMILES and SMARTS - CXSMILES and CXSMARTS"); no <, >, quotes or `. */
+const CX_EXTRAS = /^[A-Za-z0-9_$^:,.;()&*+\-/ [\]{}=#@%~]*$/;
 
 /**
  * The actions in a parsed block, when it is a proposal: {"actions": [ … ]}, or a bare list in which
@@ -144,8 +149,11 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
     const r = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>;
     if (r.type === 'structure' && typeof r.smiles === 'string') {
       const smiles = r.smiles.trim();
-      if (!smiles || smiles.length > 2000 || !SMILES_CHARS.test(smiles)) continue;
-      actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: r.name.trim().slice(0, 300) } : {}), replace: r.replace === true });
+      // (a CXSMILES, with its extras between bars after a space, as "C[C@H](N)C(=O)O |&1:1|", is a SMILES too,
+      // when its extras are written in the characters CXSMILES uses: never markup or quotes)
+      const cx = SMILES_CHARS.test(smiles) ? null : cxSmiles(smiles);
+      if (!smiles || smiles.length > 2000 || !(SMILES_CHARS.test(smiles) || (cx && CX_EXTRAS.test(cx.extras)))) continue;
+      actions.push({ type: 'structure', smiles, ...(typeof r.name === 'string' && r.name.trim() ? { name: cutAt(r.name.trim(), 300) } : {}), replace: r.replace === true });
     } else if (r.type === 'check' && Array.isArray(r.findings)) {
       const findings: Finding[] = [];
       for (const f of r.findings.slice(0, 30)) {
@@ -153,11 +161,11 @@ export function parseAnswer(text: string): { prose: string; actions: AssistantAc
         if (typeof o.text !== 'string' || !o.text.trim()) continue;
         const level = o.level === 'ok' || o.level === 'warn' ? o.level : 'note';
         const step = typeof o.step === 'number' && Number.isInteger(o.step) && o.step > 0 ? o.step : undefined;
-        findings.push({ level, text: o.text.trim().slice(0, 600), ...(step ? { step } : {}) });
+        findings.push({ level, text: cutAt(o.text.trim(), 600), ...(step ? { step } : {}) });
       }
       if (findings.length) actions.push({ type: 'check', findings });
     } else if (r.type === 'text' && typeof r.text === 'string' && r.text.trim()) {
-      actions.push({ type: 'text', text: r.text.trim().slice(0, 20000), replace: r.replace === true });
+      actions.push({ type: 'text', text: cutAt(r.text.trim(), 20000), replace: r.replace === true });
     }
   }
   return { prose, actions };
@@ -215,10 +223,20 @@ export function requestLog(): LogEntry[] {
 export function logRequest(e: LogEntry): void {
   const st = storage();
   if (!st) return;
-  const list = [{ ...e, text: e.text.slice(0, 8000) }, ...requestLog()].slice(0, LOG_MAX);
+  const list = [{ ...e, text: cutAt(e.text, 8000) }, ...requestLog()].slice(0, LOG_MAX);
   try { st.setItem(LOG_KEY, JSON.stringify(list)); } catch { /* full: not kept */ }
 }
 
 export function clearRequestLog(): void {
   try { storage()?.removeItem(LOG_KEY); } catch { /* nothing kept */ }
+}
+
+/**
+ * What a proposed structure's CXSMILES has that the drawing leaves out (polymer brackets and other
+ * S-groups, link nodes ...), as a sentence to add after "Drew the structure.", as pasting one says;
+ * empty when nothing is left out.
+ */
+export function proposalLeftOut(smiles: string): string {
+  const note = cxLeftOutNote(smiles);
+  return note ? ' ' + note : '';
 }

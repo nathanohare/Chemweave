@@ -20,6 +20,13 @@ describe('the welcome card', () => {
     expect(main).toMatch(/editor\.onChange = \(\) => \{ welcomeWatch\?\.\(\);/);
   });
 
+  it('is dismissed when the periodic table opens, including before the startup timer fires', () => {
+    // (put away, not closed: the desktop app shows it again at the next start; coordinators #1015)
+    expect(main).toMatch(/new PeriodicTable\([^]*?periodicTableInvoked = true;[^]*?welcomeAside\?\.\(\);/);
+    // only the welcome card is skipped: the Start view still shows (its branch comes first)
+    expect(body).toMatch(/\{ showStartView\(\); return; \}\n(?:\s*\/\/.*\n)*\s*if \(periodicTableInvoked\) return;/);
+  });
+
   it('has a "Don\'t show this again" box, shown only in a browser', () => {
     const card = html.slice(html.indexOf('<section id="welcome"'), html.indexOf('</section>', html.indexOf('<section id="welcome"')));
     expect(card).toMatch(/<label class="[^"]*welcome-never[^"]*" hidden><input type="checkbox"> Don't show this again<\/label>/);

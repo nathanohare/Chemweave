@@ -19,8 +19,8 @@ import { depthShadePrefs } from '../render/depth-shade';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
-import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, type XtbOptions, type XtbRunner } from '../chem/xtb';
-import { chargeAndMultiplicity, qmInput, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
+import { chargeAndMultiplicity, qmInput, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -35,7 +35,8 @@ export interface ConformerTools {
   /** Settings kept between sessions. */
   prefs: { xtb: XtbOptions; qm: Partial<QmOptions>; save(): void };
   /** Save these input files (one file, or several in a zip). */
-  saveFiles(files: { name: string; text: string }[], ext: string): Promise<void>;
+  /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
+  saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
 }
 
 export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
@@ -62,7 +63,7 @@ const CPK: Record<number, string> = {
 };
 const colourOf = (z: number) => CPK[z] ?? '#b0b8c8';
 
-/** Covalent radii (Å, Cordero et al. 2008) for ball sizes, and van der Waals radii (Bondi 1964) for space filling. */
+/** Covalent radii (Å, "Covalent radii revisited", Dalton Trans. 2008, 2832) for ball sizes, and van der Waals radii (J. Phys. Chem. 1964, 68, 441) for space filling. */
 const COV: Record<number, number> = { 1: 0.31, 5: 0.84, 6: 0.76, 7: 0.71, 8: 0.66, 9: 0.57, 14: 1.11, 15: 1.07, 16: 1.05, 17: 1.02, 35: 1.2, 53: 1.39 };
 const VDW: Record<number, number> = { 1: 1.2, 5: 1.92, 6: 1.7, 7: 1.55, 8: 1.52, 9: 1.47, 14: 2.1, 15: 1.8, 16: 1.8, 17: 1.75, 35: 1.85, 53: 1.98 };
 
@@ -744,7 +745,7 @@ export class Viewer3d {
     const got = await ask('Full Search', [
       { name: 'starts', label: 'Starting conformers', value: String(DEFAULT_SEARCH.starts), type: 'number', help: 'More finds more conformers but takes longer (each is relaxed with MMFF94s+).' },
       { name: 'window', label: 'Energy window', value: String(DEFAULT_SEARCH.window), type: 'number', unit: 'kcal/mol', help: 'Conformers more than this above the lowest are discarded.' },
-      { name: 'rmsd', label: 'Duplicate threshold (RMSD)', value: String(DEFAULT_SEARCH.rmsd), type: 'number', unit: 'Å RMSD', help: 'Heavy atoms, after fitting one onto the other.' },
+      { name: 'rmsd', label: 'Duplicate threshold (RMSD)', value: String(DEFAULT_SEARCH.rmsd), type: 'number', unit: 'Å', help: 'Heavy atoms, after fitting one onto the other.' },
     ], { ok: 'Search' });
     if (!got) return;
     const num = (v: string, d: number, lo: number, hi: number) => { const x = parseFloat(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
@@ -775,19 +776,30 @@ export class Viewer3d {
     const p = t.prefs.xtb;
     // (a molecule with few conformers is offered fewer, but the saved number is the person's own)
     const shown = Math.min(p.count, m.conformers.length);
+    // (the multiplicity the last xTB Refine ran at is offered, as the force-field conformers refined
+    // from don't carry it, else the lowest for the electron count; a triplet or other high-spin state is typed)
+    const kept = this.results.xtb?.multiplicity;
+    const spun = kept !== undefined ? { ...m, multiplicity: kept } : m;
+    const { multiplicity: own } = chargeAndMultiplicity(spun);
     const got = await ask('xTB Refine', [
       { name: 'exe', label: 'xtb program', value: p.exe, type: 'text', placeholder: 'xtb', help: '"xtb" finds it on your PATH; otherwise the full path to xtb (xtb.exe on Windows). Install it from conda-forge (conda install -c conda-forge xtb) or github.com/grimme-lab/xtb/releases. xtb is free software (LGPL 3.0).' },
       { name: 'solvent', label: 'Solvent (ALPB)', value: p.solvent, options: [{ value: '', label: 'Gas phase' }, ...XTB_SOLVENTS.map((s) => ({ value: s, label: s }))] },
+      { name: 'mult', label: 'Multiplicity', value: String(own), type: 'number', help: 'Spin multiplicity (2S + 1): 1 for a closed shell, 2 for a radical, 3 for a triplet. It starts as the one these conformers were refined at, or the lowest one for the number of electrons.' },
       { name: 'opt', label: 'Optimize each conformer (otherwise energies only)', value: String(p.opt), type: 'checkbox' },
       { name: 'count', label: 'Lowest conformers to refine', value: String(shown), type: 'number', help: `Of the ${m.conformers.length} shown. Each takes seconds to minutes, depending on its size.` },
     ], { ok: 'Refine', note: 'Runs on this computer: nothing is sent anywhere.' });
     if (!got) return;
+    // (a multiplicity that can't be, 0, 1.5 or a singlet with an odd number of electrons, isn't run)
+    const spin = xtbMultiplicity(spun, got.mult);
+    if ('error' in spin) { this.flash(spin.error); return; }
     const typed = parseFloat(got.count);
     // a number typed (0 too: at least 1) is the one wanted; one left as offered keeps the saved number
     const asked = Number.isFinite(typed) ? Math.max(1, Math.round(typed)) : p.count;
     const wanted = asked === shown ? p.count : asked;
     const opts: XtbOptions = { exe: got.exe.trim() || 'xtb', solvent: got.solvent, opt: got.opt === 'true', count: Math.max(1, Math.min(m.conformers.length, wanted)) };
+    // (the multiplicity is the molecule's, not a setting: it isn't kept for the next one)
     Object.assign(t.prefs.xtb, { ...opts, count: wanted });
+    opts.multiplicity = spin.multiplicity;
     t.prefs.save();
     this.setBusy(true, 'Starting xtb…');
     const run = this.run;
@@ -863,7 +875,10 @@ export class Viewer3d {
       const f = qmInput(m, i, { ...o, title }, name);
       return { name: `${name}.${f.ext}`, text: f.text };
     });
-    await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+    const saved = await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+    // (a label neither table of nuclide masses has is written as a plain atom: said once saved)
+    const plain = qmUnwrittenIsotopes(m);
+    if (saved && plain.length) this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.`);
   }
 
   private async copyMol(): Promise<void> {
@@ -885,7 +900,7 @@ function shade(hex: string, k: number): string {
   return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
 }
 
-/** A conformer as a V2000 molfile with 3-D coordinates (Å), hydrogens included. */
+/** A conformer as a V2000 molfile with 3-D coordinates (Å), hydrogens included, with its charges and isotope labels. */
 export function molfile3d(m: Model3d, conf: number, name = ''): string {
   const xyz = m.conformers[conf].xyz;
   const f = (v: number) => v.toFixed(4).padStart(10);
@@ -901,6 +916,12 @@ export function molfile3d(m: Model3d, conf: number, name = ''): string {
   for (let k = 0; k < charged.length; k += 8) {
     const part = charged.slice(k, k + 8);
     lines.push(`M  CHG${i3(part.length)}${part.map(([i, c]) => ` ${i3(i + 1)} ${i3(c)}`).join('')}`);
+  }
+  // (isotope labels, ¹³C or D, as M  ISO lines: the mass number of each labeled atom)
+  const labeled = m.atoms.map((a, i) => [i, a.mass ?? 0] as const).filter(([, u]) => u);
+  for (let k = 0; k < labeled.length; k += 8) {
+    const part = labeled.slice(k, k + 8);
+    lines.push(`M  ISO${i3(part.length)}${part.map(([i, u]) => ` ${i3(i + 1)} ${i3(u)}`).join('')}`);
   }
   lines.push('M  END', '');
   return lines.join('\n');

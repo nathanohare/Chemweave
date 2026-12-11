@@ -12,7 +12,7 @@ import { CellError, readTyped } from '../sheet/values';
 import { formatValue } from '../sheet/numfmt';
 import { valueInput } from '../sheet/workbook';
 import {
-  Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation,
+  Validation, ValidationKind, ValidationOp, AlertStyle, KIND_NAMES, OP_NAMES, newValidation, listItems, listSourceCells, describeValidation, typedListItems,
   limitNumber, twoLimits,
 } from '../sheet/validation';
 import { subtract, parseRanges, rangesText } from './sheet-format-ui';
@@ -243,7 +243,7 @@ export class SheetValidation {
       v1.placeholder = k === 'list' ? 'Pd(OAc)2, PdCl2, Pd(PPh3)4  or  =$H$2:$H$20' : k === 'custom' ? `=ISNUMBER(${colName(target.c1)}${target.r1 + 1})` : k === 'date' ? '2026-01-31 or =TODAY()' : k === 'time' ? '08:00' : '0 or =B1';
       v2.placeholder = k === 'date' ? '2026-12-31' : k === 'time' ? '18:00' : '100';
       if (allowInfo) {
-        setInfo(allowInfo, k === 'list' ? 'Items separated by commas, or a reference to cells holding them (=$H$2:$H$20, or =Reagents!$A$2:$A$40).'
+        setInfo(allowInfo, k === 'list' ? 'Items separated by commas (an item with a comma in it goes in double quotes: "Run 1, repeat"), or a reference to cells holding them (=$H$2:$H$20, or =Reagents!$A$2:$A$40). A list Excel can\'t hold typed (with such an item, or over 255 characters) is saved for Excel on a hidden sheet.'
           : k === 'custom' ? `A formula for the first cell (${colName(target.c1)}${target.r1 + 1}) that is TRUE for values to allow; it moves to each other cell as a copied formula does.`
             : k === 'any' ? 'Anything can be typed. An input message can still be shown.' : 'A limit can be a number or a formula (=B1, =TODAY()).');
       }
@@ -307,7 +307,7 @@ export class SheetValidation {
     d.addEventListener('close', () => d.remove());
     clearAll.addEventListener('click', () => {
       const ranges = parseRanges(where.value) ?? [target];
-      this.apply(ranges, null, 'Clear data validation');
+      this.apply(ranges, null, 'Clear Data Validation');
       finish();
     });
     form.addEventListener('submit', (e) => {
@@ -321,8 +321,8 @@ export class SheetValidation {
       const reads = (t: string) => t.trim().startsWith('=') ? t.trim().length > 1 : limitNumber(k, t) !== null;
       if (comparing && !reads(v1.value)) return fail(`The ${k === 'date' ? 'date' : k === 'time' ? 'time' : 'limit'} "${v1.value}" doesn't read${k === 'date' ? ' (type it as 2026-01-31)' : k === 'time' ? ' (type it as 13:30)' : ' as a number or a formula'}.`);
       if (two && !reads(v2.value)) return fail(`The maximum "${v2.value}" doesn't read as a ${k === 'date' ? 'date' : k === 'time' ? 'time' : 'number or a formula'}.`);
-      if (k === 'list' && !v1.value.split(',').some((x) => x.trim())) return fail('Give the list: items separated by commas, or a reference like =$H$2:$H$20.');
-      if (k === 'list' && !v1.value.trim().startsWith('=') && v1.value.length > 255) return fail('Excel takes a typed list of up to 255 characters: put longer lists in cells and give their reference.');
+      // (a list longer than Excel's 255 characters, or with an item holding a comma, goes to Excel on a hidden sheet)
+      if (k === 'list' && !v1.value.trim().startsWith('=') && !typedListItems(v1.value).length) return fail('Give the list: items separated by commas, or a reference like =$H$2:$H$20.');
       if (k === 'custom' && !v1.value.trim()) return fail('Give a formula that is TRUE for the values to allow.');
       // ("Any value" keeps no limits: a formula left in its hidden boxes is not checked)
       if (k !== 'any' && (k === 'custom' || v1.value.trim().startsWith('=') || v2.value.trim().startsWith('='))) {
@@ -350,7 +350,7 @@ export class SheetValidation {
       };
       // "any value" with no message is no rule at all
       const keep = k !== 'any' || !!next.prompt || !!next.promptTitle;
-      this.apply(ranges, keep ? next : null, rule ? 'Change data validation' : 'Data validation', rule?.id);
+      this.apply(ranges, keep ? next : null, rule ? 'Change Data Validation' : 'Data Validation', rule?.id);
       finish();
     });
     document.body.append(d);

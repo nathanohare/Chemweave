@@ -103,3 +103,71 @@ describe('repeated heading rows (W8)', () => {
     expect(trPrs(await saved(t))).toEqual(['<w:tblHeader/>', '']);
   });
 });
+
+describe('drawn tables with cells merged down (#755)', () => {
+  const r = (text: string): TextRun => ({ text });
+  // a heading cell two rows tall, and one two columns wide and two rows tall: the second row is all covered
+  const made = (): TableData => ({
+    cols: [60, 60, 60], head: 1, lines: 'grid',
+    rows: [
+      [{ runs: [r('A')], rowSpan: 2 }, { runs: [r('B')], span: 2, rowSpan: 2 }, { runs: [] }],
+      [{ runs: [] }, { runs: [] }, { runs: [] }],
+      [{ runs: [r('C')] }, { runs: [r('D')] }, { runs: [r('E')] }],
+    ],
+  });
+  const drawnDoc = (): DocText => {
+    const d = newDocument();
+    const contents = { atoms: [], bonds: [], captions: [], arrows: [], shapes: [{ id: 1, kind: 'table', x1: 0, y1: 0, x2: 180, y2: 60, table: made() }] } as never;
+    return { ...d, runs: [objectRun(1, runStyleOf(d.styles.Normal))], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'drawing', contents } } };
+  };
+  const drawnTableOf = (d: DocText): TableData => {
+    const o = Object.values(d.objects).find((x) => x.kind === 'drawing');
+    return (o?.kind === 'drawing' ? o.contents.shapes[0]?.table : undefined) as TableData;
+  };
+  const spans = (t: TableData) => t.rows.map((row) => row.map((c) => [c.span ?? 1, c.rowSpan ?? 1, rt.plainText(c.runs)]));
+
+  it('writes Word\'s continuing cells under a merged cell, so no row is left empty and no cell moves', async () => {
+    const x = await saved(drawnDoc());
+    const trs = [...x.matchAll(/<w:tr>.*?<\/w:tr>/g)].map((m) => m[0]);
+    expect(trs).toHaveLength(3);
+    expect(trs[0].match(/<w:vMerge w:val="restart"\/>/g)).toHaveLength(2);
+    // the covered row: a continuing cell under each merged one, the second as wide as its two columns
+    const under = [...trs[1].matchAll(/<w:tc>.*?<\/w:tc>/g)].map((m) => m[0]);
+    expect(under).toHaveLength(2);
+    expect(under.every((tc) => tc.includes('<w:vMerge/>'))).toBe(true);
+    expect(under[1]).toContain('<w:gridSpan w:val="2"/>');
+    expect([...trs[2].matchAll(/<w:tc>/g)]).toHaveLength(3);
+  });
+
+  it('opens them with the same spans, also after their text was changed in Word', async () => {
+    const files = unzipSync(await writeDocx(drawnDoc(), deps));
+    expect(spans(drawnTableOf((await readDocx(zipSync(files))).doc))).toEqual(spans(made()));
+    // a cell's text changed in Word: the table is read from Word's cells, spans and all
+    files['word/document.xml'] = strToU8(strFromU8(files['word/document.xml']).replace('<w:t>C</w:t>', '<w:t>X</w:t>').replace('<w:t xml:space="preserve">C</w:t>', '<w:t xml:space="preserve">X</w:t>'));
+    const back = await readDocx(zipSync(files));
+    const want = spans(made());
+    want[2][0][2] = 'X';
+    expect(spans(drawnTableOf(back.doc))).toEqual(want);
+    expect(back.warnings.join(' ')).not.toMatch(/merged down/);
+  });
+
+  it('ends a merge at a continuing cell that isn\'t as wide as the merged one, and says so', async () => {
+    const files = unzipSync(await writeDocx(drawnDoc(), deps));
+    // in Word: the cell under the two-column merged one made one column wide, with a cell beside it
+    // (and a cell's text changed, so the table is read from Word's cells)
+    const x = strFromU8(files['word/document.xml']).replace('<w:t>C</w:t>', '<w:t>X</w:t>').replace('<w:t xml:space="preserve">C</w:t>', '<w:t xml:space="preserve">X</w:t>');
+    const trs = [...x.matchAll(/<w:tr>.*?<\/w:tr>/g)].map((m) => m[0]);
+    const under = [...trs[1].matchAll(/<w:tc>.*?<\/w:tc>/g)].map((m) => m[0]);
+    const narrow = under[1].replace('<w:gridSpan w:val="2"/>', '');
+    const beside = '<w:tc><w:tcPr><w:tcW w:w="1200" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Z</w:t></w:r></w:p></w:tc>';
+    files['word/document.xml'] = strToU8(x.replace(trs[1], trs[1].replace(under[1], narrow + beside)));
+    const back = await readDocx(zipSync(files));
+    const t = drawnTableOf(back.doc);
+    // the cell above isn't carried down into a cell of another width: it stays one row tall, and Z keeps its place
+    expect(t.rows[0][1].rowSpan ?? 1).toBe(1);
+    expect(rt.plainText(t.rows[1][2].runs)).toBe('Z');
+    // (the first column's merge, as wide as its cell, still carries on)
+    expect(t.rows[0][0].rowSpan).toBe(2);
+    expect(back.warnings.join(' ')).toMatch(/merged down/);
+  });
+});

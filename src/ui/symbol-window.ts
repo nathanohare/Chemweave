@@ -5,6 +5,8 @@
 
 import { addInfo } from './info-tip';
 import { SYMBOL_GROUPS, codeOf, groupSymbols, searchSymbols, symbolInfo, type SymbolInfo } from '../text/symbols';
+import { dragPress } from './drag-press';
+import { windowOpened } from './window-open';
 
 export interface SymbolTarget {
   /** Type the character where the person is typing; false (with a message shown) when there is nowhere to type it. */
@@ -34,6 +36,7 @@ export class SymbolWindow {
   readonly d: HTMLDialogElement;
   private search: HTMLInputElement;
   private group: HTMLSelectElement;
+  private recentHead: HTMLDivElement;
   private recentRow: HTMLDivElement;
   private grid: HTMLDivElement;
   private info: HTMLParagraphElement;
@@ -59,7 +62,7 @@ export class SymbolWindow {
     this.group.add(new Option('Recently used', 'recent'));
     for (const g of SYMBOL_GROUPS) this.group.add(new Option(g.title, g.id));
     top.append(this.search, this.group);
-    const recentHead = el('div', 'sym-head', 'Recently used');
+    const recentHead = this.recentHead = el('div', 'sym-head', 'Recently used');
     this.recentRow = el('div', 'sym-row');
     this.recentRow.setAttribute('role', 'group');
     this.recentRow.setAttribute('aria-label', 'Recently used symbols');
@@ -91,6 +94,8 @@ export class SymbolWindow {
     });
     // moved by its title, as the other tool windows are
     h.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't carry the window along)
+      if (!dragPress(e)) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };
@@ -109,7 +114,7 @@ export class SymbolWindow {
   /** Show the window (it stays open beside the work until closed). */
   open(): void {
     if (!this.d.isConnected) document.body.append(this.d);
-    if (!this.d.open) this.d.show();
+    if (!this.d.open) { this.d.show(); windowOpened(this.d); }
     // the recently used group when there are some, as Word opens on them
     if (!this.search.value && this.group.value === 'recent' && !this.target.recent().length) this.group.value = SYMBOL_GROUPS[0].id;
     this.fill();
@@ -144,7 +149,8 @@ export class SymbolWindow {
   fill(): void {
     const recent = this.target.recent().map(symbolInfo);
     this.recentRow.replaceChildren(...recent.map((s) => this.tile(s)));
-    if (!recent.length) this.recentRow.append(el('span', 'muted small', 'Symbols you use show here.'));
+    // no recent symbols: the heading and its empty row are hidden (CSS cannot: a :has() inside :has() is invalid)
+    this.recentHead.hidden = this.recentRow.hidden = !recent.length;
     const q = this.search.value.trim();
     this.shown = q ? searchSymbols(q) : this.group.value === 'recent' ? recent : groupSymbols(this.group.value);
     this.grid.replaceChildren(...this.shown.map((s) => this.tile(s)));

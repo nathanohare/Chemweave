@@ -75,6 +75,9 @@ async function printHere(what: { pages: string[]; w: number; h: number }): Promi
   lastPrinter = v.printer;
   const pages = (v.pages ?? '').replace(/\s+/g, '');
   if (pages && !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(pages)) { clear(); await showError('Pages are page numbers or ranges, separated by commas: 1-3, 5'); return; }
+  // (a range backward or past the last page is refused here, so the printer and copies picked aren't lost to the system's Print window)
+  const wrong = pages ? pages.split(',').find((r) => { const [a, b = a] = r.split('-').map(Number); return a < 1 || b < a || b > n; }) : undefined;
+  if (wrong !== undefined) { clear(); await showError(`Pages ${wrong} can't be printed: give page numbers from 1 to ${n}, each range with its first page before its last.`); return; }
   const copies = Math.max(1, Math.min(999, Math.round(Number(v.copies) || 1)));
   try {
     await invoke('print_page', { printer: v.printer, w: what.w, h: what.h, copies, pages });

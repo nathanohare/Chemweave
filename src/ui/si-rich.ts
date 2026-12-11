@@ -137,6 +137,12 @@ function splitObjectLine(box: HTMLElement): void {
   const first = second?.previousElementSibling;
   if (!second || !(first instanceof HTMLElement) || first.tagName !== 'DIV') return;
   const worded = (d: HTMLElement): boolean => !!(d.textContent ?? '').replace(/\uFFFC/g, '').trim() || !!d.querySelector('[data-ref]');
+  // (Enter on an empty line beside a tag: the new line is a line typed, kept when saved; Enter in
+  // one typed in already: both halves are)
+  if (first.classList.contains('si-gap') && second.classList.contains('si-gap')) {
+    second.classList.remove('si-gap');
+    if (worded(first) || worded(second)) first.classList.remove('si-gap');
+  }
   for (const k of ['figure', 'table', 'image'] as const) {
     if (!first.dataset[k] || first.dataset[k] !== second.dataset[k]) continue;
     const plain = worded(first) || !worded(second) ? second : first;
@@ -350,6 +356,8 @@ export class SiRichBox {
     };
     const refuse = (e: Event): void => { e.preventDefault(); this.host.refused?.(KEEP_TAGS); };
     el.addEventListener('beforeinput', (e) => {
+      // (Bold, Italic, Underline and the like over a tag change its line's looks, never the tag)
+      if (['formatBold', 'formatItalic', 'formatUnderline'].includes((e as InputEvent).inputType)) return;
       const sel = getSelection();
       const live = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0) : null;
       const ranges: AbstractRange[] = [...(e.getTargetRanges?.() ?? []), ...(live ? [live] : [])];

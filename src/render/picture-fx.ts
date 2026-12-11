@@ -5,7 +5,7 @@
 // functions on RGBA pixels (top row first), so it can be tested without a browser.
 
 import type { BackgroundRemoval, PictureFx, Recolor } from '../model';
-import { geoDef, moveSteps, traceSteps } from '../design/geo';
+import { geoDef, GEO_BY_PRST, moveSteps, traceSteps } from '../design/geo';
 import { dataUrl, imageFor, loadImage, paintTurn, picturesDecoded } from './images';
 
 type Px = Uint8ClampedArray | Uint8Array;
@@ -26,12 +26,47 @@ export function tidyFx(fx: PictureFx | undefined): PictureFx | undefined {
   if (b !== undefined) out.bright = b;
   if (c !== undefined) out.contrast = c;
   if (s !== undefined) out.sharpen = s;
-  if (fx.recolor) out.recolor = fx.recolor;
-  if (fx.alpha && fx.alpha > 1e-4) out.alpha = Math.min(1, fx.alpha);
-  if (fx.clear) out.clear = fx.clear;
-  if (fx.bg) out.bg = fx.bg;
-  if (fx.shape && fx.shape !== 'rect') out.shape = fx.shape;
+  // (settings read from a file or a paste may be anything: each is kept only as the type it must be, a color as #rrggbb text)
+  const recolor = soundRecolor(fx.recolor);
+  if (recolor) out.recolor = recolor;
+  if (typeof fx.alpha === 'number' && Number.isFinite(fx.alpha) && fx.alpha > 1e-4) out.alpha = Math.min(1, fx.alpha);
+  if (isHex(fx.clear)) out.clear = fx.clear;
+  const bg = soundBg(fx.bg);
+  if (bg) out.bg = bg;
+  if (typeof fx.shape === 'string' && fx.shape && fx.shape !== 'rect') out.shape = fx.shape;
   return Object.keys(out).length ? out : undefined;
+}
+
+/** Whether a value is a color as the settings keep one: #rrggbb (or rrggbb). */
+const isHex = (v: unknown): v is string => typeof v === 'string' && /^#?[0-9a-f]{6}$/i.test(v.trim());
+
+/** A recolor that can be drawn and saved, or undefined: a known kind, with its level a number and its colors #rrggbb text. */
+function soundRecolor(r: unknown): Recolor | undefined {
+  if (!r || typeof r !== 'object') return undefined;
+  const o = r as Record<string, unknown>;
+  if (o.kind === 'grey' || o.kind === 'sepia' || o.kind === 'washout') return { kind: o.kind };
+  if (o.kind === 'bw') return typeof o.level === 'number' && Number.isFinite(o.level) ? { kind: 'bw', level: Math.max(0, Math.min(1, o.level)) } : { kind: 'bw' };
+  if (o.kind === 'tint' && isHex(o.dark) && isHex(o.light)) return { kind: 'tint', dark: o.dark, light: o.light };
+  return undefined;
+}
+
+/** A background removal that can be drawn, or undefined: its tolerance a number, its marks pairs of numbers. */
+function soundBg(b: unknown): BackgroundRemoval | undefined {
+  if (!b || typeof b !== 'object') return undefined;
+  const o = b as Record<string, unknown>;
+  const points = (v: unknown): [number, number][] | undefined => Array.isArray(v) && v.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === 'number' && Number.isFinite(n))) ? v as [number, number][] : undefined;
+  const out: BackgroundRemoval = {};
+  if (typeof o.tol === 'number' && Number.isFinite(o.tol)) out.tol = o.tol;
+  const keep = points(o.keep), drop = points(o.drop);
+  if (keep) out.keep = keep;
+  if (drop) out.drop = drop;
+  return out;
+}
+
+/** Whether a picture's settings hide part of it (cut to a shape, background removed, a color made see-through). */
+export function hidesPart(fx: PictureFx | undefined): boolean {
+  const t = tidyFx(fx);
+  return !!(t?.shape || t?.bg || t?.clear);
 }
 
 /** True when the picture is shown changed. */
@@ -46,7 +81,7 @@ export function bakedPart(fx: PictureFx | undefined): PictureFx | undefined {
 
 /** #rrggbb as [r, g, b] (black when it can't be read). */
 export function rgbOf(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  const m = typeof hex === 'string' ? /^#?([0-9a-f]{6})$/i.exec(hex.trim()) : null;
   if (!m) return [0, 0, 0];
   const v = parseInt(m[1], 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
@@ -292,8 +327,9 @@ export const PICTURE_SHAPES: { prst: string; name: string }[] = [
 /** The library's shape for one of PowerPoint's preset names (null for a rectangle, or one we don't draw). */
 export function shapeDef(prst: string | undefined): ReturnType<typeof geoDef> | null {
   if (!prst || prst === 'rect') return null;
-  const def = geoDef(prst);
-  return def.prst === prst ? def : null;
+  // (by the preset name, which for flowchart shapes and action buttons isn't the library's id: coordinators #874)
+  const def = GEO_BY_PRST.get(prst);
+  return def && def.prst === prst ? def : null;
 }
 
 /** True when a picture can be cut to PowerPoint's preset shape of this name. */
@@ -484,13 +520,15 @@ export function fxCanvas(p: FxPicture, need?: number): HTMLCanvasElement | null 
 }
 
 /**
- * Wait (up to `ms`) for the pictures with effects among `pics` to load, so a PDF, print or
- * exported picture recorded right after shows their effects (crop to shape, background removed)
- * rather than the plain image fxSrc gives while one is still loading.
+ * Wait (up to `ms`) for the pictures among `pics` to load, so a PDF, print or exported picture
+ * recorded right after shows them: with their effects (crop to shape, background removed) rather
+ * than the plain image fxSrc gives while one is still loading, and a plain picture not yet shown
+ * on screen (another slide, a file Batch Convert opened) rather than the gray box drawn for one
+ * still loading.
  */
 export function fxPicturesReady(pics: Iterable<FxPicture | undefined>, ms?: number): Promise<void> {
   const srcs: string[] = [];
-  for (const p of pics) if (p?.src && tidyFx(p.fx)) { imageFor(p.src); srcs.push(p.src); }
+  for (const p of pics) if (p?.src) { imageFor(p.src); srcs.push(p.src); }
   return picturesDecoded(srcs, ms);
 }
 
@@ -505,6 +543,17 @@ export function fxSrc(p: FxPicture): string | undefined {
   return m.url;
 }
 
+/**
+ * fxSrc for a picture given to someone (a file, a copy, a printout): nothing, rather than the whole
+ * original, when its settings hide part of it (cut to a shape, background removed, a color made
+ * see-through) and they can't be worked in now (its image timed out or failed to decode, or there is
+ * no browser, as on the command line). The part hidden must never reach the file.
+ */
+export function fxSrcToShare(p: FxPicture): string | undefined {
+  const src = fxSrc(p);
+  return src === p.src && hidesPart(p.fx) ? undefined : src;
+}
+
 /** The picture with only the settings `only` says worked in, as PNG bytes, once its image has loaded (null with nothing to do). */
 export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint8Array | null> {
   const fx = only === 'baked' ? bakedPart(p.fx) : tidyFx(p.fx);
@@ -515,9 +564,15 @@ export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint
   return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
 }
 
-/** The picture as shown, as a data URL, once loaded (for exports, which can wait). */
-export async function fxSrcAsync(p: FxPicture): Promise<string | undefined> {
+/**
+ * The picture as shown, as a data URL, once loaded (for exports, which can wait). When its settings
+ * can't be worked in it is its own image, unless `strict`: then it refuses, for a copy that must
+ * never hold what a shape cut or a removed background hides (a picture copied on its own).
+ */
+export async function fxSrcAsync(p: FxPicture, strict = false): Promise<string | undefined> {
   if (!hasFx(p.fx) || !p.src) return p.src;
   const png = await fxPng(p).catch(() => null);
-  return png ? dataUrl(png, 'image/png') : p.src;
+  if (png) return dataUrl(png, 'image/png');
+  if (strict) throw new Error('its Picture Format settings could not be worked in, so it was not copied');
+  return p.src;
 }

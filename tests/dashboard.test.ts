@@ -231,6 +231,16 @@ describe('combining rows with the same label', () => {
     expect(groupSeries(data, 'column', undefined)).toBe(data);
   });
 
+  it('leaves off the rows\' outer category levels once rows are combined, and on a histogram (#1121 review)', async () => {
+    const { groupSeries } = await import('../src/sheet/dashboard');
+    const { histogramData } = await import('../src/render/chart-draw');
+    const d = { name: 'Yield', xs: [1, 2, 3], cats: ['THF', 'THF', 'Toluene'], levels: [['Pd', '', 'Ni']], ys: [70, 80, 60], color: '#000000', index: 0 };
+    const g = groupSeries([d], 'column', 'average');
+    expect(g[0].cats).toEqual(['THF', 'Toluene']);
+    expect(g[0].levels).toBeUndefined();
+    expect(histogramData({ id: 1, kind: 'histogram', series: [] } as never, [d])[0].levels).toBeUndefined();
+  });
+
   it('gives Excel the combined numbers, in cells under the chart', async () => {
     const { dashboardStandIn } = await import('../src/io/xlsx-dashboard');
     const wb = screen();

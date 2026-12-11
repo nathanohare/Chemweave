@@ -3,9 +3,10 @@
 // drawing (moved by its title bar, sized from its corner) with the list of pages on the left,
 // a search box, and Back. F1 opens it at the part about the tool or mode in use.
 
-import { Marked } from 'marked';
+import { Marked, type Token, type Tokens } from 'marked';
 import { REPO_URL } from '../feedback';
 import { scrollToItem } from './motion';
+import { dragPress } from './drag-press';
 export { guideSpot } from './guide-spot';
 
 // the pages load the first time the guide opens; pictures are files beside the program. Only the
@@ -19,22 +20,104 @@ const ROOT = '../../docs/';
 const ORDER = ['README.md', 'guide/getting-started.md', 'guide/keyboard-and-mouse.md', 'guide/drawing.md', 'guide/slides.md', 'guide/sheets.md',
   'guide/documents.md', 'guide/design.md', 'guide/si-project.md', 'guide/si-import-for-ai.md', 'guide/libraries.md', 'guide/files-and-sharing.md', 'guide/troubleshooting.md', 'guide/feedback.md', 'developers.md'];
 
+/** Short names for the navigation list only; search results keep each page's title (the README's is "Contents"). */
+const NAV_TITLES: Record<string, string> = {
+  'README.md': 'Overview',
+  'guide/drawing.md': 'Canvas',
+  'guide/slides.md': 'Presentation',
+  'guide/sheets.md': 'Spreadsheet',
+  'guide/documents.md': 'Document',
+  'guide/design.md': 'Design',
+  'guide/si-project.md': 'SI Project',
+  'guide/si-import-for-ai.md': 'Import an SI',
+  'guide/libraries.md': 'Libraries',
+  'guide/feedback.md': 'Feedback',
+};
+
 /** A section of the guide, for Search Commands. */
 export interface GuideHeading { page: string; anchor: string; title: string; pageTitle: string }
 
 /** The headings of a page's Markdown (the page's own title first), leaving out code blocks. */
 export function headingsOf(page: string, md: string): GuideHeading[] {
   const out: GuideHeading[] = [];
-  let fence = false, pageTitle = '';
-  for (const line of md.split('\n')) {
-    if (/^\s*```/.test(line)) { fence = !fence; continue; }
-    const m = !fence && /^(#{1,3})\s+(.+?)\s*#*\s*$/.exec(line);
-    if (!m) continue;
-    const title = m[2].replace(/\*\*|`|\[([^\]]*)\]\([^)]*\)/g, '$1').trim();
-    if (m[1].length === 1 && !pageTitle) { pageTitle = title; out.push({ page, anchor: '', title, pageTitle }); continue; }
-    out.push({ page, anchor: slug(title), title, pageTitle: pageTitle || page });
+  let pageTitle = '';
+  for (const h of pageHeadings(md)) {
+    if (h.depth > 3) continue;
+    if (h.depth === 1 && !pageTitle) { pageTitle = h.title; out.push({ page, anchor: '', title: h.title, pageTitle }); continue; }
+    out.push({ page, anchor: h.anchor, title: h.title, pageTitle: pageTitle || page });
   }
   return out;
+}
+
+/** A heading of a page: its level, its words as the page shows them, and its anchor there. */
+export interface PageHeading { depth: number; title: string; anchor: string }
+
+/** (read only, for the headings: the window's own Marked shows the pages) */
+const reader = new Marked({ gfm: true });
+
+/** The few character references a heading may hold, as the page shows them. */
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' };
+const unescapeHtml = (t: string): string => t.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (m, e: string) => {
+  if (e[0] !== '#') return ENTITIES[e.toLowerCase()] ?? m;
+  const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+  return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+});
+
+/** A heading's words as the page shows them: no emphasis marks, link targets or pictures. */
+function inlineText(tokens: readonly Token[] | undefined): string {
+  let out = '';
+  for (const t of tokens ?? []) {
+    if (t.type === 'image' || t.type === 'html') continue;
+    if (t.type === 'codespan') out += (t as Tokens.Codespan).text;
+    else if ('tokens' in t && t.tokens?.length) out += inlineText(t.tokens);
+    else if (t.type === 'text' || t.type === 'escape') out += unescapeHtml((t as Tokens.Text).text);
+  }
+  return out;
+}
+
+/**
+ * Anchors for headings, in the page's order, made the way GitHub makes them: the second heading
+ * with the same words gets "-1" after its name, and a heading whose own name is taken that way
+ * ("Setup 1" after two "Setup"s) gets a further number, so no two are the same.
+ */
+export function anchorsFor(titles: readonly string[]): string[] {
+  const used = new Set<string>(), counts = new Map<string, number>();
+  return titles.map((title) => {
+    const s = slug(title);
+    let n = counts.get(s) ?? 0, a = s;
+    while (used.has(a)) a = `${s}-${++n}`;
+    counts.set(s, n);
+    used.add(a);
+    return a;
+  });
+}
+
+/** Every heading of a page's Markdown, in order, with its anchor: the one reckoning the page, its search and Search Commands all use. */
+export function pageHeadings(md: string): PageHeading[] {
+  return headingParts(md).all;
+}
+
+/** A page's headings (`all`, nested ones too) and its parts: what comes before the first heading, then each heading with what follows it. */
+function headingParts(md: string): { all: PageHeading[]; parts: { heading: PageHeading | null; body: string }[] } {
+  const tokens = reader.lexer(md);
+  const found: Tokens.Heading[] = [];
+  reader.walkTokens(tokens, (t) => { if (t.type === 'heading') found.push(t as Tokens.Heading); });
+  const titles = found.map((t) => inlineText(t.tokens).trim());
+  const anchors = anchorsFor(titles);
+  const all = found.map((t, i) => ({ depth: t.depth, title: titles[i], anchor: anchors[i] }));
+  const of = new Map(found.map((t, i) => [t, all[i]]));
+  const parts: { heading: PageHeading | null; body: string }[] = [{ heading: null, body: '' }];
+  for (const t of tokens) {
+    const h = t.type === 'heading' ? of.get(t as Tokens.Heading) : undefined;
+    if (h) parts.push({ heading: h, body: '' });
+    else parts[parts.length - 1].body += t.raw;
+  }
+  return { all, parts };
+}
+
+/** A page's parts for searching: what comes before the first heading, then each heading (nested ones in their part's body) with what follows it. */
+export function pageParts(md: string): { heading: PageHeading | null; body: string }[] {
+  return headingParts(md).parts;
 }
 
 /** Every section of the guide's pages, in the contents' order. */
@@ -159,7 +242,7 @@ export class GuideWindow {
       const b = document.createElement('button');
       b.type = 'button';
       b.dataset.page = p;
-      b.textContent = this.titles.get(p)!;
+      b.textContent = NAV_TITLES[p] ?? this.titles.get(p)!;
       b.addEventListener('click', () => { this.search.value = ''; void this.go(p, ''); });
       return b;
     }));
@@ -181,15 +264,19 @@ export class GuideWindow {
     const samePage = page === this.page;
     this.page = page;
     this.back.disabled = !this.history.length;
-    for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === page);
-    this.article.innerHTML = await this.md.parse(this.texts.get(page)!);
-    const seen = new Map<string, number>();
-    for (const h of this.article.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
-      const s = slug(h.textContent ?? '');
-      const n = seen.get(s) ?? 0;
-      seen.set(s, n + 1);
-      h.id = n ? `${s}-${n}` : s;
+    for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) {
+      const current = b.dataset.page === page;
+      b.classList.toggle('on', current);
+      if (current) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     }
+    const md = this.texts.get(page)!;
+    this.article.innerHTML = await this.md.parse(md);
+    // (the anchors as search and Search Commands reckon them; a heading the Markdown doesn't make,
+    // as one written in HTML, has them reckoned from the page's own headings instead)
+    const shown = [...this.article.querySelectorAll('h1, h2, h3, h4, h5, h6')];
+    const reckoned = pageHeadings(md);
+    const ids = shown.length === reckoned.length ? reckoned.map((h) => h.anchor) : anchorsFor(shown.map((h) => h.textContent ?? ''));
+    shown.forEach((h, i) => { h.id = ids[i]; });
     for (const img of this.article.querySelectorAll('img')) {
       const to = resolveLink(page, img.getAttribute('src') ?? '');
       const url = to && PICTURES[ROOT + to.page];
@@ -211,20 +298,38 @@ export class GuideWindow {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);
     // emptying the box shows the page again but leaves the cursor in the box, so typing carries on
     if (!words.length) { void this.show(this.page, '', false); return; }
+    for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) {
+      b.classList.remove('on');
+      b.removeAttribute('aria-current');
+    }
     const hits: { page: string; heading: string; anchor: string }[] = [];
     for (const [page, text] of this.texts) {
       let heading = this.titles.get(page)!, anchor = '', body = '';
+      // (the page's top, before its "# Title" line and the title's own section, is found by its name
+      // in the list on the left too, as Overview for the Contents page)
+      let top = true;
+      const nav = NAV_TITLES[page] ?? '';
       const flush = () => {
-        const lower = (heading + ' ' + body).toLowerCase();
-        if (words.every((w) => lower.includes(w))) hits.push({ page, heading, anchor });
+        // (nothing before the page's "# Title" line: the title is searched with the section it heads)
+        if (!anchor && !body.trim()) return;
+        const lower = (heading + ' ' + (top ? `${nav} ` : '') + body).toLowerCase();
+        if (!words.every((w) => lower.includes(w))) return;
+        // (what comes before the "# Title" line, as front matter or a comment, is listed under the
+        // page's title: the title's own section, found too, is the same entry, not a second one)
+        const last = hits[hits.length - 1];
+        if (last && last.page === page && !last.anchor && last.heading === heading) { last.anchor = anchor; return; }
+        hits.push({ page, heading, anchor });
       };
-      let fence = false;
-      for (const line of text.split('\n')) {
-        if (/^\s*```/.test(line)) fence = !fence;
-        // a `#` line inside a code block is a comment, not a heading
-        const h = fence ? null : /^#{1,6}\s+(.+)$/.exec(line);
-        if (h) { flush(); heading = h[1].trim(); anchor = slug(heading); body = ''; }
-        else body += line + '\n';
+      // (headings as the page shows them, code blocks left out, each with its place on the page)
+      for (const part of pageParts(text)) {
+        if (part.heading) {
+          flush();
+          // (the page's top runs on through its "# Title" section, if the page starts with one)
+          top = !anchor && part.heading.depth === 1;
+          heading = part.heading.title;
+          anchor = part.heading.anchor;
+        }
+        body = part.body;
       }
       flush();
     }
@@ -251,7 +356,8 @@ export class GuideWindow {
 
   private wireDrag(head: HTMLElement, el: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, input')) return;
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't carry the window along)
+      if (!dragPress(e) || (e.target as HTMLElement).closest('button, input')) return;
       const r = el.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       head.setPointerCapture(e.pointerId);
@@ -260,9 +366,11 @@ export class GuideWindow {
         el.style.top = `${Math.max(0, Math.min(innerHeight - 40, m.clientY - dy))}px`;
         el.style.right = 'auto';
       };
-      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); };
+      // (a drag the browser takes over, as a touch gesture, ends in pointercancel and not pointerup)
+      const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
       head.addEventListener('pointermove', move);
       head.addEventListener('pointerup', up);
+      head.addEventListener('pointercancel', up);
     });
   }
 }

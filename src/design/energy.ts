@@ -11,12 +11,12 @@ import { sweepThrough } from '../objects';
 import { chemRuns } from '../text/chemtext';
 import type { Measure } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
-import { frameBox, frameMembers } from '../editor/frames';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
 import { COVALENT, mvec, type M3, type V3 } from '../chem/crystal';
-import { hydrogensOn, qmBonds, type QmBond } from '../chem/qm-bonds';
+import { hydrogensOn, qmBonds, strandedHydrogens, type QmBond } from '../chem/qm-bonds';
 import type { QmAtom } from '../chem/qm-output';
 import { frameRedrawn } from './frame-redrawn';
 import { keepLabels, readLabels } from './frame-labels';
@@ -582,7 +582,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
         let top = up < 0 ? yy - gap - h : yy + gap;
         const at2 = (t: number): Rect => ({ x1: x(k) - box / 2, y1: t, x2: x(k) + box / 2, y2: t + h });
         for (let n = 0; n < 40 && !clear(at2(top)); n++) top += up * 0.25 * L;
-        const ts = /‡/.test(q.label);
+        const ts = isTsLabel(q.label);
         const bonds = qmBonds(q.geom!, ts);
         const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
         const parts = flat2d
@@ -657,6 +657,30 @@ export function joinDash(d: Pick<EnergyData, 'style'>, p: Pick<EnergyPath, 'dash
   return p.dash ?? (d.style === 'levels' ? 'dashed' : 'solid');
 }
 
+/**
+ * Where the ‡ that mark a transition state are in a label (as characters, counted by code point):
+ * every ‡ but one between a letter or digit and a letter ("a‡b"), which is part of a name. A ‡ before
+ * a digit is a mark ("TS‡2", the second transition state).
+ */
+export function tsMarkPlaces(label: string): number[] {
+  const at: number[] = [];
+  const cs = [...label];
+  const before = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+  const after = (c: string | undefined) => !!c && /\p{L}/u.test(c);
+  cs.forEach((c, i) => { if (c === '‡' && !(before(cs[i - 1]) && after(cs[i + 1]))) at.push(i); });
+  return at;
+}
+
+/** A species named as a transition state: its label has a ‡ that is a mark, not part of a name (see tsMarkPlaces). */
+export const isTsLabel = (label: string): boolean => tsMarkPlaces(label).length > 0;
+
+/** A label's parts without its transition-state marks (a ‡ that is part of a name stays). */
+export function withoutTsMarks<P extends { text: string }>(parts: P[]): P[] {
+  const gone = new Set(tsMarkPlaces(parts.map((p) => p.text).join('')));
+  let k = 0;
+  return parts.map((p) => ({ ...p, text: [...p.text].filter(() => !gone.has(k++)).join('') })).filter((p) => p.text);
+}
+
 const dashLook = (dash: EnergyDash): Partial<Shape> => (dash === 'dotted' ? { dashed: true, dotted: true } : dash === 'dashed' ? { dashed: true } : {});
 
 /**
@@ -666,7 +690,7 @@ const dashLook = (dash: EnergyDash): Partial<Shape> => (dash === 'dotted' ? { da
 export function bracketText(d: Pick<EnergyData, 'quantity'>, a: EnergyPoint, b: EnergyPoint, fmt: (g: number) => string): string {
   const q = d.quantity.replace(/[‡]$|\^‡$/, '');
   const up = b.g! > a.g!;
-  const ts = up && /‡/.test(b.label);
+  const ts = up && isTsLabel(b.label);
   return `${q}${ts ? '^‡' : ''} = ${fmt(b.g! - a.g!)}`;
 }
 
@@ -781,7 +805,7 @@ export function energyPlotGeometry(d: EnergyData, at: Vec, L: number): EnergyPlo
     const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
     const pathPts = shown.map(({ q, k }, i): EnergyHitPoint => {
       const interiorMax = i > 0 && i + 1 < shown.length && q.g! > shown[i - 1].q.g! && q.g! > shown[i + 1].q.g!;
-      const isPeak = /‡/.test(q.label) || interiorMax;
+      const isPeak = isTsLabel(q.label) || interiorMax;
       return { path: pi, col: k, x: cols[k] ?? at.x + (k + 0.5) * (d.w / n), y: yOf(q.g!), g: q.g!, label: q.label, isPeak };
     });
     points.push(...pathPts);
@@ -1134,6 +1158,12 @@ export function energyPreviewTransform(d: EnergyData, canvasW: number, canvasH: 
 }
 
 /**
+ * A shape an energy diagram draws itself (drawn again with it), rather than one put on it by hand:
+ * its lines, and the balls and sticks of structures read from files.
+ */
+export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo));
+
+/**
  * Draw a diagram in a frame of its own, with the plot's top left at `at`, or draw the diagram
  * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
  * on it stay). Returns the frame's id. Call inside an edit.
@@ -1151,7 +1181,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     for (const s of f.shapes) {
       const sh = doc.shapes.get(s);
       // lines, and the balls and sticks of structures read from files, are drawn again
-      if (sh && (sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo)))) doc.removeShape(s); else if (sh) kept.shapes.push(s);
+      if (sh && energyDrawn(sh)) doc.removeShape(s); else if (sh) kept.shapes.push(s);
     }
     // structures drawn for species are drawn again; ones put on the diagram by hand stay
     // (a structure of several separate molecules is found as all of them, each where it sits
@@ -1166,9 +1196,23 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       frags.push({ atoms, first: a, sig: drawnSig(placed), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
-    for (const q of [...(old.energy?.paths ?? []), ...d.paths].flatMap((p) => p.points)) {
-      if (!q.drawn?.atoms.length) continue;
-      const pieces = drawnPieces(q.drawn).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
+    // Each species drawn on the diagram took one structure: the old diagram's species (the new
+    // settings' for a diagram that kept none), each matched to one structure only, the first in the
+    // frame (the one drawn with the diagram; a copy put on by hand was added later), so a copy of a
+    // species put on the diagram by hand stays (coordinators #796, from #339).
+    // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
+    // (the same column, energy and name), so a second pathway's point doesn't take the copy.
+    const drewOnce = new Set<string>();
+    const before = old.energy ?? d;
+    const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
+      const one = `${k}|${q.g}|${q.label}`;
+      const drawn = !!q.drawn?.atoms.length;
+      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || drewOnce.has(one)) return [];
+      drewOnce.add(one);
+      return drawn ? [q] : [];
+    }));
+    for (const q of drew) {
+      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
         if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;
@@ -1180,7 +1224,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           if (!hit) break;
           found.push(hit);
         }
-        if (found.length === pieces.length) for (const g of found) drawnFor.add(g.first);
+        if (found.length === pieces.length) {
+          for (const g of found) drawnFor.add(g.first);
+          break;
+        }
       }
     }
     for (const g of frags) {
@@ -1189,9 +1236,13 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     }
   }
   const parts = drawEnergy(doc, m, d, at);
+  // (drawn again hidden or locked, its lines stay hidden or locked with it)
+  keepHideLock(doc, old, parts.shapes);
   // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
   const pad = 0.5 * doc.style.bondLength;
-  const frame: Frame = { atoms: [...kept.atoms, ...(parts.atoms ?? [])], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
+  // (the drawn structures first: the next redraw takes the first match of a species as its own,
+  // so a copy put on by hand, kept after them, stays through any number of redraws)
+  const frame: Frame = { atoms: [...(parts.atoms ?? []), ...kept.atoms], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   const r = (v: number) => Math.round(v * 100) / 100;
   const energy: EnergyData = { ...d, margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };
@@ -1246,7 +1297,9 @@ export function geomHidden(atoms: QmAtom[], bonds: QmBond[], view?: GeomView): S
   const h = view?.hydrogens ?? 'all';
   if (h !== 'all') {
     const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-    atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && (h === 'none' || !moving.has(i))) out.add(i); });
+    // (a hydrogen with no heavy atom to be counted on, as in H₂, stays: else the species draws as nothing)
+    const stranded = strandedHydrogens(atoms, bonds);
+    atoms.forEach((a, i) => { if ((a.el === 'H' || a.el === 'D') && !stranded.has(i) && (h === 'none' || !moving.has(i))) out.add(i); });
   }
   return out;
 }
@@ -1346,7 +1399,8 @@ function drawBalls(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], r: Re
 export function drawSkeleton(doc: Doc, m: Measure, atoms: QmAtom[], bonds: QmBond[], flat: ([number, number] | null)[] | undefined, r: Rect, L: number, distances: boolean, hidden: Set<number> = new Set()): Drawn {
   const out: Drawn = { captions: [], shapes: [] };
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-  const shown = (i: number) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i));
+  const stranded = strandedHydrogens(atoms, bonds);
+  const shown = (i: number) => !hidden.has(i) && (atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   let raw: ([number, number] | null)[];
   if (flat && flat.length === atoms.length) raw = flat.map((q, i) => (hidden.has(i) ? null : q));
   else {
@@ -1463,9 +1517,9 @@ export function contentsBox(c: Contents, L: number): Rect {
 }
 
 /** Put a copy of a drawn structure (its atoms, bonds and text) in the drawing, moved by (dx, dy). Call inside an edit. */
-export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { atoms: number[]; captions: number[] } {
+export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[] } {
   const ids = new Map<number, number>();
-  const out = { atoms: [] as number[], captions: [] as number[] };
+  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[] };
   // multicentre points after the atoms they stand for
   for (const a of [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
@@ -1492,6 +1546,17 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { 
   for (const t of c.captions) {
     const { id: _id, attach: _at, ...rest } = structuredClone(t);
     out.captions.push(doc.addCaption({ ...rest, x: t.x + dx, y: t.y + dy }).id);
+  }
+  // (`withShapes`: the signs and dots stuck to the atoms, a salt's circled charges, on the copies;
+  // one stuck to an atom not placed, or to none, is left out)
+  if (withShapes) for (const sh of c.shapes) {
+    const { id: _id, ...rest } = structuredClone(sh);
+    if (!rest.pin) continue;
+    const ref = rest.pin.ref.map((x) => ids.get(x));
+    if (ref.some((x) => x === undefined)) continue;
+    rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
+    if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
   }
   return out;
 }

@@ -3,6 +3,7 @@
 // it joins, its full name and its formula. View > Group Tooltips turns it off.
 
 import { labelTip, type LabelTip } from '../chem/label-tip';
+import { htmlText } from './escape';
 
 /** How long the mouse rests on a label before the tooltip shows (ms). */
 const DELAY = 450;
@@ -12,6 +13,8 @@ export interface TipTarget {
   label: string;
   /** Order of each bond from the label to the structure. */
   ext: number[];
+  /** The group a contracted label keeps, when it has one. */
+  group?: string;
   /** Where the mouse is, in window coordinates. */
   x: number;
   y: number;
@@ -24,8 +27,12 @@ export class LabelTooltip {
   private key = '';
   private pictures = new Map<string, Promise<HTMLCanvasElement | null>>();
 
-  /** @param draw makes the drawing of a group from its SMILES (null when it can't). */
-  constructor(private draw: (tip: LabelTip) => Promise<HTMLCanvasElement | null>) {
+  /**
+   * @param draw makes the drawing of a group from its SMILES (null when it can't).
+   * @param look what else the drawing depends on (the document's drawing style): a drawing made in
+   * another look, or for another screen's pixel size, is made again.
+   */
+  constructor(private draw: (tip: LabelTip) => Promise<HTMLCanvasElement | null>, private look: () => string = () => '') {
     this.el = document.createElement('div');
     this.el.className = 'label-tip';
     this.el.hidden = true;
@@ -36,13 +43,13 @@ export class LabelTooltip {
   /** The mouse is over this label (or over nothing that has one). */
   over(t: TipTarget | null): void {
     if (!this.enabled || !t) { this.hide(); return; }
-    const key = `${t.label}|${t.ext.join(',')}`;
+    const key = `${t.label}|${t.ext.join(',')}|${t.group ?? ''}`;
     if (key === this.key) {
       if (this.el.hidden) return;
       return; // stays where it first showed, so it doesn't chase the mouse
     }
     this.hide();
-    const tip = labelTip(t.label, t.ext);
+    const tip = labelTip(t.label, t.ext, t.group);
     if (!tip) return;
     this.key = key;
     this.timer = window.setTimeout(() => void this.show(tip, t, key), DELAY);
@@ -55,14 +62,18 @@ export class LabelTooltip {
   }
 
   private async show(tip: LabelTip, t: TipTarget, key: string): Promise<void> {
-    let pic = this.pictures.get(tip.smiles);
+    // (a ligand's drawing is not the plain group's of the same SMILES; the style and the screen's pixel size change it too)
+    const at = [tip.ligand ?? '', tip.smiles, window.devicePixelRatio || 1, this.look()].join('|');
+    let pic = this.pictures.get(at);
     if (!pic) {
       pic = this.draw(tip).catch(() => null);
-      this.pictures.set(tip.smiles, pic);
+      this.pictures.set(at, pic);
+      // (a few dozen kept: one style's drawings are let go as another's are made)
+      if (this.pictures.size > 64) this.pictures.delete(this.pictures.keys().next().value!);
     }
     const canvas = await pic;
     // (a drawing that couldn't be made, as the chemistry engine was not ready yet, is tried again next time)
-    if (!canvas && this.pictures.get(tip.smiles) === pic) this.pictures.delete(tip.smiles);
+    if (!canvas && this.pictures.get(at) === pic) this.pictures.delete(at);
     if (this.key !== key) return; // the mouse moved on while it was drawn
     this.el.replaceChildren();
     const head = document.createElement('div');
@@ -117,6 +128,7 @@ export function formulaHtml(formula: string): string {
       body = ion[1];
     }
   }
-  body = body.replace(/[&<>]/g, '').replace(/(\d+)/g, '<sub>$1</sub>');
+  // ("&", "<" and ">" kept, escaped; the entities hold no digits, so none is made a subscript)
+  body = htmlText(body).replace(/(\d+)/g, '<sub>$1</sub>');
   return body + (charge ? `<sup>${charge}</sup>` : '');
 }

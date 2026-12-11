@@ -12,9 +12,10 @@ import { toMolfile } from './molfile';
 import { chemText, readSpecies, type StepMember } from './species';
 import { isCondition, reagentPieces, type StoichRow } from './stoichiometry';
 import { genericNamesOf } from './markush';
+import { hasWildcard } from './formula';
 
 /** What the chemistry engine says of each structure asked about (in order): its formula and weight, or an error. */
-export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; error?: string } | undefined)[] } | null>;
+export type StoichAnalyze = (mols: { molblock: string; map: number[] }[]) => Promise<{ results: ({ formula: string; mw: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined)[] } | null>;
 
 export async function stoichRows(doc: Doc, members: readonly StepMember[], analyze: StoichAnalyze): Promise<StoichRow[]> {
   const rows: StoichRow[] = [];
@@ -52,7 +53,9 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
         frags.push(f);
       }
     }
-    const charged = frags.some((f) => f.some((a) => doc.atoms.get(a)?.charge));
+    // (a fragment with a net charge is an ion; a nitro group's or an azide's N⁺ and O⁻ or N⁻ add up
+    // to none, so a neutral molecule drawn that way is still a molecule of its own)
+    const charged = frags.some((f) => f.reduce((q, a) => q + (doc.atoms.get(a)?.charge ?? 0), 0) !== 0);
     if (frags.length > 1 && !charged) {
       for (const f of frags) read({ role: w.role, name: '' }, toMolfile(doc, new Set(f), ''), f);
       continue;
@@ -64,6 +67,8 @@ export async function stoichRows(doc: Doc, members: readonly StepMember[], analy
   at.forEach((r, i) => {
     const row = rows[r];
     const one = res?.results[i];
+    // (one the engine finds a wildcard atom in, *, however it was drawn, is generic too)
+    if (one && !one.error && hasWildcard(one)) row.generic = true;
     if (row.generic) {
       const core = one && !one.error ? one.formula : '';
       if (!row.name) row.name = core ? `${core} (core only)` : 'Generic structure';

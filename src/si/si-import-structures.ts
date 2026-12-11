@@ -9,7 +9,7 @@
 // (`facts`), so this runs after analyse(), before the review window.
 
 import { cdxToCdxml } from '../io/cdx';
-import { withoutFirstDoctype } from '../io/cdxml-sniff';
+import { withoutDoctype } from '../io/xml';
 import { hillFormula, mainSpecies, parseMFormulaAndCharge, sameFormula, type Counts, type MolFacts } from './chem';
 import { bareId, isIdLabel, type ImportPlan, type ImportedCompound } from './si-import';
 import type { DocObject } from './si-import-read';
@@ -72,7 +72,25 @@ function topLevel(root: Element): Element[] {
   return out;
 }
 
-const parseCdxml = (cdxml: string): Element => new DOMParser().parseFromString(withoutFirstDoctype(cdxml), 'application/xml').documentElement;
+// (its DOCTYPE cut out; one declaring entities, which could swell into a huge text, is read as an
+// empty drawing: withoutDoctype, as the app's own CDXML reader does)
+const parseCdxml = (cdxml: string): Element => {
+  let text: string;
+  try { text = withoutDoctype(cdxml); } catch { text = '<CDXML/>'; }
+  return new DOMParser().parseFromString(text, 'application/xml').documentElement;
+};
+
+/**
+ * A node's charge: its own, or, for an abbreviation (OTf⁻, BF₄⁻ drawn as one label), that of the atoms
+ * of the fragment inside it, where ChemDraw keeps it (src/io/cdxml.ts reads it the same way).
+ */
+function nodeCharge(n: Element, depth = 0): number {
+  if (n.hasAttribute('Charge')) return Number(n.getAttribute('Charge')) || 0;
+  if (depth > 4) return 0;
+  let sum = 0;
+  for (const f of kids(n)) if (f.tagName === 'fragment') for (const a of kids(f)) if (a.tagName === 'n' && a.getAttribute('NodeType') !== 'ExternalConnectionPoint') sum += nodeCharge(a, depth + 1);
+  return sum;
+}
 
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {
@@ -87,7 +105,7 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
       if (!box || !nodes.length) continue;
       const molblock = molOf([el], tools);
       if (!molblock) continue;
-      const charge = nodes.reduce((n, a) => n + (Number(a.getAttribute('Charge') ?? 0) || 0), 0);
+      const charge = nodes.reduce((n, a) => n + nodeCharge(a), 0);
       structures.push({ molblock, frags: [el], box, label: '', charge, atoms: nodes.length });
     } else if (el.tagName === 't') {
       const text = textOf(el), box = boxOf(el);

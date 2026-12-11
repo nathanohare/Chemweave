@@ -44,6 +44,21 @@ export function hasUnknownAtoms(json: string | { defaults?: { atom?: { z?: numbe
   return j.molecules[0].atoms.some((a: { z?: number }) => (a.z ?? dz) === 0);
 }
 
+/**
+ * Does a structure stand for more than one compound because of a wildcard atom (*), so that it has
+ * no one formula, mass, ion or isotope pattern? Read from what the chemistry engine said of it
+ * (`unknownAtoms`, on its own or under `props`) or from its SMILES, where * is the wildcard atom
+ * (OpenSMILES, "Wildcard atom"). Every place that gives a formula or mass asks this one question.
+ */
+export function hasWildcard(x: { unknownAtoms?: boolean; smiles?: string | null; props?: { unknownAtoms?: boolean } | null } | null | undefined): boolean {
+  return !!x && (!!x.unknownAtoms || !!x.props?.unknownAtoms || smilesHasWildcard(x.smiles));
+}
+
+/** Does a SMILES (or reaction SMILES) have a wildcard atom (*)? */
+export function smilesHasWildcard(smiles: string | null | undefined): boolean {
+  return !!smiles && smiles.includes('*');
+}
+
 /** Element counts from RDKit's JSON output (explicit and implicit hydrogens together; D kept apart). */
 export function countsFromJson(json: string | { defaults?: { atom?: { z?: number; impHs?: number } }; molecules: { atoms: { z?: number }[] }[] }): Record<string, number> {
   const j = typeof json === 'string' ? JSON.parse(json) : json;

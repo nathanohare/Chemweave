@@ -298,7 +298,10 @@ export class Presenter {
       rec = new Recorder();
       if (!(await rec.open())) {
         rec = null;
-        await ask('Record', [], { ok: 'Continue', noCancel: true, note: 'The microphone could not be used (there is none, or it was not allowed), so the show will only be timed. Allow the microphone in your system settings to record narration.' });
+        const warned = ask('Record', [], { ok: 'Continue', noCancel: true, note: 'The microphone could not be used (there is none, or it was not allowed), so the show will only be timed. Allow the microphone in your system settings to record narration.' });
+        // a message, so a compact window (the window is in the page as soon as ask() is called)
+        [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('record-warning');
+        await warned;
       }
     }
     // the show may have been ended while the microphone or its question was waited for
@@ -592,11 +595,12 @@ export class Presenter {
   }
 
   /** Go to a slide; `jump` (a number typed, Home, End) forgets zooms to come back from. */
-  private go(i: number, jump = true): void {
+  private go(i: number, jump = true, pos?: number): void {
     this.blank = null;
     if (this.player) this.player.cover = null;
+    this.ink?.cover(false);
     if (jump) this.actions?.forgetReturns();
-    this.player?.show(Math.max(0, Math.min(this.deck!.slides.length - 1, i)));
+    this.player?.show(Math.max(0, Math.min(this.deck!.slides.length - 1, i)), pos !== undefined ? { pos } : {});
     this.player?.hold(false);
   }
 
@@ -618,7 +622,9 @@ export class Presenter {
     else if (['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N'].includes(k)) this.next();
     else if (['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp', 'p', 'P'].includes(k)) this.prev();
     else if (k === 'Home') this.go(this.player!.first);
-    else if (k === 'End') this.go(this.player!.last);
+    // (End: the last place of a custom show, which may play that slide earlier too; Home's first
+    // place is the slide's first; a number typed is a slide's number, at its first place)
+    else if (k === 'End') this.go(this.player!.last, true, this.player!.lastPos);
     else if (k === 'b' || k === 'B' || k === '.') { this.blank = this.blank === 'black' ? null : 'black'; this.paint(); if (!this.blank) this.timeShown(); }
     else if (k === 'w' || k === 'W' || k === ',') { this.blank = this.blank === 'white' ? null : 'white'; this.paint(); if (!this.blank) this.timeShown(); }
     else if (k === 'g' || k === 'G') this.openGrid();
@@ -689,7 +695,8 @@ export class Presenter {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'show-grid-slide';
-      if (i === p.i) b.classList.add('now');
+      // (a slide a custom show plays twice is the one showing only at the place it is showing)
+      if (p.order ? n === p.position : i === p.i) b.classList.add('now');
       b.setAttribute('aria-label', `Slide ${n + 1}`);
       const c = document.createElement('canvas');
       c.style.width = `${W}px`;
@@ -698,7 +705,8 @@ export class Presenter {
       num.textContent = String(n + 1);
       b.append(c, num);
       // a Canvas slide picked opens to look round it freely (Esc goes back to where its show starts)
-      b.addEventListener('click', (e) => { e.stopPropagation(); this.closeGrid(); this.go(i); this.lookRound(true); });
+      // (at its own place in the show: a slide played twice goes on from the one picked)
+      b.addEventListener('click', (e) => { e.stopPropagation(); this.closeGrid(); this.go(i, true, p.order ? n : undefined); this.lookRound(true); });
       grid.append(b);
       todo.push([c, i]);
     }
@@ -836,6 +844,8 @@ export class Presenter {
 
   private paint(): void {
     if (!this.canvas || !this.root) return;
+    // (the ink hides under a black or white screen and the end of the show, and the pen draws nothing there)
+    this.ink?.cover(!!this.blank);
     if (this.player) {
       // (the player paints the black or white screen itself, so nothing moving paints the slide over it)
       if (!!this.player.cover !== !!this.blank) this.player.cover = this.blank ? () => this.paintBlank() : null;

@@ -10,9 +10,11 @@
 // The slide master's fonts, colours, background, logo, slide numbers and footer become the
 // file's slide master and theme, so PowerPoint's own placeholders follow them too.
 
+import { parseNoDoctype } from './xml';
+import { chartPictureNow } from '../render/chart-box-paint';
 import type { PinnedComment } from '../document/comments';
 import { COMMENT_CT, COMMENT_REL, writeSlideComments } from './pptx-comments';
-import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
+import { Doc, Caption, Shape, flipsFreely, TextRun, type Contents, type OleMark, ParaStyle, Arrow, applyBase, PICTURE_SHADOWS, type Pattern, type PictureFx, type PictureLook, type Media, type TableData, type Glue } from '../model';
 import { bakedPart, tidyFx } from '../render/picture-fx';
 import { blipEffectsXml, pictureGeomXml } from './picture-xml';
 import { turnAbout, type Rect, type Vec } from '../geom';
@@ -52,7 +54,7 @@ import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -166,6 +168,8 @@ export const TAG = {
   slideFooter: 'CHEMILLUSTRATOR_SLIDE_FOOTER',
   /** A slide's own footer text when it isn't showing (its footer turned off on that slide), to come back when turned on. */
   slideFooterText: 'CHEMILLUSTRATOR_SLIDE_FOOTER_TEXT',
+  /** A slide's own date (its form and fixed text, Header & Footer > Apply) when it isn't showing, to come back when turned on: JSON. */
+  slideDate: 'CHEMILLUSTRATOR_SLIDE_DATE',
 };
 
 /** The names PowerPoint (and this program) give shapes on their own: "Picture 3", "TextBox 12" (not read as names given by hand). */
@@ -402,6 +406,8 @@ const CT = {
 export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
   'image/tiff': 'tiff', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'video/mp4': 'mp4',
+  // (PowerPoint 365 inserts WebP pictures as .webp parts; a deck that held one keeps it, #795)
+  'image/webp': 'webp',
 });
 
 // ---------------------------------------------------------------- what goes where
@@ -720,7 +726,7 @@ class Writer {
     if (had) return had;
     if (!this.themeSlots) {
       this.themeSlots = {};
-      const doc = new DOMParser().parseFromString(art.theme.xml, 'application/xml');
+      const doc = parseNoDoctype(art.theme.xml);
       const scheme = doc.getElementsByTagName('parsererror').length ? null : doc.getElementsByTagNameNS(NS.a, 'clrScheme')[0];
       for (const slot of Array.from(scheme?.children ?? [])) {
         const v = slot.firstElementChild;
@@ -1085,7 +1091,7 @@ class Writer {
   /** The template's theme, with the master's fonts (changed here, perhaps) as its title and body fonts. */
   private keptTheme(m: Master): string | null {
     const t = m.art!.theme!;
-    const doc = new DOMParser().parseFromString(t.xml, 'application/xml');
+    const doc = parseNoDoctype(t.xml);
     if (doc.getElementsByTagName('parsererror').length) return null;
     const fonts = Array.from(doc.getElementsByTagNameNS(NS.a, 'fontScheme'))[0];
     for (const [which, face] of [['majorFont', m.titleFont], ['minorFont', m.bodyFont]] as const) {
@@ -1278,7 +1284,9 @@ class Writer {
     const d = decorFrames(this.deck.size, m);
     if (showsNumber(m, s.layout, s.hf)) out.push(footerShape(id++, 'Slide Number', '<p:ph type="sldNum" sz="quarter" idx="12"/>', d.number, m, String(index + 1), true));
     if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, footerText(m, s.hf), true));
-    if (showsDate(m, s.layout, s.hf)) out.push(footerShape(id++, 'Date', '<p:ph type="dt" sz="half" idx="10"/>', d.date, m, dateText(m), true));
+    // (the slide's own form of date or fixed text, from Header & Footer > Apply, else the master's;
+    // its own form is also kept in a tag, for a fixed date showing: Update Automatically gets it back)
+    if (showsDate(m, s.layout, s.hf)) out.push(footerShape(id++, 'Date', '<p:ph type="dt" sz="half" idx="10"/>', d.date, { ...m, ...slideDate(m, s.hf) }, dateText(slideDate(m, s.hf)), true));
     // its reference lines (or the References slide's list), as a text box made from the references
     const refs = slideRefBlock(this.deck.settings?.refs, this.deck.slides, index);
     const placed = refs && placeRefs({ size: this.deck.size, master: m, layout: s.layout, hf: s.hf, refs }, (t, size, italic, bold) => this.measure(t, size, m.bodyFont, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`.trim()));
@@ -1302,7 +1310,7 @@ class Writer {
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
     const linksTag = slideLinks(doc);
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...part });
+    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
     const bg = s.background ? await this.background(path, s.background) : '';
     return `${HEAD}<p:sld ${XMLNS}${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0])}` +
@@ -1319,29 +1327,32 @@ class Writer {
     // (the Chemweave tag and the ChemDraw object keep the whole selection, the editable drawing; only the SVG's own copy of it
     // holds just what the picture shows, picture-embed.ts. A hidden text or shape is never in a structure's selection:
     // split-slide saves it as a hidden shape of its own, as PowerPoint keeps one, so the two are the same here in practice)
-    const part = extractDrawing(d, sel);
+    // (a ChemDraw object hidden in PowerPoint's Selection Pane is saved whole, its picture drawn with all its parts: its frame's hidden="1" hides it)
+    const part = shownOle(extractDrawing(d, sel));
     // a ChemDraw object not changed here goes back as the file had it, picture and all
+    // (one made a plain structure keeps only its Selection Pane name and Hide: OleMark.plain)
     const was = parts.chemdraw.get(sel);
-    const keptOle = was && this.deck.oleKept?.get(was.id);
-    if (was && keptOle && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
+    const obj = was && !was.plain ? was : undefined;
+    const keptOle = obj && this.deck.oleKept?.get(obj.id);
+    if (obj && keptOle && !highlightParts(d, sel).some((h) => (anims ?? []).some((a) => partHolds(h, a.target)))) {
       const now = olePrint(d, sel);
       if (now.print === keptOle.print) {
         const id = next();
         mark(sel, id);
-        out.push(this.keptChemdraw(path, keptOle, was.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel)));
+        out.push(this.keptChemdraw(path, keptOle, obj.prog, id, now.x - keptOle.x, now.y - keptOle.y, contentsAlt(part.contents()), oleIds(d, sel), obj.hidden));
         return;
       }
     }
     // highlights animated on their own go in pictures of their own, under the structure
     const moving = highlightParts(d, sel).filter((h) => (anims ?? []).some((a) => partHolds(h, a.target)));
-    const bare = moving.length ? extractDrawing(d, sel) : part;
+    const bare = moving.length ? shownOle(extractDrawing(d, sel)) : part;
     for (const h of moving) {
       for (const a of h.sel.atoms) { const x = bare.atoms.get(a); if (x) { delete x.highlight; delete x.hl; } }
       for (const b of h.sel.bonds) { const x = bare.bonds.get(b); if (x) { delete x.highlight; delete x.hl; } }
     }
     // a ChemDraw object from PowerPoint goes back as one, which opens in ChemDraw (with the drawing as made here kept beside it),
     // and so does every structure when structures are saved as ChemDraw objects
-    const prog = was?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
+    const prog = obj?.prog ?? (this.opts.chemdrawObjects && part.atoms.size ? chemdrawProg() : undefined);
     // a structure as the file read had it: its picture as the file had it, not drawn again (not for
     // a ChemDraw object, whose preview needs the EMF only drawing it gives: coordinators #706)
     const kept = moving.length || prog ? undefined : this.keptPicture(d, sel);
@@ -1351,7 +1362,7 @@ class Writer {
     const cdxml = writeCdxml(part, { name: 'Slide drawing.cdxml', textMeasure: this.measure });
     const box = [pic.box.x1, pic.box.y1, pic.box.x2, pic.box.y2].map((v) => +v.toFixed(3)).join(' ');
     for (const h of moving) {
-      const only = extractDrawing(d, sel);
+      const only = shownOle(extractDrawing(d, sel));
       only.onlyHighlights = true;
       for (const a of only.atoms.values()) if (!h.sel.atoms.has(a.id)) { delete a.highlight; delete a.hl; }
       for (const b of only.bonds.values()) if (!h.sel.bonds.has(b.id)) { delete b.highlight; delete b.hl; }
@@ -1365,22 +1376,24 @@ class Writer {
       const id = next();
       for (const a of h.sel.atoms) spids.set(`highlight ${a}`, [...(spids.get(`highlight ${a}`) ?? []), id]);
       for (const b of h.sel.bonds) spids.set(`highlight b${b}`, [...(spids.get(`highlight b${b}`) ?? []), id]);
-      out.push(picXml(id, `Highlight ${id - 1}`, hpng, hsvg, hp.box, null, htags));
+      // (hidden with a hidden object, as the object is)
+      out.push(picXml(id, `Highlight ${id - 1}`, hpng, hsvg, hp.box, null, htags, undefined, undefined, undefined, { hidden: was?.hidden }));
     }
     const cdx = prog ? chemdrawCdxOf(cdxml) : null;
-    // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags)
-    const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(d, sel), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
+    // (the drawing rides inside the SVG too, for programs that drop PowerPoint's tags; `part` holds a hidden object's
+    // parts shown, so a hidden object's picture holds the whole object it shows)
+    const shownCdxml = [...part.shapes.values()].some((s) => s.hidden) || [...part.captions.values()].some((c) => c.hidden) ? writeCdxml(embedDrawingOf(part), { name: 'Slide drawing.cdxml', textMeasure: this.measure }) : cdxml;
     const svgBytes = new TextEncoder().encode(svgWithDrawing(pic.svg, shownCdxml, box));
     // (a picture's print, its SVG's and its PNG's: the drawing kept with it is used only while PowerPoint shows this picture)
-    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(was ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
+    const tags = this.addTags(path, { [TAG.cdxml]: cdxml, [TAG.box]: box, ...(cdx ? { [TAG.oleCdx]: bytesHash(cdx), ...(obj ? {} : { [TAG.oleOwn]: '1' }) } : { [TAG.picPrint]: `${bytesHash(svgBytes)} ${bytesHash(pic.png)}` }) });
     const png = this.addMedia(path, pic.png, 'png');
     const svg = this.addMedia(path, svgBytes, 'svg');
     const id = next();
     mark(sel, id);
     const smiles = await this.opts.smiles?.(part).catch(() => null) ?? null;
     const alt = contentsAlt(part.contents()) ?? structureAltText(smiles);
-    if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf));
-    else out.push(picXml(id, `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt));
+    if (cdx) out.push(this.chemdrawObject(path, cdx, prog!, id, png, svg, pic.box, tags, alt, (pic as DrawingPicture).emf, was?.name, was?.hidden));
+    else out.push(picXml(id, was?.name || `Structure ${id - 1}`, png, svg, pic.box, null, tags, undefined, alt, undefined, { hidden: was?.hidden }));
   }
 
   /** The picture the file read had for a structure still as it was read (wherever it now stands), if any. */
@@ -1424,14 +1437,14 @@ class Writer {
    * A ChemDraw object (an OLE object holding the drawing's CDX), as PowerPoint writes one: a
    * double-click in PowerPoint opens it in ChemDraw; until then PowerPoint shows its picture.
    */
-  private chemdrawObject(path: string, cdx: Uint8Array, prog: string, id: number, png: string, svg: string, box: Rect, tags: string, alt?: string, emf?: Uint8Array): string {
+  private chemdrawObject(path: string, cdx: Uint8Array, prog: string, id: number, png: string, svg: string, box: Rect, tags: string, alt?: string, emf?: Uint8Array, name?: string, hidden?: boolean): string {
     const bin = chemdrawObject(cdx, prog, emf ? { emf, w: box.x2 - box.x1, h: box.y2 - box.y1 } : null);
     const part = this.olePart(bin)!;
     this.pkg.defaultType('bin', OLE_TYPE);
     this.pkg.add(part, bin);
     const rid = this.pkg.relate(path, OLE_REL, fromPpt(path, part));
     const w = emu(box.x2 - box.x1), h = emu(box.y2 - box.y1);
-    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="Object ${id - 1}"${alt ? ` descr="${xmlAttr(alt)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
+    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(name || `Object ${id - 1}`, hidden)}${alt ? ` descr="${xmlAttr(alt)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr></p:nvGraphicFramePr>` +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${w}" cy="${h}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
@@ -1482,7 +1495,7 @@ class Writer {
    * A ChemDraw object as the file read had it (its object and picture), moved by (dx, dy), with
    * the ids its things have here (`ids`, ole-kept.ts oleIds) when no drawing of ours is kept with it.
    */
-  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string): string {
+  private keptChemdraw(path: string, k: KeptOle, prog: string, id: number, dx: number, dy: number, alt?: string, ids?: string, hidden?: boolean): string {
     const kept = this.olePart(k.bin, k);
     const part = kept ?? k.part!;
     if (kept) {
@@ -1497,7 +1510,7 @@ class Writer {
     const tags = k.cdxmlTag ? this.addTags(path, { [TAG.cdxml]: k.cdxmlTag, [TAG.box]: k.boxTag ?? '', [TAG.oleCdx]: oleCdxHash(k.bin) })
       : ids ? this.addTags(path, { [TAG.oleIds]: ids, [TAG.oleCdx]: oleCdxHash(k.bin) }) : null;
     const descr = k.descr || alt;
-    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${xmlAttr(k.name || `Object ${id - 1}`)}"${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
+    return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${nameAttrs(k.name || `Object ${id - 1}`, hidden)}${descr ? ` descr="${xmlAttr(descr)}"` : ''}/><p:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect="1"/></p:cNvGraphicFramePr>` +
       (tags ? `<p:nvPr><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:nvPr>` : '<p:nvPr/>') + '</p:nvGraphicFramePr>' +
       `<p:xfrm><a:off x="${emu(box.x1)}" y="${emu(box.y1)}"/><a:ext cx="${emu(box.x2 - box.x1)}" cy="${emu(box.y2 - box.y1)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">` +
@@ -1527,7 +1540,8 @@ class Writer {
       `<a:graphic><a:graphicData uri="${uri}"><${tag}:chart xmlns:${tag}="${uri}" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`;
     if (!ex) return frame;
     // PowerPoint 2016's newer chart, with a picture of it for older programs
-    const pic = src ? await this.picture(path, src, box, name, id, null, undefined, hidden ? ({ hidden } as Shape) : undefined, alt) : '';
+    // (drawn only here: PowerPoint 2016's chart is the one that needs it; the stored picture is old once the chart was changed another way)
+    const pic = src ? await this.picture(path, chartPictureNow(box0, w, h, src), box, name, id, null, undefined, hidden ? ({ hidden } as Shape) : undefined, alt) : '';
     return `<mc:AlternateContent xmlns:mc="${MC_NS}"><mc:Choice xmlns:cx1="${CX1_NS}" Requires="cx1">${frame}</mc:Choice><mc:Fallback>${pic}</mc:Fallback></mc:AlternateContent>`;
   }
 
@@ -1639,25 +1653,27 @@ class Writer {
       });
     }
     const all = { x1: minOf(items.map((x) => x.box.x1)), y1: minOf(items.map((x) => x.box.y1)), x2: maxOf(items.map((x) => x.box.x2)), y2: maxOf(items.map((x) => x.box.y2)) };
-    const name = `Summary Zoom ${id - 1}`;
+    // (its name and hidden as the Selection Pane has them: the first picture's name, hidden when all are)
+    const name = zs[0]?.p.grpName?.trim() || `Summary Zoom ${id - 1}`;
+    const named = nameAttrs(name, zs.every((z) => z.p.hidden));
     const zmId = (k: number) => `{${(0x5b00 + id).toString(16).padStart(8, '0').toUpperCase()}-0000-4000-8000-${(2000000 + k).toString(16).padStart(12, '0').toUpperCase()}}`;
     const objs = items.map((x) =>
       `<psuz:summaryZmObj sectionId="${sectionGuid(x.section)}"><psuz:zmPr id="${zmId(x.k)}" returnToParent="${x.back ? 1 : 0}" transitionDur="1000">` +
       `<p166:blipFill xmlns:p166="${P166}"><a:blip r:embed="${x.blip}"/><a:stretch><a:fillRect/></a:stretch></p166:blipFill>` +
       `<p166:spPr xmlns:p166="${P166}"><a:xfrm><a:off x="${emu(x.box.x1 - all.x1)}" y="${emu(x.box.y1 - all.y1)}"/><a:ext cx="${emu(x.box.x2 - x.box.x1)}" cy="${emu(x.box.y2 - x.box.y1)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p166:spPr>` +
       `</psuz:zmPr></psuz:summaryZmObj>`).join('');
-    const choice = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${name}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
+    const choice = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}"${named}/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>` +
       `<p:xfrm><a:off x="${emu(all.x1)}" y="${emu(all.y1)}"/><a:ext cx="${emu(all.x2 - all.x1)}" cy="${emu(all.y2 - all.y1)}"/></p:xfrm>` +
       `<a:graphic><a:graphicData uri="${NS_SUMMARYZOOM}"><psuz:summaryZm>${objs}<psuz:fixedLayout/></psuz:summaryZm></a:graphicData></a:graphic></p:graphicFrame>`;
     // ids for the pictures in the fallback: after every id this slide could use (they are a different branch)
     const pics = items.map((x, k) => {
       const pid = 10000 + id * 100 + k;
-      return `<p:pic><p:nvPicPr><p:cNvPr id="${pid}" name="Zoom ${k + 1}"><a:hlinkClick r:id="${x.rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
+      return `<p:pic><p:nvPicPr><p:cNvPr id="${pid}"${nameAttrs(`Zoom ${k + 1}`, zs[k]?.p.hidden)}><a:hlinkClick r:id="${x.rel}" action="ppaction://hlinksldjump"/></p:cNvPr><p:cNvPicPr><a:picLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvPicPr>` +
         `<p:nvPr><p:custDataLst><p:tags r:id="${x.tags}"/></p:custDataLst></p:nvPr></p:nvPicPr>` +
         `<p:blipFill><a:blip r:embed="${x.blip}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>` +
         `<p:spPr>${xfrm(x.box)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${line}</p:spPr></p:pic>`;
     }).join('');
-    const fallback = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
+    const fallback = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="${id}"${named}/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>` +
       `<p:grpSpPr>${xfrm(all).replace('</a:xfrm>', `<a:chOff x="${emu(all.x1)}" y="${emu(all.y1)}"/><a:chExt cx="${emu(all.x2 - all.x1)}" cy="${emu(all.y2 - all.y1)}"/></a:xfrm>`)}</p:grpSpPr>${pics}</p:grpSp>`;
     return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice xmlns:psuz="${NS_SUMMARYZOOM}" Requires="psuz">${choice}</mc:Choice><mc:Fallback>${fallback}</mc:Fallback></mc:AlternateContent>`;
   }
@@ -1981,7 +1997,8 @@ class Writer {
     const sized = (runs: TextRun[], sz: number) => runs.map((r) => (r.size === undefined ? { ...r, size: sz } : r));
     const out: string[] = [];
     const part = (which: 'title' | 'notes', at: { x: number; y: number }, runs: TextRun[], sz: number) => {
-      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width };
+      // (hidden with the table: a hidden ChemDraw object's table, Selection Pane)
+      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width, ...(s.hidden ? { hidden: true } : {}) };
       out.push(this.text(path, c, next(), layout, styles, phCount, doc, { [TAG.tablePart]: JSON.stringify({ key, part: which }) }));
     };
     if (lay.title) part('title', lay.title, t.title!, size);
@@ -2302,6 +2319,28 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
     `<p:spPr>${xfrm(box, rotAttr(more.rot) + flipAttrs(more))}${pictureLookXml(look, fx)}</p:spPr></p:pic>`;
 }
 
+/**
+ * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
+ * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
+ * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
+ * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
+ * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
+ */
+function shownOle(d: Doc): Doc {
+  type Part = { ole?: OleMark; hidden?: boolean };
+  const parts: Part[] = [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()];
+  // (the hidden objects with something not hidden on its own: atoms and arrows have no Hide of their own)
+  const drawn = new Set<number>();
+  for (const x of parts) if (x.ole?.hidden && !x.hidden) drawn.add(x.ole.id);
+  for (const x of parts) {
+    if (!x.ole?.hidden) continue;
+    if (!drawn.has(x.ole.id)) delete x.hidden;
+    const { hidden: _h, ...rest } = x.ole;
+    x.ole = rest;
+  }
+  return d;
+}
+
 /** The hash the CDX tag holds, of the drawing in an object's part. */
 function oleCdxHash(bin: Uint8Array): string {
   const cdx = chemdrawInObject(bin);
@@ -2556,7 +2595,8 @@ function splitStacked(doc: Doc, parts: SlideParts, rank: StackRanks): { sel: Sel
   parts.drawings.forEach((sel, k) => {
     const members = rank.items.map((it, i) => ({ it, i })).filter((x) => mine.get(x.it) === k);
     if (!members.length) { out.push({ sel, rank: Infinity }); return; }
-    if (parts.chemdraw.has(sel)) { out.push({ sel, rank: members[0].i }); return; }
+    const mark = parts.chemdraw.get(sel);
+    if (mark && !mark.plain) { out.push({ sel, rank: members[0].i }); return; }
     let all: Rect | null = null;
     for (const m of members) { const b = box(m.it); if (b) all = all ? { x1: Math.min(all.x1, b.x1), y1: Math.min(all.y1, b.y1), x2: Math.max(all.x2, b.x2), y2: Math.max(all.y2, b.y2) } : b; }
     // runs of its parts with nothing of anything else's over it stacked in between
@@ -2570,6 +2610,8 @@ function splitStacked(doc: Doc, parts: SlideParts, rank: StackRanks): { sel: Sel
         else if (it.kind === 'arrow') s.arrows.add(it.ids[0]);
         else s.shapes.add(it.ids[0]);
       }
+      // (a plain structure split up keeps its name and Hide on each piece: OleMark.plain)
+      if (mark && run.length !== members.length) parts.chemdraw.set(s, mark);
       out.push({ sel: run.length === members.length ? sel : s, rank: run[0].i });
       run = [];
     };

@@ -124,6 +124,31 @@ describe('F242: a whole column as the input range', () => {
 });
 
 describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none', () => {
+  it('suggests a single cell for each Goal Seek reference', () => {
+    const { ui } = setup(['Sheet1'], 0);
+    ui.goalSeekWindow();
+    const refs = refBoxes(open());
+    expect(refs).toHaveLength(2);
+    expect(refs.map((ref) => ref.placeholder)).toEqual([
+      'Select a cell, or type $A$1',
+      'Select a cell, or type $A$1',
+    ]);
+    ToolWindow.open?.close();
+  });
+
+  it('suggests a single cell for the Data Table input cells and Solver\'s objective, a range for its variable cells', () => {
+    const { ui, state } = setup(['Sheet1'], 0);
+    state.sel = { r1: 0, c1: 0, r2: 4, c2: 1 };
+    ui.dataTableWindow();
+    expect(refBoxes(open()).map((ref) => ref.placeholder)).toEqual(['Select a cell, or type $A$1', 'Select a cell, or type $A$1']);
+    ToolWindow.open?.close();
+    ui.solverWindow();
+    const [objective, vars] = refBoxes(open());
+    expect(objective.placeholder).toBe('Select a cell, or type $A$1');
+    expect(vars.placeholder).toBe('Select cells, or type $A$1:$B$9');
+    ToolWindow.open?.close();
+  });
+
   function goalSeekOn(ui: SheetAnalysis, state: { sel: { r1: number; c1: number; r2: number; c2: number } }) {
     state.sel = { r1: 1, c1: 0, r2: 1, c2: 0 };
     ui.goalSeekWindow();
@@ -300,7 +325,7 @@ describe('F243: Goal Seek and Solver take one undo step, and Cancel leaves none'
     button(results, 'Cancel').click();
     expect(wb.sheets[0].value(0, 0)).toBe(1);
     // the model is kept (one step); nothing else
-    expect(wb.undoLabel).toBe('Solver model');
+    expect(wb.undoLabel).toBe('Solver Model');
     wb.undo();
     expect(wb.canUndo()).toBe(false);
   });
@@ -380,6 +405,32 @@ describe('F1014: the Constraint box follows the Relation of the constraint picke
     expect(rel.value).toBe('<=');
     expect(rhs.value).toBe('5');
     expect(rhs.disabled).toBe(false);
+  });
+});
+
+describe('Solver: cells picked while the Constraint box is greyed go nowhere', () => {
+  it('leaves Set Objective and the other boxes as they were', () => {
+    const { ui } = setup(['Sheet1'], 3);
+    ui.solverWindow();
+    const d = open();
+    const [objective, vars, lhs, rhs] = refBoxes(d);
+    objective.value = '$B$1'; vars.value = '$A$1';
+    const rel = [...d.querySelectorAll('select')].find((s) => [...s.options].some((o) => o.value === 'int'))!;
+    const list = d.querySelector<HTMLSelectElement>('select.tool-list')!;
+    lhs.value = '$A$1'; rel.value = 'int'; rel.dispatchEvent(new Event('change'));
+    button(d, 'Add').click();
+    // the Constraint box had the focus last; picking the int constraint in the list greys it
+    rel.value = '<='; rel.dispatchEvent(new Event('change'));
+    rhs.focus();
+    expect(document.activeElement).toBe(rhs);
+    list.selectedIndex = 0; list.dispatchEvent(new Event('change'));
+    expect(rhs.disabled).toBe(true);
+    ToolWindow.open!.picked({ r1: 2, c1: 2, r2: 2, c2: 2 }, null);
+    expect(objective.value).toBe('$B$1');
+    expect(vars.value).toBe('$A$1');
+    expect(lhs.value).toBe('$A$1');
+    expect(rhs.value).toBe('');
+    ToolWindow.open!.close();
   });
 });
 

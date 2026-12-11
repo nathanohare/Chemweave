@@ -8,6 +8,7 @@ import { writeCfb } from '../src/io/cfb';
 import { makeDoc, sprm, type TestStyle } from './doc-binary-maker';
 import { hyperlinkOf, isDoc, readDoc } from '../src/io/doc-binary';
 import * as rt from '../src/richtext';
+import { listMarkers } from '../src/text/paragraphs';
 
 describe('.doc (Word 97-2003)', () => {
   it('opens the text with its formatting and headings', () => {
@@ -85,5 +86,79 @@ describe('.doc (Word 97-2003)', () => {
 
   it('says so when a file is not a Word document', () => {
     expect(() => readDoc(writeCfb([['Workbook', new Uint8Array(600)]]))).toThrow(/Word 97-2003/);
+  });
+});
+
+describe('Line breaks in .doc files (#765)', () => {
+  it('opens a line break (0x0B) as the next line of its paragraph, not a space', () => {
+    // [MS-DOC] 2.4.1: 0x000B is a line break in the text
+    const at = 'Synthesis of\x0bbenzoic acid\r'.length + 'Stir\x0bovernight.'.length;
+    const { doc } = readDoc(makeDoc([
+      { text: 'Synthesis of\x0bbenzoic acid\r', istd: 1 },
+      { text: 'Stir\x0bovernight.\x02\r' },
+    ], [{ at, text: 'Dry\x0bsolvent.' }]));
+    expect(rt.plainText(doc.runs)).toBe('Synthesis of\nbenzoic acid\nStir\novernight.￼');
+    expect(doc.paras.map((p) => [p.style ?? '', !!p.soft])).toEqual([['Heading1', false], ['Heading1', true], ['', false], ['', true]]);
+    const note = Object.values(doc.objects).find((o) => o.kind === 'note');
+    expect(note?.kind === 'note' && rt.plainText(note.runs)).toBe('Dry\nsolvent.');
+    expect(note?.kind === 'note' && note.paras?.[1]).toEqual({ soft: true });
+  });
+
+  it('keeps a line break in a table cell as a line of the cell', () => {
+    const inTable = sprm(0x2416, 1);
+    const rowEnd = [...sprm(0x2416, 1), ...sprm(0x2417, 1), ...sprm(0xd608, 8, 0, 2, 0, 0, 0x08, 0x07, 0x10, 0x0e)];
+    const { doc } = readDoc(makeDoc([
+      { text: 'Entry\x0bnumber\x07', pap: inTable }, { text: 'Yield\x07', pap: inTable }, { text: '\x07', pap: rowEnd },
+    ]));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table');
+    const cell = tb?.kind === 'table' ? tb.table.rows[0][0] : undefined;
+    expect(cell && rt.plainText(cell.runs)).toBe('Entry\nnumber');
+    expect(cell?.paras?.[1]).toEqual({ soft: true });
+  });
+});
+
+describe('.doc lists from a paragraph style, and in table cells', () => {
+  // [MS-DOC] 2.6.2: sprmPIlfo (0x460B) names the list override, sprmPIlvl (0x260A) the level; in a
+  // paragraph style's UpxPapx they put the style's paragraphs in that list (List Number, a numbered heading)
+  const styles: TestStyle[] = [{ sti: 0 }, { sti: 1, base: 0, papx: sprm(0x460b, 1, 0) }, { sti: 49, base: 0, papx: sprm(0x460b, 1, 0) }];
+
+  it('numbers the paragraphs of a style that is in a list (numbered headings, List Number)', () => {
+    const { doc } = readDoc(makeDoc([
+      { text: 'Introduction\r', istd: 1 },
+      { text: 'Text.\r', istd: 0 },
+      { text: 'Methods\r', istd: 1 },
+      { text: 'Plain\r', istd: 2, pap: sprm(0x460b, 0, 0) },
+    ], [], styles, {}, [{ nfc: 0 }]));
+    expect(doc.paras.map((p) => [p.style ?? '', p.list ?? ''])).toEqual([['Heading1', 'number'], ['', ''], ['Heading1', 'number'], ['', '']]);
+  });
+
+  it('numbers list paragraphs in table cells', () => {
+    const inTable = [...sprm(0x2416, 1), ...sprm(0x460b, 1, 0)];
+    const rowEnd = [...sprm(0x2416, 1), ...sprm(0x2417, 1), ...sprm(0xd608, 8, 0, 2, 0, 0, 0x08, 0x07, 0x10, 0x0e)];
+    const { doc } = readDoc(makeDoc([
+      { text: 'Dry\r', pap: inTable }, { text: 'Filter\x07', pap: inTable }, { text: 'Yield\x07', pap: sprm(0x2416, 1) }, { text: '\x07', pap: rowEnd },
+    ], [], undefined, {}, [{ nfc: 0 }]));
+    const tb = Object.values(doc.objects).find((o) => o.kind === 'table');
+    const cell = tb?.kind === 'table' ? tb.table.rows[0][0] : undefined;
+    expect(cell && rt.plainText(cell.runs)).toBe('Dry\nFilter');
+    expect(cell?.paras?.map((p) => p.list)).toEqual(['number', 'number']);
+    expect(tb?.kind === 'table' && tb.table.rows[0][1].paras?.[0]?.list).toBeUndefined();
+  });
+});
+
+describe('.doc list overrides that start levels again (batch #991)', () => {
+  // [MS-DOC] 2.9.131 LFO and 2.9.133 LFOLVL: a list override starts a level again (from iStartAt)
+  // only where its LFOLVL for that level has fStartAt; its other levels count on with the list's
+  // other paragraphs, whichever override they name (2.6.2 sprmPIlfo, sprmPIlvl)
+  it('counts on at a level the override doesn\'t start again, and starts again only the level it does', () => {
+    const item = (ilfo: number, level: number) => [...sprm(0x460b, ilfo, 0), ...sprm(0x260a, level)];
+    const { doc } = readDoc(makeDoc([
+      { text: 'One\r', pap: item(1, 0) },
+      { text: 'Two\r', pap: item(1, 0) },
+      { text: 'Three\r', pap: item(2, 0) },
+      { text: 'Sub\r', pap: item(2, 1) },
+    ], [], undefined, {}, [{ nfc: 0 }], [{ lsid: 1, starts: [{ ilvl: 1, start: 4 }] }]));
+    expect(listMarkers(doc.paras).slice(0, 3)).toEqual(['1.', '2.', '3.']);
+    expect(doc.paras[3].startAt).toBe(4);
   });
 });

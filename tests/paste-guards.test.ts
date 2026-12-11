@@ -30,6 +30,7 @@ describe('paste and 3-D Model keep to their drawing and say what the engine said
   it('a SMILES-like paste while the engine loads becomes text at once instead of waiting', () => {
     const b = body('pasteText');
     expect(b).toMatch(/if \(chem\.ready\) \{ if \(await pasteChemistry\(text, true\)\) return; \}/);
-    expect(b).toContain('Pasted as text: the chemistry engine is still loading.');
+    // (why the engine can't read it: still loading, or its own words once it has failed, engineDownText)
+    expect(b).toContain("flash(`Pasted as text. ${engineDownText(' paste again in a moment to get a structure')}`, 6000)");
   });
 });

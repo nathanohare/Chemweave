@@ -14,6 +14,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { HAMMETT } from '../kb/hammett';
 import { attachCodesFor, attachName } from './attach-codes';
+import { joinV3000 } from './engine-guard';
 
 export type RingPlace = 'ipso' | 'ortho' | 'meta' | 'para';
 
@@ -52,9 +53,17 @@ function graphOf(mol: any): Graph {
 
 const zOf = (g: Graph, a: number): number => g.atoms[a].z ?? g.defaults.atom.z ?? 6;
 
-/** Atom map numbers of a molecule (from its molfile's atom-atom mapping column). */
+/**
+ * Atom map numbers of a molecule, from its molfile (BIOVIA CTfile Formats): V2000's atom-atom
+ * mapping column, or past 999 atoms, where the engine writes V3000, each atom line's aamap field.
+ */
 function atomMaps(mol: any): number[] {
   const lines: string[] = mol.get_molblock().split(/\r?\n/);
+  if (lines[3]?.includes('V3000')) {
+    const body = joinV3000(lines).filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7).trim());
+    const a0 = body.indexOf('BEGIN ATOM'), a1 = body.indexOf('END ATOM');
+    return a0 < 0 || a1 < a0 ? [] : body.slice(a0 + 1, a1).map((t) => parseInt(t.split(/\s+/)[5], 10) || 0);
+  }
   const n = parseInt(lines[3].slice(0, 3), 10);
   return Array.from({ length: n }, (_, i) => parseInt(lines[4 + i].slice(60, 63), 10) || 0);
 }
@@ -141,6 +150,9 @@ function fromCore(RDKit: any, input: string, core: string): HammettResult {
     const coreExt = JSON.parse(cm.get_json()).molecules[0].extensions?.find((e: any) => e.name === 'rdkitRepresentation');
     const coreArom = new Set<number>(coreExt?.aromaticAtoms ?? []);
     if (!ring.every((a) => coreArom.has(a))) return { error: 'The * positions must be on an aromatic (benzene) ring of the core: Hammett constants are for groups on one' };
+    // (a benzene ring, all six atoms carbon, as for an attachment point: a pyridine or other
+    // heteroaromatic ring has constants of its own)
+    if (!ring.every((a) => zOf(cg, a) === 6)) return { error: 'The * positions must be on a benzene ring of the core (six carbons): Hammett constants are for groups on one, not on a pyridine or other ring with a heteroatom' };
     let centre = maps.findIndex((m) => m === 1);
     if (centre < 0) {
       const bearing = ring.filter((a) => cg.nb[a].some((b) => !ring.includes(b) && zOf(cg, b) !== 0 && !cg.rings.some((r) => r.includes(a) && r.includes(b))));
@@ -234,7 +246,17 @@ function groupAt(RDKit: any, g: Graph, t: number, s: number, stop: Set<number>, 
   const fm = readMol(RDKit, subJson(g, frag, [{ atom: { z: 0, impHs: 0 }, bondTo: s, bo: bond?.bo ?? 1 }]));
   const smiles: string = fm ? fm.get_smiles() : '';
   fm?.delete();
-  return { row: table.get(smiles) ?? table.get(smiles.replace(/[/\\]/g, '')) ?? -1, smiles };
+  const row = table.get(smiles) ?? table.get(smiles.replace(/[/\\]/g, ''));
+  if (row !== undefined || !smiles.includes('@')) return { row: row ?? -1, smiles };
+  // the table's groups have no atom stereo: a drawn [C@H](C)O is CH(OH)Me, written again without it
+  return { row: table.get(withoutAtomStereo(RDKit, smiles)) ?? -1, smiles };
+}
+
+/** A SMILES written again without its @/@@ marks (and E/Z marks), canonical; '' when it can't be read. */
+function withoutAtomStereo(RDKit: any, smiles: string): string {
+  const m = readMol(RDKit, smiles.replace(/@+/g, '').replace(/[/\\]/g, ''));
+  if (!m) return '';
+  try { return m.get_smiles(); } finally { m.delete(); }
 }
 
 /** Isotope numbers of a molecule's atoms (from its molfile, or SMILES [2*]). */

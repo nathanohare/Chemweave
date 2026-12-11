@@ -9,7 +9,7 @@
 // rings such as norbornane) keep their drawn shape, resized.
 
 import { Vec, add, sub, mul, dist, dot, cross, angleOf, fromAngle, normAngle, distToSegment, DEG } from '../geom';
-import { Doc, isWedge, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
+import { Doc, isWedge, outsideValence, turnedOverWedge, type Bond, type BondDisplay, type StereoLabel } from '../model';
 import { hasAttachDiamond } from '../render/atom-marks';
 import { fullStyle } from '../render/highlight';
 import { bondWidths, labelBold } from '../style';
@@ -17,7 +17,8 @@ import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
-import { bondLength } from './chemgeom';
+import { bondLength, lonePairBent } from './chemgeom';
+import { SYMBOLS } from './elements';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
 export interface CleanAtom {
@@ -27,6 +28,8 @@ export interface CleanAtom {
   keepOrder?: boolean;
   /** Drawn with a label (N, OH, CO2Me…), so it needs more room. */
   labelled?: boolean;
+  /** Bent though it has two double bonds: a lone pair takes the third place (VSEPR: the S of SO2). */
+  bent?: boolean;
 }
 /** The two atoms (indexes into the atom list) and the bond order. */
 export type CleanBond = [number, number, number];
@@ -47,6 +50,7 @@ export function cleanUpVariants(atoms: CleanAtom[], bonds: CleanBond[], L: numbe
   const orig = atoms.map((a) => ({ x: a.x, y: a.y }));
   if (n === 1) return [orig];
   const g = new Graph(n, bonds);
+  g.bent = atoms.map((a) => !!a.bent);
   const keep = atoms.map((a) => !!a.keepOrder);
   const labelled = atoms.map((a) => !!a.labelled);
   const per = g.components().map((comp) => ({ comp, ways: layoutComponent(g, orig, keep, labelled, comp, L, seeds.filter((s) => s.length === n)) }));
@@ -102,7 +106,18 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   }
   // (an H-Dot or H-Dash shows its atom's configuration too)
   for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
-  const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label }; });
+  // (an atom with two double bonds and a lone pair left over is bent, as VSEPR has it: the S of SO2
+  // and the Se of SeO2, while the C of CO2 and an allene's middle carbon stay straight; #797, from #195)
+  const bent = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    // (a label that is just the element's symbol, a styled S or one read from a file, is still the
+    // element; a group label, Ph or CO2Me, is not one atom)
+    if (a.label && a.label.trim() !== SYMBOLS[a.z]) return false;
+    const orders = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!.order);
+    if (orders.length !== 2 || orders[0] !== 2 || orders[1] !== 2) return false;
+    return lonePairBent(a.z, a.charge ?? 0);
+  };
+  const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label, bent: bent(id) }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)
   const L = bondLength(doc, doc.atoms.get(ids[0]));
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
@@ -482,9 +497,17 @@ function sameLook(a: { kind: string; p: Vec }[], b: { kind: string; p: Vec }[], 
  * bonds whose wedges turn over, or null when a double bond in a ring of eight or more atoms (which
  * can be cis or trans) would turn the other way round.
  */
-function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
+export function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots: [number, 'dot' | 'dash'][] = []): [number, BondDisplay][] | null {
   const index = new Map(ids.map((id, i) => [id, i]));
+  // every bond, a dative one too, joins the drawing: a chelate ring closed by N→M or O→M is a ring
   const nbr = ids.map((id) => (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined));
+  // the neighbours a centre's wedges are read against: all of them, unless a dative, hydrogen or
+  // partial bond takes it past the four a stereocentre has (a pentacoordinate silicon with N→Si),
+  // when those are left out (a coordinated amine's N→M is one of its four)
+  const around = ids.map((id, i) => {
+    if (nbr[i].length <= 4) return nbr[i];
+    return (doc.adj.get(id) ?? []).map((bid) => { const b = doc.bonds.get(bid)!; return outsideValence(b) ? undefined : index.get(b.a1 === id ? b.a2 : b.a1); }).filter((j): j is number => j !== undefined);
+  });
   const sideOf = (from: number, to: number) => {
     const seen = new Set([from, to]);
     const out = [to];
@@ -557,7 +580,7 @@ function keepStereo(doc: Doc, ids: number[], before: Vec[], after: Vec[], hDots:
     const c = index.get(id)!;
     const wedges = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => index.has(b.a1 === id ? b.a2 : b.a1) && wedgeZ(doc, b, id) !== 0);
     if (!wedges.length) continue;
-    const was = handedness(doc, id, c, nbr[c], ids, before), now = handedness(doc, id, c, nbr[c], ids, after);
+    const was = handedness(doc, id, c, around[c], ids, before), now = handedness(doc, id, c, around[c], ids, after);
     if (!was || !now || was === now) continue;
     // (every bond counted for its handedness is turned, a ring's plain bold or hashed one too)
     for (const b of wedges) out.push([b.id, turnedDisplay(b.display)]);
@@ -634,6 +657,8 @@ function handedness(doc: Doc, id: number, c: number, around: number[], ids: numb
 
 class Graph {
   nbr: number[][];
+  /** Atoms with two double bonds and a lone pair, drawn bent (CleanAtom.bent). */
+  bent: boolean[] = [];
   private orders = new Map<string, number>();
   constructor(public n: number, bonds: CleanBond[]) {
     this.nbr = Array.from({ length: n }, () => []);
@@ -939,11 +964,11 @@ function closestPair(g: Graph, pos: Map<number, Vec>): number {
 
 // ------------------------------------------------------------------ the whole structure
 
-/** Is the atom straight (a triple bond, or two double bonds)? */
+/** Is the atom straight (a triple bond, or two double bonds with no lone pair: CO2 and allene, not SO2)? */
 function linear(g: Graph, a: number): boolean {
   if (g.nbr[a].length !== 2) return false;
   const [p, q] = g.nbr[a].map((b) => g.order(a, b));
-  return p === 3 || q === 3 || (p === 2 && q === 2);
+  return p === 3 || q === 3 || (p === 2 && q === 2 && !g.bent[a]);
 }
 
 /** Ways of laying out one structure, best first (more than one only when a ring system was untangled). */
@@ -1218,7 +1243,7 @@ function crowding(g: Graph, pos: Map<number, Vec>, ids: number[], labelled: bool
     const d = dist(p, q);
     if (d < near && !g.nbr[ids[i]].includes(ids[j])) found.push({ i, j, add: near - d, pair: [ids[i], ids[j]] });
   };
-  if (!indexable) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) tryAtoms(i, j);
+  if (!indexable) for (let i = 0; i < ids.length; i++) { const p = pos.get(ids[i])!; for (let j = i + 1; j < ids.length; j++) tryAtoms(i, j, p); }
   else ids.forEach((id, i) => {
     const [x, y] = cellOf(pos.get(id)!);
     const k = x + ',' + y;

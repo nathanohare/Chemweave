@@ -172,7 +172,7 @@ export function extensionOf(name: string): string {
  * Ask for a file and read its bytes. `extensions` lists what may be picked (the first group
  * named `label` holds them all, for "any file this can open"). Null when the user cancels.
  */
-export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef } | null> {
+export async function openBytesDialog(label: string, types: FileType[], extra: string[] = [], pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null } | null> {
   const exts = [...new Set([...types.map((t) => t.extension), ...extra])];
   if (desktop) {
     const path = await pickPath([{ name: label, extensions: exts }, ...types.map((t) => ({ name: t.description, extensions: [t.extension] }))]);
@@ -184,7 +184,8 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
       const accept: Record<string, string[]> = { 'application/octet-stream': exts.map((e) => '.' + e) };
       const [handle] = await pw.showOpenFilePicker({ types: [{ description: label, accept }] });
       const file = await handle.getFile();
-      return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'handle', handle } };
+      // (the stamp of the same snapshot of the file as the bytes)
+      return { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), ref: { kind: 'handle', handle }, stamp: { modified: file.lastModified, size: file.size } };
     } catch (e) {
       if (isAbort(e)) return null;
       throw e;
@@ -199,10 +200,13 @@ export async function openBytesDialog(label: string, types: FileType[], extra: s
  * window), with that place as its ref so Save writes back to it. Files with an extension in
  * `pathOnly` are opened by where they are and not read here (an SI project file, which can be large).
  */
-export async function readOpenedPath(path: string, pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef }> {
+export async function readOpenedPath(path: string, pathOnly: readonly string[] = []): Promise<{ name: string; bytes: Uint8Array; ref: FileRef; stamp?: FileStamp | null }> {
   if (pathOnly.includes(extensionOf(path))) return { name: baseName(path), bytes: new Uint8Array(0), ref: { kind: 'path', path } };
+  // stamped before it is read: a file another program writes just after the read then has a newer
+  // stamp than this, so the next save asks instead of writing over that change
+  const stamp = await stampOf({ kind: 'path', path });
   const buf = await invoke<ArrayBuffer>('read_binary_file', { path });
-  return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path } };
+  return { name: baseName(path), bytes: new Uint8Array(buf), ref: { kind: 'path', path }, stamp };
 }
 
 /**
@@ -268,13 +272,21 @@ export function savedPath(path: string, types: { extension: string }[]): string 
 export async function saveFileDialog(suggestedName: string, type: FileType | FileType[]): Promise<{ name: string; ref: FileRef } | null> {
   const types = Array.isArray(type) ? type : [type];
   if (desktop) {
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const path = await save({ defaultPath: suggestedName, filters: types.map((t) => ({ name: t.description, extensions: [t.extension] })) });
-    if (!path) return null;
-    // some systems leave off the extension when the user types a bare name (a dot inside the
-    // name, "Compound 1.5", is not an extension: only the offered types' are; review F575)
-    const full = savedPath(path, types);
-    return { name: baseName(full), ref: { kind: 'path', path: full } };
+    const { save, ask } = await import('@tauri-apps/plugin-dialog');
+    let start = suggestedName;
+    for (;;) {
+      const path = await save({ defaultPath: start, filters: types.map((t) => ({ name: t.description, extensions: [t.extension] })) });
+      if (!path) return null;
+      // some systems leave off the extension when the user types a bare name (a dot inside the
+      // name, "Compound 1.5", is not an extension: only the offered types' are; review F575)
+      const full = savedPath(path, types);
+      // the window asked about the name typed, not the one with the extension added: a file of
+      // that name is asked about here, as the window would have (No asks for a name again). The
+      // system's own question: window.confirm does not wait for an answer in the desktop app
+      if (full !== path && await stampOf({ kind: 'path', path: full })
+        && !(await ask(`${baseName(full)} already exists. Do you want to replace it?`, { title: 'Confirm Save As', kind: 'warning', okLabel: 'Yes', cancelLabel: 'No' }))) { start = full; continue; }
+      return { name: baseName(full), ref: { kind: 'path', path: full } };
+    }
   }
   if (pw.showSaveFilePicker) {
     try {
@@ -338,6 +350,18 @@ export async function stampOf(ref: FileRef): Promise<FileStamp | null> {
   return null;
 }
 
+/**
+ * A file read with `read` (a dropped file's own reader, say), with its stamp taken first when it
+ * has a place on disk (`path`): a file another program writes just after the read then has a newer
+ * stamp than this, so the next save asks instead of writing over that change. A stamp that can't
+ * be taken is null (the file is then not checked at a save), never one taken after the read.
+ */
+export async function readStamped(path: string | undefined, read: () => Promise<Uint8Array>): Promise<{ bytes: Uint8Array; stamp?: FileStamp | null }> {
+  const stamp = path ? await stampOf({ kind: 'path', path }) : undefined;
+  const bytes = await read();
+  return stamp === undefined ? { bytes } : { bytes, stamp };
+}
+
 /** What a file holds on disk now (null when it can't be read). */
 export async function readRef(ref: FileRef): Promise<Uint8Array | null> {
   try {
@@ -357,18 +381,26 @@ export function canSaveInPlace(ref: FileRef): boolean {
   return ref.kind !== 'none';
 }
 
+import { holdSaveQuestion } from './save-question';
+export { saveQuestionOpen, holdSaveQuestion } from './save-question';
+
 /** Before closing or replacing a drawing with unsaved changes: save them, throw them away, or stop. */
 export async function askSaveChanges(name: string): Promise<'save' | 'discard' | 'cancel'> {
-  if (desktop) {
-    const { message } = await import('@tauri-apps/plugin-dialog');
-    const r = await message(`Save changes to ${name} before closing it?`, {
-      title: 'Chemweave',
-      kind: 'warning',
-      buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
-    });
-    return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+  const release = holdSaveQuestion();
+  try {
+    if (desktop) {
+      const { message } = await import('@tauri-apps/plugin-dialog');
+      const r = await message(`Save changes to ${name} before closing it?`, {
+        title: 'Chemweave',
+        kind: 'warning',
+        buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
+      });
+      return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+    }
+    return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
+  } finally {
+    release();
   }
-  return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
 }
 
 /** Show an error in the system's style. */

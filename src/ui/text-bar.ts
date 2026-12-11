@@ -35,7 +35,7 @@ const SYMBOL_NAMES: Record<string, string> = {
 /** How the text the bar works on looks now. */
 export interface TextBarState {
   style: rt.RunStyle;
-  align: Justify;
+  align?: Justify;
   list?: 'bullet' | 'number';
   /** Line spacing (1 = single). */
   line: number;
@@ -143,6 +143,8 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
     b.title = title;
     b.setAttribute('aria-label', title);
     b.setAttribute('aria-pressed', 'false');
+    // (these two open a panel of their own: a ribbon group dropped down around them stays down)
+    if (id === 'spacing' || id === 'symbols') b.setAttribute('aria-haspopup', 'dialog');
     // keep the caret in the text while clicking
     b.addEventListener('mousedown', (e) => e.preventDefault());
     b.addEventListener('click', () => { on(); after(); });
@@ -199,8 +201,34 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
       open.style.left = `${Math.max(4, Math.min(r.left, innerWidth - open.offsetWidth - 4))}px`;
       open.style.top = `${r.bottom + 2}px`;
     }
+    if (rib && !open.hidden) watchCover();
     ops.resized?.();
   };
+  // a drop-down whose button goes out of view (another ribbon tab, the File page) or under a window
+  // closes with it, so it neither stays over them nor takes the Esc meant for the window
+  const isModal = (x: Element) => { try { return x.matches(':modal'); } catch { return true; } };
+  const covered = (): boolean => {
+    const id = !symbols.hidden ? 'symbols' : !spacing.hidden ? 'spacing' : null;
+    const b = id ? buttons.get(id) : undefined;
+    return !b?.isConnected || !!b.closest('[hidden], [inert]') || [...d.querySelectorAll('dialog[open]')].some(isModal);
+  };
+  let cover: MutationObserver | null = null;
+  const shutPanels = () => {
+    cover?.disconnect();
+    cover = null;
+    symbols.hidden = spacing.hidden = true;
+    refresh();
+  };
+  function watchCover(): void {
+    if (cover || typeof MutationObserver === 'undefined') return;
+    // (only changes on a button's ribbon or around it, or a window opening, are looked at)
+    cover = new MutationObserver((records) => {
+      if (symbols.hidden && spacing.hidden) { cover?.disconnect(); cover = null; return; }
+      const mine = [...buttons.values()];
+      if (records.some((r) => r.target instanceof HTMLDialogElement || mine.some((b) => r.target.contains(b))) && covered()) shutPanels();
+    });
+    cover.observe(d.documentElement, { subtree: true, attributes: true, attributeFilter: ['hidden', 'inert', 'open'] });
+  }
 
   // the Font group's controls, in the order and with the pictures every mode has (font-group.ts, G5-26):
   // Font, Size, A⁺, A⁻, Clear Formatting; then B, I, U, abc, x₂, x², C₉H₈, Text Color; then (R)
@@ -336,13 +364,24 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   if (rib) {
     // drop-downs over the window, which a click anywhere else closes; clicks in them keep the text open
     for (const p of [symbols, spacing]) { p.classList.add('cb-pop'); p.dataset.keepsTyping = ''; d.body.append(p); }
-    d.addEventListener('mousedown', (e) => {
+    // (pointerdown: a touch or a pen too, not only the mouse)
+    d.addEventListener('pointerdown', (e) => {
       const at = e.target as Node;
       let shut = false;
       for (const [p, id] of [[symbols, 'symbols'], [spacing, 'spacing']] as const) {
         if (!p.hidden && !p.contains(at) && !buttons.get(id)!.contains(at)) { p.hidden = true; shut = true; }
       }
       if (shut) refresh();
+    }, true);
+    // Esc closes an open drop-down first, as a drop-down list takes Esc before what is under it
+    // (one whose button is out of view or under a window closes, and the Esc goes on to what is on top)
+    d.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || (symbols.hidden && spacing.hidden)) return;
+      const under = covered() || !!(e.target as Element | null)?.closest?.('dialog');
+      shutPanels();
+      if (under) return;
+      e.preventDefault();
+      e.stopPropagation();
     }, true);
   } else bar.append(symbols, spacing);
   return finish();
@@ -384,6 +423,6 @@ export function buildTextBar(bar: HTMLElement, ops: TextBarOps, opts: TextBarOpt
   }
   function finish(): TextBar {
     refresh();
-    return { refresh, closePanels: () => { symbols.hidden = true; spacing.hidden = true; refresh(); } };
+    return { refresh, closePanels: shutPanels };
   }
 }

@@ -19,8 +19,9 @@
 // matters). When those can't tell the two groups of an end apart, no label is given. Rules 3 to 5
 // (double-bond geometry and stereo descriptors inside the groups) are not applied.
 
-import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
-import { v2000Lines } from './engine-guard';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens } from './elements';
+import { mostCommonIsotope } from '../si/isotope-masses';
+import { inRing, joinV3000, v2000Lines } from './engine-guard';
 
 export type AxialLabel = 'Ra' | 'Sa';
 
@@ -30,9 +31,44 @@ interface MBond { a: number; b: number; order: number; stereo: number }
 
 export interface Mol { atoms: MAtom[]; bonds: MBond[]; nbrs: Nb[][] }
 
-/** Reads the atoms, bonds, charges and isotopes of a V2000 molfile. */
+/**
+ * The atoms and bonds of a V3000 molfile (BIOVIA CTfile Formats, V3000 atom and bond blocks): CHG=
+ * and MASS= on atoms, and a bond's CFG= read as the V2000 stereo numbers (1 up, 3 down as 6, 2 either
+ * as 4 on a single bond and 3 on a double). Atoms are numbered by their IDs, which needn't run
+ * without gaps. Null when unreadable.
+ */
+function readV3000Mol(lines: string[]): { atoms: MAtom[]; bonds: MBond[] } | null {
+  const body = joinV3000(lines).filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7).trim());
+  const a0 = body.indexOf('BEGIN ATOM'), a1 = body.indexOf('END ATOM');
+  const b0 = body.indexOf('BEGIN BOND'), b1 = body.indexOf('END BOND');
+  if (a0 < 0 || a1 < a0 || (b0 >= 0) !== (b1 > b0)) return null;
+  const key = (w: string[], k: string) => { const f = w.find((t) => t.startsWith(`${k}=`)); return f ? parseInt(f.slice(k.length + 1), 10) || 0 : 0; };
+  const ids = new Map<string, number>();
+  const atoms: MAtom[] = [];
+  for (const t of body.slice(a0 + 1, a1)) {
+    const w = t.split(/\s+/);
+    const sym = (w[1] ?? '').replace(/^"|"$/g, '');
+    if (ids.has(w[0])) return null;
+    ids.set(w[0], atoms.length);
+    atoms.push({ z: sym === '*' || sym === 'R' || sym === 'A' ? 0 : elementNumber(sym) ?? 0, x: parseFloat(w[2]), y: parseFloat(w[3]), charge: key(w, 'CHG'), iso: key(w, 'MASS') || (sym === 'D' ? 2 : sym === 'T' ? 3 : 0), h: 0 });
+  }
+  const bonds: MBond[] = [];
+  for (const t of b0 >= 0 ? body.slice(b0 + 1, b1) : []) {
+    const w = t.split(/\s+/);
+    const a = ids.get(w[2]), b = ids.get(w[3]), order = parseInt(w[1], 10), cfg = key(w, 'CFG');
+    if (a === undefined || b === undefined) return null;
+    bonds.push({ a, b, order, stereo: cfg === 1 ? 1 : cfg === 3 ? 6 : cfg === 2 ? (order === 2 ? 3 : 4) : 0 });
+  }
+  return atoms.every((a) => Number.isFinite(a.x) && Number.isFinite(a.y)) ? { atoms, bonds } : null;
+}
+
+/** Reads the atoms, bonds, charges and isotopes of a V2000 or V3000 molfile. */
 export function readMol(molblock: string): Mol | null {
   const lines = molblock.split(/\r?\n/);
+  if (lines[3]?.includes('V3000')) {
+    const v3 = readV3000Mol(lines);
+    return v3 ? finish(v3.atoms, v3.bonds) : null;
+  }
   // (only the atom and bond lines the file has, however many its counts line claims)
   const table = v2000Lines(lines);
   if (!table) return null;
@@ -58,6 +94,11 @@ export function readMol(molblock: string): Mol | null {
       if (m[1] === 'CHG') atoms[i].charge = v; else atoms[i].iso = v;
     }
   }
+  return finish(atoms, bonds);
+}
+
+/** The molecule from its atoms and bonds: aromatic rings marked, neighbors listed and hydrogens counted. */
+function finish(atoms: MAtom[], bonds: MBond[]): Mol | null {
   if (bonds.some((b) => !atoms[b.a] || !atoms[b.b])) return null;
   markAromatic(atoms, bonds);
   const nbrs: Nb[][] = atoms.map(() => []);
@@ -95,12 +136,20 @@ function markAromatic(atoms: MAtom[], bonds: MBond[]): void {
   };
   for (let i = 0; i < atoms.length; i++) if (nb[i].length >= 2) walk([i], []);
   const ringAtoms = rings.map((r) => new Set(r.flatMap((bi) => [bonds[bi].a, bonds[bi].b])));
+  // (atoms joined through rings of any size are one ring system: naphthalene's two rings, and
+  // biphenylene's two benzene rings, fused through a four-membered ring. A double bond may run from
+  // one ring of a system to another, but not out to a six-membered ring of another system, as in a
+  // quinoid ring with two cyclohexylidene groups, which is no aromatic ring)
+  const system = atoms.map((_, k) => k);
+  const root = (a: number): number => { while (system[a] !== a) a = system[a] = system[system[a]]; return a; };
+  const cyclic = inRing(atoms.length, bonds.map((b) => [b.a, b.b] as [number, number]));
+  bonds.forEach((b, i) => { if (cyclic[i]) system[root(b.a)] = root(b.b); });
   ringAtoms.forEach((s) => s.forEach((a) => inSixRing.add(a)));
   rings.forEach((r, k) => {
     const ok = [...ringAtoms[k]].every((a) => {
       if (r.some((bi) => bonds[bi].order === 4 && (bonds[bi].a === a || bonds[bi].b === a))) return true;
       const d = doubles(a);
-      return d.length === 1 && inSixRing.has(d[0].to) && r.every((bi) => bonds[bi].order !== 3);
+      return d.length === 1 && inSixRing.has(d[0].to) && root(d[0].to) === root(a) && r.every((bi) => bonds[bi].order !== 3);
     });
     if (ok) for (const bi of r) if (bonds[bi].order === 1 || bonds[bi].order === 2) bonds[bi].order = 4;
   });
@@ -110,31 +159,55 @@ function markAromatic(atoms: MAtom[], bonds: MBond[]): void {
 
 interface Node { z: number; mass: number; atom: number; from: number; path: number[]; dup: boolean }
 
+/**
+ * Standard atomic weights (IUPAC CIAAW, abridged to five figures) of elements met at stereo
+ * centres and axes. Rule 2 ranks an atom given no mass number by its element's atomic weight, so a
+ * lighter isotope (¹¹C, ¹H) ranks below the natural element and a heavier one (¹³C, ²H) above it
+ * (Hanson, Musacchio, Mayfield, Vainio, Yerin and Redkin, J. Chem. Inf. Model. 2018, 58, 1755).
+ */
+const ATOMIC_WEIGHT: Record<number, number> = {
+  1: 1.008, 3: 6.94, 5: 10.81, 6: 12.011, 7: 14.007, 8: 15.999, 9: 18.998, 11: 22.990, 12: 24.305,
+  13: 26.982, 14: 28.085, 15: 30.974, 16: 32.06, 17: 35.45, 19: 39.098, 32: 72.630, 33: 74.922,
+  34: 78.971, 35: 79.904, 50: 118.71, 51: 121.76, 52: 127.60, 53: 126.90,
+};
+
+/**
+ * An atom's mass for rule 2: its mass number when given, otherwise its element's atomic weight
+ * (for an element not in the list, the mass number of its most common isotope, which then only
+ * tells it from a heavier or lighter isotope of the same element).
+ */
+function massOf(z: number, iso: number): number {
+  if (iso) return iso;
+  return ATOMIC_WEIGHT[z] ?? mostCommonIsotope(SYMBOLS[z] ?? '')?.[0] ?? 0;
+}
+const H_MASS = ATOMIC_WEIGHT[1];
+
 /** Nodes looked at in one sphere at most; past this the groups count as the same. */
 const MAX_SPHERE = 4000;
 
 function children(m: Mol, n: Node): Node[] {
   if (n.dup || n.atom < 0) return [];
   const out: Node[] = [];
-  const dupOf = (atom: number): Node => ({ z: m.atoms[atom].z, mass: 0, atom, from: n.atom, path: n.path, dup: true });
-  let aromZ = 0, aromN = 0;
+  // (a duplicate atom ranks by its element's atomic weight, as an atom given no mass number does)
+  const dupOf = (atom: number): Node => ({ z: m.atoms[atom].z, mass: massOf(m.atoms[atom].z, 0), atom, from: n.atom, path: n.path, dup: true });
+  let aromZ = 0, aromN = 0, aromMass = 0;
   for (const nb of m.nbrs[n.atom]) {
-    if (nb.order === 4) { aromZ += m.atoms[nb.to].z; aromN++; }
+    if (nb.order === 4) { aromZ += m.atoms[nb.to].z; aromMass += massOf(m.atoms[nb.to].z, 0); aromN++; }
     const extra = nb.order === 2 ? 1 : nb.order === 3 ? 2 : 0;
     if (nb.to === n.from) {
       for (let k = 0; k < extra; k++) out.push(dupOf(nb.to));
       continue;
     }
     if (n.path.includes(nb.to)) out.push(dupOf(nb.to));
-    else out.push({ z: m.atoms[nb.to].z, mass: m.atoms[nb.to].iso, atom: nb.to, from: n.atom, path: [...n.path, nb.to], dup: false });
+    else out.push({ z: m.atoms[nb.to].z, mass: massOf(m.atoms[nb.to].z, m.atoms[nb.to].iso), atom: nb.to, from: n.atom, path: [...n.path, nb.to], dup: false });
     for (let k = 0; k < extra; k++) out.push(dupOf(nb.to));
   }
   // an aromatic atom with a double bond in every Kekulé structure: one duplicate, its atomic number averaged
   const a = m.atoms[n.atom];
   if (aromN >= 2 && (a.z === 6 || a.z === 5 || ((a.z === 7 || a.z === 15) && !a.h && a.charge >= 0))) {
-    out.push({ z: aromZ / aromN, mass: 0, atom: -1, from: n.atom, path: n.path, dup: true });
+    out.push({ z: aromZ / aromN, mass: aromMass / aromN, atom: -1, from: n.atom, path: n.path, dup: true });
   }
-  for (let k = 0; k < m.atoms[n.atom].h; k++) out.push({ z: 1, mass: 0, atom: -1, from: n.atom, path: n.path, dup: true });
+  for (let k = 0; k < m.atoms[n.atom].h; k++) out.push({ z: 1, mass: H_MASS, atom: -1, from: n.atom, path: n.path, dup: true });
   return out;
 }
 
@@ -144,7 +217,7 @@ const keyOf = (n: Node | undefined, rule: 1 | 2) => (n ? (rule === 1 ? n.z : n.m
  * What one ranking keeps while it works: each atom's branches put in order, comparisons already
  * made, and how many atoms it has looked at (past `MAX_WORK` the groups count as the same).
  */
-interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number }
+interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number; cut: number }
 /** Atoms one ranking looks at, at most, and how many comparisons may wait on each other. */
 const MAX_WORK = 20000, MAX_DEPTH = 12;
 /** A node's place in the digraph (the path to it); a duplicate atom or hydrogen has no branches of its own, so needs none. */
@@ -162,12 +235,15 @@ function orderedChildren(m: Mol, n: Node, rule: 1 | 2, r: Ranking): Node[] {
   if (kept) return kept;
   const ch = children(m, n);
   r.work += ch.length;
+  // (an order worked out with a comparison cut short, at the depth or work limit, isn't kept: asked
+  // again nearer the top, it is worked out in full, so ties don't depend on the order of the bonds)
+  const cutBefore = r.cut;
   // past the budget (a large polycycle) the branches keep their atomic-number order only
-  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? 0
+  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? (r.cut++, 0)
     : compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
   // rule 1 first, all the way down (P-92.1.4); mass number only once rule 1 is exhausted (P-92.3)
   ch.sort((p, q) => q.z - p.z || deeper(p, q));
-  if (at) r.ordered.set(key, ch);
+  if (at && r.cut === cutBefore) r.ordered.set(key, ch);
   return ch;
 }
 
@@ -183,7 +259,8 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
   const memo = `${rule}|${pa}|${pb}`;
   const kept = r.compared.get(memo);
   if (kept !== undefined) return kept;
-  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) return 0;
+  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) { r.cut++; return 0; }
+  const cutBefore = r.cut;
   r.depth++;
   let la = [a], lb = [b], out = 0;
   for (let sphere = 0; sphere < 60 && !out; sphere++) {
@@ -195,11 +272,14 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
     la = ca.flat();
     lb = cb.flat();
     if (!la.length && !lb.length) break;
-    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) break;
+    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) { if (!out) r.cut++; break; }
   }
   r.depth--;
-  r.compared.set(memo, out);
-  r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  // (kept only when nothing below it was cut short: see orderedChildren)
+  if (r.cut === cutBefore) {
+    r.compared.set(memo, out);
+    r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  }
   return out;
 }
 
@@ -209,10 +289,10 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
  */
 export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
   const node = (s: number): Node => (s < 0
-    ? { z: 1, mass: 0, atom: -1, from: root, path: [root], dup: true }
-    : { z: m.atoms[s].z, mass: m.atoms[s].iso, atom: s, from: root, path: [root, s], dup: false });
+    ? { z: 1, mass: H_MASS, atom: -1, from: root, path: [root], dup: true }
+    : { z: m.atoms[s].z, mass: massOf(m.atoms[s].z, m.atoms[s].iso), atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
-  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0 };
+  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0, cut: 0 };
   return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);
 }
 
@@ -231,6 +311,40 @@ interface End { atom: number; groups: [number, number] }
  * to it, or (for a biaryl's ring atoms, `viaGroup`) from it to one of its own substituents.
  * An allene's groups may be stereocentres with wedges of their own, so only the end's bonds count there.
  */
+/**
+ * A flat atom next to the axis end `end`: a carbon or nitrogen with a double bond (not a
+ * sulfoxide's S or a phosphine oxide's P, which are tetrahedral), or a neutral N, O, S or Se with
+ * a lone pair in a ring with another sp2 C or N than the end (pyrrole's N or NH, furan's O,
+ * thiophene's S, written Kekulé or aromatic). A dialkylamino N, or an open-chain ether O, beside
+ * the end is not flat: the bond from it turns freely.
+ */
+function flat(m: Mol, g: number, end: number): boolean {
+  const a = m.atoms[g];
+  if (sp2(m, g)) return true;
+  if (a.charge) return false;
+  // (an S, O or Se of a ring written with aromatic bonds still has two neighbours and a lone pair)
+  // (its H counted from aromatic bonds as 1½ each are not real: thiophene's S has none)
+  const valence = m.nbrs[g].length + (m.nbrs[g].some((x) => x.order === 4) ? 0 : a.h);
+  const lonePair = (a.z === 7 && valence === 3) || ((a.z === 8 || a.z === 16 || a.z === 34) && valence === 2);
+  return lonePair && m.nbrs[g].some((n) => n.to !== end && sp2(m, n.to) && ringBond(m, g, n.to, n.bond));
+}
+
+/** Whether the bond `bond` from `a` to `b` is in a ring: `b` reached from `a` without it. */
+function ringBond(m: Mol, a: number, b: number, bond: number): boolean {
+  const seen = new Set([a]);
+  const stack = [a];
+  while (stack.length) {
+    const x = stack.pop()!;
+    for (const n of m.nbrs[x]) {
+      if (n.bond === bond || seen.has(n.to)) continue;
+      if (n.to === b) return true;
+      seen.add(n.to);
+      stack.push(n.to);
+    }
+  }
+  return false;
+}
+
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
   if (g < 0) return 0;
   const sense = (b: MBond) => (b.stereo === 1 ? 1 : b.stereo === 6 ? -1 : 0);
@@ -238,7 +352,9 @@ function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
     const b = m.bonds[nb.bond];
     if (nb.to === g && b.a === end && sense(b)) return sense(b);
   }
-  if (!viaGroup) return 0;
+  // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
+  // a pyrrole-type N, furan O or thiophene S beside one): on a tetrahedral atom it is that atom's own stereocentre)
+  if (!viaGroup || !flat(m, g, end)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
     if (nb.to !== end && b.a === g && sense(b)) return sense(b);
@@ -343,6 +459,8 @@ function twoGroups(m: Mol, atom: number, not: number[]): [number, number] | null
 }
 
 const multiple = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 || n.order === 4);
+/** A carbon or nitrogen with a double or aromatic bond: flat. A sulfoxide's S or a phosphine oxide's P is tetrahedral. */
+const sp2 = (m: Mol, i: number) => (m.atoms[i].z === 6 || m.atoms[i].z === 7) && multiple(m, i);
 
 export interface AxialTags {
   /** On a single bond (biaryls) or on the double bond of an alkylidenecycloalkane. */
@@ -361,7 +479,7 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
   m.bonds.forEach((b, i) => {
     if (skipped.has(b.a) || skipped.has(b.b)) return;
     // biaryls and other hindered single bonds between two flat (sp2) atoms
-    if (b.order === 1 && !rings.has(i) && multiple(m, b.a) && multiple(m, b.b)) {
+    if (b.order === 1 && !rings.has(i) && sp2(m, b.a) && sp2(m, b.b)) {
       const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
       if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return;
       const l = axialDescriptor(m, { atom: b.a, groups: ga }, { atom: b.b, groups: gb }, true);
@@ -391,6 +509,10 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
         if (ringNbrs.length !== 2) continue;
         const gb = twoGroups(m, across, ringNbrs);
         if (!ga || !gb) continue;
+        // (only when the ring's two ways round from the double bond are the same: otherwise the
+        // double bond is E or Z and the atom across is a stereocentre)
+        const sides = m.nbrs[ringAtom].filter((n) => rings.has(n.bond)).map((n) => n.to);
+        if (sides.length !== 2 || rankPair(m, ringAtom, sides[0], sides[1]) !== 0) continue;
         const l = axialDescriptor(m, { atom: outer, groups: ga }, { atom: across, groups: gb });
         if (l) out.bonds.push([b.a, b.b, l]);
       }

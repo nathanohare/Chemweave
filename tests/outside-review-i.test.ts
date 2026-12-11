@@ -153,12 +153,32 @@ describe('#223 a structure\'s picture replaced in Word', () => {
     expect(await kinds({ ...p, [path]: picture(96, 48, LEFT, 3) })).toEqual(['drawing']);
   });
 
-  it('without a picture it can read, tells a picture of a shape more than a pixel off from the structure\'s', async () => {
+  it('without a picture it can read, takes it as the picture put in its place, even of the structure\'s shape', async () => {
     const { p, path } = await saved();
-    // (only the header: a picture whose pixels can't be read here; 1000 x 505 is 1% off 2:1, 1000 x 500 the same shape)
+    // (only the header: a picture whose pixels can't be read here; 1000 x 505 is 1% off 2:1, 1000 x 500
+    // the same shape, which another picture can have, its name and alt text kept by Change Picture)
     const header = (w: number, h: number) => new Uint8Array([...PNG, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, w >> 8, w & 255, 0, 0, h >> 8, h & 255, 8, 6, 0, 0, 0]);
     expect(await kinds({ ...p, [path]: header(1000, 505) })).toEqual(['picture']);
-    expect(await kinds({ ...p, [path]: header(1000, 500) })).toEqual(['drawing']);
+    expect(await kinds({ ...p, [path]: header(1000, 500) })).toEqual(['picture']);
+  });
+
+  it('in a file saved before the picture\'s look was kept, tells a picture of a shape more than a pixel off from the structure\'s', async () => {
+    const { p, path } = await saved();
+    // (the same file less the look kept for the picture, as files saved before it was kept are)
+    const older: Record<string, Uint8Array> = {};
+    let had = false;
+    for (const [k, v] of Object.entries(p)) {
+      const text = strFromU8(v);
+      // (our data is JSON in a custom XML part, its quotes written &quot;)
+      if (!text.includes('&quot;ahash&quot;')) { older[k] = v; continue; }
+      had = true;
+      older[k] = strToU8(text.replace(/,&quot;ahash&quot;:&quot;.*?&quot;/g, ''));
+    }
+    expect(had).toBe(true);
+    const header = (w: number, h: number) => new Uint8Array([...PNG, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, w >> 8, w & 255, 0, 0, h >> 8, h & 255, 8, 6, 0, 0, 0]);
+    // (1000 x 505 is 1% off the structure's 2:1; 1000 x 500 the same shape, as Word compressing it keeps)
+    expect(await kinds({ ...older, [path]: header(1000, 505) })).toEqual(['picture']);
+    expect(await kinds({ ...older, [path]: header(1000, 500) })).toEqual(['drawing']);
   });
 });
 
@@ -199,12 +219,17 @@ function tracked(): DocText {
 }
 
 describe('#217 tracked deletions are not saved as text in RTF and OpenDocument', () => {
-  // RTF 1.9.1 (\deleted, \revised) and ODF 1.3 Part 3 §5.5 (text:tracked-changes): neither is written
-  // here, so the text is saved as it will read, every change accepted (as Word's "No Markup" shows it)
+  // RTF 1.9.1 (\deleted, \revised): the changes are written as revision marks, so deleted text is never
+  // saved as ordinary text and opens again as a tracked deletion. ODF 1.3 Part 3 §5.5 (text:tracked-changes)
+  // isn't written here, so OpenDocument gets the text as it will read, every change accepted (as Word's
+  // "No Markup" shows it)
   it('RTF', async () => {
-    const s = strFromU8(await writeRtf(tracked()));
-    expect(s).toContain('Add 5 mg of NaCl.');
-    expect(s).not.toContain('50 mg');
+    const back = readRtf(await writeRtf(tracked())).doc;
+    const cell = Object.values(back.objects).find((o) => o.kind === 'table');
+    for (const runs of [back.runs, cell?.kind === 'table' ? cell.table.rows[0][0].runs : []]) {
+      expect(runs.filter((r) => !r.rev?.startsWith('del|')).map((r) => r.text).join('')).toContain('Add 5 mg of NaCl.');
+      expect(runs.find((r) => r.text.includes('50 mg'))?.rev).toMatch(/^del\|Researcher\|/);
+    }
   });
 
   it('OpenDocument', async () => {

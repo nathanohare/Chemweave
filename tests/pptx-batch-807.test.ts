@@ -211,3 +211,13 @@ describe('structures saved as ChemDraw objects from a reopened deck (coordinator
     expect(asked?.emf).toBe(true);
   });
 });
+
+describe('A damaged picture crop in a PowerPoint file', () => {
+  it('reads a crop that keeps next to nothing as none, as Word and RTF files\' are read', () => {
+    const pic = (l: number, r: number) => `<p:pic><p:nvPicPr><p:cNvPr id="3" name="Picture 2"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdPic"/><a:srcRect l="${l}" r="${r}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xf(50, 50, 200, 150)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+    const cropOf = (l: number, r: number) => readPptx(powerPointDeck(pic(l, r))).slides[0].contents.shapes.find((s) => s.kind === 'picture')?.crop;
+    // (thousandths of a percent, ECMA-376 Part 1, 20.1.8.55 srcRect: 60% and 39.999% cut off leave 0.001%)
+    expect(cropOf(60000, 39999)).toBeUndefined();
+    expect(cropOf(25000, 25000)).toEqual({ l: 0.25, t: 0, r: 0.25, b: 0 });
+  });
+});

@@ -129,19 +129,19 @@ export class SheetFormatting {
         ['Below Average…', () => void this.average(true)],
       ])],
       ['Data Bars ▸', () => this.liveMenu(popupMenu(x, y, [
-        ...PRESET_BARS.map((b) => [`${b.name}, shaded`, () => this.add(barRule(b.color, true), 'Data bars'), true, barPic(b.color, true)] as MenuItem),
+        ...PRESET_BARS.map((b) => [`${b.name}, shaded`, () => this.add(barRule(b.color, true), 'Data Bars'), true, barPic(b.color, true)] as MenuItem),
         null,
-        ...PRESET_BARS.map((b) => [`${b.name}, solid`, () => this.add(barRule(b.color, false), 'Data bars'), true, barPic(b.color, false)] as MenuItem),
+        ...PRESET_BARS.map((b) => [`${b.name}, solid`, () => this.add(barRule(b.color, false), 'Data Bars'), true, barPic(b.color, false)] as MenuItem),
         null,
         ['Custom…', () => void this.ruleDialog(barRule('#638ec6', true))],
       ]), [...PRESET_BARS.map((b) => barRule(b.color, true)), ...PRESET_BARS.map((b) => barRule(b.color, false))])],
       ['Color Scales ▸', () => this.liveMenu(popupMenu(x, y, [
-        ...PRESET_SCALES.map((p) => [p.name, () => this.add(scaleRule(p.colors), 'Color scale'), true, scalePic(p.colors)] as MenuItem),
+        ...PRESET_SCALES.map((p) => [p.name, () => this.add(scaleRule(p.colors), 'Color Scale'), true, scalePic(p.colors)] as MenuItem),
         null,
         ['Custom…', () => void this.ruleDialog(scaleRule(['#f8696b', '#ffeb84', '#63be7b']))],
       ]), PRESET_SCALES.map((p) => scaleRule(p.colors)))],
       ['Icon Sets ▸', () => this.liveMenu(popupMenu(x, y, [
-        ...(Object.keys(ICON_SETS) as IconSetName[]).map((k) => [ICON_SETS[k], () => this.add({ kind: 'icons', set: k }, 'Icon set'), true, iconSetPic(k)] as MenuItem),
+        ...(Object.keys(ICON_SETS) as IconSetName[]).map((k) => [ICON_SETS[k], () => this.add({ kind: 'icons', set: k }, 'Icon Set'), true, iconSetPic(k)] as MenuItem),
       ]), (Object.keys(ICON_SETS) as IconSetName[]).map((k): CfRule => ({ kind: 'icons', set: k })))],
       null,
       ['New Rule…', () => void this.ruleDialog(null)],
@@ -189,7 +189,7 @@ export class SheetFormatting {
     if (!ranges) { this.host.flash('The "Applies to" cells don\'t read as a range (like B2:B20).'); return; }
     const l = await this.pickLook(got);
     if (!l) return;
-    this.add(ruleOf(got, l), 'Highlight cells', ranges);
+    this.add(ruleOf(got, l), 'Highlight Cells', ranges);
   }
 
   private async topBottom(bottom: boolean, percent: boolean): Promise<void> {
@@ -202,7 +202,7 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     const l = ranges && (await this.pickLook(got));
     if (!ranges || !l) return;
-    this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} values`, ranges);
+    this.add({ kind: 'top', n: Math.max(1, Number(got.n) || 10), percent, bottom, look: l }, `${bottom ? 'Bottom' : 'Top'} Values`, ranges);
   }
 
   private async average(below: boolean): Promise<void> {
@@ -214,12 +214,12 @@ export class SheetFormatting {
     const ranges = parseRanges(got.range);
     const l = ranges && (await this.pickLook(got));
     if (!ranges || !l) return;
-    this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} average`, ranges);
+    this.add({ kind: 'average', below, look: l }, `${below ? 'Below' : 'Above'} Average`, ranges);
   }
 
   private clear(where: 'selection' | 'sheet'): void {
     const R = this.host.view.sel.range;
-    this.host.edit('Clear rules', (s) => {
+    this.host.edit('Clear Rules', (s) => {
       if (where === 'sheet') { s.setCondFormats([]); return; }
       const keep: CondFormat[] = [];
       for (const cf of s.condFormats) {
@@ -387,7 +387,7 @@ export class SheetFormatting {
     if (!ranges) { this.host.flash('The "Applies to" cells don\'t read as a range (like B2:B20).'); return; }
     const rule = build(got);
     const stop = got.stop === 'true';
-    this.host.edit(existing ? 'Change rule' : 'New rule', (s) => {
+    this.host.edit(existing ? 'Change Rule' : 'New Rule', (s) => {
       if (existing) s.setCondFormats(s.condFormats.map((cf) => (cf.id === existing.id ? { ...cf, rule, ranges, stop: stop || undefined } : cf)));
       else s.setCondFormats([newCondFormat(ranges, rule, stop), ...s.condFormats]);
     });
@@ -425,6 +425,14 @@ export class SheetFormatting {
     const render = () => {
       list.replaceChildren();
       const rs = rules();
+      const selectedIndex = rs.findIndex((cf) => cf.id === picked);
+      if (selectedIndex < 0) picked = null;
+      editButton.disabled = deleteButton.disabled = selectedIndex < 0;
+      upButton.disabled = selectedIndex <= 0;
+      downButton.disabled = selectedIndex < 0 || selectedIndex === rs.length - 1;
+      editButton.title = deleteButton.title = selectedIndex < 0 ? 'Select a rule first.' : '';
+      upButton.title = selectedIndex < 0 ? 'Select a rule first.' : selectedIndex === 0 ? 'This rule is already first.' : '';
+      downButton.title = selectedIndex < 0 ? 'Select a rule first.' : selectedIndex === rs.length - 1 ? 'This rule is already last.' : '';
       if (!rs.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No rules here yet.'; list.append(p); }
       for (const cf of rs) {
         const row = document.createElement('button');
@@ -454,7 +462,7 @@ export class SheetFormatting {
       const all = this.sheet.condFormats.filter((x) => x.id !== picked);
       const j = all.findIndex((x) => x.id === beside.id);
       all.splice(step < 0 ? j : j + 1, 0, this.sheet.condFormats.find((x) => x.id === picked)!);
-      this.host.edit('Reorder rules', (s) => s.setCondFormats(all));
+      this.host.edit('Reorder Rules', (s) => s.setCondFormats(all));
       render();
     };
     const change = async () => {
@@ -467,19 +475,23 @@ export class SheetFormatting {
     const remove = () => {
       if (picked === null) return;
       const id = picked;
-      this.host.edit('Delete rule', (s) => s.setCondFormats(s.condFormats.filter((x) => x.id !== id)));
+      this.host.edit('Delete Rule', (s) => s.setCondFormats(s.condFormats.filter((x) => x.id !== id)));
       picked = null;
       render();
     };
     show.addEventListener('change', render);
     const spacer = document.createElement('span');
     spacer.style.flex = '1';
+    const editButton = btn('Edit Rule…', () => void change());
+    const deleteButton = btn('Delete', remove);
+    const upButton = btn('▲', () => move(-1));
+    const downButton = btn('▼', () => move(1));
     buttons.append(
       btn('New Rule…', () => { d.close(); void this.ruleDialog(null).then(() => this.manage()); }),
-      btn('Edit Rule…', () => void change()),
-      btn('Delete', remove),
-      btn('▲', () => move(-1)),
-      btn('▼', () => move(1)),
+      editButton,
+      deleteButton,
+      upButton,
+      downButton,
       spacer,
       btn('Close', () => d.close()),
     );
@@ -531,6 +543,9 @@ export class SheetFormatting {
       m.remove();
       document.removeEventListener('pointerdown', close, true);
       document.removeEventListener('keydown', close, true);
+      // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
+      // copied cells' moving border or let go of a picked chart)
+      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
     };
     setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
   }
@@ -541,11 +556,13 @@ export class SheetFormatting {
     const s = this.sheet;
     const { r, c } = v.sel.active;
     const already = s.tableAt(r, c);
-    if (already) { this.setTable(already, { style }, 'Table style'); return; }
+    if (already) { this.setTable(already, { style }, 'Table Style'); return; }
     const R = v.sel.range;
-    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? (s.clip(R) ?? R) : s.currentRegion(r, c);
+    // (a selection running past the cells in use, everything selected say, as far as its last
+    // filled cell, as Excel shrinks one to the used range; nothing on a blank sheet, to type in)
+    const region = R.r1 !== R.r2 || R.c1 !== R.c2 ? s.chartableIn(R) : s.currentRegion(r, c);
     const got = await ask('Format as Table', [
-      { name: 'range', label: 'Cells', value: rangeName(region) },
+      { name: 'range', label: 'Cells', value: region ? rangeName(region) : '' },
       { name: 'header', label: 'My table has headers', type: 'checkbox', value: 'true' },
     ]);
     if (!got) return;
@@ -562,7 +579,7 @@ export class SheetFormatting {
     const t = { ...t0, name: `Table${k}` };
     // (a header row goes in above: not when that pushes cells off the sheet)
     if (!header && (range.r2 + 1 >= MAX_ROWS || s.insertLosesData('row', range.r1, 1))) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.host.edit('Format as table', (sh) => {
+    this.host.edit('Format as Table', (sh) => {
       let tr = range;
       if (!header) {
         // a header row goes in above, named as Excel names them
@@ -618,7 +635,7 @@ export class SheetFormatting {
       else mode = 'gap';
     }
     if (on && mode === 'shift' && s.insertLosesData('row', R0.r2 + 1, 1)) { this.host.flash(SHIFT_OFF_SHEET, 8000); return; }
-    this.host.edit(on ? 'Totals row' : 'No totals row', (sh) => {
+    this.host.edit(on ? 'Totals Row' : 'No Totals Row', (sh) => {
       const R = sh.tables.find((x) => x.id === t.id)!.range;
       if (on) {
         const row = R.r2 + 1;
@@ -642,7 +659,7 @@ export class SheetFormatting {
 
   /** Make the table plain cells again, keeping its look as ordinary formatting (Excel's Convert to Range). */
   convertToRange(t: TableDef): void {
-    this.host.edit('Convert to range', (s) => {
+    this.host.edit('Convert to Range', (s) => {
       for (let row = t.range.r1; row <= t.range.r2; row++) {
         for (let col = t.range.c1; col <= t.range.c2; col++) {
           const look = tableCellLook(t, row, col);

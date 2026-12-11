@@ -6,13 +6,13 @@
 import type { Sheet, Workbook, Structure } from '../sheet/workbook';
 import {
   Dashboard, Tile, KpiTile, TableTile, SlicerTile, GalleryTile, TextTile, ChartTile,
-  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, groupSeries,
+  resolveSource, tileMask, unionMasks, chartPickMask, pickCanFilter, shownRows, kpiValue, distinctValues, columnOf, slicerText, AGGREGATE_NAMES, sourceName, tileChartData,
 } from '../sheet/dashboard';
-import { chartData } from '../sheet/chart';
 import { drawChart, hitPart, picksEqual, type ChartHits, type ClickPart } from '../render/chart-draw';
 import { formatValue } from '../sheet/numfmt';
 import { isError } from '../sheet/values';
 import { safeColor } from '../render/css-string';
+import { dragPress } from './drag-press';
 
 /** Shown when a bar or slice of a chart with no label column is clicked. */
 export const NO_LABELS_MESSAGE = "This chart can't filter the other tiles: it has no label column (its horizontal axis is 1, 2, 3…). Add it again with a column chosen for Horizontal axis, or set its Labels in the tile's settings.";
@@ -214,7 +214,7 @@ export class DashboardView {
     c.className = 'dash-pickable';
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr * z, 0, 0, dpr * z, 0, 0);
-    const dataOf = (rowsOut: Map<Sheet, Set<number>>) => groupSeries(chartData(wb, wb.sheet, chart, rowsOut), chart.kind, t.group);
+    const dataOf = (rowsOut: Map<Sheet, Set<number>>) => tileChartData(wb, chart, t.group, rowsOut);
     // the tile's own pick isn't a filter on it: it is drawn lit over the rest of what it shows
     const shown = t.pick?.length ? dataOf(unionMasks(mask, chartPickMask(wb, this.dashboard!, undefined, t.id))) : undefined;
     this.drawn.set(c, { tile: t.id, hits: drawChart(ctx, chart, dataOf(mask), chart.w, chart.h, shown) });
@@ -246,12 +246,12 @@ export class DashboardView {
     // a chart over 1, 2, 3… has no labels to match rows by: say so rather than filter nothing (a
     // pick it still has, from before its labels went, comes off)
     if (part?.pick.length && !pickCanFilter(t, part.pick)) {
-      if (t.pick?.length) this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear chart filter');
+      if (t.pick?.length) this.update(t.id, { pick: undefined } as Partial<ChartTile>, 'Clear Chart Filter');
       else this.host.flash(NO_LABELS_MESSAGE, 8000);
       return;
     }
     const pick = part?.pick.length && !picksEqual(part.pick, t.pick) ? part.pick : undefined;
-    if (pick || t.pick) this.update(t.id, { pick } as Partial<ChartTile>, pick ? 'Filter by chart' : 'Clear chart filter');
+    if (pick || t.pick) this.update(t.id, { pick } as Partial<ChartTile>, pick ? 'Filter by Chart' : 'Clear Chart Filter');
   }
   private kpiTile(t: KpiTile, head: HTMLElement, body: HTMLElement, mask: Map<Sheet, Set<number>>): void {
     const wb = this.host.wb!;
@@ -302,7 +302,7 @@ export class DashboardView {
       const th = document.createElement('th');
       th.textContent = n;
       th.title = sc === c ? `Sorted by ${n}` : `Sort by ${n}`;
-      th.addEventListener('click', () => this.update(t.id, { sortBy: n, descending: sc === c ? !t.descending : false } as Partial<TableTile>, 'Sort table'));
+      th.addEventListener('click', () => this.update(t.id, { sortBy: n, descending: sc === c ? !t.descending : false } as Partial<TableTile>, 'Sort Table'));
       if (sc === c) th.textContent += t.descending ? ' ▾' : ' ▴';
       thead.append(th);
     }
@@ -458,7 +458,7 @@ export class DashboardView {
   }
 
   private onDown(e: PointerEvent, t: Tile, el: HTMLElement, how: 'move' | 'size'): void {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     if ((e.target as HTMLElement).closest('button, th, input, select')) { this.pick(t.id); return; }
     e.preventDefault();
     this.el.focus({ preventScroll: true });
@@ -498,7 +498,7 @@ export class DashboardView {
       return;
     }
     const t = this.dropped(d, e);
-    if (t.x !== d.orig.x || t.y !== d.orig.y || t.w !== d.orig.w || t.h !== d.orig.h) this.update(d.id, { x: t.x, y: t.y, w: t.w, h: t.h }, d.how === 'move' ? 'Move tile' : 'Resize tile');
+    if (t.x !== d.orig.x || t.y !== d.orig.y || t.w !== d.orig.w || t.h !== d.orig.h) this.update(d.id, { x: t.x, y: t.y, w: t.w, h: t.h }, d.how === 'move' ? 'Move Tile' : 'Resize Tile');
     else this.render();
   }
 
@@ -514,8 +514,8 @@ export class DashboardView {
       e.preventDefault();
       const [dx, dy] = arrows[k];
       const dash = this.dashboard!;
-      if (e.shiftKey) this.update(t.id, { w: Math.max(1, Math.min(dash.cols - t.x, t.w + dx)), h: Math.max(1, t.h + dy) }, 'Resize tile');
-      else this.update(t.id, { x: Math.max(0, Math.min(dash.cols - t.w, t.x + dx)), y: Math.max(0, t.y + dy) }, 'Move tile');
+      if (e.shiftKey) this.update(t.id, { w: Math.max(1, Math.min(dash.cols - t.x, t.w + dx)), h: Math.max(1, t.h + dy) }, 'Resize Tile');
+      else this.update(t.id, { x: Math.max(0, Math.min(dash.cols - t.w, t.x + dx)), y: Math.max(0, t.y + dy) }, 'Move Tile');
     }
   }
 }

@@ -5,7 +5,7 @@
 // with their lengths in Å.
 
 import { COVALENT } from './crystal';
-import { molProgramLine } from './molfile-header';
+import { fitsV2000, molCoord, molProgramLine } from './molfile-header';
 import type { QmAtom } from './qm-output';
 
 export interface QmBond {
@@ -22,8 +22,15 @@ export interface QmBond {
 const rad = (el: string) => COVALENT[el] ?? 1.5;
 const dist = (a: QmAtom, b: QmAtom) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-/** A bond is up to this many times the two covalent radii; a partial bond up to PARTIAL times. */
+/**
+ * A bond is up to this many times the two covalent radii (and at least FLOOR Å more than them, so
+ * the shortest pair, H–H at 0.741 Å against radii of 0.31 Å each, still counts); a partial bond
+ * up to PARTIAL times. (H₂'s r_e 0.7414 Å: NIST CCCBDB, experimental geometry of H2, and the CRC
+ * Handbook of Chemistry and Physics, "Bond Lengths in Diatomic Molecules"; the radii are from
+ * "Covalent radii revisited", Dalton Trans. 2008, 2832, doi:10.1039/b801115j.)
+ */
 const FULL = 1.18;
+const FLOOR = 0.15;
 const PARTIAL = 1.75;
 
 /** How many bonds an element makes at most (for the bond-order guess). */
@@ -49,9 +56,11 @@ export function qmBonds(atoms: QmAtom[], ts = false): QmBond[] {
     for (let j = i + 1; j < n; j++) {
       const d = dist(atoms[i], atoms[j]);
       if (d < 0.4) continue;
-      const r = d / (rad(atoms[i].el) + rad(atoms[j].el));
-      if (r < FULL) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
-      else if (ts && r < PARTIAL && !(atoms[i].el === 'H' && atoms[j].el === 'H')) longer.push({ i, j, d, r });
+      const sum = rad(atoms[i].el) + rad(atoms[j].el), r = d / sum;
+      if (r < FULL || d < sum + FLOOR) { out.push({ i, j, order: 1, partial: false, d }); nb[i].push(j); nb[j].push(i); }
+      // (H–H too: H₂ itself is a whole bond by FLOOR, so an H–H longer than that, in a transition
+      // state, is one being made or broken, as H + H₂ or H₂ adding across a bond)
+      else if (ts && r < PARTIAL) longer.push({ i, j, d, r });
     }
   }
   if (ts) {
@@ -133,23 +142,40 @@ export function hydrogensOn(atoms: QmAtom[], bonds: QmBond[], k: number, drawn?:
 }
 
 /**
+ * Hydrogens with no whole bond to a heavy atom (H₂, a hydrogen atom on its own): no label counts
+ * them, so a drawing that leaves hydrogens out still shows these, or the species would be lost.
+ */
+export function strandedHydrogens(atoms: QmAtom[], bonds: QmBond[]): Set<number> {
+  const isH = (i: number) => atoms[i].el === 'H' || atoms[i].el === 'D';
+  const held = new Set<number>();
+  for (const b of bonds) {
+    if (b.partial) continue;
+    if (!isH(b.j)) held.add(b.i);
+    if (!isH(b.i)) held.add(b.j);
+  }
+  return new Set(atoms.map((_, i) => i).filter((i) => isH(i) && !held.has(i)));
+}
+
+/**
  * The atoms a 2-D drawing shows: every heavy atom, and a hydrogen only where it takes part in
- * a partial bond (a proton or hydride on the move). Its molfile (for the 2-D layout), in that
- * order, and which atom of the geometry each line is.
+ * a partial bond (a proton or hydride on the move) or has no heavy atom to be counted on
+ * (strandedHydrogens: H₂). Its molfile (for the 2-D layout), in that order, and which atom of the
+ * geometry each line is.
  */
 export function skeletonMolfile(atoms: QmAtom[], bonds: QmBond[]): { molblock: string; index: number[] } {
   const moving = new Set(bonds.filter((b) => b.partial).flatMap((b) => [b.i, b.j]));
-  const index = atoms.map((_, i) => i).filter((i) => atoms[i].el !== 'H' || moving.has(i));
+  const stranded = strandedHydrogens(atoms, bonds);
+  const index = atoms.map((_, i) => i).filter((i) => atoms[i].el !== 'H' || moving.has(i) || stranded.has(i));
   const at = new Map(index.map((k, n) => [k, n + 1]));
   const kept = bonds.filter((b) => at.has(b.i) && at.has(b.j));
-  const f = (v: number, w: number) => v.toFixed(4).padStart(w);
-  // a V2000 counts line has three columns for each count (999 at most): past that, V3000
-  // (BIOVIA CTfile Formats, 2020: the V3000 connection table)
-  if (index.length > 999 || kept.length > 999) {
+  const f = (v: number, w: number) => molCoord(v).padStart(w);
+  // a V2000 counts line has three columns for each count (999 at most), and each coordinate ten (fitsV2000): past
+  // that, V3000 (BIOVIA CTfile Formats, 2020: the V3000 connection table)
+  if (index.length > 999 || kept.length > 999 || index.some((k) => !fitsV2000(atoms[k].x) || !fitsV2000(atoms[k].y) || !fitsV2000(atoms[k].z))) {
     const v = (s: string) => `M  V30 ${s}`;
     const lines = ['', molProgramLine('3D'), '', '  0  0  0     0  0            999 V3000',
       v('BEGIN CTAB'), v(`COUNTS ${index.length} ${kept.length} 0 0 0`), v('BEGIN ATOM'),
-      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${atoms[k].x.toFixed(4)} ${atoms[k].y.toFixed(4)} ${atoms[k].z.toFixed(4)} 0`)),
+      ...index.map((k, n) => v(`${n + 1} ${atoms[k].el} ${molCoord(atoms[k].x)} ${molCoord(atoms[k].y)} ${molCoord(atoms[k].z)} 0`)),
       v('END ATOM'), v('BEGIN BOND'),
       ...kept.map((b, n) => v(`${n + 1} ${b.order} ${at.get(b.i)} ${at.get(b.j)}`)),
       v('END BOND'), v('END CTAB'), 'M  END'];

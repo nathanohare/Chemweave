@@ -12,7 +12,8 @@ import { frame } from '../morph/frame';
 import { paintFrame, framesBox } from '../morph/paint';
 import { atomNumbers, readMapping, writeMapping, MappingFileError } from '../morph/numbers';
 import { resolve, MappingError } from '../morph/mapping';
-import { configOf } from '../morph/clip';
+import { TurnError } from '../morph/rotate';
+import { configOf, solidTurn } from '../morph/clip';
 import { encodeGif } from '../morph/gif';
 import { SchemeClip, DEFAULT_CHANGE_COLORS } from '../morph/scheme-clip';
 import { Renderer } from '../render/renderer';
@@ -268,7 +269,7 @@ export class AnimateDialog {
       num('Hold at ends (s)', 'hold', 0.1, 0, 10, 'Seconds held still on the first and last structures'),
       num('Pause between (s)', 'pause', 0.1, 0, 10, 'Seconds held on each structure in between'),
       easeRow, bounceRow,
-      num('Width (pixels)', 'width', 10, 100, 4000, 'Width of the saved GIF or PNG frames'),
+      num('Width (pixels)', 'width', 10, 100, 4000, 'Width of the saved GIF, MP4 or PNG frames, and of the clip put on a slide'),
     );
 
     const stepsBox = el('fieldset', 'animate-steps');
@@ -453,7 +454,10 @@ export class AnimateDialog {
   private editPairing(i: number): void {
     this.pause();
     const base = this.steps[i];
-    const A = base.A, B = base.B;
+    const A = base.A;
+    // (a turn measured in 3-D is measured again for each new pairing: the product is laid over the
+    // start, and the guide that carries the atoms is made, from the pairs as they now stand)
+    let B = base.B, opt = base.opt;
     const m: MorphStep = structuredClone(this.morphs[i] ?? {});
     let pending: string | null = null;
     let hover: { side: 'A' | 'B'; key: string } | null = null;
@@ -512,6 +516,9 @@ export class AnimateDialog {
         out.push(xs.map((x) => {
           const id = byNum.get(x);
           if (id === undefined) throw new MappingError(`There is no atom ${x}.`);
+          // (both are typed in the starting structure's numbers: an atom of the product is a mistake
+          // to say, not one to leave out quietly and save)
+          if (!A.nodes.has(String(id))) throw new MappingError(`“${item}”: atom ${x} is not in the starting structure. Type it in the starting structure's numbers.`);
           return id;
         }));
       }
@@ -530,15 +537,29 @@ export class AnimateDialog {
     };
     let map = base.map;
     const forced = () => new Map((m.pairs ?? []).map(([a, b]) => [String(a), String(b)]));
+    /**
+     * The step with this pairing, as the animation will make it: on a turn measured in 3-D,
+     * measured again. Throws MappingError (the pairing doesn't fit) or TurnError (the turn can't be
+     * measured with it); anything else is a fault, not the pairing's, and is not caught here.
+     */
+    const measure = (mm: MorphStep) => {
+      if (base.solid) return solidTurn(A, base.solid, configOf(mm, A, base.solid.Bdrawn));
+      return { B, map: resolve(configOf(mm, A, B), A, B, base.kind === 'turn'), opt };
+    };
+    /** What is wrong with the pairing, in words; null for a fault that is not the pairing's. */
+    const problem = (e: unknown): string | null =>
+      e instanceof MappingError ? e.message : e instanceof TurnError ? `This rotation could not be measured in 3-D with these pairs (${e.message}).` : null;
     const refresh = () => {
       err.textContent = '';
       try {
-        map = resolve(configOf(current(), A, B), A, B, base.kind === 'turn');
+        const got = measure(current());
+        B = got.B; map = got.map; opt = got.opt;
       } catch (e) {
-        if (!(e instanceof MappingError)) throw e;
-        err.textContent = e.message;
+        const say = problem(e);
+        if (say === null) throw e;
+        err.textContent = say;
       }
-      const sm = stepSummary({ ...base, map });
+      const sm = stepSummary({ ...base, B, map, opt });
       const n = (k: string) => nn(Number(k));
       const bt = (l: [string, string][]) => (l.length ? l.map(([a, b]) => `${n(a)}–${n(b)}`).join(', ') : 'none');
       facts.textContent = `${sm.paired} of ${sm.startAtoms} atoms paired (${m.pairs?.length ?? 0} by you). Breaking: ${bt(sm.breaking)}. Forming: ${bt(sm.forming)}.${piText(sm, n)}`;
@@ -549,7 +570,7 @@ export class AnimateDialog {
     const views = { A: { c: cA, box: null as Rect | null, k: 1, ox: 0, oy: 0 }, B: { c: cB, box: null as Rect | null, k: 1, ox: 0, oy: 0 } };
     const draw = () => {
       const breaking = new Set<string>(), forming = new Set<string>();
-      const sm = stepSummary({ ...base, map });
+      const sm = stepSummary({ ...base, B, map, opt });
       for (const [a, b] of sm.breaking) breaking.add(A.bondBetween(a, b) ?? '');
       for (const [a, b] of sm.forming) forming.add(B.bondBetween(a, b) ?? '');
       const unA = new Set(sm.unpairedStart), unB = new Set(sm.unpairedProduct);
@@ -558,7 +579,7 @@ export class AnimateDialog {
       for (const side of ['A', 'B'] as const) {
         const v = views[side];
         const sc = side === 'A' ? A : B;
-        const F = frame(A, B, map, side === 'A' ? 0 : 1, base.opt);
+        const F = frame(A, B, map, side === 'A' ? 0 : 1, opt);
         const box = framesBox([F], 10);
         const cssW = Math.max(160, (pane.clientWidth - 8) / 2 || 300), cssH = Math.round(cssW * 0.9);
         const dpr = window.devicePixelRatio || 1;
@@ -655,9 +676,11 @@ export class AnimateDialog {
       let mm: MorphStep;
       try {
         mm = current();
-        resolve(configOf(mm, A, B), A, B);
+        measure(mm);
       } catch (e) {
-        err.textContent = e instanceof Error ? e.message : String(e);
+        const say = problem(e);
+        if (say === null) throw e;
+        err.textContent = say;
         return;
       }
       const empty = !mm.pairs?.length && !mm.shifts?.length && !mm.slides?.length;
@@ -813,7 +836,7 @@ export class AnimateDialog {
       const f = this.frames();
       this.clip = keep;
       if (!f) return;
-      this.say('This computer can\'t create videos, so the clip was added as an animated GIF…');
+      this.say('This computer can\'t create videos, so the clip is being made as an animated GIF…');
       const gif = await encodeGif(f.n, async (i) => { if (i % 8 === 0) await tick(); return f.at(i); }, gifDelayMs(this.timing.fps));
       const first = f.at(0).canvas;
       const still = await new Promise<Blob | null>((r) => first.toBlob(r, 'image/png'));

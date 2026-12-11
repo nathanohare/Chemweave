@@ -84,7 +84,7 @@ describe('losing nothing across an await', () => {
   it('the R-group table, the descriptors names, the analysis repeat loop and the fragment tool look again after waiting', () => {
     const r = fn('async function rGroupTable(');
     expect(r.indexOf('here.left()')).toBeGreaterThan(r.indexOf("await ask('R-Group Table'"));
-    expect(r.indexOf('gone()')).toBeLessThan(r.indexOf('substituted('));
+    expect(r.indexOf('gone()')).toBeLessThan(r.indexOf('rowMolfiles('));
     const d = fn('async function attachDescriptors(');
     expect(d.indexOf('here.left()')).toBeLessThan(d.indexOf('descriptorName('));
     const a = fn('async function runAnalysis(');
@@ -174,11 +174,13 @@ describe('a structure in a huge merged cell, saved in an Excel file', () => {
 
 describe('Record Slide Show Timings with a microphone that gave no sound', () => {
   it('says so once, with the timings kept, and not that narration is on the slides', () => {
+    // (the show's main.ts hook hands it to keepRehearsal, src/ui/keep-rehearsal.ts)
     const at = main.indexOf('presenter.onRehearsed = (rec, shown) => {');
-    const b = main.slice(at, main.indexOf('/** Ink drawn in the slide show', at));
+    expect(main.slice(at, main.indexOf('/** Ink drawn in the slide show', at))).toContain('return keepRehearsal(rec, shown, {');
+    const b = readFileSync(join(__dirname, '..', 'src/ui/keep-rehearsal.ts'), 'utf8').replace(/\r\n/g, '\n');
     expect(b).toContain('let narrated = 0;');
     expect(b).toContain("${narrated ? ', with narration on the slides' : ''}");
-    expect(b).not.toContain("r.recordings.size ? ', with narration on the slides'");
+    expect(b).not.toContain("recordings.size ? ', with narration on the slides'");
     expect(b).not.toContain("flash('Nothing was recorded (the microphone gave no sound).')");
   });
 });

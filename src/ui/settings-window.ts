@@ -26,6 +26,8 @@ export interface SettingsPage {
   perFile?: boolean;
   /** Optional handler to restore all settings on this page to Chemweave defaults. */
   reset?: () => void | Promise<void>;
+  /** Wider layout for pages without a preview aside (such as Keyboard Shortcuts). */
+  wide?: boolean;
 }
 
 /** Redirects a retired or merged page ID to its consolidated page and optional `[data-sec]` section. */
@@ -61,11 +63,14 @@ export function changedKeys(a: Record<string, unknown>, b: Record<string, unknow
   return [...keys].filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
 }
 
-/** The values of a page's boxes, to tell whether anything was changed in it. */
+/** The values of a page's boxes and on/off format buttons (Bold, Italic), to tell whether anything was changed in it. */
 function formState(root: HTMLElement): string {
-  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')]
+  // (a control that keeps its value outside any field, such as a color button, says it in data-state;
+  // coordinators #796, from #521)
+  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>('input, select, textarea, button.md-toggle[aria-pressed], [data-state]')]
     .filter((el) => !el.closest('.sw-foot, [data-no-dirty]') && el.type !== 'search')
-    .map((el) => (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value))
+    .map((el) => (el.dataset.state !== undefined ? el.dataset.state : el instanceof HTMLButtonElement ? String(el.getAttribute('aria-pressed'))
+      : el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value))
     .join('\u0001');
 }
 
@@ -121,8 +126,32 @@ export class SettingsWindow {
     this.search.value = '';
     this.fillList();
     void this.go(resolved.page, resolved.section);
-    // typing goes to the search box, not the page's first box (which a page focuses as it opens)
-    requestAnimationFrame(() => { if (this.d?.open) this.search.focus(); });
+    // keep initial focus on the window itself (not the search box or a page's first box) so opening Settings doesn't draw a heavy focus ring in the header; typing still searches (keydown above)
+    requestAnimationFrame(() => { if (this.d?.open) this.d.focus({ preventScroll: true }); });
+  }
+
+  /**
+   * Settings were changed from outside the page showing (Import Settings): the page is built again
+   * from them, so they are what it starts from, and Discard or closing doesn't put the old ones back.
+   * True when a page was showing. `pages`: only these pages are built again (settings that touch no
+   * other page, as a file of shortcuts only), so what is typed on another page is kept; `keys`, the
+   * settings imported, become the starting point of the page left as it is, so its Discard or closing
+   * doesn't put them back.
+   */
+  reloadPage(pages?: readonly string[], keys?: readonly string[]): boolean {
+    if (!this.d?.open || !this.current) return false;
+    if (pages && !pages.includes(this.page)) {
+      if (this.start && keys) {
+        const now = this.snap();
+        const settings = { ...this.start.settings };
+        for (const k of keys) settings[k] = now[k];
+        this.start = { ...this.start, settings };
+        this.refreshBar();
+      }
+      return true;
+    }
+    this.show(this.page);
+    return true;
   }
 
   private resolveTarget(id: string): { page: string; section?: string } {
@@ -136,10 +165,11 @@ export class SettingsWindow {
     const d = document.createElement('dialog');
     const title = this.opts.title ?? 'Settings';
     d.className = 'settings-window' + (this.opts.noDefault ? ' sw-no-default' : '');
+    d.tabIndex = -1;
     d.setAttribute('aria-label', title);
-    d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><span class="sw-scope-badge" hidden>Applies to active file</span><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
+    d.innerHTML = `<div class="sw-head"><h2>${title.replace(/[<&]/g, '')}</h2><span class="sw-scope-badge" hidden>Applies to active file</span><div class="sw-search-wrap"><svg class="sw-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><input type="search" class="sw-search" placeholder="Find a setting" aria-label="Find a setting"></div><button type="button" class="sw-close" title="Close (Esc)">×</button></div>`
       + `<div class="sw-body"><nav class="sw-list" aria-label="Pages"></nav><div class="sw-pane"></div><div class="sw-aside" role="complementary" aria-label="Preview" hidden></div></div>`
-      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
+      + `<div class="sw-foot"><button type="button" class="sw-reset" title="Restore the settings on this page to Chemweave defaults" hidden>Reset Page</button><span class="sw-note muted"></span><button type="button" class="sw-close-btn" title="Close (Esc)">Close</button><button type="button" class="sw-default" title="Use these settings now and keep them: for next time, and for new files">Set as Default</button><button type="button" class="primary sw-apply" title="Use these settings now and keep them for next time">Apply</button></div>`;
     this.list = d.querySelector('.sw-list')!;
     this.pane = d.querySelector('.sw-pane')!;
     this.aside = d.querySelector('.sw-aside')!;
@@ -150,6 +180,7 @@ export class SettingsWindow {
     this.scopeBadge = d.querySelector('.sw-scope-badge')!;
     this.search = d.querySelector('.sw-search')!;
     d.querySelector('.sw-close')!.addEventListener('click', () => void this.close());
+    d.querySelector('.sw-close-btn')!.addEventListener('click', () => void this.close());
     this.applyBtn.addEventListener('click', () => void this.commit('apply'));
     this.defaultBtn.addEventListener('click', () => void this.commit('default'));
     this.resetBtn.addEventListener('click', () => void this.resetPage());
@@ -158,23 +189,42 @@ export class SettingsWindow {
     d.dataset.outsideClick = 'cancel';
     // Esc closes the whole window, wherever the focus is: a page would otherwise take it as its
     // own Cancel and simply be shown again
+    // typing a letter with no text box in hand (the window itself, a page name, an "i") goes into Find a setting
+    d.addEventListener('keydown', (e) => {
+      if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.key === ' ' || e.defaultPrevented) return;
+      const t = e.target as HTMLElement;
+      if (t.closest('input, textarea, select, [contenteditable="true"], .kb-remap-search, .recording, .sw-unapplied')) return;
+      this.search.focus({ preventScroll: true });
+    });
     d.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
-      // (but a list that is open, a colour palette or a key being recorded takes it first; so does the
-      // "Apply your changes?" question, whose own Esc is Keep Editing: closing from here would never answer it)
-      if (t?.closest('select, [aria-expanded="true"], .colour-pop, .recording, .sw-unapplied')) return;
+      // An open list, palette, shortcut search or key recording takes Esc first.
+      // The confirmation dialog also handles Esc itself so the person can keep editing.
+      if (t?.closest('select, [aria-expanded="true"], .colour-pop, .kb-remap-search, .recording, .sw-unapplied')) return;
       e.preventDefault();
       e.stopPropagation();
+      // (Esc in the search box clears it first, as in the shortcut search)
+      if (t === this.search && this.search.value) {
+        this.search.value = '';
+        this.search.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
       void this.close();
     }, true);
     this.search.addEventListener('input', () => {
       const found = this.fillList();
-      if (found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
+      // (a page with changes not yet applied stays while typing: Enter or a click on a page leaves it,
+      // asking about them first, rather than a question popping up in the middle of a word)
+      if (found.length && !found.some((p) => p.id === this.page) && !this.dirty()) void this.go(found[0].id);
       else this.highlightSearch();
     });
     this.search.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus(); }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const found = findPages(this.pages, this.search.value);
+      if (this.search.value.trim() && found.length && !found.some((p) => p.id === this.page)) void this.go(found[0].id);
+      else this.pane.querySelector<HTMLElement>('input, select, textarea, button')?.focus();
     });
     // a page's own Save (or the bar's Apply, which presses it) applies it: note how things stood first
     this.pane.addEventListener('submit', () => {
@@ -235,6 +285,8 @@ export class SettingsWindow {
   private dirty(): boolean {
     if (!this.start || this.pageOf(this.page).actions) return false;
     if (this.current && formState(this.current) !== this.start.form) return true;
+    // (a page can say it has something to apply with nothing changed: a test that did not work, to run again)
+    if (this.current?.querySelector('[data-unapplied]')) return true;
     return !!this.host && changedKeys(this.start.settings, this.snap()).length > 0;
   }
 
@@ -363,6 +415,8 @@ export class SettingsWindow {
       b.type = 'button';
       b.dataset.page = p.id;
       b.textContent = p.title;
+      // (the name in full where a narrow window cuts it short)
+      b.title = p.title;
       b.classList.toggle('on', p.id === this.page);
       b.addEventListener('click', () => void this.go(p.id));
       if (!grouped || !p.group || p.group === group) return [b];
@@ -386,6 +440,13 @@ export class SettingsWindow {
     const resolved = this.resolveTarget(id);
     const targetId = resolved.page;
     const sec = section ?? resolved.section;
+    if (this.page === targetId && this.current) {
+      // the page already showing: keep what is typed on it (building it again would drop unapplied changes), only move to the section asked for
+      // (and the section asked for is not kept for the page's next rebuild, after Apply, to jump to)
+      this.targetSection = undefined;
+      if (sec) this.pane.querySelector<HTMLElement>(`[data-sec="${CSS.escape(sec)}"]`)?.scrollIntoView({ block: 'start' });
+      return;
+    }
     if (this.page && this.page !== targetId && this.current && !(await this.settle())) {
       for (const b of this.list.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.page === this.page);
       return;
@@ -407,6 +468,7 @@ export class SettingsWindow {
     this.aside.replaceChildren();
     this.aside.hidden = true;
     this.d!.classList.remove('with-preview');
+    this.d!.classList.toggle('sw-wide', !!p.wide);
     if (was) was.close();
     clearTimeout(this.reopen);
     hostNextDialog(this.pane);

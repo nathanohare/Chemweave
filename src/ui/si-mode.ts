@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { dropFailureReason, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
@@ -69,7 +70,7 @@ import { SiProject, SiProjectError, compoundName, compoundsOf, defaultFieldsOf, 
 import { displayId, cellKey, type IdReport } from '../si/compound-ids';
 import { ALL_FIELDS, NUCLEI, SPECTRUM_TYPES, fieldDef, learnedChoices, nucleusLabel, partText, CORE_FIELDS, LIBRARY_FIELDS, type FieldDef, type Part, type FieldEntry } from '../si/fields';
 import { CITE, MENTION, parseMarkup, type Paragraph } from '../si/markup';
-import { CAPTION_KEY, captionPlain, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
+import { CAPTION_KEY, captionPlain, isCaptionTableId, liftCaptions, placeholderText, storedCaption } from '../si/object-captions';
 import { newId } from '../si/ids';
 import { LiveSiError, READ_ONLY_LIVE, changeLabel, planChange, readSi, type Planned, type SiChange, type SiReadWhat } from '../si/live-si';
 import { capitalizeName } from '../si/chem-names';
@@ -116,12 +117,13 @@ import { popupMenu } from './popup-menu';
 import { showContextMenu, type MenuItem } from './context-menu';
 import { buildSelectGalleries } from './select-gallery';
 import { FIGURE_WRAPS, figureKey, POSITIONS, POSITION_NAMES, WRAPS, WRAP_NAMES, clearOwnPlacements, kindOfKey, ownPlacement, placementOf, projectPlacement, storeOwnPlacement, storeProjectPlacement, structureKey, type OwnPlacement, type SiWrap } from '../si/placement';
-import { fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
+import { DIALOG_LAUNCHER_ICON, fontGroupHtml, siFontBoxes, SI_FONT_OFF, SI_FONT_REASON } from './font-group';
 import { RIBBON_ICONS } from './ribbon-icons';
 import { paintCanRun } from './can-run';
 import { formulaStyleRange } from './si-formula';
 import { allBoxes } from '../si/scheme-edit';
 import { HIGHLIGHT_MS, scrollToItem } from './motion';
+import { dragPress } from './drag-press';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
@@ -139,12 +141,15 @@ export interface SiModeHost {
   /** A picture (SVG markup) of a molfile's structure, drawn in the house style. */
   pictureOf(molfile: string): string | null;
   /** Formula and masses, with a flag for isotope labels omitted from the formula. */
-  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean } | null>;
+  /** `wildcard`: the structure has a wildcard atom (*), so no formula or masses (empty and 0). */
+  analyze(molfile: string): Promise<{ formula: string; mw: number; exact: number; labeled: boolean; wildcard?: boolean } | null>;
   smiles(molfile: string): Promise<string | null>;
   /** Draw a structure with the drawing tools, in `style` (else the project's); `done` gets it (null: cancelled). */
   editStructure(contents: Contents | null, title: string, done: (c: Contents | null) => void, style?: DocStyle): void;
   /** A drawing as an SVG picture and as CDXML (to draw it again), in `style` (else the project's); null when empty. */
-  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null;
+  drawingFiles(d: Contents | Doc, style?: DocStyle): { svg: string; cdxml: string } | null | Promise<{ svg: string; cdxml: string } | null>;
+  /** A drawing as an SVG right away, for showing on screen only (never a file: a cropped picture is whole in it). */
+  drawingSvgNow?(d: Contents | Doc, style?: DocStyle): string | null;
   /** A CDXML drawing as a drawing, with the file's own style (null when it can't be read). */
   contentsOfCdxml(text: string): { contents: Contents; style: DocStyle } | null;
   /** What is on the clipboard: from a paste event, or read (a Paste button). */
@@ -171,8 +176,8 @@ export interface SiModeHost {
   siStyle(): DocStyle;
   /** Insert ▸ Symbol's window (it types into the SI text box last typed in). */
   openSymbols(): void;
-  /** Put text on the clipboard as plain text and HTML. */
-  copyRich(text: string, html: string): Promise<void>;
+  /** Put text on the clipboard as plain text and HTML; false when the clipboard couldn't be used (the app has said so). */
+  copyRich(text: string, html: string): Promise<boolean | void>;
   /** The app's name reader (Structure from Name or SMILES): a structure for a name, SMILES or CAS RN. */
   toStructure?: ToStructure;
   /** A structure's systematic name, given only when the name reads back as the same structure. */
@@ -302,7 +307,7 @@ const RIBBON = `
   <div class="rb-panel" data-si-panel="insert" hidden>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="cover-page" data-ic="cover-page" title="Cover Page: the SI's title, authors, author notes and date, on the project's page"><span class="rb-icon">▤</span>Cover Page</button>
-      <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (click again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
+      <button class="rb-big" data-si-para="page-break" data-ic="page-break" title="Page Break: the paragraph the cursor is in, in the Live Preview, starts a new page (choose it again to take it off); kept every time the SI is compiled"><span class="rb-icon">⤓</span>Page Break</button>
     </div><div class="rb-label">Pages</div></div>
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="import-si" data-ic="get-data" title="Import SI: read a Supporting Information (Word or PDF) and import its general procedures, compounds, sections, figures, tables and references, after checking them in a review window. One step of Undo"><span class="rb-icon">⇩</span>Import SI…</button>
@@ -613,12 +618,12 @@ const RIBBON = `
     <div class="rb-group"><div class="rb-row">
       <button class="rb-big" data-si="live-preview" data-ic="print-preview" aria-pressed="true" title="Live Preview (Ctrl+Shift+L): the whole SI as it prints, beside the page, with the selected page in view; type in it to change the fields"><span class="rb-icon">◧</span>Live Preview</button>
       <div class="rb-col">
-        <button data-si="view-multiple" aria-pressed="false" title="Multiple Pages: the Live Preview's pages two side by side in each row (click again for one)">Multiple Pages</button>
+        <button data-si="view-multiple" aria-pressed="false" title="Multiple Pages: the Live Preview's pages two side by side in each row (choose it again for one)">Multiple Pages</button>
         <button data-si="show-marks" aria-pressed="false" title="Show/Hide ¶: paragraph marks, spaces and tabs in the Live Preview. They show on screen only, never in print">Show/Hide ¶</button>
         <button data-si="nav-pane" data-ic="nav-pane" aria-pressed="true" title="Navigation Pane: the list of sections and compounds at the left (hide it for more room)">Navigation Pane</button>
       </div>
       <div class="rb-col">
-        <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (click again, or the arrow on the divider, to show the page)">Hide SI Page</button>
+        <button data-si="page-collapse" aria-pressed="false" title="Hide SI Page: the Live Preview fills the width, for working in it (choose it again, or the arrow on the divider, to show the page)">Hide SI Page</button>
         <label class="rb-check" title="Ruler: the indents and tab stops of the paragraph the cursor is in, above the Live Preview, to drag and click"><input type="checkbox" data-si="view-ruler" /> <span>Ruler</span></label>
       </div>
     </div><div class="rb-label">Show</div></div>
@@ -765,11 +770,11 @@ const RIBBON = `
         </div>
         <div class="rb-pair">
           <span class="rb-split">
-            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; click again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
+            <button class="rb-sq rb-iconbtn" data-si-para="bullets" aria-pressed="false" title="Bullets (the paragraphs selected in the Live Preview; choose it again to take them off)" aria-label="Bullets">${RIBBON_ICONS['doc-bullets']}</button>
             <select class="rb-mini rb-drop" data-si-para="bulletlib" data-list-picker="bullets" title="Bullet Library: the bullet for the selected list items" aria-label="Bullet Library"></select>
           </span>
           <span class="rb-split">
-            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; click again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
+            <button class="rb-sq rb-iconbtn" data-si-para="numbering" aria-pressed="false" title="Numbering (the paragraphs selected in the Live Preview; choose it again to take it off)" aria-label="Numbering">${RIBBON_ICONS['doc-numbering']}</button>
             <select class="rb-mini rb-drop" data-si-para="multilevel" data-list-picker="multilevel" title="Multilevel List: how each level of the selected numbered list is numbered (Increase and Decrease Indent change the level)" aria-label="Multilevel List"></select>
           </span>
           <button class="rb-sq rb-iconbtn" data-si-para="outdent" title="Decrease Indent (a list item: one level out)" aria-label="Decrease Indent">${RIBBON_ICONS['doc-outdent']}</button>
@@ -780,7 +785,7 @@ const RIBBON = `
           <button class="rb-sq" data-si-para="tabs" title="Tabs: the tab stops of the paragraphs selected in the Live Preview (left, center, right or decimal, with leaders), or click the ruler (View ▸ Ruler)">Tabs…</button>
         </div>
       </div>
-    </div><div class="rb-label">Paragraph</div><button class="rb-launch" data-si-para="box" title="Paragraph settings: alignment, indents, spacing before and after, line spacing, page breaks, Keep with next and Keep lines together (the paragraphs selected in the Live Preview)" aria-label="Paragraph settings"><svg viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2.5 2.5l5 5M7.5 3.5v4h-4" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></div>
+    </div><div class="rb-label">Paragraph</div><button class="rb-launch" data-si-para="box" title="Paragraph settings: alignment, indents, spacing before and after, line spacing, page breaks, Keep with next and Keep lines together (the paragraphs selected in the Live Preview)" aria-label="Paragraph settings">${DIALOG_LAUNCHER_ICON}</button></div>
     <div class="rb-group"><div class="rb-row">
       <div class="rb-col">
         <button data-si="find" data-ic="find" title="Find (Ctrl+F): search text anywhere in the SI and highlight matches in the Live Preview; press Enter for the next match">Find</button>
@@ -1384,7 +1389,11 @@ export class SiMode {
         if (isPlain(next)) delete entry[EDIT_KEY];
         else entry[EDIT_KEY] = editRecord(next);
       }
-      await p.setFigureEntry(found.owner, id, entry);
+      await p.setFigureEntry(found.owner, id, (current) => {
+        if (current && Object.hasOwn(current, CAPTION_KEY)) entry[CAPTION_KEY] = current[CAPTION_KEY];
+        else delete entry[CAPTION_KEY];
+        return entry;
+      });
       // (an older project's copy, shown or kept from a Reset Picture for the next edit, is not needed now;
       // moved to the Trash only once the figure no longer points at it)
       if (was?.copy) await p.removeEditedCopy(found.owner, id, was.copy, original);
@@ -1615,7 +1624,8 @@ export class SiMode {
       contentsOf: (m) => this.host.contentsOf(m),
       molfileOf: (c) => this.host.molfileOf(c),
       pictureOf: (m) => this.host.pictureOf(m),
-      drawingSvg: (c) => this.host.drawingFiles(c)?.svg ?? null,
+      // (display only, so the quick drawing: drawingFiles is a Promise when a cropped picture is in it)
+      drawingSvg: (c) => { if (this.host.drawingSvgNow) return this.host.drawingSvgNow(c); const f = this.host.drawingFiles(c); return f && !(f instanceof Promise) ? f.svg : null; },
       editStructure: (c, t, done) => this.host.editStructure(c, t, done),
       readClipboard: () => this.host.readClipboard(),
       idOf: (c) => this.idOf(c),
@@ -2518,9 +2528,8 @@ export class SiMode {
     if (!p) return null;
     try {
       await this.saved(p);
-      const j = journalOf(p.folder);
-      const make = async (): Promise<SiCompound> => { const made = await p.addCompound(sectionId); await p.setStructure(made, molfile); return made; };
-      const c = await (j ? j.step('Add from Canvas', make) : make());
+      // (in the project's queue with every other change, as one step of Undo: never while Undo reads the project again)
+      const c = await this.change(p, 'Add from Canvas', async (): Promise<SiCompound> => { const made = await p.addCompound(sectionId); await p.setStructure(made, molfile); return made; });
       this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return { id: c.id, label: displayId(p.idReport(), c.id) };
@@ -2533,12 +2542,17 @@ export class SiMode {
   /** Put a Canvas structure on an existing compound page (its structure before is replaced). */
   async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string): Promise<boolean> {
     const p = tab.si;
-    const c = p?.compounds.find((x) => x.id === compoundId);
-    if (!p || !c) return false;
+    if (!p || !p.compounds.some((x) => x.id === compoundId)) return false;
     try {
       await this.saved(p);
-      const j = journalOf(p.folder);
-      await (j ? j.step('Replace Structure', () => p.setStructure(c, molfile)) : p.setStructure(c, molfile));
+      // (in the project's queue, as every change is, with the compound found again in its turn: one held from
+      // before the wait may be about to be read again, after a failed change or Undo)
+      const c = await this.change(p, 'Replace Structure', async (): Promise<SiCompound> => {
+        const now = p.compounds.find((x) => x.id === compoundId);
+        if (!now) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
+        await p.setStructure(now, molfile);
+        return now;
+      });
       this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return true;
@@ -3145,7 +3159,12 @@ export class SiMode {
       rows.push(row);
       list.append(row);
     });
-    if (!p.references.length) card.append(el('p', 'muted si-note', 'No references yet: References ▸ Add by DOI, or From My Library.'));
+    if (!p.references.length) {
+      // (how to add one is behind an "i", not a line of its own)
+      const none = el('p', 'muted si-note', 'No references.');
+      addInfo(none, 'Use References ▸ Add by DOI, or From My Library, to add one.');
+      card.append(none);
+    }
     card.append(list);
     out.append(card);
     void p.referenceUses().then((uses) => {
@@ -3361,28 +3380,36 @@ export class SiMode {
       // older one's still on its line, shown as if moved)
       const caps = new Map<string, string>();
       const tables = new Map<string, Json | null>();
-      for (const q of parseMarkup(text)) if (q.table && !tables.has(q.table)) tables.set(q.table, await p.readTable(s, q.table).catch(() => null));
+      for (const q of parseMarkup(text)) if (q.table && isCaptionTableId(q.table) && !tables.has(q.table)) tables.set(q.table, await p.readTable(s, q.table).catch(() => null));
       if (drawn !== this.drawn || this.project !== p) return;
       const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : {}) as Json;
-      const blockOf = (kind: 'figure' | 'table', id: string): unknown => (kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id));
-      const old = liftCaptions(text, (kind, id) => {
-        const b = blockOf(kind, id);
-        return !b || typeof b !== 'object' ? 'missing' : storedCaption(b) === null ? 'none' : 'keeps';
-      });
+      const old = liftCaptions(text, (kind, id) => kind === 'figure' ? (Object.hasOwn(figs, id) ? figs[id] : null) : tables.get(id));
+      // (a caption typed in a figure's or table's editor: saved as the text's own saves are, after
+      // any older caption still on a line is moved, in one step of Undo)
+      const captionStep = (save: () => Promise<void>): Promise<void> => this.change(p, 'Edit', async () => { await p.liftSectionCaptions(s, old.inline); await save(); });
       // (keyed by kind and id: an older project's figure and table can share an id)
       const key = (kind: 'figure' | 'table', id: string): string => `${kind}:${id}`;
       for (const [id, b] of Object.entries(figs)) { const c = storedCaption(b); if (c !== null) caps.set(key('figure', id), c); }
       for (const [id, b] of tables) { const c = storedCaption(b); if (c !== null) caps.set(key('table', id), c); }
       for (const c of old.captions) caps.set(key(c.kind, c.id), c.caption);
       // An older project's captions, still on their lines, show as if moved (they are, with the first
-      // change to the text: liftSectionCaptions). A line whose figure or table is missing keeps its caption, to type in.
+      // change to the text: liftSectionCaptions). A line whose figure or table is missing, or one
+      // placed twice with different captions, keeps its caption, to type in.
+      // (the figures and tables in the text's order: a tag dragged to a new place draws the page
+      // again, so their editors and numbering follow it)
+      const order = (v: string): string => parseMarkup(v).flatMap((q) => (q.table ? [key('table', q.table)] : q.figure ? [key('figure', q.figure)] : [])).join('\n');
+      let shownOrder = order(old.text);
       const box = new SiRichBox(old.text, {
         label: this.label, mentionable: this.mentionable,
         objectTitle: (kind: 'figure' | 'table', id: string) => placeholderText(kind, captionPlain(caps.get(key(kind, id)) ?? '', this.label), this.objLabels.get(id) ?? this.objAutoLabels.get(id) ?? (kind === 'figure' ? 'Figure' : 'Table')),
         refused: (m: string) => this.host.flash(m),
         // (an older project's captions moved to their figures and tables first, in the same step of Undo)
-        changed: (v) => void this.act(async () => { await p.liftSectionCaptions(s); await p.writeSectionText(s, v); }, false, undefined, () => box),
-        pasteObject: (e, place) => void this.pasteFigure(s, e, place),
+        changed: (v) => {
+          // (the order taken as shown only once it is saved: a save that failed redraws on the next)
+          const now = order(v);
+          void this.act(async () => { await p.liftSectionCaptions(s, old.inline); await p.writeSectionText(s, v); shownOrder = now; }, now !== shownOrder, undefined, () => box);
+        },
+        pasteObject: (e, place) => void this.pasteFigure(s, e, place, old.inline),
         holdsObject: (e) => this.host.pasteHoldsDrawing?.(e) === true,
       }, true, 'Type the section’s text');
       this.boxes.push(box);
@@ -3396,9 +3423,16 @@ export class SiMode {
         const id = x.table ?? x.figure;
         if (!id || seen.has(id)) return [];
         seen.add(id);
-        // (its caption typed: kept by the figure or table, and its tag in the text says it)
+        // (its caption typed: kept by the figure or table, and its tag in the text says it; one
+        // placed twice with different captions on its lines keeps them there, typed in the text)
         const kind = x.table ? 'table' : 'figure';
-        const captioned = { caption: (cid: string) => caps.get(key(kind, cid)) ?? '', captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); }, goToText: (cid: string) => this.goToTag(box, cid), captionSrc: (cid: string) => captionSrc(s.id, kind, cid) };
+        const captioned = old.inline.has(key(kind, id)) ? {} : {
+          caption: (cid: string) => caps.get(key(kind, cid)) ?? '',
+          captionChanged: (cid: string, v: string) => { caps.set(key(kind, cid), v); box.refreshObjects(); },
+          captionStep,
+          goToText: (cid: string) => this.goToTag(box, cid),
+          captionSrc: (cid: string) => captionSrc(s.id, kind, cid),
+        };
         if (x.table) return [new SiTableEditor({ ...this.tableHost(s), ...captioned }, x.table, this.objLabels.get(x.table) ?? `Table ${++nt} of the section`)];
         if (x.figure) return [new SiFigureEditor({ ...this.figureHost(s), ...captioned }, x.figure, this.objLabels.get(x.figure) ?? `Figure ${++nf} of the section`)];
         return [];
@@ -3504,9 +3538,7 @@ export class SiMode {
     const id = newId('f');
     await this.act(async () => {
       const file = await pics.writePending();
-      const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
-      figs[id] = { file, [CAPTION_KEY]: caption };
-      await p.saveSection(s);
+      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: caption });
       const text = (await p.readSectionText(s)).replace(/\s+$/, '');
       await p.writeSectionText(s, `${text ? text + '\n' : ''}!figure{${id}}`);
     }, true, undefined, undefined, 'Insert Figure');
@@ -3519,7 +3551,7 @@ export class SiMode {
    * Ctrl+V of a drawing or picture in a Custom section's text: a new figure (as Insert ▸ Paste
    * Picture makes) on the caret's line, or after it.
    */
-  private async pasteFigure(s: SiSection, e: ClipboardEvent, place: (para: Paragraph) => string): Promise<void> {
+  private async pasteFigure(s: SiSection, e: ClipboardEvent, place: (para: Paragraph) => string, keepInline: ReadonlySet<string>): Promise<void> {
     const p = this.project;
     if (!p) return;
     // (read while the paste event lasts: its clipboard data is gone after it)
@@ -3541,12 +3573,10 @@ export class SiMode {
     // (the figure gets the focus when the page is drawn again with it)
     this.focusTable = id;
     await this.act(async () => {
-      const file = await pics.writePending();
-      const figs = (s.data.figures && typeof s.data.figures === 'object' && !Array.isArray(s.data.figures) ? s.data.figures : (s.data.figures = {})) as Json;
       // (the box's text shows an older project's captions as moved: they are moved first)
-      await p.liftSectionCaptions(s);
-      figs[id] = { file, [CAPTION_KEY]: 'Caption of the figure' };
-      await p.saveSection(s);
+      await p.liftSectionCaptions(s, keepInline);
+      const file = await pics.writePending();
+      await p.setFigureEntry(s, id, { file, [CAPTION_KEY]: 'Caption of the figure' });
       await p.writeSectionText(s, text);
     });
   }
@@ -3926,7 +3956,8 @@ export class SiMode {
     // (no answer from the engine, as while it loads or restarts, is not kept: the page is drawn again when it is ready)
     if (!this.analyzed.has(key)) { const got = await this.host.analyze(mol).then((r) => r, () => undefined); if (got !== undefined) this.analyzed.set(key, got); }
     const a = this.analyzed.get(key);
-    if (a) {
+    if (a?.wildcard) facts.textContent = 'It has a wildcard atom (*), which stands for any atom, so it has no one formula or mass.';
+    else if (a) {
       facts.replaceChildren();
       facts.append(formulaNode(a.formula), document.createTextNode(` · MW ${a.mw.toFixed(2)} · Exact mass ${a.exact.toFixed(4)}`));
     }
@@ -4138,7 +4169,7 @@ export class SiMode {
     const k = this.kept(p);
     let got = k.thumbs.get(path);
     if (!got) {
-      got = (async () => {
+      const made = (async () => {
         const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
         const mime = PICTURE_MIME[ext];
         if (ext !== 'pdf' && !mime) return null;
@@ -4153,6 +4184,8 @@ export class SiMode {
         const { pdfFirstPage } = await import('../render/pdf-page');
         return (await pdfFirstPage(bytes))?.src ?? null;
       })();
+      // (one that failed, a PDF page that couldn't be made or its code that didn't load, is not kept: it is tried again next time)
+      got = made.catch(() => { if (k.thumbs.get(path) === got) k.thumbs.delete(path); return null; });
       k.thumbs.set(path, got);
     }
     return got;
@@ -4310,14 +4343,23 @@ export class SiMode {
     grip.setAttribute('aria-orientation', 'vertical');
     grip.setAttribute('aria-label', 'Width of the Live Preview');
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       // (the SI page hidden: the preview has all the width, nothing to drag)
       if (this.pageCollapsed) return;
       grip.setPointerCapture(e.pointerId);
       const right = this.pane.getBoundingClientRect().right;
+      const was = this.pane.style.getPropertyValue('--si-live-w');
       const move = (ev: PointerEvent): void => { const w = Math.round(Math.max(240, Math.min(900, right - ev.clientX))); this.pane.style.setProperty('--si-live-w', `${w}px`); };
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-live-w', was); else this.pane.style.removeProperty('--si-live-w');
+          this.live.view?.resize();
+          return;
+        }
         try { localStorage.setItem('si.livePreviewWidth', this.pane.style.getPropertyValue('--si-live-w')); } catch { /* (not kept) */ }
         this.live.view?.resize();
       };
@@ -4600,14 +4642,23 @@ export class SiMode {
     const set = (w: number): void => { this.pane.style.setProperty('--si-tree-w', `${Math.round(Math.max(160, Math.min(640, w)))}px`); };
     const keep = (): void => { try { localStorage.setItem('si.treeWidth', this.pane.style.getPropertyValue('--si-tree-w')); } catch { /* (not kept) */ } this.live.view?.resize(); };
     grip.addEventListener('pointerdown', (e) => {
+      // (the main button only: a right-click, or Control-click on a Mac, doesn't move the edge)
+      if (!dragPress(e)) return;
       e.preventDefault();
       grip.setPointerCapture(e.pointerId);
       grip.classList.add('on');
       const left = this.pane.getBoundingClientRect().left;
+      const was = this.pane.style.getPropertyValue('--si-tree-w');
       const move = (ev: PointerEvent): void => set(ev.clientX - left);
-      const up = (): void => {
+      const up = (ev: PointerEvent): void => {
         grip.classList.remove('on');
         grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+        // (a drag the browser called off keeps the width it had: nothing is saved)
+        if (ev.type === 'pointercancel') {
+          if (was) this.pane.style.setProperty('--si-tree-w', was); else this.pane.style.removeProperty('--si-tree-w');
+          this.live.view?.resize();
+          return;
+        }
         keep();
       };
       grip.addEventListener('pointermove', move);
@@ -6234,7 +6285,7 @@ export class SiMode {
    * What was done (`changed`: whether anything was), or an Error saying why nothing was (or, when
    * it failed part way and couldn't be taken back, that part of it was saved).
    */
-  async liveChange(tab: Tab, op: SiChange, args: Json, who: string): Promise<{ done: string; changed: boolean }> {
+  async liveChange(tab: Tab, op: SiChange, args: Json, who: string, windowBusy?: () => string | null): Promise<{ done: string; changed: boolean }> {
     const p = tab.si;
     if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
     const front = (): boolean => this.tab === tab && this.project === p;
@@ -6246,7 +6297,7 @@ export class SiMode {
     const label = changeLabel(op, args, who);
     const j = journalOf(p.folder);
     let plan: Planned | null = null;
-    let wrote = false;
+    let wrote = false, tried = false, readAlready = false;
     let step: UndoStep | null = null;
     let failed: unknown = null;
     try {
@@ -6257,9 +6308,15 @@ export class SiMode {
         if (again) throw new LiveSiError(again);
         const ids = p.idReport();
         const labels = await computeLabels(p, {}, ids).catch(() => null);
+        // (and again after the labels are worked out, the last wait before writing: a window opened, another
+        // tab brought forward or typing started meanwhile would have the change land under it)
+        if (!front()) throw new LiveSiError(`"${tab.name}" is no longer the tab in front.`);
+        const late = this.typingWhy() ?? windowBusy?.() ?? null;
+        if (late) throw new LiveSiError(late);
         const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
         plan = planned;
         if (!planned.write) return;
+        tried = true;
         // (whether a file was changed, not whether one was tried: a first write that failed changed nothing)
         const before = j?.written;
         step = j?.openStep ?? null;
@@ -6267,6 +6324,14 @@ export class SiMode {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
           if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+        } catch (e) {
+          // (what is in memory may now differ from the files until they are read again below: a change
+          // already waiting behind this one (a box left, a box ticked) is refused, not saved with it)
+          p.revision++;
+          // (and when nothing was written, read back now, in this same turn: a change asked for meanwhile, which
+          // finds the compound again in its turn (a structure from the Canvas), never meets the refused value)
+          if (j && j.written === before) { readAlready = true; try { await p.reload(); } catch (r) { this.readBackFailed(p, r); } }
+          throw e;
         } finally {
           wrote = !j || j.written !== before;
         }
@@ -6276,18 +6341,26 @@ export class SiMode {
     }
     const done = plan as Planned | null;
     if (failed && !wrote) {
+      // (a write that failed may have changed the compound in memory before its file was refused: read back
+      // from the files, so what shows, and what a later save writes, is what was saved)
+      if (tried) {
+        // (read back already, in the failing write's own turn of the queue, when nothing was written)
+        if (!(readAlready as boolean)) await this.readBack(p);
+        this.afterLiveChange(p, null, true);
+      }
       if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));
       throw failed;
     }
     if (failed) {
       // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
       let back = false;
-      try {
-        // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
-        const mine = step as UndoStep | null;
-        back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
-        if (back) await p.reload();
-      } catch { back = false; }
+      // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
+      const mine = step as UndoStep | null;
+      // (read back whether or not it was taken back, in the same turn of the queue, so nothing waiting
+      // behind runs between the two with the part that failed in memory)
+      await this.readBack(p, async () => {
+        try { back = !!j && !!mine && await p.whileSure(() => j.takeBack(mine)); } catch { back = false; }
+      });
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
       throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
@@ -6315,6 +6388,18 @@ export class SiMode {
       try { this.refresh(); } catch (e) { console.error('SI page could not be drawn', e); }
     }
     this.host.changed();
+  }
+
+  /**
+   * The project read again from its files after a Live Link change failed. If that fails too, what is in
+   * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
+   */
+  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<void> {
+    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) { this.readBackFailed(p, e); }
+  }
+
+  private readBackFailed(p: SiProject, e: unknown): void {
+    p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */
@@ -7017,7 +7102,8 @@ export class SiMode {
         const before = hrmsOf();
         const got = await p.whileSure(() => (redo ? j.redo() : j.undo()));
         if (got !== null) {
-          try { await p.reload(); } catch (e) { this.host.flash(`The project could not be read again: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+          // (files put back but not read again: what is in memory is not saved over them, as after a Live Link change, readBack)
+          try { await p.reload(); } catch (e) { p.stopSaving(`${redo ? 'Redo' : 'Undo'} put files back, but Chemweave could not read the project again from them (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`); }
           // (a found m/z the step put back isn't filled again from the reports at once: Ctrl+Z goes on past a fill to the change that caused it)
           const k = this.kept(p);
           k.undone.clear();
@@ -7563,16 +7649,37 @@ export class SiMode {
   private editStructure(c: SiCompound): void {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const rev = p.revision;
     void p.readStructure(c).then((mol) => {
       const contents = mol ? this.host.contentsOf(mol) : null;
       this.host.editStructure(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
-        if (!got) return;
+        if (!got || !this.sameCompound(p, c, rev, 'structure')) return;
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-        void this.act(async () => { await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
+        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
       });
     });
+  }
+
+  /**
+   * Whether a compound is still the one a change was started on (its project open and unchanged
+   * since `rev`): a change waiting on the clipboard, a question or a window is refused, said, when
+   * Undo or a change from outside read the project again meanwhile (it would go to a compound no
+   * longer in the project, or over what the reload brought in).
+   */
+  private sameCompound(p: SiProject, c: SiCompound, rev: number, what: string): boolean {
+    if (this.project === p && p.revision === rev && p.compounds.includes(c)) return true;
+    if (this.project === p) this.host.flash(`The SI project changed meanwhile (Undo, or a change from outside). The ${what} was not put in: do it again.`, 7000);
+    return false;
+  }
+
+  /**
+   * In its turn in the queue, a change to a compound checks it is still in the project: a reload that
+   * ended after the change was asked for put new compounds in, and the old one's change is refused.
+   */
+  private stillIn(p: SiProject, c: SiCompound): void {
+    if (!p.compounds.includes(c)) throw new SiProjectError(READ_AGAIN);
   }
 
   /** The clipboard read (or a paste event's), with a message when it can't be. */
@@ -7610,6 +7717,9 @@ export class SiMode {
   private async pasteSpectrumNow(c: SiCompound, e?: ClipboardEvent, keys?: { moved: boolean; stop: () => void }): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    // (the project as it is now: Undo, or another change read back from the files, while the spectrum is read or its
+    // kind is asked replaces the compound in memory, and this one, `c`, would then be saved over it as it was)
+    const rev = p.revision;
     // (read at once: a paste event's data is only there while the event is being handled, not after the saves on their way are waited for)
     const reading = this.clipboard(e);
     await this.commitAll();
@@ -7633,7 +7743,7 @@ export class SiMode {
         main = { ext: ext || 'png', bytes };
       }
     } else if (got.kind === 'drawing') {
-      const files = this.host.drawingFiles(got.doc);
+      const files = await this.host.drawingFiles(got.doc);
       if (files) { main = { ext: 'svg', bytes: new TextEncoder().encode(files.svg) }; how = 'svg'; }
     }
     if (!main) { this.host.flash('The clipboard has no spectrum. Copy the spectrum in Mnova (or a PDF or picture) first, then paste.', 6000); return; }
@@ -7643,7 +7753,9 @@ export class SiMode {
     const analyzed = mol === null ? undefined : this.analyzed.get(mol);
     let formula = analyzed?.formula ?? '';
     if (mol !== null && analyzed?.labeled) {
-      formula = (await this.cachedFacts([mol]))[0]?.info?.formula ?? '';
+      // (facts that can't be read leave the formula as worked out, labels dropped: a ¹³C- or
+      // D-labeled compound with fluorine still gets its ¹⁹F guess; only a guess, the chemist picks)
+      formula = (await this.cachedFacts([mol]))[0]?.info?.formula || formula;
       if (this.project !== p || !p.compounds.includes(c)) return;
     }
     const guess = guessPastedType(c, hasFluorine(formula));
@@ -7654,6 +7766,7 @@ export class SiMode {
     const m = main;
     let saved = false;
     let back = 0;
+    if (p.revision !== rev || this.project !== p || !p.compounds.includes(c)) { this.host.flash('The SI project changed while the spectrum was read (Undo, or a change from outside). Nothing was pasted: paste it again.', 7000); return; }
     await this.act(async () => {
       const def = ALL_FIELDS.get('spectra')!;
       // (a page without the field: adding it brings back the spectra kept from when it was taken off, as adding back
@@ -7691,6 +7804,7 @@ export class SiMode {
   private async pasteStructure(c: SiCompound, e?: ClipboardEvent): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const rev = p.revision;
     const got = await this.clipboard(e);
     if (!got) return;
     let molblock: string | null = null;
@@ -7707,8 +7821,9 @@ export class SiMode {
       const go = await askChoice('Paste Structure', `Replace ${this.idOf(c)}’s structure with the copied structure? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go') return;
     }
+    if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = molblock;
-    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); });
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); });
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -7728,6 +7843,7 @@ export class SiMode {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
+    const rev = p.revision;
     const got = await this.fromName(`It becomes ${this.idOf(c)}’s structure.`);
     if (!got || this.project !== p) return;
     const m = this.host.molfileOf(got.contents);
@@ -7736,9 +7852,10 @@ export class SiMode {
       const go = await askChoice('Structure from Name', `Replace ${this.idOf(c)}’s structure with this one? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go' || this.project !== p) return;
     }
+    if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = m.molblock;
     let done = false;
-    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
     if (done) this.nameNotes(got.notes);
   }
@@ -7858,34 +7975,6 @@ function withColumn(shown: string[], k: string, all: string[]): string[] {
 function shortRef(r: Json): string {
   const a = Array.isArray(r.authors) && r.authors.length ? String(r.authors[0]).split(',')[0] : '';
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
-}
-
-/**
- * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
- * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
- * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number).
- * COSY, HSQC, HMBC, HMQC and HETCOR are 2-D whatever is next to them ("1d_HSQC" is compound 1d's);
- * the others are 1-D with a capital "1D" just before or after them ("1D NOESY", "NOESY_1D"); a lowercase
- * 1d is a compound's number, so "1d_NOESY" and "1d tocsy" are 2-D (the maintainer: 1-D is assumed, so
- * a file name seldom says it, and a 1d there is far likelier a compound).
- */
-function twoD(name: string): boolean {
-  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
-  // (also run on from a nucleus: "15NHMBC")
-  const kinds = /(^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))((?:g|ed|me|dqf)?(cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor))(?=[^a-z0-9]|$)/gi;
-  // (a name that says 2D is 2-D whatever else it says: "2D NOESY of 1d")
-  if (/(?:^|[^A-Za-z0-9])2D(?:[^A-Za-z]|$)/.test(name)) return true;
-  for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
-    // (COSY, HSQC, HMBC, HMQC and HETCOR have no 1-D form)
-    if (/^(?:cosy|hsqc(?:ad)?|hmbc|hmqc|hetcor)$/i.test(m[3])) return true;
-    // (a capital 1D right before or after it, "1D NOESY", "3a_1D_1H_NOESY", "NOESY_1D": a 1-D experiment;
-    // never the end of a number, "11d_NOESY")
-    const start = m.index + m[1].length, end = start + m[2].length;
-    // (only a capital "1D" marks a 1-D experiment: a lowercase 1d is a compound's number, as with 2d)
-    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*(?:1[Hh][\s_-]*)?$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
-    if (!oneD) return true;
-  }
-  return false;
 }
 
 /** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number); "3a_29Si{1H}.pdf" a ²⁹Si one (Other NMR). */

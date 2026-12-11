@@ -6,6 +6,7 @@
 import { CELL_ALPHA, STATE_ICONS, STATUS_KEYS, STATUS_NAMES, DEFAULT_STATUS_COLORS, FILTERS, cellIcons, cellStatus, cellTip, columnWidths, fieldLabel, filterOf, hiddenFixed, isCompact, percent, sectionPath, shownColumns, summaryText, type Cell, type ProjectSummary, type Row, type Scope, type Status } from '../si/dashboard';
 import type { SiCompound, SiProject, SiSection } from '../si/project';
 import { addInfo } from './info-tip';
+import { dragPress } from './drag-press';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
@@ -76,7 +77,7 @@ function headerDrags(table: HTMLTableElement, o: NonNullable<GridOptions['column
   });
   head.addEventListener('pointerdown', (e) => {
     const th = (e.target as HTMLElement).closest<HTMLTableCellElement>('th');
-    if (!th || e.button !== 0) return;
+    if (!th || !dragPress(e)) return;
     const key = th.dataset.col!;
     if (onEdge(th, e.clientX)) {
       e.preventDefault();

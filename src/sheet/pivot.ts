@@ -81,6 +81,22 @@ export const seenPivotId = (id: number): void => { if (id >= nextId) nextId = id
 /** A value field's caption: its own name, or "Sum of Yield". */
 export const valueCaption = (v: PivotValueField): string => v.name || `${PIVOT_FN_NAMES[v.fn]} of ${v.field}`;
 
+/**
+ * The names a PivotTable's values are written with: each its caption ("Sum of Yield"), made its
+ * own with a number after it ("Sum of Yield2") where an earlier value or a source column already has
+ * it, as Excel names them (it won't take two the same, case aside).
+ */
+export function valueNames(values: PivotValueField[], fields: string[]): string[] {
+  const used = new Set(fields.map((f) => f.toLowerCase()));
+  return values.map((v) => {
+    const base = valueCaption(v);
+    let name = base;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
+    used.add(name.toLowerCase());
+    return name;
+  });
+}
+
 /** The label an item shows (an empty cell is "(blank)"). */
 export function itemText(v: Value): string {
   if (v === null || v === '') return '(blank)';
@@ -190,6 +206,8 @@ export interface PivotReport {
   headRows: number;
   /** The columns the row labels take to the left of the body. */
   labelCols: number;
+  /** Each value field's name as shown and saved ("Sum of Yield2" for a second "Sum of Yield"). */
+  valueNames?: string[];
 }
 
 const VALUES = 'Σ Values';
@@ -200,6 +218,8 @@ const VALUES = 'Σ Values';
  */
 export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | string {
   const idx = (f: string) => src.fields.indexOf(f);
+  // the values' names as the file writes them ("Sum of Yield2" for a second "Sum of Yield"): the grid shows those
+  const vcap = valueNames(pt.values, src.fields);
   // no fields yet: Excel's placeholder, until fields are picked
   if (!pt.rows.length && !pt.cols.length && !pt.values.length && !pt.filters.length) {
     return {
@@ -368,7 +388,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
   const headerFill: CellStyle = { bold: true, fill: '#dde6f4' };
   // the corner: the value caption (one value field) and "Column Labels" over the columns
   if (captionRow) {
-    put(top, 0, nv === 1 ? valueCaption(pt.values[0]) : null);
+    put(top, 0, nv === 1 ? vcap[0] : null);
     put(top, bodyCol, colFields.length ? (tabular ? pt.cols[0] : 'Column Labels') : 'Values');
     styles.push({ r1: top, c1: 0, r2: top, c2: bodyCol + colLines.length - 1, style: headerFill });
   }
@@ -381,12 +401,12 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
   colLines.forEach((cl, j) => {
     const c = bodyCol + j;
     if (cl.kind === 'grand') {
-      put(levelRow(0), c, nv > 1 && onCols ? `Total ${valueCaption(pt.values[cl.value ?? 0])}` : 'Grand Total');
+      put(levelRow(0), c, nv > 1 && onCols ? `Total ${vcap[cl.value ?? 0]}` : 'Grand Total');
       return;
     }
     if (cl.kind === 'subtotal') {
       const lvl = cl.path.length - 1;
-      put(levelRow(lvl), c, onCols ? `${cl.path[lvl]} ${valueCaption(pt.values[cl.value ?? 0])}` : `${cl.path[lvl]} Total`);
+      put(levelRow(lvl), c, onCols ? `${cl.path[lvl]} ${vcap[cl.value ?? 0]}` : `${cl.path[lvl]} Total`);
       return;
     }
     const prev = colLines[j - 1];
@@ -394,8 +414,8 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
       const same = prev && prev.kind === 'item' && prev.path.slice(0, lvl + 1).join('\u0001') === cl.path.slice(0, lvl + 1).join('\u0001');
       if (!same) put(levelRow(lvl), c, t);
     });
-    if (onCols) put(levelRow(colFields.length), c, valueCaption(pt.values[cl.value ?? 0]));
-    else if (!colFields.length && nv) put(levelRow(0), c, valueCaption(pt.values[0]));
+    if (onCols) put(levelRow(colFields.length), c, vcap[cl.value ?? 0]);
+    else if (!colFields.length && nv) put(levelRow(0), c, vcap[0]);
   });
   styles.push({ r1: labelRow, c1: 0, r2: labelRow, c2: bodyCol + colLines.length - 1, style: { ...headerFill, borders: { bottom: { style: 'thin', color: '#8ea9db' } } } });
   // the rows: labels, then numbers
@@ -403,7 +423,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
     const r = bodyRow + i;
     const bold = rl.kind !== 'item';
     if (rl.kind === 'grand') {
-      put(r, 0, onRows ? `Total ${valueCaption(pt.values[rl.value ?? 0])}` : 'Grand Total');
+      put(r, 0, onRows ? `Total ${vcap[rl.value ?? 0]}` : 'Grand Total');
       styles.push({ r1: r, c1: 0, r2: r, c2: bodyCol + colLines.length - 1, style: { bold: true, fill: '#dde6f4', borders: { top: { style: 'thin', color: '#8ea9db' } } } });
     } else if (tabular) {
       const prev = rowLines[i - 1];
@@ -412,12 +432,12 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
         const same = prev && prev.kind !== 'grand' && prev.path.slice(0, lvl + 1).join('\u0001') === rl.path.slice(0, lvl + 1).join('\u0001') && !(prev.kind === 'subtotal' && pt.layout === 'tabular');
         if (!same) put(r, lvl, t);
       });
-      if (onRows && rl.value !== undefined) put(r, rowAxis.length - 1, valueCaption(pt.values[rl.value]));
+      if (onRows && rl.value !== undefined) put(r, rowAxis.length - 1, vcap[rl.value]);
       if (bold) styles.push({ r1: r, c1: 0, r2: r, c2: bodyCol + colLines.length - 1, style: { bold: true } });
     } else {
       // compact: one column, each level indented
       const depth = rl.path.length;
-      const label = onRows && rl.value !== undefined && rl.kind === 'item' ? valueCaption(pt.values[rl.value]) : rl.path[depth - 1] ?? (captionRow && nv === 1 ? valueCaption(pt.values[0]) : '');
+      const label = onRows && rl.value !== undefined && rl.kind === 'item' ? vcap[rl.value] : rl.path[depth - 1] ?? (captionRow && nv === 1 ? vcap[0] : '');
       const indent = onRows && rl.value !== undefined && rl.kind === 'item' ? depth : Math.max(0, depth - 1);
       put(r, 0, label);
       const st: CellStyle = { ...(indent ? { indent } : {}), ...(bold ? { bold: true } : {}), align: 'left' };
@@ -442,7 +462,7 @@ export function layoutPivot(pt: PivotTable, src: PivotSource): PivotReport | str
   for (const row of out) for (let c = 0; c < width; c++) if (row[c] === undefined) row[c] = null;
   return {
     cells: out, styles, body: { row: bodyRow, col: bodyCol, rows: rowLines.length, cols: colLines.length },
-    rowLines, colLines, filterRows, headRows, labelCols,
+    rowLines, colLines, filterRows, headRows, labelCols, valueNames: vcap,
   };
 }
 
@@ -485,7 +505,8 @@ export function pivotChartSeries(rep: PivotReport, at: { row: number; col: numbe
   rep.colLines.forEach((cl, j) => {
     if (cl.kind !== 'item') return;
     const c = at.col + rep.body.col + j;
-    const name = [...cl.path, ...(cl.value !== undefined && pt.values.length > 1 ? [valueCaption(pt.values[cl.value])] : [])].join(' - ') || valueCaption(pt.values[0]);
+    const cap = (i: number) => rep.valueNames?.[i] ?? valueCaption(pt.values[i]);
+    const name = [...cl.path, ...(cl.value !== undefined && pt.values.length > 1 ? [cap(cl.value)] : [])].join(' - ') || cap(0);
     out.push({ name, x: refOf(labelCol), y: refOf(c) });
   });
   return out;

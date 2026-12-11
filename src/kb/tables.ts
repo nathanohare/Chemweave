@@ -5,7 +5,9 @@
 // filtered to one value.
 
 import type { Template } from '../chem/templates';
-import { plainScripts } from '../text/plain-scripts';
+import { hasScripts, plainScripts, scriptsRegExp } from '../text/plain-scripts';
+import { prettyChem } from './pretty';
+import { elementNumber } from '../chem/elements';
 
 export type Cell = string | number | null;
 
@@ -140,8 +142,9 @@ export const SHIFT_TOLERANCE = { '1H': 0.05, '13C': 0.5 } as const;
 
 /** A number typed alone in the search box ("2.17", "2.17 ppm", "δ 77.2"), or null. */
 export function searchedShift(q: string): number | null {
-  const m = /^\s*(?:δ|delta)?\s*(-?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
-  return m ? Number(m[1]) : null;
+  // (a typographic minus, "−0.05", is a minus, as in cellNumbers)
+  const m = /^\s*(?:δ|delta)?\s*([-−]?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
+  return m ? Number(m[1].replace('−', '-')) : null;
 }
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
@@ -161,14 +164,17 @@ function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
 }
 
-/** A shift cell's peaks as ranges: "3.69–3.46" is one multiplet spanning both, a lone number a point. */
+/** A shift cell's peaks as ranges: "3.69–3.46" (or "3.69−3.46", "3.69-3.46") is one multiplet spanning
+ *  both, a lone number a point. */
 export function cellShiftRanges(c: Cell): [number, number][] {
   if (c === null) return [];
   if (typeof c === 'number') return [[c, c]];
   const out: [number, number][] = [];
-  for (const m of c.matchAll(/(-?\d+(?:\.\d+)?)(?:\s*–\s*(-?\d+(?:\.\d+)?))?/g)) {
-    const a = Number(m[1]);
-    const b = m[2] === undefined ? a : Number(m[2]);
+  // (a hyphen or minus sign right between two digits is the range's dash, "7.40−7.28", not a minus;
+  // one after a space, "7.26 −0.50", is a minus)
+  for (const m of c.replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+    const a = Number(m[1].replace('−', '-'));
+    const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);
   }
   return out;
@@ -192,6 +198,22 @@ export function rowText(row: Record<string, Cell>): string {
   return s;
 }
 
+const ROW_SHOWN = new WeakMap<Record<string, Cell>, string>();
+
+/**
+ * A row's text as the table shows it, for a search with subscripts or superscripts: CDCl3 is shown
+ * CDCl₃ and SO3- SO₃⁻ (prettyChem, as the cells are drawn), so O³⁻ must not find it. Lower case, kept.
+ */
+function rowShown(row: Record<string, Cell>): string {
+  let s = ROW_SHOWN.get(row);
+  if (s === undefined) {
+    s = Object.entries(row).filter(([, v]) => v !== null && v !== undefined)
+      .map(([k, v]) => (typeof v !== 'string' || k === 'atom' ? String(v) : prettyChem(v, k === 'nucleus'))).join(' • ').toLowerCase();
+    ROW_SHOWN.set(row, s);
+  }
+  return s;
+}
+
 /** Is this a CAS Registry Number with a correct check digit (109-99-9)? */
 export function isCas(text: string): boolean {
   const m = /^(\d{2,7})-(\d{2})-(\d)$/.exec(text.trim());
@@ -205,7 +227,54 @@ export function isCas(text: string): boolean {
 export function looksLikeSmiles(q: string): boolean {
   const s = q.trim();
   if (!s || /\s/.test(s) || isCas(s) || searchedShift(s) !== null) return false;
-  return /[=#()[\]@]|[a-z]\d|\d[A-Za-z]/.test(s) && /^[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/.test(s);
+  return /[=#()[\]@]|[a-z]\d|\d[A-Za-z]/.test(s) && /^[A-Za-z0-9@+\-[\]()=#$/\\%.:*]+$/.test(s) && smilesSyntax(s);
+}
+
+/** Atoms written without brackets (OpenSMILES specification, the organic subset, and its aromatic atoms), longest first. */
+const ORGANIC = ['Cl', 'Br', 'B', 'C', 'N', 'O', 'P', 'S', 'F', 'I', 'b', 'c', 'n', 'o', 'p', 's', '*'];
+/** Aromatic atoms in brackets (OpenSMILES specification). */
+const AROMATIC_BRACKET = new Set(['b', 'c', 'n', 'o', 'p', 's', 'se', 'as', 'te']);
+/** A bracket atom (OpenSMILES specification): isotope, symbol, chirality, hydrogens, charge and class. */
+const BRACKET_ATOM = /^\d*([A-Z][a-z]?|[a-z]{1,2}|\*)(?:@(?:@|TH[12]|AL[12]|SP[123]|TB\d{1,2}|OH\d{1,2})?)?(?:H\d*)?(?:[+-]{1,3}\d{0,2})?(?::\d+)?$/;
+
+/**
+ * Whether a string is written as SMILES can be (OpenSMILES specification): atoms of the organic subset
+ * or in brackets with an element's symbol, bonds and ring numbers after an atom, a branch "(" only
+ * after an atom and closed, "." between atoms. A name is not: (S)-proline (a branch with no atom
+ * before it), L-(+)-tartaric (L is no atom), N-Boc-(S)-proline (a bond before a branch), [18]crown-6
+ * (a bracket with no element), 4-(dimethylamino)pyridine (a ring number before any atom; m and e are
+ * no atoms). A SMILES that uses (S) as a branch, CC(S)C, is one. Ring numbers aren't paired up.
+ */
+function smilesSyntax(s: string): boolean {
+  // (what came last: an atom, or a ring number after one; a bond after an atom, or after a branch's "(")
+  let prev: 'start' | 'atom' | 'bond' | 'branchBond' | 'open' | 'dot' = 'start', depth = 0, i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '[') {
+      const end = s.indexOf(']', i);
+      const m = end < 0 ? null : BRACKET_ATOM.exec(s.slice(i + 1, end));
+      if (!m) return false;
+      const sym = m[1];
+      if (sym !== '*' && (sym === sym.toLowerCase() ? !AROMATIC_BRACKET.has(sym) : elementNumber(sym) === undefined || sym === 'D' || sym === 'T')) return false;
+      prev = 'atom'; i = end + 1; continue;
+    }
+    const organic = ORGANIC.find((a) => s.startsWith(a, i));
+    if (organic) { prev = 'atom'; i += organic.length; continue; }
+    if (/\d/.test(c) || c === '%') {
+      const len = c === '%' ? (/^%\d\d/.test(s.slice(i, i + 3)) ? 3 : 0) : 1;
+      if (!len || (prev !== 'atom' && prev !== 'bond')) return false;
+      prev = 'atom'; i += len; continue;
+    }
+    if ('-=#$:/\\'.includes(c)) {
+      if (prev !== 'atom' && prev !== 'open') return false;
+      prev = prev === 'open' ? 'branchBond' : 'bond'; i++; continue;
+    }
+    if (c === '(') { if (prev !== 'atom') return false; depth++; prev = 'open'; i++; continue; }
+    if (c === ')') { if (prev !== 'atom' || depth === 0) return false; depth--; prev = 'atom'; i++; continue; }
+    if (c === '.') { if (prev !== 'atom') return false; prev = 'dot'; i++; continue; }
+    return false;
+  }
+  return prev === 'atom' && depth === 0;
 }
 
 export interface RowMatch {
@@ -250,8 +319,9 @@ export function findRows(t: KbTable, query: string, filters: Record<string, stri
     if (hit.length) return hit.map((row) => ({ row }));
   }
   if (isCas(q) && t.columns.some((c) => c.key === 'cas')) return rows.filter((r) => r.cas === q).map((row) => ({ row }));
-  const words = plainScripts(q.toLowerCase()).split(/\s+/);
-  return rows.filter((r) => { const s = rowText(r); return words.every((w) => s.includes(w)); }).map((row) => ({ row }));
+  // (a word with a subscript or superscript keeps it: O²⁻ finds oxide, not the O₂⁻ of nitrite NO₂⁻)
+  const words = q.toLowerCase().split(/\s+/).map((w) => (hasScripts(w) ? scriptsRegExp(w, 'u', true) : plainScripts(w)));
+  return rows.filter((r) => words.every((w) => (typeof w === 'string' ? rowText(r).includes(w) : !!w?.test(rowShown(r))))).map((row) => ({ row }));
 }
 
 /** The values a filter list offers for a column: each value once, in order of first appearance. */
@@ -283,7 +353,7 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 }
 
 /** The rows as tab-separated text with a header line: to paste into a sheet, a Word table or Excel. */
-export function tableTsv(t: KbTable, rows: RowMatch[]): string {
+export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
   // a number with a typographic minus pastes as text: in a numeric column it goes as a plain one
   // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number
@@ -294,12 +364,13 @@ export function tableTsv(t: KbTable, rows: RowMatch[]): string {
     const e = /^(−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
     return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
   };
-  const block = (columns: KbColumn[], rs: RowMatch[]) => {
-    const cols = columns.filter((c) => !c.hidden && !c.picture);
+  // (`order`: the columns in the order the window shows them, by table part)
+  const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
+    const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
     return [cols.map((c) => c.label).join('\t'), ...rs.map((m) => cols.map((c) => cell(c, m.row[c.key])).join('\t'))].join('\n');
   };
   // a table in parts: each part under its title, a blank line between
-  if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs)}`).join('\n\n');
+  if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs, p.key)}`).join('\n\n');
   return block(t.columns, rows);
 }
 

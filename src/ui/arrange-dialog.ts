@@ -2,12 +2,17 @@
 // the selected scheme out that way at once, so layouts can be tried one after another; Cancel
 // puts the scheme back as it was, Done keeps it (one Undo takes it back).
 
+import { radioGroup } from './radio-keys';
 import { addInfo, foldIntoInfo } from './info-tip';
+import { keepInRange } from './num-range';
 import type { ArrangeKind, ArrangeOptions } from '../chem/scheme-arrange';
 
 export interface ArrangeHooks {
-  /** Lay the scheme out; false when it can't be (nothing to arrange, or a branch in a line). */
-  apply(opts: ArrangeOptions): boolean;
+  /**
+   * Lay the scheme out (true: one undo step made); false when it can't be (nothing to arrange, or
+   * a branch in a line); 'unchanged' when it is laid out that way already (no step made).
+   */
+  apply(opts: ArrangeOptions): boolean | 'unchanged';
   undo(): void;
 }
 
@@ -41,6 +46,9 @@ export class ArrangeDialog {
     const d = document.createElement('dialog');
     d.className = 'ask arrange-dialog';
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Apply without a word)
+    form.noValidate = true;
     const h = document.createElement('h2');
     h.textContent = 'Arrange Scheme';
     const note = document.createElement('p');
@@ -49,6 +57,7 @@ export class ArrangeDialog {
     const grid = document.createElement('div');
     grid.className = 'arrange-grid';
     grid.setAttribute('role', 'radiogroup');
+    radioGroup(grid);
     grid.setAttribute('aria-label', 'Layout');
 
     // options
@@ -56,8 +65,7 @@ export class ArrangeDialog {
     opts.className = 'arrange-opts';
     const perRow = document.createElement('input');
     perRow.type = 'number';
-    perRow.min = '1';
-    perRow.max = '12';
+    keepInRange(perRow, 1, 12);
     perRow.value = '3';
     const perLabel = label('Arrows in each row', perRow);
     const anti = document.createElement('input');
@@ -100,9 +108,11 @@ export class ArrangeDialog {
       if (!kind) return;
       if (applied) { this.hooks.undo(); applied = false; }
       const per = Math.max(1, Math.min(12, Math.round(Number(perRow.value)) || 3));
-      applied = this.hooks.apply({ kind, perRow: per, anticlockwise: anti.checked, reagentArrows: reagents.checked, forked: fork.checked });
-      status.classList.toggle('error', !applied);
-      status.textContent = applied ? ''
+      // (only a layout that changed something made a step for Cancel or the next layout to take back)
+      const got = this.hooks.apply({ kind, perRow: per, anticlockwise: anti.checked, reagentArrows: reagents.checked, forked: fork.checked });
+      applied = got === true;
+      status.classList.toggle('error', !got);
+      status.textContent = got ? ''
         : kind === 'tree' ? 'Nothing to arrange: select structures, or a scheme with arrows.'
         : 'This layout needs the steps to follow one after another. For steps that split or join, choose Branching.';
     };

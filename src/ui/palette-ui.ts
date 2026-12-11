@@ -88,6 +88,8 @@ export function paletteRows(value: string | undefined, pick: (c: string) => void
 
 let pop: HTMLElement | null = null;
 let popFor: HTMLInputElement | null = null;
+/** The windows that close the menu when they close. */
+const closesPops = new WeakSet<Element>();
 
 function closePop(): void {
   // forgotten first, as taking it out can blur its colour box and close it again (#326)
@@ -125,7 +127,15 @@ function openFor(input: HTMLInputElement): void {
   more.append(document.createTextNode('More Colors…'), sys);
   p.append(grid, paletteRows(value, pick, closePop), more);
   // inside an open window the menu has to be in the window too, or it can't be clicked
-  (input.closest('dialog[open]') ?? document.body).append(p);
+  const dlg = input.closest('dialog[open]');
+  (dlg ?? document.body).append(p);
+  // a window closed with the menu open (Esc, a keyboard shortcut) takes the menu with it, so the
+  // next click on the box opens it again rather than closing a menu no one can see
+  // (heard once per window, however often the menu opens in it)
+  if (dlg && !closesPops.has(dlg)) {
+    closesPops.add(dlg);
+    dlg.addEventListener('close', () => { if (pop && dlg.contains(pop)) closePop(); });
+  }
   const r = input.getBoundingClientRect();
   const w = p.offsetWidth, h = p.offsetHeight;
   p.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left))}px`;
@@ -186,10 +196,11 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
 
   const list = document.createElement('div');
   list.className = 'palette-list';
+  // (one short line: the buttons below add one)
   if (!palettes.length) {
     const none = document.createElement('p');
-    none.className = 'muted';
-    none.textContent = 'No custom palettes yet. Start an empty palette, or add a preset row below.';
+    none.className = 'muted palette-none';
+    none.textContent = 'No custom palettes.';
     list.append(none);
   }
   palettes.forEach((p, i) => {
@@ -250,6 +261,8 @@ export function renderPaletteEditor(container: HTMLElement, onChanged?: () => vo
       x.className = 'palette-x';
       x.textContent = '×';
       x.title = `Remove ${c.toUpperCase()}`;
+      // (named for a screen reader: '×' alone says nothing)
+      x.setAttribute('aria-label', x.title);
       x.addEventListener('click', () => {
         const cur = palettes[i] ?? p;
         const next = palettes.slice();
@@ -333,7 +346,7 @@ function fillDialog(d: HTMLDialogElement): void {
   d.replaceChildren();
   const h = document.createElement('h2');
   h.textContent = 'Color Palettes';
-  addInfo(h, 'Rows of colors shown in every color menu, in every mode. Click a color to change it; × removes it.');
+  addInfo(h, 'Rows of colors shown in every color menu, in every mode. Start an empty palette or add a preset row. Click a color to change it; × removes it.');
   const host = document.createElement('div');
   renderPaletteEditor(host);
   const foot = document.createElement('div');

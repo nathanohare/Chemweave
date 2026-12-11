@@ -119,4 +119,36 @@ describe('a structure\'s picture in a Word file', () => {
     // (and as the structure when Word compressed the picture: smaller, a little changed)
     expect(await kinds(lines(150, 150, BENZENE, 3, 0.014))).toEqual(['drawing']);
   });
+
+  it('tells by its look when the SVG beside it was left out by a program that saved the file again (#757)', async () => {
+    const svgDeps: DocxDeps = { ...deps, async picture() { return { png: benzenePng, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"/>', w: 120, h: 120 }; } };
+    const p = fflate.unzipSync(await writeDocx(docOf(1), svgDeps));
+    const body = fflate.strFromU8(p['word/document.xml']);
+    expect(body).toContain('svgBlip');
+    const rid = /<a:blip r:embed="([^"]+)"/.exec(body)![1];
+    const rels = fflate.strFromU8(p['word/_rels/document.xml.rels']);
+    const target = new DOMParser().parseFromString(rels, 'application/xml').querySelector(`Relationship[Id="${rid}"]`)!.getAttribute('Target')!;
+    // the SVG gone, and the PNG compressed again (smaller, a little changed)
+    const noSvg = fflate.strToU8(body.replace(/<a:extLst>.*?<\/a:extLst>/, ''));
+    const kinds = async (png: Uint8Array) => Object.values((await readDocx(fflate.zipSync({ ...p, 'word/document.xml': noSvg, ['word/' + target]: png }))).doc.objects).map((o) => o.kind);
+    expect(await kinds(lines(150, 150, BENZENE, 3, 0.014))).toEqual(['drawing']);
+    // another picture in its place is still Word's picture
+    expect(await kinds(lines(240, 240, CYCLOHEXANE))).toEqual(['picture']);
+  });
+
+  it('comes in as a picture when a JPEG of the same shape was put in its place, the SVG gone and the name and alt text kept', async () => {
+    const svgDeps: DocxDeps = { ...deps, async picture() { return { png: benzenePng, svg: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"/>', w: 120, h: 120 }; } };
+    const p = fflate.unzipSync(await writeDocx(docOf(1), svgDeps));
+    const body = fflate.strFromU8(p['word/document.xml']);
+    const rid = /<a:blip r:embed="([^"]+)"/.exec(body)![1];
+    const rels = fflate.strFromU8(p['word/_rels/document.xml.rels']);
+    const target = new DOMParser().parseFromString(rels, 'application/xml').querySelector(`Relationship[Id="${rid}"]`)!.getAttribute('Target')!;
+    // a JPEG (ITU-T T.81: SOI, a baseline frame header giving 240 x 240, EOI), square as the
+    // structure's picture is, whose look can't be worked out here
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 240, 0, 240, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]);
+    const noSvg = fflate.strToU8(body.replace(/<a:extLst>.*?<\/a:extLst>/, ''));
+    expect(fflate.strFromU8(noSvg)).toContain('descr="Benzene"');
+    const got = await readDocx(fflate.zipSync({ ...p, 'word/document.xml': noSvg, ['word/' + target]: jpeg }));
+    expect(Object.values(got.doc.objects).map((o) => o.kind)).toEqual(['picture']);
+  });
 });

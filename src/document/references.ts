@@ -13,6 +13,7 @@ import type { TextRun } from '../model';
 import { DEFAULT_STYLE, citeFormat, type CiteFormat } from './cite-styles';
 import type { RefLink } from './live-cites';
 import { after } from '../regex-behind';
+import { charOfNumber } from '../text/char-number';
 
 export type RefType = 'article' | 'book' | 'chapter' | 'thesis' | 'web' | 'misc';
 
@@ -214,8 +215,9 @@ function stripTags(text: string): string {
   let bare = text;
   for (let was = ''; was !== bare;) { was = bare; bare = bare.replace(/<[^<>]*>/g, ''); }
   return bare
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+    // (a number with no character, past the last one Unicode has, U+10FFFF, NUL or a surrogate half, is left as written)
+    .replace(/&#x([0-9a-f]+);/gi, (m: string, h: string) => charOfNumber(parseInt(h, 16)) ?? m)
+    .replace(/&#(\d+);/g, (m: string, d: string) => charOfNumber(Number(d)) ?? m)
     .replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
     .replace(/\s+/g, ' ').trim();
 }
@@ -524,6 +526,65 @@ export function citeText(nums: number[], style?: CiteStyle | CiteFormat): string
 
 /** Whether a style's citations are superscript. */
 export const citeSuper = (f: CiteFormat): boolean => f.cite === 'super' || f.cite === 'super-square';
+
+type RaiseObj = { kind: string; runs?: TextRun[]; table?: { rows: { runs: TextRun[] }[][] } };
+type RaiseHf = { bodies?: Partial<Record<string, { runs: TextRun[] }>> };
+type Raisable = { runs: TextRun[]; objects: Record<number, unknown>; hf?: RaiseHf; paras?: ({ section?: { hf?: RaiseHf } } | undefined)[] };
+
+/**
+ * The text with every citation raised into superscript (`sup`) or put on the line, wherever it
+ * is: the body, table cells, footnotes and endnotes, text boxes, and the headers and footers (the
+ * document's and each section's). Gives the same object when no citation changes.
+ */
+export function withCitesRaised<T extends Raisable>(t: T, sup: boolean): T {
+  let changed = false;
+  const fix = (runs: TextRun[]): TextRun[] => {
+    let any = false;
+    const out = runs.map((r) => {
+      if (r.obj === undefined || (t.objects[r.obj] as RaiseObj | undefined)?.kind !== 'cite' || !!r.sup === sup) return r;
+      any = true;
+      return { ...r, sup: sup || undefined, sub: undefined };
+    });
+    if (!any) return runs;
+    changed = true;
+    return out;
+  };
+  const runs = fix(t.runs);
+  const objects: Record<number, unknown> = {};
+  for (const [k, v] of Object.entries(t.objects)) {
+    const o = v as RaiseObj;
+    if (o.kind === 'table' && o.table) {
+      let any = false;
+      const rows = o.table.rows.map((row) => row.map((c) => { const r = fix(c.runs); if (r === c.runs) return c; any = true; return { ...c, runs: r }; }));
+      objects[Number(k)] = any ? { ...o, table: { ...o.table, rows } } : o;
+    } else if ((o.kind === 'note' || o.kind === 'textbox') && o.runs) {
+      const r = fix(o.runs);
+      objects[Number(k)] = r === o.runs ? o : { ...o, runs: r };
+    } else objects[Number(k)] = o;
+  }
+  const hfOf = <H extends RaiseHf | undefined>(hf: H): H => {
+    if (!hf?.bodies) return hf;
+    const bodies: Partial<Record<string, { runs: TextRun[] }>> = {};
+    let any = false;
+    for (const [k, b] of Object.entries(hf.bodies)) {
+      const r = b ? fix(b.runs) : undefined;
+      bodies[k] = b && r !== b.runs ? { ...b, runs: r! } : b;
+      any ||= !!b && r !== b.runs;
+    }
+    return any ? { ...hf, bodies } : hf;
+  };
+  const hf = hfOf(t.hf);
+  let paras = t.paras;
+  if (paras?.some((p) => p?.section?.hf?.bodies)) {
+    const next = paras.map((p) => {
+      const h = p?.section?.hf;
+      const nh = hfOf(h);
+      return nh === h ? p : { ...p, section: { ...p!.section, hf: nh } };
+    });
+    if (next.some((p, i) => p !== paras![i])) paras = next;
+  }
+  return changed ? { ...t, runs, objects, hf, ...(paras ? { paras } : {}) } : t;
+}
 
 /** A citation Zotero is putting in (its text set, no references yet). */
 const managerPlaceholder = (o: { refs?: string[]; live?: ShownByManager }): boolean => !o.refs?.length && o.live?.text !== undefined && o.live.for === '';

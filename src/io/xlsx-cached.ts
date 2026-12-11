@@ -9,7 +9,7 @@
 import type { Sheet, Workbook, Cell } from '../sheet/workbook';
 import { CellError, isError, type Value } from '../sheet/values';
 import { formulaRefs, tokenize, type RefToken } from '../sheet/formula';
-import { keyOf, rowOf, colOf, MAX_ROWS } from '../sheet/refs';
+import { keyOf, rowOf, colOf, MAX_ROWS, MAX_COLS, inRange, rangesOverlap, type Range } from '../sheet/refs';
 
 /** A formula cell's value as the file had it (an error by its code). */
 export interface FileValue {
@@ -53,6 +53,76 @@ const valueOf = (fv: FileValue): Value => (fv.error ? new CellError(String(fv.v)
 /** Whether the file's value is other than the error worked out here. */
 const differs = (v: Value, now: Value | undefined): boolean => isError(now) && !(isError(v) && v.code === now.code);
 
+/**
+ * The block a legacy array formula fills, while nothing is in its way there (a typed value, a
+ * structure, another formula or array, another legacy array's block, a merged block, a table,
+ * where Excel allows no array formula of more than one cell) and it ends on the sheet; else null.
+ * `others` are the blocks of the sheet's other legacy array formulas that fill none here
+ * (legacyBlocks); left out, they are found.
+ */
+export function freeBlock(s: Sheet, key: number, size: { rows: number; cols: number }, others: readonly { key: number; R: Range }[] = legacyBlocks(s)): Range | null {
+  const r0 = rowOf(key), c0 = colOf(key);
+  if (r0 + size.rows > MAX_ROWS || c0 + size.cols > MAX_COLS) return null;
+  const R: Range = { r1: r0, c1: c0, r2: r0 + size.rows - 1, c2: c0 + size.cols - 1 };
+  if (s.merges.some((m) => rangesOverlap(m, R))) return null;
+  if (s.tables.some((t) => rangesOverlap(t.range, R))) return null;
+  if (others.some((o) => o.key !== key && rangesOverlap(o.R, R))) return null;
+  const inTheWay = (k: number) => {
+    if (k === key || !inRange(R, rowOf(k), colOf(k))) return false;
+    const c = s.cells.get(k);
+    return !!(c?.input || c?.structure) || s.formulas.has(k) || s.spillOwner.has(k);
+  };
+  // (cell by cell through the block, or through the sheet's cells, whichever is fewer)
+  if (size.rows * size.cols <= s.cells.size + s.formulas.size + s.spillOwner.size) {
+    for (let r = R.r1; r <= R.r2; r++) for (let c = R.c1; c <= R.c2; c++) if (inTheWay(keyOf(r, c))) return null;
+    return R;
+  }
+  for (const k of s.cells.keys()) if (inTheWay(k)) return null;
+  for (const k of s.formulas.keys()) if (inTheWay(k)) return null;
+  for (const k of s.spillOwner.keys()) if (inTheWay(k)) return null;
+  return R;
+}
+
+/**
+ * The blocks of a sheet's legacy array formulas of more than one cell that fill none here (their
+ * formulas being ones this program can't work out); those that do fill theirs are in spillOwner.
+ */
+function legacyBlocks(s: Sheet): { key: number; R: Range }[] {
+  const out: { key: number; R: Range }[] = [];
+  for (const [k, c] of s.cells) {
+    const a = c.array;
+    if (!a || a.rows * a.cols === 1 || !c.input?.startsWith('=') || s.spills.has(k)) continue;
+    const r = rowOf(k), col = colOf(k);
+    out.push({ key: k, R: { r1: r, c1: col, r2: Math.min(MAX_ROWS - 1, r + a.rows - 1), c2: Math.min(MAX_COLS - 1, col + a.cols - 1) } });
+  }
+  return out;
+}
+
+/**
+ * For saving: freeBlock for each legacy array formula's cell, worked out once a sheet (null where
+ * the cell holds none, or one that fills a block here).
+ */
+export function blockFinder(): (s: Sheet, k: number) => Range | null {
+  const bySheet = new Map<Sheet, { others: { key: number; R: Range }[]; got: Map<number, Range | null> }>();
+  return (s, k) => {
+    const c = s.cells.get(k), a = c?.array;
+    if (!a || a.rows * a.cols === 1 || !c.input?.startsWith('=') || s.spills.has(k)) return null;
+    let on = bySheet.get(s);
+    if (!on) bySheet.set(s, (on = { others: legacyBlocks(s), got: new Map() }));
+    let R = on.got.get(k);
+    if (R === undefined) on.got.set(k, (R = freeBlock(s, k, a, on.others)));
+    return R;
+  };
+}
+
+/** The cells of a legacy array formula's block (other than its own) with values kept from the file. */
+export function keptBlockCells(s: Sheet, k: number): number[] {
+  const cell = s.cells.get(k);
+  const block = cell && kept.get(cell)?.block;
+  if (!block || !cell.array) return [];
+  return block.filter((b) => b.dr < cell.array!.rows && b.dc < cell.array!.cols).map((b) => keyOf(rowOf(k) + b.dr, colOf(k) + b.dc));
+}
+
 /** The other cells of a legacy array formula's block whose values in the file differ from the errors worked out here. */
 function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, list: Map<number, FileValue>): Kept['block'] {
   const r0 = rowOf(k), c0 = colOf(k);
@@ -61,7 +131,9 @@ function blockValues(s: Sheet, k: number, size: { rows: number; cols: number }, 
     const dr = rowOf(x) - r0, dc = colOf(x) - c0;
     if (x === k || dr < 0 || dc < 0 || dr >= size.rows || dc >= size.cols) return;
     const value = valueOf(fv);
-    if (differs(value, s.values.get(x))) out.push({ dr, dc, value });
+    // (a block this program fills with no array, its formula being one it can't read, holds nothing here)
+    const now = s.values.get(x);
+    if (now === undefined ? isError(s.values.get(k)) && !s.spills.has(k) && !s.spillOwner.has(x) : differs(value, now)) out.push({ dr, dc, value });
   };
   if (size.rows * size.cols <= list.size) {
     for (let dr = 0; dr < size.rows; dr++) for (let dc = 0; dc < size.cols; dc++) {
@@ -151,7 +223,7 @@ export function keepFileValues(book: Workbook, values: Map<Sheet, Map<number, Fi
  * For saving: the kept value of a formula cell, while its formula and what it reads are unchanged
  * and it still gives an error here (undefined otherwise: the cell's own value is saved).
  */
-export function fileValues(book: Workbook): (s: Sheet, k: number) => Value | undefined {
+export function fileValues(book: Workbook, blocks: (s: Sheet, k: number) => Range | null = blockFinder()): (s: Sheet, k: number) => Value | undefined {
   const reader = new Reader(book);
   const done = new Map<Cell, boolean>();
   let bookSig: number | undefined;
@@ -218,12 +290,17 @@ export function fileValues(book: Workbook): (s: Sheet, k: number) => Value | und
     return members.get(s)?.get(k);
   };
   return (s, k) => {
-    if (!isError(s.values.get(k))) return undefined;
+    const now = s.values.get(k);
+    // (a cell of a legacy array formula's block that holds no array here has no value at all)
+    if (now !== undefined && !isError(now)) return undefined;
     const cell = s.cells.get(k);
     const entry = cell ? kept.get(cell) : undefined;
     if (entry) return valid(s, k) ? entry.value : undefined;
     // a cell its array formula fills (while nothing has been typed there)
     const m = cell?.input ? undefined : memberOf(s, k);
-    return m && isError(s.values.get(m[0])) && valid(s, m[0]) ? m[1] : undefined;
+    if (!m || !isError(s.values.get(m[0])) || !valid(s, m[0])) return undefined;
+    // (a cell with no value here is one of a block that holds no array here: kept while nothing is in the block's way)
+    if (now === undefined && !blocks(s, m[0])) return undefined;
+    return m[1];
   };
 }

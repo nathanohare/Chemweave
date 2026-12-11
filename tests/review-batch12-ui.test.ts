@@ -67,7 +67,7 @@ describe('F249: the totals row', () => {
     expect(s.cell(5, 0)?.input).toBeUndefined();
     expect(s.cell(7, 0)?.input).toBe('below');
     expect(s.tables[0].range.r2).toBe(4);
-    expect(wb.undoLabel).toBe('No totals row');
+    expect(wb.undoLabel).toBe('No Totals Row');
     wb.undo();
     expect(s.cell(5, 0)?.input).toBe('Total');
   });
@@ -247,7 +247,53 @@ describe('F1031: Manage Rules, moving a rule up', () => {
     rows[1].click();
     [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((x) => x.textContent === '▲')!.click();
     expect(s.condFormats.map((x) => x.id)).toEqual([a.id, c.id, b.id]);
-    expect(s.wb.undoLabel).toBe('Reorder rules');
+    expect(s.wb.undoLabel).toBe('Reorder Rules');
+  });
+});
+
+describe('Manage Rules selection controls', () => {
+  it('enables actions only for a visible selected rule and updates them after deletion', () => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); this.dispatchEvent(new Event('close')); };
+    const { host, s, sel } = setUp();
+    const fmt = new SheetFormatting(host);
+    fmt.manage();
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.cf-manage')!;
+    const button = (label: string) => [...dialog.querySelectorAll<HTMLButtonElement>('.ask-buttons button')]
+      .find((b) => b.textContent === label)!;
+    const edit = button('Edit Rule…'), remove = button('Delete');
+    const up = button('▲'), down = button('▼');
+    expect(button('New Rule…').disabled).toBe(false);
+    expect([edit, remove, up, down].every((b) => b.disabled)).toBe(true);
+    dialog.close();
+
+    const here = { r1: 0, c1: 0, r2: 0, c2: 0 };
+    const elsewhere = { r1: 1, c1: 1, r2: 1, c2: 1 };
+    const rule = { kind: 'cells' as const, op: 'gt' as const, value: 1, look: { fill: '#ffc7ce' } };
+    s.wb.edit('t', () => s.setCondFormats([newCondFormat([here], rule), newCondFormat([elsewhere], rule)]));
+    fmt.manage();
+    const d = document.querySelector<HTMLDialogElement>('dialog.cf-manage')!;
+    const action = (label: string) => [...d.querySelectorAll<HTMLButtonElement>('.ask-buttons button')]
+      .find((b) => b.textContent === label)!;
+    const show = d.querySelector<HTMLSelectElement>('select')!;
+    show.value = 'all';
+    show.dispatchEvent(new Event('change'));
+    d.querySelectorAll<HTMLButtonElement>('.cf-row')[1].click();
+    expect(action('Edit Rule…').disabled).toBe(false);
+    expect(action('Delete').disabled).toBe(false);
+    expect(action('▲').disabled).toBe(false);
+    expect(action('▼').disabled).toBe(true);
+
+    show.value = 'sel';
+    show.dispatchEvent(new Event('change'));
+    expect(['Edit Rule…', 'Delete', '▲', '▼'].every((label) => action(label).disabled)).toBe(true);
+    d.querySelector<HTMLButtonElement>('.cf-row')!.click();
+    expect(action('Delete').disabled).toBe(false);
+    action('Delete').click();
+    expect(['Edit Rule…', 'Delete', '▲', '▼'].every((label) => action(label).disabled)).toBe(true);
+    expect(action('New Rule…').disabled).toBe(false);
+    expect(sel.active).toEqual({ r: 0, c: 0 });
+    d.close();
   });
 });
 

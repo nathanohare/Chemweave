@@ -60,10 +60,11 @@ export class SequenceDialog {
     const dBox = document.createElement('input');
     dBox.type = 'checkbox';
     dBox.checked = this.lowercaseD;
-    dLabel.append(dBox, ` Small letters are D-amino acids (${LOWERCASE_D_EXAMPLE.seq} is ${LOWERCASE_D_EXAMPLE.reads})`);
+    dLabel.append(dBox, ' Small letters are D-amino acids');
     const opts = document.createElement('p');
     opts.className = 'sequence-opts';
     opts.append(dLabel);
+    addInfo(opts, `${LOWERCASE_D_EXAMPLE.seq} is read as ${LOWERCASE_D_EXAMPLE.reads}.`);
 
     const status = document.createElement('p');
     status.className = 'name-status';
@@ -92,6 +93,7 @@ export class SequenceDialog {
       if (!input.value.trim()) { status.textContent = ''; return; }
       const { p, nTerm, cTerm } = read();
       if (p.problems.length) { status.textContent = p.problems.join(' '); status.classList.add('error'); return; }
+      if (!p.residues.length) { status.textContent = ''; return; }
       status.textContent = `${peptideName(p.residues, { nTerm, cTerm })} · ${p.residues.length} residue${p.residues.length === 1 ? '' : 's'}`;
     };
     const close = () => { if (d.open) d.close(); d.remove(); };

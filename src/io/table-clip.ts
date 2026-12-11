@@ -4,9 +4,10 @@
 
 import type { TableData, TextRun } from '../model';
 import { htmlToRich, runsHtml } from '../text/html';
-import { splitParagraphs } from '../text/paragraphs';
+import { fitParas, lineGroups, splitParagraphs } from '../text/paragraphs';
 import { parseDelimited, toDelimited } from '../sheet/csv';
 import { cxSmiles, isReactionSmiles } from '../chem/reaction-io';
+import { safeColor } from '../render/css-string';
 
 /**
  * A pasted cell: its text (with bold, italic, subscripts and so on), how many columns it spans and
@@ -24,6 +25,23 @@ const MAX_PASTE_CELLS = 100_000;
 /** Rows of pasted cells. */
 export type PastedRows = PastedCell[][];
 
+/** Rows of a pasted table left out to stay within the paste's limits, by the rows kept. */
+const leftOut = new WeakMap<PastedRows, number>();
+
+/**
+ * How many rows of the copied table were left out to keep the paste within its limits (100,000
+ * cells, 1,048,576 rows), so the paste can say so; 0 when none were (review of PR #1085).
+ */
+export function rowsLeftOut(rows: PastedRows): number {
+  return leftOut.get(rows) ?? 0;
+}
+
+/** A line saying how many rows of a pasted table were left out, or '' when none were. */
+export function rowsLeftOutNote(rows: PastedRows): string {
+  const n = rowsLeftOut(rows);
+  return n ? `${n.toLocaleString('en-US')} row${n > 1 ? 's' : ''} of the copied table ${n > 1 ? 'were' : 'was'} left out: a pasted table holds up to ${MAX_PASTE_CELLS.toLocaleString('en-US')} cells.` : '';
+}
+
 /** The cells of the first table in some HTML, or null when there is none. */
 export function parseHtmlTable(html: string): PastedRows | null {
   if (!/<table[\s>]/i.test(html)) return null;
@@ -31,7 +49,8 @@ export function parseHtmlTable(html: string): PastedRows | null {
   const table = dom.querySelector('table');
   if (!table) return null;
   const rows: PastedRows = [];
-  const trs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table).slice(0, MAX_PASTE_ROWS);
+  const allTrs = [...table.querySelectorAll('tr')].filter((tr) => tr.closest('table') === table);
+  const trs = allTrs.slice(0, MAX_PASTE_ROWS);
   // (counted among this table's own rows only, not a table's inside a cell; review F603)
   // cells a cell above reaches down into (rowspan), by row and column
   const below = new Map<string, true>();
@@ -41,7 +60,7 @@ export function parseHtmlTable(html: string): PastedRows | null {
   // Living Standard, attributes common to td and th elements), to the rows of its own group
   // (thead, tbody or tfoot; rowspan="0" reaches to the group's last), to the width of a sheet,
   // and to a budget of cells: a cell's attributes can't make a huge table out of nothing
-  let cells = 0, coverLeft = MAX_PASTE_CELLS;
+  let widest = 0, coverLeft = MAX_PASTE_CELLS;
   // (read as HTML reads a non-negative integer: a missing or unreadable value is 1)
   const num = (v: string | null) => { const n = v === null ? NaN : parseInt(v.trim(), 10); return Number.isFinite(n) && n >= 0 ? n : 1; };
   // (the last row of each row's group, thead, tbody or tfoot: a span ends there, as HTML's does)
@@ -79,13 +98,39 @@ export function parseHtmlTable(html: string): PastedRows | null {
     const reach = coveredTo.get(r) ?? -1;
     while (c <= reach && c < MAX_PASTE_COLS) { row.push(below.has(`${r},${c}`) ? { runs: [], covered: true } : { runs: [] }); c++; }
     rows.push(row);
-    if ((cells += row.length) >= MAX_PASTE_CELLS) break;
+    // (counted as the table will be, every row as wide as the widest: one wide row and many short
+    // ones make a grid far past the limit; review #747)
+    widest = Math.max(widest, row.length);
+    if (rows.length * widest >= MAX_PASTE_CELLS) break;
   }
+  // (rows never read, past the limits, are said to have been left out)
+  const unread = allTrs.length - rows.length;
   // Excel ends some rows early; rows of nothing at the end are dropped
   while (rows.length && rows[rows.length - 1].every((x) => !x.runs.some((t) => t.text.trim()))) rows.pop();
-  // (a merge down ends at the last row kept)
-  rows.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > rows.length - r) { if (rows.length - r > 1) x.rowSpan = rows.length - r; else delete x.rowSpan; } }));
-  return rows.length ? rows : null;
+  if (!rows.length) return null;
+  // (a merge down ends at the last row kept, counted once the rows are held to the cell limit)
+  const kept = withinCells(rows);
+  kept.forEach((row, r) => row.forEach((x) => { if (x.rowSpan && x.rowSpan > kept.length - r) { if (kept.length - r > 1) x.rowSpan = kept.length - r; else delete x.rowSpan; } }));
+  if (unread + rows.length - kept.length > 0) leftOut.set(kept, unread + rows.length - kept.length);
+  return kept;
+}
+
+/**
+ * Rows held to MAX_PASTE_COLS columns and to MAX_PASTE_CELLS cells once every row is as wide as
+ * the widest (as a table makes them), the rows past that left out.
+ */
+function withinCells(rows: PastedRows): PastedRows {
+  const cut = rows.map((r) => (r.length > MAX_PASTE_COLS ? r.slice(0, MAX_PASTE_COLS) : r));
+  // (the rows from the top while they fit, counted as wide as the widest of those kept: one wide row
+  // late in the table ends it there, rather than cutting the narrow rows before it; review of PR #1085)
+  let widest = 1, n = 0;
+  for (const r of cut) {
+    const w = Math.max(widest, r.length);
+    if (n > 0 && (n + 1) * w > MAX_PASTE_CELLS) break;
+    widest = w;
+    n++;
+  }
+  return cut.slice(0, Math.max(1, n));
 }
 
 /** Tab-separated text (as Excel copies cells) as rows of cells, or null for text without tabs. */
@@ -93,7 +138,10 @@ export function parseTextTable(text: string): PastedRows | null {
   if (!text.includes('\t')) return null;
   const rows = parseDelimited(text.replace(/\r?\n$/, ''), '\t');
   if (!rows.length) return null;
-  return rows.map((r) => r.map((t) => ({ runs: t ? [{ text: t }] : [] })));
+  // (spaces round a cell are not part of it, as a spreadsheet's own paste drops them)
+  const kept = withinCells(rows.map((r) => r.map((t) => ({ runs: t.trim() ? [{ text: t.trim() }] : [] }))));
+  if (kept.length < rows.length) leftOut.set(kept, rows.length - kept.length);
+  return kept;
 }
 
 /** Runs as a table cell keeps them: their bold, italic, sub- and superscripts and colour, but the table's own size and font. */
@@ -112,7 +160,12 @@ function plainRuns(runs: TextRun[]): TextRun[] {
  */
 export function tableHtml(t: TableData): string {
   const rule = '0.75pt solid #000';
-  const look = { font: null, defaultSize: t.size ?? null };
+  // (every value put in a style attribute is one CSS can only read as that value: an alignment
+  // from a file, a fill or a size with a quote or a ';' in it would end the attribute or add a rule;
+  // coordinators #808, from #742)
+  const okAlign = (a: unknown): string | null => (a === 'left' || a === 'center' || a === 'right' || a === 'justify' ? a : null);
+  const size = typeof t.size === 'number' && Number.isFinite(t.size) && t.size > 0 ? t.size : null;
+  const look = { font: null, defaultSize: size };
   const out: string[] = [];
   if (t.title?.length) out.push(`<p>${runsHtml(t.title, look)}</p>`);
   out.push('<table border="0" cellspacing="0" cellpadding="4" style="border-collapse:collapse">');
@@ -128,24 +181,28 @@ export function tableHtml(t: TableData): string {
       if (below.has(`${r},${c}`)) return;
       const down = Math.max(1, Math.min(cell.rowSpan ?? 1, t.rows.length - r));
       for (let d = 1; d < down; d++) for (let k = 0; k < span; k++) below.add(`${r + d},${c + k}`);
-      const align = cell.align ?? t.align?.[c] ?? (c === 0 ? 'left' : 'center');
+      const align = okAlign(cell.align) ?? okAlign(t.align?.[c]) ?? (c === 0 ? 'left' : 'center');
       const css: string[] = [`text-align:${align}`];
       if (t.lines === 'grid') css.push(`border:${rule}`);
       else if (t.lines === 'acs') {
         if (r === 0) css.push(`border-top:${rule}`);
         if (r + down - 1 === t.head - 1 || r + down - 1 === t.rows.length - 1) css.push(`border-bottom:${rule}`);
       }
-      if (cell.fill) css.push(`background:${cell.fill}`);
+      const fill = safeColor(cell.fill);
+      if (fill) css.push(`background:${fill}`);
       if (cell.valign) css.push(`vertical-align:${cell.valign === 'center' ? 'middle' : 'bottom'}`);
-      if (t.size) css.push(`font-size:${t.size}pt`);
-      // a cell of several paragraphs: one <p> each, with its own alignment
-      const paras = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
-      const body = paras.length > 1
-        ? paras.map((runs, i) => {
-          const a = cell.paras?.[i]?.align;
-          return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${runsHtml(runs, look) || '&nbsp;'}</p>`;
+      if (size) css.push(`font-size:${size}pt`);
+      // a cell of several paragraphs: one <p> each, with its own alignment, and the lines after a
+      // line break (Shift+Enter, `soft`) in the paragraph above, after a <br>
+      const lines = splitParagraphs(cell.runs.filter((x) => x.obj === undefined));
+      const groups = lineGroups(fitParas(cell.paras, lines.length));
+      const lineHtml = (k: number) => runsHtml(lines[k], look) || '&nbsp;';
+      const body = groups.length > 1
+        ? groups.map((g) => {
+          const a = okAlign(cell.paras?.[g[0]]?.align);
+          return `<p style="margin:0${a && a !== align ? `;text-align:${a}` : ''}">${g.map(lineHtml).join('<br>')}</p>`;
         }).join('')
-        : runsHtml(paras[0] ?? [], look);
+        : (groups[0] ?? []).map((k, j) => (j ? lineHtml(k) : runsHtml(lines[k], look))).join('<br>');
       const tag = r < t.head ? 'th' : 'td';
       tds.push(`<${tag}${span > 1 ? ` colspan="${span}"` : ''}${down > 1 ? ` rowspan="${down}"` : ''} style="${css.join(';')};font-weight:normal">${body}</${tag}>`);
     });
@@ -192,7 +249,8 @@ export function hasMolfile(text: string, cell = false): boolean {
   if (!(cell ? /^M +END\b/m : /^M {2}END\b/m).test(text)) return false;
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
   for (let i = cell ? 0 : 3; i < lines.length - 1; i++) {
-    if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i])) continue;
+    // (a counts line with a damaged bond count, " 3 2x", is still one, as the molfile reader takes it; review of PR #1085)
+    if (!/^ *\d+ *\d+[\d ]*(?:V[23]000)? *$/.test(lines[i]) && !/^[ \d]{3}.{3}[\d ]*V2000 *$/.test(lines[i])) continue;
     const next = lines[i + 1];
     if (!/^ *-?\d+\.\d+ +-?\d+\.\d+ +-?\d+\.\d+ +\S/.test(next) && !(cell ? /^M +(?:V30|END)\b/ : /^M {2}(?:V30|END)\b/).test(next)) continue;
     for (let k = i + 1; k < lines.length; k++) if (end.test(lines[k])) return true;

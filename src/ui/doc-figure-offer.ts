@@ -32,14 +32,14 @@ export function plainStructures(t: DocText): number[] {
   });
 }
 
-/** How the structures would be grouped into figures: one figure for structures side by side in one line (with only spaces between). */
+/** How the structures would be grouped into figures: one figure for structures side by side in one line (with only spaces between, and on the same line of the page: one wrapped onto the next line is a figure of its own). */
 export function proposeFigures(f: DocFile): Proposal[] {
   const t = f.t;
   const lay = f.layout();
   const at = objectOffsets(t.runs);
   const text = rt.plainText(t.runs);
   const out: Proposal[] = [];
-  let last: { id: number; end: number; para: number; scale: number } | null = null;
+  let last: { id: number; end: number; para: number; scale: number; line: number } | null = null;
   for (const id of plainStructures(t)) {
     const o = t.objects[id] as Extract<DocObject, { kind: 'drawing' }>;
     const placed = lay.objects.find((x) => x.id === id);
@@ -51,13 +51,15 @@ export function proposeFigures(f: DocFile): Proposal[] {
     const para = paraAt(text, off);
     const prev = out[out.length - 1];
     const besides = last && prev && !o.float && !(t.objects[last.id] as { float?: unknown }).float && last.para === para
-      && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim();
+      && prev.page === placed.page && Math.abs(scale / last.scale - 1) < 0.02 && !text.slice(last.end, off).trim()
+      // (side by side: on the same line of the page, so one wrapped onto the next line is not beside it)
+      && placed.line === last.line;
     if (besides) {
       prev.ids.push(id);
       prev.min = union(prev.min, r);
       prev.rect = pad(prev.min);
     } else out.push({ ids: [id], rect: pad(r), min: r, page: placed.page, on: true });
-    last = { id, end: off + 1, para, scale };
+    last = { id, end: off + 1, para, scale, line: placed.line };
   }
   return out;
 }
@@ -95,7 +97,12 @@ export async function makeFigures(f: DocFile, ps: Proposal[]): Promise<DocText> 
         const pl = lay.objects.find((x) => x.id === id);
         if (o?.kind !== 'drawing' || !pl) continue;
         const centre = { x: box.x1 + (pl.x + pl.w / 2 - placed.x) / k, y: box.y1 + (pl.y + pl.h / 2 - placed.y) / k };
-        insertDrawing(d, structureDoc(o.contents, style), centre, 'Convert structure to figure');
+        // (insertDrawing centres its atoms' bounds; the page placed the drawn picture, labels and
+        // all, so a label that reaches further on one side (CO2Et) moves the atoms by the difference)
+        const src = structureDoc(o.contents, style);
+        const own = figures.record(o.contents, style).pic?.box, b = src.bounds();
+        if (own && b) { centre.x += (b.x1 + b.x2 - own.x1 - own.x2) / 2; centre.y += (b.y1 + b.y2 - own.y1 - own.y2) / 2; }
+        insertDrawing(d, src, centre, 'Convert Structure to Figure');
         gone.push(id);
       }
       contents = d.contents();
@@ -137,6 +144,8 @@ export class FigureOffer {
 
   constructor(pane: HTMLElement, private hooks: {
     view(): DocView; apply(t: DocText, kind: string): void; redraw(): void; flash(msg: string): void;
+    /** Every pane showing the document (View ▸ Split: two), each of which shows the preview; the active one (view) when not given. */
+    views?(): DocView[];
     /** Settings ▸ Preferences: offer on opening a document at all (true unless turned off). */
     allowed?(): boolean;
   }) {
@@ -172,7 +181,7 @@ export class FigureOffer {
   private dontAsk(f: DocFile): void {
     this.close();
     if (!f.t.noFigureOffer) this.hooks.apply({ ...f.t, noFigureOffer: true }, 'Don\'t ask about figures');
-    this.hooks.flash('This file won\'t ask again (saved with it). Use All Structures to Figures on the Insert tab later, or turn the offer off for every file in Settings ▸ Preferences.');
+    this.hooks.flash('This file won\'t ask again (saved with it). Use All Structures to Figures on the Insert tab later, or turn the offer off for every file in Edit ▸ Settings ▸ Documents, Sheets and Export.');
   }
 
   /** Convert All Structures to Figures… (from the ribbon): the preview straight away. */
@@ -201,7 +210,7 @@ export class FigureOffer {
     const n = ps.filter((p) => p.on).length;
     const t = await makeFigures(f, ps);
     this.close();
-    if (n) this.hooks.apply(t, n === 1 ? 'Convert structure to figure' : 'Convert structures to figures');
+    if (n) this.hooks.apply(t, n === 1 ? 'Convert Structure to Figure' : 'Convert Structures to Figures');
   }
 
   private close(): void {
@@ -227,10 +236,10 @@ export class FigureOffer {
     this.bar.hidden = false;
   }
 
-  /** The preview on the pages (each view draws it over everything). */
+  /** The preview on the pages (each view draws it over everything): in every pane, so one clicked while it shows (View ▸ Split) shows it too, and closing it takes it off both. */
   private paint(): void {
-    const v = this.hooks.view();
-    v.proposals = this.proposals?.map((p, i) => ({ rect: p.rect, on: p.on, label: `Figure ${i + 1}${p.ids.length > 1 ? ` · ${p.ids.length} structures` : ''}` })) ?? null;
+    const shown = this.proposals?.map((p, i) => ({ rect: p.rect, on: p.on, label: `Figure ${i + 1}${p.ids.length > 1 ? ` · ${p.ids.length} structures` : ''}` })) ?? null;
+    for (const v of new Set([...(this.hooks.views?.() ?? []), this.hooks.view()])) v.proposals = shown;
     this.hooks.redraw();
   }
 

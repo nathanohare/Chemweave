@@ -518,8 +518,11 @@ export function isSectorId(id: string | undefined): id is string {
 /** A segment's angles in radians and its hole, read back from its id (with safe values for a damaged one). */
 function readSector(id: string): { a0: number; a1: number; k: number } {
   const [from, to, hole] = id.slice(SECTOR_PREFIX.length).split(':').map(Number);
-  const start = Number.isFinite(from) ? from : 0;
-  const end = Number.isFinite(to) && to > start ? Math.min(to, start + 359.9) : start + 90;
+  // (the start within one turn, the span kept: a huge angle, 1e19°, gains nothing from a quarter turn added to it)
+  const raw = Number.isFinite(from) ? from : 0;
+  const start = ((raw % 360) + 360) % 360;
+  const span = Number.isFinite(to) && to > raw ? Math.min(to - raw, 359.9) : 90;
+  const end = start + (Number.isFinite(span) && span > 0 ? span : 90);
   return { a0: start * DEG, a1: end * DEG, k: Number.isFinite(hole) ? Math.min(0.95, Math.max(0, hole)) : 0.5 };
 }
 
@@ -530,7 +533,9 @@ export function sectorBox(from: number, to: number, hole: number): Rect {
   for (const a of [from, to]) { add(1, a); add(hole, a); }
   // the outer edge bulges furthest wherever it crosses a quarter turn (right, down, left, up)
   const quarter = Math.PI / 2;
-  for (let a = Math.ceil(from / quarter - 1e-9) * quarter; a <= to + 1e-9; a += quarter) add(1, a);
+  // (at most five quarter turns in a segment under a whole turn; counted, so an angle too big to step can't loop forever)
+  const q0 = Math.ceil(from / quarter - 1e-9);
+  for (let i = 0; i < 5 && (q0 + i) * quarter <= to + 1e-9; i++) add(1, (q0 + i) * quarter);
   return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
 }
 
@@ -593,6 +598,9 @@ GEOS.push({
 });
 
 export const GEO_BY_ID = new Map(GEOS.map((g) => [g.id, g]));
+/** The library's shapes by PowerPoint's preset name (prst), where it differs from the id ('flowChartTerminator' for fcTerminator). */
+export const GEO_BY_PRST = new Map<string, GeoDef>();
+for (const g of GEOS) if (g.prst && (!GEO_BY_PRST.has(g.prst) || g.id === g.prst)) GEO_BY_PRST.set(g.prst, g);
 
 // ---------------------------------------------------------------- action buttons
 

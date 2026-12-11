@@ -1,7 +1,7 @@
 // Toolboxes (View > Toolboxes): where each one goes when dropped, and reading their settings.
 
 import { describe, expect, it } from 'vitest';
-import { defaultToolboxes, dropTarget, parseToolboxes, boxLocked, withAllLocked, withBoxLocked, sideFolded, withSideFolded, freeSpot, boxItems, withItems, withItemsReset, withNewBox, withTitle, withBoxMoved, withoutBox, withBoxesRestored, boxIds, boxTitle, moved, inserted, withFlyout, slotAt, withLayoutReset, NOT_IN_TOOLBOX_MENU } from '../src/ui/toolboxes';
+import { defaultToolboxes, dropTarget, parseToolboxes, boxLocked, withAllLocked, withBoxLocked, sideFolded, withSideFolded, freeSpot, workArea, boxItems, withItems, withItemsReset, withNewBox, withTitle, withBoxMoved, withoutBox, withBoxesRestored, boxIds, boxTitle, moved, inserted, withFlyout, slotAt, withLayoutReset, NOT_IN_TOOLBOX_MENU } from '../src/ui/toolboxes';
 
 describe('toolboxes', () => {
   const work = { left: 100, top: 100, right: 900, bottom: 700 };
@@ -198,5 +198,57 @@ describe('View ▸ Toolboxes', () => {
     const listed = boxIds(defaultToolboxes()).filter((id) => !NOT_IN_TOOLBOX_MENU.includes(id));
     expect(listed).not.toContain('smart');
     expect(listed).toContain('schemes');
+  });
+});
+
+describe('workArea', () => {
+  const work = { left: 0, top: 150, right: 1366, bottom: 740 };
+
+  it('trims left-docked panes so floating toolboxes stay clear of slide thumbnails and outlines', () => {
+    const slideList = { left: 0, top: 150, right: 160, bottom: 740 };
+    expect(workArea(work, [slideList], [])).toEqual({ left: 160, top: 150, right: 1366, bottom: 740 });
+    const outline = { left: 0, top: 150, right: 300, bottom: 740 };
+    expect(workArea(work, [outline], [])).toEqual({ left: 300, top: 150, right: 1366, bottom: 740 });
+  });
+
+  it('trims top when the slide list stacks above the canvas in a narrow window', () => {
+    const narrow = { left: 0, top: 150, right: 640, bottom: 740 };
+    const topStrip = { left: 0, top: 150, right: 640, bottom: 238 };
+    expect(workArea(narrow, [topStrip], [])).toEqual({ left: 0, top: 238, right: 640, bottom: 740 });
+  });
+
+  it('covers a pane that would leave the canvas too little room, as the slide list along the top of a short window', () => {
+    // (a 600 × 260 window in Touch Mode: the strip of slides takes most of the height, and a toolbox put
+    // below it ran off the window)
+    const short = { left: 0, top: 100, right: 600, bottom: 230 };
+    const topStrip = { left: 0, top: 100, right: 600, bottom: 200 };
+    expect(workArea(short, [topStrip], [])).toEqual(short);
+    const narrow = { left: 0, top: 100, right: 300, bottom: 700 };
+    expect(workArea(narrow, [{ left: 0, top: 100, right: 220, bottom: 700 }], [])).toEqual(narrow);
+    expect(workArea(narrow, [], [{ left: 80, top: 100, right: 300, bottom: 700 }])).toEqual(narrow);
+    // (nor less than the toolboxes need, their header and a row of tools: the drawing area of a 390 × 300 window in Touch Mode)
+    const phone = { left: 0, top: 121, right: 390, bottom: 273 };
+    const strip = { left: 0, top: 121, right: 390, bottom: 212 };
+    expect(workArea(phone, [strip], [])).toEqual({ ...phone, top: 212 });
+    expect(workArea(phone, [strip], [], { w: 97, h: 115 })).toEqual(phone);
+  });
+
+  it('trims right-docked panes and ignores empty or full-width stacked ones', () => {
+    const slideList = { left: 0, top: 150, right: 160, bottom: 740 };
+    const masterPanel = { left: 1106, top: 150, right: 1366, bottom: 740 };
+    expect(workArea(work, [slideList], [masterPanel])).toEqual({ left: 160, top: 150, right: 1106, bottom: 740 });
+    // hidden / zero-size panes leave the area unchanged
+    expect(workArea(work, [{ left: 0, top: 150, right: 0, bottom: 150 }], [])).toEqual(work);
+    // a bottom-stacked right pane in a narrow window spans full width and must not collapse right to 0
+    const narrow = { left: 0, top: 150, right: 640, bottom: 740 };
+    const bottomPanel = { left: 0, top: 580, right: 640, bottom: 740 };
+    expect(workArea(narrow, [], [bottomPanel])).toEqual(narrow);
+  });
+
+  it('trims a right pane that sits inside another right pane, whatever order they come in', () => {
+    const chartPane = { left: 806, top: 150, right: 1106, bottom: 740 };
+    const masterPanel = { left: 1106, top: 150, right: 1366, bottom: 740 };
+    expect(workArea(work, [], [chartPane, masterPanel]).right).toBe(806);
+    expect(workArea(work, [], [masterPanel, chartPane]).right).toBe(806);
   });
 });

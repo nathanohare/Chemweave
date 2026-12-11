@@ -115,3 +115,62 @@ export function frameFromTag(text: string | null): Frame | undefined {
     return undefined;
   }
 }
+
+/** Text, arrows and structures (atoms: whole structures, frameMembers) of figures, by id. */
+export interface FigureParts { captions: Set<number>; arrows: Set<number>; atoms: Set<number> }
+
+/** A figure drawn from data whose parts have no row of their own in the Layers panel: an energy diagram, a Newman projection or a torsional energy chart. */
+export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || s.newman || s.torsion);
+
+/**
+ * The text, arrows and drawn structures of figures (isFigureFrame) that go with a hidden or locked figure: they have
+ * no Hide or Lock of their own, so a figure hidden in the Layers panel or the Selection Pane hides
+ * them too, and a locked one lets clicks pass through them. `locked` holds the hidden ones as well.
+ * Worked out from the frames each time, so a figure drawn again keeps them hidden or locked.
+ */
+export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
+  // (worked out once for each change to the drawing: it is asked on every repaint and pointer move)
+  const got = heldMemo.get(doc);
+  if (got && got.version === doc.version) return got.held;
+  const held = figureHeldNow(doc);
+  heldMemo.set(doc, { version: doc.version, held });
+  return held;
+}
+/** Every atom of the drawing but a hidden figure's or a hidden PowerPoint object's, which isn't drawn: the structures a command with nothing picked works on (Copy As, Copy SMILES, Export). */
+export function drawnAtomIds(doc: Doc): number[] {
+  // (nor a ChemDraw object hidden in PowerPoint, which isn't drawn either)
+  const held = figureHeld(doc).hidden.atoms;
+  return [...doc.atoms.values()].filter((a) => !held.has(a.id) && !a.ole?.hidden).map((a) => a.id);
+}
+
+const heldMemo = new WeakMap<Doc, { version: number; held: { hidden: FigureParts; locked: FigureParts } }>();
+
+function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
+  const hidden: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };
+  const locked: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };
+  for (const s of doc.shapes.values()) {
+    if (!isFigureFrame(s)) continue;
+    const hide = !!s.hidden || !!s.ole?.hidden;
+    if (!hide && !s.locked) continue;
+    // (the structures drawn in it, an energy diagram's or a Newman projection's, whole: frameMembers)
+    const atoms = s.frame!.atoms.length ? frameMembers(doc, s.frame!).atoms : null;
+    for (const to of hide ? [hidden, locked] : [locked]) {
+      for (const id of s.frame!.captions) to.captions.add(id);
+      for (const id of s.frame!.arrows) to.arrows.add(id);
+      if (atoms) for (const id of atoms) to.atoms.add(id);
+    }
+  }
+  return hidden.captions.size + hidden.arrows.size + hidden.atoms.size + locked.captions.size + locked.arrows.size + locked.atoms.size ? { hidden, locked } : NONE_HELD;
+}
+
+const NONE_HELD: { hidden: FigureParts; locked: FigureParts } = { hidden: { captions: new Set(), arrows: new Set(), atoms: new Set() }, locked: { captions: new Set(), arrows: new Set(), atoms: new Set() } };
+
+/**
+ * A figure (isFigureFrame) drawn again keeps its Hide and Lock on the shapes it draws (its lines,
+ * which the Layers panel hides and locks with it), as the ones it drew before had them.
+ */
+export function keepHideLock(doc: Doc, old: Shape | undefined, shapes: number[]): void {
+  if (!old?.hidden && !old?.locked) return;
+  const patch: Partial<Shape> = { ...(old.hidden ? { hidden: true } : {}), ...(old.locked ? { locked: true } : {}) };
+  for (const id of shapes) if (doc.shapes.has(id)) doc.updateShape(id, patch);
+}

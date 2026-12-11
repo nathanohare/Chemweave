@@ -55,11 +55,56 @@ function landing(doc: Doc, t: Template, c: ChoiceLike): (number | null)[] {
   });
 }
 
+/**
+ * The template's bonds (by index) in an aromatic ring: a ring of up to eight atoms each with a
+ * double or aromatic bond, as benzene's and naphthalene's Kekulé forms, or one the template circles.
+ * Where the double bonds go round such a ring is one structure drawn another way.
+ */
+function aromaticBonds(t: Template): Set<number> {
+  const n = t.atoms.length;
+  const pi = new Array<boolean>(n).fill(false);
+  const nbrs: [number, number][][] = t.atoms.map(() => []);
+  t.bonds.forEach(([a, b, o], k) => {
+    if (o === 2 || o === 1.5) pi[a] = pi[b] = true;
+    nbrs[a].push([b, k]); nbrs[b].push([a, k]);
+  });
+  const out = new Set<number>();
+  t.bonds.forEach(([a, b], k) => {
+    if ((t.circle ?? []).some((r) => r.includes(a) && r.includes(b))) { out.add(k); return; }
+    if (!pi[a] || !pi[b]) return;
+    // the smallest ring through the bond, through atoms with a double or aromatic bond only
+    const prev = new Map<number, number>([[a, -1]]);
+    let front = [a];
+    for (let depth = 1; depth < 8 && front.length && !prev.has(b); depth++) {
+      const next: number[] = [];
+      for (const x of front) for (const [y, bk] of nbrs[x]) {
+        if (bk === k || prev.has(y) || !pi[y]) continue;
+        prev.set(y, x);
+        next.push(y);
+      }
+      front = next;
+    }
+    if (prev.has(b)) out.add(k);
+  });
+  return out;
+}
+
 /** The atoms' places and elements, in no particular order: the same for two ways that draw the same thing. */
 export function drawnSignature(t: Template, pl: Placement): string {
   const pts = templatePoints(t, pl);
   const tol = Math.max(1e-6, pl.scale * 0.05);
-  return pts.map((p, i) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
+  const at = pts.map((p) => `${Math.round(p.x / tol)},${Math.round(p.y / tol)}`);
+  const atoms = pts.map((_, i) => `${at[i]},${t.atoms[i][2]},${t.atoms[i][3] ?? 0},${t.atoms[i][4] ?? ''},${t.atoms[i][5]?.iso ?? ''},${t.atoms[i][5]?.rad ?? ''}`).sort().join(' ');
+  // (the bonds too: the same atoms joined another way, a wedge turned round, or a C=C moved round a
+  // cyclohexene or cyclopentadiene, are another drawing)
+  const kekule = aromaticBonds(t);
+  const bonds = t.bonds.map(([a, b, o, disp], k) => {
+    const flat = !disp || disp === 'solid' || disp === 'wavy' || disp === 'dash' || disp === 'hash' || disp === 'bold' || disp === 'hydrogen' || disp === 'ionic';
+    const ends = flat ? [at[a], at[b]].sort() : [at[a], at[b]];
+    // (not the order of a bond in an aromatic ring: a Kekulé form moved round it is the same drawing)
+    return `${ends.join('>')}:${disp ?? ''}:${kekule.has(k) ? '' : o}`;
+  }).sort().join(' ');
+  return `${atoms}|${bonds}`;
 }
 
 /**

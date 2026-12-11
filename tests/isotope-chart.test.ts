@@ -66,6 +66,27 @@ describe('the isotope pattern table', () => {
   });
 });
 
+describe('the isotope pattern table, sorted or filled', () => {
+  // The table's formulas read its Compound and Ion cells by absolute references ($C$2), as Excel's
+  // absolute references stay fixed when rows are sorted or filled down (Microsoft Support, "Switch
+  // between relative, absolute, and mixed references"); a relative C2 would move with the row.
+  it('keeps each peak reading the Ion cell when the peak rows are sorted', () => {
+    const { wb, s } = aspirin('mirror');
+    const before = [4, 5, 6].map((r) => s.value(r, 2) as number);
+    wb.edit('Sort', () => s.sort({ r1: 4, c1: 1, r2: 6, c2: 7 }, [{ col: 2, descending: true }]));
+    const after = [4, 5, 6].map((r) => s.value(r, 2));
+    expect(after.every((v) => typeof v === 'number')).toBe(true);
+    expect((after as number[]).sort()).toEqual([...before].sort());
+    expect([4, 5, 6].every((r) => /\$C\$2/.test(s.cell(r, 2)?.input ?? ''))).toBe(true);
+  });
+
+  it('keeps a filled-down peak reading the Ion cell', () => {
+    const { wb, s } = aspirin('mirror');
+    wb.edit('Fill', () => s.paste({ row: 7, col: 2 }, s.copy({ r1: 6, c1: 2, r2: 6, c2: 2 })));
+    expect(s.cell(7, 2)?.input).toBe('=ISOMZ("C9H8O4",$C$2,2)');
+  });
+});
+
 describe('the isotope pattern chart', () => {
   it('draws found peaks up and calculated peaks down from zero, labelled with their m/z', () => {
     const { wb, s } = aspirin('mirror');

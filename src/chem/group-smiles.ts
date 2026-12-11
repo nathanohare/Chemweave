@@ -2,7 +2,8 @@
 // structure, for nicknames of the person's own and contracted labels.
 
 import { outsideValence, type Atom, type Bond, type Doc } from '../model';
-import { SYMBOLS, implicitHydrogens, valenceOfBonds } from './elements';
+import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
+import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
@@ -31,6 +32,25 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       const base = g.atoms.length;
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
+      // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
+      // go where Expand Label puts them: the charge on its first atom, or a negative one on the
+      // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
+      // first atom
+      // (not when the label writes its charge too, NMe3+: the label's own atoms carry it already)
+      if (a.charge && !labelCharge(a.label)) {
+        const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
+        for (const b of lg.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
+        const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
+        const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
+        const m = g.atoms[base + at];
+        // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
+        if (at !== 0 && m.hCount) m.hCount -= 1;
+        m.charge += a.charge;
+        // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
+        const max = maxValence(m.z, m.charge);
+        if (max !== undefined && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) > max) return null;
+      }
+      if (a.isotope) g.atoms[base].iso = a.isotope;
     } else {
       // Keep the H of an aromatic carbon ion when the small graph assigns double bonds.
       const hCount = a.z === 6 && Math.abs(a.charge) === 1 && doc.inOddAromaticRing(id)
@@ -88,14 +108,18 @@ export function kekuleGraph(g: MiniGraph, ext0 = 0): MiniGraph | null {
 }
 
 /** SMILES for a small graph, starting at its first atom (aromatic bonds written as double and single). */
-export function graphSmiles(graph: MiniGraph, ext0 = 0): string {
+export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
+  // (coordination bonds, order 9, from a ligand's donor atom `a` to its metal `b`, take no valence
+  // and no part in the Kekulé structure: written as SMILES dative bonds, N->[Pt])
+  const coord = whole.bonds.filter((b) => b.order === 9);
+  const graph = coord.length ? { atoms: whole.atoms, bonds: whole.bonds.filter((b) => b.order !== 9) } : whole;
   // (rings with no Kekulé structure keep their 1.5 bonds, written as single: selectedGroup refuses those)
   const g = kekuleGraph(graph, ext0) ?? graph;
-  const bonds = g === graph ? kekulize(graph) : g.bonds;
+  const bonds = [...(g === graph ? kekulize(graph) : g.bonds), ...coord];
   // bonds each atom makes (the first also makes `ext0` to the rest of the drawing), for the
   // hydrogens an atom written in brackets must show: [13CH3], [NH3+], [SiH3]
   const valence = g.atoms.map((_, i) => (i === 0 ? ext0 : 0));
-  for (const b of bonds) { valence[b.a] += b.order; valence[b.b] += b.order; }
+  for (const b of bonds) if (b.order !== 9) { valence[b.a] += b.order; valence[b.b] += b.order; }
   const nbrs = g.atoms.map(() => [] as { to: number; order: number; bond: number }[]);
   bonds.forEach((b, i) => { nbrs[b.a].push({ to: b.b, order: b.order, bond: i }); nbrs[b.b].push({ to: b.a, order: b.order, bond: i }); });
   const seen = new Set<number>();
@@ -118,7 +142,7 @@ export function graphSmiles(graph: MiniGraph, ext0 = 0): string {
     const c = m.charge ? (m.charge > 0 ? '+' : '-') + (Math.abs(m.charge) > 1 ? Math.abs(m.charge) : '') : '';
     return `[${m.iso || ''}${s}${h}${c}]`;
   };
-  const bondSym = (o: number) => (o === 2 ? '=' : o === 3 ? '#' : '');
+  const bondSym = (o: number, at: number, bond: number) => (o === 2 ? '=' : o === 3 ? '#' : o === 9 ? (bonds[bond].a === at ? '->' : '<-') : '');
   const done = new Set<number>();
   const write = (i: number, from: number): string => {
     done.add(i);
@@ -127,12 +151,12 @@ export function graphSmiles(graph: MiniGraph, ext0 = 0): string {
     for (const n of nbrs[i]) {
       if (treeBonds.has(n.bond) || n.bond === from) continue;
       let k = ringNum.get(n.bond);
-      if (k === undefined) { k = nextRing++; ringNum.set(n.bond, k); out += bondSym(n.order); }
+      if (k === undefined) { k = nextRing++; ringNum.set(n.bond, k); out += bondSym(n.order, i, n.bond); }
       out += k > 9 ? `%${k}` : String(k);
     }
     const kids = nbrs[i].filter((n) => treeBonds.has(n.bond) && n.bond !== from && !done.has(n.to));
     kids.forEach((n, j) => {
-      const part = bondSym(n.order) + write(n.to, n.bond);
+      const part = bondSym(n.order, i, n.bond) + write(n.to, n.bond);
       out += j < kids.length - 1 ? `(${part})` : part;
     });
     return out;
@@ -168,11 +192,14 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
     }
   }
   if (reached.size < set.size) return { error: 'Select the atoms of one group: the selection is in more than one piece.' };
+  // (a radical isn't written in the group's SMILES: on another of its atoms it would become a hydrogen)
+  for (const id of set) if (id !== start && doc.atoms.get(id)!.radical) return { error: 'An atom of the group other than the one where it joins is a radical, which a label can\'t keep. Draw the group without it, or leave it drawn out.' };
   const g = groupGraph(doc, set, start);
   if (!g) return { error: 'A label in the group can\'t be read as chemistry.' };
   const join = out[0] ? doc.bondBetween(out[0].inside, out[0].outside) : undefined;
   // an aromatic join (order 1.5) is one bond to the group's first atom, as labelTip counts it
-  const ext0 = join ? (join.order === 1.5 ? 1 : Math.round(join.order)) : 0;
+  // (a dative join, a pyridine's N→M, takes none of the group's valence: as for a lone group)
+  const ext0 = join && !outsideValence(join) ? (join.order === 1.5 ? 1 : Math.round(join.order)) : 0;
   // an aromatic ring with no single-and-double pattern would be written saturated (review #491)
   if (!kekuleGraph(g, ext0)) {
     const hasN = g.bonds.some((b) => b.order === 1.5 && (g.atoms[b.a].z === 7 || g.atoms[b.b].z === 7));
@@ -180,9 +207,6 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   }
   return { start, smiles: graphSmiles(g, ext0), outside: out[0]?.outside ?? null };
 }
-
-/** A bond's stereo sense, an aromatic (1.5) bond with a wedge read as a single one, as the molfile writer reads it. */
-const senseOf = (b: Bond) => stereoSense(b.order === 1.5 ? { ...b, order: 1 } : b);
 
 /**
  * Why Contract Label (or Define Abbreviation) can't fold these atoms into a label without losing
@@ -225,6 +249,12 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
   const noEZ = (at: number, not: number) => {
     const o = others(at, not);
     if (!o.length) return true;
+    // one hydrogen drawn as an atom and one left to the valence rule (=CH2 with one H drawn): alike
+    if (o.length === 1) {
+      const end = doc.atoms.get(at), x = o[0].a;
+      const plainH = x.z === 1 && !x.label && !x.isotope && !x.charge && !x.radical && doc.degree(x.id) === 1;
+      return !!end && plainH && !end.label && !end.radical && implicitHydrogens(end.z, doc.valenceSum(at), end.charge) === 1;
+    }
     if (o.length !== 2) return false;
     budget = 0;
     const key = (x: { b: Bond; a: Atom }) => {
@@ -268,13 +298,33 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
     }
     return 0;
   };
+  // the group as one end of a stereo axis (a biaryl's), whose wedges sit on the other end: the axis
+  // is the bond joining it, single, in no ring, between two atoms with double or aromatic bonds
+  // (as axialTags finds them); the label would leave the wedges with no axis
+  const flat = (at: number) => links(at).some((x) => x.b.order === 2 || x.b.order === 1.5);
+  for (const id of set) for (const x of links(id)) {
+    if (set.has(x.a.id) || x.b.order !== 1 || !flat(id) || !flat(x.a.id) || ringSize(x.b) !== 0) continue;
+    const told = doc.stereo?.bond(x.b.id);
+    // (a wedge from the far end or the atoms next to it, themselves flat: not a stereocenter's)
+    const near = new Set([x.a.id, ...others(x.a.id, id).map((y) => y.a.id)]);
+    const wedgeNear = [...near].some((at) => links(at).some((y) => {
+      if (y.b.id === x.b.id) return false;
+      const sense = stereoSense(y.b);
+      if (sense !== 'up' && sense !== 'down') return false;
+      const anchor = stereoAnchor(doc, y.b);
+      return anchor !== null && near.has(anchor) && flat(anchor);
+    }));
+    if (wedgeNear || (told && /^(?:[RS]a|[PM])$/.test(told))) return 'The group is one end of a stereo axis (atropisomer) shown by wedges, and a label can\'t keep it. Contracting it would lose it: keep the group drawn out.';
+  }
+  // ring-fusion hydrogens shown as a dot or a dash (cis- or trans-decalin): the label would lose them
+  for (const id of set) if (doc.atoms.get(id)?.hDot) return 'The group has ring-fusion hydrogens (H-Dot or H-Dash), and a label can\'t keep their stereochemistry. Contracting it would lose them: keep the group drawn out.';
   const checked = new Set<number>();
   for (const id of set) {
     for (const bid of doc.adj.get(id) ?? []) {
       const b = doc.bonds.get(bid)!;
-      const sense = senseOf(b);
+      const sense = stereoSense(b);
       if (sense === 'up' || sense === 'down') {
-        const at = stereoAnchor(doc, b.order === 1.5 ? { ...b, order: 1 } : b);
+        const at = stereoAnchor(doc, b);
         if (at !== null && set.has(at)) return 'The group has wedged or hashed bonds, and a label can\'t keep its stereochemistry. Contracting it would lose them: keep the group drawn out.';
       }
       if (b.order === 2 && b.display !== 'wavy' && !checked.has(b.id)) {
@@ -292,4 +342,30 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
     }
   }
   return null;
+}
+
+/** A graph's SMILES, molecules joined by dots (graphSmiles writes only the molecule of atom 0), atom 0's first. */
+export function graphSmilesOf(g: MiniGraph): string {
+  const comp = g.atoms.map(() => -1);
+  let n = 0;
+  for (let i = 0; i < g.atoms.length; i++) {
+    if (comp[i] >= 0) continue;
+    const stack = [i];
+    comp[i] = n;
+    while (stack.length) {
+      const x = stack.pop()!;
+      for (const b of g.bonds) {
+        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
+        if (y >= 0 && comp[y] < 0) { comp[y] = n; stack.push(y); }
+      }
+    }
+    n++;
+  }
+  const out: string[] = [];
+  for (let k = 0; k < n; k++) {
+    const ids = comp.map((c, i) => (c === k ? i : -1)).filter((i) => i >= 0);
+    const at = new Map(ids.map((old, i) => [old, i]));
+    out.push(graphSmiles({ atoms: ids.map((i) => g.atoms[i]), bonds: g.bonds.filter((b) => at.has(b.a)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) }));
+  }
+  return out.join('.');
 }

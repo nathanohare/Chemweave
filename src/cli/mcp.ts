@@ -8,7 +8,7 @@ import { resolve } from 'node:path';
 import { OUT_FORMATS, IN_EXTENSIONS, NAME_NOTE, readDrawings, writeDrawing, describe, captionTexts, drawingOfMany, structures, unreadNote, type Drawing } from './ops';
 import { writeNew, FileExists, extensionNote, convertFile } from './files';
 import { callApp } from './live';
-import { view, pngArgs, readInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
+import { view, pngArgs, pagedInput, needFile, recordAt, str, outFormat, type Content } from './tool-args';
 import { FIGURE_TOOLS, FIGURE_INSTRUCTIONS } from './figure-tools';
 
 /** The protocol versions this server speaks, newest first. */
@@ -60,7 +60,7 @@ async function cdxmlOf(d: Drawing): Promise<string> {
   return typeof w.data === 'string' ? w.data : new TextDecoder().decode(w.data);
 }
 
-const LIVE_NOTE = 'Needs the Chemweave desktop app open with Edit ▸ Settings ▸ Live Link on; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
+const LIVE_NOTE = 'Needs the Chemweave desktop app open with Live Link on in Edit ▸ Settings ▸ AI and Online; the person is asked the first time. If the result says it is waiting for approval, nothing was done: pass that on to the person (they allow you in the Chemweave window), and try again once they say so.';
 
 /** How many drawings read_drawing describes when not told (a big SD file would fill the assistant's context). */
 const READ_LIMIT = 50;
@@ -84,7 +84,7 @@ const TOOLS: Tool[] = [
       const limit = typeof args.limit === 'number' && args.limit >= 1 ? Math.floor(args.limit) : READ_LIMIT;
       const offset = typeof args.offset === 'number' && args.offset >= 0 ? Math.floor(args.offset) : 0;
       // (only this page is read and described; "index" is each record's place in the whole file, so it doesn't change when one before it can't be read)
-      const { drawings, unread, total, empty, notes } = await readDrawings(path, await readInput(path), { offset, limit });
+      const { drawings, unread, total, empty, notes } = await readDrawings(path, await pagedInput(path), { offset, limit });
       const shown = [];
       for (const d of drawings) shown.push({ index: d.index, ...(await describe(d)), text: captionTexts(d.doc) });
       const note = unreadNote(path, unread);
@@ -296,7 +296,7 @@ const TOOLS: Tool[] = [
   {
     name: 'app_set_si_field',
     title: 'Set a field of a compound in the open SI Project',
-    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id, or {"id", "name"} as app_read_si gives it); "hrms" may also set "species" and "formula" (its "reports" are files); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 molfile, a SMILES or a systematic name (a SMILES for a common, drug or natural-product name). Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei, mentions and citations that name something in the project; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), spaces around a box's value are dropped, and a value with problems saves nothing and says why. Only the SI Project in front is changed, and not while the person is typing in it (try again in a moment). ${LIVE_NOTE}`,
+    description: `Set one field of one compound in the SI Project in front in Chemweave, as one Undo step for the person. "value" is in the form compound.json keeps it (see app_read_si and the guide's Fields table): a parts field ("yield", "hrms", "mp"…) an object of its parts, each as text with the digits as printed ({"percent": "92", "mass": "28.4", "mass_unit": "mg"}; only the parts given change), or the text alone for a one-part field ("name", "physical_state"); a text field ("procedure", "notes", "si_text", a long-text custom field) its text in the project's markup ("procedure" may also be {"text", "gp", "values"}, "gp" a general procedure's name or id, or {"id", "name"} as app_read_si gives it); "hrms" may also set "species" and "formula" (its "reports" are files); "references" {"text", "refs"}; "nmr" a list of {"nucleus", "text"} (app_add_si_nmr adds reports instead); "structure" a V2000 or V3000 molfile, a SMILES or a systematic name (a SMILES for a common, drug or natural-product name). Files (spectra, additional files, stored files) can't be set. Text already in the field is never replaced unless "replace" is true: pass it only when the chemist agreed. An empty field, or a part still at its default, is filled without it. The value is checked as the page checks it (choices such as units, numbers, adducts, nuclei, mentions and citations that name something in the project; no [MISSING] markers in boxes: leave the box empty and use app_flag_si_field), spaces around a box's value are dropped, and a value with problems saves nothing and says why. Only the SI Project in front is changed, and not while the person is typing in it (try again in a moment). ${LIVE_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {

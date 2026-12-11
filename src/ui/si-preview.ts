@@ -27,13 +27,14 @@ import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupSrc, printedOf, shiftSpans } from '../si/preview-edit';
+import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { dragPress } from './drag-press';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
 function siAccent(): string {
@@ -833,7 +834,7 @@ export class SiPreview {
       }
       const now = printedOf(text, spans, src).printed;
       // (each change on its own: two edits far apart in the field leave what is between them as stored)
-      const next = applyPrintedChange(before.raw, before.printed, now, markupSrc(src));
+      const next = applyPrintedChange(before.raw, before.printed, now, markupOf(src));
       if (next === null) {
         this.api.flash(`That edit affects auto-generated text, so it was not saved to ${this.api.labelOf(src)}. Edit it on the SI page instead.`, 8000);
         failed = true;
@@ -920,7 +921,7 @@ export class SiPreview {
     scroller.addEventListener('touchstart', () => this.userScrolled(), { passive: true });
     scroller.addEventListener('touchmove', () => this.userScrolled(), { passive: true });
     scroller.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       this.pressed = true;
       this.movedWhilePressed = false;
       this.userScrolled();
@@ -1179,7 +1180,8 @@ export class SiPreview {
   }
 
   private down(e: PointerEvent): void {
-    if (e.button !== 0 || !this.file) return;
+    // (not Control-click on a Mac, that system's right-click: its menu, not a caret or a drag)
+    if (!dragPress(e) || !this.file) return;
     // on a table's column border: dragged to a new width, as in Word
     const border = this.editable && !this.brush ? this.colBorderAt(e) : null;
     if (border) { e.preventDefault(); this.startColDrag(border, e); return; }
@@ -1648,7 +1650,7 @@ export class SiPreview {
       let printed = printedOfSrc(src).printed, out = raw;
       // (from the last place back, each against the printed text as it is by then)
       for (const [pa, pb, w] of [...places].sort((x, y) => y[0] - x[0])) {
-        const next = applyToRaw(out, printed, pa, pb, w, markupSrc(src));
+        const next = applyToRaw(out, printed, pa, pb, w, markupOf(src));
         if (next === null) { left++; continue; }
         out = next;
         printed = printed.slice(0, pa) + w + printed.slice(pb);
@@ -1929,7 +1931,8 @@ export class SiPreview {
       const onKeys = look === 'clear' || look === 'unlink' ? [] : (Object.keys(look) as (keyof FormatLook)[]).filter((k) => look[k] !== false);
       for (const [src, [a, b]] of parts) {
         const printed = printedNow.get(src)!;
-        const inField = look !== 'unlink' && markupSrc(src) && editableSrc(src) && (look === 'clear' || markupOnly(look));
+        // (a compound name is markup only for its italics, nameRuns: its other looks, and its italics put on here, go in the side file)
+        const inField = look !== 'unlink' && markupOf(src) === true && editableSrc(src) && (look === 'clear' || markupOnly(look));
         if (!inField) { sideFile(src, printed, a, b); continue; }
         if (!stored.has(src)) { const raw = await this.api.read(src, owner); stored.set(src, raw === null ? null : { from: raw, now: raw }); }
         const st = stored.get(src);
@@ -2056,7 +2059,7 @@ export class SiPreview {
     const run = equationRun(id, { ...rt.typingStyle(g.t.runs, place, place, {}), link: undefined, field: undefined });
     this.equationHere = place;
     try {
-      g.ed.update({ ...g.t, objects: { ...g.t.objects, [id]: { kind: 'math', tex: got.tex } }, runs: rt.replaceRange(g.t.runs, place, place, [run]) } as DocText, 'Insert equation', place + 1, place + 1);
+      g.ed.update({ ...g.t, objects: { ...g.t.objects, [id]: { kind: 'math', tex: got.tex } }, runs: rt.replaceRange(g.t.runs, place, place, [run]) } as DocText, 'Insert Equation', place + 1, place + 1);
     } finally { this.equationHere = null; }
     // (written now, as a step of Undo of its own and with its name)
     this.writeLabel = 'Insert Equation';
@@ -2084,7 +2087,7 @@ export class SiPreview {
     const f = this.file;
     const now = f ? this.equationAt(where.src, where.index) : null;
     if (!f || now === null) { this.api.flash('The equation is gone (deleted, or taken back by Undo) while it was being changed, so the change wasn’t made.', 8000); return; }
-    f.ed.update({ ...f.t, objects: { ...f.t.objects, [now]: { kind: 'math', tex: got.tex } } } as DocText, 'Change equation');
+    f.ed.update({ ...f.t, objects: { ...f.t.objects, [now]: { kind: 'math', tex: got.tex } } } as DocText, 'Change Equation');
     const span = { src: where.src };
     // (written as typing is: the piece with its equations)
     this.writeLabel = 'Change Equation';

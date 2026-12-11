@@ -4,7 +4,7 @@
 //   B  I  U  abc  x₂  x²  C₉H₈  Text Color
 // and then what only that mode has, at the end (Document: Small Caps and Highlight, Show/Hide ¶;
 // Presentation: character spacing; Spreadsheet: Borders and Fill Color; Canvas: (R) stereo
-// italics), and the ⬊ for the Font settings in the corner. Each mode keeps its own way of running
+// italics), and the dialog box launcher for the Font settings in the corner. Each mode keeps its own way of running
 // the controls (its data-* attributes and ids); only the controls, their order, pictures and tips
 // are shared. The Canvas ribbon builds its group in text-bar.ts from the same FONT_ROWS and FONT_LOOK.
 // The SI tab has the same group too (review of F5, R13), with Symbol (Ω) at the end; SI text keeps
@@ -50,6 +50,8 @@ export const CHARGES_LOOK = FONT_LOOK.charges;
 /** The sizes offered in every mode's size box (any size can be typed). */
 export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 72, 96];
 export const FONT_SIZE_LIST = 'font-size-list';
+/** The ribbon group dialog-launcher icon (a top-left corner frame with a bottom-right arrow). */
+export const DIALOG_LAUNCHER_ICON = '<svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 1.5H1.5v6"/><path d="M4.5 4.5l4 4M8.5 5.2v3.3H5.2"/></svg>';
 
 /**
  * A size typed in a Font group's size box: the number, or the warning to show when it is not one
@@ -92,7 +94,7 @@ const MODES: Record<FontMode, ModeFont> = {
     extra: [
       '<button class="rb-sq" data-doc="show-marks" aria-pressed="false" title="Show/Hide ¶ (Ctrl+Shift+8): show paragraph marks, spaces and tabs. They show on screen only, never in print or a saved file">¶</button>',
       '<button class="rb-sq" data-doc="doc-small-caps" aria-pressed="false" title="Small Caps (Ctrl+Shift+K): lower-case letters as smaller capitals">A<small>BC</small></button>'
-      + '<span class="rb-split"><button class="rb-sq rb-hl" data-doc="doc-highlight" aria-pressed="false" title="Highlight the selected text in the color under the letters (click again to remove it)"><span class="hl-ab">ab</span><span id="doc-hl-bar" class="hl-bar"></span></button>'
+      + '<span class="rb-split"><button class="rb-sq rb-hl" data-doc="doc-highlight" aria-pressed="false" title="Highlight the selected text in the color under the letters (choose it again to remove it)"><span class="hl-ab">ab</span><span id="doc-hl-bar" class="hl-bar"></span></button>'
       + '<button class="rb-sq rb-drop" data-doc="doc-highlight-menu" title="Highlight colors">▾</button></span>',
     ],
     launcher: { attr: 'data-doc', value: 'font-box', tip: 'Font settings: Change Case, All Caps, character spacing and kerning, and text effects (fill, outline, shadow)' },
@@ -119,7 +121,7 @@ const MODES: Record<FontMode, ModeFont> = {
       '',
       '<select data-tx="spacing" title="Character spacing" aria-label="Character spacing"><option value="-3">Very Tight</option><option value="-1.5">Tight</option><option value="0">Normal</option><option value="3">Loose</option><option value="6">Very Loose</option><option value="more">More Spacing…</option><option value="" hidden>Other</option></select>',
     ],
-    launcher: { attr: 'data-tx', value: 'font-box', tip: 'Font settings: Change Case (Sentence case., lowercase, UPPERCASE, Capitalize Each Word, tOGGLE cASE)' },
+    launcher: { attr: 'data-tx', value: 'font-box', tip: 'Font settings: Change Case, character spacing and kerning, and text effects (fill, outline, shadow)' },
   },
   sheet: {
     controls: {
@@ -164,7 +166,7 @@ const MODES: Record<FontMode, ModeFont> = {
     extra: [
       '',
       '<button class="rb-sq" data-si-fmt="small-caps" aria-label="Small Caps" title="Small Caps: lowercase letters as smaller capitals (selected text in the Live Preview)">A<small>BC</small></button>'
-      + '<button class="rb-sq rb-hl" data-si-fmt="highlight" title="Highlight: a yellow background behind the selected text in the Live Preview (click again to remove it)" aria-label="Highlight"><span class="hl-ab">ab</span></button>'
+      + '<button class="rb-sq rb-hl" data-si-fmt="highlight" title="Highlight: a yellow background behind the selected text in the Live Preview (choose it again to remove it)" aria-label="Highlight"><span class="hl-ab">ab</span></button>'
       + '<button class="rb-sq" data-si="symbol" title="Symbol: type °, Å, ±, Greek letters, arrows… where you are typing" aria-label="Symbol">Ω</button>',
     ],
     launcher: { attr: 'data-si-font', value: 'settings', tip: 'Font settings for the selected text in the Live Preview: Change Case, All Caps, character spacing, and kerning. On the SI page: Project Settings ▸ Output, where the journal style sets the font and size of SI text' },
@@ -210,7 +212,7 @@ export function fontGroupHtml(mode: FontMode): string {
   const attrs = Object.entries(m.group ?? {}).map(([k, v]) => (v ? ` ${k}="${esc(v)}"` : ` ${k}`)).join('');
   const rows = FONT_ROWS.map((r, i) => `<div class="rb-pair">${r.map((c) => control(mode, c)).join('')}${m.extra[i]}</div>`).join('');
   return `<div class="rb-group rb-font-group" data-font-mode="${mode}"${attrs}><div class="rb-row"><div class="rb-col rb-fontcol">${rows}</div></div>`
-    + `<div class="rb-label">Font</div><button class="rb-launch" ${at(m.launcher)} title="${esc(m.launcher.tip)}" aria-label="Font settings">⬊</button></div>`;
+    + `<div class="rb-label">Font</div><button class="rb-launch" ${at(m.launcher)} title="${esc(m.launcher.tip)}" aria-label="Font settings">${DIALOG_LAUNCHER_ICON}</button></div>`;
 }
 
 /** Put each mode's Font group where index.html has a <div data-font-group="mode"> for it, and the sizes' list once. */

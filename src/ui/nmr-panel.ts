@@ -5,11 +5,11 @@
 import type { NamerGraph } from '../chem/namer-graph';
 import { MULT_OPTS, isVinylCH2, multiplet, predictCouplings, protonGroups, protonPartners } from '../chem/nmr/coupling';
 import { envCodes, groupKeys } from '../chem/nmr/env';
-import { ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
+import { hasC13Signal, ShiftTable, type AtomShifts, type ShiftHit } from '../chem/nmr/lookup';
 import { MeasuredStore } from '../chem/nmr/measured';
 import { blendNet, ShiftNet, type NetBlend, type NetShift } from '../chem/nmr/net';
 import { netInBackground } from '../chem/nmr/net-client';
-import { GEM_SP3, MIN_GAP, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
+import { GEM_SP3, MIN_GAP, ch2Gap, predictSpectrum, predictedGaps, type NmrQuality, type PredictedSpectrum } from '../chem/nmr/spectrum';
 import { exchangeRange, type ExchangeRange } from '../chem/nmr/exchange';
 import { spectrumInBackground } from '../chem/nmr/spectrum-client';
 import { graphCouplings3d, type ProtonJ } from '../chem/nmr/karplus';
@@ -21,6 +21,8 @@ import { knownPeaks } from '../chem/nmr/known-peaks';
 import { nmrAutoPredict } from './nmr-settings';
 import { autoRange, rowAt, spectrumSvg, SpectrumWindow, nmrQuality, type MeasuredOverlay, type SpectrumData } from './nmr-spectrum';
 import { v2000Lines } from '../chem/engine-guard';
+import { fixedText } from './minus-text';
+import { upgradeInfoIcons } from './info-tip';
 
 export const NMR_SOLVENTS = ['CDCl3', 'DMSO-d6', 'CD3OD', 'C6D6', 'acetone-d6', 'CD2Cl2', 'CD3CN', 'D2O'] as const;
 export type NmrSolvent = (typeof NMR_SOLVENTS)[number];
@@ -59,6 +61,9 @@ export interface NmrRow {
    *  upfield one; which proton is which is not predicted. lo: the upfield shift, on the 'hi' row. */
   pair?: 'hi' | 'lo';
   lo?: number;
+  /** The carbons behind δC when not all of the row's atoms give a 13C signal (a [12C] grouped with
+   *  natural carbons it is equivalent to); missing: all of them. See {@link c13Atoms}. */
+  c13Atoms?: number[];
   /** F and P atoms: the 19F or 31P shift. */
   x?: ShiftHit | null;
   xNuc?: XNucleus;
@@ -96,7 +101,7 @@ function dropPartner(ps: [number, number][], j: number): void {
  * - an sp3 CH2: its partner's geminal coupling, once: the one the couplings already give a
  *   diastereotopic CH2 (coupling.ts gem-sp3), else about 12.5 Hz, as the spectrum takes it;
  * - a terminal =CH2: no geminal coupling to speak of (2J of an sp2 CH2 is about 0 to 3 Hz,
- *   Pretsch et al., Structure Determination of Organic Compounds, 4th ed., 2009, 1H NMR alkenes),
+ *   Structure Determination of Organic Compounds, 4th ed., 2009, 1H NMR alkenes),
  *   and only one of the two couplings across the double bond: the downfield proton the trans one
  *   and the upfield proton the cis one, as the spectrum simulates them (spectrum.ts).
  */
@@ -104,10 +109,10 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
   const out: NmrRow[] = [];
   const cs = predictCouplings(g);
   for (const r of rows) {
-    const i = r.atoms[0], a0 = g.atoms[i];
-    const ds = r.atoms.map((a) => gap[a]);
-    const d = ds.every((x) => x !== undefined) ? ds.reduce((t, x) => t + x, 0) / ds.length : 0;
-    if (!r.h1 || r.exch || a0.el !== 'C' || a0.h !== 2 || !(d >= MIN_GAP)) { out.push(r); continue; }
+    const i = r.atoms[0];
+    // (the same test as the spectrum's groups, so each row is one signal there)
+    const d = ch2Gap(g, r.atoms, gap);
+    if (!r.h1 || r.exch || !d) { out.push(r); continue; }
     const sp2 = g.bonds.some((b) => (b.u === i || b.v === i) && b.o === 2);
     const gem = cs.some((c) => c.a === i && c.b === i && c.kind === 'gem-sp3');
     // across the double bond to a CH: proton 0 (downfield) trans, proton 1 cis
@@ -137,10 +142,47 @@ export function splitRows(rows: NmrRow[], gap: Record<number, number>, g: NamerG
   return out;
 }
 
+/** The list row of each of the spectrum's proton groups (-1 when none): the upfield proton of a
+ *  CH2 drawn at two shifts goes with the table's upfield row when the table has split it too. */
+export function groupRows(spec: PredictedSpectrum, rows: NmrRow[], rowOf: number[]): number[] {
+  return spec.groups.map((g) => {
+    const k = rowOf[g.atoms[0]] ?? -1;
+    return g.pair === 'lo' && k >= 0 && rows[k + 1]?.pair === 'lo' && rows[k + 1].atoms[0] === g.atoms[0] ? k + 1 : k;
+  });
+}
+
 /** "dd, J = 15.5, 6.8 Hz" as an SI writes it (empty without a multiplicity). */
 export function multSi(r: { mult?: string; j?: number[] }): string {
   if (!r.mult) return '';
   return r.j?.length && r.mult !== 'm' ? `${r.mult}, J = ${r.j.map((x) => x.toFixed(1)).join(', ')} Hz` : r.mult;
+}
+
+/**
+ * The key Check Data's pasted list is kept under: the structure's atoms on the drawing (`map`, their
+ * ids), so two drawn copies of one molecule, or E- and Z-2-butene drawn with no stereo marks, each
+ * keep their own, and the molfile without its header lines and atom coordinates, so moving an atom
+ * (which changes only the coordinates) keeps the pasted report, while a change of element, charge,
+ * bond or stereo mark starts a new one.
+ */
+export function checkKey(molblock: string, map: readonly number[] = []): string {
+  return `${map.join(',')}|${chemistryOf(molblock)}`;
+}
+
+/** A molfile without its header lines and atom coordinates. */
+function chemistryOf(molblock: string): string {
+  const lines = molblock.split(/\r?\n/);
+  const v3 = lines.findIndex((l) => l.includes('V30 BEGIN ATOM'));
+  if (v3 >= 0) {
+    const out = lines.slice(3);
+    for (let k = v3 + 1; k < lines.length && !lines[k].includes('V30 END ATOM'); k++) {
+      const t = lines[k].trim().split(/\s+/);
+      t.splice(4, 3);
+      out[k - 3] = t.join(' ');
+    }
+    return out.join('\n');
+  }
+  const n = v2000Lines(lines)?.atoms.length ?? 0;
+  return lines.slice(3).map((l, k) => (k >= 1 && k <= n ? l.slice(30) : l)).join('\n');
 }
 
 /** Elements of the heavy atoms of a molfile, in file order (V2000 or V3000). */
@@ -184,16 +226,27 @@ export function nmrRows(g: NamerGraph, shifts: AtomShifts[]): NmrRow[] {
     // (an 18F or 32P with no hydrogens has nothing to predict: no row, so a structure of only those says so)
     if ((a.el === 'F' || a.el === 'P') && !xNuc && !(a.h > 0)) continue;
     const numbers = atoms.map((i) => cnum.get(i) ?? null);
+    // (a carbon labeled [12C] has no 13C signal but groups with its natural twins, whose hydrogens it
+    // shares: the row's δC is theirs, and counts and lists only them)
+    const live = a.el === 'C' ? atoms.filter((i) => hasC13Signal(g.atoms[i])) : atoms;
     rows.push({
       atoms, numbers,
       label: a.el === 'C' ? numbers.join(', ') : a.el === 'F' || a.el === 'P' ? atoms.map((i) => `${a.el}${xnum.get(i)}`).join(', ') : `${a.el}H${a.h > 1 ? a.h : ''}`,
-      c13: s.c13, h1: s.h1, hCount: a.h * atoms.length,
+      c13: live.map((i) => shifts[i].c13).find((c) => c) ?? null, h1: s.h1, hCount: a.h * atoms.length,
+      ...(live.length < atoms.length ? { c13Atoms: live } : {}),
       ...(xNuc ? { xNuc, x: null } : {}),
     });
   }
   // carbons in number order, heteroatom hydrogens last
   const first = (r: NmrRow) => r.numbers[0] ?? (r.xNuc ? 2e9 : 1e9);
   return rows.sort((p, q) => first(p) - first(q));
+}
+
+/** The atoms of a row that its δC stands for: all of them, less any carbon with no 13C signal. */
+export function c13Atoms(r: NmrRow): number[] { return r.c13Atoms ?? r.atoms; }
+/** The Atoms column of a row's 13C line: the numbers of the carbons its δC stands for. */
+export function c13Label(r: NmrRow): string {
+  return r.c13Atoms ? r.c13Atoms.map((a) => r.numbers[r.atoms.indexOf(a)]).join(', ') : r.label;
 }
 
 /** The row's source chip: how many measured atoms back it, or ~ for a loose match. */
@@ -227,7 +280,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
   const tip = left.length ? ` <span class="info-icon" tabindex="0" role="img" aria-label="About ${left.join(', ')}" title="${esc(`${left.join(', ')} shifts are not predicted: they move with concentration, water and temperature, and the peak is often broad or not seen.`)}">i</span>` : '';
   const m = !c && list.some((x) => x.r.mult);
   const multCell = (r: NmrRow) => (m ? `<td class="nmr-mult">${esc(r.mult ?? '')}${r.j?.length && r.mult !== 'm' ? ` ${r.j.map((x) => x.toFixed(1)).join(', ')}` : ''}</td>` : '');
-  const body = list.map(({ r, k, h }) => `<tr data-row="${k}"><td>${h!.value.toFixed(c ? 1 : 2)} ${pm(h!, c ? 3 : 0.3)}</td><td>${c ? (r.atoms.length > 1 ? `${r.atoms.length}C` : '') : `${r.hCount}H`}</td>${multCell(r)}<td>${esc(r.label)}</td><td>${chip(h, c ? 3 : 0.3)}</td></tr>`).join('');
+  const body = list.map(({ r, k, h }) => `<tr data-row="${k}"><td>${fixedText(h!.value, c ? 1 : 2)} ${pm(h!, c ? 3 : 0.3)}</td><td>${c ? (c13Atoms(r).length > 1 ? `${c13Atoms(r).length}C` : '') : `${r.hCount}H`}</td>${multCell(r)}<td>${esc(c ? c13Label(r) : r.label)}</td><td>${chip(h, c ? 3 : 0.3)}</td></tr>`).join('');
   return `<table class="nmr-table${m ? ' with-mult' : ''}"><thead><tr><th>δ (ppm)${tip}</th><th></th>${m ? '<th class="nmr-mult">Mult., <i>J</i> (Hz)</th>' : ''}<th>Atoms</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
@@ -235,7 +288,7 @@ export function nmrListHtml(rows: NmrRow[], nuc: Nucleus): string {
 function xListHtml(rows: NmrRow[], nuc: XNucleus): string {
   const list = rows.map((r, k) => ({ r, k })).filter(({ r }) => r.xNuc === nuc && r.x).sort((a, b) => b.r.x!.value - a.r.x!.value);
   if (!list.length) return `<p class="muted small">No ${nuc === '19F' ? 'fluorine' : 'phosphorus'} shift could be predicted.</p>`;
-  const body = list.map(({ r, k }) => `<tr data-row="${k}"><td>${r.x!.value.toFixed(1)} ${pm(r.x!, 5)}</td><td>${r.atoms.length}${X_EL[nuc]}</td><td>${esc(r.label)}</td><td>${chip(r.x!, 5)}</td></tr>`).join('');
+  const body = list.map(({ r, k }) => `<tr data-row="${k}"><td>${fixedText(r.x!.value, 1)} ${pm(r.x!, 5)}</td><td>${r.atoms.length}${X_EL[nuc]}</td><td>${esc(r.label)}</td><td>${chip(r.x!, 5)}</td></tr>`).join('');
   return `<table class="nmr-table"><thead><tr><th>δ (ppm)</th><th></th><th>Atoms</th><th></th></tr></thead><tbody>${body}</tbody></table>`;
 }
 
@@ -261,9 +314,9 @@ export function nmrReportHtml(rows: NmrRow[], solvent: string, mhz = 400): strin
   const sol = esc(solvent).replace(/(\d+)/g, '<sub>$1</sub>');
   const merged = mergedH(rows);
   const cs = [...rows.entries()].filter(([, r]) => r.c13).sort((a, b) => b[1].c13!.value - a[1].c13!.value);
-  const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${x.v.toFixed(2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
-  const c = cs.map(([k, r]) => `<span data-row="${k}">${r.c13!.value.toFixed(1)}</span>`).join(', ');
-  const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${e.v.toFixed(1)}</span>`).join(', ')}.</p>`).join('');
+  const h = merged.map((x) => `<span data-row="${x.k.join(',')}">${fixedText(x.v, 2)} (${x.m ? `${esc(x.m).replace(/J = /, '<i>J</i> = ')}, ` : ''}${x.n}H)</span>`).join(', ');
+  const c = cs.map(([k, r]) => `<span data-row="${k}">${fixedText(r.c13!.value, 1)}</span>`).join(', ');
+  const x = xShifts(rows).map(([n, l]) => `<p class="nmr-report"><sup>${n.slice(0, 2)}</sup>${n.slice(2)} NMR (${NUC_MHZ(n, mhz)} MHz, ${sol}) δ ${l.map((e) => `<span data-row="${e.k}">${fixedText(e.v, 1)}</span>`).join(', ')}.</p>`).join('');
   return `<p class="nmr-report"><sup>1</sup>H NMR (${mhz} MHz, ${sol}) δ ${h || '—'}.</p><p class="nmr-report"><sup>13</sup>C NMR (${Math.round(mhz / 3.97)} MHz, ${sol}) δ ${c || '—'}.</p>${x}`;
 }
 
@@ -303,7 +356,7 @@ export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): M
     ...res.rows.filter((m) => m.pattern && m.status !== 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${list.peaks[m.peak!].mult} vs ${pred[m.row]?.mult ?? '?'}`, sev: 'info' as const })),
   ];
   return nuc === '1H'
-    ? { spec: { sf, lines: measuredLines(list, sf), groups: [] }, links, marks }
+    ? { spec: { sf, lines: measuredLines(list, sf, undefined, list.peaks.some((p) => p.n !== undefined) ? res.matched : undefined), groups: [] }, links, marks }
     : { sticks: list.peaks.map((p) => ({ shift: p.value, n: p.n ?? 1 })), links, marks };
 }
 
@@ -313,6 +366,8 @@ interface CheckState {
   results: Map<CheckNucleus, CheckEntry>;
   /** The solvent the prediction was for when the results were made. */
   solvent?: string;
+  /** The molfile the results were made for (an atom moved since: matched again). */
+  mol?: string;
 }
 
 interface Shown {
@@ -333,6 +388,8 @@ interface Shown {
   netGap: Record<number, number>;
   /** The rows with each such CH2 as two rows, and the list row of each atom for them; set when the gaps are in. */
   baseRows: NmrRow[]; baseRowOf: number[]; splitRows?: NmrRow[]; splitRowOf?: number[];
+  /** The solvent the rows were predicted for. */
+  solvent: string;
 }
 
 export interface NmrHost {
@@ -494,6 +551,7 @@ export class NmrPanel {
         <select class="nmr-solvent" title="Solvent">${NMR_SOLVENTS.map((s) => `<option value="${s}"${s === this.solvent ? ' selected' : ''}>${solventLabel(s)}</option>`).join('')}</select></summary>
         <div class="nmr-body"><p class="muted small">Loading…</p></div>
         <div class="an-buttons"><button type="button" class="nmr-check" aria-pressed="false" title="Compare a measured peak list (pasted in SI format) with the prediction">Check Data</button><button type="button" class="nmr-copy" title="Copy the predicted ¹H and ¹³C data in SI format">Copy as SI Text</button><button type="button" class="nmr-view" aria-pressed="${this.report}" title="Show the predicted ¹H and ¹³C data in journal format">Peak Report</button><button type="button" class="nmr-marks" aria-pressed="${this.marks}" title="Show the predictions on the drawing">Show on Drawing</button>${this.host.saveSpectra ? '<button type="button" class="nmr-save" title="Keep the predicted peak report, and a pasted measured one, with this compound in the Compound Library">Save to Library</button>' : ''}<select class="nmr-mode" title="What Show on Drawing shows: shifts by each atom, atom numbers matching the list, or confidence dots (green: small expected error; amber: larger; red: large, or no similar measured atoms)">${(['shifts', 'numbers', 'confidence'] as const).map((m) => `<option value="${m}"${m === this.mode ? ' selected' : ''}>${{ shifts: 'Shifts', numbers: 'Atom Numbers', confidence: 'Confidence' }[m]}</option>`).join('')}</select></div>`;
+      upgradeInfoIcons(d);
       const buttons = [...frag.querySelectorAll(':scope > .an-buttons')].pop();
       frag.insertBefore(d, buttons ?? null);
       // (a section opened here is filled below: the toggle event this queues is not a second reason to fill it)
@@ -518,7 +576,7 @@ export class NmrPanel {
       d.querySelector('.nmr-check')!.addEventListener('click', () => {
         const st = this.checkState(i, true)!;
         st.editing = !st.editing;
-        if (!st.editing && !st.results.size) this.checks.delete(item.molblock);
+        if (!st.editing && !st.results.size) this.checks.delete(checkKey(item.molblock, item.map));
         if (!d.open) d.open = true;
         this.render(i, d);
         if (st.editing) d.querySelector<HTMLTextAreaElement>('.ck-box textarea')?.focus();
@@ -574,9 +632,9 @@ export class NmrPanel {
         const t = e.target as HTMLElement;
         if (t.closest('.ck-run')) { void this.runCheck(i, d); return; }
         if (t.closest('.ck-lib')) { void this.fromLibrary(i, d); return; }
-        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(item.molblock); } this.render(i, d); return; }
+        if (t.closest('.ck-cancel')) { const st = this.checkState(i, false); if (st) { st.editing = false; if (!st.results.size) this.checks.delete(checkKey(item.molblock, item.map)); } this.render(i, d); return; }
         if (t.closest('.ck-edit')) { const st = this.checkState(i, false); if (st) st.editing = true; this.render(i, d); return; }
-        if (t.closest('.ck-clear')) { this.checks.delete(item.molblock); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
+        if (t.closest('.ck-clear')) { this.checks.delete(checkKey(item.molblock, item.map)); this.render(i, d); if (this.win?.visible && this.winItem === i) this.win.refresh(); return; }
         if (!t.closest('.nmr-popout')) return;
         this.popOut(i, document.querySelector('#analysis-section')?.getBoundingClientRect() ?? null);
       });
@@ -631,11 +689,11 @@ export class NmrPanel {
       }
       for (const r of rows) if (r.exch) for (const a of r.atoms) h1[a] = NaN;
       const netGap = predictedGaps(graph, shifts, h1);
-      this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap });
+      this.shown.set(i, { rows, ids, ring, graph, h1, codes, rowOf, specs: new Map(), pending: new Set(), molblock: item.molblock, heavy, baseRows: rows, baseRowOf: rowOf, netGap, solvent });
       this.render(i, d);
       // a measured list checked before was compared with the last prediction (another solvent, say): check it again against this one
       const ck = this.checkState(i, false);
-      if (ck?.results.size && !ck.editing && ck.solvent !== this.solvent) void this.runCheck(i, d, true);
+      if (ck?.results.size && !ck.editing && (ck.solvent !== this.solvent || ck.mol !== item.molblock)) void this.runCheck(i, d, true);
       if (this.win?.visible && this.winItem === i) this.win.refresh();
       if (this.marks) this.host.redraw();
     } catch (e) {
@@ -655,6 +713,7 @@ export class NmrPanel {
     body.innerHTML = `<div class="nmr-strip" data-item="${i}"><button type="button" class="nmr-popout" title="Open the spectrum in a window (zoom, labels, field, Copy as Picture)" aria-label="Open the spectrum in a window">⤢</button></div>`
       + this.checkHtml(i)
       + (this.report ? nmrReportHtml(s.rows, this.solvent) : nmrListHtml(s.rows, this.nucOf(i)));
+    upgradeInfoIcons(body);
     // 19F and 31P buttons only for structures with F or P; the button shown pressed is the list shown
     const shownNuc = this.nucOf(i);
     for (const b of d.querySelectorAll<HTMLButtonElement>('.nmr-nuc button')) {
@@ -667,8 +726,9 @@ export class NmrPanel {
 
   /** Check Data state for a structure (made when asked). */
   private checkState(i: number, make: boolean): CheckState | null {
-    const key = this.items[i]?.molblock;
-    if (key === undefined) return null;
+    const item = this.items[i];
+    if (!item) return null;
+    const key = checkKey(item.molblock, item.map);
     let st = this.checks.get(key) ?? null;
     if (!st && make) this.checks.set(key, (st = { text: '', editing: false, results: new Map() }));
     return st;
@@ -684,7 +744,10 @@ export class NmrPanel {
       return `<div class="ck-box"><textarea spellcheck="false" aria-label="Measured peak list" placeholder="Paste a peak list in SI format: 1H NMR (400 MHz, CDCl3) δ 7.30 (d, J = 8.7 Hz, 2H), …">${esc(st.text)}</textarea>`
         + `<div class="ck-row"><span class="ck-read">${esc(this.readNote(st))}</span><span class="sp">${this.host.savedReports ? '<button type="button" class="ck-lib" title="Load the measured peak report saved with this compound in the Compound Library">From Library</button>' : ''}<button type="button" class="ck-run primary">Check</button><button type="button" class="ck-cancel">Cancel</button></span></div></div>`;
     }
-    const nucs: CheckNucleus[] = this.report ? ['1H', '13C'] : isCheckNuc(this.nuc) ? [this.nuc] : [];
+    // the nucleus this structure's list shows (1H for a structure without the 19F or 31P chosen
+    // for another one), not the one last chosen
+    const shownNuc = this.nucOf(i);
+    const nucs: CheckNucleus[] = this.report ? ['1H', '13C'] : isCheckNuc(shownNuc) ? [shownNuc] : [];
     const sev = { ok: 'ck-ok', warn: 'ck-warn', bad: 'ck-bad', info: 'ck-info' } as const;
     let html = '', first = true;
     for (const n of nucs) {
@@ -697,7 +760,7 @@ export class NmrPanel {
         first = false;
       }
     }
-    if (!html) return `<ul class="ck-list"><li><span class="ck-dot ck-info"></span><span>No ${nucLabel(this.nuc)} list was in the pasted text.</span><span class="ck-tools"><button type="button" class="ck-edit">Edit</button><button type="button" class="ck-clear" aria-label="Clear the comparison" title="Clear the check">×</button></span></li></ul>`;
+    if (!html) return `<ul class="ck-list"><li><span class="ck-dot ck-info"></span><span>No ${nucLabel(shownNuc)} list was in the pasted text.</span><span class="ck-tools"><button type="button" class="ck-edit">Edit</button><button type="button" class="ck-clear" aria-label="Clear the comparison" title="Clear the check">×</button></span></li></ul>`;
     return `<ul class="ck-list">${html}</ul>`;
   }
 
@@ -753,7 +816,7 @@ export class NmrPanel {
         const a = s.graph.atoms[r.atoms[0]];
         const name = a.el === 'C' ? r.numbers.map((x) => `C${x}`).join(', ') : r.label;
         if (list.nuc === '1H' && r.h1 && r.hCount) { rowIdx.push(k); rows.push({ shift: r.h1.value, spread: r.h1.spread, n: r.hCount, mult: r.mult, j: r.j, exchangeable: a.el !== 'C', range: r.exch && !r.exch.gone ? [r.exch.lo, r.exch.hi] : undefined, label: name }); }
-        if (list.nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: r.atoms.length, label: name }); }
+        if (list.nuc === '13C' && r.c13) { rowIdx.push(k); rows.push({ shift: r.c13.value, spread: r.c13.spread, n: c13Atoms(r).length, label: c13Atoms(r).map((x) => `C${r.numbers[r.atoms.indexOf(x)]}`).join(', ') }); }
       });
       const solvent = list.solvent ?? this.solvent;
       const known = await knownPeaks(solvent, list.nuc, await this.host.importedTables?.().catch(() => null) ?? null);
@@ -765,8 +828,9 @@ export class NmrPanel {
     if (again && this.shown.get(i) !== s) return;
     st.results = made;
     st.solvent = this.solvent;
+    st.mol = s.molblock;
     st.editing = false;
-    if (!again && !this.report && !st.results.has(this.nuc as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
+    if (!again && !this.report && !st.results.has(this.nucOf(i) as CheckNucleus)) { this.nuc = st.results.keys().next().value!; this.restyle(d.closest<HTMLElement>('.frag')?.parentElement ?? document.body); }
     else this.render(i, d);
     if (this.win?.visible && this.winItem === i) this.win.refresh();
   }
@@ -789,7 +853,7 @@ export class NmrPanel {
     if (!s) return null;
     this.useRows(i, s);
     const rowLabels = s.rows.map((r) => r.label);
-    if (nuc === '13C') return { nuc, sticks: s.rows.flatMap((r, k) => (r.c13 ? [{ shift: r.c13.value, n: r.atoms.length, row: k }] : [])), measured: this.overlayFor(i, nuc, sf), rowLabels };
+    if (nuc === '13C') return { nuc, sticks: s.rows.flatMap((r, k) => (r.c13 ? [{ shift: r.c13.value, n: c13Atoms(r).length, row: k }] : [])), measured: this.overlayFor(i, nuc, sf), rowLabels: s.rows.map(c13Label) };
     if (nuc === '19F' || nuc === '31P') return { nuc, sticks: s.rows.flatMap((r, k) => (r.xNuc === nuc && r.x ? [{ shift: r.x.value, n: r.atoms.length, row: k }] : [])), rowLabels };
     const key = `${sf}|${quality}`;
     let spec = s.specs.get(key);
@@ -811,7 +875,7 @@ export class NmrPanel {
       else { spec = predictSpectrum(s.graph, s.h1, s.codes, sf, quality, undefined, undefined, s.netGap); s.specs.set(key, spec); }
       if (quality === 'fast') s.specs.set(key, spec);
     }
-    return { nuc, spec, groupRows: spec.groups.map((g) => s.rowOf[g.atoms[0]]), measured: this.overlayFor(i, nuc, sf), rowLabels };
+    return { nuc, spec, groupRows: groupRows(spec, s.rows, s.rowOf), measured: this.overlayFor(i, nuc, sf), rowLabels };
   }
 
   /** Vicinal couplings from the structure's conformers (built once); none when no model can be built. */
@@ -914,11 +978,18 @@ export class NmrPanel {
     return true;
   }
 
+  /** A solvent chosen with no NMR section yet (Chemistry ▸ NMR ▸ Solvent before a structure is
+   *  picked): kept, and an open Spectrum window stops showing a prediction made for another solvent. */
+  keepSolvent(v: string): void {
+    this.solvent = v;
+    this.win?.refresh();
+  }
+
   /** A solvent chosen in the Spectrum window: as if chosen in the structure's NMR section. */
   private setSolvent(v: string): void {
     const sel = document.querySelector<HTMLSelectElement>(`details.nmr[data-item="${this.winItem}"] .nmr-solvent`);
     if (sel) { sel.value = v; sel.dispatchEvent(new Event('change')); }
-    else { this.solvent = v; this.win?.refresh(); }
+    else this.keepSolvent(v);
   }
 
   /** Check Data… in the Spectrum window: the Analysis panel shown, and the paste box for a measured
@@ -987,7 +1058,8 @@ export class NmrPanel {
     if (this.win && this.winItem !== i) { this.win.forget(); this.stopCheckWait(); }
     this.winItem = i;
     this.win ??= new SpectrumWindow({
-      data: (sf, q) => this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)),
+      // a prediction made for another solvent is not shown (the solvent changed with no section to predict again)
+      data: (sf, q) => (this.shown.get(this.winItem)?.solvent === this.solvent ? this.dataFor(this.winItem, sf, q, this.specNuc(this.winItem)) : null),
       hover: (row) => this.hoverRow(this.winItem, row, 'window'),
       copyPicture: (png) => (this.host.copyPicture ? this.host.copyPicture(png) : navigator.clipboard.write([new ClipboardItem({ 'image/png': new Blob([png as Uint8Array<ArrayBuffer>], { type: 'image/png' }) })])),
       putOnCanvas: (png) => { if (this.host.placePicture) this.host.placePicture(png); else this.host.flash('Pictures can\'t be placed on this page.'); },
@@ -1045,10 +1117,12 @@ export class NmrPanel {
           const p = id !== null ? atom(id) : undefined;
           if (id === null || !p) return;
           const hot = this.hot.includes(id);
+          // (no δC by a carbon with no 13C signal, such as a [12C], even in a row with natural twins)
+          const c13 = row.c13 && c13Atoms(row).includes(a) ? row.c13 : null;
           if (mode === 'confidence') {
-            const h = row.c13 ?? row.h1 ?? row.x ?? null;
-            if (!h) return;
-            ctx.fillStyle = confidenceColour(h, row.c13 ? 3 : row.x ? 5 : 0.3);
+            const mark = confidenceShift(c13, row.h1, row.x);
+            if (!mark) return;
+            ctx.fillStyle = confidenceColour(mark.h, mark.wide);
             if (hot) { ctx.strokeStyle = accent; ctx.lineWidth = 1.5 * px; ctx.beginPath(); ctx.arc(p.x, p.y, 7.5 * px, 0, Math.PI * 2); ctx.stroke(); }
             ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1 * px;
             ctx.beginPath(); ctx.arc(p.x, p.y, 4.5 * px, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -1069,7 +1143,7 @@ export class NmrPanel {
           }
           // shifts: δC by the atom, δH beyond it (stacked under δC when the label points sideways)
           const labels: { text: string; colour: string; bold: boolean }[] = [];
-          if (row.c13) labels.push({ text: row.c13.value.toFixed(1), colour: '#555555', bold: false });
+          if (c13) labels.push({ text: c13.value.toFixed(1), colour: '#555555', bold: false });
           if (row.x) labels.push({ text: row.x.value.toFixed(1), colour: '#555555', bold: false });
           if (row.h1 && row.hCount && !row.exch) labels.push({ text: row.h1.value.toFixed(2) + (row.pair === 'hi' && row.lo !== undefined ? `/${row.lo.toFixed(2)}` : ''), colour: accent, bold: true });
           if (!labels.length) return;
@@ -1094,6 +1168,14 @@ export class NmrPanel {
 }
 
 export type DrawMode = 'shifts' | 'numbers' | 'confidence';
+
+/** The shift a confidence mark is judged on, and the spread (ppm) counted wide for its nucleus:
+ *  the 13C shift, else the 1H shift, else the heteroatom's (31P, 19F), each with its own. */
+export function confidenceShift(c13: ShiftHit | null | undefined, h1: ShiftHit | null | undefined, x: ShiftHit | null | undefined): { h: ShiftHit; wide: number } | null {
+  if (c13) return { h: c13, wide: 3 };
+  if (h1) return { h: h1, wide: 0.3 };
+  return x ? { h: x, wide: 5 } : null;
+}
 
 /** Green for a small expected error (as the list's chip), amber for a loose one, red for a wide one or no similar measured atoms. */
 export function confidenceColour(h: ShiftHit, wide: number): string {

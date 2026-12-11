@@ -228,6 +228,38 @@ describe('F751: a quality change in the Spectrum window is followed by the panel
   });
 });
 
+describe('a solvent chosen with no NMR section (review of #1099)', () => {
+  const stale = 'Select a structure to see its predicted spectrum.';
+  async function windowWithoutSection() {
+    const { nmr, details } = panelSetup();
+    await settle();
+    nmr.ribbon('window');
+    flushFrames();
+    expect(document.body.textContent).not.toContain(stale);
+    details.remove();
+    return nmr;
+  }
+
+  it('stops the Spectrum window showing the prediction made for the old solvent (the window\'s Solvent box)', async () => {
+    await windowWithoutSection();
+    const sel = document.querySelector<HTMLSelectElement>('.nmr-spec-solvent')!;
+    sel.value = 'DMSO-d6';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    flushFrames();
+    expect(localStorage.getItem('ci-nmr-solvent')).toBe('DMSO-d6');
+    expect(document.body.textContent).toContain(stale);
+  });
+
+  it('does the same for Chemistry ▸ NMR ▸ Solvent, which keeps the solvent', async () => {
+    const nmr = await windowWithoutSection();
+    expect(nmr.ribbon({ solvent: 'DMSO-d6' })).toBe(false);
+    nmr.keepSolvent('DMSO-d6');
+    flushFrames();
+    expect(document.querySelector<HTMLSelectElement>('.nmr-spec-solvent')!.value).toBe('DMSO-d6');
+    expect(document.body.textContent).toContain(stale);
+  });
+});
+
 // ---- the window ----------------------------------------------------------------------------
 
 function windowSetup(over: Partial<ConstructorParameters<typeof SpectrumWindow>[0]> = {}) {
@@ -262,6 +294,19 @@ describe('F750: the title-bar drag ends on pointercancel', () => {
     const left = win.el.style.left;
     hd.dispatchEvent(ptr('pointercancel', 150, { y: 40 }));
     hd.dispatchEvent(ptr('pointermove', 300, { y: 90 }));
+    expect(win.el.style.left).toBe(left);
+  });
+});
+
+describe('a right-click on the title bar (batch #818)', () => {
+  it('does not carry the window along', () => {
+    const { win } = windowSetup();
+    const hd = win.el.querySelector<HTMLElement>('.nmr-spec-hd')!;
+    const left = win.el.style.left;
+    const down = new MouseEvent('pointerdown', { clientX: 100, clientY: 20, button: 2, buttons: 2, bubbles: true, cancelable: true });
+    Object.defineProperty(down, 'pointerId', { value: 1 });
+    hd.dispatchEvent(down);
+    hd.dispatchEvent(ptr('pointermove', 300, { y: 90, buttons: 2 }));
     expect(win.el.style.left).toBe(left);
   });
 });

@@ -87,6 +87,23 @@ describe('keeping a reference manager\'s bibliography as Word had it', () => {
     expect(Object.values(doc.objects).filter((o) => o.kind === 'bib').length).toBe(1);
   });
 
+  it('ends a bibliography in a simple field at the field\'s end, so the text after it stays text (#760)', async () => {
+    const bib = ' ADDIN ZOTERO_BIBL {"uncited":[],"omitted":[],"custom":[]} CSL_BIBLIOGRAPHY ';
+    const file = wordFile(
+      para(text('Impurities were assigned'), cite(` ADDIN EN.CITE ${FULMER}`, '1'), text('.')) +
+      `<w:p><w:fldSimple w:instr="${esc(bib)}">${text('(1)\tFulmer, G. R. Organometallics 2010, 29.')}</w:fldSimple></w:p>` +
+      para(text('After the list.')) + para(text('And more.')),
+    );
+    const asked: CiteManager[] = [];
+    const { doc } = await readDocx(file, keep(asked));
+    expect(asked).toEqual(['zotero']);
+    const plain = doc.runs.map((r) => r.text).join('');
+    expect(plain).toMatch(/After the list\.\nAnd more\./);
+    expect(plain).not.toMatch(/Fulmer/);
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'bib').length).toBe(1);
+    expect(bibliography(doc).map((e) => e.label)).toEqual(['(1)']);
+  });
+
   it('does not ask for a document without a manager\'s bibliography', async () => {
     const asked: CiteManager[] = [];
     await readDocx(wordFile(para(text('Plain'), cite(` ADDIN EN.CITE ${FULMER}`, '1'))), keep(asked));
@@ -155,5 +172,25 @@ describe('keeping a reference manager\'s bibliography as Word had it', () => {
     const body = parts(await writeDocx(doc, deps))['word/document.xml'];
     expect(body).toMatch(/MENDELEY_BIBLIOGRAPHY/);
     expect(body).toMatch(/J\. Am\. Chem\. Soc\./);
+  });
+});
+
+describe('fields written as simple fields (w:fldSimple) end as the long ones do (#760)', () => {
+  it('keeps a citation in a simple field as Word showed it', async () => {
+    const asked: CiteManager[] = [];
+    const file = wordFile(para(text('Impurities were assigned'), `<w:fldSimple w:instr="${esc(` ADDIN EN.CITE ${FULMER}`)}"><w:r>${SUP}<w:t>2c</w:t></w:r></w:fldSimple>`, text('.'))
+      + `<w:p><w:fldSimple w:instr=" ADDIN EN.REFLIST ">${text('2c.\tFulmer, G. R. Organometallics 2010, 29.')}</w:fldSimple></w:p>` + para(text('After.')));
+    const { doc } = await readDocx(file, keep(asked));
+    expect(asked).toEqual(['endnote']);
+    expect([...citationTexts(doc).values()]).toEqual(['2c']);
+    expect(doc.runs.map((r) => r.text).join('')).toMatch(/\nAfter\.$/);
+  });
+
+  it('reads a text form field in a simple field with its entry', async () => {
+    const { doc } = await readDocx(wordFile(para(text('Prepared at '), '<w:fldSimple w:instr=" FORMTEXT "><w:r><w:t>Example Lab</w:t></w:r></w:fldSimple>', text('.'))));
+    const forms = Object.values(doc.objects).filter((o) => o.kind === 'form');
+    expect(forms).toHaveLength(1);
+    expect(forms[0].kind === 'form' && forms[0].value).toBe('Example Lab');
+    expect(doc.runs.map((r) => r.text).join('')).not.toContain('Example Lab');
   });
 });

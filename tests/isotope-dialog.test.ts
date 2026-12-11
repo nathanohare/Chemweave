@@ -85,7 +85,110 @@ describe('the chemistry engine fails to load', () => {
     expect(chem.busy).toBe(false);
     expect(wb.sheet.value(0, 1)).toBeInstanceOf(CellError);
   });
+});
 
+describe('settled() with a stand-in engine that is loading (ready false, no error)', () => {
+  /** A stand-in nobody calls flush() for: it changes its own ready and error. */
+  const standIn = () => {
+    const e = { ready: false, error: '', props: async (m: string[]) => m.map(props), substructure: async () => ({ results: [] }) };
+    const chem = new SheetChem(e as unknown as ChemEngine, () => ({ molblock: null }));
+    const wb = new Workbook();
+    wb.chem = chem;
+    chem.onAnswers = () => wb.recalc();
+    wb.edit('Type', () => { wb.sheet.setInput(0, 0, 'C1NO1'); wb.sheet.setInput(0, 1, '=MW(A1)'); });
+    return { e, chem, wb };
+  };
+  const within = (p: Promise<void>, ms: number) => Promise.race([p.then(() => 'settled'), new Promise<string>((r) => setTimeout(() => r('waiting'), ms))]);
+
+  it('waits while it loads, and returns with the answers once it comes up', async () => {
+    const { e, chem, wb } = standIn();
+    const done = chem.settled();
+    // (still loading: the questions have no answers yet, which is what settled() waits for)
+    expect(await within(done, 300)).toBe('waiting');
+    e.ready = true;
+    expect(await within(done, 2000)).toBe('settled');
+    // (the stand-in's own made-up weight, not a chemistry value)
+    expect(wb.sheet.value(0, 1)).toBe(45.041);
+  });
+
+  it('returns with errors once it fails for good', async () => {
+    const { e, chem, wb } = standIn();
+    const done = chem.settled();
+    e.error = failed;
+    e.props = () => Promise.reject(new Error(failed));
+    expect(await within(done, 2000)).toBe('settled');
+    expect(wb.sheet.value(0, 1)).toBeInstanceOf(CellError);
+  });
+});
+
+describe('settled() and an engine that stops, restarts or is let go', () => {
+  const within = (p: Promise<void>, ms: number) => Promise.race([p.then(() => 'settled'), new Promise<string>((r) => setTimeout(() => r('waiting'), ms))]);
+
+  it('looks at the engine again when it is restarted after the questions went, and new ones are held', async () => {
+    // (the engine is loading; once it is up, settled()'s look sends the questions; the first answers
+    // bring a question of their own, C1's, and the engine restarts as they come: C1's question is
+    // held until it is up again)
+    const e = {
+      ready: false, error: '', calls: 0,
+      props: async (m: string[]) => {
+        e.calls++;
+        if (e.calls === 1) { e.ready = false; setTimeout(() => { e.ready = true; }, 300); }
+        return m.map(props);
+      },
+      substructure: async () => ({ results: [] }),
+    };
+    const chem = new SheetChem(e as unknown as ChemEngine, () => ({ molblock: null }));
+    const wb = new Workbook();
+    wb.chem = chem;
+    chem.onAnswers = () => wb.recalc();
+    wb.edit('Type', () => { wb.sheet.setInput(0, 0, 'C1NO1'); wb.sheet.setInput(0, 1, '=MW(A1)'); wb.sheet.setInput(0, 2, '=MW(IF(ISNUMBER(B1),"CCO","C"))'); });
+    const done = chem.settled();
+    setTimeout(() => { e.ready = true; }, 150);
+    expect(await within(done, 4000)).toBe('settled');
+    expect(e.calls).toBeGreaterThanOrEqual(2);
+    // (the stand-in's own made-up weight, not a chemistry value)
+    expect(wb.sheet.value(0, 2)).toBe(45.041);
+  });
+
+  it('stops looking, and lets settled() go, on dispose', async () => {
+    let looks = 0;
+    const e = { get ready() { looks++; return false; }, error: '', props: async (m: string[]) => m.map(props), substructure: async () => ({ results: [] }) };
+    const chem = new SheetChem(e as unknown as ChemEngine, () => ({ molblock: null }));
+    const wb = new Workbook();
+    wb.chem = chem;
+    wb.edit('Type', () => { wb.sheet.setInput(0, 0, 'C1NO1'); wb.sheet.setInput(0, 1, '=MW(A1)'); });
+    const done = chem.settled();
+    expect(await within(done, 250)).toBe('waiting');
+    chem.dispose();
+    expect(await within(done, 100)).toBe('settled');
+    const seen = looks;
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(looks).toBe(seen);
+  });
+
+  it('looks less often the longer the engine loads', async () => {
+    let looks = 0;
+    const e = { get ready() { looks++; return false; }, error: '', props: async (m: string[]) => m.map(props), substructure: async () => ({ results: [] }) };
+    const chem = new SheetChem(e as unknown as ChemEngine, () => ({ molblock: null }));
+    const wb = new Workbook();
+    wb.chem = chem;
+    wb.edit('Type', () => { wb.sheet.setInput(0, 0, 'C1NO1'); wb.sheet.setInput(0, 1, '=MW(A1)'); });
+    void chem.settled();
+    await new Promise((r) => setTimeout(r, 2500));
+    // (every 100 ms would be 25 looks; 100, 200, 400, 800 ms, then each second, about 6)
+    expect(looks).toBeLessThan(15);
+    chem.dispose();
+  });
+
+  it('says why Hammett constants can\'t be had when the engine has failed', () => {
+    const down = new SheetChem({ ready: false, error: failed, props: () => Promise.reject(new Error(failed)), substructure: async () => ({ results: [] }) } as never, () => ({ molblock: null }));
+    expect((down.hammett('c1ccccc1', 'para') as CellError).detail).toBe(failed);
+    const none = new SheetChem({ ready: true, props: async () => [], substructure: async () => ({ results: [] }) } as never, () => ({ molblock: null }));
+    expect((none.hammett('c1ccccc1', 'para') as CellError).detail).toBe('Hammett constants need the chemistry engine');
+  });
+});
+
+describe('the chemistry engine fails to load, in the dialog', () => {
   it('the dialog says so at once, with the engine\'s own words, and makes no table', async () => {
     const r = rig(['Sheet1']);
     priv(r.mode).chem = new SheetChem({ ready: false, error: failed, props: () => Promise.reject(new Error(failed)), substructure: async () => ({ results: [] }) } as never, (() => ({ molblock: 'm' })) as never);

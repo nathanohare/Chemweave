@@ -107,6 +107,19 @@ function tagsIn(bytes: Uint8Array): Record<string, string> {
 const idsOf = (c: Contents) => ({ atoms: c.atoms.map((x) => x.id), bonds: c.bonds.map((x) => x.id), captions: c.captions.map((x) => x.id), arrows: c.arrows.map((x) => x.id), shapes: c.shapes.map((x) => x.id) });
 
 describe('a slide saved here reads back with the ids it was saved with', () => {
+  it('keeps a ChemDraw object hidden in the Selection Pane hidden (coordinators #868)', async () => {
+    // (xsd:boolean: "true" as well as "1", ECMA-376 part 1, 19.3.1.12 cNvPr)
+    const files = unzipSync(powerPointDeck());
+    files['ppt/slides/slide1.xml'] = strToU8(strFromU8(files['ppt/slides/slide1.xml']).replace('<p:cNvPr id="4" name="Object 3"/>', '<p:cNvPr id="4" name="Object 3" hidden="true"/>'));
+    const first = readPptx(zipSync(files));
+    // (hidden is the object's own, on every part of it: OleMark, coordinators #952)
+    expect(first.oleKept?.size).toBe(1);
+    expect(first.slides[0].contents.atoms.length).toBeGreaterThan(0);
+    expect(first.slides[0].contents.atoms.every((a) => a.ole?.hidden === true)).toBe(true);
+    const slide = strFromU8(unzipSync(await resave(first))['ppt/slides/slide1.xml']);
+    expect(slide).toMatch(/<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="\d+" name="Object 3" hidden="1"/);
+  });
+
   it('saves a PowerPoint slide with a text box before a ChemDraw object the same way twice', async () => {
     const first = readPptx(powerPointDeck());
     expect(first.oleKept?.size).toBe(1);

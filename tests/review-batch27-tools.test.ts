@@ -261,6 +261,21 @@ describe('F1028: Split on a sheet with frozen panes is one step', () => {
 });
 
 describe('F1024 and F1026: the Series window and Custom Sort', () => {
+  it('keeps Trend help in an info tip without toggling the checkbox', () => {
+    const { data } = grid();
+    data.series();
+    const d = lastDialog();
+    const trend = d.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    const label = trend.closest('label')!;
+    const text = label.querySelector('span')!;
+    const info = text.querySelector<HTMLElement>('.info-icon')!;
+    expect(text.firstChild?.textContent).toBe('Trend');
+    expect(info.dataset.tip).toContain('calculates the step');
+    info.click();
+    expect(trend.checked).toBe(false);
+    expect(info.getAttribute('aria-expanded')).toBe('true');
+  });
+
   it('Step value stays open after Trend is ticked under Linear and the type becomes Date', () => {
     const { view, data } = grid();
     view.select(range(0, 0, 4, 0), { r: 0, c: 0 });
@@ -319,7 +334,7 @@ describe('F247: Data > Clear after an in-place Advanced Filter on a sheet with a
     view.selectCell(0, 0);
     data.clearFilter();
     expect(s.hiddenRows.size).toBe(0);
-    expect(wb.undoLabel).toBe('Clear filter');
+    expect(wb.undoLabel).toBe('Clear Filter');
     // it says the rows are shown, not that none were hidden
     expect(String(flash.mock.calls.at(-1)?.[0])).toBe('2 hidden rows show again.');
     wb.undo();

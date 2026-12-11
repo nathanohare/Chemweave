@@ -7,12 +7,15 @@ import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
 import { fitParas, paraCount } from '../text/paragraphs';
+import { scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
   /** Capitals and small letters must match. */
   matchCase?: boolean;
   /** Only whole words (or formulas): "Me" doesn't find the "me" in "method". */
   wholeWord?: boolean;
+  /** Keep places that overlap one found before (findIn drops them itself, after its own checks). */
+  overlapping?: boolean;
 }
 
 /** How replaced text looks. `plain` first takes off bold, italic, underline, subscript, superscript and formula. */
@@ -38,19 +41,16 @@ export function plainQuery(q: string): string {
   });
 }
 
-/** The text with its subscript characters as the plain ones (one for one, so places stay). Superscripts are left: a search for 2 must not find m². */
-const plainSubs = (text: string): string => text.replace(/[₀-₉₊₋]/g, (c) => (c === '₊' ? '+' : c === '₋' ? '-' : String(SUBS.indexOf(c))));
-
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
 
 /** Every place the words are found, in order (never across a paragraph's end, a figure or a field). */
 export function findAll(text: string, query: string, opts: FindOptions = {}): [number, number][] {
-  const q = plainQuery(query);
-  if (!q) return [];
-  const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), opts.matchCase ? 'gu' : 'giu');
+  if (!query) return [];
+  // (each character of the search becomes one pattern that finds one character of the text, so places stay)
+  const re = scriptsRegExp(query, opts.matchCase ? 'gu' : 'giu');
+  if (!re) return [];
   const out: [number, number][] = [];
-  // (the text's own subscript characters read as the plain ones too, so H₂O is found by H2O and by H₂O)
-  const hay = plainSubs(text);
+  const hay = text;
   for (let m = re.exec(hay); m; m = re.exec(hay)) {
     const a = m.index, b = a + m[0].length;
     // on to the next character (both halves of an emoji's or another astral character's pair: with
@@ -58,10 +58,63 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     re.lastIndex = a + ((hay.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
     if (m[0].includes('\n') || m[0].includes(OBJECT_CHAR)) continue;
     if (opts.wholeWord && (wordChar(text[a - 1]) || wordChar(text[b]))) continue;
-    if (out.length && a < out[out.length - 1][1]) continue;
+    if (!opts.overlapping && out.length && a < out[out.length - 1][1]) continue;
     out.push([a, b]);
   }
   return out;
+}
+
+/**
+ * The places whose characters sit where the search's own subscript and superscript characters
+ * say. findAll sees letters alone, so O²⁻ also finds an O2- whose 2 is set in subscript or
+ * formula style (superoxide, as it is usually written); this drops those. A search with no
+ * subscript or superscript character is left alone: CH2Cl2 is found however its 2s look.
+ */
+const paraRest = (full: string, from: number): string => {
+  const end = full.indexOf('\n', from);
+  return full.slice(from, end < 0 ? full.length : end);
+};
+
+export function matchingScripts(runs: readonly TextRun[], query: string, hits: [number, number][]): [number, number][] {
+  const qs = [...query];
+  const want = qs.map((c) => (SUPS.includes(c) || c === '⁺' || c === '⁻' ? 'sup' : SUBS.includes(c) || c === '₊' || c === '₋' ? 'sub' : null));
+  if (!want.some(Boolean) || !hits.length) return hits;
+  const full = runs.map((r) => r.text).join('');
+  const starts: number[] = [];
+  let at = 0;
+  for (const r of runs) { starts.push(at); at += r.text.length; }
+  const shown = new Map<number, ('base' | 'sub' | 'sup')[]>();
+  // where each character of run k is shown: its own sub or sup, else formula style's place, else on the line
+  const placesOf = (k: number): ('base' | 'sub' | 'sup')[] => {
+    let p = shown.get(k);
+    if (p) return p;
+    const r = runs[k], o = starts[k];
+    if (r.sub || r.sup) p = new Array(r.text.length).fill(r.sub ? 'sub' : 'sup');
+    else if (!r.formula) p = new Array(r.text.length).fill('base');
+    else {
+      const parts = r.text.includes('\n') ? rt.formulaRunParts(runs, k)
+        : rt.formulaParts(r.text, full.slice(full.lastIndexOf('\n', o - 1) + 1, o), paraRest(full, o + r.text.length));
+      p = parts.flatMap((x) => new Array(x.text.length).fill(x.pos));
+    }
+    shown.set(k, p!);
+    return p!;
+  };
+  const runAt = (i: number): number => {
+    let lo = 0, hi = starts.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= i) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  return hits.filter(([a]) => {
+    let t = a;
+    for (let j = 0; j < qs.length; t += qs[j].length, j++) {
+      const w = want[j];
+      // (a subscript or superscript character in the text is already the right one: findAll saw to that)
+      if (!w || !/[0-9+\-−]/.test(full[t] ?? '')) continue;
+      const k = runAt(t), place = placesOf(k)[t - starts[k]];
+      if (place && place !== 'base' && place !== w) return false;
+    }
+    return true;
+  });
 }
 
 /** The change a look makes to a run's formatting (null: none). */
@@ -194,6 +247,18 @@ export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, n
     kept = 0;
   });
   return { t: { ...t, runs: rt.normalizeRuns(out), paras: fitParas(t.paras, paraCount(text)) }, caret };
+}
+
+/**
+ * Every place the words are found in these runs: by letters, then where the search's subscript and
+ * superscript characters say, then not in deleted text, and only then one place for each stretch of
+ * text, so a place the checks drop never hides the one that overlaps it (²² in 222).
+ */
+export function findIn(runs: TextRun[], text: string, query: string, opts: FindOptions = {}): [number, number][] {
+  const hits = withoutDeleted(runs, matchingScripts(runs, query, findAll(text, query, { ...opts, overlapping: true })));
+  const out: [number, number][] = [];
+  for (const h of hits) if (!out.length || h[0] >= out[out.length - 1][1]) out.push(h);
+  return out;
 }
 
 /** Leave out places in text deleted while tracking changes (still there, struck through, but gone from what the text says). */

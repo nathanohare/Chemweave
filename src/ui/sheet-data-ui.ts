@@ -18,6 +18,7 @@ import { SHEET_REASONS } from '../sheet/can-run';
 import { readTyped, maxOf } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { WildcardTooLong } from '../sheet/fn-criteria';
+import { windowOpened } from './window-open';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -172,7 +173,7 @@ export class SheetData {
     for (const t of [findTab, replTab]) t.setAttribute('role', 'tab');
     tabs.append(findTab, replTab);
     const x = button('×', 'sd-close', 'Close (Esc)');
-    head.append(tabs, x);
+    head.append(el('h2', undefined, 'Find and Replace'), x);
     const what = el('input');
     what.value = o.text;
     what.spellcheck = false;
@@ -204,7 +205,7 @@ export class SheetData {
     const replAll = button('Replace All'), replOne = button('Replace'), findAll = button('Find All'), next = el('button', 'primary', 'Find Next');
     next.type = 'submit';
     buttons.append(replAll, replOne, findAll, next);
-    form.append(head, row('Find what', what), withRow, opts, status, list, buttons);
+    form.append(head, tabs, row('Find what', what), withRow, opts, status, list, buttons);
     d.append(form);
 
     const setMode = (r: boolean) => {
@@ -246,6 +247,7 @@ export class SheetData {
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open
     d.show();
+    windowOpened(d);
     what.focus();
     what.select();
   }
@@ -366,12 +368,14 @@ export class SheetData {
     v.commitEdit();
     const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
-    ref.placeholder = 'B5, A1:C9, Sheet2!A1 or Sheet2';
+    ref.placeholder = 'B5 or A1:C9';
     ref.spellcheck = false;
     const special = button('Special…', '', 'Go to cells of a kind: blanks, constants, formulas, notes, differences, precedents…');
     special.addEventListener('click', () => { w.close(); this.goToSpecial(); });
     w.buttons.prepend(special);
-    w.form.append(row('Reference', ref));
+    const reference = row('Reference', ref);
+    addInfo(reference.firstElementChild, 'Enter a cell, a range, a sheet name, or a sheet and cell, such as Sheet2!A1.');
+    w.form.append(reference);
     w.onOk(() => {
       if (!ref.value.trim()) return 'Type a cell or block to go to.';
       this.host.goTo(ref.value.trim());
@@ -454,7 +458,8 @@ export class SheetData {
     const by = radios('sd-by', 'Series in', [['rows', 'Rows'], ['cols', 'Columns']], tall ? 'cols' : 'rows');
     const type = radios<SeriesOptions['type']>('sd-type', 'Type', [['linear', 'Linear'], ['growth', 'Growth'], ['date', 'Date'], ['auto', 'AutoFill']], 'linear');
     const unit = radios<NonNullable<SeriesOptions['unit']>>('sd-unit', 'Date unit', [['day', 'Day'], ['weekday', 'Weekday'], ['month', 'Month'], ['year', 'Year']], 'day');
-    const trend = check('Trend (a best fit through the values already there; the step is calculated)');
+    const trend = check('Trend');
+    addInfo(trend.row.querySelector('span'), 'Fits a trend through the existing values and calculates the step.');
     const step = el('input');
     step.value = '1';
     const stop = el('input');
@@ -523,10 +528,17 @@ export class SheetData {
     const s = v.sheet;
     if (!s || s.dashboard) return;
     v.commitEdit();
-    let R = s.clip(v.sel.range) ?? v.sel.range;
+    // (one column at a time, as Excel; a column selected whole as far as its last filled cell, and
+    // nothing to split on a blank sheet)
+    const sel = v.sel.range;
+    if (sel.c1 !== sel.c2) { this.host.flash(SHEET_REASONS['text-to-columns'], 6000); return; }
+    const used = sel.r1 === sel.r2 ? sel : s.chartableIn(sel);
+    if (!used) { this.host.flash('The selected cells hold no text to split.'); return; }
+    let R = used;
     if (R.c1 !== R.c2) { this.host.flash(SHEET_REASONS['text-to-columns'], 6000); return; }
-    if (R.r1 === R.r2) {
-      // one cell: the column of the table around it
+    if (sel.r1 === sel.r2) {
+      // one cell selected: the column of the table around it (not cells that only came down to one
+      // filled cell, which splits that cell alone, not cells above it or past the selection)
       const t = s.currentRegion(R.r1, R.c1);
       R = { r1: t.r1, c1: R.c1, r2: t.r2, c2: R.c1 };
     }
@@ -855,6 +867,7 @@ export class SheetData {
     const action = radios('sd-adv-action', 'Action', [['place', 'Filter the list, in place'], ['copy', 'Copy to another location']], 'place');
     const list = el('input');
     list.value = listRange ? absName(listRange) : '';
+    list.placeholder = 'e.g. $A$1:$D$40';
     const crit = el('input');
     crit.placeholder = 'e.g. $H$1:$I$3';
     const to = el('input');
@@ -863,7 +876,10 @@ export class SheetData {
     const unique = check('Unique records only');
     w.form.append(action.box, row('List range', list), row('Criteria range', crit), toRow, unique.row);
     addInfo(w.form.querySelector('h2'), 'Criteria: column headers from the list with tests below (>50, <>THF, Pd* for “begins with”, = for blank). Tests in one row must all pass (AND); separate rows are alternatives (OR). A formula under a new header (=B2>AVERAGE($B$2:$B$40)) tests each row.');
-    const sync = () => { toRow.hidden = action.value() !== 'copy'; };
+    const sync = () => {
+      to.disabled = action.value() !== 'copy';
+      toRow.classList.toggle('ask-off', to.disabled);
+    };
     for (const r of action.inputs.values()) r.addEventListener('change', sync);
     sync();
     w.onOk(() => {
@@ -908,7 +924,7 @@ export class SheetData {
     // (a row in both blocks is counted once)
     const was = [...s.hiddenRows.keys()].filter((r) => (r >= R.r1 && r <= R.r2) || (T !== null && r >= T.r1 && r <= T.r2)).length;
     const conditions = s.filter ? Object.keys(s.filter.conditions).length : 0;
-    this.host.edit('Clear filter', (sh) => {
+    this.host.edit('Clear Filter', (sh) => {
       if (sh.filter) for (const c of Object.keys(sh.filter.conditions)) sh.setCondition(Number(c), null);
       showAllRows(sh, R);
       if (T) showAllRows(sh, T);

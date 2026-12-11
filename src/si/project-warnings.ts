@@ -14,8 +14,10 @@ import { safeFilename } from './ids';
 import { parseMarkup, mentionsIn, citationsIn } from './markup';
 import { goneText, mentionKind, undrawnPagesMessage } from './checks';
 import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
-import { readCif } from '../chem/cif';
+import { readCif, type CifBlock } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
+import { crystalPartialNote } from '../design/xray';
+import { xrayTableRows } from './xray';
 import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 
@@ -92,6 +94,12 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
   return out;
 }
 
+/** The captions of the figures a text places, one a line ("" when none); not of one whose picture is gone, left out of the document. */
+function figureCaptions(t: string, figs: Json): string {
+  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f) && !!text(dict(figs[f]).file)));
+  return [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim()).join('\n');
+}
+
 /** Every stored text that is not a compound's own, in document order. */
 export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
   const out: TextPlace[] = [];
@@ -99,7 +107,12 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     const t = await p.readFrontText(key);
     if (!t) continue;
     out.push({ kind: 'front', owner: key, where, text: t });
-    if (key === 'general') out.push(...(await tableTexts(p, 'general', 'front', t, where)));
+    if (key === 'general') {
+      out.push(...(await tableTexts(p, 'general', 'front', t, where)));
+      // (its figures' captions, as a Custom section's below: a reference cited only there is cited)
+      const caps = figureCaptions(t, await p.ownerFigures('general'));
+      if (caps) out.push({ kind: 'front', owner: 'general', where: `${where} ▸ figure caption`, text: caps });
+    }
   }
   for (const s of p.sections) {
     if (s.type === 'text') {
@@ -107,11 +120,10 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       out.push({ kind: 'section', owner: s.id, where: s.name, text: t });
       out.push(...(await tableTexts(p, s.id, s.folder, t, s.name)));
       // (the figures' captions, kept by the figures: object-captions.ts)
-      const figs = isObj(s.data.figures) ? s.data.figures : {};
-      const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
-      const caps = [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim());
-      if (caps.length) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps.join('\n') });
+      const caps = figureCaptions(t, isObj(s.data.figures) ? s.data.figures : {});
+      if (caps) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps });
     }
+    if (s.type === 'xray') { const x = await xrayCaptions(p, s); if (x) out.push(x); }
     if (s.type !== 'data') continue;
     for (const gp of p.generalProcedures(s)) {
       const id = text(gp.id), name = text(gp.name);
@@ -120,7 +132,24 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     }
     for (const k of s.items) if (k.kind === 'scheme') out.push(...schemeTexts(k, `${s.name} ▸ ${text(k.data.name) || 'Scheme'}`));
   }
+  // (X-ray structures anchored under a compound, printed right after it: compile-doc.ts)
+  for (const s of [...p.anchored.values()].flat()) { const x = await xrayCaptions(p, s); if (x) out.push(x); }
   return out;
+}
+
+/**
+ * An X-ray section's own captions, of its picture and of its table when the table is shown (the ones
+ * written: not the automatic ones), as the compiled document prints them: none when the structure is
+ * left out (no CIF, or one that can't be read or drawn), and no table caption for a table with no values.
+ */
+async function xrayCaptions(p: SiProject, s: SiSection): Promise<TextPlace | null> {
+  const picture = text(s.data.caption), table = s.data.table !== false ? text(s.data.table_caption) : '';
+  if (!picture.trim() && !table.trim()) return null;
+  // (whether it is drawn: the check the Warnings make, kept until its CIF changes, not the drawing itself)
+  const { error, block } = await xrayCheck(p, s).catch(() => ({ error: 'unread', block: null }));
+  if (error || !block) return null;
+  const caps = [picture, table && xrayTableRows(s.data, block).length ? table : ''].filter((c) => c.trim());
+  return caps.length ? { kind: 'section', owner: s.id, where: `${s.name} ▸ caption`, text: caps.join('\n') } : null;
 }
 
 function textPlace(p: SiProject, t: TextPlace): [string, string] {
@@ -225,40 +254,58 @@ function duplicateGpNames(p: SiProject): ProjectWarning[] {
 // (a CIF is read again only when it changes, as SI Assistant keeps it: one result for each X-ray
 // section, written over when its CIF, file or data block changes; a check of every section in turn
 // then finds them all however many sections the project has)
-const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string }>();
+const xrayCache = new Map<string, { file: string; wanted: string; cif: string; error: string; note: string; block: CifBlock | null }>();
 /** A bound on the sections kept, over all the projects opened (the oldest goes first). */
 const XRAY_CACHE_SIZE = 1024;
 
 /** Why an X-ray structure section can't be drawn ('' when it can). */
 export async function xrayError(p: SiProject, s: SiSection): Promise<string> {
+  return (await xrayCheck(p, s)).error;
+}
+
+/** What an X-ray structure section that can be drawn leaves out ('' when nothing): a space group whose symmetry operations the CIF doesn't list, so only the asymmetric unit is shown. */
+export async function xrayNote(p: SiProject, s: SiSection): Promise<string> {
+  return (await xrayCheck(p, s)).note;
+}
+
+/** Why an X-ray structure section can't be drawn, and what one that can leaves out (each '' when none). */
+async function xrayCheck(p: SiProject, s: SiSection): Promise<{ error: string; note: string; block?: CifBlock | null }> {
+  const none = (error: string) => ({ error, note: '' });
   const file = text(s.data.file);
-  if (!file) return 'No CIF file has been chosen yet.';
+  if (!file) return none('No CIF file has been chosen yet.');
   const name = file.slice(file.replace(/\\/g, '/').lastIndexOf('/') + 1);
   const cif = await p.folder.readText(join(s.folder, file));
-  if (cif === null) return `The CIF file ${name} is missing from the section's folder.`;
+  if (cif === null) return none(`The CIF file ${name} is missing from the section's folder.`);
   const wanted = text(s.data.block);
   const key = `${p.folder.where}\u0000${s.folder}`;
   const hit = xrayCache.get(key);
-  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return hit.error;
-  let error = '';
+  if (hit && hit.file === file && hit.wanted === wanted && hit.cif === cif) return { error: hit.error, note: hit.note, block: hit.block };
+  let error = '', note = '', block: CifBlock | null = null;
   try {
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
     if (!blocks.length) error = `${name} holds no structure (no _atom_site_ table).`;
-    else grow(structureFromCif(blocks.find((b) => b.name === wanted) ?? blocks[0]));
+    else {
+      block = blocks.find((b) => b.name === wanted) ?? blocks[0];
+      const st = structureFromCif(block);
+      grow(st);
+      note = crystalPartialNote({ noSymmetry: st.noSymmetry, unreadOps: st.unreadOps, sharedSites: st.sharedSites }) ?? '';
+    }
   } catch (e) {
     error = e instanceof CrystalError ? e.message : `${name} could not be read: ${e instanceof Error ? e.message : String(e)}`;
   }
   xrayCache.delete(key);
   while (xrayCache.size >= XRAY_CACHE_SIZE) xrayCache.delete(xrayCache.keys().next().value!);
-  xrayCache.set(key, { file, wanted, cif, error });
-  return error;
+  xrayCache.set(key, { file, wanted, cif, error, note, block });
+  return { error, note, block };
 }
 
 async function xrayProblems(p: SiProject): Promise<ProjectWarning[]> {
   const out: ProjectWarning[] = [];
   for (const s of [...p.sections.filter((x) => x.type === 'xray'), ...[...p.anchored.values()].flat()]) {
-    const error = await xrayError(p, s);
+    const { error, note } = await xrayCheck(p, s);
     if (error) out.push(pw('xray', `X-ray structure “${s.name}”: ${error} It is omitted from the SI until it can be drawn.`, ['section', s.id]));
+    // (drawn, but without the molecules its symmetry would add)
+    else if (note) out.push(pw('xray', `X-ray structure “${s.name}”: ${note}`, ['section', s.id]));
   }
   return out;
 }

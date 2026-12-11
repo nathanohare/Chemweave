@@ -138,6 +138,26 @@ export class RichInput {
     this.remember(true);
   }
 
+  /**
+   * Several replacements as one change (one Undo step): each `at` is a place in the text as it is
+   * before any of them, and they may come in any order (bullets on several lines).
+   */
+  setRangeTexts(edits: readonly { at: number; remove: number; insert: string }[]): void {
+    if (!edits.length) return;
+    let text = this.text, looks = this.looks;
+    // (from the end back, so the places of those before are left as they were)
+    for (const e of [...edits].sort((a, b) => b.at - a.at)) {
+      const like = looks[e.at - 1] ?? looks[e.at + e.remove] ?? {};
+      text = text.slice(0, e.at) + e.insert + text.slice(e.at + e.remove);
+      looks = [...looks.slice(0, e.at), ...Array.from({ length: e.insert.length }, () => ({ ...like })), ...looks.slice(e.at + e.remove)];
+    }
+    this.text = text;
+    this.looks = looks;
+    this.typing = null;
+    this.render();
+    this.remember(true);
+  }
+
   // ---------------------------------------------------------------- formatting
 
   /** New text and its looks (a cell opened for typing). */

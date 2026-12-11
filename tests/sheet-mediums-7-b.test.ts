@@ -20,7 +20,7 @@ import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { ToolWindow } from '../src/ui/tool-window';
 import { cellPaintTarget } from '../src/format-painter';
 import { readSdf, sdfText, parseSdf } from '../src/io/sheet-files';
-import { parsePasted, rememberTabCopy } from '../src/sheet/csv';
+import { parsePasted } from '../src/sheet/csv';
 import { writeXlsx, readXlsx, chemistryTest, type XlsxPictures } from '../src/io/xlsx';
 import { Workbook, makeStructure } from '../src/sheet/workbook';
 import { newValidation } from '../src/sheet/validation';
@@ -231,11 +231,86 @@ describe('Excel files (coordinators #562)', () => {
       s.setRowHidden(2, true);
     });
     const f = await saved(wb);
-    // Excel's Clear Filter: its rows shown again, the filter part as it was given
-    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, ''));
+    // Excel's Clear Filter: its rows shown again, and the column's filter taken off (batch #809: the
+    // substructure column is given to Excel as a filter that keeps every row, which Clear takes off)
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, '').replace(/<filterColumn [^]*?<\/filterColumn>/, ''));
     const back = (await reopen(f)).book.sheet;
     expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
     expect(back.hiddenRows.has(2)).toBe(false);
+  });
+
+  // (batch #809: a filter that hid nothing gave no sign of being cleared, and rows shown again by hand
+  // in Excel, the filter left on, were taken for a cleared filter)
+  const substructureBook = (hide: boolean) => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    wb.build(() => {
+      s.setInput(0, 0, 'Structure');
+      s.setCell(1, 0, { structure: makeStructure(readSdf(`${ETHANOL}\n$$$$\n`, 'x').book.sheet.cell(1, 0)!.structure!.contents) });
+      s.setInput(2, 0, 'none');
+    });
+    wb.edit('filter', () => {
+      s.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 0 }, conditions: { 0: { kind: 'substructure', query: s.cell(1, 0)!.structure!.contents } } });
+      if (hide) s.setRowHidden(2, true);
+    });
+    return wb;
+  };
+  it('a substructure filter that hid no rows, cleared in Excel, stays cleared', async () => {
+    const f = await saved(substructureBook(false));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/<filterColumn [^]*?<\/filterColumn>/, ''));
+    const back = (await reopen(f)).book.sheet;
+    expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
+  });
+  it('a substructure filter that hid no rows, left alone in Excel, comes back', async () => {
+    const back = (await reopen(await saved(substructureBook(false)))).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+  });
+  it('rows shown again by hand in Excel, the filter left on, keep the substructure filter', async () => {
+    const f = await saved(substructureBook(true));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => t.replace(/ hidden="1"/g, ''));
+    const back = (await reopen(f)).book.sheet;
+    expect(back.filter?.conditions[0]?.kind).toBe('substructure');
+    expect(back.hiddenRows.has(2)).toBe(false);
+  });
+
+  // (a file saved by the release before the mark: no filter column for the substructure, and no
+  // note in our copy that it was given one)
+  const beforeMark = (t: string) => t.replace(/<filterColumn [^]*?<\/filterColumn>/, '');
+  const unnoted = (t: string) => t.replace(',&quot;filterMarked&quot;:true', '');
+  // (this release's copy notes the mark, which the next lines take out)
+  it('a substructure filter in a file saved before its mark, left alone in Excel, comes back', async () => {
+    for (const hide of [true, false]) {
+      const f = await saved(substructureBook(hide));
+      edit(f, 'xl/worksheets/sheet1.xml', beforeMark);
+      f['customXml/item1.xml'] = strToU8(unnoted(strFromU8(f['customXml/item1.xml'])));
+      expect(strFromU8(f['customXml/item1.xml'])).not.toContain('filterMarked');
+      const back = (await reopen(f)).book.sheet;
+      expect(back.filter?.conditions[0]?.kind, String(hide)).toBe('substructure');
+      if (hide) expect(back.hiddenRows.has(2)).toBe(true);
+    }
+  });
+  it('a substructure filter in a file saved before its mark, cleared in Excel, stays cleared', async () => {
+    const f = await saved(substructureBook(true));
+    edit(f, 'xl/worksheets/sheet1.xml', (t) => beforeMark(t).replace(/ hidden="1"/g, ''));
+    f['customXml/item1.xml'] = strToU8(unnoted(strFromU8(f['customXml/item1.xml'])));
+    const back = (await reopen(f)).book.sheet;
+    expect(Object.keys(back.filter?.conditions ?? {})).toEqual([]);
+  });
+
+  it('notes in our copy that a substructure filter went to Excel with its mark, and reads the note back', async () => {
+    const f = await saved(substructureBook(false));
+    expect(strFromU8(f['customXml/item1.xml'])).toContain('&quot;filterMarked&quot;:true');
+    // (a filter on values alone gets no note)
+    const plain = new Workbook(['Sheet1']);
+    plain.build(() => ['Name', 'a', 'b'].forEach((v, r) => plain.sheet.setInput(r, 0, v)));
+    plain.edit('filter', () => plain.sheet.setFilter({ range: { r1: 0, c1: 0, r2: 2, c2: 0 }, conditions: { 0: { kind: 'values', allowed: ['a'] } } }));
+    expect(strFromU8((await saved(plain))['customXml/item1.xml'])).not.toContain('filterMarked');
+    // read back: with the note, a substructure column Excel no longer has was cleared there; the
+    // same file without the note (saved before the mark) keeps it
+    edit(f, 'xl/worksheets/sheet1.xml', beforeMark);
+    expect(Object.keys((await reopen(f)).book.sheet.filter?.conditions ?? {})).toEqual([]);
+    f['customXml/item1.xml'] = strToU8(unnoted(strFromU8(f['customXml/item1.xml'])));
+    expect((await reopen(f)).book.sheet.filter?.conditions[0]?.kind).toBe('substructure');
   });
 
   it('a number or date typed on the drop-down list sheet in Excel shows as the cell does', async () => {
@@ -338,10 +413,10 @@ describe('the fixes above, as the reviews of them tried them', () => {
     expect(list.slice(0, 3)).toEqual(['123456789012', '1234567', 'Reagent number 3']);
   });
 
-  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell; the same text from elsewhere still splits', () => {
-    rememberTabCopy('Run 1, repeat\n');
+  // (batch #809: text from elsewhere is split at tabs only too, as Excel's Paste does; it was split at commas before)
+  it('a cell with a comma copied in the Chart Pane pastes on a sheet as one cell, and so does the same text from elsewhere', () => {
     expect(parsePasted('Run 1, repeat\r\n')).toEqual([['Run 1, repeat']]);
-    expect(parsePasted('a, b\n')[0]).toHaveLength(2);
+    expect(parsePasted('a, b\n')).toEqual([['a, b']]);
   });
 
   it('a tool window whose sheet was deleted reads no sheet, not one given its name later', () => {

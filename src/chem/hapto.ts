@@ -4,7 +4,7 @@
 // MultiAttachment node), and n in ηⁿ is how many atoms that is (IUPAC Red Book IR-10.2.5.1).
 
 import type { Atom, Bond, BondDisplay, Doc } from '../model';
-import { isCentre, isMetalAtom } from '../model';
+import { isCentre, isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, distToSegment } from '../geom';
 import { ringsThroughBond } from './aromatic';
 
@@ -47,7 +47,8 @@ export function ringAround(doc: Doc, p: Vec): number[] | null {
     for (const bid of doc.adj.get(a.id) ?? []) {
       if (seen.has(bid)) continue;
       seen.add(bid);
-      for (const ring of ringsThroughBond(doc, bid)) {
+      // (a ring of bonds: not one closed by a hydrogen, dative or ionic bond)
+      for (const ring of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
         if (ring.some((id) => doc.atoms.get(id)?.multi)) continue;
         const pts = ring.map((id) => doc.atoms.get(id)!);
         if (!inside(p, pts)) continue;
@@ -66,7 +67,8 @@ export function ringAround(doc: Doc, p: Vec): number[] | null {
  */
 export function haptoTarget(doc: Doc, p: Vec, skip?: number): { centre?: Atom; atoms: number[]; at: Vec } | null {
   const L = doc.style.bondLength || 14.4;
-  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && a.id !== skip) return { centre: a, atoms: a.multi, at: a };
+  // (a Markush variable attachment point is no π-system: a substituent's bond to one of the ring's atoms)
+  for (const a of doc.atomsNear(p, 0.35 * L)) if (a.multi && !a.variable && a.id !== skip) return { centre: a, atoms: a.multi, at: a };
   // a bond under the pointer: η² (an alkene, an alkyne, an agostic C–H)
   let bb: Bond | null = null, bd = 0.22 * L;
   for (const b of doc.bondsNear(p, bd)) {
@@ -227,7 +229,8 @@ export function centreFor(doc: Doc, atoms: number[], scale?: number): Atom {
   const key = want.join(' ');
   for (const id of doc.centresOf.get(want[0]) ?? []) {
     const c = doc.atoms.get(id);
-    if (c?.multi && [...c.multi].sort((a, b) => a - b).join(' ') === key) return c;
+    // (not a variable attachment point over the same atoms, which is a substituent's, not a metal's)
+    if (c?.multi && !c.variable && [...c.multi].sort((a, b) => a - b).join(' ') === key) return c;
   }
   const at = doc.centreOf({ multi: want })!;
   return doc.addAtom(at.x, at.y, 0, { multi: atoms.slice(), ...(scale && scale !== 1 ? { s: scale } : {}) });
@@ -252,7 +255,7 @@ export function haptoBonds(doc: Doc, metal: number): { bond: Bond; centre: Atom 
   for (const bid of doc.adj.get(metal) ?? []) {
     const b = doc.bonds.get(bid)!;
     const c = doc.atoms.get(b.a1 === metal ? b.a2 : b.a1);
-    if (c && isCentre(c)) out.push({ bond: b, centre: c });
+    if (c && isCentre(c) && !c.variable) out.push({ bond: b, centre: c });
   }
   return out;
 }
@@ -263,6 +266,12 @@ export function centreEnd(doc: Doc, b: Bond): Atom | null {
   return p?.multi ? p : q?.multi ? q : null;
 }
 
+/** The bond's multicentre end when it is a metal's hapto bond: not a variable attachment's bond. */
+export function haptoEnd(doc: Doc, b: Bond): Atom | null {
+  const c = centreEnd(doc, b);
+  return c && !c.variable ? c : null;
+}
+
 /**
  * Turn a hapto bond into one bond to each of its atoms (some draw ferrocene that way), or
  * bonds from a metal to two or more of these atoms into one hapto bond. Call inside an edit.
@@ -270,7 +279,8 @@ export function centreEnd(doc: Doc, b: Bond): Atom | null {
 export function splitHapto(doc: Doc, bondId: number): number[] {
   const b = doc.bonds.get(bondId);
   if (!b) return [];
-  const c = centreEnd(doc, b);
+  // (a variable attachment's bond goes to one of its atoms, not to all of them)
+  const c = haptoEnd(doc, b);
   if (!c) return [];
   const metal = c.id === b.a1 ? b.a2 : b.a1;
   const out: number[] = [];

@@ -17,7 +17,7 @@
 // (CDX_KEEP), and written back from it, so a CDX file opened and saved as CDX keeps them.
 // A CDXML file leaves these attributes out (withoutCdxOnly): they mean nothing to ChemDraw there.
 
-import { withoutDoctype } from './xml';
+import { withoutDoctype, MAX_NESTING } from './xml';
 
 // ---------------------------------------------------------------- objects
 
@@ -526,7 +526,30 @@ export function hexBytes(v: string): Uint8Array {
 }
 
 const nums = (v: string) => v.trim().split(/[\s,]+/).filter(Boolean).map(Number);
-const fix = (x: number) => Math.round(x * 65536);
+/** How many positions (an atom's, a text's, a point of a curve or arrow) of the CDX being written had to stop at the edge of what CDX can hold (see fix). */
+let clamped = 0;
+/** Whether a number fix stopped at the edge since this was last cleared (so a point of two or three numbers is counted once). */
+let edged = false;
+/**
+ * A number as CDX keeps a coordinate, in 65536ths of a point in a signed 32-bit whole number, so
+ * from -32768 to just under 32768 points. One further out stops at the edge (and sets `edged`)
+ * rather than wrapping round to the other side of the page.
+ */
+const fix = (x: number) => {
+  const r = Math.round(x * 65536);
+  if (r > 2147483647) { edged = true; return 2147483647; }
+  if (r < -2147483648) { edged = true; return -2147483648; }
+  return r;
+};
+/** The numbers of one position written with fix, the position counted in `clamped` when any of them stopped at the edge. */
+const position = (b: Bytes, ...xs: number[]) => {
+  edged = false;
+  for (const x of xs) b.i32(fix(x));
+  if (edged) clamped++;
+  edged = false;
+};
+/** An angle in degrees as CDX keeps one (65536ths of a degree): a turn of more than a whole circle is the same angle less whole turns, never a position stopped at the edge. */
+const angle = (deg: number) => Math.round((deg % 360) * 65536);
 /** A number as CDXML writes it: up to two decimals, no trailing zeros. */
 const fmt = (x: number) => {
   const s = (Math.round(x * 100) / 100).toFixed(2).replace(/\.?0+$/, '');
@@ -592,18 +615,19 @@ function encodeValue(p: Prop, v: string): Uint8Array | null {
       else if (Number.isFinite(n[0])) b.u16(Math.max(2, int(n[0] * 20)));
       else return null;
       break;
-    case 'deg65536': if (!Number.isFinite(n[0])) return null; b.i32(fix(n[0])); break;
-    case 'coord': if (!Number.isFinite(n[0])) return null; b.i32(fix(n[0])); break;
-    case 'pt2': if (n.length < 2) return null; b.i32(fix(n[1])); b.i32(fix(n[0])); break;
+    case 'deg65536': if (!Number.isFinite(n[0])) return null; b.i32(angle(n[0])); break;
+    // (a length or a box stops at the edge too, but only positions are counted: a box round a far structure is that structure's, said once by its atoms)
+    case 'coord': if (!Number.isFinite(n[0])) return null; b.i32(fix(n[0])); edged = false; break;
+    case 'pt2': if (n.length < 2) return null; position(b, n[1], n[0]); break;
     // unlike 2D points, ChemDraw stores 3D points x first (the documentation says z first)
-    case 'pt3': if (n.length < 2) return null; b.i32(fix(n[0])); b.i32(fix(n[1])); b.i32(fix(n[2] ?? 0)); break;
-    case 'rect': if (n.length < 4) return null; b.i32(fix(n[1])); b.i32(fix(n[0])); b.i32(fix(n[3])); b.i32(fix(n[2])); break;
+    case 'pt3': if (n.length < 2) return null; position(b, n[0], n[1], n[2] ?? 0); break;
+    case 'rect': if (n.length < 4) return null; b.i32(fix(n[1])); b.i32(fix(n[0])); b.i32(fix(n[3])); b.i32(fix(n[2])); edged = false; break;
     case 'str': b.u16(0); b.bytes(encode1252(v)); break;
     case 'id': if (!Number.isFinite(n[0])) return null; b.u32(n[0]); break;
     case 'ids': for (const x of n) b.u32(x); break;
     case 'idsCounted': b.u16(n.length); for (const x of n) b.u32(x); break;
     case 'i16list': b.u16(n.length); for (const x of n) b.u16(x); break;
-    case 'curvepts': b.u16(n.length >> 1); for (let i = 0; i + 1 < n.length; i += 2) { b.i32(fix(n[i + 1])); b.i32(fix(n[i])); } break;
+    case 'curvepts': b.u16(n.length >> 1); for (let i = 0; i + 1 < n.length; i += 2) position(b, n[i + 1], n[i]); break;
     case 'bool': case 'boolImplied': if (v !== 'yes' && v !== 'no') return null; b.u8(v === 'yes' ? 1 : 0); break;
     case 'implied': if (v !== 'yes') return null; break;
     case 'hex': b.bytes(hexBytes(v)); break;
@@ -758,9 +782,11 @@ function writeText(out: Bytes, t: Element): void {
   }
 }
 
-function writeObject(out: Bytes, e: Element): void {
+function writeObject(out: Bytes, e: Element, depth: number): void {
   const tag = OBJECTS[e.nodeName];
   if (tag === undefined) return; // not part of the drawing's objects (or unknown to CDX)
+  // (objects inside objects are written by calling this again: a drawing nested thousands deep would overflow the stack)
+  if (depth > MAX_CDX_DEPTH) throw new Error('The drawing has objects nested too deeply to save as a ChemDraw file.');
   out.u16(tag);
   out.u32(Number(e.getAttribute('id')) || 0);
   writeAttributes(out, e);
@@ -788,13 +814,17 @@ function writeObject(out: Bytes, e: Element): void {
       b.u32(id);
       b.u16(p.tag);
       writeProp(out, TAG_REPRESENT, b.done());
-    } else writeObject(out, c);
+    } else writeObject(out, c, depth + 1);
   }
   out.u16(0);
 }
 
-/** A CDXML document as CDX. */
-export function cdxmlToCdx(xml: string): Uint8Array {
+/** The most levels of objects inside objects a CDX file is read or written with: as many as a CDXML file is read with (MAX_NESTING), so a drawing that opens can be saved as CDX. */
+export const MAX_CDX_DEPTH = MAX_NESTING;
+
+/** A CDXML document as CDX. With `notes`, what had to be changed to fit CDX is said in it. */
+export function cdxmlToCdx(xml: string, notes?: string[]): Uint8Array {
+  clamped = 0;
   const root = new DOMParser().parseFromString(withoutDoctype(xml), 'application/xml').documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('not a CDXML document');
   const out = new Bytes(1 << 16);
@@ -828,8 +858,9 @@ export function cdxmlToCdx(xml: string): Uint8Array {
       writeProp(out, TAG_FONTTABLE, b.done());
     }
   }
-  for (const c of kids(root)) writeObject(out, c);
+  for (const c of kids(root)) writeObject(out, c, 1);
   out.u16(0);
+  if (clamped) notes?.push(`${clamped === 1 ? 'a position' : `${clamped} positions`} more than 32,767 points from the page's origin ${clamped === 1 ? 'was' : 'were'} stopped at that distance (a ChemDraw file cannot hold more): move the drawing nearer the origin`);
   return out.done();
 }
 
@@ -967,7 +998,9 @@ function decodeIn(bytes: Uint8Array, charset: number | undefined): string {
   return decode1252(bytes);
 }
 
-function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { charsets: new Map() }): Node {
+function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { charsets: new Map() }, depth = 0): Node {
+  // (an object inside an object is read by calling this again: about 10,000 nested group headers would overflow the stack)
+  if (depth > MAX_CDX_DEPTH) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
   const node: Node = { name, attrs: id ? [['id', String(id)]] : [], children: [] };
   // a property given twice is one attribute (the later one), as XML allows each name once
   const set = (k: string, v: string) => { const i = node.attrs.findIndex(([n]) => n === k); if (i >= 0) node.attrs[i] = [k, v]; else node.attrs.push([k, v]); };
@@ -980,7 +1013,7 @@ function readObject(r: Reader, name: string, id: number, ctx: ReadContext = { ch
     if (tag === 0) break;
     if (tag & 0x8000) {
       const childId = r.u32();
-      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx);
+      const child = readObject(r, OBJECT_NAMES.get(tag) ?? '', childId, ctx, depth + 1);
       // an object of a kind not known here: what it holds is kept, in its place
       if (child.name) node.children.push(child);
       else node.children.push(...child.children.filter((c) => c.name !== 'represent'));

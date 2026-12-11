@@ -5,7 +5,7 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
-import { citeCounts, citationWarning, citeSuper, type Reference } from '../document/references';
+import { citeCounts, citationWarning, citeSuper, fieldOrder, withCitesRaised, type Reference } from '../document/references';
 import { citeFormat } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
@@ -21,19 +21,24 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     citeOptions: () => file.t.citeOptions,
     // citations go up into superscript or down onto the line as the style has them
     setStyle: (style, options) => {
-      const t = file.t;
-      const sup = citeSuper(citeFormat(style, options));
-      const runs = t.runs.map((r) => (r.obj !== undefined && t.objects[r.obj]?.kind === 'cite' && !!r.sup !== sup ? { ...r, sup: sup || undefined, sub: undefined } : r));
-      file.ed.update({ ...t, runs, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation style');
+      // (in table cells, notes, text boxes, headers and footers too)
+      const t = withCitesRaised(file.t, citeSuper(citeFormat(style, options)));
+      file.ed.update({ ...t, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation Style');
       changed();
     },
     uses: () => citeCounts(file.t),
     useText: (n) => (n ? `cited ${times(n)}` : 'not cited'),
-    deleteNote: (n) => `${n === 1 ? 'a citation of it shows [?] or is omitted' : `${n} citations of them show [?] or are omitted`}, and the bibliography omits it.`,
+    deleteNote: (ids) => {
+      // (citations, not uses: one citation of two of them is 1)
+      const want = new Set(ids), t = file.t;
+      const n = fieldOrder(t).filter((o) => { const c = t.objects[o]; return c?.kind === 'cite' && (c.refs ?? []).some((id) => want.has(id)); }).length;
+      const it = ids.length === 1 ? 'it' : 'them';
+      return n ? `${n === 1 ? 'a citation' : `${n} citations`} of ${it} ${n === 1 ? 'shows [?] or is' : 'show [?] or are'} omitted, and the bibliography omits ${it}.` : '';
+    },
     warning: () => citationWarning(file.t),
     manager: {
       get: () => file.t.citeManager,
-      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Save citations for'); changed(); },
+      set: (app) => { file.ed.update({ ...file.t, citeManager: app } as DocText, 'Save Citations for'); changed(); },
     },
   };
 }
@@ -57,11 +62,17 @@ export function deckHolder(key: string, name: string, deck: Deck, design: boolea
     setStyle: (style, options) => {
       const next = { ...cur(), style, ...(Object.keys(options).length ? { options } : {}) };
       if (!Object.keys(options).length) delete next.options;
-      deck.setRefs(next, 'Citation style');
+      deck.setRefs(next, 'Citation Style');
       changed();
     },
     uses: () => slideUses(deck),
     useText: (n) => (n ? `on ${n} slide${n === 1 ? '' : 's'}` : design ? 'not shown' : 'on no slide'),
-    deleteNote: (n) => `its lines come off the ${n === 1 ? 'slide' : `${n} slides`} that show ${n === 1 ? 'it' : 'them'}.`,
+    deleteNote: (ids) => {
+      // (slides, not uses: two references on one slide are on 1 slide)
+      const want = new Set(ids);
+      const n = deck.slides.filter((s) => (s.refs ?? []).some((id) => want.has(id))).length;
+      const one = ids.length === 1;
+      return n ? `${one ? 'its' : 'their'} lines come off the ${n === 1 ? 'slide' : `${n} slides`} that ${n === 1 ? 'shows' : 'show'} ${one ? 'it' : 'them'}.` : '';
+    },
   };
 }

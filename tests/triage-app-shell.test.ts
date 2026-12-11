@@ -82,10 +82,19 @@ describe('Contract Label compares only the nicknames with the same heavy atoms',
     const boc = plain.filter(([, smi]) => atomSignature(smi) === atomSignature('C(=O)OC(C)(C)C')).map(([n]) => n);
     expect(boc).toContain('Boc');
   });
-  it('builtInNamesFor lays out only those', () => {
-    const b = body('builtInNamesFor', 'async function builtInNamesFor(');
-    expect(b).toContain('atomSignature(smi) !== sig');
-    expect(main).not.toContain('let nicknameKeys: Promise');
+  it('the finder of names lays out only those', async () => {
+    // (the logic moved from main.ts into nicknameFinder, which is tested through its engine calls)
+    const { nicknameFinder } = await import('../src/chem/nickname-names');
+    const asked: string[] = [];
+    const find = nicknameFinder({
+      ready: () => true,
+      signature: atomSignature,
+      nicknames: () => [['Ph', 'c1ccccc1'], ['Me', 'C'], ['Et', 'CC'], ['Boc', 'C(=O)OC(C)(C)C']],
+      key: async (smiles) => { asked.push(smiles); return smiles; },
+    });
+    expect(await find('c1ccccc1')).toEqual(['Ph']);
+    // only the nickname with the same heavy atoms was laid out, besides the group itself
+    expect(asked).toEqual(['c1ccccc1', 'c1ccccc1']);
   });
 });
 
@@ -106,7 +115,14 @@ describe('a label that writes a charge counts as that charge when grouping a cou
     expect(atomCharge({ charge: 0, label: null })).toBe(0);
   });
   it('groupCounterion adds the atoms\' charges that way', () => {
-    expect(body('groupCounterion')).toContain('q += atomCharge(at)');
+    // (through ionCharge, which is atomCharge for an atom without a contracted group, and adds the charges a group holds)
+    expect(body('groupCounterion')).toContain('q += ionCharge(at)');
+  });
+  it('ionCharge is atomCharge for an atom without a contracted group', async () => {
+    const { ionCharge } = await import('../src/chem/species');
+    expect(ionCharge({ charge: 0, label: 'CO2-' } as never)).toBe(-1);
+    expect(ionCharge({ charge: 1, label: 'N' } as never)).toBe(1);
+    expect(ionCharge({ charge: 0, label: 'BF4', group: '[B-](F)(F)(F)F' } as never)).toBe(-1);
   });
 });
 
@@ -184,6 +200,10 @@ describe('a library entry takes its drawing together with its molfile', () => {
       // (no ions grouped with these structures)
       withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
       saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
+      // (no chiral flags in this drawing)
+      flagOwners: () => new Map(),
+      // (no R groups or element lists in it)
+      genericNamesOf: () => [],
     });
     const got = await structuresFor(d, [{ atoms: [1, 2] }, { atoms: [3, 4] }]);
     expect(got.map((g) => g.smiles)).toEqual(['mb1-2', 'mb3-4']);
@@ -195,7 +215,9 @@ describe('what a show keeps goes into the presentation it played', () => {
   it('present() notes the deck, and the show\'s keepers use it, not whichever tab shows now', () => {
     // (the show itself names the presentation it played, with its slides: see present-mediums-b2-show.test.ts)
     const w = body('wireShows', 'function wireShows(');
-    expect(w).toContain('const d = shown.deck;');
+    // (rehearsal timings and narration are kept by keepRehearsal, src/ui/keep-rehearsal.ts, from the show's deck)
+    expect(w).toContain('return keepRehearsal(rec, shown, {');
+    expect(readFileSync(join(__dirname, '..', 'src/ui/keep-rehearsal.ts'), 'utf8')).toContain('const d = shown.deck;');
     expect(w).toContain('const d = shown?.deck;');
     expect(w.split('const d = deckNow();').length - 1).toBe(0);
     // the show's end only moves the slide of the presentation that is showing
@@ -221,7 +243,9 @@ describe('a file saved with pages before the first stays saved', () => {
 
 describe('AutoSave leaves a drawing alone while a structure is drawn in its place', () => {
   it('the workspace hook stops an automatic write while the drawing area holds a lent structure', () => {
-    expect(main).toContain("how === 'autosaved' && drawingLent(tab) ? 'stop' : keeper.beforeWrite(tab, ref, name, how)");
+    // (and a manual save stops too, with a note: app shell batch fix)
+    expect(main).toContain("if (!drawingLent(tab)) return keeper.beforeWrite(tab, ref, name, how);");
+    expect(main).toMatch(/if \(how !== 'autosaved'\) flash\([^;]*finish the structure being drawn first[^;]*\);\s*return 'stop';/);
     const b = body('drawingLent', 'function drawingLent(');
     expect(b).toContain('!!cellEdit');
     expect(b).toContain('ws.docOf(tab) === doc');
@@ -246,7 +270,7 @@ describe('Expand Generic Structure treats Ar, Het, OAr and OR as generic', () =>
 
 describe('Picture Format, Remove White and Alt Text mark the drawing as changed', () => {
   it('each calls editor.changed() after its edit', () => {
-    for (const [name, start, edit] of [['formatPicture', 'async function formatPicture(', "doc.edit('Picture format'"], ['removeWhite', 'async function removeWhite(', "doc.edit('Remove white'"]] as const) {
+    for (const [name, start, edit] of [['formatPicture', 'async function formatPicture(', "doc.edit('Picture Format'"], ['removeWhite', 'async function removeWhite(', "doc.edit('Remove White Background'"]] as const) {
       const b = body(name, start);
       expect(b.indexOf('editor.changed();'), name).toBeGreaterThan(b.indexOf(edit));
     }
@@ -269,5 +293,25 @@ describe('the key view of an animated structure stays with its own drawing', () 
     expect(b).not.toContain('doc === here');
     expect(b).toContain("sameDrawing('The key view', 'set')");
     expect(b).toContain('if (same.left()) return null;');
+  });
+});
+
+describe('a library entry is called generic by the drawing as it was taken (outside review of PR #1080)', () => {
+  it('reads R groups before waiting for the weights, not from whatever the document shows after', async () => {
+    const src = body('structuresFor', 'async function structuresFor(');
+    const bonds = new Map<number, { id: number; a1: number; a2: number }>([[1, { id: 1, a1: 1, a2: 2 }]]);
+    // the drawing has an R group when taken; while the weights come back it is changed to have none
+    const d = { bonds, hasR: true };
+    const structuresFor = runnable<(d: unknown, parts: { atoms: number[] }[]) => Promise<{ formula: string; mw: number }[]>>(src, 'structuresFor', {
+      weighMolfiles: async (mbs: string[]) => { d.hasR = false; return mbs.map((m) => ({ smiles: m, formula: 'X', mw: 1 })); },
+      extractDrawing: () => ({ contents: () => ({}) }),
+      withSalts: (_d: unknown, parts: { atoms: number[] }[]) => parts.map((p) => ({ ...p, ions: [] })),
+      saltMolfile: (_d: unknown, p: { atoms: number[] }) => `mb${p.atoms.join('-')}`,
+      flagOwners: () => new Map(),
+      genericNamesOf: (doc: { hasR: boolean }) => (doc.hasR ? ['R'] : []),
+    });
+    const [got] = await structuresFor(d, [{ atoms: [1, 2] }]);
+    expect(got.formula).toBe('');
+    expect(got.mw).toBe(0);
   });
 });

@@ -19,7 +19,8 @@
 // so a chair fused onto a chair gives the textbook trans-decalin.
 
 import { outsideValence, radicalElectrons, type Doc } from '../model';
-import { maxValence } from './elements';
+import { takesBonds } from './aromatic';
+import { elementNumber } from './elements';
 import { Vec, dist } from '../geom';
 import type { Template } from './templates';
 
@@ -75,6 +76,17 @@ export interface RingFrame {
   page: (v: V3) => Vec;
   /** How far a point (3-D, drawing units) lies towards the reader. */
   depth: (v: V3) => number;
+  /**
+   * The frame's handedness: +1 when its 3-D (page right, page up, towards the reader) is the
+   * template's own, −1 when it is the mirror image (a shadow read in page coordinates, y down).
+   */
+  hand: 1 | -1;
+}
+
+/** The handedness of the oblique projection's frame (page up, towards the reader). */
+function obliqueHand(mirror: boolean): 1 | -1 {
+  const { A } = vocab(mirror);
+  return dot3(cross3(A[0], A[1]), towardsReader(mirror)) < 0 ? -1 : 1;
 }
 
 /** The direction the oblique projection drops: towards the reader (y runs away from them). */
@@ -143,7 +155,7 @@ export function latticeRing(pts: Vec[]): RingFrame | null {
         for (let k = 0; k < n - 1; k++) P.push(add3(P[k], mul3(T[kinds[k][0]], kinds[k][1] * L)));
         if (dist3(add3(P[n - 1], mul3(T[kinds[n - 1][0]], kinds[n - 1][1] * L)), P[0]) > 0.2 * L) continue;
         const kr = towardsReader(mirror);
-        return { P, len: L, page: pageOf(mirror, Math.cos(th), Math.sin(th)), depth: (v) => dot3(v, kr) };
+        return { P, len: L, page: pageOf(mirror, Math.cos(th), Math.sin(th)), depth: (v) => dot3(v, kr), hand: obliqueHand(mirror) };
       }
     }
   }
@@ -186,9 +198,15 @@ export function readRing(pts: Vec[], flat: boolean[] = []): RingFrame | null {
   }
   const obl = obliqueRing(pts, flat);
   if (obl) return obl;
+  return shadowFrame(pts, flat);
+}
+
+/** A ring read as the shadow of a real ring, in page coordinates; or null. */
+export function shadowFrame(pts: Vec[], flat: boolean[] = []): RingFrame | null {
   const lift = shadowLift(pts, flat);
   if (!lift) return null;
-  return { P: pts.map((p, k): V3 => [p.x, p.y, lift.z[k]]), len: lift.len, page: (v) => ({ x: v[0], y: v[1] }), depth: (v) => v[2] };
+  // (x right, y down the page, z towards the reader: the mirror image of the template's frame)
+  return { P: pts.map((p, k): V3 => [p.x, p.y, lift.z[k]]), len: lift.len, page: (v) => ({ x: v[0], y: v[1] }), depth: (v) => v[2], hand: -1 };
 }
 
 /** Drawn flat: every bond the same length and every angle that of a regular polygon. */
@@ -246,7 +264,7 @@ function obliqueRing(pts: Vec[], flat: boolean[]): RingFrame | null {
       const P = Q.map((q, k): V3 => add3(q, mul3(kd, lift.z[k])));
       const cr = Math.cos(th), sr = Math.sin(th);
       const kr = towardsReader(mirror);
-      return { P, len: lift.len, page: pageOf(mirror, cr, sr), depth: (v) => dot3(v, kr) };
+      return { P, len: lift.len, page: pageOf(mirror, cr, sr), depth: (v) => dot3(v, kr), hand: obliqueHand(mirror) };
     }
   }
   return null;
@@ -517,6 +535,75 @@ export function templateRingBonds(t: Template): Set<number> {
  * The geometrically sensible ways of fusing a 3-D template onto the bond `bondId`, best
  * first, or null when the bond's ring isn't drawn in perspective (then the flat ways apply).
  */
+/** Templates whose mirror image is another molecule (worked out once each). */
+const chiralMemo = new WeakMap<Template, boolean>();
+
+/**
+ * Is a template's molecule chiral, as its 3-D shape gives its configuration: is there no way of
+ * matching its atoms to themselves (element for element, bond for bond) that takes each centre's
+ * handedness to the mirror image's? Configurations only, not conformations: a cis-decalin or a
+ * twist-boat, chiral shapes of molecules that are not, are not; a β-D-glucose chair or a
+ * 5α-steroid is (their mirror images are the L-sugar, the ent-steroid). When there are too many
+ * ways to try, it is taken as not chiral (as before).
+ */
+export function templateChiral(t: Template, T3: V3[]): boolean {
+  const memo = chiralMemo.get(t);
+  if (memo !== undefined) return memo;
+  const n = T3.length;
+  const adj = t.atoms.map(() => [] as number[]);
+  const orderOf = new Map<string, number>();
+  for (const [i, j, order] of t.bonds) {
+    if (i < n && j < n && i !== j && !adj[i].includes(j)) { adj[i].push(j); adj[j].push(i); orderOf.set(`${Math.min(i, j)},${Math.max(i, j)}`, order); }
+  }
+  const bondOrder = (i: number, j: number) => orderOf.get(`${Math.min(i, j)},${Math.max(i, j)}`);
+  // (element, charge and the orders of its bonds: a ring's C=C tells its sides apart)
+  const label = (i: number) => `${t.atoms[i][2]}|${t.atoms[i][3] ?? 0}|${adj[i].map((j) => bondOrder(i, j)).sort().join(',')}`;
+  // the handedness of an atom with three or four bonds: its first three neighbours' directions, in this order
+  const det = (u: V3, v: V3, w: V3) => u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+  const hand = (c: number, nb: number[]) => {
+    const d = (k: number): V3 => [T3[nb[k]][0] - T3[c][0], T3[nb[k]][1] - T3[c][1], T3[nb[k]][2] - T3[c][2]];
+    const x = det(d(0), d(1), d(2));
+    return Math.abs(x) < 1e-3 ? 0 : Math.sign(x);
+  };
+  // (an atom with a double bond, or in a ring drawn with a circle, is flat: no configuration of its own)
+  const flat = new Set<number>(t.circle?.flat() ?? []);
+  for (const [i, j, order] of t.bonds) if (order !== 1) { flat.add(i); flat.add(j); }
+  const centres = [...Array(n).keys()].filter((i) => !flat.has(i) && adj[i].length >= 3 && adj[i].length <= 4 && hand(i, adj[i]) !== 0);
+  if (!centres.length) { chiralMemo.set(t, false); return false; }
+  const order: number[] = [];
+  const seen = new Set<number>();
+  for (let s0 = 0; s0 < n; s0++) {
+    if (seen.has(s0)) continue;
+    seen.add(s0);
+    const q = [s0];
+    while (q.length) { const v = q.shift()!; order.push(v); for (const w of adj[v]) if (!seen.has(w)) { seen.add(w); q.push(w); } }
+  }
+  const map = new Array<number>(n).fill(-1), used = new Array<boolean>(n).fill(false);
+  let budget = 20000, same = false;
+  const go = (k: number): void => {
+    if (same || --budget < 0) return;
+    if (k === n) {
+      // the mirror image's handedness at each centre is the opposite of its own
+      if (centres.every((c) => hand(map[c], adj[c].slice(0, 3).map((x) => map[x])) === -hand(c, adj[c]))) same = true;
+      return;
+    }
+    const v = order[k];
+    for (let c = 0; c < n && !same; c++) {
+      if (used[c] || label(c) !== label(v)) continue;
+      let ok = true;
+      for (const w of adj[v]) if (map[w] >= 0 && (!adj[c].includes(map[w]) || bondOrder(c, map[w]) !== bondOrder(v, w))) { ok = false; break; }
+      if (!ok) continue;
+      map[v] = c; used[c] = true;
+      go(k + 1);
+      map[v] = -1; used[c] = false;
+    }
+  };
+  go(0);
+  const chiral = !same && budget >= 0;
+  chiralMemo.set(t, chiral);
+  return chiral;
+}
+
 export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | null {
   const T3 = template3d(t);
   const b = doc.bonds.get(bondId);
@@ -580,8 +667,7 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
     for (const { o, k } of pairs) if (!placed.has(o) && !used.has(k)) { used.set(k, o); placed.add(o); }
     // a free bond left open takes the new ring's bond: only where the atom has room for one more
     // (not a ring O, nor a ring carbon with a C=O on it)
-    const max = at.label ? undefined : maxValence(at.z, at.charge);
-    const room = max === undefined || Math.ceil(bonded - 1e-6) + radicalElectrons(at) + 1 <= max;
+    const room = takesBonds(at, Math.ceil(bonded - 1e-6) + radicalElectrons(at) + 1);
     return dirs.map((d, i) => ({ dir: d, atom: used.get(i), full: !used.has(i) && !room }));
   };
   const sp = slots(p, q), sq = slots(q, p);
@@ -600,7 +686,12 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
   const out: Fusion[] = [];
   const seen: Vec[][] = [];
   const usable = (s: { atom?: number; full: boolean }) => !s.full && (s.atom === undefined || isStub(doc, s.atom));
-  for (const mirror of [false, true]) {
+  // (the mirror image only for a template that is its own mirror image: a chiral one's would be
+  // the enantiomer under the template's name, an L-sugar for the D; coordinators #932, from #911)
+  // (a frame that is itself a mirror image, hand −1, as a shadow read in page coordinates is, or
+  // read depth-inverted, sgn −1, makes the unmirrored fit the mirror image by the depths stored:
+  // then the mirrored fit is the template's own molecule)
+  for (const mirror of templateChiral(t, T3) ? [sgn * fr.hand < 0] : [false, true]) {
     const src = T3.map(([x, y, z]): V3 => [x * k, y * k, (mirror ? -z : z) * k]);
     t.bonds.forEach(([i, j], m) => {
       if (!rb.has(m) || tAdj[i].length !== 2 || tAdj[j].length !== 2) return;
@@ -628,6 +719,10 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
               }
             });
             if (clash) continue;
+            // a drawn atom keeps its element and a drawn bond its order (placeTemplate leaves
+            // both alone), so a fusion that puts a template O on a drawn C, or a template C=C on
+            // a drawn single bond, would draw another ring than the one picked: not offered
+            if (!keepsRing(doc, t, existing)) continue;
             // drawn atoms stay where they are, apart from plain axial and equatorial bond ends,
             // which move out to the full bond length as they become ring atoms
             const move = new Set<number>();
@@ -705,10 +800,35 @@ function hasDoubleIn(doc: Doc, id: number, ring: number[]): boolean {
 }
 
 /**
+ * Whether the template's ring can be laid over the drawn atoms and bonds it lands on, which keep
+ * their element and order (placeTemplate leaves them alone). A template carbon stands for any
+ * ring atom, so a chair fuses onto a drawn piperidine or oxane chair; a template heteroatom
+ * needs that element drawn. A template bond may land on a drawn bond of its order or higher (a
+ * single bond onto a drawn C=C), and a double bond onto a drawn aromatic one (a Kekulé double
+ * bond of the ring), but not onto a lower one: that would draw another ring than the one picked.
+ */
+function keepsRing(doc: Doc, t: Template, existing: Map<number, number>): boolean {
+  for (const [i, id] of existing) {
+    const want = elementNumber(t.atoms[i][2]) ?? 6;
+    if (want !== 6 && doc.atoms.get(id)?.z !== want) return false;
+  }
+  for (const [i, j, order] of t.bonds) {
+    const a = existing.get(i), c = existing.get(j);
+    if (a === undefined || c === undefined) continue;
+    const drawn = doc.bondBetween(a, c);
+    if (!drawn) continue;
+    const have = Math.abs(drawn.order - 1.5) < 1e-6 ? 2 : drawn.order;
+    if (order > have + 1e-6) return false;
+  }
+  return true;
+}
+
+/**
  * A plain end atom (an unlabelled carbon on one single bond), as on a chair's axial and
  * equatorial bonds. An exocyclic =CH2 is not one: taken into the new ring it would bring its
  * double bond with it.
  */
+
 function isStub(doc: Doc, id: number): boolean {
   const a = doc.atoms.get(id);
   const bonds = doc.adj.get(id) ?? [];

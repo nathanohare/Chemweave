@@ -9,7 +9,7 @@ import type { Rect, Vec } from '../geom';
 import { add, dot, mul, sub } from '../geom';
 import { focalPoint } from './focal';
 import type { Measure } from '../editor/arrange';
-import { arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
+import { moveItemShape, arrowFrame, chartArrow, inFrame, interpretArrow, isReactionArrow, isSequenceArrow, isStep, itemFinder, linkRows, rolesOf, schemeItems, setRoleLimits, type Frame, type Item } from './reaction';
 import { plainText } from '../richtext';
 import { clampSchemeDistance, SCHEME_LIMITS, type SchemeDistance } from '../style';
 import type { ArrowTextSide, Caption } from '../model';
@@ -225,12 +225,12 @@ export interface SchemePlan {
 interface Step { arrow: Arrow; roles: StepRoles; plain?: boolean }
 
 /** The roles Clean Up Reaction works with: chosen by hand, or worked out again from where things are now. */
-function rolesFor(r: Arrow, items: Item[], bond: number): StepRoles {
+function rolesFor(r: Arrow, items: Item[], bond: number, doc: Doc): StepRoles {
   if (r.step?.manual) return r.step;
   const got = interpretArrow(r, items, bond);
   if (isStep(got) || !r.step) return got;
   // the stored roles, less what has since moved out of line with the arrow
-  return rolesOf(r, items, bond);
+  return rolesOf(r, items, bond, doc);
 }
 
 /** Captions that label a structure (its compound number, say): short text just below it. */
@@ -269,20 +269,54 @@ export function labelsOf(items: Item[], used: Set<Item>, doc: Doc, bond: number)
  * rather than taking them as a structure's number.
  */
 export function arrowTextRefs(items: Item[], doc: Doc, bond: number): Set<string> {
-  const stored = new Set<string>(), read = new Set<string>();
+  return new Set(arrowTexts(items, doc, bond).keys());
+}
+
+/**
+ * arrowTextRefs, each with what else its arrows have over and under them (by reference): a
+ * structure drawn as a reagent over an arrow keeps the number just under it, though the arrow
+ * reads that too as its text.
+ */
+function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<string>> {
+  const stored = new Map<string, Set<string>>(), read = new Map<string, Set<string>>();
+  const note = (into: Map<string, Set<string>>, ref: string, over: string[]) => {
+    let s = into.get(ref);
+    if (!s) into.set(ref, s = new Set());
+    for (const o of over) if (o !== ref) s.add(o);
+  };
   for (const r of doc.arrows.values()) {
     if (r.step) {
+      const over = [...r.step.above, ...r.step.below];
       for (const refs of [r.step.reactants, r.step.products, r.step.above, r.step.below, r.step.inside ?? []]) {
-        for (const ref of refs) stored.add(ref);
+        for (const ref of refs) note(stored, ref, over);
       }
     }
     if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
-    const { above, below } = rolesOf(r, items, bond);
-    for (const ref of [...above, ...below]) read.add(ref);
+    const { above, below } = rolesOf(r, items, bond, doc);
+    for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
   }
   // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
   for (const it of items) if (it.caption !== undefined && doc.captions.get(it.caption)?.attach?.role === 'label') read.delete(it.ref);
-  return new Set([...stored, ...read]);
+  for (const [ref, over] of read) for (const o of over) note(stored, ref, [o]);
+  for (const ref of read.keys()) if (!stored.has(ref)) stored.set(ref, new Set());
+  return stored;
+}
+
+/**
+ * The compound numbers under each structure (labelsOf), less the short captions an arrow holds or
+ * reads as its text (a condition such as H2, a yield): those are the arrow's, not a structure's
+ * number, unless the structure is itself drawn over or under that arrow (a reagent's number).
+ * Number Compounds, the next free number and the label checks read numbers this way.
+ */
+export function compoundLabels(items: Item[], doc: Doc, bond: number): Map<Item, Item[]> {
+  const labels = labelsOf(items, new Set(), doc, bond);
+  const away = arrowTexts(items, doc, bond);
+  if (!away.size) return labels;
+  for (const [s, ls] of labels) {
+    const kept = ls.filter((l) => !away.has(l.ref) || away.get(l.ref)!.has(s.ref));
+    if (kept.length) labels.set(s, kept); else labels.delete(s);
+  }
+  return labels;
 }
 
 /** Point at (t, s) in a frame. */
@@ -319,7 +353,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
     // (nor is an arrow of a chart drawn in a frame: an energy diagram's, an MO diagram's axis)
     if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length || chartArrow(doc, r.id)) continue;
-    if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond) });
+    if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond, doc) });
     // a resonance or retrosynthetic arrow: lined up with the structures it joins, but not a step
     else if (isSequenceArrow(r)) all.push({ arrow: r, roles: interpretArrow(r, items, bond), plain: true });
   }
@@ -559,7 +593,7 @@ export function applySchemePlan(doc: Doc, m: Measure, plan: SchemePlan, label = 
       if (!it) continue;
       if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
       else if (it.caption !== undefined) { const c = doc.captions.get(it.caption)!; doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-      else if (it.shape !== undefined) { const s = doc.shapes.get(it.shape)!; doc.updateShape(s.id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y }); }
+      else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
     }
     for (const [id, j] of plan.justify ?? []) if (doc.captions.has(id)) doc.updateCaption(id, { justify: j });
     const added = new Map<number, string[]>();

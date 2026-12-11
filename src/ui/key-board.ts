@@ -50,6 +50,14 @@ export const NUMPAD: BoardKey[] = [
 
 const MOD_KEYS = new Set(['Shift', 'Control', 'Alt', 'CapsLock', 'NumLock']);
 
+/**
+ * The action each row of the shortcut chooser stands for, kept beside the row rather than in its
+ * attributes: a custom one holds the search box's text ("label OTBS"), which stays out of the page.
+ */
+const ROW_ACTION = new WeakMap<Element, string>();
+/** The action a shortcut chooser row binds (for tests). */
+export const rowAction = (row: Element): string | undefined => ROW_ACTION.get(row);
+
 /** The kinds keys are coloured by. */
 export const KINDS: { id: string; name: string; colour: string }[] = [
   { id: 'label', name: 'Atom labels', colour: '#2f6fdf' },
@@ -97,14 +105,14 @@ const SHORT: Record<string, string> = {
   'atom bond': 'Bond', 'atom ring-bond': 'Bond ⟲', 'atom carbonyl': 'C=O', 'atom phenyl': 'Ph', 'atom wedge': 'Wedge', 'atom hash-wedge': 'Hash',
   'atom cyclohexyl': 'C₆ ring', 'atom cyclopentyl': 'C₅ ring', 'atom cyclobutyl': 'C₄ ring', 'atom cyclopropyl': 'C₃ ring', 'atom methylidene': '=CH₂',
   'atom dimethyl': 'Me₂', 'atom tbu': 'tBu', 'atom cp-hapto': 'η⁵-Cp', 'atom arene-hapto': 'η⁶-Ar', 'atom alkyne': 'C≡C', 'atom sulfonyl': 'SO₂',
-  'atom plus': '+1', 'atom minus': '−1', 'atom number': 'Number', 'atom attach': 'Attach', 'atom nickname': 'Abbreviation', 'atom properties': 'Style',
+  'atom plus': '+1', 'atom minus': '−1', 'atom number': 'Number', 'atom attach': 'Attach', 'atom nickname': 'Abbr.', 'atom properties': 'Style',
   'atom edit-label': 'Label', 'atom clear': 'Clear', 'atom select': 'Select',
   'bond left': 'Left', 'bond center': 'Center', 'bond right': 'Right', 'bond dashed-double': 'Dash dbl', 'bond bold-double': 'Bold dbl', 'bond hash-wedge': 'Hash',
   'bond properties': 'Style', 'bond select': 'Select', 'bond delete': 'Delete',
   'fuse benzene': 'Benzene', 'fuse cyclopentadiene': 'Cp', 'fuse 3': 'C₃', 'fuse 4': 'C₄', 'fuse 5': 'C₅', 'fuse 6': 'C₆', 'fuse 7': 'C₇', 'fuse 8': 'C₈', 'fuse chair': 'Chair', 'fuse chair-2': 'Chair 2',
   'hotspot left': '←', 'hotspot right': '→', 'hotspot up': '↑', 'hotspot down': '↓', 'hotspot far-left': '⇐', 'hotspot far-right': '⇒', 'hotspot far-up': '⇑', 'hotspot far-down': '⇓',
   'command reaction-right': 'Rxn →', 'command reaction-left': 'Rxn ←', 'command reaction-up': 'Rxn ↑', 'command reaction-down': 'Rxn ↓',
-  'command zoom-in': 'Zoom +', 'command zoom-out': 'Zoom −', 'command zoom-fit': 'Fit', 'command zoom-actual': '100 %', 'command zoom-selection': 'Zoom sel.',
+  'command zoom-in': 'Zoom +', 'command zoom-out': 'Zoom −', 'command zoom-fit': 'Fit', 'command zoom-actual': '100%', 'command zoom-selection': 'Zoom sel.',
   'command nudge-left': 'Nudge', 'command nudge-right': 'Nudge', 'command nudge-up': 'Nudge', 'command nudge-down': 'Nudge',
   'command next-structure': 'Next', 'command prev-structure': 'Previous', 'command next-tab': 'Next tab', 'command prev-tab': 'Prev tab',
   'command fixed-length': 'Fix length', 'command fixed-angles': 'Fix angles', 'command copy-smiles': 'SMILES', 'command copy-cdxml': 'CDXML',
@@ -222,9 +230,9 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       el.classList.add('kb-modkey');
       const held = (b.key === 'Shift' && state.shift) || (b.key === 'Control' && state.ctrl) || (b.key === 'Alt' && state.alt);
       el.classList.toggle('on', held);
-      if (b.key === 'Shift') el.addEventListener('click', () => { state.shift = !state.shift; draw(); });
-      else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; draw(); });
-      else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; draw(); });
+      if (b.key === 'Shift') el.addEventListener('click', () => { state.shift = !state.shift; state.picked = null; draw(); });
+      else if (b.key === 'Control') el.addEventListener('click', () => { state.ctrl = !state.ctrl; state.picked = null; draw(); });
+      else if (b.key === 'Alt') el.addEventListener('click', () => { state.alt = !state.alt; state.picked = null; draw(); });
       else el.disabled = true;
     } else {
       const action = keymap.lookup(state.ctx, chord);
@@ -489,7 +497,7 @@ export function keyBoard(o: KeyBoardOptions): HTMLElement {
       const row = document.createElement('button');
       row.type = 'button';
       row.className = 'kb-remap-item' + (isCurrent ? ' current' : '');
-      row.dataset.action = action;
+      ROW_ACTION.set(row, action);
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(isCurrent));
 

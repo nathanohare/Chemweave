@@ -9,10 +9,11 @@ import type { Doc, Atom, Caption, Shape, Contents } from './model';
 
 const isEmptyText = (c: Pick<Caption, 'runs'>): boolean => !c.runs.some((r) => r.text.trim());
 import type { DocText } from './document/document';
-import { usedObjects, floatOf } from './document/document';
+import { usedObjects, floatOf, styleOf } from './document/document';
 import { headingsOf } from './document/navigation';
 import type { Workbook } from './sheet/workbook';
 import { rowOf, colOf, cellName } from './sheet/refs';
+import { stackItems } from './editor/stacking';
 
 // ---------------------------------------------------------------- alt text
 
@@ -35,7 +36,7 @@ export function setStructureAlt(doc: Doc, atomId: number, text: string): void {
   const frag = [...doc.fragmentOf(atomId)].sort((a, b) => a - b);
   if (!frag.length) return;
   const t = text.trim();
-  doc.edit('Alt text', () => {
+  doc.edit('Alt Text', () => {
     for (const id of frag) if (doc.atoms.get(id)?.alt) doc.updateAtom(id, { alt: undefined });
     if (t) doc.updateAtom(frag[0], { alt: t });
   });
@@ -62,9 +63,73 @@ export function neededContrast(size: number, bold: boolean): number {
   return size >= 18 || (bold && size >= 14) ? 3 : 4.5;
 }
 
-const isHex = (c: string | undefined): c is string => !!c && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c);
+/** CSS's 148 color names (CSS Color Module Level 4, "Named Colors"), each followed by its rrggbb. */
+const NAMED_LIST =
+  'aliceblue f0f8ff antiquewhite faebd7 aqua 00ffff aquamarine 7fffd4 azure f0ffff beige f5f5dc bisque ffe4c4 black 000000 ' +
+  'blanchedalmond ffebcd blue 0000ff blueviolet 8a2be2 brown a52a2a burlywood deb887 cadetblue 5f9ea0 chartreuse 7fff00 chocolate d2691e ' +
+  'coral ff7f50 cornflowerblue 6495ed cornsilk fff8dc crimson dc143c cyan 00ffff darkblue 00008b darkcyan 008b8b darkgoldenrod b8860b ' +
+  'darkgray a9a9a9 darkgreen 006400 darkgrey a9a9a9 darkkhaki bdb76b darkmagenta 8b008b darkolivegreen 556b2f darkorange ff8c00 ' +
+  'darkorchid 9932cc darkred 8b0000 darksalmon e9967a darkseagreen 8fbc8f darkslateblue 483d8b darkslategray 2f4f4f darkslategrey 2f4f4f ' +
+  'darkturquoise 00ced1 darkviolet 9400d3 deeppink ff1493 deepskyblue 00bfff dimgray 696969 dimgrey 696969 dodgerblue 1e90ff firebrick b22222 ' +
+  'floralwhite fffaf0 forestgreen 228b22 fuchsia ff00ff gainsboro dcdcdc ghostwhite f8f8ff gold ffd700 goldenrod daa520 gray 808080 ' +
+  'green 008000 greenyellow adff2f grey 808080 honeydew f0fff0 hotpink ff69b4 indianred cd5c5c indigo 4b0082 ivory fffff0 khaki f0e68c ' +
+  'lavender e6e6fa lavenderblush fff0f5 lawngreen 7cfc00 lemonchiffon fffacd lightblue add8e6 lightcoral f08080 lightcyan e0ffff ' +
+  'lightgoldenrodyellow fafad2 lightgray d3d3d3 lightgreen 90ee90 lightgrey d3d3d3 lightpink ffb6c1 lightsalmon ffa07a lightseagreen 20b2aa ' +
+  'lightskyblue 87cefa lightslategray 778899 lightslategrey 778899 lightsteelblue b0c4de lightyellow ffffe0 lime 00ff00 limegreen 32cd32 ' +
+  'linen faf0e6 magenta ff00ff maroon 800000 mediumaquamarine 66cdaa mediumblue 0000cd mediumorchid ba55d3 mediumpurple 9370db ' +
+  'mediumseagreen 3cb371 mediumslateblue 7b68ee mediumspringgreen 00fa9a mediumturquoise 48d1cc mediumvioletred c71585 midnightblue 191970 ' +
+  'mintcream f5fffa mistyrose ffe4e1 moccasin ffe4b5 navajowhite ffdead navy 000080 oldlace fdf5e6 olive 808000 olivedrab 6b8e23 orange ffa500 ' +
+  'orangered ff4500 orchid da70d6 palegoldenrod eee8aa palegreen 98fb98 paleturquoise afeeee palevioletred db7093 papayawhip ffefd5 ' +
+  'peachpuff ffdab9 peru cd853f pink ffc0cb plum dda0dd powderblue b0e0e6 purple 800080 rebeccapurple 663399 red ff0000 rosybrown bc8f8f ' +
+  'royalblue 4169e1 saddlebrown 8b4513 salmon fa8072 sandybrown f4a460 seagreen 2e8b57 seashell fff5ee sienna a0522d silver c0c0c0 ' +
+  'skyblue 87ceeb slateblue 6a5acd slategray 708090 slategrey 708090 snow fffafa springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 ' +
+  'thistle d8bfd8 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32 ';
+const NAMED = new Map<string, string>();
+{
+  const w = NAMED_LIST.trim().split(' ');
+  for (let i = 0; i + 1 < w.length; i += 2) NAMED.set(w[i], '#' + w[i + 1]);
+}
+
+/** A number as CSS writes one ("12", "-0.5", ".5", "1e2"), with a % after it or not. */
+const CSS_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)(e[+-]?\d+)?%?$/;
+
+/**
+ * A color as "#rrggbb" for the contrast check: "#rgb", "#rrggbb", an opaque "#rrggbbaa", rgb() or
+ * rgba() with numbers or percentages (past 0 to 255, or 0% to 100%, taken at the end, as CSS
+ * does), or one of CSS's color names. null for one that can't be read here (or that lets what is
+ * behind it show through), which the check leaves out rather than guess.
+ */
+export function hexOf(c: string | undefined): string | null {
+  if (!c) return null;
+  const s = c.trim().toLowerCase();
+  if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/.test(s)) return s;
+  const h = NAMED.get(s);
+  if (h) return h;
+  if (/^#[0-9a-f]{8}$/.test(s)) return s.endsWith('ff') ? s.slice(0, 7) : null;
+  const m = /^rgba?\(([^)]*)\)$/.exec(s);
+  if (!m) return null;
+  const v = m[1].split(/[\s,/]+/).filter(Boolean);
+  if (v.length < 3 || v.length > 4 || !v.every((x) => CSS_NUMBER.test(x))) return null;
+  const num = (x: string, full: number) => (x.endsWith('%') ? (Number(x.slice(0, -1)) / 100) * full : Number(x));
+  const a = v[3] === undefined ? 1 : num(v[3], 1);
+  // (NaN, or anything short of 1, isn't opaque)
+  if (!(a >= 1)) return null;
+  const rgb = v.slice(0, 3).map((x) => num(x, 255));
+  if (!rgb.every(Number.isFinite)) return null;
+  return '#' + rgb.map((x) => Math.round(Math.min(255, Math.max(0, x))).toString(16).padStart(2, '0')).join('');
+}
+
+/** "#rrggbb" for a color seen `t` of the way through to the one behind it (0: only the color, 1: only what is behind). */
+function mix(c: string, behind: string, t: number): string {
+  const rgb = (hex: string) => { const h = hex.replace('#', ''); const f = h.length === 3 ? h.split('').map((x) => x + x).join('') : h; return [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16)); };
+  const a = rgb(c), b = rgb(behind);
+  return '#' + a.map((v, i) => Math.round(v * (1 - t) + b[i] * t).toString(16).padStart(2, '0')).join('');
+}
 
 // ---------------------------------------------------------------- the checker
+
+/** The most hard-to-read text found listed for one document or sheet (the rest is the same fix). */
+const MAX_SHOWN = 50;
 
 export type IssueLevel = 'error' | 'warning' | 'tip';
 
@@ -175,37 +240,58 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
     if (!structureAlt(all)) out.push(issue('alt-smiles', `Structure ${k}${on}`, at({ atoms: atoms.map((a) => a.id) })));
   }
   // text that doesn't stand out from what is behind it
-  const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 0.5)
+  // (a fill with no color of its own is drawn in its outline's, else black, as the renderer's fillInk; a
+  // faded fill (Transparency) is seen mixed with what is behind it)
+  const filled = [...doc.shapes.values()].filter((s) => (s.kind === 'rect' || s.kind === 'oval' || s.kind === 'geo') && s.filled && !s.hidden && (s.transparency ?? 0) < 1)
     .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
-  const bgAt = (b: Box) => {
+  const fillOver = (s: Shape, under: string): string => {
+    const ink = s.fillColor ?? s.color ?? '#000000';
+    const t = Math.max(0, Math.min(1, s.transparency ?? 0));
+    if (!t) return ink;
+    const a = hexOf(ink), b = hexOf(under);
+    return a && b ? mix(a, b, t) : t < 0.5 ? ink : under;
+  };
+  // (the stacking order: by z, then as added, as drawn)
+  const stack = new Map([...doc.shapes.values()].sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).map((s, i) => [s, i]));
+  /** What shows at the middle of a box: the background and the fills over it, or (for a shape's own
+   *  text) only those stacked below that shape. */
+  const bgAt = (b: Box, above?: Shape) => {
     const mx = (b.x1 + b.x2) / 2, my = (b.y1 + b.y2) / 2;
+    const top = above ? stack.get(above) ?? Infinity : Infinity;
     let bg = doc.background;
-    for (const s of filled) if (holds(boxOf(s), mx, my)) bg = s.fillColor ?? s.color ?? bg;
+    for (const s of filled) if ((stack.get(s) ?? 0) < top && holds(boxOf(s), mx, my)) bg = fillOver(s, bg);
     return bg;
   };
+  // (at most 50 hard-to-read texts listed, as for a document or a workbook's cells)
+  let shown = 0;
   for (const c of doc.captions.values()) {
+    if (shown >= MAX_SHOWN) break;
     if (c.hidden || isEmptyText(c)) continue;
-    const bg = bgAt(captionBox(c));
-    if (!isHex(bg)) continue;
+    const bg = hexOf(bgAt(captionBox(c)));
+    if (!bg) continue;
     let worst: { ratio: number; need: number; fg: string } | null = null;
     for (const r of c.runs) {
       if (!r.text.trim()) continue;
-      const fg = r.color ?? textColor(c);
-      if (!isHex(fg)) continue;
+      const fg = hexOf(r.color ?? textColor(c));
+      if (!fg) continue;
       const ratio = contrastRatio(fg, bg), need = neededContrast(r.size ?? base(c)?.size ?? 12, !!(r.bold ?? base(c)?.bold));
       if (ratio < need && (!worst || ratio < worst.ratio)) worst = { ratio, need, fg };
     }
-    if (worst) out.push(issue('contrast', `Text ${captionName(c)}${on}`, at({ captions: [c.id] }), `${worst.fg} on ${bg}: ${worst.ratio.toFixed(1)} to 1 (needs ${worst.need} to 1)`));
+    if (!worst) continue;
+    shown++;
+    out.push(issue('contrast', `Text ${captionName(c)}${on}`, at({ captions: [c.id] }), `${worst.fg} on ${bg}: ${worst.ratio.toFixed(1)} to 1 (needs ${worst.need} to 1)`));
   }
   for (const s of doc.shapes.values()) {
+    if (shown >= MAX_SHOWN) break;
     if (!s.text?.runs.some((r) => r.text.trim()) || s.hidden) continue;
-    const bg = s.filled ? s.fillColor ?? s.color : bgAt(boxOf(s));
-    if (!isHex(bg)) continue;
+    const under = bgAt(boxOf(s), s);
+    const bg = hexOf(s.filled && (s.transparency ?? 0) < 1 ? fillOver(s, under) : under);
+    if (!bg) continue;
     for (const r of s.text.runs) {
-      const fg = r.color ?? '#000000';
-      if (!r.text.trim() || !isHex(fg)) continue;
+      const fg = hexOf(r.color ?? '#000000');
+      if (!r.text.trim() || !fg) continue;
       const ratio = contrastRatio(fg, bg), need = neededContrast(r.size ?? 12, !!r.bold);
-      if (ratio < need) { out.push(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
+      if (ratio < need) { shown++; out.push(issue('contrast', `Text in ${s.name?.trim() || 'a shape'}${on}`, at({ shapes: [s.id] }), `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`)); break; }
     }
   }
   if (opts.slideTitle) {
@@ -216,11 +302,20 @@ export function checkDrawing(doc: Doc, opts: DrawingCheck = {}): Issue[] {
   return out;
 }
 
-/** Does a slide's title overlap anything else on it (so it can't be read first without changing how the slide looks)? */
-export function titleOverlaps(doc: Doc, _title: Caption, box: Box): boolean {
-  for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, boxOf(s))) return true;
-  for (const a of doc.atoms.values()) if (holds(box, a.x, a.y)) return true;
-  for (const r of doc.arrows.values()) if (overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) })) return true;
+/**
+ * Does a slide's title overlap something stacked behind it (so it can't be read first without
+ * changing how the slide looks)? Things are read back to front, so one stacked in front of the
+ * title (Format > Order > Bring to Front) is read after it and doesn't count.
+ */
+export function titleOverlaps(doc: Doc, title: Caption, box: Box): boolean {
+  const order = stackItems(doc);
+  const rank = new Map<string, number>();
+  order.forEach((it, i) => { for (const id of it.ids) rank.set(`${it.kind} ${id}`, i); });
+  const mine = rank.get(`caption ${title.id}`) ?? Infinity;
+  const behind = (kind: string, id: number) => (rank.get(`${kind} ${id}`) ?? -1) < mine;
+  for (const s of doc.shapes.values()) if (!s.hidden && !s.ring && !s.pin && overlaps(box, boxOf(s)) && behind('shape', s.id)) return true;
+  for (const a of doc.atoms.values()) if (holds(box, a.x, a.y) && behind('structure', a.id)) return true;
+  for (const r of doc.arrows.values()) if (overlaps(box, { x1: Math.min(r.tail.x, r.head.x), y1: Math.min(r.tail.y, r.head.y), x2: Math.max(r.tail.x, r.head.x), y2: Math.max(r.tail.y, r.head.y) }) && behind('arrow', r.id)) return true;
   return false;
 }
 
@@ -239,7 +334,7 @@ export function repeatedTitles(titles: (string | null)[]): Issue[] {
 }
 
 /** What makes a document hard to use with a screen reader or to read. */
-export function checkDocument(t: DocText, page = '#ffffff'): Issue[] {
+export function checkDocument(t: DocText, page = t.pageColor ?? '#ffffff'): Issue[] {
   const out: Issue[] = [];
   let pics = 0, charts = 0, figs = 0, tables = 0;
   for (const id of usedObjects(t)) {
@@ -265,20 +360,30 @@ export function checkDocument(t: DocText, page = '#ffffff'): Issue[] {
     last = h.level;
   }
   // coloured text on the page (or its highlight)
-  const bg = isHex(page) ? page : '#ffffff';
+  const bg = hexOf(page) ?? '#ffffff';
   let para = 0;
   const flagged = new Set<number>();
+  // (on a dark page every paragraph can be hard to read: the first 50 are listed, as for a workbook's cells)
+  let shown = 0;
   for (const r of t.runs) {
     if (r.obj === undefined && r.text) {
-      const back = isHex(r.highlight) ? r.highlight : bg;
-      if (isHex(r.color) && r.text.trim() && !flagged.has(para)) {
-        const ratio = contrastRatio(r.color, back), need = neededContrast(r.size ?? 11, !!r.bold);
+      const back = hexOf(r.highlight) ?? bg;
+      // (each line of the run is checked as part of its own paragraph; text with no color of its own
+      // is its paragraph style's color, else black, which is hard to read on a dark highlight or page too;
+      // with no size or bold of its own, it is its paragraph style's size and weight, as it is drawn)
+      r.text.split('\n').forEach((line, i) => {
+        if (i) para++;
+        if (!line.trim() || flagged.has(para) || shown >= MAX_SHOWN) return;
+        const st = styleOf(t, t.paras[para]);
+        const fg = hexOf(r.color === undefined ? st.color ?? '#000000' : r.color);
+        if (!fg) return;
+        const ratio = contrastRatio(fg, back), need = neededContrast(r.size ?? st.size ?? 11, !!(r.bold ?? st.bold));
         if (ratio < need) {
+          shown++;
           flagged.add(para);
-          out.push(issue('contrast', `Text "${r.text.trim().slice(0, 28)}${r.text.trim().length > 28 ? '…' : ''}"`, { kind: 'doc-para', para }, `${r.color} on ${back}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
+          out.push(issue('contrast', `Text "${line.trim().slice(0, 28)}${line.trim().length > 28 ? '…' : ''}"`, { kind: 'doc-para', para }, `${fg} on ${back}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
         }
-      }
-      para += (r.text.match(/\n/g) ?? []).length;
+      });
     }
   }
   return out;
@@ -306,10 +411,13 @@ export function checkWorkbook(book: Workbook): Issue[] {
     for (const [k, cell] of s.cells) {
       const st = cell.style;
       if (!st || (!st.color && !st.fill) || !(cell.input ?? '').trim()) continue;
-      const fg = isHex(st.color) ? st.color : '#000000', bg = isHex(st.fill) ? st.fill : '#ffffff';
+      // (no fill, or a clear one, is the white page; any other color that can't be read is left out, not taken for black or white)
+      const clear = !st.fill?.trim() || /^(transparent|none)$/i.test(st.fill.trim());
+      const fg = st.color ? hexOf(st.color) : '#000000', bg = clear ? '#ffffff' : hexOf(st.fill);
+      if (!fg || !bg) continue;
       const ratio = contrastRatio(fg, bg), need = neededContrast(st.size ?? 11, !!st.bold);
       if (ratio >= need) continue;
-      if (++shown > 50) break;
+      if (++shown > MAX_SHOWN) break;
       out.push(issue('contrast', `${cellName(rowOf(k), colOf(k))}${on}`, { kind: 'cell', sheet: si, row: rowOf(k), col: colOf(k) }, `${fg} on ${bg}: ${ratio.toFixed(1)} to 1 (needs ${need} to 1)`));
     }
   });

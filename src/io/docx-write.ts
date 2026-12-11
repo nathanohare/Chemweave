@@ -12,7 +12,8 @@
 // Footnotes and endnotes are Word's own (footnotes.xml and endnotes.xml), and a table of figures
 // is Word's TOC field for a caption label (\c "Figure").
 
-import { allHf, hfFieldText, numbersFor, zonesFor } from '../document/hf-bodies';
+import { chartPictureNow } from '../render/chart-box-paint';
+import { allHf, hfFieldText, numbersFor, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -39,13 +40,13 @@ import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { bibliography, piecesText, type Reference } from '../document/references';
 import { preferredStyle } from '../document/cite-styles';
 import { bibInstr, newZoteroPrefs, splitPrefs, writeCite } from '../document/live-cites';
-import { TOC_INDENT, tocEntries, tocMark, tofEntries } from '../document/toc';
+import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { ALG_SIDS, type Protection } from '../document/protect';
 import { parseFmt, parseRev } from '../document/revisions';
 import { officeTarget } from '../links';
 import { cleanNoteRuns, cmtIds, initials, noteRuns, placedComments, sliceNoteRuns, type CommentNote, type CommentThread, type NoteRun } from '../document/comments';
-import { toOmml } from '../document/math';
+import { MATH_STRUCTURES, toOmml } from '../document/math';
 import { documentMeasure } from '../text/font-measure';
 import { arialWidth } from '../text-metrics';
 import { PAD_X, PAD_Y, cellAlign, coveringCell, isCovered, rowSpanOf, spanOf } from '../table';
@@ -56,7 +57,7 @@ import { addChart, C_NS } from './office-chart';
 import { CX_NS, CX1_NS } from './xlsx-chart';
 import { isChartEx } from '../sheet/chart';
 import type { ChartBox } from '../sheet/chart-box';
-import { appPropsXml, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
+import { appPropsXml, controlTag, corePropsXml, relativeTarget, writeKeptParts, writeTree, type ContentControl, type KeptTree } from './kept-parts';
 import { defaultTabTwips, settingsChildren } from './docx-settings';
 import { cmlGuid, contentsSig, writeCml } from './cml';
 import {
@@ -74,12 +75,14 @@ export interface DocxDeps {
   /** A picture Word can't hold (WebP) as PNG; null when it can't be read. Without it such pictures are left out. */
   pictureToPng?(bytes: Uint8Array, mime: string): Promise<Uint8Array | null>;
   /** The part of a picture its cropping leaves, as PNG (for RTF and OpenDocument, which would otherwise hold the whole picture); null when it can't be read. */
-  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }): Promise<Uint8Array | null>;
+  cropPicture?(bytes: Uint8Array, mime: string, crop: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<Uint8Array | null>;
   /**
    * A picture with its sharpening and Remove Background worked in, as PNG (Word keeps those
    * worked in, with the original beside it). Without it they are left off.
    */
   bakePicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
+  /** RTF and ODT: a picture with all its Picture Format effects worked in, as PNG (see rtf.ts shownSrc). */
+  effectsPicture?(p: { src: string; fx?: PictureFx; crop?: { l: number; t: number; r: number; b: number }; px?: { w: number; h: number } }): Promise<Uint8Array | null>;
   /** A drawing's structures as SMILES, for the picture's alt text (null when there are none, or no chemistry engine). */
   smiles?(contents: Contents, style: DocStyle): Promise<string | null>;
   /** The free fonts that come with the app, to put inside the file when the document uses them. */
@@ -520,7 +523,7 @@ class DocxWriter {
     // (the file's own font table is written below, with the fonts embedded here added to it)
     const keptFonts = this.t.kept?.trees?.find((tr) => tr.type === DOCX_REL.fontTable && tr.from === 'main');
     const keptParts = keptFonts ? { ...this.t.kept, trees: this.t.kept!.trees!.filter((tr) => tr !== keptFonts) } : this.t.kept;
-    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t, this.deps.warn) });
+    writeKeptParts(pkg, keptParts, { main, firstItem: 2, ownProps, replaceXml: changedCml(this.t, this.deps.warn), dropXml: orphanCml(this.t) });
     // the free fonts the document uses go inside it, so it looks the same where they aren't installed
     const embed = await facesToEmbed(pkg.xmlTexts(), this.deps.fonts);
     if (embed.length || keptFonts) {
@@ -580,14 +583,7 @@ class DocxWriter {
     const endsSection = new Map<number, Section>();
     for (const s of secs.slice(0, -1)) endsSection.set(s.end - 1, s);
     // other programs' content controls round whole paragraphs (kept from the file read), opened and closed as they change
-    let block: string | undefined;
-    const blockTo = (cc: string | undefined) => {
-      const want = cc && t.controls?.[cc] ? cc : undefined;
-      if (want === block) return;
-      if (block !== undefined) out.push(`</w:sdtContent></w:sdt>`);
-      block = want;
-      if (want !== undefined) out.push(this.sdtStart(t.controls![want]));
-    };
+    const blockTo = this.blockControls(out);
     let inSec = -1;
     for (let p = 0; p < n; p++) {
       const runs = runsOf[p] ?? [];
@@ -595,7 +591,7 @@ class DocxWriter {
       // figures fit their own section's column (a landscape section's is wider; coordinators #224)
       const k = secs.findIndex((s) => p < s.end);
       if (k !== inSec && k >= 0) { inSec = k; const pg = secs[k].page; this.textW = columnsOf(pg, Math.max(36, pg.w - pg.left - pg.right)).w; }
-      blockTo(this.unlinkedControl(ps.cc, runs.map((r) => r.obj)) ? undefined : ps.cc);
+      blockTo(ps.cc, runs.map((r) => r.obj));
       const ending = endsSection.get(p);
       const sectXml = ending ? await this.section(main, ending, secs) : '';
       // a section ending with a table, contents or bibliography: an empty paragraph after it holds the section's properties
@@ -628,8 +624,9 @@ class DocxWriter {
       // numbered lists: a new Word list where our numbers start again
       if (ps.list === 'number' && lists[p].start) listNum = this.newList(`n${ps.scheme ?? ''}`, ps.startAt);
       // an item further in with its own number: the list carries on in a Word list of the same levels that starts that level again from it
-      else if (ps.list === 'number' && !ps.cont && ps.startAt !== undefined && lists[p].n === ps.startAt && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
-        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt });
+      // (and an item that starts its level again at 1, Restart Numbering on a level further in: a start override of 1)
+      else if (ps.list === 'number' && !ps.cont && (ps.startAt !== undefined || ps.restart) && lists[p].n === (ps.startAt ?? 1) && listNum > 0 && this.numKeys[listNum - 1] === `n${ps.scheme ?? ''}`) {
+        listNum = this.addNum(`n${ps.scheme ?? ''}`, false, { level: Math.max(0, Math.min(8, ps.level ?? 0)), value: ps.startAt ?? 1 });
       }
       // the number shown here, which an item of a list kept from the file must get from Word too (G2-13)
       this.shownN = ps.list === 'number' && !ps.cont ? lists[p]?.n : undefined;
@@ -999,8 +996,18 @@ class DocxWriter {
       if (o?.kind === 'math') {
         // an equation inserted or deleted with changes tracked: each of its math runs marked so,
         // as Word marks them (w:ins or w:del in the run's w:rPr; coordinators #224)
+        // (and each structure, a fraction or a root, in its m:ctrlPr, so one with no text, an empty
+        // fraction, keeps its change too; a run changed by someone else keeps its own author and time)
         const v = parseRev(r.rev);
-        const omml = v ? toOmml(o.tex).replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(r.rev!)}/></w:rPr>`) : toOmml(o.tex);
+        const plain = toOmml(o.tex);
+        const runs = v && o.revs && o.revs.length === (plain.match(/<m:r>/g) ?? []).length ? o.revs : null;
+        let k = 0;
+        const revOf = () => { const own = runs?.[k++]; return own && parseRev(own)?.kind === v!.kind ? own : r.rev!; };
+        const omml = v ? plain
+          .replace(/<m:r>(<m:rPr>[\s\S]*?<\/m:rPr>)?/g, (all) => `${all}<w:rPr><w:${v.kind} ${this.revAttrs(revOf())}/></w:rPr>`)
+          // (an element's start, with its properties if it has them: each structure's marked)
+          .replace(/<m:([A-Za-z]+)>(?:<m:\1Pr>([\s\S]*?)<\/m:\1Pr>)?/g, (all, name: string, pr: string | undefined) => !STRUCTURES.has(name) ? all
+            : `<m:${name}><m:${name}Pr>${pr ?? ''}<m:ctrlPr><w:${v.kind} ${this.revAttrs(r.rev!)}><w:rPr/></w:${v.kind}></m:ctrlPr></m:${name}Pr>`) : plain;
         const m = `<m:oMath>${omml}</m:oMath>`;
         out.push(r === firstMath ? '<m:oMathPara>' : '', m, r === lastMath ? '</m:oMathPara>' : '', this.cmtAfter(r), ...moveEnds.splice(0));
         continue;
@@ -1033,17 +1040,28 @@ class DocxWriter {
   }
 
   /** Runs written one by one, with Word links round the ones that link somewhere. */
-  private linkedRuns(part: string, runs: TextRun[], write: (r: TextRun) => string): string {
-    let out = '', linked: string | undefined;
+  private linkedRuns(part: string | null, runs: TextRun[], write: (r: TextRun) => string, paraControl?: string): string {
+    let out = '', linked: string | undefined, control: string | undefined;
+    const endLink = () => { if (linked !== undefined) out += '</w:hyperlink>'; linked = undefined; };
     for (const r of runs) {
-      if (r.link !== linked) {
-        if (linked !== undefined) out += '</w:hyperlink>';
-        linked = r.link;
-        if (linked !== undefined) out += this.hyperlinkStart(part, linked);
+      // other programs' content controls round runs (not the paragraph's own): links go inside them (#758)
+      const want = r.cc && r.cc !== paraControl && this.t.controls?.[r.cc] && !this.unlinkedControl(r.cc, [r.obj]) ? r.cc : undefined;
+      if (want !== control) {
+        endLink();
+        if (control !== undefined) out += '</w:sdtContent></w:sdt>';
+        control = want;
+        if (want !== undefined) out += this.sdtStart(this.t.controls![want]);
+      }
+      const link = part === null ? undefined : r.link;
+      if (link !== linked) {
+        endLink();
+        linked = link;
+        if (link !== undefined) out += this.hyperlinkStart(part!, link);
       }
       out += write(r);
     }
-    return linked !== undefined ? `${out}</w:hyperlink>` : out;
+    endLink();
+    return control !== undefined ? `${out}</w:sdtContent></w:sdt>` : out;
   }
 
   /**
@@ -1070,7 +1088,8 @@ class DocxWriter {
     if (app && app !== 'mendeley-cite') {
       // a reference manager's bibliography field round the entries (worked out again here when opened)
       const o = t.objects[id];
-      paras[0] = fieldStart('', bibInstr(app, o?.kind === 'bib' ? o.live : undefined).instr) + paras[0];
+      // (its code escaped, as fieldStart wants it: a kept Zotero code may hold & or <, #756)
+      paras[0] = fieldStart('', xml(bibInstr(app, o?.kind === 'bib' ? o.live : undefined).instr)) + paras[0];
       paras[paras.length - 1] += '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     } else if (!app) {
       paras[0] = `<w:bookmarkStart w:id="${mark}" w:name="${name}"/>${paras[0]}`;
@@ -1123,7 +1142,7 @@ class DocxWriter {
     const pages = this.pages;
     const textW = Math.max(36, t.page.w - t.page.left - t.page.right);
     const dirty = pages ? '' : ' w:dirty="true"';
-    const instr = name ? ` TOC \\h \\z \\c "${xml(name)}" ` : ' TOC \\h \\z \\t "Caption,1" ';
+    const instr = name ? ` TOC \\h \\z \\c "${xml(captionSwitch(name))}" ` : ' TOC \\h \\z \\t "Caption,1" ';
     const begin = `<w:r><w:fldChar w:fldCharType="begin"${dirty}/></w:r><w:r><w:instrText xml:space="preserve">${instr}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>`;
     const end = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
     const line = ps.line && ps.line !== 1 ? ` w:line="${Math.round(240 * ps.line)}" w:lineRule="auto"` : '';
@@ -1207,15 +1226,24 @@ class DocxWriter {
           const mark = i === 0 ? `<w:r><w:rPr><w:rStyle w:val="${ref}"/></w:rPr><w:${tag}Ref/></w:r>${run('', o.lead ?? ' ')}` : '';
           // its text, and its citations (note styles put them in footnotes)
           const cite = (r: TextRun) => { const c = r.obj !== undefined ? t.objects[r.obj] : undefined; return c?.kind === 'cite' ? c : null; };
+          // (with other programs' content controls round its text, #758)
           const body = this.linkedRuns(`word/${tag}s.xml`, (runsOf[i] ?? []).filter((r) => r.obj === undefined || cite(r)), (r) => {
             const c = cite(r);
             return c ? this.citeXml(c, this.runProps(r, st, { cs: this.charStyleOf(r) }), this.shown.get(r.obj!) ?? '') : this.tracked(r.rev, this.textRuns(r, st, runsOf[i]));
-          });
+          }, p.cc);
           return { para: `<w:p><w:pPr>${pPr.join('')}</w:pPr>${mark}${body}</w:p>`, body };
         });
-        // a line after a line break (Shift+Enter) goes in the paragraph before it
+        // a line after a line break (Shift+Enter) goes in the paragraph before it, and content
+        // controls round whole paragraphs round theirs (#758)
         const xmls: string[] = [];
-        ps.forEach((x, i) => { if (i > 0 && joins(paras[i - 1], paras[i])) xmls[xmls.length - 1] = joinTo(xmls[xmls.length - 1], x.body, paras[i]); else xmls.push(x.para); });
+        const blockTo = this.blockControls(xmls);
+        ps.forEach((x, i) => {
+          const before = xmls.length;
+          blockTo(paras[i]?.cc, (runsOf[i] ?? []).map((r) => r.obj));
+          if (i > 0 && xmls.length === before && joins(paras[i - 1], paras[i])) xmls[xmls.length - 1] = joinTo(xmls[xmls.length - 1], x.body, paras[i]);
+          else xmls.push(x.para);
+        });
+        blockTo(undefined);
         out.push(`<w:${tag} w:id="${n}">${xmls.join('')}</w:${tag}>`);
       }
       const name = `${tag}s.xml`;
@@ -1272,7 +1300,8 @@ class DocxWriter {
     const shown = this.shown.get(id) ?? '';
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
-      return field(rPr, ` SEQ ${xml(name)} \\* ARABIC \\* CHARFORMAT `, shown);
+      // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      return field(rPr, ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, shown);
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
@@ -1465,8 +1494,8 @@ class DocxWriter {
     return ps.map((p, i) => {
       const key = `n${p.scheme ?? ''}`;
       if (p.list === 'number' && info[i]?.start) cur = this.newList(key, p.startAt);
-      else if (p.list === 'number' && !p.cont && p.startAt !== undefined && info[i]?.n === p.startAt && cur > 0 && this.numKeys[cur - 1] === key) {
-        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt });
+      else if (p.list === 'number' && !p.cont && (p.startAt !== undefined || p.restart) && info[i]?.n === (p.startAt ?? 1) && cur > 0 && this.numKeys[cur - 1] === key) {
+        cur = this.addNum(key, false, { level: Math.max(0, Math.min(8, p.level ?? 0)), value: p.startAt ?? 1 });
       }
       return { num: cur, n: p.list === 'number' && !p.cont ? info[i]?.n : undefined };
     });
@@ -1480,11 +1509,15 @@ class DocxWriter {
     const ps: string[] = [];
     const lists = this.ownLists(paras);
     const outer = this.shownN;
+    const blockTo = this.blockControls(ps);
     for (let p = 0; p < n; p++) {
       this.shownN = lists[p].n;
-      if (p > 0 && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
+      const before = ps.length;
+      blockTo(paras[p]?.cc, (runsOf[p] ?? []).map((r) => r.obj));
+      if (p > 0 && ps.length === before && joins(paras[p - 1], paras[p])) ps[ps.length - 1] = joinTo(ps[ps.length - 1], await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num, -1, '', true), paras[p]);
       else ps.push(await this.paragraph(main, paras[p], runsOf[p] ?? [], lists[p].num));
     }
+    blockTo(undefined);
     this.shownN = outer;
     const N = styleOf(this.t, {});
     const lines = o.runs.reduce((a, r) => a + (r.text.match(/\n/g)?.length ?? 0), 1);
@@ -1533,7 +1566,7 @@ class DocxWriter {
     // Word 2016's newer chart, with a picture of it for older programs
     let fallback = '';
     try {
-      const { mime, bytes } = await this.wordPicture(fromDataUrl(o.src));
+      const { mime, bytes } = await this.wordPicture(fromDataUrl(chartPictureNow(box, size.w, size.h, o.src)));
       const ext = MIME_EXT[mime];
       if (ext && ext !== 'svg') {
         const blip = this.media(main, bytes, ext);
@@ -1575,14 +1608,14 @@ class DocxWriter {
       return '';
     }
     const img = this.media(main, bytes, ext);
-    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim());
+    return this.objectXml(main, { bytes: part.bytes, type: part.type, rel: part.rel, path: `${part.base}{n}.${part.ext}` }, e.prog, img, { w: o.w, h: o.h }, size, rPr, !!e.icon, o.alt?.trim(), o);
   }
 
   /**
    * An object's part and its picture (`img`, a relationship id) as Word writes them: a VML shape
    * `size` big (its own size `own`), and the OLEObject naming the program that opens the part.
    */
-  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string): string {
+  private objectXml(main: string, part: { bytes: Uint8Array; type: string; rel: string; path: string }, prog: string, img: string, own: { w: number; h: number }, size: { w: number; h: number }, rPr: string, icon: boolean, alt?: string, turn: { rot?: number; flipH?: boolean; flipV?: boolean } = {}): string {
     let n = ++this.oleCount;
     // (past a part already written, such as a chart's data workbook of the same name: coordinators #708)
     while (this.pkg.has(`word/embeddings/${part.path.replace('{n}', String(n))}`)) n = ++this.oleCount;
@@ -1595,8 +1628,11 @@ class DocxWriter {
     this.oleTypes.add(main);
     const pt = (v: number) => Math.round(v * 100) / 100;
     const r = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
+    // (turned and flipped as it was in Word: VML's rotation and flip, ECMA-376 Part 4, 19.1.2.19)
+    const rot = turn.rot && Number.isFinite(turn.rot) ? `;rotation:${pt(turn.rot)}` : '';
+    const flip = turn.flipH || turn.flipV ? `;flip:${[turn.flipH ? 'x' : '', turn.flipV ? 'y' : ''].filter(Boolean).join(' ')}` : '';
     return `<w:r>${r}<w:object xmlns:v="${V_NS}" xmlns:o="${O_NS}" w:dxaOrig="${twips(own.w)}" w:dyaOrig="${twips(own.h)}">${type}` +
-      `<v:shape id="${shape}" type="#_x0000_t75"${alt ? ` alt="${xmlAttr(alt)}"` : ''} style="width:${pt(size.w)}pt;height:${pt(size.h)}pt" o:ole=""><v:imagedata r:id="${img}" o:title=""/></v:shape>` +
+      `<v:shape id="${shape}" type="#_x0000_t75"${alt ? ` alt="${xmlAttr(alt)}"` : ''} style="width:${pt(size.w)}pt;height:${pt(size.h)}pt${rot}${flip}" o:ole=""><v:imagedata r:id="${img}" o:title=""/></v:shape>` +
       `<o:OLEObject Type="Embed" ProgID="${xml(prog)}" ShapeID="${shape}" DrawAspect="${icon ? 'Icon' : 'Content'}" ObjectID="_${1800000000 + n}" r:id="${rel}"/></w:object></w:r>`;
   }
 
@@ -1784,26 +1820,41 @@ class DocxWriter {
     const cellPara = (runs: TextRun[], paras: ParaStyle[] | undefined, jc: Justify, k = 1): string => {
       const n = paraCount(rt.plainText(runs));
       const ps = fitParas(paras, n);
-      return splitParagraphs(runs).map((rs, i) => {
+      const out: string[] = [];
+      // other programs' content controls round its paragraphs and its text, as in the text's tables (#758)
+      const blockTo = this.blockControls(out);
+      splitParagraphs(runs).forEach((rs, i) => {
+        blockTo(ps[i]?.cc, rs.map((r) => r.obj));
         const ppr = `<w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:ind w:left="0" w:firstLine="0"/><w:jc w:val="${JC[ps[i]?.align ?? jc]}"/></w:pPr>`;
-        return `<w:p>${ppr}${rs.map((r) => tableRun(r, font, size * k, rs)).join('')}</w:p>`;
-      }).join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
+        out.push(`<w:p>${ppr}${this.linkedRuns(null, rs, (r) => this.tracked(r.rev, tableRun(r, font, size * k, rs)), ps[i]?.cc)}</w:p>`);
+      });
+      blockTo(undefined);
+      return out.join('') || `<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>`;
     };
     const rows: string[] = [];
     tab.rows.forEach((row, r) => {
       const cells: string[] = [];
       const lastHead = tab.head > 0 && r === tab.head - 1;
       for (let c = 0; c < tab.cols.length; c++) {
-        if (isCovered(tab, r, c)) continue;
-        const span = spanOf(tab, r, c);
+        const own = coveringCell(tab, r, c);
+        // a cell under one merged down from above: Word's continuing cell, as wide as the merged
+        // one (as docTable writes it), so the cells after it stay in their columns (#755)
+        const under = own.r < r;
+        if (own.c !== c || (!under && isCovered(tab, r, c))) continue;
+        const span = spanOf(tab, own.r, own.c);
         const w = tab.cols.slice(c, c + span).reduce((a, b) => a + b, 0);
-        const cell = row[c] ?? { runs: [] };
+        const merge = under ? '<w:vMerge/>' : rowSpanOf(tab, r, c) > 1 ? '<w:vMerge w:val="restart"/>' : '';
         const tcBorders = tab.lines === 'acs' && lastHead && r < tab.rows.length - 1 ? `<w:tcBorders><w:bottom ${line}/></w:tcBorders>` : '';
+        if (under) {
+          cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${merge}${tcBorders}</w:tcPr><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p></w:tc>`);
+          continue;
+        }
+        const cell = row[c] ?? { runs: [] };
         const text = cellPara(cell.runs, cell.paras, cellAlign(tab, r, c)).replace('</w:pPr>', `</w:pPr>${mark}`);
         mark = '';
         // (its shading as Word's, so Word shows it and taking it off there takes it off here)
         const shd = cell.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${hex6(cell.fill)}"/>` : '';
-        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${tcBorders}${shd}</w:tcPr>${text}</w:tc>`);
+        cells.push(`<w:tc><w:tcPr><w:tcW w:w="${twips(w)}" w:type="dxa"/>${span > 1 ? `<w:gridSpan w:val="${span}"/>` : ''}${merge}${tcBorders}${shd}</w:tcPr>${text}</w:tc>`);
       }
       rows.push(`<w:tr>${r < tab.head ? '<w:trPr><w:tblHeader/></w:trPr>' : ''}${cells.join('')}</w:tr>`);
     });
@@ -1879,9 +1930,13 @@ class DocxWriter {
         // a cell's numbered lists made here, as the text's: a new Word list where the number starts
         // again (at its start number), one on the same levels for an item with its own (review F2c-R03)
         let cellList = 0;
+        // other programs' content controls round paragraphs in the cell (#758)
+        const blockTo = this.blockControls(paras);
         for (let i = 0; i < n; i++) {
           const pr = parts[i] ?? [];
           const inner = pr.length === 1 && pr[0].obj !== undefined && pr[0].text === OBJECT_CHAR ? this.t.objects[pr[0].obj] : undefined;
+          const before = paras.length;
+          blockTo(ps[i]?.cc, pr.map((x) => x.obj));
           if (inner?.kind === 'table') {
             if (lastTable) paras.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
             paras.push(await this.docTable(main, inner.table, ps[i]?.align ?? ca));
@@ -1891,15 +1946,16 @@ class DocxWriter {
           const cps = { ...ps[i], align: ps[i]?.align ?? ca };
           const key = `n${cps.scheme ?? ''}`;
           if (cps.list === 'number' && shownHere[i]?.start) cellList = this.newList(key, cps.startAt);
-          else if (cps.list === 'number' && !cps.cont && cps.startAt !== undefined && shownHere[i]?.n === cps.startAt && cellList > 0 && this.numKeys[cellList - 1] === key) {
-            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt });
+          else if (cps.list === 'number' && !cps.cont && (cps.startAt !== undefined || cps.restart) && shownHere[i]?.n === (cps.startAt ?? 1) && cellList > 0 && this.numKeys[cellList - 1] === key) {
+            cellList = this.addNum(key, false, { level: Math.max(0, Math.min(8, cps.level ?? 0)), value: cps.startAt ?? 1 });
           }
           this.shownN = cps.list === 'number' && !cps.cont ? shownHere[i]?.n : undefined;
-          if (i > 0 && !lastTable && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
+          if (i > 0 && !lastTable && paras.length === before && paras.length && joins({ ...ps[i - 1], align: ps[i - 1]?.align ?? ca }, cps)) paras[paras.length - 1] = joinTo(paras[paras.length - 1], await this.paragraph(main, cps, pr, cellList, -1, '', true), cps);
           else paras.push(await this.paragraph(main, cps, pr, cellList));
           lastTable = false;
         }
         this.shownN = outer;
+        blockTo(undefined);
         // (Word's cells end with a paragraph, after any table in them)
         if (lastTable || !paras.length) paras.push('<w:p/>');
         // a heading row that doesn't repeat, where neither a style nor a rule under it says it is one:
@@ -1926,11 +1982,28 @@ class DocxWriter {
   /** Chem4Word drawings written outside their control (c4wUnlinked), worked out once. */
   private unlinkedMemo: Set<number> | null = null;
   private get unlinked(): Set<number> { return (this.unlinkedMemo ??= c4wUnlinked(this.t)); }
+  /**
+   * Other programs' content controls round whole paragraphs (ParaStyle.cc), written into `out`:
+   * called with each paragraph's control before it is written (a Chem4Word control whose drawing
+   * was taken out of it counts as none), and with undefined after the last, to close one still open.
+   * In the text, and in table cells, text boxes and headers and footers (#758).
+   */
+  private blockControls(out: string[]): (cc: string | undefined, objs?: (number | undefined)[]) => void {
+    let block: string | undefined;
+    return (cc, objs = []) => {
+      const want = cc && this.t.controls?.[cc] && !this.unlinkedControl(cc, objs) ? cc : undefined;
+      if (want === block) return;
+      if (block !== undefined) out.push('</w:sdtContent></w:sdt>');
+      block = want;
+      if (want !== undefined) out.push(this.sdtStart(this.t.controls![want]));
+    };
+  }
+
   /** Whether the content control `cc` is the Chem4Word control of a drawing taken out of it. */
   private unlinkedControl(cc: string | undefined, objs: (number | undefined)[]): boolean {
     const c = cc ? this.t.controls?.[cc] : undefined;
     if (!c || !this.unlinked.size) return false;
-    const tag = /<w:tag w:val="([^"]*)"/.exec(c.head)?.[1];
+    const tag = controlTag(c);
     return !!tag && objs.some((id) => { if (id === undefined || !this.unlinked.has(id)) return false; const o = this.t.objects[id]; return o?.kind === 'drawing' && o.c4w?.guid === tag; });
   }
 
@@ -1945,17 +2018,31 @@ class DocxWriter {
     const hf = sec.hf;
     const fullW = Math.max(36, pg.w - pg.left - pg.right);
     const refs: string[] = [];
+    // (a linked section with a first page of its own, whose owner's first page part holds the other pages' text, only
+    // without its number: Word would show that text on this section's first page, so it gets first page parts of its own,
+    // blank or the owner's kept first page header and footer, as shown here (linkedHf))
+    const owner = sec.linked ? secs.slice(0, sec.index).reverse().find((s) => !s.linked)?.hf : undefined;
+    const ownFirst = !!owner && sec.titlePg === true && !owner.firstPage && hasTitlePg(owner);
     const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean, asDefault = false) => {
-      if (sec.linked) return;
+      if (sec.linked && !(ownFirst && type === 'first')) return;
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
-      const body = hf.bodies?.[key];
+      // (a first page that is only without its number, not one of its own (Different First Page off):
+      // the other pages' text there, plain or not, whatever first page header was kept from before;
+      // only for this section's own first page, not one asked for by a linked section after it,
+      // which shows this section's first page header and footer as they are)
+      const numberOnly = type === 'first' && !hf.firstPage && hasTitlePg(hf);
+      const kept = hf.bodies?.[numberOnly ? kind : key];
+      // (and there without its page number fields, as shown here on such a first page)
+      const body = numberOnly && kept ? withoutPageFields(kept, t.objects) : kept;
+      const zones = numberOnly ? hf[kind] : zonesFor(hf, key);
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
-        : this.headerFooter(kind, numbered, hf, fullW, pg, zonesFor(hf, key), numbersFor(hf, key));
+        : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));
       // a blank one in a section after the first (not linked to the one before) is written as an
       // empty part: without a reference of its own Word shows the one before's (17.10.5;
-      // coordinators #224)
-      if (!xmlText && sec.index > 0) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
+      // coordinators #224); and a blank first page's in the first section too, so the file says
+      // it is blank (docx-read reads it so), not a first page without its number
+      if (!xmlText && (sec.index > 0 || (type === 'first' && !!hf.firstPage))) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
       if (!xmlText) return;
       this.hfParts[kind]++;
       this.pkg.add(`word/${name}`, xmlText, kind === 'header' ? DOCX_CT.header : DOCX_CT.footer);
@@ -2038,9 +2125,11 @@ class DocxWriter {
     const out: string[] = [];
     const lists = this.ownLists(ps);
     const outer = this.shownN;
+    const blockTo = this.blockControls(out);
     for (let p = 0; p < runsOf.length; p++) {
       const runs = runsOf[p];
       this.shownN = lists[p].n;
+      blockTo(ps[p]?.cc, runs.map((r) => r.obj));
       // what its fields show when saved (Word works them out again on each page)
       for (const r of runs) {
         const o = r.obj !== undefined ? t.objects[r.obj] : undefined;
@@ -2051,13 +2140,14 @@ class DocxWriter {
       if (tbo?.kind === 'table') {
         out.push(await this.docTable(part, tbo.table, ps[p].align ?? 'left'));
         // Word ends a header with a paragraph
-        if (p === runsOf.length - 1) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
+        if (p === runsOf.length - 1) { blockTo(undefined); out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>'); }
         continue;
       }
       const joined = p > 0 && out.length && joins(ps[p - 1], ps[p]) && out[out.length - 1].endsWith('</w:p>');
       if (joined) out[out.length - 1] = joinTo(out[out.length - 1], await this.paragraph(part, ps[p], runs, lists[p].num, -1, '', true), ps[p]);
       else out.push(await this.paragraph(part, ps[p], runs, lists[p].num));
     }
+    blockTo(undefined);
     this.shownN = outer;
     const wm = kind === 'header' && t.watermark?.text ? watermarkXml(t.watermark, pg, this.watermarks++) : '';
     // the watermark goes in the first paragraph, behind the text
@@ -2227,6 +2317,28 @@ function oneWordList(paras: ParaStyle[], lists: ListInfo[]): ParaStyle[] {
     from = p;
   }
   return out;
+}
+
+/**
+ * The content controls (by id, DocText.controls) that text still sits in, round runs or
+ * paragraphs: in the text, and in its tables' cells (drawn tables' too), text boxes, notes and
+ * headers and footers (#758). The one list of where they can be, for reading and saving.
+ */
+export function usedControlIds(runs: TextRun[], paras: (ParaStyle | undefined)[], objects: Record<number, DocObject | undefined>, hfs: (HeaderFooter | undefined)[]): Set<string> {
+  const used = new Set<string>();
+  const add = (rs: TextRun[] = [], ps: (ParaStyle | undefined)[] = []) => {
+    for (const r of rs) if (r.cc) used.add(r.cc);
+    for (const p of ps) if (p?.cc) used.add(p.cc);
+  };
+  const cells = (tab: TableData) => { for (const row of tab.rows) for (const c of row) if (c) add(c.runs, c.paras); };
+  add(runs, paras);
+  for (const o of Object.values(objects)) {
+    if (o?.kind === 'table') cells(o.table);
+    else if (o?.kind === 'textbox' || o?.kind === 'note') add(o.runs, o.paras);
+    else if (o?.kind === 'drawing') for (const sh of o.contents.shapes) if (sh.kind === 'table' && sh.table) cells(sh.table);
+  }
+  for (const hf of hfs) for (const b of Object.values(hf?.bodies ?? {})) if (b) add(b.runs, b.paras);
+  return used;
 }
 
 /** A table drawing's table, when the drawing is just one table. */
@@ -2475,8 +2587,9 @@ function fieldStart(rPr: string, instr: string, data?: string): string {
   const pr = rPr ? `<w:rPr>${rPr}</w:rPr>` : '';
   const begin = data ? `<w:fldChar w:fldCharType="begin"><w:fldData xml:space="preserve">${data}</w:fldData></w:fldChar>` : '<w:fldChar w:fldCharType="begin"/>';
   const inner = data ? `<w:r>${pr}${begin}</w:r><w:r>${pr}<w:instrText xml:space="preserve"> ADDIN EN.CITE.DATA </w:instrText></w:r><w:r>${pr}<w:fldChar w:fldCharType="end"/></w:r>` : '';
-  // a long instruction (a reference manager's) in pieces, as Word splits one (never inside an escape)
-  const pieces = instr.match(/(?:&[a-z#0-9]+;|[^&]){1,255}/gi) ?? [instr];
+  // a long instruction (a reference manager's) in pieces, as Word splits one (never inside an
+  // escape, nor inside a letter written as two UTF-16 units: the pattern counts code points)
+  const pieces = instr.match(/(?:&[a-z#0-9]+;|[^&]){1,255}/giu) ?? [instr];
   const text = pieces.map((p) => `<w:r>${pr}<w:instrText xml:space="preserve">${p}</w:instrText></w:r>`).join('');
   return `<w:r>${pr}${begin}</w:r>${text}${inner}<w:r>${pr}<w:fldChar w:fldCharType="separate"/></w:r>`;
 }
@@ -2850,16 +2963,104 @@ function styleXml(s: NamedStyle, ids: string[], builtIn: (name: string) => strin
   return `${head}<w:pPr>${pPr.join('')}</w:pPr><w:rPr>${rPr}</w:rPr></w:style>`;
 }
 
-/**
- * A drawing that is just a diagram (and nothing else) as Word shapes for a group: each shape with
- * its text, and the connectors, in the drawing's own points. Null for any other drawing.
- */
-export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
+/** A diagram's frame, when it is a diagram Word gets as a group of its shapes (diagramShapesXml). */
+function diagramFrame(c: Contents): Contents['shapes'][number] | null {
   if (c.atoms.length || c.captions.length) return null;
   const frame = c.shapes.find((s) => s.diagram && s.frame);
   if (!frame || c.shapes.filter((s) => s.diagram).length !== 1) return null;
   const members = new Set(frame.frame!.shapes), links = new Set(frame.frame!.arrows);
   if (c.shapes.some((s) => s !== frame && (!members.has(s.id) || s.kind !== 'geo')) || c.arrows.some((a) => !links.has(a.id))) return null;
+  return frame;
+}
+
+/** Lists in a geometry that say nothing while empty (ECMA-376 Part 1, 20.1.9: avLst, gdLst, ahLst, cxnLst). */
+const EMPTY_SAYS_NOTHING = new Set(['avLst', 'gdLst', 'ahLst', 'cxnLst']);
+/** A line's join (20.1.8.52 round, 20.1.8.43 miter, 20.1.8.9 bevel): Word adds, drops or changes it without the line looking otherwise here. */
+const LINE_JOINS = new Set(['round', 'miter', 'bevel']);
+
+/**
+ * An element as what it draws: its local names, attributes (sorted, namespace declarations left
+ * out) and children, whatever prefixes and spacing a program writes it with, less what Word adds
+ * or drops on its own when it saves the file: an empty adjust or guide list, a line join, a line
+ * end of no kind (20.1.8.38 headEnd, 20.1.8.57 tailEnd: type none is the default), a solid dash
+ * (the default), a line's cap and alignment (cap, algn: not drawn differently here) and a single
+ * line's compound (cmpd sng, the default: a double or other compound line is Word's change), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
+ */
+function canonical(el: Element | undefined): string {
+  if (!el) return '';
+  const name = el.localName;
+  const kids = Array.from(el.children);
+  if (EMPTY_SAYS_NOTHING.has(name) && !kids.length) return '';
+  if (LINE_JOINS.has(name)) return '';
+  if ((name === 'headEnd' || name === 'tailEnd') && (el.getAttribute('type') ?? 'none') === 'none') return '';
+  if (name === 'prstDash' && (el.getAttribute('val') ?? 'solid') === 'solid') return '';
+  const hidden = name === 'ln' && kids.some((k) => k.localName === 'noFill');
+  const attrs = Array.from(el.attributes)
+    .filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:'))
+    .filter((a) => !(name === 'ln' && (['cap', 'algn'].includes(a.localName) || (a.localName === 'cmpd' && a.value === 'sng') || (hidden && a.localName === 'w'))))
+    .filter((a) => !((name === 'headEnd' || name === 'tailEnd') && ['w', 'len'].includes(a.localName) && a.value === 'med'))
+    .map((a) => `${a.localName}=${name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value}`).sort();
+  return `${name}(${attrs.join(' ')})[${kids.map(canonical).join('')}]`;
+}
+
+/** A shape's fill (ECMA-376 Part 1, 20.1.8: the fill element in its spPr). */
+const FILLS = new Set(['noFill', 'solidFill', 'gradFill', 'blipFill', 'pattFill', 'grpFill']);
+
+/**
+ * What tells one of a group's shapes (wps:wsp) apart: its name, its place and size (a:off and
+ * a:ext, its turn and flips), its text, and its geometry, fill and outline (spPr's prstGeom or
+ * custGeom, fill and a:ln), as Word keeps them when it saves the file. (Computed alike for the
+ * shapes as written now and as read: nothing of it is stored in the file.)
+ */
+export function wspPrint(sp: Element): string {
+  const name = Array.from(sp.getElementsByTagNameNS('*', 'cNvPr'))[0]?.getAttribute('name') ?? '';
+  const spPr = Array.from(sp.children).find((k) => k.localName === 'spPr');
+  const own = spPr ? Array.from(spPr.children) : [];
+  const x = own.find((k) => k.localName === 'xfrm');
+  const at = (el: Element | undefined, ...names: string[]) => names.map((n) => el?.getAttribute(n) ?? '').join(',');
+  const kid = (n: string) => (x ? Array.from(x.children).find((k) => k.localName === n) : undefined);
+  const text = Array.from(sp.getElementsByTagNameNS(W_NS, 't')).map((t) => t.textContent ?? '').join('');
+  const geom = canonical(own.find((k) => k.localName === 'prstGeom' || k.localName === 'custGeom'));
+  const fill = canonical(own.find((k) => FILLS.has(k.localName)));
+  const ln = canonical(own.find((k) => k.localName === 'ln'));
+  return JSON.stringify([name, at(x, 'rot', 'flipH', 'flipV'), at(kid('off'), 'x', 'y'), at(kid('ext'), 'cx', 'cy'), text, geom, fill, ln]);
+}
+
+/** Whether two shapes' prints (wspPrint) have the same geometry, fill and outline. */
+export function sameShapeLook(a: string, b: string): boolean {
+  const x = JSON.parse(a) as string[], y = JSON.parse(b) as string[];
+  return x[5] === y[5] && x[6] === y[6] && x[7] === y[7];
+}
+
+/** Whether a group (wpg:wgp) holds shapes other than wps:wsp (a picture, a group, a chart, ink put in it in Word). */
+export function groupHasOtherShapes(group: Element): boolean {
+  return Array.from(group.children).some((k) => !['wsp', 'cNvPr', 'cNvGrpSpPr', 'grpSpPr', 'extLst'].includes(k.localName));
+}
+
+/**
+ * The prints (wspPrint) of the shapes diagramShapesXml writes for a diagram, in order (null for
+ * one it doesn't write as a group): what the reader knows its group by, whatever its alt text,
+ * while no shape was moved, resized, renamed or retyped in Word (#757).
+ */
+export function diagramShapePrints(c: Contents, style: DocStyle): string[] | null {
+  const shapes = diagramShapesXml(c, style);
+  if (shapes === null) return null;
+  try {
+    const doc = new DOMParser().parseFromString(`<x ${PART_NS}>${shapes}</x>`, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) return null;
+    return Array.from(doc.documentElement.children).filter((k) => k.localName === 'wsp').map(wspPrint);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A drawing that is just a diagram (and nothing else) as Word shapes for a group: each shape with
+ * its text, and the connectors, in the drawing's own points. Null for any other drawing.
+ */
+export function diagramShapesXml(c: Contents, style: DocStyle): string | null {
+  const frame = diagramFrame(c);
+  if (!frame) return null;
   const font = style.captionFont || 'Arial';
   const out: string[] = [];
   let k = 1;
@@ -2953,6 +3154,37 @@ function changedCml(t: DocText, warn?: (note: string) => void): Map<number, stri
   return out;
 }
 
+/**
+ * Chem4Word's CML parts, by their place among the kept custom XML parts, that nothing in the
+ * document shows any more: no Chem4Word structure left (its last copy was deleted here), no
+ * content control kept round text with its tag (Chem4Word's own, the structure's id, or one of
+ * its labels', "prefix:id"), and no other part kept as Word wrote it (building blocks, comments)
+ * that names it. Left out of the saved file, so a deleted structure's chemistry doesn't stay in
+ * it (#759). Other custom XML is always kept.
+ */
+function orphanCml(t: DocText): Set<number> {
+  const out = new Set<number>();
+  const parts = t.kept?.xml ?? [];
+  if (!parts.length) return out;
+  const shown = new Set<string>();
+  for (const o of Object.values(t.objects)) if (o?.kind === 'drawing' && o.c4w) shown.add(o.c4w.guid);
+  // (content controls still round text anywhere: the text, its tables' cells, text boxes, notes, headers and footers)
+  const used = usedControlIds(t.runs, t.paras, t.objects, [t.hf, ...t.paras.map((p) => p?.section?.hf)]);
+  for (const id of used) {
+    const tag = controlTag(t.controls?.[id]);
+    if (tag) shown.add(tag.slice(tag.lastIndexOf(':') + 1));
+  }
+  // XML written back as it was: kept parts' (Word's building blocks...) and comments' paragraphs
+  const raw: string[] = [];
+  for (const tree of t.kept?.trees ?? []) for (const p of tree.parts) if (p.xml) raw.push(p.xml);
+  for (const c of Object.values(t.comments ?? {})) for (const n of [c, ...(c.replies ?? [])]) raw.push(...(n.word?.paras ?? []));
+  parts.forEach((x, i) => {
+    const g = cmlGuid(x.xml);
+    if (g && !shown.has(g) && !raw.some((r) => r.includes(g))) out.add(i);
+  });
+  return out;
+}
+
 /** A new id for a Word document (settings' w14:docId): eight hex digits, below 80000000 as Word's are. */
 function newDocId(): string {
   return (1 + Math.floor(Math.random() * 0x7ffffffe)).toString(16).toUpperCase().padStart(8, '0');
@@ -3004,3 +3236,6 @@ export function keptFontTable(tree: KeptTree, drop: Set<string>): { tree: KeptTr
 export function framePrXml(f: NonNullable<ParaStyle['frame']>): string {
   return `<w:framePr w:w="${twips(f.w)}" w:hSpace="${twips(Math.max(0, f.gap))}" w:wrap="${f.wrap === 'square' ? 'around' : 'notBeside'}" w:vAnchor="text" w:hAnchor="margin" w:xAlign="${f.align}"/>`;
 }
+
+/** OMML's structures, as the reader counts them (MATH_STRUCTURES). */
+const STRUCTURES = new Set(MATH_STRUCTURES);

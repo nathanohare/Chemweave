@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
-import { arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
 
 export { isNumberedList };
@@ -28,7 +28,7 @@ type Align = 'left' | 'center' | 'right';
  * reaction step (and in ChemDraw) it is text below the arrow like the rest.
  */
 export function arrowTexts(doc: Doc, m: Measure, r: Arrow, items = schemeItems(doc, m)): Record<ArrowSide, Caption[]> {
-  const roles = rolesOf(r, items, doc.style.bondLength);
+  const roles = rolesOf(r, items, doc.style.bondLength, doc);
   const f = arrowFrame(r);
   const pick = (refs: string[], sign: 1 | -1) => refs
     .filter((ref) => ref[0] === 'c')
@@ -186,8 +186,10 @@ export function textRuns(text: string, like?: Partial<TextRun>[]): TextRun[] {
  * Line the text up on both sides of an arrow as the settings say: stacked out from it, along it
  * from the lead-in (fitting) or centred on its shaft. Call inside an edit.
  */
-export function lineUpText(doc: Doc, m: Measure, r: Arrow): void {
-  const t0 = arrowTexts(doc, m, r);
+export function lineUpText(doc: Doc, m: Measure, r: Arrow, texts?: Record<ArrowSide, Caption[]>): void {
+  // (`texts`: the arrow's text as found before it was fitted, so text a shorter arrow no longer
+  // reaches is still lined up with it rather than left where it was)
+  const t0 = texts ? { above: live(doc, texts.above), below: live(doc, texts.below), results: live(doc, texts.results) } : arrowTexts(doc, m, r);
   // each side's lines line up as the arrow says (or on the left for a numbered list) first
   for (const side of ARROW_SIDES) {
     const j = setJustify(doc, r, side, t0[side]);
@@ -200,12 +202,15 @@ export function lineUpText(doc: Doc, m: Measure, r: Arrow): void {
   const all = [...t.above, ...t.below, ...t.results];
   const widest = Math.max(0, ...all.map((c) => { const q = inFrame(f, m.captionBox(c)); return q.t2 - q.t1; }));
   let belowEnd = textGapOn(sp, 'below') - sp.results;
+  // fitted to its text but longer (made as long as the scheme's others, or by hand), the text stays
+  // centred along it, as Clean Up Reaction centres it
+  const slack = prefsOf(doc).fit ? Math.max(0, (f.length - fittedLength(widest, headOf(r), bond, prefsOf(doc))) / 2) : 0;
   for (const [side, sign] of [['above', 1], ['below', -1], ['results', -1]] as const) {
     let cursor = side === 'results' ? Math.max(belowEnd + sp.results, resultsFloor(doc)) : textGapOn(sp, side);
     const how = sideAlign(doc, r, side, t[side]);
     for (const c of t[side]) {
       const q = inFrame(f, m.captionBox(c));
-      const dt = lineStart(q.t2 - q.t1, widest, f.length, headOf(r), bond, prefsOf(doc), side, how) - q.t1;
+      const dt = lineStart(q.t2 - q.t1, widest, f.length, headOf(r), bond, prefsOf(doc), side, how) + slack - q.t1;
       const ds = sign > 0 ? cursor - q.s1 : -cursor - q.s2;
       const d = add(mul(f.u, dt), mul(f.n, ds));
       if (Math.hypot(d.x, d.y) > 1e-6) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y });
@@ -240,7 +245,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     // before the arrow grows, so a number the longer arrow would reach isn't read as its text)
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
-    const roles = rolesOf(r, items, bond);
+    const roles = rolesOf(r, items, bond, doc);
     const products = new Set(roles.products.map(find).filter((x): x is Item => !!x));
     for (const ref of roles.plusses ?? []) {
       const p = find(ref);
@@ -254,13 +259,16 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     for (const it of products) { moving.add(it); for (const l of labels.get(it) ?? []) moving.add(l); }
     for (const it of moving) moveItem(doc, it, d);
   }
-  lineUpText(doc, m, doc.arrows.get(r.id)!);
+  lineUpText(doc, m, doc.arrows.get(r.id)!, t);
 }
+
+/** The captions of a list still in the drawing, as they are now. */
+const live = (doc: Doc, cs: Caption[]): Caption[] => cs.map((c) => doc.captions.get(c.id)).filter((c): c is Caption => !!c);
 
 function moveItem(doc: Doc, it: Item, d: Vec): void {
   if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
   else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-  else if (it.shape !== undefined) { const s = doc.shapes.get(it.shape); if (s) doc.updateShape(s.id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y }); }
+  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
 }
 
 /** A caption just added beside an arrow: counted as its text, then the arrow fitted and the text lined up. */

@@ -8,13 +8,15 @@
 // made, renamed, deleted and put in order here too. Every change shows at once in the toolbox
 // itself, and Undo takes changes back one at a time.
 
+import { dragPress } from './drag-press';
 import {
   boxGrid, boxIds, boxTitle, isEditable, isOwnBox, KEEP, MAIN_COLS, overflowOf, withBoxesRestored, withBoxMoved, withFlyGrid,
-  withGrid, withItemsReset, withNewBox, withoutBox, withOverflow, withTitle, type Overflow, type Pickable, type ToolboxState, isOwnFlyout, withFlyoutTitle, withNewFlyout, withoutFlyout,
+  withGrid, withItemsReset, withNewBox, withoutBox, withOverflow, withTitle, type Overflow, type Pickable, type ToolboxState, isOwnFlyout, withFlyoutTitle, withNewFlyout, withoutFlyout, MAX_OWN_FLYOUTS, ownFlyoutRoom,
 } from './toolboxes';
 import { added, cutOff, emptied, emptyGrid, GRID_PRESETS, gridItems, MAX_COLS, MAX_ROWS, placed, resized, withLine, type Grid } from './toolbox-grid';
 import { inside } from './tile-drag';
 import { choose } from './keep-ui';
+import { addInfo } from './info-tip';
 
 export interface ToolboxEditorHooks {
   get(): ToolboxState;
@@ -81,6 +83,8 @@ export class ToolboxEditor {
     const d = document.createElement('dialog');
     d.className = 'toolbox-dialog tbe';
     d.setAttribute('aria-label', 'Customize Toolboxes');
+    // (every change is kept as it is made: a click outside closes it with nothing to discard)
+    d.dataset.outsideClick = 'cancel';
     d.innerHTML = `
       <h2>Customize Toolboxes</h2>
       <div class="tbe-cols">
@@ -131,6 +135,7 @@ export class ToolboxEditor {
         <button type="button" class="primary" data-act="done">Done</button>
       </div>`;
     const q = <T extends HTMLElement>(sel: string) => d.querySelector<T>(sel)!;
+    addInfo(q('[data-act=shown]').closest('label'), 'A hidden toolbox stays hidden while you customize it. Check Shown to display it.');
     this.els = {
       list: q('.tbe-list'), board: q('.tbe-board'), size: q('.tbe-size'), cols: q('[data-act=cols]'), rows: q('[data-act=rows]'),
       preset: q('[data-act=preset]'), overflow: q('[data-act=overflow]'), fit: q('.tbe-fit'), pick: q('.tbe-pick select'),
@@ -173,8 +178,7 @@ export class ToolboxEditor {
   }
 
   private say(text: string): void {
-    // a hidden toolbox stays hidden while it is changed (laptop bench: it used to pop up on screen)
-    this.els.say.textContent = text + this.hiddenNote();
+    this.els.say.textContent = text;
   }
 
   /** Make a change (kept for Undo), show it everywhere, and draw the window again. */
@@ -301,11 +305,6 @@ export class ToolboxEditor {
     }
     this.setGrid(resized(g, cols, rows));
     this.say(`The grid is ${cols} × ${rows} now${lost.length ? `; took out ${lost.length}` : ''}.`);
-  }
-
-  /** A note for the status line when the toolbox being changed is hidden. */
-  private hiddenNote(): string {
-    return this.folder || this.box === 'details' || this.hooks.get().places[this.box]?.shown ? '' : ' (It is hidden: check Shown to see it.)';
   }
 
   private draw(): void {
@@ -536,6 +535,7 @@ export class ToolboxEditor {
     if (at !== null && !/^(tool|cmd):/.test(from ?? '')) return;
     // (three columns across to start with, as the app's own fly-outs)
     const first = from ? (from.startsWith('tool:') ? from.slice(5) : from) : null;
+    if (!ownFlyoutRoom(this.hooks.get())) { this.say(`You have ${MAX_OWN_FLYOUTS} custom fly-outs, the most there can be: delete one first.`); return; }
     const made = withNewFlyout(this.hooks.get());
     made.state = withFlyGrid(made.state, made.id, { ...emptyGrid(3, 1), cells: [first, null, null] });
     const key = `pal:${made.id}`;
@@ -543,6 +543,8 @@ export class ToolboxEditor {
     let grid: Grid;
     if (at !== null) { cells[at] = key; grid = { ...g, cells }; }
     else grid = added(g, key);
+    // (no room in the toolbox for the new fly-out's button: no fly-out is made)
+    if (!grid.cells.includes(key)) { this.say('The toolbox is full: take a button out of it first.'); return; }
     const box = this.box;
     this.change(() => withGrid(made.state, box, grid));
     this.folder = made.id;
@@ -625,7 +627,7 @@ export class ToolboxEditor {
     if (!this.fits(key)) return;
     const g = this.grid();
     const n = added(g, this.cellOf(key));
-    if (n === g) return;
+    if (n === g) { if (!g.cells.includes(this.cellOf(key))) this.say('The toolbox is full: take a button out of it first.'); return; }
     this.setGrid(n);
     this.say(`Put ${this.hooks.describe(key).label} in${n.rows > g.rows ? ', in a new row at the foot' : ''}.`);
   }
@@ -648,7 +650,7 @@ export class ToolboxEditor {
    * grid to take it out. A press that doesn't move is a click (it opens a fly-out).
    */
   private press(e: PointerEvent, key: string, from: number | null, el: HTMLElement): void {
-    if (e.button !== 0) return;
+    if (!dragPress(e)) return;
     const { board } = this.els;
     const d = this.d!;
     const x0 = e.clientX, y0 = e.clientY;
@@ -714,8 +716,11 @@ export class ToolboxEditor {
     const fg = this.hooks.flyGrid(palette);
     const tool = key.startsWith('tool:') ? key.slice(5) : key;
     if (fg.cells.includes(tool)) { this.say(`${this.hooks.describe(key).label} is in that fly-out already.`); return; }
+    // (a fly-out with every cell taken and no room for another row: the button stays where it was)
+    const into = added(fg, tool);
+    if (!into.cells.includes(tool)) { this.say(`The ${pal.title} fly-out is full: take a button out of it first.`); return; }
     this.change((s) => {
-      let n = withFlyGrid(s, palette, added(fg, tool));
+      let n = withFlyGrid(s, palette, into);
       if (from !== null) n = withGrid(n, this.box, emptied(this.grid(), from));
       return n;
     });

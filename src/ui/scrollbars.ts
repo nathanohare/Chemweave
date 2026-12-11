@@ -4,6 +4,7 @@
 // before. They sit over the drawing's edges and can be switched off (View > Scroll Bars). They are
 // a thin line until in use: while the view moves or the pointer is near them (scrollbar-fade.ts).
 
+import { dragPress } from './drag-press';
 import type { Rect } from '../geom';
 import { InUse, nearBar } from './scrollbar-fade';
 
@@ -217,7 +218,7 @@ export class Scrollbars {
 
   private drag(thumb: HTMLElement, axis: 'h' | 'v'): void {
     thumb.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       e.preventDefault();
       e.stopPropagation();
       thumb.setPointerCapture(e.pointerId);
@@ -261,7 +262,7 @@ export class Scrollbars {
   /** A click on the track moves most of a screenful toward the click. */
   private page(bar: HTMLElement, axis: 'h' | 'v'): void {
     bar.addEventListener('pointerdown', (e) => {
-      if (e.target !== bar || e.button !== 0) return;
+      if (e.target !== bar || !dragPress(e)) return;
       e.preventDefault();
       const thumb = axis === 'h' ? this.hThumb : this.vThumb;
       const t = thumb.getBoundingClientRect();

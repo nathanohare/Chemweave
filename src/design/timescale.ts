@@ -16,9 +16,16 @@ type Point =
   | { cal: true; year?: number; month: number; months: 1 | 3; day?: number }
   | { cal: false; n: number; word: string };
 
+/** Milliseconds at the start of a day (UTC); years 0 to 99 are those years, not 1900 to 1999 as Date.UTC takes them. */
+function utcAt(y: number, m: number, d: number): number {
+  const t = new Date(0);
+  t.setUTCFullYear(y, m, d);
+  return t.getTime();
+}
+
 /** The days in a month (February has 29 when the year is not known, so a date that can be real somewhere is read). */
 function daysIn(year: number | undefined, month: number): number {
-  return new Date(Date.UTC(year ?? 2000, month + 1, 0)).getUTCDate();
+  return new Date(utcAt(year ?? 2000, month + 1, 0)).getUTCDate();
 }
 
 /** A month from its name or an abbreviation of at least three letters ("Sept" too); -1 if none. */
@@ -101,7 +108,7 @@ export interface TimeSpan { from: number; to: number; point: boolean }
 /** The axis: days since 1970-01-01 (`unit` 'day') or counted steps, from `lo` to `hi`. */
 export interface TimeAxis { unit: 'day' | 'step'; showYear: boolean; stepWord: string; lo: number; hi: number }
 
-const dayOf = (y: number, m: number, d: number): number => Date.UTC(y, m, d) / 86400000;
+const dayOf = (y: number, m: number, d: number): number => utcAt(y, m, d) / 86400000;
 
 /** The days a calendar point covers, [first, end) — the end is the day after its last. */
 function calDays(p: Extract<Point, { cal: true }>, year: number): [number, number] {

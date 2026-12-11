@@ -44,11 +44,14 @@ export function absoluteMolfile(molblock: string): string {
 
 /** A molecule's atoms and bonds (the drawn atoms first, in molfile order) and its conformers, lowest energy first. */
 export interface Model3d {
-  atoms: { z: number; charge: number }[];
+  /** Each atom: element, charge, and its mass number when it is labeled with an isotope (¹³C, D). */
+  atoms: { z: number; charge: number; mass?: number }[];
   bonds: { a: number; b: number; order: number; aromatic: boolean }[];
   conformers: Conformer[];
   /** What the energies are: 'MMFF94s+' (the default) or 'GFN2-xTB' (refined with xTB). */
   method?: string;
+  /** The spin multiplicity (2S+1) the conformers were refined at, when chosen (xTB Refine); left out, the lowest for the electron count. */
+  multiplicity?: number;
   /** For a conformer search: how many starting points were relaxed. */
   starts?: number;
   /** Heavy atoms that are stereocentres, and sp3 CH2 carbons whose two hydrogens are diastereotopic (for the NMR CH2 split). */
@@ -112,6 +115,8 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
   const copyAtom = (k: number) => {
     const a = out.addAtom(c.getAtomicNo(k));
     out.setAtomCharge(a, c.getAtomCharge(k));
+    // (and its isotope label, which a QM input asks for)
+    out.setAtomMass(a, c.getAtomMass(k));
     out.setAtomX(a, c.getAtomX(k)); out.setAtomY(a, c.getAtomY(k)); out.setAtomZ(a, c.getAtomZ(k));
     at[k] = a;
   };
@@ -136,9 +141,23 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
         if (!used.has(k) && d < bestD) { bestD = d; best = k; }
       }
     }
-    used.add(best);
-    // the spot 3 Å from that atom that is farthest from every other atom (a few dozen directions)
-    const p = [c.getAtomX(best), c.getAtomY(best), c.getAtomZ(best)];
+    // (more ions than atoms in the rest: an atom already used takes another ion, on its clear side,
+    // by the same rule: the oppositely charged atom nearest the middle, else the outermost atom)
+    for (let k = 0; best < 0 && k < coreHeavy; k++) {
+      if (!q || Math.sign(c.getAtomCharge(k)) !== -Math.sign(q)) continue;
+      const d = Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+      if (d < bestD) { bestD = d; best = k; }
+    }
+    if (best < 0) {
+      for (let k = 0; k < n; k++) {
+        const d = -Math.hypot(c.getAtomX(k) - mid[0], c.getAtomY(k) - mid[1], c.getAtomZ(k) - mid[2]);
+        if (d < bestD) { bestD = d; best = k; }
+      }
+    }
+    if (best >= 0) used.add(best);
+    // the spot 3 Å from that atom that is farthest from every other atom (a few dozen directions);
+    // with no atoms in the rest at all (ions only), 3 Å from the origin, clear of the ions placed
+    const p = best >= 0 ? [c.getAtomX(best), c.getAtomY(best), c.getAtomZ(best)] : [0, 0, 0];
     let spot = p, spotD = -1;
     for (let t = 0; t < 64; t++) {
       const y = 1 - (2 * t + 1) / 64, r = Math.sqrt(1 - y * y), phi = t * 2.399963;
@@ -150,6 +169,7 @@ export function putBackIons(c: Molecule, mol: Molecule, ions: number[]): Molecul
     placed.push(spot);
     const a = out.addAtom(mol.getAtomicNo(i));
     out.setAtomCharge(a, q);
+    out.setAtomMass(a, mol.getAtomMass(i));
     out.setAtomX(a, spot[0]); out.setAtomY(a, spot[1]); out.setAtomZ(a, spot[2]);
   }
   for (let k = coreHeavy; k < n; k++) copyAtom(k);
@@ -203,30 +223,51 @@ export function searchModel(molblock: string, opts: SearchOptions, seed = 1): Mo
  * that differ only by a mirror or by swapping equivalent atoms (counted in its degeneracy). Those
  * more than `window` kcal/mol above the lowest are left out.
  */
-function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape: Molecule, rmsd: number, window: number): Conformer[] {
+function distinct(found: Conformer[], model: Omit<Model3d, 'conformers'>, shape: Molecule, rmsd: number, window: number, refined = false): Conformer[] {
   const opts = { rmsd, window };
   const heavy = model.atoms.map((a, i) => (a.z === 1 ? -1 : i)).filter((i) => i >= 0);
   shape.ensureHelperArrays(Molecule.cHelperSymmetrySimple);
   const classes = heavy.map((i) => shape.getSymmetryRank(i));
   found = finiteEnergies(found);
+  if (!found.length) return [];
   found.sort((p, q) => (p.energy ?? 0) - (q.energy ?? 0));
   const e0 = found[0].energy;
   const kept: (Conformer & { profile: number[][]; forms: number[][] })[] = [];
   for (const c of found) {
     if (e0 !== null && c.energy !== null && c.energy - e0 > opts.window) break;
     const close = (k: Conformer) => k.energy === null || c.energy === null || Math.abs(k.energy - c.energy) < 0.1;
-    if (kept.some((k) => close(k) && fittedRmsd(k.xyz, c.xyz, heavy) < opts.rmsd)) continue;
+    // (`refined`: conformers optimized again (xTB) that come out as one shape keep the most equivalent
+    // forms any of them was found in: each one's degeneracy may already count the others' forms,
+    // so they aren't added)
+    const same = kept.find((k) => close(k) && fittedRmsd(k.xyz, c.xyz, heavy) < opts.rmsd);
+    if (same) { if (refined) same.degeneracy = Math.max(same.degeneracy ?? 1, c.degeneracy ?? 1); continue; }
     // the same shape with equivalent atoms swapped, or its mirror image: counted, not listed again
     const profile = distanceProfile(c.xyz, heavy, classes);
     const twin = kept.find((k) => close(k) && sameProfile(k.profile, profile, opts.rmsd));
     if (twin) {
       // each different equivalent form found counts once (finding the same form again doesn't)
-      if (!twin.forms.some((f) => fittedRmsd(f, c.xyz, heavy) < opts.rmsd)) { twin.forms.push(c.xyz); twin.degeneracy = twin.forms.length; }
+      if (!twin.forms.some((f) => fittedRmsd(f, c.xyz, heavy) < opts.rmsd)) twin.forms.push(c.xyz);
+      twin.degeneracy = refined ? Math.max(twin.degeneracy ?? 1, c.degeneracy ?? 1, twin.forms.length) : twin.forms.length;
       continue;
     }
     kept.push({ ...c, profile, forms: [c.xyz] });
   }
   return withPopulations(kept.map(({ profile: _p, forms: _f, ...c }) => c));
+}
+
+/**
+ * Conformers of a model optimized again (by xTB), each shape once, by the search's own test (the
+ * same shape within its RMSD, a mirror image or equivalent atoms swapped), lowest energy first, with
+ * their shares worked out again. The threshold is the search's (DEFAULT_SEARCH.rmsd), as for the
+ * conformers the search itself lists: these are its conformers, moved by the new optimization.
+ */
+export function distinctRefined(model: Model3d, found: Conformer[]): Conformer[] {
+  const shape = new Molecule(model.atoms.length, model.bonds.length);
+  for (const a of model.atoms) shape.setAtomCharge(shape.addAtom(a.z), a.charge);
+  for (const b of model.bonds) {
+    shape.addOrChangeBond(b.a, b.b, b.aromatic ? Molecule.cBondTypeDelocalized : b.order === 3 ? Molecule.cBondTypeTriple : b.order === 2 ? Molecule.cBondTypeDouble : Molecule.cBondTypeSingle);
+  }
+  return distinct(found, model, shape, DEFAULT_SEARCH.rmsd, Infinity, true);
 }
 
 /**
@@ -264,7 +305,11 @@ function sameProfile(p: number[][], q: number[][], tol: number): boolean {
 function describe(shape: Molecule): Omit<Model3d, 'conformers'> {
   shape.ensureHelperArrays(Molecule.cHelperAll);
   const atoms = [];
-  for (let i = 0; i < shape.getAllAtoms(); i++) atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i) });
+  for (let i = 0; i < shape.getAllAtoms(); i++) {
+    // (an isotope label kept, so a QM input asks for that nuclide's mass: 0 is the natural mixture)
+    const mass = shape.getAtomMass(i);
+    atoms.push({ z: shape.getAtomicNo(i), charge: shape.getAtomCharge(i), ...(mass ? { mass } : {}) });
+  }
   const bonds = [];
   for (let b = 0; b < shape.getAllBonds(); b++) {
     bonds.push({ a: shape.getBondAtom(0, b), b: shape.getBondAtom(1, b), order: shape.getBondOrder(b), aromatic: shape.isAromaticBond(b) });

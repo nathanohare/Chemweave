@@ -15,7 +15,7 @@ import type { DataTable } from '../sheet/what-if';
 import { newDataTableId } from '../sheet/what-if';
 import {
   type PivotTable, type PivotFn, type ShowAs, type PivotValueField, type PivotSource,
-  fieldItems, itemText, newPivotId, valueCaption,
+  fieldItems, itemText, newPivotId, valueCaption, valueNames,
 } from '../sheet/pivot';
 import { reportOf, sourceRange, blockValues } from '../sheet/pivot-sheet';
 import { sourceOf, hiddenItems } from '../sheet/pivot';
@@ -269,14 +269,24 @@ export function readPivot(table: Document, cache: Document | null, sheetName: st
     const name = d.getAttribute('name');
     if (name && name !== valueCaption(values[i]) && name !== made[i]) values[i].name = name;
   });
-  const nf = pages.length;
-  const at = { row: Math.max(0, R.r1 - (nf ? nf + 1 : 0)), col: R.c1 };
+  // (the report's filters: a field number past the cache's fields, in a damaged file, is left out,
+  // and so is its row above the report, so a refresh clears and lays only the report's own rows)
+  const filters = pages.map((p) => names[Number(p.getAttribute('fld'))]).filter((n): n is string => typeof n === 'string');
+  const nf = filters.length;
+  // (the filter area's rows: the location's rowPageCount, when the filters are wrapped into
+  // columns in Excel, else one a filter; then a blank row above the report, ECMA-376 Part 1,
+  // 18.10.1.49. A location with no room above for them, in a damaged file, starts the report at its
+  // own top, so nothing above it is cleared)
+  const pageRows = Number(loc!.getAttribute('rowPageCount'));
+  const fr = Number.isInteger(pageRows) && pageRows >= 1 && pageRows <= nf ? pageRows : nf;
+  const top = R.r1 - (fr ? fr + 1 : 0);
+  const at = { row: top >= 0 ? top : R.r1, col: R.c1 };
   const pt: PivotTable = {
     id: newPivotId(), name: t.getAttribute('name') ?? 'PivotTable1', source, at,
     // (a field number past the cache's fields, in a damaged file, is left out)
     rows: rowsX.filter((x) => x >= 0).map((x) => names[x]).filter((n): n is string => typeof n === 'string'),
     cols: colsX.filter((x) => x >= 0).map((x) => names[x]).filter((n): n is string => typeof n === 'string'),
-    values, filters: pages.map((p) => names[Number(p.getAttribute('fld'))]).filter((n): n is string => typeof n === 'string'), hidden,
+    values, filters, hidden,
     layout: tabular ? 'tabular' : compact && on(t.getAttribute('compact'), true) ? 'compact' : 'outline',
     subtotals, grandRows: on(t.getAttribute('colGrandTotals'), true), grandCols: on(t.getAttribute('rowGrandTotals'), true),
     last: { r1: at.row, c1: R.c1, r2: R.r2, c2: R.c2 },
@@ -331,20 +341,4 @@ export function pivotCacheItems(cache: Document | null): Record<string, string[]
     if (name) out[name] = [...(kid(f, 'sharedItems')?.children ?? [])].map(readItem).filter((v): v is string => typeof v === 'string');
   }
   return out;
-}
-
-/**
- * The names a PivotTable's values are written with: each its caption ("Sum of Yield"), made its
- * own with a number after it ("Sum of Yield2") where an earlier value or a source column already has
- * it, as Excel names them (it won't take two the same, case aside).
- */
-export function valueNames(values: PivotValueField[], fields: string[]): string[] {
-  const used = new Set(fields.map((f) => f.toLowerCase()));
-  return values.map((v) => {
-    const base = valueCaption(v);
-    let name = base;
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}${n}`;
-    used.add(name.toLowerCase());
-    return name;
-  });
 }

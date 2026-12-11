@@ -187,6 +187,54 @@ export function moveFilter(f: Filter, m: Mover): Filter | null {
 /** A value as a key for finding cells holding it (numbers to 12 significant figures, as files round them). */
 const valueKey = (v: Wrote): string => (typeof v === 'number' ? 'n' + Number(v.toPrecision(12)) : typeof v + ':' + String(v));
 
+/**
+ * A value a spill cell was saved with, as a number (FNV-1a of its key; 0 for an empty cell): an
+ * array of more than 100,000 cells notes these rather than the values themselves, to keep the
+ * file small, so a value typed over one of them in Excel is still told from those saved.
+ */
+export function spillHash(v: Wrote): number {
+  if (v === null || v === '') return 0;
+  const t = valueKey(v);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193);
+  return (h >>> 0) || 1;
+}
+
+/** Spill hashes as text for the file (base64 of their bytes, little-endian). */
+export function spillHashText(hashes: Uint32Array): string {
+  const bytes = new Uint8Array(hashes.length * 4);
+  const dv = new DataView(bytes.buffer);
+  hashes.forEach((h, i) => dv.setUint32(i * 4, h, true));
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * How many times each of the `wanted` spill hashes is in their text, read a part at a time (null when
+ * it can't be read, or doesn't hold exactly `most` hashes: a damaged or made-up list is not decoded,
+ * and only the hashes of the cells that may be cleared are counted, so it can't fill memory).
+ */
+function spillHashCounts(text: string, most: number, wanted: Set<number>): Map<number, number> | null {
+  if (!(most >= 0) || text.length > 4 * Math.ceil((4 * most) / 3)) return null;
+  const out = new Map<number, number>();
+  // (a list cut short, with fewer hashes than the block has cells or a part of one at the end, is
+  // damaged too: the cells whose hashes are missing would be left in the array's way)
+  let bytes = 0;
+  // (16 characters of base64 are 12 bytes, three whole hashes)
+  const CHUNK = 16 * 0x8000;
+  for (let at = 0; at < text.length; at += CHUNK) {
+    let bin: string;
+    try { bin = atob(text.slice(at, at + CHUNK)); } catch { return null; }
+    bytes += bin.length;
+    for (let i = 0; i + 3 < bin.length; i += 4) {
+      const h = (bin.charCodeAt(i) | (bin.charCodeAt(i + 1) << 8) | (bin.charCodeAt(i + 2) << 16) | (bin.charCodeAt(i + 3) << 24)) >>> 0;
+      if (h && wanted.has(h)) out.set(h, (out.get(h) ?? 0) + 1);
+    }
+  }
+  return bytes === 4 * most ? out : null;
+}
+
 /** What restoring a sheet's part did. */
 export interface Restored {
   structures: number;
@@ -335,12 +383,45 @@ export function restoreSheet(
         const left = new Map<string, number>();
         for (const w of x.spillWrote ?? []) if (w !== null && w !== '') left.set(valueKey(w), (left.get(valueKey(w)) ?? 0) + 1);
         // down and across to where the block's last cell is now (rows put in among them move it)
-        const r2 = Math.max(p.r + x.spill[0] - x.r, m.row(x.spill[0]) ?? 0), c2 = Math.max(p.c + x.spill[1] - x.c, m.col(x.spill[1]) ?? 0);
-        for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) {
+        // (no further than the sheet goes, and through the sheet's cells there rather than every
+        // place where those are fewer, so a damaged or made-up block can't hold the opening up)
+        const spill = Array.isArray(x.spill) ? x.spill.map(Number) : [];
+        const r2 = Math.min(MAX_ROWS - 1, Math.max(p.r + spill[0] - x.r, m.row(spill[0]) ?? 0));
+        const c2 = Math.min(MAX_COLS - 1, Math.max(p.c + spill[1] - x.c, m.col(spill[1]) ?? 0));
+        const places: number[] = [];
+        // (none for a block that can't be read)
+        if (!(r2 >= p.r && c2 >= p.c)) places.length = 0;
+        else if ((r2 - p.r + 1) * (c2 - p.c + 1) <= s.cells.size) {
+          for (let r = p.r; r <= r2; r++) for (let c = p.c; c <= c2; c++) places.push(keyOf(r, c));
+        } else {
+          for (const k of s.cells.keys()) { const r = rowOf(k), c = colOf(k); if (r >= p.r && r <= r2 && c >= p.c && c <= c2) places.push(k); }
+          places.sort((a, b) => a - b);
+        }
+        // (a big array's: the values' numbers, as many as its block has cells besides the formula's,
+        // counted only for the values of the cells here that may be cleared; a list that can't be read
+        // or is longer than its block clears none, and is counted as changed, so the reader says so)
+        let big: Map<number, number> | null = null;
+        if (typeof x.spillHashes === 'string') {
+          const wanted = new Set<number>();
+          for (const k of places) {
+            const y = s.cell(rowOf(k), colOf(k));
+            if (y?.input && !y.input.startsWith('=')) wanted.add(spillHash(raw.get(k) ?? null));
+          }
+          const cells = (spill[0] - x.r + 1) * (spill[1] - x.c + 1) - 1;
+          big = spillHashCounts(x.spillHashes, cells, wanted);
+          if (!big) { big = new Map(); out.changed++; }
+        }
+        for (const k of places) {
+          const r = rowOf(k), c = colOf(k);
           const y = s.cell(r, c);
           if ((r === p.r && c === p.c) || !y?.input || y.input.startsWith('=')) continue;
           // (a file saved before the values were noted has no list: those cells are cleared, as they were)
-          if (x.spillWrote) {
+          if (big) {
+            const h = spillHash(raw.get(keyOf(r, c)) ?? null);
+            const n = big.get(h) ?? 0;
+            if (!n) continue;
+            big.set(h, n - 1);
+          } else if (x.spillWrote) {
             const v = raw.get(keyOf(r, c)) ?? null;
             const key = v === null || v === '' ? '' : valueKey(v);
             const n = left.get(key) ?? 0;

@@ -6,7 +6,8 @@ import type { SectionBreak, Embedded } from './document/document';
 import { Vec, Rect } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
-import { followPins } from './chem/pins';
+import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
+import { forgetGoneAtoms } from './chem/gone-atoms';
 import { SYMBOLS } from './chem/elements';
 import type { EnergyData } from './design/energy';
 import type { NewmanData } from './design/newman';
@@ -61,7 +62,19 @@ export type DoublePos = 'auto' | 'left' | 'right' | 'center';
  * double-click in PowerPoint opens in ChemDraw. `prog` is the object's program name as PowerPoint
  * kept it (ChemDraw_x64.Document.6.0 for 64-bit ChemDraw).
  */
-export interface OleMark { id: number; prog: string }
+export interface OleMark {
+  id: number;
+  prog: string;
+  /** Hidden in PowerPoint's Selection Pane: not drawn here, and saved back hidden. The same on every part of the object. */
+  hidden?: boolean;
+  /** Its name in PowerPoint's Selection Pane, where it was given one (not one PowerPoint made up, "Object 3"). */
+  name?: string;
+  /**
+   * Made a plain structure (Convert ChemDraw Objects to Pictures, or one saved as a ChemDraw object only by
+   * the setting): saved as structures are, not kept as a ChemDraw object; marked only to keep its name and Hide.
+   */
+  plain?: boolean;
+}
 
 /** A label that is one element with or without its hydrogens (N, NH2, H2N, OH); the match is the element. */
 export const ELEMENT_WITH_H = /^(?:H\d*)?([A-Z][a-z]?)(?:H\d*)?$/;
@@ -340,19 +353,40 @@ export interface EnhancedStereo {
  * block's MDLV30/STERACn and MDLV30/STERELn), and two structures' &1 are two mixtures, not one.
  */
 export function enhancedGroupsFor(existing: Doc | Iterable<Atom>, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
-  const used = { and: new Set<number>(), or: new Set<number>() };
-  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
-  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
+  const used = usedStereoGroups(existing);
   if (!used.and.size && !used.or.size) return (_t, g) => g;
+  return enhancedGroupsFrom(used, incoming);
+}
+
+/** The AND and OR group numbers a drawing's atoms use (kept up to date by enhancedGroupsFrom as structures are added). */
+export interface UsedStereoGroups { and: Set<number>; or: Set<number> }
+
+/** The AND and OR group numbers these atoms use, read once. */
+export function usedStereoGroups(existing: Doc | Iterable<Atom>): UsedStereoGroups {
+  const used: UsedStereoGroups = { and: new Set<number>(), or: new Set<number>() };
+  for (const a of existing instanceof Doc ? existing.atoms.values() : existing) if (a.enhStereo && a.enhStereo.type !== 'abs') used[a.enhStereo.type].add(a.enhStereo.group ?? 1);
+  return used;
+}
+
+/**
+ * enhancedGroupsFor against numbers already known to be used (`used`), which is updated with each
+ * number handed out: adding many structures one after another, each looks at that running set
+ * instead of going through every atom drawn so far.
+ */
+export function enhancedGroupsFrom(used: UsedStereoGroups, incoming: readonly (EnhancedStereo | undefined)[]): (type: 'and' | 'or', group: number) => number {
+  // (the numbers in use before this structure: the ones it hands out are added to `used` for the next one)
+  const before = { and: new Set(used.and), or: new Set(used.or) };
+  const map = { and: new Map<number, number>(), or: new Map<number, number>() };
   // (the drawing's own numbers are taken too, so two of its groups never become one)
-  const taken = { and: new Set(used.and), or: new Set(used.or) };
+  const taken = { and: new Set(before.and), or: new Set(before.or) };
   for (const e of incoming) if (e && e.type !== 'abs') taken[e.type].add(e.group ?? 1);
   return (type, group) => {
     const m = map[type];
     if (!m.has(group)) {
       let n = group;
-      if (used[type].has(group)) for (n = 1; taken[type].has(n); n++);
+      if (before[type].has(group)) for (n = 1; taken[type].has(n); n++);
       taken[type].add(n);
+      used[type].add(n);
       m.set(group, n);
     }
     return m.get(group)!;
@@ -410,12 +444,44 @@ export interface StereoInfo {
   readonly version?: number;
 }
 
+/**
+ * The labels `info` has now for the given atoms and bonds, kept apart from it: a copy of part of a
+ * drawing shows them as the drawing did, and does not change with the drawing (whose labels are
+ * live, and are swapped for another tab's when one comes to the front). Null for null.
+ */
+export function frozenStereo(info: StereoInfo | null, atoms: Iterable<number>, bonds: Iterable<number>): StereoInfo | null {
+  if (!info) return null;
+  type Kept = { label: string | null | undefined; undecided?: boolean; asFirst?: boolean };
+  const keep = (kind: 'a' | 'b', id: number): Kept => ({
+    label: kind === 'a' ? info.atom(id) : info.bond(id),
+    ...(info.undecided ? { undecided: info.undecided(kind, id) } : {}),
+    ...(info.asFirst ? { asFirst: info.asFirst(kind, id) } : {}),
+  });
+  const a = new Map<number, Kept>(), b = new Map<number, Kept>();
+  for (const id of atoms) a.set(id, keep('a', id));
+  for (const id of bonds) b.set(id, keep('b', id));
+  const of = (kind: 'a' | 'b', id: number) => (kind === 'a' ? a : b).get(id);
+  return {
+    atom: (id) => a.get(id)?.label,
+    bond: (id) => b.get(id)?.label,
+    ...(info.undecided ? { undecided: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.undecided } : {}),
+    ...(info.asFirst ? { asFirst: (kind: 'a' | 'b', id: number) => !!of(kind, id)?.asFirst } : {}),
+    version: info.version ?? 0,
+  };
+}
+
 export interface Bond {
   id: number;
   a1: number;
   a2: number;
   /** 1, 1.5 (aromatic), 2, 3 or 4. */
   order: number;
+  /**
+   * A ChemDraw order this program has no bond for (2.5, 3.5, 4.5, 5, 5.5 or 6), read from a file:
+   * the bond is drawn as `order`, the nearest it has (fileOrderShown), and written back with the
+   * file's order while that is unchanged.
+   */
+  fileOrder?: string;
   display: BondDisplay;
   dpos: DoublePos;
   color?: string;
@@ -432,6 +498,11 @@ export interface Bond {
   hashSpacing?: number;
   marginWidth?: number;
   bondLength?: number;
+  /**
+   * The gap between a double bond's lines as a percentage of its bond length, where it isn't the
+   * document's (ChemDraw's BondSpacing): kept when a drawing takes a new style for new work only.
+   */
+  bondSpacing?: number;
   /** An aromatic bond (order 1.5) in a ring drawn with a circle rather than a dashed second line. */
   circle?: boolean;
   /** An aromatic bond (order 1.5) drawn as one line, as ChemDraw draws its Order="1.5" with no second line (its dashed aromatic bond is Order 2 with Display2 Dash). */
@@ -459,6 +530,14 @@ export interface Bond {
    * atoms, rather than one line to their middle.
    */
   spokes?: boolean;
+  /**
+   * A double bond to a group (a ring S=O's =O) that a chair or boat put axial or equatorial with no
+   * face given: its place there says nothing about the centre, so it is not read as a
+   * configuration (as a wavy bond would say, which a double bond can't be). It is never cleared
+   * (changing the bond's order or color keeps it): the centre's configuration is given by a wedge
+   * on one of its ring bonds.
+   */
+  faceGuessed?: boolean;
   /** Show this double bond's E/Z label when it has one. */
   showStereo?: boolean;
   /** Where the E/Z label sits, relative to the middle of the bond. */
@@ -1109,6 +1188,12 @@ export interface Pin {
    * it turns with its atoms as well as going with them. Not set for things that point no way.
    */
   dir?: Vec;
+  /**
+   * With `dir`: which way the line from the first atom to the second ran on the page when it was
+   * last put in place, so a turn of its atoms about it (a dz² ring's neighbours turning round its
+   * middle, where it stays put) is told from a turn of the thing itself by hand.
+   */
+  turn?: Vec;
 }
 
 /**
@@ -1399,7 +1484,7 @@ export interface Shape {
   energy?: EnergyData;
   /** A Newman or sawhorse projection's groups, look and the bond it shows, kept on the invisible frame round it (design/newman.ts). */
   newman?: NewmanData;
-  /** A torsional energy diagram's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
+  /** A torsional energy chart's curve, look and the bond it shows, kept on the invisible frame round it (design/torsion.ts). */
   torsion?: TorsionData;
   /** A TLC plate's or gel's lanes and look, kept on the invisible frame round its drawing (design/plates.ts). */
   plate?: PlateData;
@@ -1785,16 +1870,18 @@ export function keepOnPage(doc: Doc): boolean {
   if (b.x2 - b.x1 > W || b.y2 - b.y1 > H) return false;
   const dx = b.x1 < 0 ? -b.x1 : b.x2 > W ? W - b.x2 : 0, dy = b.y1 < 0 ? -b.y1 : b.y2 > H ? H - b.y2 : 0;
   if (!dx && !dy) return true;
-  doc.edit('Keep on page', () => shiftDrawing(doc, dx, dy));
+  doc.edit('Keep on Page', () => shiftDrawing(doc, dx, dy));
   return true;
 }
 
 /** Move the whole drawing. Call inside an edit. */
 export function shiftDrawing(doc: Doc, dx: number, dy: number): void {
   doc.moveAtoms(new Set(doc.atoms.keys()), dx, dy);
+  // (what is stuck to a structure moves with it, where it was put too, so it isn't taken as moved by hand)
+  const d = { x: dx, y: dy };
   for (const c of [...doc.captions.values()]) doc.updateCaption(c.id, { x: c.x + dx, y: c.y + dy });
-  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy } });
-  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}) });
+  for (const r of [...doc.arrows.values()]) doc.updateArrow(r.id, { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy }, ...(r.pin ? { pin: shiftArrowPins(r.pin, d) } : {}) });
+  for (const s of [...doc.shapes.values()]) doc.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((q) => ({ x: q.x + dx, y: q.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d) } : {}) });
 }
 
 export type Entity = Atom | Bond | Caption | Arrow | Shape;
@@ -1811,6 +1898,8 @@ type DocGuides = import('./editor/guides').CanvasGuides | null;
 const KEPT_ENTRY = 3;
 type KeptObject = { xml: string; refs: Record<string, string> };
 const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept). */
+export const keptKey = (k: KeptObject): string => `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
@@ -1836,6 +1925,12 @@ export interface CdxmlSource {
   page?: string;
   /** The document style and background as read (JSON), to tell whether they have been changed since. */
   style?: string;
+  /**
+   * Which of Doc.kept the file itself holds, by keptKey (one entry for each copy): the others were
+   * added since (pasted), and a save in place writes those. (The objects, not a count: Undo puts
+   * back an earlier list, and a paste after it can bring the count back to where it was.)
+   */
+  kept?: string[];
 }
 
 /**
@@ -1846,6 +1941,18 @@ export interface AtomWatch { ids: Set<number>; all: boolean }
 
 /** Everything in a drawing, as plain lists (see Doc.contents). */
 export interface Contents { atoms: Atom[]; bonds: Bond[]; captions: Caption[]; arrows: Arrow[]; shapes: Shape[] }
+
+/** What a torsional energy chart was called before it was a chart. */
+const OLD_TORSION_NAME = 'Torsional energy diagram';
+
+/**
+ * A torsional energy chart in a file saved before it was called a chart gets the chart's name in the
+ * Layers list. Run once on a drawing just read from a file (readCdxml): never on an edit, so a chart
+ * renamed to the old name by hand keeps it.
+ */
+export function renameOldTorsionCharts(shapes: Iterable<Shape>): void {
+  for (const s of shapes) if (s.torsion && s.name === OLD_TORSION_NAME) s.name = 'Torsional energy chart';
+}
 
 export interface Frame {
   atoms: number[];
@@ -1868,6 +1975,11 @@ interface UndoEntry {
 }
 
 const CELL = 12; // spatial grid cell size in points
+/**
+ * Bonds longer than this are found by a list of their own rather than around their atoms
+ * (Doc.bondsNear, Doc.longBonds): a search round a point looks only this far for a bond's atoms.
+ */
+export const LONG_BOND = 200;
 
 function cellKey(cx: number, cy: number): number {
   return cx * 100003 + cy; // cx, cy stay well inside ±1e5 for any real drawing
@@ -1969,6 +2081,8 @@ export class Doc {
   private born: Partial<Record<Kind, Map<number, number>>> = {};
   private births = 0;
   private undoStack: UndoEntry[] = [];
+  /** The last step on the undo list (to amend later only that step: Doc.amend's onto). */
+  lastStep(): object | undefined { return this.undoStack[this.undoStack.length - 1]; }
   private redoStack: UndoEntry[] = [];
 
   /** Start collecting the ids of atoms that change (an atom's bonds changing counts too). */
@@ -2009,11 +2123,23 @@ export class Doc {
   commit(): void {
     const tx = this.tx;
     if (!tx) return;
-    this.dropLoneCentres(tx.before);
-    // arrow ends, lone pairs and charges stuck to atoms that moved go with them
-    if (tx.before.size) followPins(this, tx.before);
-    if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
-    this.tx = null;
+    // (the tidying below that throws still ends the step, as amend does, and keeps what it changed
+    // undoable: the drawing is never left inside a step nothing will finish)
+    try {
+      this.dropLoneCentres(tx.before);
+      // arrow ends, lone pairs and charges stuck to atoms that moved go with them
+      if (tx.before.size) followPins(this, tx.before);
+      if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      // what still names an atom the change took away (a frame, a label, a reaction step) lets go of it
+      if (tx.before.size) forgetGoneAtoms(this, tx.before);
+    } finally {
+      this.tx = null;
+      this.record(tx);
+    }
+  }
+
+  /** Keep a finished step `tx` for Undo (commit). */
+  private record(tx: UndoEntry): void {
     if (tx.before.size === 0) return;
     for (const key of tx.before.keys()) tx.after.set(key, this.snapshot(key));
     // a command that touched things but changed none of them (Remove Highlight with none) makes
@@ -2048,6 +2174,8 @@ export class Doc {
     this.version = version;
     this.boundsMemo = null;
     this.nhMemo = null;
+    this.longMemo = null;
+    this.chartMemo = null;
     forgetAromaticRings(this);
   }
 
@@ -2075,15 +2203,19 @@ export class Doc {
    * engine): they join that step, so one undo takes back both. With nothing to join, they make
    * a step of their own.
    */
-  amend(label: string, fn: () => void): void {
+  amend(label: string, fn: () => void, onto?: object): void {
     if (this.tx) { fn(); return; }
-    const last = this.undoStack[this.undoStack.length - 1];
+    // (onto: the step this belongs to; another on top of it, or it undone, and this is a step of its own;
+    // coordinators #932, from #916)
+    const top = this.undoStack[this.undoStack.length - 1];
+    const last = onto === undefined || top === onto ? top : undefined;
     this.begin(label);
     const tx = this.tx!;
     try {
       fn();
       if (tx.before.size) followPins(this, tx.before);
       if (tx.before.size && this.beforeCommit) this.beforeCommit(new Map(tx.before));
+      if (tx.before.size) forgetGoneAtoms(this, tx.before);
     } finally {
       this.tx = null;
     }
@@ -2505,7 +2637,8 @@ export class Doc {
 
   /** Bonds that could lie within `r` of p (candidates; caller checks distance). */
   bondsNear(p: Vec, r: number): Bond[] {
-    const reach = Math.min(this.maxBondLength, 200) / 2 + r;
+    const longest = this.maxBondLength;
+    const reach = Math.min(longest, LONG_BOND) / 2 + r;
     const seen = new Set<number>();
     const out: Bond[] = [];
     for (const a of this.atomsNear(p, reach)) {
@@ -2515,7 +2648,48 @@ export class Doc {
         out.push(this.bonds.get(bid)!);
       }
     }
+    // the middle of a bond longer than the search reaches is far from both its atoms: such bonds
+    // (few, and only in drawings that have one) are kept in a list of their own, checked by their box
+    if (longest > LONG_BOND) {
+      for (const b of this.longBonds()) {
+        if (seen.has(b.id)) continue;
+        const u = this.atoms.get(b.a1)!, v = this.atoms.get(b.a2)!;
+        if (p.x < Math.min(u.x, v.x) - r || p.x > Math.max(u.x, v.x) + r || p.y < Math.min(u.y, v.y) - r || p.y > Math.max(u.y, v.y) + r) continue;
+        seen.add(b.id);
+        out.push(b);
+      }
+    }
     return out;
+  }
+
+  private chartMemo: { version: number; ids: Set<number> } | null = null;
+  /**
+   * The arrows that are part of a chart or diagram drawn in a frame (an energy diagram's, a
+   * torsional energy chart's, a TLC plate's, a Newman projection's, a SmartArt diagram's), found
+   * again only when the drawing has changed: a scheme asks for each of its arrows (chartArrow).
+   */
+  chartArrowIds(): ReadonlySet<number> {
+    if (this.chartMemo?.version === this.version) return this.chartMemo.ids;
+    const ids = new Set<number>();
+    for (const s of this.shapes.values()) if (s.frame && (s.energy || s.torsion || s.plate || s.newman || s.diagram)) for (const a of s.frame.arrows) ids.add(a);
+    this.chartMemo = { version: this.version, ids };
+    return ids;
+  }
+
+  private longMemo: { version: number; bonds: Bond[] } | null = null;
+  /**
+   * Bonds longer than LONG_BOND (worked out again only when the drawing has changed): a search that
+   * looks round a point for bonds' atoms only as far as LONG_BOND checks these too.
+   */
+  longBonds(): readonly Bond[] {
+    if (this.longMemo?.version === this.version) return this.longMemo.bonds;
+    const bonds: Bond[] = [];
+    for (const b of this.bonds.values()) {
+      const u = this.atoms.get(b.a1), v = this.atoms.get(b.a2);
+      if (u && v && Math.hypot(u.x - v.x, u.y - v.y) > LONG_BOND) bonds.push(b);
+    }
+    this.longMemo = { version: this.version, bonds };
+    return bonds;
   }
 
   // ---------------------------------------------------------------- mutators
@@ -2565,7 +2739,8 @@ export class Doc {
   moveAtoms(ids: Iterable<number>, dx: number, dy: number): void {
     for (const id of ids) {
       const a = this.atoms.get(id);
-      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy });
+      // (a 3-D place kept with it, in the page's frame, moves with it: see Atom.xyz)
+      if (a) this.updateAtom(id, { x: a.x + dx, y: a.y + dy, ...(a.xyz ? { xyz: [a.xyz[0] + dx, a.xyz[1] + dy, a.xyz[2]] as [number, number, number] } : {}) });
     }
   }
 
@@ -2605,6 +2780,8 @@ export class Doc {
     if (!b) return;
     this.touch('b', id);
     const next: Bond = { ...b, ...patch, id };
+    // (a ChemDraw order kept from the file goes once the bond is given another order)
+    if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
@@ -2778,7 +2955,10 @@ export class Doc {
     this.allDirty = true;
   }
 
-  /** Build without undo tracking (file loading, tests). */
+  /**
+   * Build without undo tracking (file loading, tests). What names an atom it takes away is not
+   * tidied, as a finished step's is (chem/gone-atoms.ts says why).
+   */
   bulk(fn: () => void): void {
     // a step already open (a drag) is kept as it was, not folded into this or closed by it
     const outer = this.tx;
@@ -3052,7 +3232,8 @@ export class Doc {
     for (const a of this.atoms.values()) grow(a.x, a.y);
     for (const c of this.captions.values()) { const b = this.captionExtent(c); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     for (const r of this.arrows.values()) for (const p of arrowPoints(r, 12)) grow(p.x, p.y);
-    for (const s of this.shapes.values()) { grow(s.x1, s.y1); grow(s.x2, s.y2); }
+    // (a shape as painted: turned, a bracket's other half, a shadow; #797, from #753)
+    for (const s of this.shapes.values()) { const b = paintedBox(s); grow(b.x1, b.y1); grow(b.x2, b.y2); }
     if (x1 === Infinity) return null;
     return { x1, y1, x2, y2 };
   }
@@ -3080,4 +3261,10 @@ function unchanged(tx: UndoEntry): boolean {
     if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
   }
   return true;
+}
+
+/** The order this program draws for a ChemDraw order it has no bond for (fileOrder): 2.5 as 2, 3.5 as 3, 4.5 to 6 as 4. Null for any other. */
+export function fileOrderShown(order: string): number | null {
+  const n = /^\s*\d+(\.\d+)?\s*$/.test(order) ? Number(order) : NaN;
+  return [2.5, 3.5, 4.5, 5, 5.5, 6].includes(n) ? Math.min(4, Math.floor(n)) : null;
 }

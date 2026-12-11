@@ -12,7 +12,7 @@ import { schemePrefs, spacing } from '../chem/scheme-layout';
 import { SINGLE } from '../text/layout';
 import { keepInRange, stepButtons } from './num-range';
 import { FONT_GROUPS } from '../fonts';
-import { STYLE_PRESETS, presetLike, presetNamed, sameLook, scaleStyle, type RestyleHow } from '../drawing-styles';
+import { STYLE_ARROW_LIMITS, STYLE_LIMITS, STYLE_PRESETS, presetLike, presetNamed, sameLook, scaleStyle, withinFields, withinRange, type RestyleHow, type StyleNumKey } from '../drawing-styles';
 
 export interface StyleChoice {
   style: DocStyle;
@@ -51,16 +51,11 @@ export interface StyleDialogOptions {
 }
 
 
-type NumKey = 'bondLength' | 'lineWidth' | 'boldWidth' | 'marginWidth' | 'hashSpacing' | 'bondSpacing' | 'labelSize' | 'captionSize';
-/** The range each number may take (what is typed outside it is brought back to the nearest end). */
-const LIMITS: Record<NumKey, [number, number]> = {
-  bondLength: [4, 72], lineWidth: [0.1, 5], boldWidth: [0.5, 10], marginWidth: [0, 10], hashSpacing: [0.5, 10],
-  bondSpacing: [5, 50], labelSize: [4, 72], captionSize: [4, 72],
-};
-/** And the reaction arrows' own sizes. */
-const ARROW_LIMITS = { arrowWidth: [0.1, 5], arrowHeadLength: [0.5, 30], arrowHeadWidth: [0.25, 15] } as const;
+type NumKey = StyleNumKey;
+const LIMITS = STYLE_LIMITS;
+const ARROW_LIMITS = STYLE_ARROW_LIMITS;
 const RATIO_LIMITS = [0.2, 3] as const;
-const within = ([lo, hi]: readonly [number, number], v: number) => Math.min(hi, Math.max(lo, v));
+const within = withinRange;
 const fmtFont = (v: number) => String(+v.toFixed(1));
 
 const NUMS: [NumKey, string, string, number][] = [
@@ -182,7 +177,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         if (on.checked && ratio.value.trim() === '') {
           const lbl = curLbl(), curSz = parseFloat(targetSize.value);
           ratio.value = Number.isFinite(curSz) && curSz > 0 && Math.abs(curSz - lbl) > 1e-6
-            ? String(within(RATIO_LIMITS, Math.round((curSz / lbl) * 100) / 100))
+            ? String(within(RATIO_LIMITS, Math.round((curSz / lbl) * 1000) / 1000))
             : String(defaultRatio);
         }
         sync(true);
@@ -196,7 +191,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
         sync,
         load: (saved) => {
           on.checked = saved !== undefined;
-          ratio.value = saved !== undefined ? String(+saved.toFixed(2)) : '';
+          ratio.value = saved !== undefined ? String(+saved.toFixed(3)) : '';
           sync(false);
         },
         readRatio: () => {
@@ -377,6 +372,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     labelSize.addEventListener('input', syncDependentRatios);
     labelSize.addEventListener('change', syncDependentRatios);
     const showColor = (c: TiedCtl) => {
+      // (the color is in no field: the settings window reads it here to see that it changed)
+      c.color.dataset.state = c.colorValue ?? '';
       c.color.replaceChildren(colourButton(new Doc(), c.colorValue, (v) => { c.colorValue = v && v.toLowerCase() !== '#000000' ? v.toLowerCase() : undefined; showColor(c); c.color.dispatchEvent(new Event('input', { bubbles: true })); }, { autoLabel: 'Automatic', autoSwatch: '#000000' }));
     };
     const showTiedHints = () => {
@@ -451,8 +448,11 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     // ------------------------------------------------------------ filling and reading
 
     let shown: DocStyle = { ...o.current };
+    // the bond length a proportional change scales from: whatever was last filled in or typed
+    let lastBond = shown.bondLength;
     const fill = (st: DocStyle) => {
       shown = { ...st };
+      lastBond = st.bondLength;
       for (const [k, i] of inputs) {
         i.value = k === 'labelSize' || k === 'captionSize' ? fmtFont(st[k]) : String(+st[k].toFixed(3));
       }
@@ -471,8 +471,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       const sc = st.scheme ?? {};
       if (Object.keys(sc).length > 0 || st.resultsTextFont !== undefined || st.resultsTextSize !== undefined) schemeDetails.open = true;
       align.value = sc.textAlign ?? schemePrefs.textAlign;
-      alignBelow.value = sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
-      alignResults.value = sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
+      // (null: "Same as above" or "Same as below" chosen over the alignment Settings sets)
+      alignBelow.value = sc.textAlignBelow === null ? '' : sc.textAlignBelow ?? schemePrefs.textAlignBelow ?? '';
+      alignResults.value = sc.textAlignResults === null ? '' : sc.textAlignResults ?? schemePrefs.textAlignResults ?? '';
       resultsGap.value = pt(sc.resultsGap);
       resultsMin.value = pt(sc.resultsMin);
       listLeft.checked = sc.listLeft ?? schemePrefs.listLeft ?? true;
@@ -537,9 +538,9 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       }
       if (align.value !== schemePrefs.textAlign && (align.value === 'left' || align.value === 'center' || align.value === 'right')) sc.textAlign = align.value;
       const below = alignBelow.value;
-      if (below !== (schemePrefs.textAlignBelow ?? '') && (below === 'left' || below === 'center' || below === 'right')) sc.textAlignBelow = below;
+      if (below !== (schemePrefs.textAlignBelow ?? '')) { if (below === 'left' || below === 'center' || below === 'right') sc.textAlignBelow = below; else if (below === '') sc.textAlignBelow = null; }
       const res = alignResults.value;
-      if (res !== (schemePrefs.textAlignResults ?? '') && (res === 'left' || res === 'center' || res === 'right')) sc.textAlignResults = res;
+      if (res !== (schemePrefs.textAlignResults ?? '')) { if (res === 'left' || res === 'center' || res === 'right') sc.textAlignResults = res; else if (res === '') sc.textAlignResults = null; }
       if (listLeft.checked !== (schemePrefs.listLeft ?? true)) sc.listLeft = listLeft.checked;
       if (fit.checked !== schemePrefs.fit) sc.fit = fit.checked;
       if (Object.keys(sc).length) st.scheme = sc; else delete st.scheme;
@@ -588,22 +589,28 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
 
     pick.addEventListener('change', () => { fill(chosen()); describe(); said.textContent = ''; });
     const bondIn = inputs.get('bondLength')!;
-    let lastBond = shown.bondLength;
     bondIn.addEventListener('focus', () => { lastBond = parseFloat(bondIn.value) || shown.bondLength; });
     bondIn.addEventListener('change', () => {
       const v = parseFloat(bondIn.value);
       if (keepWhole.checked && Number.isFinite(v) && v > 0 && lastBond > 0 && Math.abs(v - lastBond) > 1e-9) {
-        const scaled = scaleStyle(read(), v / lastBond);
-        scaled.bondLength = v;
+        const to = within(LIMITS.bondLength, v);
+        const scaled = withinFields(scaleStyle(read(), to / lastBond));
+        scaled.bondLength = to;
         const keepName = name.value;
         fill(scaled);
         name.value = keepName;
       }
-      lastBond = v;
+      // (a box left empty or not a number keeps the length to scale from)
+      if (Number.isFinite(v) && v > 0) lastBond = within(LIMITS.bondLength, v);
       showCm();
     });
     for (const i of inputs.values()) i.addEventListener('input', showCm);
 
+    // a Delete not yet applied: the boxes may be as before (the style deleted wasn't the one in
+    // use), so the Settings window is told there is something to apply. Your styles as kept (Save
+    // keeps one at once) and as listed are compared by name, so a style saved and then deleted counts.
+    const names = (l: DocStyle[]) => l.map((s) => s.name).sort().join('\n');
+    const unapplied = () => form.toggleAttribute('data-unapplied', names(own) !== names(kept));
     save.addEventListener('click', () => {
       const st = read();
       if (!name.value.trim()) { said.textContent = 'Type a name for your style first.'; name.focus(); return; }
@@ -615,6 +622,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       fillPick('own:' + st.name);
       shown = { ...st };
       describe();
+      unapplied();
       said.textContent = had >= 0 ? `Updated "${st.name}".` : `Saved "${st.name}". It is in the list in every mode.`;
     });
     del.addEventListener('click', () => {
@@ -624,6 +632,7 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
       fillPick(now.startsWith('own:') && now.slice(4) === v.slice(4) ? 'file:' : now);
       fill(chosen());
       describe();
+      unapplied();
       said.textContent = `Removed "${v.slice(4)}" from the list. Apply deletes it; Cancel keeps it.`;
     });
 
@@ -637,6 +646,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      // (applied: nothing left to apply)
+      form.removeAttribute('data-unapplied');
       done({ style: read(), how: keepLook.checked ? 'new-only' : 'restyle', forNew: forNew.checked, own });
     });
     cancel.addEventListener('click', () => done(null));

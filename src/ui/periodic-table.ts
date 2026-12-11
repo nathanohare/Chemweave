@@ -2,20 +2,23 @@
 // empty space for a new atom). It stays open beside the drawing so several can be picked in turn.
 
 import { foldIntoInfo } from './info-tip';
+import { windowOpened } from './window-open';
 import { SYMBOLS, tablePosition } from '../chem/elements';
 
 export class PeriodicTable {
   private d: HTMLDialogElement | null = null;
   private cells = new Map<number, HTMLButtonElement>();
 
-  /** `pick` gets the atomic number chosen; `current` says which one is in use. */
-  constructor(private pick: (z: number) => void, private current: () => number) {}
+  /** `pick` gets the atomic number chosen; `current` says which one is in use.
+   *  `onOpen` puts away anything that would obstruct the drawing. */
+  constructor(private pick: (z: number) => void, private current: () => number, private onOpen: () => void = () => {}) {}
 
   get isOpen(): boolean {
     return !!this.d?.open;
   }
 
   open(): void {
+    this.onOpen();
     if (this.d) { this.mark(); this.d.querySelector('input')?.focus(); return; }
     const d = document.createElement('dialog');
     d.className = 'periodic-table';
@@ -75,6 +78,8 @@ export class PeriodicTable {
     document.body.append(d);
     this.d = d;
     d.show();
+    // (a window like any other: what sits over the drawing, the welcome card or Start view, is put away)
+    windowOpened(d);
     this.mark();
     find.focus();
   }

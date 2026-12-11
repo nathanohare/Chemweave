@@ -87,6 +87,8 @@ export interface HintState {
   shape?: string;
   /** The tool draws a curved arrow. */
   curved?: boolean;
+  /** The bond tool draws a variable attachment (into a ring, at no set angle). */
+  variable?: boolean;
   /** The ring tool draws an aromatic ring. */
   aromatic?: boolean;
   /** The drag in hand ('none' when the button is up; 'pan' for a middle- or right-button pan). */
@@ -145,6 +147,8 @@ export function modifierHints(s: HintState, m: Mods): ModHint[] {
       const drawing = s.drag === 'draw';
       switch (s.tool) {
         case 'bond':
+          // (Alt draws at any angle, Shift or not; a variable attachment goes into its ring, never snapped)
+          if (!s.fixedAngles && !s.variable && !m.alt) add('Shift', 'snap to the angle steps');
           if (s.fixedAngles || s.fixedLength) add('Alt', s.fixedAngles && s.fixedLength ? 'any angle and length' : s.fixedAngles ? 'any angle' : 'any length');
           break;
         case 'arrow':

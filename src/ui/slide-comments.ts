@@ -8,6 +8,7 @@ import { initials, withNoteRuns, type NoteRun, type PinnedComment } from '../doc
 import { reviewAuthor, revisionDate } from '../document/revisions';
 import { authorColour, threadCard, type ThreadActions } from './comment-cards';
 import type { View } from '../render/renderer';
+import { dragPress } from './drag-press';
 
 export interface SlideCommentsHooks {
   /** The deck showing in Slides mode (null in other modes). */
@@ -183,7 +184,7 @@ export class SlideComments {
     m.title = `${c.author || 'Author'}: ${c.text}${c.replies?.length ? ` (${c.replies.length} ${c.replies.length === 1 ? 'reply' : 'replies'})` : ''}\nDrag to move it.`;
     // click to look at it; drag to move it
     m.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       e.preventDefault();
       e.stopPropagation();
       m.setPointerCapture(e.pointerId);
@@ -205,7 +206,7 @@ export class SlideComments {
         const x = Math.max(0, Math.min(size.w, c.x + (ev.clientX - sx) / v.scale));
         const y = Math.max(0, Math.min(size.h, c.y + (ev.clientY - sy) / v.scale));
         this.active = c.id;
-        this.patch(c.id, (x0) => ({ ...x0, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }), 'Move comment');
+        this.patch(c.id, (x0) => ({ ...x0, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }), 'Move Comment');
         this.update();
       };
       m.addEventListener('pointermove', onMove);
@@ -227,7 +228,7 @@ export class SlideComments {
         const d = this.draft;
         if (d && d.c.id === id) {
           this.draft = null;
-          this.hooks.deck()?.setComments([...(this.hooks.deck()?.current?.comments ?? []), withNoteRuns(d.c, text, runs)], 'New comment');
+          this.hooks.deck()?.setComments([...(this.hooks.deck()?.current?.comments ?? []), withNoteRuns(d.c, text, runs)], 'New Comment');
           this.update();
           this.hooks.focus();
           return;
@@ -240,18 +241,18 @@ export class SlideComments {
           const replies = [...(c.replies ?? [])];
           replies[reply] = now!;
           return { ...c, replies };
-        }, 'Edit comment');
+        }, 'Edit Comment');
         this.update();
         this.hooks.focus();
       },
       reply: async (text, runs) => {
         if (!reviewAuthor() && !(await this.hooks.askName())) return;
         this.active = id;
-        this.patch(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to comment');
+        this.patch(id, (c) => ({ ...c, replies: [...(c.replies ?? []), note(text, runs)] }), 'Reply to Comment');
         this.update();
       },
-      removeReply: (i) => { this.patch(id, (c) => { const replies = (c.replies ?? []).filter((_, k) => k !== i); const { replies: _, ...rest } = c; return replies.length ? { ...rest, replies } : rest; }, 'Delete reply'); this.update(); },
-      resolve: (done) => { this.patch(id, (c) => { const { done: _, ...rest } = c; return done ? { ...rest, done: true } : rest; }, done ? 'Resolve comment' : 'Reopen comment'); this.update(); },
+      removeReply: (i) => { this.patch(id, (c) => { const replies = (c.replies ?? []).filter((_, k) => k !== i); const { replies: _, ...rest } = c; return replies.length ? { ...rest, replies } : rest; }, 'Delete Reply'); this.update(); },
+      resolve: (done) => { this.patch(id, (c) => { const { done: _, ...rest } = c; return done ? { ...rest, done: true } : rest; }, done ? 'Resolve Comment' : 'Reopen Comment'); this.update(); },
       remove: () => this.remove(id),
       focus: () => { if (this.active !== id) { this.active = id; this.update(); } },
       // a new comment left empty goes as if never made
@@ -289,7 +290,7 @@ export class SlideComments {
   remove(id = this.active): void {
     if (id === null || !this.comments().some((c) => c.id === id)) { this.hooks.flash(PICK_COMMENT); return; }
     if (this.active === id) this.active = null;
-    this.change(this.comments().filter((c) => c.id !== id), 'Delete comment');
+    this.change(this.comments().filter((c) => c.id !== id), 'Delete Comment');
     this.update();
   }
 
@@ -297,7 +298,7 @@ export class SlideComments {
   removeAll(): void {
     if (!this.comments().length) { this.hooks.flash(NO_COMMENTS); return; }
     this.active = null;
-    this.change([], 'Delete all comments');
+    this.change([], 'Delete All Comments');
     this.update();
   }
 

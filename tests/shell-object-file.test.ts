@@ -1,7 +1,7 @@
 // Opened embedded object files: the watch for their saves ends with the document's tab, and an
 // SVG file (which can hold scripts) is asked about like a program.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SAFE_OBJECT_FILE, WATCH_EVERY_MS, watchObjectFile } from '../src/ui/watch-object-file';
+import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, WATCH_EVERY_MS, watchObjectFile } from '../src/ui/watch-object-file';
 
 describe('which embedded files open without asking', () => {
   it('documents, spreadsheets and pictures that cannot run anything do', () => {
@@ -78,5 +78,24 @@ describe('the watch for saves of an opened object file', () => {
     await vi.advanceTimersByTimeAsync(10 * 3600e3 + 5000);
     expect(vi.getTimerCount()).toBe(0);
     expect(st.looks).toBeGreaterThan(100);
+  });
+
+  it('hands over a text file emptied in its editor, but not an empty file of another kind', async () => {
+    expect(TEXT_OBJECT_FILE.test('Notes.txt') && TEXT_OBJECT_FILE.test('data.CSV')).toBe(true);
+    expect(TEXT_OBJECT_FILE.test('Report.docx') || TEXT_OBJECT_FILE.test('p.png')).toBe(false);
+    const got: Record<string, number[]> = {};
+    for (const name of ['Notes.txt', 'Report.docx']) {
+      got[name] = [];
+      watchObjectFile({
+        stamp: async () => 's2',
+        read: async () => new Uint8Array(0),
+        changed: (b) => got[name].push(b.length),
+        alive: () => true,
+        emptyOk: TEXT_OBJECT_FILE.test(name),
+      }, 's1');
+    }
+    await tick(3);
+    expect(got['Notes.txt']).toEqual([0]);
+    expect(got['Report.docx']).toEqual([]);
   });
 });

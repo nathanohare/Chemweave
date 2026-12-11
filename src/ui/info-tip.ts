@@ -27,6 +27,19 @@ const anchorShown = (icon: HTMLElement): boolean =>
   icon.isConnected && !icon.closest('[hidden], [inert]')
   && (typeof icon.checkVisibility !== 'function' || icon.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true } as CheckVisibilityOptions));
 
+/**
+ * A tip on screen: an "i" tip, or a card shown as one (the Knowledge Base's Sources). A card kept
+ * on the page hidden until asked for is not showing.
+ */
+export const TIP_SHOWING = '.info-pop:not([hidden])';
+/**
+ * A tip on screen that a click outside closes first: pinned, or a card. One shown by hover or focus
+ * (marked `info-hover`) goes by itself, so a click outside it is a click on whatever is there.
+ */
+export const TIP_HELD = '.info-pop:not([hidden]):not(.info-hover)';
+/** Whether a tip is on screen (in `root`, else anywhere on the page). */
+export const tipShowing = (root: ParentNode = document): boolean => !!root.querySelector(TIP_SHOWING);
+
 export function closeTip(): void {
   clearTimers();
   if (!open) return;
@@ -64,6 +77,7 @@ function placeTip(icon: HTMLElement, pinned: boolean): void {
   const pop = document.createElement('div');
   pop.className = 'info-pop';
   pop.setAttribute('role', 'tooltip');
+  if (!pinned) pop.classList.add('info-hover');
   pop.textContent = icon.dataset.tip ?? '';
   // the pointer may move from the "i" onto its tip (to select the words) without it closing
   pop.addEventListener('pointerenter', () => clearTimeout(hideTimer));
@@ -96,6 +110,7 @@ export function toggleTip(icon: HTMLElement): void {
     else {
       clearTimers();
       open.pinned = true;
+      open.pop.classList.remove('info-hover');
     }
     return;
   }
@@ -160,6 +175,21 @@ export function infoIcon(text: string, className = ''): HTMLElement {
   });
   i.addEventListener('blur', () => hideSoon(i));
   return i;
+}
+
+/**
+ * Make each "i" written as HTML under `root` (a `.info-icon` span with its text in `title`) a full
+ * one, as infoIcon makes: hover or focus shows the tip, a click or tap pins it (S61). Its text,
+ * extra classes and label are kept; one already made is left as it is.
+ */
+export function upgradeInfoIcons(root: ParentNode): void {
+  for (const raw of root.querySelectorAll<HTMLElement>('.info-icon[title]:not([data-tip])')) {
+    const extra = [...raw.classList].filter((c) => c !== 'info-icon').join(' ');
+    const i = infoIcon(raw.getAttribute('title') ?? '', extra);
+    const label = raw.getAttribute('aria-label');
+    if (label) i.setAttribute('aria-label', label);
+    raw.replaceWith(i);
+  }
 }
 
 /** Change what an "i" says (for help that follows a choice). Empty text hides it. */

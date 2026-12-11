@@ -26,7 +26,7 @@ These came first and every later rule builds on them.
 |---|---|---|
 | S1 | Every ribbon is the same height (the Spreadsheet's) in every mode and density, the Canvas included (three rows). | Switching mode must not move the drawing area. |
 | S2 | No horizontal scroll bar on the ribbon or on the side or Style panel; compact the commands instead. | A scroll bar hides commands people then can't find. |
-| S3 | Icons and labels are vertically centered and unified on every ribbon tab at every window size. | Uneven rows look broken. |
+| S3 | Icons and labels are vertically centered and unified on every ribbon tab at every window size. Folded groups use a centered large icon with their name and dropdown arrow beneath it, like Style Set; when the window is too narrow, the name may give way to its tooltip (replaces the separate group name beneath an icon and arrow). | Uneven rows look broken. |
 | S4 | Right-click menus fit a 700 px window and lead with the commands for what was clicked. | Laptops are short; the first items are the ones used. |
 | S5 | A floating toolbox keeps its docked two-column width. | The buttons stay where the hand expects them. |
 | S6 | The lock icon is always visible on every toolbox and on the side panel; no empty row above the commands. | Locking must always be one click away, without wasted height. |
@@ -59,6 +59,7 @@ These came first and every later rule builds on them.
 | S89 | The Canvas's Lab Calculator sits at the right end of the tab row, just left of the warnings box, on every tab (picture only in a narrow window), and opens a Canvas-only floating pane (pinnable to the right) rather than a modal dialog; it updates automatically from the selected structure unless frozen, shows a 2-D structure tooltip when hovering the molecular formula at the top or in Saved History, keeps a calculation history to copy or print, and defaults to the Guided layout with a one-click Compact View (2×2 grid) in its header and a Two-column layout optional in Settings ▸ Analysis (replaces opening a modal Lab Calculator dialog across modes). | Always one click away while drawing, without blocking the canvas. |
 | S90 | A command that opens a window ends in "…" in menus and in a flyout's list (Arrange in a Grid…, Rotate…), as Office's menus do; a ribbon button shows its name without it (Lab Calculator, on the tab row and in Look Up alike), and its tooltip may keep it. A flyout named for where things come from keeps it as part of its name (Structure From…). Two groups on one ribbon never share a name or differ only by a plural (Home's Clean Up, Insert's Schemes). | Office's convention; one name per group so a group can be found by name. |
 | S103 | The File view (Backstage) is a full-window view with a single left column (New, Open, Save, Save As, Export, Print, Share, Settings, then the other menus as a smaller group, plus Help at the foot) and options on the right that scroll vertically and never overflow horizontally on web or compact ribbons (replaces showing the raw top-bar menus as multi-column pages in File, the maintainer 2026-12-03). | Matches Office's File view and fits narrow and 1024 × 700 screens cleanly. |
+| S104 | Settings pages without previews use a narrower window; pages with previews use a compact, resizable preview column. | Settings and previews share screen space efficiently. |
 
 ## Controls and consistency
 
@@ -136,7 +137,7 @@ These came first and every later rule builds on them.
 
 ## Motion
 
-Timings live in one place: the `--m-*` variables in `src/app.css` and `src/ui/motion.ts`, which the Animations setting (Settings ▸ Preferences ▸ Interface) switches between Off, Fast and Normal.
+Timings live in one place: the `--m-*` variables in `src/app.css` and `src/ui/motion.ts`, which the Animations setting (Edit ▸ Settings ▸ Appearance and Colors) switches between Off, Fast and Normal.
 
 | # | Rule | Why |
 |---|---|---|

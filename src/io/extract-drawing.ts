@@ -1,31 +1,19 @@
 // The selected things of a drawing as a drawing of their own (copy, export and the pictures kept inside files).
 // Apart from the clipboard so that src/io/picture-embed.ts can use it without a circular import.
 
-import { Doc, applyBase } from '../model';
+import { Doc, applyBase, frozenStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
+import { withCompoundParts } from '../editor/compound-parts';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
-  if (sel) sel = withFrameMembers(doc, sel);
+  const ids = copiedIds(doc, sel);
   const out = new Doc();
   out.style = { ...doc.style };
   out.background = doc.background;
-  const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
-  const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
-  // a selected bond brings its atoms, and selected atoms bring the bonds between them
-  for (const id of bonds) {
-    const b = doc.bonds.get(id);
-    if (b) { atoms.add(b.a1); atoms.add(b.a2); }
-  }
-  // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
-  for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
-  if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {
-    const ca = doc.atoms.get(c);
-    if (ca?.multi?.every((m) => atoms.has(m)) && doc.neighbors(c).some((n) => atoms.has(n.id))) atoms.add(c);
-  }
-  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
+  const { atoms, bonds } = ids;
   let maxId = 0;
   const seen = (id: number) => { if (id > maxId) maxId = id; };
   out.bulk(() => {
@@ -45,7 +33,7 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
       const b = doc.bonds.get(id);
       if (b && out.atoms.has(b.a1) && out.atoms.has(b.a2)) { out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b)); seen(id); }
     }
-    for (const id of sel ? sel.captions : doc.captions.keys()) {
+    for (const id of ids.captions) {
       const c = doc.captions.get(id);
       if (!c) continue;
       const copy = structuredClone(c);
@@ -58,14 +46,13 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
       out.addCaption(copy);
       seen(id);
     }
-    for (const id of sel ? sel.arrows : doc.arrows.keys()) {
+    for (const id of ids.arrows) {
       const r = doc.arrows.get(id);
       if (r) { out.addArrow(structuredClone(r)); seen(id); }
     }
-    // ring fills come along with their rings, picked or not
-    const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
-    if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);
-    for (const id of shapes) {
+    // (in the drawing's order, not the order they were picked in: a paste numbers them in this
+    // order, and an orbital's parts are told apart by their order, coordinators #796)
+    for (const id of [...ids.shapes].sort((a, b) => a - b)) {
       const s = doc.shapes.get(id);
       // a placeholder for a picture from ChemDraw has no picture in it to copy
       if (!s || s.picture) continue;
@@ -90,7 +77,42 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
     return !!m?.has(id);
   };
   out.kept = structuredClone(sel ? doc.kept.filter((k) => Object.values(k.refs).some(copied)) : doc.kept);
+  // (the R/S and E/Z labels the chemistry engine worked out for what is copied, as they are now, and
+  // whether only highlights are drawn: a picture made from the copy shows what the drawing shows.
+  // Ids are the same in the copy)
+  out.stereo = frozenStereo(doc.stereo, out.atoms.keys(), out.bonds.keys());
+  out.onlyHighlights = doc.onlyHighlights;
   return out;
+}
+
+/**
+ * The ids of what extractDrawing copies of `sel` (everything when it is null): with what its
+ * frames hold, a selected bond's atoms, the bonds between selected atoms, a ring's middle with its
+ * atoms and the ring fills of rings copied whole. Cut watches these for changes while it copies
+ * (editor/cut-guard.ts).
+ */
+export function copiedIds(doc: Doc, sel: Selection | null): Selection {
+  // (a compound object's parts as Delete takes them, a diagram's structures and their linked text
+  // too, so a cut copies all it deletes; coordinators #796, from #350)
+  if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
+  const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
+  const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
+  // a selected bond brings its atoms, and selected atoms bring the bonds between them
+  for (const id of bonds) {
+    const b = doc.bonds.get(id);
+    if (b) { atoms.add(b.a1); atoms.add(b.a2); }
+  }
+  // a ring's middle comes with its atoms; and with the ring and the metal bonded to it, it comes too
+  for (const id of [...atoms]) for (const m of doc.atoms.get(id)?.multi ?? []) atoms.add(m);
+  if (sel) for (const id of [...atoms]) for (const c of doc.centresOf.get(id) ?? []) {
+    const ca = doc.atoms.get(c);
+    if (ca?.multi?.every((m) => atoms.has(m)) && doc.neighbors(c).some((n) => atoms.has(n.id))) atoms.add(c);
+  }
+  if (sel) for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) bonds.add(b.id);
+  // ring fills come along with their rings, picked or not
+  const shapes = new Set<number>(sel ? sel.shapes : doc.shapes.keys());
+  if (sel) for (const s of doc.shapes.values()) if (s.kind === 'ring' && s.ring?.length && s.ring.every((a) => atoms.has(a))) shapes.add(s.id);
+  return { atoms, bonds, captions: new Set(sel ? sel.captions : doc.captions.keys()), arrows: new Set(sel ? sel.arrows : doc.arrows.keys()), shapes };
 }
 
 /**

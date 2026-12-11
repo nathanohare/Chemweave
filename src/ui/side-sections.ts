@@ -8,6 +8,7 @@
 
 import { showContextMenu, type MenuItem } from './context-menu';
 import { fadeIn } from './motion';
+import { dragPress } from './drag-press';
 
 /** How one mode's sections are laid out, where changed from how they come (all tabs, in SECTION_ORDER). */
 export interface SideLayout {
@@ -98,6 +99,8 @@ export interface SideHooks {
   mode(): string;
   get(mode: string): SideLayout;
   set(mode: string, layout: SideLayout): void;
+  /** Called when the panel gains content after being empty, so a floating frame can be placed on screen. */
+  shown?(): void;
 }
 
 /** What sits in a heading beside its title without needing a row of its own under the tabs. */
@@ -156,7 +159,7 @@ export class SideSections {
     });
     this.tabs.addEventListener('pointerdown', (e) => {
       const tab = (e.target as Element).closest<HTMLElement>('.ss-tab');
-      if (tab && e.button === 0) this.watchDrag(tab.dataset.sec!, e);
+      if (tab && dragPress(e)) this.watchDrag(tab.dataset.sec!, e);
     });
     this.tabs.addEventListener('contextmenu', (e) => {
       const tab = (e.target as Element).closest<HTMLElement>('.ss-tab');
@@ -180,7 +183,7 @@ export class SideSections {
     });
     content.addEventListener('pointerdown', (e) => {
       const title = this.stackedTitle(e.target);
-      if (title && e.button === 0) this.watchDrag(title.closest('section')!.id, e);
+      if (title && dragPress(e)) this.watchDrag(title.closest('section')!.id, e);
     });
     content.addEventListener('contextmenu', (e) => {
       const title = this.stackedTitle(e.target);
@@ -320,9 +323,17 @@ export class SideSections {
     if (want.some((s, i) => have[i] !== s)) for (const s of want) this.content.append(s);
 
     this.fillTabs(tabs, active, byId);
-    // nothing to show under the header: the panel is its header row alone
+    // nothing to show under the header: the panel is its header row alone; with no other tab to
+    // switch to either, a floating panel hides until something is selected or another section opens
     const body = !!want.length && want.some((s) => !(s.classList.contains('empty') && s.classList.contains('ss-tabbed')));
-    this.content.closest('.toolbox')?.classList.toggle('ss-bare', !body);
+    const empty = !body && tabs.length <= 1;
+    const box = this.content.closest('.toolbox');
+    const wasEmpty = box?.classList.contains('ss-empty') ?? false;
+    box?.classList.toggle('ss-bare', !body);
+    box?.classList.toggle('ss-empty', empty);
+    if (wasEmpty && !empty) this.hooks.shown?.();
+    // (a panel the user opened while it was empty stays up until it has had content and lost it)
+    if (!wasEmpty && empty) box?.classList.remove('ss-asked');
   }
 
   private fillTabs(tabs: string[], active: string | null, byId: Map<string, HTMLElement>): void {

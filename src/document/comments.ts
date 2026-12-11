@@ -31,6 +31,11 @@ export interface CommentNote {
    * or a PowerPoint 365 one.
    */
   runs?: NoteRun[];
+  /**
+   * From a PowerPoint file whose list of comment authors names two people the same: the id the
+   * file gave this note's author, so that they are written back as two people, not merged into one.
+   */
+  pptAuthor?: string;
 }
 
 /** A piece of a note's text with its look. */

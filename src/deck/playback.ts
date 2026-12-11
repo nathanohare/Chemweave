@@ -7,7 +7,7 @@
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
 import { Doc, applyBase, captionBase, type Caption, type Media, type Shape } from '../model';
-import { playWindow, volumeAt } from './media';
+import { playableUrl, playWindow, volumeAt } from './media';
 import { layoutText, PPT_SINGLE } from '../text/layout';
 import { measureText } from '../render/renderer';
 import { linkAtPoint } from '../links';
@@ -18,7 +18,7 @@ import { drawVeil } from './canvas-look';
 import { cameraAt, compoundId, distanceDur, isCamera, keyRect, keysBounds, shownRect, slidePlace, slideShaped, timedCamera, unionRect, viewBetween, type CameraAt, type CanvasData, type Keyframe } from './canvas';
 import { selectionBox } from '../editor/arrange';
 import { stackItems } from '../editor/stacking';
-import { paintedBox } from '../objects';
+import { paintedBox, shapeHit } from '../objects';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect, Vec } from '../geom';
 import type { Selection } from '../editor/editor';
@@ -128,6 +128,17 @@ const ANYWHERE: Rect = { x1: -1e6, y1: -1e6, x2: 1e6, y2: 1e6 };
 /** The most pixels a moving part's own canvas may have (Safari's canvas area limit is about 16.7 million). */
 const MAX_LAYER_PIXELS = 16e6;
 const STAYS_PUT = new Set<string>(['appear', 'fade', 'wipe', 'transparency', 'colour']);
+
+/**
+ * Whether a shape hides what is behind it from a click at p: a picture, a table or a filled shape
+ * that is not wholly see-through, where its own outline takes in p (not its box: an oval's corners
+ * or a turned shape's box leave what is behind them clickable).
+ */
+const covers = (s: Shape, p: Vec): boolean => {
+  const solid = (t: number | undefined) => (t ?? 0) < 1;
+  const block = s.kind === 'picture' || s.kind === 'table' ? solid(s.transparency) : (!!s.filled && solid(s.transparency)) || (!!s.picFill && solid(s.picFill.transparency));
+  return block && shapeHit(s.filled ? s : { ...s, filled: true }, p, 0);
+};
 
 /** One slide, painted ready to play at one size. */
 export class SlideFrames {
@@ -407,12 +418,30 @@ export class SlideFrames {
   shapeActionAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): { link: string; zoom?: Shape['zoom']; rect: Rect } | null {
     const { x, y, k } = this.at;
     const p = { x: (px - x) / k, y: (py - y) / k };
-    const hits = [...this.doc.shapes.values()].filter((s) => s.link && !s.hidden && this.showing(done, 'shapes', s.id, fired) && p.x >= Math.min(s.x1, s.x2) && p.x <= Math.max(s.x1, s.x2) && p.y >= Math.min(s.y1, s.y2) && p.y <= Math.max(s.y1, s.y2));
-    const top = hits.sort((a, b) => (a.z ?? 0) - (b.z ?? 0)).pop();
-    if (!top) return null;
+    // (a picture, table or filled shape in front of a shape with an action covers it there: the click is the one in front's, as in PowerPoint)
+    const hits = this.shapesAt(p, done, fired).filter((s) => s.link || covers(s, p));
+    if (!hits.some((s) => s.link)) return null;
+    const rank = hits.length > 1 ? this.stackRank() : new Map<string, number>();
+    const top = hits.sort((a, b) => (rank.get(`shape:${a.id}`) ?? 0) - (rank.get(`shape:${b.id}`) ?? 0)).pop();
+    if (!top?.link) return null;
     const r = { x1: x + Math.min(top.x1, top.x2) * k, y1: y + Math.min(top.y1, top.y2) * k, x2: x + Math.max(top.x1, top.x2) * k, y2: y + Math.max(top.y1, top.y2) * k };
     return { link: top.link!, ...(top.zoom ? { zoom: top.zoom } : {}), rect: r };
   }
+
+  /** The shapes showing whose box takes in a point (in points on the slide). */
+  private shapesAt(p: Vec, done: number, fired?: Map<string, { done: number; t: number }>): Shape[] {
+    return [...this.doc.shapes.values()].filter((s) => !s.hidden && this.showing(done, 'shapes', s.id, fired) && p.x >= Math.min(s.x1, s.x2) && p.x <= Math.max(s.x1, s.x2) && p.y >= Math.min(s.y1, s.y2) && p.y <= Math.max(s.y1, s.y2));
+  }
+
+  /** Each shape's and text box's place in the drawing order, back (0) to front, keyed `shape:<id>` and `caption:<id>` (worked out once for each version of the slide). */
+  private stackRank(): Map<string, number> {
+    if (this.ranks?.version === this.doc.version) return this.ranks.rank;
+    const out = new Map<string, number>();
+    stackItems(this.doc).forEach((it, i) => { if (it.kind === 'shape' || it.kind === 'caption') out.set(`${it.kind}:${it.ids[0]}`, i); });
+    this.ranks = { version: this.doc.version, rank: out };
+    return out;
+  }
+  private ranks?: { version: number; rank: Map<string, number> };
 
   /** The link in the slide's text at a point on the canvas (CSS pixels), if any. */
   linkAt(px: number, py: number, done = 0, fired?: Map<string, { done: number; t: number }>): string | null {
@@ -425,7 +454,14 @@ export class SlideFrames {
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       if (!this.showing(done, 'captions', c.id, fired, this.paraAt(lay, q.y - c.y))) continue;
       const span = linkAtPoint(lay, c.runs, q.x - c.x, q.y - c.y);
-      if (span) return span.link;
+      if (!span) continue;
+      // (not when a picture, table or filled shape is drawn over the text there)
+      const over = this.shapesAt(p, done, fired).filter((s) => covers(s, p));
+      if (over.length) {
+        const rank = this.stackRank(), mine = rank.get(`caption:${c.id}`) ?? 0;
+        if (over.some((s) => (rank.get(`shape:${s.id}`) ?? 0) > mine)) continue;
+      }
+      return span.link;
     }
     return null;
   }
@@ -982,13 +1018,31 @@ export class Player {
   set cover(f: (() => void) | null) {
     this.coverWith = f;
     this.hideMedia(!!f);
+    if (!f) this.dropBehind();
   }
 
   /** The show stops: everything moving, and every sound, stops with it. */
   stop(): void {
     this.halt(false);
+    this.dropBehind();
     for (const v of this.carried) this.drop(v);
     this.carried = [];
+    // (the files' blob: URLs, kept while the show ran, are let go now)
+    for (const u of this.urls.values()) u.done();
+    this.urls.clear();
+  }
+
+  /**
+   * Each video or sound's file as a URL to play it from: a file kept in the drawing as a data: URL
+   * plays from a blob: URL (see playableUrl), made once while it plays, which a sound playing across
+   * slides goes on using; each is let go when nothing plays it any more (see videos), and all when
+   * the show stops.
+   */
+  private urls = new Map<string, { url: string; done: () => void }>();
+  private playable(src: string): string {
+    let u = this.urls.get(src);
+    if (!u) { u = playableUrl(src); this.urls.set(src, u); }
+    return u.url;
   }
 
   /**
@@ -1029,7 +1083,7 @@ export class Player {
    * part of its file between its trims, at its volume, faded in and out, round and round unless
    * it plays once.
    */
-  private videos(on: boolean, carry = false): void {
+  private videos(on: boolean, carry = false, release = true): void {
     const host = this.canvas.parentElement;
     const spots = on && host ? [...this.current.videoSpots(this.done, this.idleFired()), ...this.current.hiddenSpots].filter((x) => !(this.noNarration && x.media.narration)) : [];
     const keep = new Set(spots.map((s) => s.id));
@@ -1042,6 +1096,11 @@ export class Player {
     }
     // a sound carried over that has finished is let go
     this.carried = this.carried.filter((v) => { if (!v.el.paused) return true; this.drop(v); return false; });
+    // and the blob: URLs of files nothing plays now, nor will on this slide (a big video's copy is
+    // not kept for the whole show: shown again, it is made again)
+    const using = new Set([...this.vids.values(), ...this.carried].map((v) => v.media.src).concat(spots.map((x) => x.media.src)));
+    // (not during a camera move on the slide: its videos are hidden while it flies, then shown again)
+    if (release) for (const [src, u] of this.urls) if (!using.has(src)) { u.done(); this.urls.delete(src); }
     if (!host || !spots.length) return;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     for (const s of spots) {
@@ -1057,7 +1116,8 @@ export class Player {
         if (el instanceof HTMLVideoElement) el.playsInline = true;
         el.muted = this.quiet || !!m.mute;
         el.preload = 'auto';
-        el.src = m.src;
+        // (a file kept in the drawing as a data: URL plays from a blob: URL: see playable)
+        el.src = this.playable(m.src);
         el.style.position = 'absolute';
         el.style.pointerEvents = 'none';
         el.style.objectFit = 'fill';
@@ -1670,6 +1730,8 @@ export class Player {
 
   /** The first slide of the show. */
   get first(): number { return this.order ? this.order[0] ?? 0 : this.deck.firstShown(); }
+  /** The last place in a custom show's order (End goes there), or undefined with no order. */
+  get lastPos(): number | undefined { return this.order?.length ? this.order.length - 1 : undefined; }
   /** The last slide of the show. */
   get last(): number { return this.order ? this.order[this.order.length - 1] ?? 0 : Math.max(0, this.deck.shownBefore(this.deck.slides.length)); }
 
@@ -1848,10 +1910,38 @@ export class Player {
     this.raf = requestAnimationFrame(tick);
   }
 
+  /** Where the slide is painted while a black or white screen covers the show (it goes on behind it). */
+  private behind: HTMLCanvasElement | null = null;
+
+  /** Lets the canvas painted behind the screen go (its memory too) once nothing moves under it. */
+  private dropBehind(): void {
+    if (!this.behind) return;
+    this.behind.width = 0;
+    this.behind.height = 0;
+    this.behind = null;
+  }
+
   paint(): void {
-    if (this.coverWith) { this.coverWith(); return; }
+    const cover = this.coverWith;
+    if (cover) {
+      // the show goes on behind the screen: a transition or animation under way is played into a
+      // canvas of its own, so it ends (and the loop stops) as it would, and then the screen is painted
+      if (!this.moving) { this.dropBehind(); cover(); return; }
+      const b = (this.behind ??= document.createElement('canvas'));
+      if (b.width !== this.canvas.width || b.height !== this.canvas.height) { b.width = this.canvas.width; b.height = this.canvas.height; }
+      const bctx = b.getContext('2d');
+      if (bctx) this.paintOn(bctx);
+      // (the move ended there: its canvas goes)
+      if (!this.moving) this.dropBehind();
+      cover();
+      return;
+    }
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
+    this.paintOn(ctx);
+  }
+
+  private paintOn(ctx: CanvasRenderingContext2D): void {
     const now = performance.now();
     const m = this.moving;
     if (m?.kind === 'transition') {
@@ -1890,7 +1980,7 @@ export class Player {
         this.idle();
         return;
       }
-      this.videos(false);
+      this.videos(false, false, false);
       this.drawNow(ctx, -1, this.firedAt(now));
       return;
     }
@@ -1921,7 +2011,7 @@ export class Player {
         this.idle();
         return;
       }
-      this.videos(false);
+      this.videos(false, false, false);
       // (the view's glide eases in and out the same both ways, so time simply runs backwards)
       this.drawNow(ctx, m.len * (1 - f), this.firedAt(now));
       return;

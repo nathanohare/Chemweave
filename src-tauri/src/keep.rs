@@ -61,26 +61,47 @@ pub fn keep_put(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Resu
 #[tauri::command]
 pub fn keep_get(app: tauri::AppHandle, key: String) -> Result<tauri::ipc::Response, String> {
     let path = key_path(&app, &key)?;
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("Could not read {key}: {e}"))
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| read_error(&key, &e))
 }
 
-/// What a folder of kept copies holds (nothing when it isn't there).
+/// Why a kept copy couldn't be read: one that isn't there starts with "not kept: " (the app's store
+/// reads that as nothing kept, and any other failure as a copy there that couldn't be read).
+fn read_error(key: &str, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound { format!("not kept: {key}") } else { format!("Could not read {key}: {e}") }
+}
+
+/// What a folder of kept copies holds (nothing when it isn't there). Any other failure to read it
+/// (no permission, a network folder gone) is an error, never an empty list: the app deletes kept
+/// copies only when a folder lists none, so a folder it couldn't read must not look empty.
 #[tauri::command]
 pub fn keep_list(app: tauri::AppHandle, key: String) -> Result<Vec<serde_json::Value>, String> {
     let path = key_path(&app, &key)?;
-    let Ok(entries) = std::fs::read_dir(&path) else { return Ok(vec![]) };
-    Ok(entries
-        .flatten()
-        .filter_map(|e| {
-            let meta = e.metadata().ok()?;
-            Some(serde_json::json!({
-                "name": e.file_name().to_string_lossy(),
-                "size": meta.len(),
-                "modified": modified_ms(&meta),
-                "folder": meta.is_dir(),
-            }))
-        })
-        .collect())
+    list_kept(&path).map_err(|e| format!("Could not list {key}: {e}"))
+}
+
+/// The entries of `path` (nothing when it isn't there); an entry gone while it is listed is left out.
+fn list_kept(path: &std::path::Path) -> std::io::Result<Vec<serde_json::Value>> {
+    let entries = match std::fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(e),
+    };
+    let mut out = Vec::new();
+    for e in entries {
+        let e = e?;
+        let meta = match e.metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err),
+        };
+        out.push(serde_json::json!({
+            "name": e.file_name().to_string_lossy(),
+            "size": meta.len(),
+            "modified": modified_ms(&meta),
+            "folder": meta.is_dir(),
+        }));
+    }
+    Ok(out)
 }
 
 /// Delete a kept copy, or a folder of them.
@@ -189,6 +210,16 @@ fn read_text(p: &Path) -> String {
     std::fs::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
 }
 
+/// Whether a lock file read as `read` names no one, so it may be debris. A file that can't be
+/// read (no permission, another program holding it open on Windows) may well be someone's lock:
+/// it counts as naming its holder, so it is never removed. Only a file that is gone names no one.
+fn names_no_one(read: std::io::Result<Vec<u8>>) -> bool {
+    match read {
+        Ok(b) => !names_a_holder(&String::from_utf8_lossy(&b)),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 /// `debris_after`: how old a lock file that names no one must be to be replaced.
 ///
 /// Replacing debris must not delete a lock someone else has just made: two openers that both
@@ -242,7 +273,7 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
         Ok(f) => write(f),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
             // a lock file that names no one and has sat there a while is debris
-            let debris = || !names_a_holder(&read_text(p)) && older_than(p, debris_after);
+            let debris = || names_no_one(std::fs::read(p)) && older_than(p, debris_after);
             if !debris() {
                 return held();
             }
@@ -270,24 +301,106 @@ fn new_lock_file_after(p: &Path, contents: &str, debris_after: std::time::Durati
     }
 }
 
-/// Take a lock file away when the file is closed.
+/// Take a lock file away when the file is closed. With `session`, only a lock that this app's
+/// session wrote is taken: a lock file swapped in meanwhile (a sync tool bringing a colleague's
+/// lock) stays, as does one that can't be read.
 #[tauri::command]
-pub fn remove_lock_file(path: String) -> Result<(), String> {
+pub fn remove_lock_file(path: String, session: Option<String>) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !is_lock_file(&p) {
         return Err(format!("not a lock file: {path}"));
     }
-    match std::fs::remove_file(&p) {
+    remove_own_lock(&p, session.as_deref())
+}
+
+/// The session a lock file of this app names (the text after "chem-illustrator:" in its fifth
+/// field, as src/keep/shared.ts parseLock reads it), or None for anyone else's lock.
+fn lock_session(text: &str) -> Option<&str> {
+    let is_space = |c: char| c.is_whitespace() || c == '\u{feff}';
+    let t = text.trim_end_matches(is_space);
+    let t = t.strip_suffix(';').unwrap_or(t);
+    let mut f = t.splitn(5, ',');
+    for _ in 0..4 {
+        f.next()?;
+    }
+    f.next()?.trim_matches(is_space).strip_prefix("chem-illustrator:")
+}
+
+fn remove_own_lock(p: &Path, session: Option<&str>) -> Result<(), String> {
+    if let Some(s) = session {
+        match std::fs::read_to_string(p) {
+            Ok(text) if lock_session(&text) == Some(s) => {}
+            Ok(_) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("Could not read {}: {e}", p.display())),
+        }
+    }
+    match std::fs::remove_file(p) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Could not delete {path}: {e}")),
+        Err(e) => Err(format!("Could not delete {}: {e}", p.display())),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_lock_file, names_a_holder, new_lock_file, new_lock_file_after};
+    use super::{is_lock_file, list_kept, lock_session, read_error, names_a_holder, names_no_one, new_lock_file, new_lock_file_after, remove_own_lock};
     use std::path::Path;
+
+    #[test]
+    fn a_copy_not_there_is_told_from_one_that_could_not_be_read() {
+        use std::io::{Error, ErrorKind};
+        // (src/keep/store.ts reads the first as nothing kept, the second as a failure)
+        assert_eq!(read_error("versions/a/index.json", &Error::from(ErrorKind::NotFound)), "not kept: versions/a/index.json");
+        assert!(read_error("versions/a/index.json", &Error::from(ErrorKind::PermissionDenied)).starts_with("Could not read versions/a/index.json: "));
+    }
+
+    #[test]
+    fn a_kept_folder_that_cannot_be_read_is_an_error_not_empty() {
+        let dir = std::env::temp_dir().join(format!("ci-keep-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // not there: nothing in it
+        assert!(list_kept(&dir).unwrap().is_empty());
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.cdxml"), b"x").unwrap();
+        let mut names: Vec<String> = list_kept(&dir).unwrap().iter().map(|v| v["name"].as_str().unwrap().to_string()).collect();
+        names.sort();
+        assert_eq!(names, vec!["a.cdxml", "sub"]);
+        // a file where the folder should be can't be listed: an error, not an empty folder
+        // (Unix says so; Windows reports such a path as not found)
+        #[cfg(unix)]
+        assert!(list_kept(&dir.join("a.cdxml")).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lock_is_removed_only_by_the_session_that_wrote_it() {
+        let dir = std::env::temp_dir().join(format!("ci-lock-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lock = dir.join(".~lock.Scheme 3.cdxml#");
+        assert_eq!(lock_session("Researcher,Researcher,Example Lab,30.11.2026 10:00,chem-illustrator:s1;\n"), Some("s1"));
+        assert_eq!(lock_session("Researcher,Researcher,Example Lab,30.11.2026 10:00,file:///x;"), None);
+        assert_eq!(lock_session("a,b;"), None);
+        // a colleague's lock swapped in by a sync tool stays, as does a LibreOffice one
+        let theirs = "Other,Other,Other Lab,30.11.2026 10:00,chem-illustrator:s2;";
+        std::fs::write(&lock, theirs).unwrap();
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), theirs);
+        std::fs::write(&lock, "Other,Other,Other Lab,30.11.2026 10:00,file:///x;").unwrap();
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        assert!(lock.exists());
+        // this session's own goes
+        std::fs::write(&lock, "Researcher,Researcher,Example Lab,30.11.2026 10:00,chem-illustrator:s1;").unwrap();
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        assert!(!lock.exists());
+        // gone already: nothing to do; no session given: removed as before
+        remove_own_lock(&lock, Some("s1")).unwrap();
+        std::fs::write(&lock, theirs).unwrap();
+        remove_own_lock(&lock, None).unwrap();
+        assert!(!lock.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_second_opener_does_not_take_the_lock() {
@@ -330,6 +443,18 @@ mod tests {
         assert_eq!(e, format!("held:{mine}"));
         assert_eq!(std::fs::read_to_string(&lock).unwrap(), mine);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_lock_file_that_cannot_be_read_is_held_not_debris() {
+        use std::io::{Error, ErrorKind};
+        // (a read error such as no permission says nothing of who holds it: never removed)
+        assert!(!names_no_one(Err(Error::from(ErrorKind::PermissionDenied))));
+        assert!(!names_no_one(Err(Error::other("sharing violation"))));
+        // (a file gone since names no one; empty or holder-less text is debris as before)
+        assert!(names_no_one(Err(Error::from(ErrorKind::NotFound))));
+        assert!(names_no_one(Ok(Vec::new())));
+        assert!(!names_no_one(Ok(b"Researcher,Researcher,Example Lab,30.11.2026 10:00,x;".to_vec())));
     }
 
     // The same cases are in tests/native-fixes-xtb-lock.test.ts, against parseLock.

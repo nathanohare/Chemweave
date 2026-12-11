@@ -6,12 +6,13 @@
 // there fixes the map too.
 
 import type { Doc } from '../model';
-import { kindOf, rootedKey, samePairing, type AtomKind } from './kind';
+import { kindIn, rootedKey, samePairing, type AtomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
 import { planOf, configOf } from './clip';
 import { sceneOf } from './scene';
+import { atomNumbers } from './numbers';
 import { resolve } from './mapping';
 import { matchBonds, type NodeMap } from './match';
 import type { MScene } from './scene';
@@ -42,6 +43,7 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
   const out: AtomMap = { numbers: new Map(), made: [], broken: [], steps: 0, unmatched: 0, errors: [] };
   const arrows = opts.arrow !== undefined ? [opts.arrow] : schemeOrder(doc, m);
   let next = 1;
+  let shown: Map<number, string> | undefined;
   /** Map numbers already in use, when mapping one step (its starting materials keep theirs). */
   let inUse: Set<number> | null = null;
   /** That step's products. */
@@ -53,7 +55,9 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
     const start = plan.groups.slice(0, k + 1).flat();
     const end = plan.groups.slice(k + 1).flat();
     if (!start.length || !end.length) continue;
-    const A = sceneOf(doc, start, r), B = sceneOf(doc, end, r);
+    // (with the atom numbers shown, so a message about a saved pairing names atoms by them)
+    const nums = shown ??= atomNumbers(doc);
+    const A = sceneOf(doc, start, r, nums), B = sceneOf(doc, end, r, nums);
     let cfg = configOf(doc.arrows.get(arrow)?.morph, A, B);
     let hint: NodeMap;
     try {
@@ -62,10 +66,24 @@ export function mapAtoms(doc: Doc, r: Renderer, opts: { arrow?: number; measure?
       // my pairs' the pairing is just those pairs, checked as on a small step)
       hint = A.nodes.size * B.nodes.size > HINT_LIMIT && !(cfg.exact && cfg.pairs) ? handPairs(A, B, cfg.pairs) : resolve(cfg, A, B).nmap;
     } catch (e) {
-      // pairs saved in Animate Reaction that no longer fit: map without them
       out.errors.push((e as Error).message);
-      cfg = {};
-      hint = resolve({}, A, B).nmap;
+      // pairs saved in Animate Reaction that no longer fit: the ones that still fit are kept (with
+      // 'Use only my pairs' still on), and the rest is the matcher's to find; on a big step the
+      // animation's pairing is not worked out either, bounded as for any big step
+      const fit = handPairs(A, B, cfg.pairs);
+      const exact = !!cfg.exact && fit.size > 0;
+      const { pairs: _p, exact: _e, ...rest } = cfg;
+      cfg = { ...rest, ...(fit.size ? { pairs: [...fit] } : {}), ...(exact ? { exact } : {}) };
+      if (A.nodes.size * B.nodes.size > HINT_LIMIT && !exact) hint = fit;
+      else {
+        try {
+          hint = resolve(cfg, A, B).nmap;
+        } catch {
+          // (still refused: only the pairs that fit, with 'Use only my pairs' as it was)
+          cfg = { ...(fit.size ? { pairs: [...fit] } : {}), ...(exact ? { exact } : {}) };
+          hint = exact ? fit : resolve(cfg, A, B).nmap;
+        }
+      }
     }
     out.steps++;
     const nmap = cfg.exact && cfg.pairs ? sameElement(doc, hint) : chemMap(doc, A, B, hint, new Map(cfg.pairs ?? []));
@@ -122,7 +140,7 @@ const HINT_LIMIT = 50 * 50;
 /**
  * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an
  * oxygen), or for a label that stands for a group (R, Ph, Boc) the group, so it is not taken for the
- * carbon it is stored as, nor for another group, however it is written (see kindOf).
+ * carbon it is stored as, nor for another group, however it is written (see kindOf in kind.ts).
  */
 type Kind = string | undefined;
 const kindsOf = (doc: Doc) => {
@@ -130,7 +148,7 @@ const kindsOf = (doc: Doc) => {
   return (k: string): AtomKind | undefined => {
     if (seen.has(k)) return seen.get(k);
     const a = doc.atoms.get(Number(k));
-    const kind = a ? kindOf(a) : undefined;
+    const kind = a ? kindIn(doc, a) : undefined;
     seen.set(k, kind);
     return kind;
   };
@@ -150,7 +168,30 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   const info = kindsOf(doc);
   /** The key atoms are grouped by (a plain atom with the labels written with it). */
   const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
-  const same = (x: string, y: string) => samePairing(info(x), info(y));
+  /**
+   * 2 for two group labels written with the same atom their bonds meet, one with more than carbon
+   * and hydrogen, that are an acid or alcohol and its ester or ether (CO2H and CO2Me, CH2OH and
+   * CH2OAc): the same up to their first atoms other than carbon, and one of them no more than that
+   * (see AtomKind.core). They pair as that atom would, rather than each with a plain carbon on the
+   * other side (the chain turned end to end). Two esters (CO2Me and CO2Et), or OMe and OAc, are
+   * other groups, as before.
+   */
+  // (only for a label with more of its kind on its own side than on the other, and a partner with
+  // more on its: an unchanged HO2C–CH2–CO2Me keeps each label with its own, never acid with ester)
+  const tally = (sc: MScene) => {
+    const n = new Map<string, number>();
+    for (const k of sc.nodes.keys()) { const key = info(k)?.key; if (key) n.set(key, (n.get(key) ?? 0) + 1); }
+    return n;
+  };
+  const countA = tally(A), countB = tally(B);
+  const spare = (key: string, own: Map<string, number>, other: Map<string, number>) => (own.get(key) ?? 0) > (other.get(key) ?? 0);
+  const twin = (x: string, y: string) => {
+    const p = info(x), q = info(y);
+    if (!p?.attach || !q?.attach || p.key === q.key || !p.key.startsWith('group:') || !q.key.startsWith('group:')) return 0;
+    if (!spare(p.key, countA, countB) || !spare(q.key, countB, countA)) return 0;
+    return p.attach === q.attach && !!p.written && !!q.written && (!!p.main || !!q.main) && p.core === q.core && !!p.bare !== !!q.bare ? 2 : 0;
+  };
+  const same = (x: string, y: string) => samePairing(info(x), info(y)) || twin(x, y) > 0;
   // Exact group matches and matches through a plain atom use separate buckets.
   // For a non-group kind, the exact key also determines its main ?? key value.
   const bucket = (atoms: Iterable<string>, includeSkeleton = false) => {
@@ -184,6 +225,11 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     for (const key of keys) {
       const list = by.get(key);
       if (list) lists.push(list);
+    }
+    // (an acid's ester or an alcohol's ether, see twin: kept under the atom its bonds meet; from either side)
+    if (i.key.startsWith('group:') && i.attach) {
+      const other = by.get(`g:${i.attach}`)?.filter((y) => (A.nodes.has(x) ? twin(x, y) : twin(y, x)) > 0);
+      if (other?.length) lists.push(other);
     }
     return lists;
   };
@@ -232,22 +278,28 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   };
 
   /** Pair along the bonds out from the pairs already made, as far as it goes. */
-  const grow = (m: NodeMap, used: Set<string>) => {
-    const queue = [...m];
+  const grow = (m: NodeMap, used: Set<string>, from: [string, string][] = [...m], added?: [string, string][]) => {
+    const queue = from.slice();
     for (let q = 0; q < queue.length; q++) {
       const [a, b] = queue[q];
       for (const y of B.nbr.get(b) ?? []) {
         if (used.has(y)) continue;
         let best: string | null = null, bestScore = -1;
+        // (an acid or ester twin only where no label exactly like y is left beside a: an unchanged
+        // ester stays with its ester even when the step as a whole has an acid to spare)
+        const exactLeft = (A.nbr.get(a) ?? []).some((x) => !m.has(x) && exact(x, y) > 0 && !!info(x)?.key.startsWith('group:'));
         for (const x of A.nbr.get(a) ?? []) {
           if (m.has(x) || !same(x, y)) continue;
-          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y);
+          const tw = twin(x, y);
+          if (tw && exactLeft) continue;
+          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;
         m.set(best, y);
         used.add(y);
         queue.push([best, y]);
+        added?.push([best, y]);
       }
     }
   };
@@ -264,10 +316,9 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     return n;
   };
 
-  let m: NodeMap = sameElement(doc, forced);
-  let used = new Set(m.values());
+  const m: NodeMap = sameElement(doc, forced);
+  const used = new Set(m.values());
   grow(m, used);
-  const empty: string[] = [];
   /** The most bonds a starting material's pairing can keep: every one, with its order. */
   const allKept = (atoms: string[]) => {
     let n = 0;
@@ -291,10 +342,12 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // N or O rather than every carbon) and those the animation paired, to keep this quick. Rarest
       // among the kinds the products still have, so a lone Cl that leaves doesn't leave no seed
       const count = new Map<Kind, number>();
-      // (a kind with a partner on the other side: a Ph label with none there seeds nothing)
-      const partner = new Map<Kind, boolean>();
+      // (a kind with a partner on the other side: a Ph label with none there seeds nothing; kept by
+      // the atom's exact kind, which decides its buckets, so a CO2Me label with no partner doesn't
+      // stand for a plain carbon that has one)
+      const partner = new Map<string, boolean>();
       const has = (x: string) => {
-        const k = z(x);
+        const k = info(x)?.key ?? '';
         if (!partner.has(k)) partner.set(k, bucketsFor(byKindB, x).some((list) => list.some((y) => !used.has(y))));
         return partner.get(k)!;
       };
@@ -307,12 +360,14 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // likeliest first (the animation's pair, then atoms most alike), as many as time allows
       let tries: [string, string][] = [];
       for (const x of seeds) {
-        const [first = empty, second = empty] = bucketsFor(byKindB, x);
-        let i = 0, j = 0;
-        // Merge the disjoint buckets to keep the original drawing order.
-        while (i < first.length || j < second.length) {
-          const y = j === second.length || (i < first.length && orderB.get(first[i])! < orderB.get(second[j])!)
-            ? first[i++] : second[j++];
+        // Merge the disjoint buckets (each in drawing order) to keep the original drawing order.
+        const lists = bucketsFor(byKindB, x);
+        const at = lists.map(() => 0);
+        for (;;) {
+          let k = -1;
+          for (let l = 0; l < lists.length; l++) if (at[l] < lists[l].length && (k < 0 || orderB.get(lists[l][at[l]])! < orderB.get(lists[k][at[k]])!)) k = l;
+          if (k < 0) break;
+          const y = lists[k][at[k]++];
           if (!used.has(y)) tries.push([x, y]);
         }
       }
@@ -323,27 +378,35 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         tries = tries.map((t, i) => ({ t, r: rank(t), i })).sort((p, q) => q.r - p.r || p.i - q.i).slice(0, budget).map((o) => o.t);
       }
       const before = keeps(m, frag), most = allKept(frag);
-      let best: { m: NodeMap; used: Set<string>; score: number; kept: number } | null = null;
+      let best: { pairs: [string, string][]; score: number; kept: number } | null = null;
+      // Each try is laid on the pairing so far and taken off again, keeping only the pairs it adds:
+      // the pairing so far has already grown as far as it goes, so only the new seed's pairs can grow
+      // (copying the whole pairing for every try made a step of many small structures slow).
+      const tm = m;
       for (const [x, y] of tries) {
-        const tm: NodeMap = new Map(m), tu = new Set(used);
+        const added: [string, string][] = [[x, y]];
         tm.set(x, y);
-        tu.add(y);
-        grow(tm, tu);
+        used.add(y);
+        grow(tm, used, [[x, y]], added);
         let agree = 0, like = 0;
         for (const k of frag) {
           if (!tm.has(k)) continue;
           if (hint.get(k) === tm.get(k)) agree++;
-          like += alike(k, tm.get(k)!) + exact(k, tm.get(k)!) + near(k, tm.get(k)!);
+          like += alike(k, tm.get(k)!) + exact(k, tm.get(k)!) + near(k, tm.get(k)!) + twin(k, tm.get(k)!);
         }
         // most bonds kept, then atoms most like their partners (a methyl to a methyl, not to a ring carbon)
         const kept = keeps(tm, frag);
         const score = kept * 1000 + like * 10 + frag.filter((k) => tm.has(k)).length * 5 + agree;
-        if (!best || score > best.score) best = { m: tm, used: tu, score, kept };
+        if (!best || score > best.score) best = { pairs: added, score, kept };
+        for (const [a, b] of added) { tm.delete(a); used.delete(b); }
         // (cut short, a structure laid on with every bond kept: nothing better to find)
         if (pruned && kept === most) break;
       }
       if (best && round === 0 && !late && best.kept === 0 && frag.length > 1) { queue.push({ frag, late: true }); continue; }
-      if (best && (round === 0 || best.kept > before)) { m = best.m; used = best.used; more = true; }
+      if (best && (round === 0 || best.kept > before)) {
+        for (const [a, b] of best.pairs) { m.set(a, b); used.add(b); }
+        more = true;
+      }
     }
   }
   // Then a group label beside a pair already made, with the atom it is bonded through drawn out

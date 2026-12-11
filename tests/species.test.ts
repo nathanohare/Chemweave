@@ -161,6 +161,44 @@ describe('reading a text box', () => {
       expect(speciesFormula(readSpecies(t)!), t).toBe(f);
     }
   });
+  it('reads a neutral ligand written in a metal formula with all its hydrogens', () => {
+    // [1,2-bis(diphenylphosphino)ethane]dichloropalladium(II) is C26H24Cl2P2Pd and
+    // dichloro(ethylenediamine)platinum(II) is C2H8Cl2N2Pt (PubChem); the ligand gives the metal a
+    // lone pair, so it keeps every H it has as a free molecule (Crabtree, The Organometallic
+    // Chemistry of the Transition Metals, 6th ed., sec. 2.2)
+    for (const [t, f] of [['PdCl2(dppe)', 'C26H24Cl2P2Pd'], ['PtCl2(en)', 'C2H8Cl2N2Pt']] as const) {
+      const sp = readSpecies(t);
+      expect(sp && speciesFormula(sp), t).toBe(f);
+    }
+  });
+  it('reads a phosphine written atom by atom, or one in two parts, in a metal formula with all its hydrogens', () => {
+    // chloro(triphenylphosphine)gold(I) is C18H15AuClP, [1,1'-bis(diphenylphosphino)ferrocene]-
+    // dichloropalladium(II) C34H28Cl2FeP2Pd (PubChem); dppf is C34H28FeP2 and 1,5-cyclooctadiene
+    // C8H12, so Pd(dppf)(cod) is C42H40FeP2Pd (Crabtree, The Organometallic Chemistry of the
+    // Transition Metals, 6th ed., sec. 2.2: a neutral ligand keeps the H it has as a free molecule)
+    for (const [t, f] of [['AuCl(PPh3)', 'C18H15AuClP'], ['PdCl2(dppf)', 'C34H28Cl2FeP2Pd'], ['Pd(dppf)(cod)', 'C42H40FeP2Pd']] as const) {
+      const sp = readSpecies(t);
+      expect(sp && speciesFormula(sp), t).toBe(f);
+    }
+  });
+  it('a neutral ligand in a metal formula gives its lone pair without taking a bond the engine refuses', () => {
+    // chloro(1,5-cyclooctadiene)rhodium is C8H12ClRh, half of [RhCl(cod)]2, C16H24Cl2Rh2 (PubChem);
+    // a neutral carbon has at most four bonds and a neutral nitrogen three (IUPAC Gold Book,
+    // "valence"), counting its hydrogens, so the en's N and the cod's carbon keep to that
+    for (const [t, f] of [['RhCl(cod)', 'C8H12ClRh'], ['PtCl2(en)', 'C2H8Cl2N2Pt']] as const) {
+      const sp = readSpecies(t)!;
+      expect(sp && speciesFormula(sp), t).toBe(f);
+      const g = sp.graph;
+      g.atoms.forEach((a, i) => {
+        if ((a.z !== 6 && a.z !== 7) || a.charge) return;
+        const bonds = g.bonds.filter((b) => b.a === i || b.b === i).reduce((s, b) => s + (b.order === 1.5 ? 1.5 : b.order), 0);
+        expect(bonds + (a.hCount ?? 0), `${t} atom ${i}`).toBeLessThanOrEqual(a.z === 6 ? 4 : 3);
+      });
+      const mol = RDKit.get_mol(speciesSmiles(sp));
+      expect(mol?.is_valid?.() ?? !!mol, t).toBe(true);
+      mol?.delete();
+    }
+  });
   it('reads simple formulas whose bonds are worked out from the hydrogens', () => {
     for (const [t, smi] of [['CH2CH2', 'C=C'], ['HCCH', 'C#C'], ['C2H4', 'C=C'], ['C2H2', 'C#C'], ['CH2CHCH3', 'C=CC'], ['CH3NO2', 'C[N+](=O)[O-]'],
       ['PhNO2', 'O=[N+]([O-])c1ccccc1'], ['OEt2', 'CCOCC'], ['PBu3', 'CCCCP(CCCC)CCCC']] as const) {

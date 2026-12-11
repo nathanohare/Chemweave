@@ -3,17 +3,25 @@
 // labels, so its formula and mass can be worked out.
 
 import { Doc } from '../model';
-import { isGenericLabel } from './labels';
+import { isGenericLabel, tokenize } from './labels';
 import { toMolfile, type MolExport } from './molfile';
+import { hasWildcard } from './formula';
 import type { TextRun } from '../model';
 
-/** The R groups of a structure, in a sensible order (R1, R2… then R, X…), with their atoms. */
-export function rGroupsOf(doc: Doc, atomIds: Iterable<number>): { label: string; atoms: number[] }[] {
+/**
+ * The R groups of a structure, in a sensible order (R1, R2… then R, X…), with their atoms. With
+ * `inLabels`, for the R-Group Table, also those written inside a longer label (the R of OR).
+ */
+export function rGroupsOf(doc: Doc, atomIds: Iterable<number>, inLabels = false): { label: string; atoms: number[] }[] {
   const by = new Map<string, number[]>();
   for (const id of atomIds) {
     const a = doc.atoms.get(id);
-    if (!a?.label || !isGenericLabel(a.label)) continue;
-    (by.get(a.label) ?? by.set(a.label, []).get(a.label)!).push(id);
+    if (!a?.label || a.multi) continue;
+    const names = isGenericLabel(a.label) ? [a.label] : inLabels && !a.group ? groupTokens(a.label).map((g) => g.name) : [];
+    for (const name of names) {
+      const list = by.get(name) ?? by.set(name, []).get(name)!;
+      if (!list.includes(id)) list.push(id);
+    }
   }
   const key = (l: string) => { const m = /^([A-Za-z]+)(\d*)('*)$/.exec(l); return m ? [m[1] === 'R' ? 0 : 1, m[1], Number(m[2] || 0), m[3].length] as const : [2, l, 0, 0] as const; };
   return [...by.entries()].map(([label, atoms]) => ({ label, atoms })).sort((p, q) => {
@@ -23,25 +31,76 @@ export function rGroupsOf(doc: Doc, atomIds: Iterable<number>): { label: string;
 }
 
 /**
+ * The R groups written inside a longer label, where they are in it and how many times each is
+ * counted: the R of OR, the Ar of OAr, R1 and R2 of NR1R2. NR2 and SiR3 are R counted two and three
+ * times, not the R2 of a numbered set, as the label reader takes them. Only R, Ar, Het and X are
+ * read this way, not the one-letter generics (A, E, L, M…) that are also letters of abbreviations.
+ */
+function groupTokens(label: string): { name: string; at: number; end: number; n: number }[] {
+  const toks = tokenize(label);
+  const out: { name: string; at: number; end: number; n: number }[] = [];
+  toks.forEach((t, k) => {
+    if ((t.kind !== 'generic' && t.kind !== 'nick') || t.at === undefined || !/^(?:R\d*'*|Ar\d*'*|Het\d*'*|X)$/.test(t.text) || !isGenericLabel(t.text)) return;
+    const prev = toks[k - 1];
+    const counted = /^R\d$/.test(t.text) && !t.rNum && prev?.kind === 'el';
+    out.push({ name: counted ? t.text.slice(0, -1) : t.text, at: t.at, end: t.at + t.text.length, n: counted ? Number(t.text.slice(-1)) : 1 });
+  });
+  return out;
+}
+
+/**
+ * The label with each R group written inside it replaced by its typed group (OR, R = Me: OMe;
+ * NR2, R = Et: N(Et)2). A group is put in brackets unless it is one plain token, so that SR with
+ * nBu doesn't read as tin (S(nBu)), nor SR with iPr as silicon; a bare element other than H is
+ * bracketed too, so CR with N is C(N), not cyano.
+ */
+function labelWithGroups(label: string, values: Record<string, string>): string | undefined {
+  let out = '', at = 0, changed = false;
+  for (const g of groupTokens(label)) {
+    const v = Object.prototype.hasOwnProperty.call(values, g.name) ? values[g.name]?.trim() : undefined;
+    if (!v) continue;
+    const toks = tokenize(v);
+    const plain = toks.length === 1 && toks[0].count <= 1 && !toks[0].charge && /^[A-Z][A-Za-z]*$/.test(v);
+    const inBrackets = label[g.at - 1] === '(' && label[g.end] === ')';
+    // (a bare element other than H is bracketed too: CR with N written CN would read as cyano)
+    // (not next to a bond sign, C=R or R=N, which needs the element itself beside it: C=N)
+    const bare = plain && g.n === 1 && (toks[0].kind !== 'el' || v === 'H' || /[=≡#]$/.test(label.slice(0, g.at)) || /^[=≡#]/.test(label.slice(g.end)));
+    out += label.slice(at, g.at) + (inBrackets || bare ? v : `(${v})`) + (g.n > 1 ? String(g.n) : '');
+    at = g.end;
+    changed = true;
+  }
+  return changed ? out + label.slice(at) : undefined;
+}
+
+/**
  * The compound with these groups in place of the R labels, as a molfile. A group is typed the way
  * an atom label is (Me, Ph, OMe, CO2Et, Cl, H…); an empty one leaves the R label as it is.
  */
 export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<string, string>): MolExport {
-  // (a ring's middle, where a metal is bonded, is not an atom)
-  const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi));
+  const ids = new Set([...atomIds].filter((id) => doc.atoms.has(id)));
   const tmp = new Doc();
   tmp.style = doc.style;
-  const map = new Map<number, number>();
   tmp.edit('r', () => {
-    for (const id of ids) {
+    // every atom as drawn (a file's label read by its own rule, a ring's middle where a metal is
+    // bonded), the multicentre points after the atoms they stand for, then the R groups replaced
+    const order = [...ids].sort((p, q) => Number(!!doc.atoms.get(p)!.multi) - Number(!!doc.atoms.get(q)!.multi));
+    for (const id of order) {
       const a = doc.atoms.get(id)!;
-      const v = a.label ? values[a.label]?.trim() : undefined;
-      const extra = { charge: a.charge, isotope: a.isotope, radical: a.radical };
-      let n;
-      if (v === 'H') n = tmp.addAtom(a.x, a.y, 1, extra);
-      else if (v) n = tmp.addAtom(a.x, a.y, 6, { ...extra, label: v });
-      else n = tmp.addAtom(a.x, a.y, a.z, { ...extra, label: a.label, group: a.group });
-      map.set(id, n.id);
+      const { x, y, z, ...rest } = a;
+      const whole = a.label && !a.multi && isGenericLabel(a.label);
+      // (only the table's own groups: a label such as "toString" is no key of the object's prototype)
+      const v = whole && Object.prototype.hasOwnProperty.call(values, a.label!) ? values[a.label!]?.trim() : undefined;
+      // (an R group inside a longer label, the R of OR: the label with the group written in)
+      const inLabel = a.label && !whole && !a.multi && !a.group ? labelWithGroups(a.label, values) : undefined;
+      // (a group typed is read the way an atom label is: none of the R label's file reading, group,
+      // letter marks or raised digits)
+      const typed = { label: null, fileLabel: undefined, hByRule: undefined, group: undefined, cdxInner: undefined, labelMarks: undefined, supDigits: undefined };
+      tmp.addAtom(x, y, v === 'H' ? 1 : v ? 6 : z, {
+        ...rest,
+        ...(a.multi ? { multi: a.multi.filter((m) => ids.has(m)) } : {}),
+        ...(a.ringOf ? { ringOf: a.ringOf.filter((m) => ids.has(m)) } : {}),
+        ...(v === 'H' ? typed : v ? { ...typed, label: v } : inLabel ? { ...typed, label: inLabel } : {}),
+      });
     }
     const seen = new Set<number>();
     for (const id of ids) for (const bid of doc.adj.get(id) ?? []) {
@@ -49,7 +108,8 @@ export function substituted(doc: Doc, atomIds: Iterable<number>, values: Record<
       seen.add(bid);
       const b = doc.bonds.get(bid)!;
       if (!ids.has(b.a1) || !ids.has(b.a2)) continue;
-      tmp.addBond(map.get(b.a1)!, map.get(b.a2)!, b.order, b.display);
+      const { a1, a2, order: o, display, ...rest } = b;
+      tmp.addBond(a1, a2, o, display, rest);
     }
   });
   return toMolfile(tmp, tmp.atoms.keys());
@@ -107,8 +167,22 @@ export function rGroupCells(labels: string[], rows: { number: string; values: st
   return [head, ...body];
 }
 
+/**
+ * Each row's compound as a molfile, for its formula and masses, or null for a row that gets none
+ * (it shows "?"): a row with a group left empty is known without building its molfile; one left
+ * with a label that could be anything (R, Ar, OAr, #366) or that can't be read has no one formula
+ * or mass. A plain attachment point, with no label, is no such group.
+ */
+export function rowMolfiles(doc: Doc, atomIds: readonly number[], labels: readonly string[], rows: readonly { values: readonly string[] }[]): (MolExport | null)[] {
+  return rows.map((r) => {
+    if (!r.values.every((v) => v)) return null;
+    const m = substituted(doc, atomIds, Object.fromEntries(labels.map((l, k) => [l, r.values[k]])));
+    return !m.unknownLabels.length && !m.generic.some(([, l]) => l) ? m : null;
+  });
+}
+
 /** What the chemistry engine returns for one compound (the parts the table uses). */
-type Analyzed = { formula: string; mw: number; exact: number; error?: string } | undefined;
+type Analyzed = { formula: string; mw: number; exact: number; smiles?: string; props?: { unknownAtoms?: boolean }; error?: string } | undefined;
 
 /**
  * Each compound's formula and masses: only the compounds in `ok` (every group given, none left as
@@ -122,7 +196,8 @@ export async function rowMasses<M>(mols: readonly M[], ok: readonly boolean[], a
   const res = await analyze(at.map((i) => mols[i])).catch(() => null);
   at.forEach((i, k) => {
     const x = res?.results[k];
-    if (x && !x.error) out[i] = { formula: x.formula, mw: x.mw, exact: x.exact };
+    // (a compound the engine finds a wildcard atom in, *, has no one formula or mass: "?")
+    if (x && !x.error && !hasWildcard(x)) out[i] = { formula: x.formula, mw: x.mw, exact: x.exact };
   });
   return out;
 }

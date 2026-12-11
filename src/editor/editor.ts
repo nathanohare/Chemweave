@@ -10,6 +10,7 @@ import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } 
 import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
+import { dragPress } from '../ui/drag-press';
 import { followLink, linkTip } from '../ui/links-ui';
 import { keepInSlide, stopAtEdge, SlideFlip, type ScrollContent } from '../ui/scrollbars';
 
@@ -23,7 +24,7 @@ import { angleOfDir, openDirection, orbitalParts, orbitalShapes, putOrbital, sha
 import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoint, fusePlacements, atomPlacements, freePlacement, crowdingOf, placeTemplate, snap15 } from '../chem/templates';
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
-import { bondHapto, centreEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
+import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
 import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
@@ -36,7 +37,7 @@ import { tidyStyle } from '../render/highlight';
 import { ASCENT, blankRoomAt } from '../text/layout';
 import { cellAlign, insertRow, nextCell, partAt, partRuns, setColumnWidth, setPart, spanOf, NOTE_SCALE, type TablePart } from '../table';
 import { slideCellLook, styledRuns, unstyledRuns } from '../deck/table-styles';
-import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees } from '../geom';
+import { Vec, Rect, add, sub, mul, norm, dist, len, dot, distToSegment, rectContains, angleOf, fromAngle, snapAngle, normAngle, perp, DEG, exitParam, lockAxis, turnAbout, turnedCorners, normDegrees, TINY_BOND, typicalLength } from '../geom';
 import { clampMove, inWalls } from '../page-grid';
 
 /** A change to a text box's settings from the ribbon (see Editor.setTextBox). */
@@ -48,6 +49,7 @@ import {
   sproutDir, sprout, bondTo, bondLength, straightenAt, linearDir, atomAt, freeRing, fusedRing, fuseSide, ringOnAtom, ringDir,
   placeRing, ringAtomsAt, ringDoubles, chainPoints, chainFrom, MERGE_FRACTION,
 } from '../chem/chemgeom';
+import { dropSecondLine } from './bond-styles';
 import { keymap, chordOf, parseAction, KeyContext } from './keymap';
 import { sproutGroup, fuseChair, SPROUT_KINDS, SproutKind, nextNumber } from '../chem/sprouts';
 import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
@@ -71,7 +73,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mirrorBend } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -88,11 +90,13 @@ import {
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
-import { frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { withCompoundParts } from './compound-parts';
+export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
-import { tokenize, addNicknames, isBuiltInNickname, labelGraph, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
+import { tokenize, addNicknames, isBuiltInNickname, labelGraph, nameStandsForGroup, labelOverValent, labelPieces, labelLook, styleLabel, CAP, SUB_SCALE } from '../chem/labels';
 import {
   Handle, type HandleId, arrowEllipseFrame, arrowHit, shapeHit, arrowHandles, shapeHandles, textBoxHandles, dragArrowHandle, dragShapeHandle, dragCropHandle, shapeBox, shapeMid, shapeTurn,
   arrowPoints, bracketHalves, type BracketForm, bracketLip, unionRect,
@@ -341,10 +345,16 @@ function isAtomText(text: string): boolean {
 }
 
 const emptySel = (): Selection => ({ atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() });
-/** Captions that can be picked (hidden ones are kept and saved, but not drawn or picked). */
-const visibleCaptions = (doc: Doc): number[] => [...doc.captions.values()].filter((c) => !c.hidden).map((c) => c.id);
+/** Captions that can be picked (hidden ones are kept and saved, but not drawn or picked; nor the text of a hidden or locked figure, figureHeld). */
+const visibleCaptions = (doc: Doc): number[] => { const held = figureHeld(doc).locked.captions; return [...doc.captions.values()].filter((c) => !c.hidden && !c.ole?.hidden && !held.has(c.id)).map((c) => c.id); };
+/** Arrows that can be picked: not hidden in PowerPoint, nor part of a hidden or locked figure (figureHeld). */
+const pickableArrows = (doc: Doc): number[] => { const held = figureHeld(doc).locked.arrows; return [...doc.arrows.values()].filter((r) => !r.ole?.hidden && !held.has(r.id)).map((r) => r.id); };
 /** Shapes that can be picked or moved (not hidden or locked). */
-const pickableShapes = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => !s.hidden && !s.locked).map((s) => s.id);
+const pickableShapes = (doc: Doc): number[] => [...doc.shapes.values()].filter((s) => !s.hidden && !s.ole?.hidden && !s.locked).map((s) => s.id);
+/** Part of a ChemDraw object hidden in PowerPoint's Selection Pane (OleMark): not drawn, so not picked either. */
+const oleHidden = (x: { ole?: { hidden?: boolean } }): boolean => !!x.ole?.hidden;
+/** A bond of a hidden ChemDraw object (its atoms carry the mark). */
+const bondOleHidden = (doc: Doc, b: Bond): boolean => !!doc.atoms.get(b.a1)?.ole?.hidden || !!doc.atoms.get(b.a2)?.ole?.hidden;
 /** How quickly a second click must follow for a double-click (the usual system default). */
 const DOUBLE_CLICK_MS = 500;
 
@@ -570,19 +580,19 @@ export class Editor {
     fixedLength: true,
     /** New bonds point in fixed degree steps, unless Alt is held (Ctrl+E). */
     fixedAngles: true,
-    /** Degree increment when fixedAngles is on (10°, 15° default, or 30°). */
+    /** Degree increment when fixedAngles is on or Shift is held (10°, 15° default, or 30°). */
     snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
-    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit > Settings). */
+    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit ▸ Settings). */
     circledCharges: false,
-    /** A click on something in a group selects the whole group, or just that thing (Edit > Settings). */
+    /** A click on something in a group selects the whole group, or just that thing (Edit ▸ Settings). */
     groupClick: 'group' as 'group' | 'item',
-    /** Selecting part of a group outlines the whole group (Edit > Settings). */
+    /** Selecting part of a group outlines the whole group (Edit ▸ Settings). */
     groupOutline: true,
-    /** Mechanism arrows left running into something by a change find their own way round (Edit > Settings). */
+    /** Mechanism arrows left running into something by a change find their own way round (Edit ▸ Settings). */
     rerouteArrows: true,
-    /** Draw Next Intermediate and Check Arrows are offered (Edit > Settings ▸ Drawing). */
+    /** Draw Next Intermediate and Check Arrows are offered (Edit ▸ Settings). */
     arrowProducts: true,
   };
   /**
@@ -737,10 +747,12 @@ export class Editor {
       repaint: () => this.requestOverlay(),
       say: (msg) => this.say(msg),
       scale: () => this.r.view.scale,
+      locked: () => this.structuresLocked,
     });
     const el = r.overlay;
     // tablets: fingers pan and pinch, a long press opens the menu (before the editor's own listeners)
-    installPenAndTouch({ overlay: el, view: r.view, requestScene: (ts) => this.requestScene(ts), abandonPress: () => this.abandonPress() });
+    // (the renderer's view is read each time: zooming, fitting and the Settings shortcut sandbox put a new view object in its place)
+    installPenAndTouch({ overlay: el, get view() { return r.view; }, requestScene: (ts) => this.requestScene(ts), abandonPress: () => this.abandonPress() });
     el.addEventListener('pointerdown', (e) => this.onDown(e));
     // pressing on the text being typed keeps the keys going to it
     el.addEventListener('mousedown', (e) => { if (this.captionEd?.hit(this.docPoint(e))) e.preventDefault(); });
@@ -755,9 +767,9 @@ export class Editor {
     // a drag the system takes away (a pen gesture, the window losing the pointer) ends where it
     // got to, as if let go; one that hadn't moved is forgotten
     const cancel = (e: PointerEvent) => {
-      if (!this.drag) return;
+      if (!this.drag) { this.relock(); return; }
       if (this.drag.moved) this.onUp(e);
-      else this.drag = null;
+      else { this.drag = null; this.relock(); }
     };
     el.addEventListener('pointercancel', cancel);
     el.addEventListener('lostpointercapture', cancel);
@@ -930,13 +942,35 @@ export class Editor {
 
   /** The link under a point of a caption (not one being typed), if any. */
   captionLinkAt(p: Vec): string | null {
+    // (with objects in an order of their own, a link under a shape or text put in front of it is covered: issue #406's rule)
+    const rank = this.stackRank();
+    let front: Hit | undefined, cover: number | undefined;
     for (const c of this.doc.captions.values()) {
-      if (c.hidden || !c.runs.some((r) => r.link)) continue;
+      if (c.hidden || oleHidden(c) || !c.runs.some((r) => r.link)) continue;
+      if (rank) {
+        // (the hit test a pointer move has just made, kept)
+        if (front === undefined) front = this.hitTest(p);
+        if (front && !(front.kind === 'caption' && front.id === c.id)) continue;
+        // a locked filled shape or picture can't be picked (so the hit test passes over it), but it still covers the link
+        cover ??= this.lockedCoverAt(p, rank);
+        if ((rank.get('c' + c.id) ?? -1) < cover) continue;
+      }
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       const span = linkAtPoint(this.r.captionLayout(c), c.runs, q.x - c.x, q.y - c.y);
       if (span) return span.link;
     }
     return null;
+  }
+
+  /** The place in the drawing order of the frontmost locked filled shape or picture under a point (−1 when none is). */
+  private lockedCoverAt(p: Vec, rank: Map<string, number>): number {
+    let top = -1;
+    for (const s of this.doc.shapes.values()) {
+      if (!s.locked || s.hidden || oleHidden(s) || !(s.kind === 'picture' || s.filled || s.picture)) continue;
+      const k = rank.get('s' + s.id) ?? -1;
+      if (k > top && shapeHit(s, p, 0)) top = k;
+    }
+    return top;
   }
 
   /** Where the link under the pointer goes, as the drawing's tooltip. */
@@ -1017,8 +1051,10 @@ export class Editor {
     const sh = this.structureAt(p);
     if (sh) found.push(sh);
     let room: Hit = null;
+    // (the text and arrows of a hidden or locked figure go with it: clicks pass through them)
+    const held = figureHeld(doc).locked;
     for (const c of doc.captions.values()) {
-      if (c.hidden) continue;
+      if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue;
       const r = c.rot ? this.r.captionFrame(c) : this.r.captionBox(c);
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
       if (q.x >= r.x1 - 1 && q.x <= r.x2 + 1 && q.y >= r.y1 - 1 && q.y <= r.y2 + 1) {
@@ -1027,8 +1063,8 @@ export class Editor {
       }
     }
     const at = this.tol(5);
-    for (const r of doc.arrows.values()) if (arrowHit(r, p, at)) found.push({ kind: 'arrow', id: r.id });
-    for (const s of doc.shapes.values()) if (!s.hidden && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
+    for (const r of doc.arrows.values()) if (!oleHidden(r) && !held.arrows.has(r.id) && arrowHit(r, p, at)) found.push({ kind: 'arrow', id: r.id });
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) found.push({ kind: 'shape', id: s.id });
     const key = (h: NonNullable<Hit>): string => {
       if (h.kind === 'bond') { const b = doc.bonds.get(h.id); return 'a' + (b?.a1 ?? -1); }
       return ({ atom: 'a', caption: 'c', arrow: 'r', shape: 's' } as Record<string, string>)[h.kind] + h.id;
@@ -1048,10 +1084,12 @@ export class Editor {
     const atomR = Math.max(L * 0.28, this.tol(6));
     let best: Atom | null = null;
     let bd = Infinity;
+    // (and the structures of a hidden or locked figure: clicks pass through them, figureHeld)
+    const held = figureHeld(doc).locked.atoms;
     // structures locked (Slides): clicks go through them to the text and shapes
     if (!this.structuresLocked) for (const a of doc.atomsNear(p, Math.max(atomR, L * 2))) {
       // a ring's middle (where a metal's hapto bond ends) is picked through its bond
-      if (a.multi) continue;
+      if (a.multi || oleHidden(a) || held.has(a.id)) continue;
       const d = dist(a, p);
       const k = a.s ?? 1;
       let hit = d <= atomR * k;
@@ -1065,6 +1103,7 @@ export class Editor {
     let bb: Bond | null = null;
     let bbd = bondTol;
     if (!this.structuresLocked) for (const b of doc.bondsNear(p, bondTol)) {
+      if (bondOleHidden(doc, b) || held.has(b.a1) || held.has(b.a2)) continue;
       const a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
       const d = distToSegment(p, a1, a2);
       if (d < bbd) { bbd = d; bb = b; }
@@ -1079,8 +1118,10 @@ export class Editor {
     // a slide placeholder's empty room (all of it, while it shows only its prompt) gives way to a
     // picture or shape put over it
     let room: Hit = null;
+    // (the text of a hidden or locked figure goes with it: clicks pass through it)
+    const held = figureHeld(doc).locked.captions;
     for (const c of doc.captions.values()) {
-      if (c.hidden) continue;
+      if (c.hidden || oleHidden(c) || held.has(c.id)) continue;
       // turned text: the point turned back, against the text's own box
       const r = c.rot ? this.r.captionFrame(c) : this.r.captionBox(c);
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
@@ -1101,13 +1142,14 @@ export class Editor {
   /** The arrow or shape (the one drawn last, on top) under a point. */
   private arrowOrShapeAt(p: Vec): Hit {
     const at = this.tol(5);
+    const held = figureHeld(this.doc).locked.arrows;
     for (const r of this.doc.arrows.values()) {
-      if (arrowHit(r, p, at)) return { kind: 'arrow', id: r.id };
+      if (!oleHidden(r) && !held.has(r.id) && arrowHit(r, p, at)) return { kind: 'arrow', id: r.id };
     }
     const order = shapeOrder([...this.doc.shapes.values()]);
     for (let i = order.length - 1; i >= 0; i--) {
       const s = order[i];
-      if (!s.hidden && !s.locked && shapeHit(s, p, at)) return { kind: 'shape', id: s.id };
+      if (!s.hidden && !oleHidden(s) && !s.locked && shapeHit(s, p, at)) return { kind: 'shape', id: s.id };
     }
     return null;
   }
@@ -1195,7 +1237,7 @@ export class Editor {
    */
   textBoxes(): number[] {
     if (!this.textFirst || this.layoutPreview) return [];
-    const ok = (id: number) => { const c = this.doc.captions.get(id); return !!c && !c.hidden; };
+    const ok = (id: number) => { const c = this.doc.captions.get(id); return !!c && !c.hidden && !oleHidden(c); };
     if (this.captionEd?.isOpen) return this.captionEdId !== null && ok(this.captionEdId) ? [this.captionEdId] : [];
     if (this.tool.kind !== 'select') return [];
     const s = this.sel;
@@ -1221,7 +1263,7 @@ export class Editor {
     if (!this.textFirst || this.tool.kind !== 'select') return null;
     const out = this.tol(5), inside = this.tol(3);
     for (const c of [...this.doc.captions.values()].reverse()) {
-      if (c.hidden) continue;
+      if (c.hidden || oleHidden(c)) continue;
       const f = this.textBoxFrame(c.id)!;
       // (turned text: the point turned back, against the box's own sides)
       const q = c.rot ? turnAbout(p, c, -c.rot) : p;
@@ -1279,7 +1321,19 @@ export class Editor {
   hotspot(): Hit {
     const k = this.keyHot;
     if (k && (k.kind === 'atom' ? this.doc.atoms.has(k.id) : k.kind === 'bond' && this.doc.bonds.has(k.id))) return k;
-    return this.hover;
+    return this.liveHover();
+  }
+
+  /**
+   * What the pointer is over, if it is still there: the hover is set by the last pointer move, and
+   * what it names may since have been deleted (by a key, Undo, or another window).
+   */
+  private liveHover(): Hit {
+    const h = this.hover;
+    if (!h) return null;
+    const there = h.kind === 'atom' ? this.doc.atoms : h.kind === 'bond' ? this.doc.bonds : h.kind === 'caption' ? this.doc.captions
+      : h.kind === 'arrow' ? this.doc.arrows : this.doc.shapes;
+    return there.has(h.id) ? h : null;
   }
 
   /** Put the highlight on an atom or bond from the keyboard (it stays until the mouse points elsewhere). */
@@ -1350,6 +1404,14 @@ export class Editor {
     // (a right-button drag before this press says nothing about the menu this press may open)
     this.rightDragged = false;
     this.commitLabel();
+    // Control-click on a Mac is that system's right-click (dragPress; Ctrl+click elsewhere is a
+    // drawing modifier, as before): no click, drag or ink here, only the menu the contextmenu event
+    // that follows opens; on the text being typed, its spelling and chemistry menu, as a right-click
+    if (e.button === 0 && !dragPress(e)) {
+      const cap = this.captionEd;
+      if (cap && cap.hit(this.docPoint(e)) === 'text') cap.contextMenu(this.docPoint(e), e.clientX, e.clientY);
+      return;
+    }
     // picking a focal point: this click names the atom, bond or ring
     if (this.focalPicking && e.button === 0) { this.pickFocalAt(this.docPoint(e)); return; }
     // Link Steps in Order: this click is the next structure or arrow of the sequence
@@ -1364,10 +1426,9 @@ export class Editor {
     // Alt+click on a locked structure (Slides) edits it this once: the lock lifts for this press
     // and comes back when the button is let go
     if (this.structuresLocked && e.altKey && e.button === 0) {
-      this.structuresLocked = false;
+      this.relockAfter = true;
       const h = this.hitTestNow(this.docPoint(e));
-      if (h?.kind === 'atom' || h?.kind === 'bond') this.relockAfter = true;
-      else this.structuresLocked = true;
+      if (h?.kind !== 'atom' && h?.kind !== 'bond') this.relockAfter = false;
     }
     // a press on the handles or border of the text box being typed in (Slides, Design): typing
     // ends and the box stays selected, for the press to resize or move it, as in PowerPoint
@@ -1901,6 +1962,7 @@ export class Editor {
    * with nothing left to undo or redo.
    */
   abandonPress(): void {
+    this.relock();
     const d = this.drag;
     if (!d) return;
     this.drag = null;
@@ -1913,11 +1975,22 @@ export class Editor {
     this.requestScene();
   }
 
-  /** The structures were unlocked for one Alt+click: lock them again when it ends. */
+  /**
+   * The structures were unlocked for one Alt+click: lock them again when it ends. Only the press
+   * is unlocked: the lock itself (structuresLocked as set from outside) is kept as it is, so one
+   * turned off, or changed by a change of mode, while the press is held stays as it was set.
+   */
   private relockAfter = false;
 
+  /** A press unlocked for Alt+click that ends without being let go (taken away, or a pinch): lock again now. */
+  private relock(): void {
+    if (!this.relockAfter) return;
+    this.relockAfter = false;
+    this.lastHit = null;
+  }
+
   private onUp(e: PointerEvent): void {
-    if (this.relockAfter) queueMicrotask(() => { this.relockAfter = false; this.structuresLocked = true; this.lastHit = null; });
+    if (this.relockAfter) queueMicrotask(() => this.relock());
     const d = this.drag;
     this.drag = null;
     if (!d) return;
@@ -2011,7 +2084,7 @@ export class Editor {
     }
     if (!d.moved) this.click(d, p);
     else if (d.mode === 'draw') {
-      if (this.liveMods()) { d.alt = e.altKey; d.shift = e.shiftKey; }
+      if (this.liveMods(d)) { d.alt = e.altKey; d.shift = e.shiftKey; }
       if (this.freeAngleTool(d)) d.alt = e.altKey || this.spaceHeld;
       this.drawFrom = d.hit?.kind === 'atom' ? d.hit.id : undefined;
       try { this.finishDraw(d, p); } finally { this.drawFrom = undefined; }
@@ -2042,7 +2115,8 @@ export class Editor {
     // inside a ring: the ring is picked (for Set as Focal Point and the ring's commands), or with
     // its structure already picked, the menu's focal point commands are for the ring
     this.contextRing = null;
-    if (!h) {
+    // (not through a lock: structures locked on a slide can't be picked, a ring's inside included)
+    if (!h && !this.structuresLocked) {
       const ring = ringAround(this.doc, p);
       if (ring) {
         this.contextRing = ring;
@@ -2154,14 +2228,19 @@ export class Editor {
       const f = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.05 : 0.0025));
       this.zoomAt(sx, sy, f);
     } else {
-      const k = e.deltaMode === 1 ? 16 : 1;
+      // (in lines, or in pages: a window's width across and its height down)
+      const kx = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, this.r.width) : 1;
+      const ky = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? Math.max(1, this.r.height) : 1;
       const from = { ox: this.r.view.ox, oy: this.r.view.oy };
-      this.r.view.ox -= (e.shiftKey ? e.deltaY : e.deltaX) * k;
-      this.r.view.oy -= (e.shiftKey ? 0 : e.deltaY) * k;
+      // Shift+wheel pans sideways: with the wheel's own amount, or the sideways amount on systems
+      // that already report it so (once, not both: whichever is the larger)
+      const across = e.shiftKey ? (Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY) : e.deltaX;
+      const dy = (e.shiftKey ? 0 : e.deltaY) * ky;
+      this.r.view.ox -= across * kx;
+      this.r.view.oy -= dy;
       const area = this.scrollArea?.() ?? null;
       if (area) stopAtEdge(this.r, area, from);
       // a slide's top or bottom edge reached: on further, to the slide after or before (when set)
-      const dy = (e.shiftKey ? 0 : e.deltaY) * k;
       if (area?.tight !== undefined && this.onScrollPast && dy) {
         if (Math.abs(this.r.view.oy - from.oy) < 0.5) {
           const dir = this.slideFlip.push(dy, e.timeStamp);
@@ -2313,7 +2392,12 @@ export class Editor {
         if (!adding) this.sel = emptySel();
         if (pick) this.toggleSel(pick);
         // a click on something grouped picks its whole group (unless set to pick the one thing)
-        if (pick && this.options.groupClick === 'group' && this.isSelected(pick)) this.sel = withGroups(this.doc, this.sel);
+        if (pick && this.options.groupClick === 'group' && this.isSelected(pick)) {
+          const was = this.sel;
+          this.sel = withGroups(this.doc, this.sel);
+          // (the same selection, grown: what the clicks said about it still holds)
+          if (this.selNotes?.sel === was) this.selNotes.sel = this.sel;
+        }
         // one half of a bracket pair brings the other with it (the Style panel's Deselect Partner leaves it)
         if (pick?.kind === 'shape' && this.isSelected(pick)) {
           const mate = bracketPartner(this.doc, pick.id);
@@ -2528,6 +2612,8 @@ export class Editor {
       const same = b.display === t.display && b.order === t.order;
       doc.updateBond(id, same ? { order: 1, display: 'solid' } : { order: t.order, display: t.display });
     }
+    // (a dashed or bold second line goes with the double bond: clicked round to double again, it is plain)
+    dropSecondLine(doc, id);
     // a bond made triple (or a second double bond on an allene carbon) straightens its ends
     straightenAt(doc, id);
   }
@@ -2746,8 +2832,8 @@ export class Editor {
   splitHaptoBonds(): string {
     const doc = this.doc;
     const ids = new Set<number>();
-    for (const bid of this.sel.bonds) { const b = doc.bonds.get(bid); if (b && centreEnd(doc, b)) ids.add(bid); }
-    for (const aid of this.sel.atoms) for (const bid of doc.adj.get(aid) ?? []) { const b = doc.bonds.get(bid)!; if (centreEnd(doc, b)) ids.add(bid); }
+    for (const bid of this.sel.bonds) { const b = doc.bonds.get(bid); if (b && haptoEnd(doc, b)) ids.add(bid); }
+    for (const aid of this.sel.atoms) for (const bid of doc.adj.get(aid) ?? []) { const b = doc.bonds.get(bid)!; if (haptoEnd(doc, b)) ids.add(bid); }
     if (!ids.size) return WHY.splitHapto;
     let n = 0;
     doc.edit('Split Hapto Bond', () => { for (const id of ids) n += splitHapto(doc, id).length; });
@@ -2763,8 +2849,8 @@ export class Editor {
   haptoCentresPicked(contextBond: number | null = null): number[] {
     const doc = this.doc;
     const out = new Set<number>();
-    const big = (c: Atom | undefined | null) => !!c?.multi && c.multi.length >= 3;
-    const fromBond = (bid: number) => { const b = doc.bonds.get(bid); const c = b && centreEnd(doc, b); if (big(c)) out.add(c!.id); };
+    const big = (c: Atom | undefined | null) => !!c?.multi && !c.variable && c.multi.length >= 3;
+    const fromBond = (bid: number) => { const b = doc.bonds.get(bid); const c = b && haptoEnd(doc, b); if (big(c)) out.add(c!.id); };
     for (const bid of this.sel.bonds) {
       fromBond(bid);
       const b = doc.bonds.get(bid);
@@ -2786,7 +2872,7 @@ export class Editor {
     const kekule = !ids.every((id) => doc.atoms.get(id)?.kekule);
     doc.edit(kekule ? 'Kekulé Form' : 'Delocalized Form', () => { for (const id of ids) doc.updateAtom(id, { kekule: kekule || undefined }); });
     this.changed();
-    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Settings ▸ Drawing.');
+    return kekule ? 'Drawn with its double bonds (Kekulé form).' : (haptoLook.delocalized ? 'Drawn delocalized again.' : 'Drawn delocalized when that is on in Edit ▸ Settings ▸ Structure Drawing.');
   }
 
   /**
@@ -2796,7 +2882,8 @@ export class Editor {
    */
   ringStep(step: RingStep): string {
     const doc = this.doc;
-    const got = viewRingOf(doc, this.sel.atoms.size ? this.sel.atoms : this.hover?.kind === 'atom' ? [this.hover.id] : []);
+    const hov = this.liveHover();
+    const got = viewRingOf(doc, this.sel.atoms.size ? this.sel.atoms : hov?.kind === 'atom' ? [hov.id] : []);
     if (!('ring' in got)) return got.why;
     const vr = got.ring;
     const walking = step === 'cw' || step === 'ccw';
@@ -2807,6 +2894,12 @@ export class Editor {
     });
     this.changed();
     const subs = vr.subs.length > 0;
+    // (a ring still picked with Tab: Tab and Shift+Tab go on to the next structure, so they are not offered for the ring)
+    if (this.tabPickedNow()) {
+      if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. ] goes on, [ goes back.`;
+      if (view === 'flat') return 'Drawn flat. \\: chair.';
+      return `${RING_VIEW_NAMES[view]}. ${subs ? '] walks the ring round, [ goes back, ' : ''}\\ draws it flat.`;
+    }
     if (walking) return `Walked one place ${step === 'cw' ? 'clockwise' : 'counterclockwise'}. Tab goes on, [ goes back, Shift+Tab flips the chair.`;
     if (view === 'flat') return 'Drawn flat. Tab or \\: chair.';
     const name = RING_VIEW_NAMES[view];
@@ -2818,8 +2911,9 @@ export class Editor {
   /** What Tab, Shift+Tab, [, ] and \\ do to the selected ring now, or null when they don't act on a ring. */
   private ringKey(chord: string): RingStep | null {
     if (!['Tab', 'Shift+Tab', '[', ']', '\\'].includes(chord) || !this.sel.atoms.size) return null;
-    // a structure picked with Tab: Tab goes on to the next structure
-    if (this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(',')) return null;
+    // a structure picked with Tab: Tab and Shift+Tab go on to the next or previous structure
+    // (Select the Previous Structure); [, ] and \ still act on its ring
+    if ((chord === 'Tab' || chord === 'Shift+Tab') && this.tabPickedNow()) return null;
     const got = viewRingOf(this.doc, this.sel.atoms);
     if (!('ring' in got)) return null;
     const view = viewNow(this.doc, got.ring).view;
@@ -2834,6 +2928,8 @@ export class Editor {
   }
   /** The structure Tab last picked (its atoms, sorted), so Tab again goes on to the next. */
   private tabPicked: string | null = null;
+  /** Is the selection still the structure Tab last picked? */
+  private tabPickedNow(): boolean { return this.tabPicked !== null && this.tabPicked === [...this.sel.atoms].sort((a, b) => a - b).join(','); }
 
   /** The selected labels Expand Label can draw out: ligands on a metal (by template) and other labels (by SMILES). */
   expandableLabels(): { id: number; template: boolean; smiles: string | null }[] {
@@ -2843,7 +2939,7 @@ export class Editor {
       const a = doc.atoms.get(id);
       if (!a?.label) continue;
       const deg = doc.degree(id);
-      if (ligandTemplateFor(doc, a) || (!deg && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
+      if (ligandTemplateFor(doc, a) || (!deg && nameStandsForGroup(a) && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
       else if (deg <= 1) out.push({ id, template: false, smiles: labelSmiles(a, deg) });
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
@@ -2896,6 +2992,17 @@ export class Editor {
   }
 
   /**
+   * Where a metal drawn from a π-system's middle `at` toward `p` goes: below it for a short drag, else at
+   * the pointer, turned to the angle increment while angles snap (Fixed Angles, or Shift; not with Alt).
+   */
+  private haptoMetalAt(at: Vec, p: Vec, mods: Pick<Drag, 'alt' | 'shift'>): Vec {
+    const L = this.doc.style.bondLength, r = dist(p, at);
+    if (r < L * 0.5) return add(at, { x: 0, y: L });
+    if (!(this.options.fixedAngles || mods.shift) || mods.alt) return p;
+    return add(at, fromAngle(snapAngle(angleOf(sub(p, at)), this.options.snapAngleStep * DEG), r));
+  }
+
+  /**
    * The hapto tool's drag: from a metal to a ring, bond or allyl (or the other way), bonding the
    * metal to its middle. Either end may be empty space, which makes a new metal there.
    */
@@ -2903,16 +3010,15 @@ export class Editor {
     const doc = this.doc;
     const from = this.haptoEnd(d.start);
     const to = this.haptoEnd(p, from.atom?.id);
-    const L = doc.style.bondLength;
     let metal: Atom | undefined, pi: { atoms: number[]; at: Vec } | undefined;
     if (from.atom && to.pi) { metal = from.atom; pi = to.pi; }
     else if (from.pi && to.atom) { metal = to.atom; pi = from.pi; }
     else if (from.atom && !to.atom && !to.pi) {
       // from a metal into empty space: an ordinary bond (to a ring drawn later)
-      const end = this.snapEnd(from.atom, p, bondLength(doc, from.atom), from.atom.id, d.alt);
+      const end = this.snapEnd(from.atom, p, bondLength(doc, from.atom), from.atom.id, d);
       this.lastEdited = bondTo(doc, from.atom, end.pt).id;
       return;
-    } else if (from.pi && !to.atom && !to.pi) { pi = from.pi; metal = this.newMetal(dist(p, pi.at) < L * 0.5 ? add(pi.at, { x: 0, y: L }) : p); }
+    } else if (from.pi && !to.atom && !to.pi) { pi = from.pi; metal = this.newMetal(this.haptoMetalAt(pi.at, p, d)); }
     else if (!from.atom && !from.pi && to.pi) { pi = to.pi; metal = this.newMetal(d.start); }
     else if (from.atom && to.atom) {
       if (!doc.bondBetween(from.atom.id, to.atom.id)) doc.addBond(from.atom.id, to.atom.id);
@@ -2932,18 +3038,24 @@ export class Editor {
    */
   private dragVariable(d: Drag, p: Vec): void {
     const doc = this.doc;
-    const ring = ringAround(doc, p);
+    // (not through a lock: a locked structure's ring takes no attachment)
+    const ring = this.structuresLocked ? null : ringAround(doc, p);
     if (!ring) return;
     const h = this.hitTest(d.start);
     let from = h?.kind === 'atom' ? doc.atoms.get(h.id) : undefined;
     if (from && (from.multi || ring.includes(from.id))) return;
+    const made = !from;
     from ??= doc.addAtom(d.start.x, d.start.y);
     const at = doc.centreOf({ multi: ring })!;
     const pt = doc.addAtom(at.x, at.y, 0, { multi: ring.slice(), ringOf: ring.slice(), variable: true, ...(from.s && from.s !== 1 ? { s: from.s } : {}) });
     doc.addBond(from.id, pt.id, 1, 'solid', from.s && from.s !== 1 ? { s: from.s } : {});
     this.lastEdited = from.id;
     this.sel = emptySel();
-    this.sel.bonds.add(doc.adj.get(pt.id)![0]);
+    // (a new bond is picked with its two ends, as a clicked bond is: a drag straight after moves
+    // it. From an atom that was there before, just the new point is picked, which Delete takes away
+    // with its bond: never that atom, with its other bonds or on its own; coordinators #1131, from #1089)
+    if (made) this.addToSel({ kind: 'bond', id: doc.adj.get(pt.id)![0] });
+    else this.sel.atoms.add(pt.id);
   }
 
   /**
@@ -2974,7 +3086,7 @@ export class Editor {
     const doc = this.doc;
     if (h?.kind === 'bond') {
       const b = doc.bonds.get(h.id)!;
-      if (centreEnd(doc, b)) {
+      if (haptoEnd(doc, b)) {
         doc.edit(b.spokes ? 'Hapto Bond to the Middle' : 'Hapto Bond to Each Atom', () => doc.updateBond(b.id, { spokes: b.spokes ? undefined : true }));
         this.changed();
         return;
@@ -3045,33 +3157,35 @@ export class Editor {
     const doc = this.doc;
     const r = Math.max(this.tol(10), doc.style.bondLength * 0.2);
     let best: Atom | null = null, bestD = r;
-    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to one)
+    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to
+    // one; nor is an atom of a hidden ChemDraw object, not shown)
     const self = doc.atoms.get(id);
     if (!self || self.multi || self.attach) return null;
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
     return best;
   }
 
-  private snapEnd(from: Vec, p: Vec, L: number, fromId?: number, alt = false, order = 1): { pt: Vec; atom?: Atom } {
+  private snapEnd(from: Vec, p: Vec, L: number, fromId?: number, mods: Pick<Drag, 'alt' | 'shift'> = { alt: false, shift: false }, order = 1): { pt: Vec; atom?: Atom } {
     const h = this.hitTest(p);
     if (h && h.kind === 'atom' && h.id !== fromId) {
       const a = this.doc.atoms.get(h.id)!;
       return { pt: a, atom: a };
     }
     const raw = angleOf(sub(p, from));
-    let ang = this.options.fixedAngles && !alt ? snapAngle(raw, this.options.snapAngleStep * DEG) : raw;
+    const snapAngles = (this.options.fixedAngles || mods.shift) && !mods.alt;
+    let ang = snapAngles ? snapAngle(raw, this.options.snapAngleStep * DEG) : raw;
     // a triple bond (or an allene's second double bond) dragged roughly straight on goes straight on
-    const straight = this.options.fixedAngles && !alt && fromId !== undefined ? linearDir(this.doc, fromId, order) : null;
+    const straight = snapAngles && fromId !== undefined ? linearDir(this.doc, fromId, order) : null;
     if (straight) {
       let diff = Math.abs(normAngle(raw - angleOf(straight)));
       if (diff > Math.PI) diff = 2 * Math.PI - diff;
       if (diff < 35 * DEG) ang = angleOf(straight);
     }
-    const len = this.options.fixedLength && !alt ? L : Math.max(L * 0.2, dist(p, from));
+    const len = this.options.fixedLength && !mods.alt ? L : Math.max(L * 0.2, dist(p, from));
     return { pt: add(from, fromAngle(ang, len)) };
   }
 
@@ -3099,7 +3213,7 @@ export class Editor {
       doc.edit('Bond', () => {
         const a = startAtom ?? doc.addAtom(start.x, start.y);
         const L = bondLength(doc, a);
-        const end = this.snapEnd(a, p, L, a.id, d.alt, t.order);
+        const end = this.snapEnd(a, p, L, a.id, d, t.order);
         const to = end.atom ?? bondTo(doc, a, end.pt, t.order, t.display);
         if (end.atom && !doc.bondBetween(a.id, end.atom.id)) doc.addBond(a.id, end.atom.id, t.order, t.display);
         this.secondLine(t, a.id, to.id);
@@ -3183,7 +3297,8 @@ export class Editor {
 
   /** Which way a curved arrow bends: towards the side the pointer swung out to, else to the left. */
   private bendSide(d: Drag, end: Vec): number {
-    return this.swing(d, d.start, end) ?? 1;
+    // (from where the arrow starts: a Shift-drag from an arrow branches from its nearest end or middle; #797 review)
+    return this.swing(d, this.branchStart(d), end) ?? 1;
   }
 
   /**
@@ -3195,6 +3310,14 @@ export class Editor {
     let most = 0;
     for (const q of d.path ?? []) { const o = dot(sub(q, a), n); if (Math.abs(o) > Math.abs(most)) most = o; }
     return Math.abs(most) > this.tol(4) ? (most > 0 ? -1 : 1) : undefined;
+  }
+
+  /** The point of the pointer's path farthest from the line from a to b (where it swung out to). */
+  private swingPoint(d: Drag, a: Vec, b: Vec): Vec | null {
+    const n = perp(norm(sub(b, a)));
+    let most = 0, at: Vec | null = null;
+    for (const q of d.path ?? []) { const o = Math.abs(dot(sub(q, a), n)); if (o > most) { most = o; at = q; } }
+    return at;
   }
 
   /**
@@ -3221,7 +3344,18 @@ export class Editor {
     const a = from.kind === 'point' ? from.p : d.start;
     // (swing gives the sign of the sweep that bulges towards the pointer; pushArrow's side is the
     // side the arrow bulges to, +1 being perp of the line from start to end: the other way round)
-    const swung = this.swing(d, a, p);
+    // (whether it swung is measured against the pointer's own line, so a straight drag never counts;
+    // which side, against the line the arrow will take, from its snapped tail to its snapped head, since
+    // the pointer stops anywhere on the target; coordinators #797, from #606, and its review)
+    let swung = this.swing(d, a, p);
+    if (swung !== undefined) {
+      const line = pushArrow(doc, m, from, to, { s: !!t.style.s });
+      const far = this.swingPoint(d, a, p);
+      if (line && far) {
+        const o = dot(sub(far, line.tail), perp(norm(sub(line.head, line.tail))));
+        if (Number.isFinite(o) && o !== 0) swung = o > 0 ? -1 : 1;
+      }
+    }
     return pushArrow(doc, m, from, to, { side: swung === undefined ? undefined : -swung, s: !!t.style.s });
   }
 
@@ -3491,6 +3625,30 @@ export class Editor {
     return true;
   }
 
+  /**
+   * Before the drawing is put away (another tab or slide comes to the front, and the editor's
+   * drawing is filled with that one's): a freeform being drawn ends where it got to, in this
+   * drawing, and a curved arrow half drawn through points, which points at this drawing's atoms, is
+   * dropped, as choosing another tool does.
+   */
+  finishUnfinished(): void {
+    this.finishPen(false);
+    if (this.route) { this.route = null; this.onHint(''); this.requestOverlay(); }
+  }
+
+  /**
+   * Drop a freeform or a curved arrow half drawn through points, with no shape and no step (as
+   * Esc does): Undo or Redo is taking the drawing away to another slide, and a step made now
+   * would come between it and what Redo can do again.
+   */
+  dropUnfinished(): void {
+    if (!this.pen && !this.route) return;
+    this.pen = null;
+    this.route = null;
+    this.onHint('');
+    this.requestOverlay();
+  }
+
   /** Freeform keys: Enter ends it open, Backspace takes back a point, Esc stops without a shape. */
   private penKey(chord: string): boolean {
     const pen = this.pen;
@@ -3554,6 +3712,8 @@ export class Editor {
           ? { tail, head, sweep: 0, bez: bezFrom(tail, head, reversePath(bezPoints(r)!)) }
           : { tail, head, sweep: -r.sweep };
         if (pin) patch.pin = pin;
+        // (one stuck to atoms keeps the line it was given, as one bent by hand does: rerouting leaves it be)
+        if (r.pin) patch.bent = true;
         // a half head keeps its barb on the outside of the (new) last bend
         if (headBend(r) !== headBend({ ...r, ...patch })) Object.assign(patch, { headStyle: swapHalf(r.headStyle), tailStyle: swapHalf(r.tailStyle) });
         this.doc.updateArrow(r.id, patch);
@@ -3685,7 +3845,8 @@ export class Editor {
     const doc = this.doc;
     const arrows = [...this.sel.arrows].map((id) => doc.arrows.get(id)).filter((r): r is Arrow => !!r && isCurved(r) && !r.elbow);
     if (!arrows.length) return 0;
-    doc.edit('Flip Arrow Bend', () => { for (const r of arrows) doc.updateArrow(r.id, mirrorBend(r)); });
+    // (one stuck to atoms keeps the bend it was given, as one bent by hand does: rerouting leaves it be)
+    doc.edit('Flip Arrow Bend', () => { for (const r of arrows) doc.updateArrow(r.id, { ...mirrorBend(r), ...(r.pin ? { bent: true } : {}) }); });
     this.changed();
     return arrows.length;
   }
@@ -3869,7 +4030,7 @@ export class Editor {
     const dx = head.x + sp.gap - pb.x1, dy = dy0 + shift.y;
     out.bulk(() => {
       for (const a of [...out.atoms.values()]) out.updateAtom(a.id, { x: a.x + dx, y: a.y + dy });
-      for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy });
+      for (const s of [...out.shapes.values()]) out.updateShape(s.id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
       const lw = doc.style.lineWidth;
       out.addArrow({ tail, head, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
     });
@@ -4021,8 +4182,11 @@ export class Editor {
   private chargeSignAt(p: Vec): number | null {
     const doc = this.doc;
     const pad = this.tol(2);
+    // (not a hidden or locked figure's atom, an energy diagram's or a Newman projection's, which isn't moved: figureHeld)
+    const held = figureHeld(doc);
     for (const a of doc.atomsNear(p, doc.style.bondLength)) {
-      const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge ? this.r.chargeBox(doc, a) : null;
+      if (this.structuresLocked || held.locked.atoms.has(a.id)) continue;
+      const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge && !oleHidden(a) ? this.r.chargeBox(doc, a) : null;
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
     }
     return null;
@@ -4040,7 +4204,7 @@ export class Editor {
 
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
-   * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
+   * circle when circled charges are chosen (Edit ▸ Settings) or the atom's charge is already
    * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
    * (the Style panel's Charge box) circles only a charge that is circled already.
    */
@@ -4157,7 +4321,7 @@ export class Editor {
    * select it. `linked: false` lets go of the structure. `amend`
    * joins the last undo step (a linked projection worked out again after its structure changed).
    */
-  putNewmanProjection(d: NewmanData, opts: { id?: number; mark?: string | null; linked?: boolean; amend?: boolean; page?: { w: number; h: number }; /** Where its middle goes (clicked with the pointer); left out, beside its structure. */ at?: Vec } = {}): number | null {
+  putNewmanProjection(d: NewmanData, opts: { id?: number; mark?: string | null; linked?: boolean; amend?: boolean | object; page?: { w: number; h: number }; /** Where its middle goes (clicked with the pointer); left out, beside its structure. */ at?: Vec } = {}): number | null {
     const doc = this.doc, m = this.fullMeasure(), L = doc.style.bondLength;
     const old = opts.id !== undefined ? doc.shapes.get(opts.id) : undefined;
     let frame: number | null = null;
@@ -4186,7 +4350,7 @@ export class Editor {
       if (!old) { this.sel = emptySel(); this.sel.shapes.add(frame); if (!opts.at) this.moveClear(opts.page); }
     };
     const label = old ? 'Edit Newman Projection' : 'Newman Projection';
-    if (opts.amend) doc.amend(label, run); else doc.edit(label, run);
+    if (opts.amend) doc.amend(label, run, typeof opts.amend === 'object' ? opts.amend : undefined); else doc.edit(label, run);
     if (frame !== null && !opts.amend) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
     return frame;
@@ -5285,26 +5449,77 @@ export class Editor {
     return kind === 'atom' ? this.sel.atoms : kind === 'bond' ? this.sel.bonds : kind === 'caption' ? this.sel.captions : kind === 'arrow' ? this.sel.arrows : this.sel.shapes;
   }
 
+  /**
+   * What clicks said about the selection they were made in: the atoms picked on their own (or
+   * selected already when a bond was clicked), which taking a bond out leaves selected, and the
+   * bonds taken out by Shift+click, which Delete leaves in place. Only for that selection: a new
+   * one starts afresh.
+   */
+  private selNotes: { sel: Selection; own: Set<number>; out: Set<number> } | null = null;
+
+  private notes(): { own: Set<number>; out: Set<number> } {
+    if (this.selNotes?.sel !== this.sel) this.selNotes = { sel: this.sel, own: new Set(), out: new Set() };
+    return this.selNotes;
+  }
+
+  /** A copy of what clicks said about the selection now (selNotes), to give a rebuilt selection with selectWithNotes. */
+  selectionNotes(): { own: Set<number>; out: Set<number> } | null {
+    const n = this.selNotes;
+    return n && n.sel === this.sel ? { own: new Set(n.own), out: new Set(n.out) } : null;
+  }
+
+  /** Select `sel`, a rebuilt copy of a selection, with what clicks said about that one (Cut's delete keeps a Shift+click's bond). */
+  selectWithNotes(sel: Selection, notes: { own: Set<number>; out: Set<number> } | null): void {
+    this.sel = sel;
+    this.selNotes = notes ? { sel, own: new Set(notes.own), out: new Set(notes.out) } : null;
+  }
+
+  /** Whether no selected bond but `bond` holds atom `a`. */
+  private heldByNoOtherBond(a: number, bond: number): boolean {
+    return ![...(this.doc.adj.get(a) ?? [])].some((x) => x !== bond && this.sel.bonds.has(x));
+  }
+
   private addToSel(h: NonNullable<Hit>): void {
-    this.selSet(h.kind).add(h.id);
+    const notes = this.notes();
+    if (h.kind === 'atom') notes.own.add(h.id);
     if (h.kind === 'bond') {
       const b = this.doc.bonds.get(h.id)!;
+      // (an atom selected already, not through a bond, was picked on its own)
+      for (const a of [b.a1, b.a2]) if (this.sel.atoms.has(a) && this.heldByNoOtherBond(a, h.id)) notes.own.add(a);
+      notes.out.delete(h.id);
       this.sel.atoms.add(b.a1);
       this.sel.atoms.add(b.a2);
     }
+    this.selSet(h.kind).add(h.id);
   }
 
   private toggleSel(h: NonNullable<Hit>): void {
     const s = this.selSet(h.kind);
-    if (s.has(h.id)) s.delete(h.id);
-    else this.addToSel(h);
+    if (!s.has(h.id)) { this.addToSel(h); return; }
+    s.delete(h.id);
+    // an atom taken out takes its bonds out with it (a bond selected keeps both its atoms, so
+    // Delete would still take the atom); a bond taken out takes out the atoms it brought, where
+    // no other selected bond still holds them and they weren't picked on their own, and Delete
+    // leaves it (see deleteSelection)
+    const notes = this.notes();
+    if (h.kind === 'atom') {
+      notes.own.delete(h.id);
+      for (const bid of this.doc.adj.get(h.id) ?? []) this.sel.bonds.delete(bid);
+    } else if (h.kind === 'bond') {
+      const b = this.doc.bonds.get(h.id);
+      if (!b) return;
+      notes.out.add(h.id);
+      for (const a of [b.a1, b.a2]) if (!notes.own.has(a) && this.heldByNoOtherBond(a, h.id)) this.sel.atoms.delete(a);
+    }
   }
 
   selectAll(): void {
     const d = this.doc;
-    // what can be picked, as a drag round everything picks it: no hidden text, and no structures while they are locked
-    const atoms = this.structuresLocked ? [] : d.atoms.keys(), bonds = this.structuresLocked ? [] : d.bonds.keys();
-    this.sel = { atoms: new Set(atoms), bonds: new Set(bonds), captions: new Set(visibleCaptions(d)), arrows: new Set(d.arrows.keys()), shapes: new Set(pickableShapes(d)) };
+    // what can be picked, as a drag round everything picks it: no hidden text or hidden ChemDraw objects, and no structures while they are locked
+    const heldAtoms = figureHeld(d).locked.atoms;
+    const atoms = this.structuresLocked ? [] : [...d.atoms.values()].filter((a) => !oleHidden(a) && !heldAtoms.has(a.id)).map((a) => a.id);
+    const bonds = this.structuresLocked ? [] : [...d.bonds.values()].filter((b) => !bondOleHidden(d, b) && !heldAtoms.has(b.a1) && !heldAtoms.has(b.a2)).map((b) => b.id);
+    this.sel = { atoms: new Set(atoms), bonds: new Set(bonds), captions: new Set(visibleCaptions(d)), arrows: new Set(pickableArrows(d)), shapes: new Set(pickableShapes(d)) };
     // (a curved arrow's join pressed before is no longer what Delete takes out)
     this.activeHandle = null;
     this.requestOverlay();
@@ -5550,9 +5765,11 @@ export class Editor {
    * move), so it can turn as the molecule does (Turn in 3-D). `doc` defaults to the drawing; a
    * copy can be given to try it first. Returns why not when it can't.
    */
-  async realShape(atom: number, doc: Doc = this.doc): Promise<string | null> {
+  async realShape(atom: number, doc: Doc = this.doc, still: () => boolean = () => true): Promise<string | null> {
     if (!structuresOf(doc, [atom]).length) return 'There is no structure there.';
     const prep = await this.prepareSelectionTurn(doc, true, [atom]);
+    // (`still`: whether what it was asked for is still shown, as another slide may have come up meanwhile)
+    if (!still()) return 'Another slide came up while the 3-D shape was being built, so nothing was changed.';
     if (!prep) return doc.atoms.has(atom) ? 'The structure changed while its 3-D shape was being built. Try again.' : 'There is no structure there.';
     if (prep.notes.length) return prep.notes[0];
     doc.edit('Real 3-D Shape', () => {
@@ -5621,7 +5838,8 @@ export class Editor {
   private selectWithin(r: Rect, inside: (x: number, y: number) => boolean, add: boolean): void {
     if (!add) this.sel = emptySel();
     const doc = this.doc;
-    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (inside(at.x, at.y)) this.sel.atoms.add(at.id);
+    const heldAtoms = figureHeld(doc).locked.atoms;
+    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (!oleHidden(at) && !heldAtoms.has(at.id) && inside(at.x, at.y)) this.sel.atoms.add(at.id);
     for (const id of this.sel.atoms) {
       for (const bid of doc.adj.get(id) ?? []) {
         const bb = doc.bonds.get(bid)!;
@@ -5629,9 +5847,10 @@ export class Editor {
       }
     }
     const within = (b: Rect) => inside(b.x1, b.y1) && inside(b.x2, b.y2) && inside(b.x1, b.y2) && inside(b.x2, b.y1);
-    for (const c of doc.captions.values()) { if (c.hidden) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
-    for (const ar of doc.arrows.values()) if (arrowPoints(ar).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
-    for (const s of doc.shapes.values()) if (!s.hidden && !s.locked && within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s))) this.sel.shapes.add(s.id);
+    const held = figureHeld(doc).locked;
+    for (const c of doc.captions.values()) { if (c.hidden || oleHidden(c) || held.captions.has(c.id)) continue; if (within(this.r.captionBox(c))) this.sel.captions.add(c.id); }
+    for (const ar of doc.arrows.values()) if (!oleHidden(ar) && !held.arrows.has(ar.id) && arrowPoints(ar).every((q) => inside(q.x, q.y))) this.sel.arrows.add(ar.id);
+    for (const s of doc.shapes.values()) if (!s.hidden && !oleHidden(s) && !s.locked && within(s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s))) this.sel.shapes.add(s.id);
   }
 
   /**
@@ -5644,20 +5863,23 @@ export class Editor {
     const doc = this.doc;
     const overlaps = (b: Rect) => rects.some((r) => b.x1 <= r.x2 && b.x2 >= r.x1 && b.y1 <= r.y2 && b.y2 >= r.y1);
     const near = (x: number, y: number) => rects.some((r) => x >= r.x1 - 1 && x <= r.x2 + 1 && y >= r.y1 - 1 && y <= r.y2 + 1);
-    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) sel.atoms.add(at.id);
+    // (nothing hidden in PowerPoint's Selection Pane, which isn't drawn: OleMark.hidden)
+    for (const r of rects) for (const at of doc.atomsIn({ x1: r.x1 - 1, y1: r.y1 - 1, x2: r.x2 + 1, y2: r.y2 + 1 })) if (!oleHidden(at)) sel.atoms.add(at.id);
     // a bond whose middle is in a place takes both its atoms
     for (const b of doc.bonds.values()) {
+      if (bondOleHidden(doc, b)) continue;
       const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
       if (p && q && near((p.x + q.x) / 2, (p.y + q.y) / 2)) { sel.atoms.add(b.a1); sel.atoms.add(b.a2); }
     }
-    for (const c of doc.captions.values()) if (!c.hidden && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
+    for (const c of doc.captions.values()) if (!c.hidden && !oleHidden(c) && overlaps(this.r.captionBox(c))) sel.captions.add(c.id);
     for (const ar of doc.arrows.values()) {
+      if (oleHidden(ar)) continue;
       const pts = arrowPoints(ar);
       const b = { x1: Math.min(...pts.map((q) => q.x)), y1: Math.min(...pts.map((q) => q.y)), x2: Math.max(...pts.map((q) => q.x)), y2: Math.max(...pts.map((q) => q.y)) };
       if (overlaps({ x1: b.x1 - 2, y1: b.y1 - 2, x2: b.x2 + 2, y2: b.y2 + 2 })) sel.arrows.add(ar.id);
     }
     for (const s of doc.shapes.values()) {
-      if (s.hidden || s.locked) continue;
+      if (s.hidden || oleHidden(s) || s.locked) continue;
       const b = s.kind === 'bracket' ? { x1: Math.min(s.x1, s.x2), y1: Math.min(s.y1, s.y2), x2: Math.max(s.x1, s.x2), y2: Math.max(s.y1, s.y2) } : shapeBox(s);
       if (overlaps(b)) sel.shapes.add(s.id);
     }
@@ -5837,11 +6059,13 @@ export class Editor {
       for (const k of ['atoms', 'captions', 'arrows', 'shapes'] as const) for (const x of m[k]) sel[k].add(x);
     }
     doc.moveAtoms(sel.atoms, dx, dy);
+    // (what is stuck to atoms moved with it keeps where it was put in step, so it stays stuck however far off them it is)
+    const d = { x: dx, y: dy };
     for (const id of sel.captions) { const c = doc.captions.get(id); if (c) doc.updateCaption(id, { x: c.x + dx, y: c.y + dy }); }
     for (const id of sel.arrows) {
       const r = doc.arrows.get(id);
       if (!r) continue;
-      const patch: Partial<Arrow> = { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy } };
+      const patch: Partial<Arrow> = { tail: { x: r.tail.x + dx, y: r.tail.y + dy }, head: { x: r.head.x + dx, y: r.head.y + dy }, ...(r.pin ? { pin: shiftArrowPins(r.pin, d, sel.atoms) } : {}) };
       // a connector moved away from a shape that stays comes loose from it
       if (r.from && !sel.shapes.has(r.from.shape)) patch.from = undefined;
       if (r.to && !sel.shapes.has(r.to.shape)) patch.to = undefined;
@@ -5849,25 +6073,45 @@ export class Editor {
     }
     for (const id of sel.shapes) {
       const s = doc.shapes.get(id);
-      if (s) doc.updateShape(id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
+      if (s) doc.updateShape(id, { x1: s.x1 + dx, y1: s.y1 + dy, x2: s.x2 + dx, y2: s.y2 + dy, ...(s.poly ? { poly: s.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, sel.atoms) } : {}) });
     }
   }
 
-  deleteSelection(): void {
+  /**
+   * Delete the selection, with every part of the compound objects in it (withCompoundParts).
+   * `asIs`: the selection already holds those parts, less any left in place on purpose (Cut keeps
+   * what it couldn't copy), so it is deleted just as it is.
+   * `whole`: a curved arrow with one of its joins pressed goes whole (Cut, which copied the whole
+   * arrow; coordinators #932, from #972).
+   */
+  deleteSelection(opts: { asIs?: boolean; whole?: boolean } = {}): void {
+    const asIs = !!opts.asIs;
     // a curved arrow's join that was pressed: Delete takes out just that join
-    const a = this.activePoint();
+    const a = opts.whole ? null : this.activePoint();
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
     if (a && alone && a.i % 3 === 0 && this.removeBend(a.r.id, a.i)) return;
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
-    const s = this.sel;
+    const picked = this.sel, s = asIs ? picked : withCompoundParts(doc, picked);
+    // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
+    // still selected through their other bonds (those go), unless an atom was picked on its own
+    const kept = new Set<number>();
+    if (this.selNotes?.sel === picked) {
+      for (const id of this.selNotes.out) {
+        const b = doc.bonds.get(id);
+        if (!b || s.bonds.has(id)) continue;
+        for (const a of [b.a1, b.a2]) if (!this.selNotes.own.has(a)) kept.add(a);
+      }
+    }
     doc.edit('Delete', () => {
+      // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
+      // there, rather than taking one from an atom nearby that stays)
+      for (const id of s.shapes) removeShapeAndCharge(doc, id, s.shapes);
       for (const id of s.bonds) this.removeBondAndOrphans(id);
-      for (const id of s.atoms) doc.removeAtom(id);
+      for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
-      for (const id of s.shapes) removeShapeAndCharge(doc, id);
     });
     this.sel = emptySel();
     this.changed();
@@ -5916,7 +6160,16 @@ export class Editor {
     else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
-    else removeShapeAndCharge(doc, h.id);
+    else {
+      // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
+      const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
+      if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
+      for (const id of whole.shapes) removeShapeAndCharge(doc, id, whole.shapes);
+      for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
+      for (const id of whole.atoms) doc.removeAtom(id);
+      for (const id of whole.captions) doc.removeCaption(id);
+      for (const id of whole.arrows) doc.removeArrow(id);
+    }
   }
 
   /** Remove a bond and any bare carbon left on its own. */
@@ -6130,7 +6383,8 @@ export class Editor {
     const h = this.hitTestNow(p);
     if (h?.kind === 'atom') return [h.id];
     if (h?.kind === 'bond') { const b = this.doc.bonds.get(h.id); return b ? [b.a1, b.a2] : null; }
-    return h ? null : ringAround(this.doc, p);
+    // (not through a lock, as the right-click menu: a locked structure's ring isn't picked)
+    return h || this.structuresLocked ? null : ringAround(this.doc, p);
   }
 
   private pickFocalAt(p: Vec): void {
@@ -6273,7 +6527,7 @@ export class Editor {
     const none = !this.hasSelection();
     // (nothing picked: everything that can be picked, so hidden and locked things stay where they are)
     const sel = none
-      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(doc.arrows.keys()), shapes: new Set(pickableShapes(doc)) }
+      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
     const chosen = joinGroups(doc, units(doc, sel, m));
     // numbers under the chosen structures come along, picked or not
@@ -6469,6 +6723,8 @@ export class Editor {
       did = this.applyCleanUp(options[0]);
       did = this.tidyLayout() || did;
     });
+    // (the panels are told again once the step is finished: frames and pins are refitted by then)
+    if (did) this.changed();
     if (!did) {
       // already tidy, or left as drawn to keep a ring double bond: as it is (Clean Up Options... still shows the other ways)
       this.cleanCycle = null;
@@ -6727,7 +6983,7 @@ export class Editor {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
     if (!r || !isStepArrow(this.doc, r)) return null;
-    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength);
+    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength, this.doc);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
     if (roles.manual || roles.reactants.length || !roles.products.length) return roles;
@@ -6851,12 +7107,15 @@ export class Editor {
    * snake, down the page, round a catalytic cycle, or as a branching tree. Selected structures
    * that aren't in a step yet are joined on with new arrows. False when it can't be done.
    */
-  arrangeScheme(opts: ArrangeOptions): boolean {
+  arrangeScheme(opts: ArrangeOptions): boolean | 'unchanged' {
     const m = this.fullMeasure();
     const s = this.sel;
     const plan = planArrange(this.doc, m, { atoms: s.atoms, captions: s.captions, shapes: s.shapes, arrows: s.arrows }, opts);
     if (!plan) return false;
+    const top = this.doc.topStep;
     const made = applyArrange(this.doc, m, plan);
+    // (laid out that way already: no undo step was made, so there is none to take back)
+    if (this.doc.topStep === top) return 'unchanged';
     for (const id of made) this.sel.arrows.add(id);
     this.changed();
     return true;
@@ -6886,7 +7145,7 @@ export class Editor {
     const stations = this.selectedStructures();
     let smart: number | null = null;
     this.doc.edit('Catalytic Cycle', () => {
-      const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations);
+      const made = buildCycle(this.doc, this.fullMeasure(), spec, look, at, stations, this.sel.captions);
       // drawn round selected structures it stays put; otherwise it goes beside what is there
       smart = this.cycleSmart(made, stations.flatMap((st) => st.atoms), look, [], [], stations.length || exact ? undefined : () => this.moveClear(page));
     });
@@ -7060,9 +7319,11 @@ export class Editor {
    */
   /**
    * Fold the selected group into one label with this name (it keeps its chemistry: the name
-   * becomes a nickname for the group). Returns a problem to tell the person, or null.
+   * becomes a nickname for the group). `builtIn` is the built-in names that mean this group, and
+   * `checked` whether they were found (false when the engine couldn't say). Returns a problem to tell
+   * the person, or null.
    */
-  contractLabel(name: string, builtIn: string[] = []): string | null {
+  contractLabel(name: string, builtIn: string[] = [], checked = true): string | null {
     const doc = this.doc;
     const g = selectedGroup(doc, this.sel.atoms);
     if ('error' in g) return g.error;
@@ -7073,13 +7334,15 @@ export class Editor {
     if (!label) return 'Type a name for the label.';
     // a built-in nickname is fine when the selection is that group (Ph, TBS, Boc), not otherwise
     const same = builtIn.includes(label);
+    // (when the names couldn't be checked, a built-in name is neither accepted nor called another group's)
+    if (isBuiltInNickname(label) && !same && !checked) return `Could not check whether “${label}” is the name of this group (the chemistry engine did not answer). Try again, or choose another name.`;
     if (isBuiltInNickname(label) && !same) return `“${label}” is already an abbreviation for a different group${builtIn.length ? ` (this one is ${builtIn.slice(0, 3).join(', ')})` : ''}. Choose another name.`;
     if (!same) addNicknames({ [label]: g.smiles });
     const ids = [...this.sel.atoms].filter((id) => id !== g.start && doc.atoms.has(id));
     doc.edit('Contract Label', () => {
       // the signs the group's other atoms had (the ⊖ of a nitro group's O⁻, a radical's dot) go
       // with them: stuck to one, or nearest one of them (not a neighbour outside the group)
-      const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair'];
+      const SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus', 'RadicalCation', 'RadicalAnion', 'Electron', 'LonePair', 'LonePairBar'];
       const gone = new Set<number>();
       for (const id of ids) { const a = doc.atoms.get(id); if (a) for (const s of ownSymbols(doc, a, SIGNS)) gone.add(s.id); }
       for (const id of gone) doc.removeShape(id);
@@ -7556,7 +7819,10 @@ export class Editor {
     doc.edit('Scale', () => {
       for (const id of s.atoms) {
         const a = doc.atoms.get(id);
-        if (a) doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}) });
+        if (!a) continue;
+        // (a 3-D place kept with it grows or shrinks with it too)
+        const q = a.xyz && at({ x: a.xyz[0], y: a.xyz[1] });
+        doc.updateAtom(id, { ...at(a), s: (a.s ?? 1) * f, ...(a.marginWidth !== undefined ? { marginWidth: a.marginWidth * f } : {}), ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * f] as [number, number, number] } : {}), ...(a.depth !== undefined ? { depth: a.depth * f } : {}) });
       }
       for (const bd of doc.bonds.values()) {
         if (s.atoms.has(bd.a1) && s.atoms.has(bd.a2)) doc.updateBond(bd.id, { s: (bd.s ?? 1) * f, ...scaleOwnWidths(bd, f) });
@@ -7571,13 +7837,16 @@ export class Editor {
         // its own line widths and spacings grow with it too
         const own: Partial<Arrow> = {};
         for (const k of ['lineWidth', 'boldWidth', 'hashSpacing', 'shaftSpacing'] as const) if (r[k] !== undefined) own[k] = r[k]! * f;
-        doc.updateArrow(id, { tail: at(r.tail), head: at(r.head), headLength: r.headLength * f, headWidth: r.headWidth * f, ...own });
+        // (an end stuck to atoms resized with it stays stuck where it was put: see mapPin)
+        doc.updateArrow(id, { tail: at(r.tail), head: at(r.head), headLength: r.headLength * f, headWidth: r.headWidth * f, ...own, ...(r.pin ? { pin: mapArrowPins(r.pin, at, s.atoms) } : {}) });
       }
       for (const id of s.shapes) {
         const sh = doc.shapes.get(id);
         if (!sh) continue;
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });
-        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}) });
+        // (a rounded box's corners and a frame's gap round its contents grow with it too; coordinators #932, from #905)
+        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}),
+          ...(sh.radius !== undefined || sh.rounded ? { radius: (sh.radius ?? 6 * doc.style.lineWidth) * f } : {}), ...(sh.frame ? { frame: { ...sh.frame, padX: sh.frame.padX * f, padY: sh.frame.padY * f } } : {}) });
       }
     });
     this.changed();
@@ -7592,9 +7861,8 @@ export class Editor {
       ls.push(dist(this.doc.atoms.get(b.a1)!, this.doc.atoms.get(b.a2)!));
       if (ls.length > 2000) break;
     }
-    if (!ls.length) return null;
-    ls.sort((x, y) => x - y);
-    return ls[ls.length >> 1];
+    // (a bond between atoms drawn on top of each other, or all but, has no length to go by)
+    return typicalLength(ls, TINY_BOND * this.doc.style.bondLength);
   }
 
   /**
@@ -7623,7 +7891,11 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    const frags = this.doc.fragments();
+    // (not a hidden or locked figure's structures, which a click passes through: figureHeld; nor a structure of a
+    // ChemDraw object hidden in the Selection Pane: it can't be picked, so Delete or a move after Tab never reaches
+    // what isn't shown)
+    const held = figureHeld(this.doc).locked.atoms;
+    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { if (held.has(id)) return true; const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;
@@ -7704,6 +7976,11 @@ export class Editor {
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) return;
     const inOwnDialogHost = this.allowDialogHost && (this.pointerInside || (target instanceof Node && this.host.contains(target)));
     if (e.defaultPrevented || (!inOwnDialogHost && target?.closest?.('dialog, .menu, .flyout, #backstage'))) return;
+    // (Esc in a ribbon group dropped down from its button puts the group away, not the selection)
+    if (e.key === 'Escape' && target?.closest?.('.rb-popped, .rb-folded')) return;
+    // (Esc, Delete and Backspace in a floating box, a ribbon box's or a text box's drop-down or the
+    // Assistant belong to that window, not the selection; Undo, Copy and tool keys still work there)
+    if ((e.key === 'Escape' || e.key === 'Delete' || e.key === 'Backspace') && target?.closest?.('.float-box, .cr-pop, .cb-pop, .ai-bar')) return;
     const chord = chordOf(e);
     if (!chord) return;
     if (this.focalPicking && chord === 'Escape') { e.preventDefault(); this.stopFocalPick(); return; }
@@ -7752,7 +8029,14 @@ export class Editor {
     if ((chord === 'Space' || chord === 'Tab') && this.keyHot && hs && (hs.kind === 'atom' || hs.kind === 'bond')) {
       e.preventDefault();
       this.keyHot = null;
-      this.selectFragment(hs.kind === 'atom' ? hs.id : this.doc.bonds.get(hs.id)!.a1, false);
+      // (a highlight on what has since been hidden, Selection Pane, starts nothing; and what of the
+      // molecule is hidden isn't selected with it, so Delete can't take what isn't drawn)
+      const at = hs.kind === 'atom' ? this.doc.atoms.get(hs.id) : undefined;
+      const bond = hs.kind === 'bond' ? this.doc.bonds.get(hs.id) : undefined;
+      if (at ? !oleHidden(at) : bond && !bondOleHidden(this.doc, bond)) {
+        this.selectFragment(at ? at.id : bond!.a1, false);
+        this.dropHiddenFromSelection();
+      }
       if (chord === 'Tab') this.selectNextStructure(1);
       return;
     }
@@ -7764,7 +8048,7 @@ export class Editor {
         return;
       }
     }
-    if (chord === 'Enter' && !this.keyHot && !this.hover && this.sel.atoms.size) {
+    if (chord === 'Enter' && !this.keyHot && !this.liveHover() && this.sel.atoms.size) {
       e.preventDefault();
       const back = this.lastEdited !== null && this.sel.atoms.has(this.lastEdited) ? this.lastEdited : [...this.sel.atoms][0];
       this.clearSelection();
@@ -7975,7 +8259,7 @@ export class Editor {
       const kind = act as SproutKind;
       // the highlight is "under the mouse" when it is the mouse's own, or a keyboard one on the
       // atom the mouse is on (after a first 1 there), as ChemDraw counts it
-      const fromMouse = this.keyHot === null || sameHit(this.keyHot, this.hover);
+      const fromMouse = this.keyHot === null || sameHit(this.keyHot, this.liveHover());
       let next: number | null = null;
       doc.edit(kind === 'bond' || kind === 'ring-bond' || kind === 'wedge' || kind === 'hash-wedge' ? 'Add Bond' : 'Add Group', () => { next = sproutGroup(doc, id, kind); });
       this.lastEdited = next ?? id;
@@ -8027,9 +8311,9 @@ export class Editor {
       case 'clear':
         doc.edit('Delete', () => {
           // the radical dot, radical-ion symbol or circled charge drawn beside it goes with what it showed:
-          // only one that shows this atom's radical or charge (stuck to it, or with no atom nearer it: a
-          // radical cation's sign sits on its own atom, within reach of its neighbours)
-          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : nearestTo(doc, sh) === a.id);
+          // only one that shows this atom's radical or charge (stuck to it, or the atom it would be
+          // stuck to, symbolOwner: a radical cation's sign is its radical atom's, within reach of its neighbours)
+          const owns = (sh: Shape, has: (x: Atom) => boolean) => has(a) && (sh.pin ? sh.pin.on === 'atom' && sh.pin.ref[0] === a.id : symbolOwner(doc, sh) === a.id);
           const signs = [
             ...radicalDotsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical)),
             ...radicalIonsOf(doc, a).filter((sh) => owns(sh, (x) => !!x.radical && !!x.hideCharge && !!x.charge)),
@@ -8053,9 +8337,9 @@ export class Editor {
     const b = doc.bonds.get(id);
     if (!b) return false;
     const SET: Record<string, Partial<Bond>> = {
-      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid' }, triple: { order: 3, display: 'solid' },
+      single: { order: 1, display: 'solid' }, double: { order: 2, display: 'solid', line2: undefined }, triple: { order: 3, display: 'solid' },
       dashed: { order: 1, display: 'dash' }, partial: { order: PARTIAL, display: 'dash' }, 'dashed-double': { order: 1.5, display: 'solid' }, bold: { order: 1, display: 'bold' },
-      'bold-double': { order: 2, display: 'bold' }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
+      'bold-double': { order: 2, display: 'bold', line2: undefined }, wavy: { order: 1, display: 'wavy' }, hashed: { order: 1, display: 'hash' },
       left: { dpos: 'left' }, center: { dpos: 'center' }, right: { dpos: 'right' },
     };
     if (act === 'select') { this.selectOnly({ kind: 'bond', id }); return true; }
@@ -8067,11 +8351,14 @@ export class Editor {
         // pressing it again turns the wedge round
         if (b.display === disp) doc.updateBond(id, { a1: b.a2, a2: b.a1 });
         else doc.updateBond(id, { order: 1, display: disp });
+        dropSecondLine(doc, id);
         return;
       }
       const patch = { ...SET[act] };
       if (patch.dpos && b.order !== 2) patch.order = 2;
       doc.updateBond(id, patch);
+      // (a dashed or bold second line goes with the double bond: it doesn't come back with a later Double key)
+      dropSecondLine(doc, id);
       straightenAt(doc, id);
     });
     if (!(act in SET) && act !== 'delete' && act !== 'wedge' && act !== 'hash-wedge') return false;
@@ -8167,9 +8454,16 @@ export class Editor {
    * Set an atom's label from typed text: plain elements become automatic labels (OH ↔ HO). A
    * symbol that is also one of the program's group nicknames (Ac acetyl, Pr propyl, Np naphthyl,
    * Ts tosyl) is that group when typed on an atom with one bond at most; `asElement` (the periodic
-   * table's pick) makes it the element (actinium) instead.
+   * table's pick) makes it the element (actinium) instead. `keepText`: a label that would become
+   * automatic (Cl, OH) stays written as typed instead, as one with a look of its own must.
    */
-  applyLabel(id: number, text: string, asElement = false): void {
+  applyLabel(id: number, text: string, asElement = false, keepText = false): void {
+    this.labelByRule(id, text, asElement);
+    const a = this.doc.atoms.get(id);
+    if (keepText && text.trim() && a && a.label === null) this.doc.updateAtom(id, { label: text.trim(), fileLabel: false, hByRule: undefined });
+  }
+
+  private labelByRule(id: number, text: string, asElement: boolean): void {
     const doc = this.doc;
     const t = text.trim();
     // a charge shown by a sign that is no longer there (deleted before signs took their charge
@@ -8177,6 +8471,12 @@ export class Editor {
     // cation's or anion's •+ or •− shows the charge too)
     const was = doc.atoms.get(id);
     if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
+    // (signs left that show only part of the charge, one ⊖ for a −2: the label shows the charge; #797 review)
+    else if (was?.hideCharge && was.charge && signsShown(doc, was) !== was.charge) {
+      doc.updateAtom(id, { hideCharge: undefined });
+      for (const x of ownSymbols(doc, was, CHARGE_SIGNS)) doc.removeShape(x.id);
+      radicalIonsToDots(doc, was);
+    }
     if (!t) { doc.updateAtom(id, { label: null, z: 6, fileLabel: false }); return; }
     const z = elementNumber(t);
     // (a group only where it is one of the program's own nicknames, and on an atom with one bond
@@ -8186,7 +8486,9 @@ export class Editor {
     // its letters changed, say)
     const own = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)).filter((b) => !!b);
     const already = !!was && !was.label && SYMBOLS[was.z] === t;
-    const asGroup = !asElement && !already && typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative');
+    // (a typed Ar is the generic aryl group, never argon, the maintainer's choice, coordinators #466:
+    // argon is had from the periodic table)
+    const asGroup = !asElement && !already && (t === 'Ar' || (typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative')));
     if (z !== undefined && t !== 'D' && t !== 'T' && !asGroup) { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
     // "OH", "NH2", "HO", "H2N", "CH3": element with its normal hydrogens → automatic label
     const toks = tokenize(t);
@@ -8214,6 +8516,22 @@ export class Editor {
     // (a group-like symbol alone is a group on a carbon, as a Newman projection writes it)
     const hz = head && head.kind === 'el' && !asGroup ? elementNumber(head.text) ?? 6 : 6;
     doc.updateAtom(id, { label: t, z: hz, fileLabel: false, hByRule: undefined });
+  }
+
+  /**
+   * A label typed in the label box, with the marks typed on its letters: styled in the alkyl look
+   * (tBu as t-Bu, an italic t), put on through applyLabel, marks and all. The one way the label box
+   * and Repeat Label both label an atom.
+   */
+  private applyTypedLabel(id: number, text: string, marks?: string): void {
+    const doc = this.doc;
+    const styled = styleLabel(text, marks);
+    const sm = styled.marks ?? '';
+    // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
+    this.applyLabel(id, styled.label, false, anyMarks(sm));
+    const now = doc.atoms.get(id)!;
+    const m = now.label !== null && anyMarks(sm) ? sm : undefined;
+    if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
   }
 
   /**
@@ -8363,27 +8681,18 @@ export class Editor {
       if (this.labelInput !== box) return;
       this.labelInput = null;
       this.labelTyping = null;
+      // (ended by Enter, Esc or a blur too: nothing keeps this box, or its drawing, any longer)
+      this.labelFinish = null;
       box.remove();
       hide(false);
+      const lead = text.length - text.trimStart().length;
+      const kept = marks.slice(lead, lead + text.trim().length);
       if (ok && doc.atoms.has(id) && (text !== was || marks !== wasMarks)) {
-        const lead = text.length - text.trimStart().length;
-        const kept = marks.slice(lead, lead + text.trim().length);
         // tBu, iPr… in the alkyl look chosen in Settings ▸ Preferences (t-Bu, an italic t)
-        const styled = styleLabel(text.trim(), kept);
-        doc.edit('Label', () => {
-          this.applyLabel(id, styled.label);
-          const now = doc.atoms.get(id)!;
-          const sm = styled.marks ?? '';
-          // a label with a look of its own (an italic N, a bold Br) stays as typed, so it keeps it
-          if (now.label === null && anyMarks(sm) && styled.label) doc.updateAtom(id, { label: styled.label });
-          const m = doc.atoms.get(id)!.label !== null && anyMarks(sm) ? sm : undefined;
-          if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
-        });
+        doc.edit('Label', () => this.applyTypedLabel(id, text.trim(), kept));
         // remembered for Repeat Label on the right-click menu (clearing a label is not a label)
-        if (text.trim()) {
-          const m = doc.atoms.get(id)?.labelMarks;
-          this.lastLabel = { text: text.trim(), ...(m ? { marks: m } : {}) };
-        }
+        // (as typed, with the marks typed: Repeat Label styles it again, as the label box did)
+        if (text.trim()) this.lastLabel = { text: text.trim(), ...(anyMarks(kept) ? { marks: kept } : {}) };
         this.lastEdited = id;
         this.changed();
       }
@@ -8405,6 +8714,8 @@ export class Editor {
       e.stopPropagation();
     });
     box.addEventListener('blur', () => finish(true));
+    // (and what an input method is still composing, shown in the box but not yet taken as typed, is kept too)
+    this.labelFinish = () => { if ((box.textContent ?? '') !== text) box.dispatchEvent(new Event('input')); finish(true); };
     // the ribbon shows which of Bold, Italic… the selected characters have
     const selMoved = () => { if (this.labelInput === box) CaptionEditor.onState?.(); else document.removeEventListener('selectionchange', selMoved); };
     document.addEventListener('selectionchange', selMoved);
@@ -8446,20 +8757,21 @@ export class Editor {
     const live = ids.filter((id) => doc.atoms.has(id));
     if (!last || !live.length) return false;
     doc.edit('Repeat Label', () => {
-      for (const id of live) {
-        this.applyLabel(id, last.text);
-        const now = doc.atoms.get(id)!;
-        const m = now.label !== null ? last.marks : undefined;
-        if (now.labelMarks !== m) doc.updateAtom(id, { labelMarks: m });
-      }
+      // (the typed text and marks, the way the label box put them)
+      for (const id of live) this.applyTypedLabel(id, last.text, last.marks);
     });
     this.lastEdited = live[0];
     this.changed();
     return true;
   }
 
+  /** Keeps what is typed in the label box (finish(true) of editLabel), whether or not the box has the focus. */
+  private labelFinish: (() => void) | null = null;
+
   private commitLabel(): void {
-    if (this.labelInput) this.labelInput.blur();
+    const done = this.labelInput ? this.labelFinish : null;
+    this.labelFinish = null;
+    done?.();
   }
 
   private captionEd: CaptionEditor | null = null;
@@ -8468,9 +8780,10 @@ export class Editor {
   /** The text being typed, if any. */
   get typingCaption(): CaptionEditor | null { return this.captionEd?.isOpen ? this.captionEd : null; }
 
-  /** Finish typing in a caption, if one is open. */
+  /** Finish typing in a caption or an atom's label, if one is open (before a save, Undo or tab change). */
   closeCaption(): void {
     this.captionEd?.finish();
+    this.commitLabel();
   }
 
   /** Put the keyboard back in the text being typed, if any. */
@@ -8601,10 +8914,10 @@ export class Editor {
   }
 
   /** How the text the ribbon's Font and Paragraph buttons would change looks now (for showing which are on). */
-  textLook(): { style: rt.RunStyle; align: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
+  textLook(): { style: rt.RunStyle; align?: Justify; list?: 'bullet' | 'number'; line: number; before?: number; after?: number; wrap?: number; link?: boolean; defaultSize: number; defaultFont?: string; defaultColor?: string } | null {
     const st = this.doc.style;
     const ed = this.captionEd?.ed;
-    if (this.labelTyping) return { style: this.labelTyping.look(), align: 'left', line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
+    if (this.labelTyping) return { style: this.labelTyping.look(), line: 1, defaultSize: st.labelSize, defaultFont: st.labelFont || 'Arial' };
     if (ed) {
       const p = ed.currentPara();
       return { style: ed.currentStyle(), align: ed.currentAlign(), list: p.list, line: ed.t.lineSpacing ?? 1, before: p.spaceBefore, after: p.spaceAfter, wrap: ed.t.wrap, link: !!ed.linkHere(), defaultSize: ed.defaultSize, defaultFont: ed.defaults.font ?? st.captionFont, ...(ed.defaults.color ? { defaultColor: ed.defaults.color } : {}) };
@@ -8625,7 +8938,7 @@ export class Editor {
     const atoms = labelAtoms(this.doc, this.sel.atoms);
     if (atoms.length) {
       const l = labelLookOf(this.doc, atoms);
-      return { style: { ...(l.font ? { font: l.font } : {}), ...(l.size !== undefined ? { size: l.size } : {}), ...(l.bold ? { bold: true } : {}) }, align: 'left', line: 1, defaultSize: st.labelSize, defaultFont: l.mixedFont ? 'Mixed' : st.labelFont || 'Arial' };
+      return { style: { ...(l.font ? { font: l.font } : {}), ...(l.size !== undefined ? { size: l.size } : {}), ...(l.bold ? { bold: true } : {}) }, line: 1, defaultSize: st.labelSize, defaultFont: l.mixedFont ? 'Mixed' : st.labelFont || 'Arial' };
     }
     return null;
   }
@@ -8893,7 +9206,8 @@ export class Editor {
     // until it is bonded (Doc.addBond), not with the hydrogens worked out (NH3, OH2)
     const el = ELEMENT_WITH_H.exec(text)?.[1];
     // (Ac, Pr, Np and Ts written alone are the groups, as typed on an atom: applyLabel)
-    const z = el && el !== 'D' && el !== 'T' && !typedGroup(text) ? elementNumber(el) : undefined;
+    // (and Ar the generic aryl group, as typed on an atom)
+    const z = el && el !== 'D' && el !== 'T' && el !== 'Ar' && !typedGroup(text) ? elementNumber(el) : undefined;
     let id = 0;
     doc.edit('Text to Atom', () => {
       doc.removeCaption(caption);
@@ -8965,7 +9279,8 @@ export class Editor {
     const st = doc.style;
     // a slide's title and text placeholders take the slide master's formatting
     const base = c?.ph ? doc.textStyles?.[c.ph] : captionBase(st);
-    const defaults = c?.ph && base ? { ...base } : { ...styleFromFace(st.captionFace), size: opts?.size ?? st.captionSize, ...(opts?.font && opts.font !== st.captionFont ? { font: opts.font } : {}), ...base };
+    // (a font asked for, the arrow text font beside an arrow, over the captions' own)
+    const defaults = c?.ph && base ? { ...base } : { ...styleFromFace(st.captionFace), size: opts?.size ?? st.captionSize, ...base, ...(opts?.font && opts.font !== st.captionFont ? { font: opts.font } : {}) };
     const hide = (id: number | null) => {
       const shown = this.r.hiddenCaption !== null ? doc.captions.get(this.r.hiddenCaption) : null;
       if (shown) doc.dirtyRects.push(this.r.captionBox(shown));
@@ -9063,6 +9378,27 @@ export class Editor {
     this.closeCaption();
     this.sel = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
     for (const b of this.doc.bonds.values()) if (this.sel.atoms.has(b.a1) && this.sel.atoms.has(b.a2)) this.sel.bonds.add(b.id);
+    this.requestOverlay();
+    this.onChange();
+  }
+
+  /**
+   * Take what is hidden (in the Selection Pane: a shape's or text's Hide, or a ChemDraw object's, OleMark.hidden)
+   * out of the selection, so Delete, Cut and the arrow keys can't change something that isn't drawn. Called after
+   * the Selection Pane hides something.
+   */
+  dropHiddenFromSelection(): void {
+    const d = this.doc, s = this.sel;
+    const gone = (ids: Set<number>, hidden: (id: number) => boolean) => { let n = 0; for (const id of [...ids]) if (hidden(id)) { ids.delete(id); n++; } return n; };
+    // (and the text and arrows of a figure hidden with them, figureHeld)
+    const held = figureHeld(d).hidden;
+    const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && (oleHidden(a) || held.atoms.has(id)); })
+      + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && (bondOleHidden(d, b) || held.atoms.has(b.a1) || held.atoms.has(b.a2)); })
+      + gone(s.captions, (id) => { const c = d.captions.get(id); return !!c && (!!c.hidden || oleHidden(c) || held.captions.has(id)); })
+      + gone(s.arrows, (id) => { const r = d.arrows.get(id); return !!r && (oleHidden(r) || held.arrows.has(id)); })
+      + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || oleHidden(x)); });
+    if (!dropped) return;
+    this.activeHandle = null;
     this.requestOverlay();
     this.onChange();
   }
@@ -9197,7 +9533,10 @@ export class Editor {
     });
   }
   /** Structures ignore clicks and box selection, so text near them is easy to work on (Slides). */
-  structuresLocked = false;
+  get structuresLocked(): boolean { return this.lockOn && !this.relockAfter; }
+  set structuresLocked(on: boolean) { this.lockOn = on; this.lastHit = null; }
+  /** Lock Structures as set (structuresLocked, less an Alt+click press it is lifted for). */
+  private lockOn = false;
   /** The guide lines shown while moving. */
   private guideLines: GuideLine[] = [];
 
@@ -9424,9 +9763,11 @@ export class Editor {
         if (!next && !e.shiftKey) {
           // Tab in the last cell adds a row, as in Word
           const cur = doc.shapes.get(id)!;
-          doc.edit('Add Table Row', () => this.updateTable(cur.id, insertRow(cur.table!, cur.table!.rows.length)));
+          // (the new row's first cell: the last cell can be a merged one that starts rows above)
+          const added = cur.table!.rows.length;
+          doc.edit('Add Table Row', () => this.updateTable(cur.id, insertRow(cur.table!, added)));
           this.changed();
-          next = { r: part.r + 1, c: 0 };
+          next = { r: added, c: 0 };
         }
         if (next) this.editTable(id, next);
         return true;
@@ -9472,9 +9813,10 @@ export class Editor {
   // ------------------------------------------------------------------ overlay
 
   /** Tools whose drag reads Alt and Shift as they are held now (the others read them at the press). */
-  private liveMods(): boolean {
+  private liveMods(d = this.drag): boolean {
     const k = this.tool.kind;
-    return k === 'symbol' || k === 'bond' || k === 'shape' || (k === 'arrow' && !this.drag?.shift);
+    // (an arrow pressed with Shift branches, however the keys are when it is let go)
+    return k === 'symbol' || k === 'bond' || k === 'shape' || (k === 'arrow' && !d?.shift);
   }
 
   /** Note the modifier keys held (from a key or pointer event); the hints beside the pointer redraw when they change. */
@@ -9484,7 +9826,12 @@ export class Editor {
     this.mods = m;
     // a ring being dragged out: Shift moves its double bonds round and Ctrl puts in the circle, as the keys go down and up
     const d = this.drag;
-    if (d && d.mode === 'draw' && this.tool.kind === 'ring') { d.shift = m.shift; d.ctrl = m.ctrl; this.requestOverlay(); }
+    if (d?.mode === 'draw' && this.tool.kind === 'ring') {
+      d.shift = m.shift; d.ctrl = m.ctrl; this.requestOverlay();
+    } else if (d?.mode === 'draw' && this.tool.kind === 'bond' && !this.options.fixedAngles && d.shift !== m.shift) {
+      d.shift = m.shift;
+      if (redraw) this.requestOverlay();
+    }
     if (redraw && this.aids.hints && this.pointerInside) this.requestOverlay();
   }
 
@@ -9499,7 +9846,7 @@ export class Editor {
         const startAtom = d.hit?.kind === 'atom' ? doc.atoms.get(d.hit.id) ?? null : null;
         const start: Vec = startAtom ?? d.start;
         const L = startAtom ? bondLength(doc, startAtom) : doc.style.bondLength;
-        return { a: start, b: this.snapEnd(start, d.last, L, startAtom?.id, d.alt, t.order).pt };
+        return { a: start, b: this.snapEnd(start, d.last, L, startAtom?.id, d, t.order).pt };
       }
       if (t.kind === 'arrow') {
         if (this.freehand(d) || this.pushFor(d, d.last)) return null;
@@ -9584,13 +9931,14 @@ export class Editor {
     const drag: HintState['drag'] = d?.mode === 'pan' ? 'pan' : !d || d.button !== 0 ? 'none'
       : d.mode === 'draw' || (d.mode === 'none' && !d.moved) ? 'draw'
       : d.mode === 'move' || d.mode === 'rotate' || d.mode === 'handle' || d.mode === 'marquee' ? d.mode : 'other';
-    const over = (d ? d.hit : this.hover)?.kind;
+    const over = (d ? d.hit : this.liveHover())?.kind;
     const h = d?.mode === 'handle' ? d.handle : undefined;
     return {
       tool: t.kind,
       shape: t.kind === 'shape' ? t.shape.kind : undefined,
       curved: t.kind === 'arrow' && this.curvedTool(),
       aromatic: t.kind === 'ring' && t.aromatic,
+      variable: t.kind === 'bond' && !!t.variable,
       drag: d && !d.moved && drag !== 'draw' && drag !== 'pan' ? 'none' : drag,
       over: over === 'atom' || over === 'bond' || over === 'arrow' || over === 'shape' || over === 'caption' ? over : null,
       handle: h && (h.kind === 'arrow' || h.kind === 'shape') ? { kind: h.kind, which: h.which, line: h.kind === 'shape' && this.doc.shapes.get(h.id)?.kind === 'line' } : undefined,
@@ -10226,8 +10574,8 @@ export class Editor {
       ctx.strokeRect(Math.min(d.start.x, d.last.x), Math.min(d.start.y, d.last.y), Math.abs(d.last.x - d.start.x), Math.abs(d.last.y - d.start.y));
       ctx.setLineDash([]);
     } else if (t.kind === 'bond' && t.variable) {
-      // the line from the group into the ring, with the ring's atoms outlined
-      const ring = ringAround(doc, d.last);
+      // the line from the group into the ring, with the ring's atoms outlined (none through a lock)
+      const ring = this.structuresLocked ? null : ringAround(doc, d.last);
       const from = startAtom ?? d.start;
       const at = ring ? doc.centreOf({ multi: ring })! : d.last;
       poly([from, at], false);
@@ -10241,13 +10589,17 @@ export class Editor {
       // the line from one end's atom or π-system to the other's, with the π-system outlined
       const from = this.haptoEnd(d.start), to = this.haptoEnd(d.last, from.atom?.id);
       const at = (e: ReturnType<Editor['haptoEnd']>, p: Vec): Vec => e.atom ?? e.pi?.at ?? p;
-      poly([at(from, d.start), at(to, d.last)], false);
+      const end = from.atom && !to.atom && !to.pi
+        ? this.snapEnd(from.atom, d.last, from.atom === startAtom ? L : bondLength(doc, from.atom), from.atom.id, d).pt
+        : from.pi && !to.atom && !to.pi ? this.haptoMetalAt(from.pi.at, d.last, d)
+        : at(to, d.last);
+      poly([at(from, d.start), end], false);
       ctx.save();
       ctx.setLineDash([3 / this.r.view.scale, 2 / this.r.view.scale]);
       for (const e of [from, to]) if (e.pi) poly(e.pi.atoms.map((id) => doc.atoms.get(id)!), e.pi.atoms.length > 2);
       ctx.restore();
     } else if (t.kind === 'bond') {
-      const end = this.snapEnd(start, d.last, L, startAtom?.id, d.alt, t.order);
+      const end = this.snapEnd(start, d.last, L, startAtom?.id, d, t.order);
       bonds([{ a: start, b: end.pt, order: t.display === 'solid' || t.display === 'bold' ? t.order : 1 }]);
     } else if (t.kind === 'chain') {
       const pts = chainPoints(start, d.last, L, doc.style.chainAngle, this.chainFirstUp(start, d.last));
@@ -10558,10 +10910,6 @@ function sameHit(a: Hit, b: Hit): boolean {
 
 export { MERGE_FRACTION, atomAt };
 
-/** The symbols that show a charge of one: circled, or a + or − moved off a label. */
-const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
-/** The radical cation and anion symbols. */
-const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
 
 /**
  * Give an atom a charge, inside an edit. A charge of one goes in a circle (a ⊕ or ⊖ symbol at
@@ -10628,7 +10976,7 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
  * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
  */
-export function removeShapeAndCharge(doc: Doc, id: number): void {
+export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<number>): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
@@ -10639,7 +10987,8 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
     // radical isn't kept.)
     const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
+    // (a dot stuck to an atom that is gone takes no radical from another atom nearby)
+    const owner = s.pin?.on === 'atom' ? pinned : [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
     if (owner?.radical === 'doublet' && !radicalDotsOf(doc, owner).length && !radicalIonsOf(doc, owner).length) doc.updateAtom(owner.id, { radical: undefined });
     return;
   }
@@ -10654,39 +11003,70 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   // whatever charge it left (an anion made neutral, −2 made −1), and taking it away gives the
   // charge it took back
   const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
-  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign;
+  // (not an atom a sign deleted with this one has just taken to 0: that charge is gone already; #797 review)
+  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign && !(going && a.charge === 0);
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
-  const owner = pinned ? (showsCharge(pinned) || leftNeutral(pinned) ? pinned : undefined)
+  // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
+  const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
-  if (!owner) return;
+  if (!owner) {
+    // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
+    if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });
+    return;
+  }
   const charge = owner.charge - sign;
+  // (other signs of this atom deleted with it, `going`: the charge keeps its look until the last
+  // of them goes, which settles it, so each takes its own one off; #797 review)
+  // (a radical ion's radical goes now when no dot or radical-ion symbol is left that is staying, and
+  // a charge taken to 0 is not left hidden, so the order the signs go in does not matter)
+  if (going && ownSymbols(doc, owner, [...CHARGE_SIGNS, ...RADICAL_IONS]).some((x) => going.has(x.id))) {
+    const lastDot = ion && !ownSymbols(doc, owner, RADICAL_IONS).length && ownSymbols(doc, owner, ['Electron']).every((x) => going.has(x.id));
+    doc.updateAtom(owner.id, { charge, hideCharge: charge ? owner.hideCharge : undefined, ...(lastDot ? { radical: undefined } : {}) });
+    return;
+  }
   // (the atom's own signs and dots: a neighbour's, nearer it, show the neighbour's)
-  const left = ownSymbols(doc, owner, CHARGE_SIGNS).length + ownSymbols(doc, owner, RADICAL_IONS).length;
+  // the charge stays hidden only while the signs left show all of it: one ⊖ left for a −2 would
+  // say −1, so the label shows the charge instead (coordinators #797, from #606)
+  const shown = signsShown(doc, owner);
   // the radical goes too, unless another dot or radical-ion symbol still shows one
   const dots = ion && !ownSymbols(doc, owner, [...RADICAL_IONS, 'Electron']).length;
-  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+  doc.updateAtom(owner.id, { charge, hideCharge: charge && shown === charge ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+  // (and the circled signs left go, so the charge is not shown twice, in the label and by a sign,
+  // and a radical-ion symbol left becomes a plain radical dot, as the + and − keys make it; #797 review)
+  if (shown !== charge) {
+    if (charge) for (const x of ownSymbols(doc, owner, CHARGE_SIGNS)) doc.removeShape(x.id);
+    radicalIonsToDots(doc, owner);
+  }
 }
 
-/** Symbols of a kind beside an atom: stuck to it, or (not stuck to any) within most of a bond length of it. */
-function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
-  const L = doc.style.bondLength;
-  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L));
+/** The atom's radical-ion symbols (•+, •−) made plain radical dots at one point, as the + and − keys make them. */
+function radicalIonsToDots(doc: Doc, a: Atom): void {
+  for (const s of ownSymbols(doc, a, RADICAL_IONS)) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [a.id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
+  }
+}
+
+/** The charge an atom's own circled signs and radical-ion symbols show, added up. */
+export function signsShown(doc: Doc, a: Atom): number {
+  return ownSymbols(doc, a, [...CHARGE_SIGNS, ...RADICAL_IONS]).reduce((t, x) => t + (/Plus|Cation/.test(x.symbol ?? '') ? 1 : -1), 0);
 }
 
 /**
- * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) within most of a bond
- * length of it and nearer it than any other atom, so a sign beside a neighbour isn't taken for it.
+ * Symbols of a kind that are an atom's own: stuck to it, or (stuck to none) the ones it would be
+ * stuck to (symbolOwner, the rule pinning uses: the nearest atom, so a sign beside a neighbour
+ * isn't taken for it, and a radical ion's sign for the radical atom whose charge it shows).
  */
+function symbolsBeside(doc: Doc, a: Atom, kinds: string[]): Shape[] {
+  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '')
+    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : symbolOwner(doc, s) === a.id));
+}
+
+/** Symbols of a kind that are an atom's own (see symbolsBeside). */
 export function ownSymbols(doc: Doc, a: Atom, kinds: string[]): Shape[] {
-  const L = doc.style.bondLength;
-  return symbolsBeside(doc, a, kinds).filter((s) => {
-    if (s.pin) return true;
-    const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const mine = dist(c, a);
-    // (a multicentre point or a point of attachment is not an atom, so a sign beside it is still this one's)
-    return ![...doc.atomsNear(c, 0.8 * L)].some((o) => o.id !== a.id && !o.multi && !o.attach && dist(c, o) < mine);
-  });
+  return symbolsBeside(doc, a, kinds);
 }
 
 /** The radical cation and anion symbols beside an atom. */
@@ -10709,18 +11089,9 @@ export function typedGroup(text: string): boolean {
   return GROUP_LIKE.has(t) && isBuiltInNickname(t);
 }
 
-/** The atom nearest a shape's middle, within most of a bond length of it, or undefined. */
-function nearestTo(doc: Doc, s: Shape): number | undefined {
-  const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-  return [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c))[0]?.id;
-}
-
-/** The charge signs (⊕, ⊖, or + and − moved off a label) beside an atom: within most of a bond length of it, and nearer it than any other atom. */
+/** The charge signs (⊕, ⊖, or + and − moved off a label) that are an atom's own (see symbolsBeside). */
 export function circledChargesOf(doc: Doc, a: Atom): Shape[] {
-  const L = doc.style.bondLength;
-  // stuck to this atom, or (not stuck to any) beside it and nearest it
-  return [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'].includes(s.symbol ?? '')
-    && (s.pin ? s.pin.on === 'atom' && s.pin.ref[0] === a.id : dist({ x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, a) < 0.8 * L && nearestTo(doc, s) === a.id));
+  return symbolsBeside(doc, a, ['CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
 }
 
 /** Is (x, y) inside the loop (closed from its last point back to its first)? Even-odd rule. */
@@ -10754,7 +11125,13 @@ function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
     const a = doc.atoms.get(id);
     // a ring-fusion H-Dot (toward you) is an H-Dash (away) in the mirror image, and back
     if (a?.hDot) doc.updateAtom(id, { hDot: turnedHDot(a.hDot) });
-    if (!a || a.depth === undefined) continue;
+    if (!a) continue;
+    // (an atom with a 3-D place but no depth, which the flip mirrored side to side, is turned over
+    // too, or its handedness would be the mirror image's; coordinators #1133, from #1094)
+    if (a.depth === undefined) {
+      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], a.xyz[2] ? -a.xyz[2] : 0] });
+      continue;
+    }
     const depth = -a.depth;
     doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
     turned.push(id);

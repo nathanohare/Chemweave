@@ -385,6 +385,59 @@ describe('the chart pane', () => {
     expect(p.finals).toEqual([true]);
   });
 
+  // (batch #809: the moment-later update waited as long as a cell was in edit mode, and a change made on the page
+  // meanwhile was not taken in, the pane's waiting change landing over it later)
+  it('puts a change on the page a moment later while a cell is being typed in, leaving the typing open', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('line').click();
+    run();
+    typeCell('987');
+    vi.advanceTimersByTime(400);
+    expect(p.commits.map((c) => c.chart.kind)).toEqual(['line']);
+    expect(p.commits[0].cells.flat()).not.toContain('987');
+    // (the typing is still open, and goes on the page when it ends)
+    expect(pane().querySelector<HTMLElement>('.sh-input')!.hidden).toBe(false);
+    closeChartPane();
+    expect(p.commits.at(-1)!.cells.flat()).toContain('987');
+  });
+
+  it('takes in a change made on the page while its own change waits, and does not put its own back over it', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    kind('line').click();
+    run();
+    typeCell('987');
+    const other = newChartBox('pie');
+    p.set(other);
+    pane().dispatchEvent(new Event('pointerenter'));
+    run();
+    expect(kind('pie').getAttribute('aria-checked')).toBe('true');
+    vi.advanceTimersByTime(2000);
+    expect(p.commits).toHaveLength(0);
+    expect(p.now!.chart.kind).toBe('pie');
+  });
+
+  it('keeps what is being typed in a cell when the page\'s chart changes (Undo there), and puts it on the page\'s chart', () => {
+    const p = page(newChartBox('column'));
+    openChartPane(p.b, () => {});
+    run();
+    typeCell('987');
+    // (Undo on the page, say: the page's chart is another one now)
+    p.set(newChartBox('pie'));
+    pane().dispatchEvent(new Event('pointerenter'));
+    run();
+    expect(kind('pie').getAttribute('aria-checked')).toBe('true');
+    const ed = pane().querySelector<HTMLElement>('.sh-input')!;
+    expect(ed.hidden).toBe(false);
+    expect(ed.textContent).toBe('987');
+    closeChartPane();
+    expect(p.commits.at(-1)!.chart.kind).toBe('pie');
+    expect(p.commits.at(-1)!.cells.flat()).toContain('987');
+  });
+
   it('puts a waiting change on the chart it belongs to when opened on another chart', () => {
     const a = page(newChartBox('column'));
     const b = page(newChartBox('pie'));

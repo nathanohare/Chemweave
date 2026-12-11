@@ -58,11 +58,20 @@ const pptDate = (iso: string): string => {
  * slide's list of comments (null for a slide without).
  */
 export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { authors: string | null; slides: (string | null)[] } {
-  const authors = new Map<string, { id: number; last: number }>();
-  const author = (name: string) => {
-    const key = name || 'Author';
+  // an author by the file's id and name where an id was kept (two people of one name stay two, and
+  // two people of two files' notes with one id but two names stay two), else by name
+  const authors = new Map<string, { id: number; last: number; name: string }>();
+  // (a note written here goes to the first of the file's people with its author's name)
+  const firstOf = new Map<string, string>();
+  for (const list of slides) for (const c of list ?? []) for (const n of [c, ...(c.replies ?? [])]) {
+    const name = n.author || 'Author';
+    if (n.pptAuthor !== undefined && !firstOf.has(name)) firstOf.set(name, JSON.stringify([n.pptAuthor, name]));
+  }
+  const author = (n: CommentNote) => {
+    const name = n.author || 'Author';
+    const key = n.pptAuthor !== undefined ? JSON.stringify([n.pptAuthor, name]) : firstOf.get(name) ?? `name ${name}`;
     let a = authors.get(key);
-    if (!a) authors.set(key, (a = { id: authors.size, last: 0 }));
+    if (!a) authors.set(key, (a = { id: authors.size, last: 0, name }));
     return a;
   };
   const out = slides.map((list) => {
@@ -71,7 +80,7 @@ export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { a
     for (const c of list) {
       const pos = `<p:pos x="${Math.round(c.x * UNITS)}" y="${Math.round(c.y * UNITS)}"/>`;
       const note = (n: CommentNote, ext: string) => {
-        const a = author(n.author);
+        const a = author(n);
         const idx = ++a.last;
         const runs = noteRuns(n);
         const all = ext + (runs ? `<p:ext uri="${LOOKS_EXT}"><ci:looks xmlns:ci="${CI_NS}">${xml(JSON.stringify(runs))}</ci:looks></p:ext>` : '');
@@ -88,8 +97,23 @@ export function writeSlideComments(slides: (PinnedComment[] | undefined)[]): { a
     return `${HEAD}<p:cmLst xmlns:p="${P_NS}">${cms.join('')}</p:cmLst>`;
   });
   if (!authors.size) return { authors: null, slides: out };
-  const list = [...authors].map(([name, a]) => `<p:cmAuthor id="${a.id}" name="${xml(name)}" initials="${xml(initials(name) || 'A')}" lastIdx="${a.last}" clrIdx="${a.id % 8}"/>`);
+  const list = [...authors.values()].map(({ name, ...a }) => `<p:cmAuthor id="${a.id}" name="${xml(name)}" initials="${xml(initials(name) || 'A')}" lastIdx="${a.last}" clrIdx="${a.id % 8}"/>`);
   return { authors: `${HEAD}<p:cmAuthorLst xmlns:p="${P_NS}">${list.join('')}</p:cmAuthorLst>`, slides: out };
+}
+
+type AuthorOf = (id: string) => Pick<CommentNote, 'author' | 'pptAuthor'>;
+
+/**
+ * The author of a note read from a file, by the author's id: the name, and the id too when another
+ * of the file's people has that name (the names counted once, not for each note).
+ */
+function authorsOf(authors: Map<string, string>): AuthorOf {
+  const counts = new Map<string, number>();
+  for (const name of authors.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return (id) => {
+    const author = authors.get(id) ?? '';
+    return authors.has(id) && (counts.get(author) ?? 0) > 1 ? { author, pptAuthor: id } : { author };
+  };
 }
 
 /** PowerPoint's comment authors by id (from either kind of authors' list). */
@@ -118,6 +142,7 @@ export function readLegacyComments(doc: Document | null, authors: Map<string, st
   if (!doc) return [];
   const out: PinnedComment[] = [];
   const byKey = new Map<string, PinnedComment>();
+  const authorOf = authorsOf(authors);
   let id = firstId;
   for (const cm of kids(doc.documentElement, 'cm')) {
     const aid = cm.getAttribute('authorId') ?? '';
@@ -126,7 +151,7 @@ export function readLegacyComments(doc: Document | null, authors: Map<string, st
     const bias = Number(threading?.getAttribute('timeZoneBias') ?? 0) || 0;
     const text = kid(cm, 'text')?.textContent ?? '';
     const runs = looksOf(ext.find((e) => e.getAttribute('uri') === LOOKS_EXT), text);
-    const note: CommentNote = { author: authors.get(aid) ?? '', date: isoDate(cm.getAttribute('dt'), bias), text, ...(runs ? { runs } : {}) };
+    const note: CommentNote = { ...authorOf(aid), date: isoDate(cm.getAttribute('dt'), bias), text, ...(runs ? { runs } : {}) };
     const parent = threading ? kid(threading, 'parentCm') : null;
     const up = parent ? byKey.get(`${parent.getAttribute('authorId')} ${parent.getAttribute('idx')}`) : undefined;
     // (a reply to a reply goes under the same comment: replies are found by their own key too)
@@ -169,10 +194,10 @@ function bodyRuns(el: Element | null): NoteRun[] | null {
 }
 
 /** A note read from PowerPoint 365, with its looks while its pieces say what its text says. */
-function modernNote(el: Element, authors: Map<string, string>, created: string | null): CommentNote {
+function modernNote(el: Element, authorOf: AuthorOf, created: string | null): CommentNote {
   const text = bodyText(el);
   const runs = bodyRuns(el);
-  return { author: authors.get(el.getAttribute('authorId') ?? '') ?? '', date: isoDate(created), text, ...(runs && runs.map((r) => r.text).join('') === text ? { runs } : {}) };
+  return { ...authorOf(el.getAttribute('authorId') ?? ''), date: isoDate(created), text, ...(runs && runs.map((r) => r.text).join('') === text ? { runs } : {}) };
 }
 
 /** The plain text of PowerPoint 365's comment text (its paragraphs on lines of their own). */
@@ -185,12 +210,13 @@ const bodyText = (el: Element | null): string => kids(kid(el, 'txBody'), 'p').ma
 export function readModernComments(doc: Document | null, authors: Map<string, string>, firstId = 0): PinnedComment[] {
   if (!doc) return [];
   let id = firstId;
+  const authorOf = authorsOf(authors);
   return kids(doc.documentElement, 'cm').map((cm, i) => {
     const pos = kid(cm, 'pos');
     // (positions there are in EMUs, 12700 to a point)
     const at = pos ? { x: pointsOf(pos.getAttribute('x'), 12700), y: pointsOf(pos.getAttribute('y'), 12700) } : { x: 6, y: 6 + 24 * i };
-    const replies = kids(kid(cm, 'replyLst'), 'reply').map((r) => modernNote(r, authors, r.getAttribute('created')));
-    const c: PinnedComment = { id: id++, ...at, ...modernNote(cm, authors, cm.getAttribute('created')) };
+    const replies = kids(kid(cm, 'replyLst'), 'reply').map((r) => modernNote(r, authorOf, r.getAttribute('created')));
+    const c: PinnedComment = { id: id++, ...at, ...modernNote(cm, authorOf, cm.getAttribute('created')) };
     if (replies.length) c.replies = replies;
     if (cm.getAttribute('status') === 'resolved') c.done = true;
     return c;

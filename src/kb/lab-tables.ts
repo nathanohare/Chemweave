@@ -82,16 +82,38 @@ const CONCENTRATED: [string, number, number, number, number][] = [
 /** The pH of a 0.1 M (or saturated) solution in water at room temperature. */
 const SOLUTION_PH: [string, string, number][] = [
   ['Hydrochloric acid', '0.1 M', 1.1], ['Trichloroacetic acid', '0.1 M', 1.2], ['Oxalic acid', '0.1 M', 1.3],
-  ['Sodium hydrogen sulfate (bisulfate)', '0.1 M', 1.4], ['Tartaric acid', '0.1 M', 2.0], ['Citric acid', '0.1 M', 2.1],
-  ['Salicylic acid', 'Saturated', 2.4], ['Succinic acid', '0.1 M', 2.7], ['Potassium hydrogen oxalate (bioxalate)', '0.1 M', 2.7],
-  ['Benzoic acid', 'Saturated', 2.8], ['Ammonium dihydrogen phosphate (primary)', '0.1 M', 4.0], ['Potassium alum', '0.1 M', 4.2],
+  // (the salts of weak acids and bases below, boric acid and ammonia are calculated from the
+  // acid's pKa, CRC Handbook of Chemistry and Physics, 84th ed. (2004),
+  // Dissociation Constants of Inorganic Acids and Bases and of Organic Acids and Bases: 25 °C,
+  // boric acid at 20 °C: phosphoric acid 2.16, 7.21, 12.32; carbonic acid 6.35, 10.33; HSO4-
+  // 1.99; oxalic acid 1.25, 3.81; boric acid 9.27; acetic acid 4.756; benzoic acid 4.204;
+  // 5,5-diethylbarbituric acid (barbital) 7.98 (J. Res. Natl. Bur. Stand. 1952, 48, 84); ammonium
+  // ion 9.25 (ammonia's pKb 4.75). Each is the pH from the full charge balance with activity
+  // coefficients log γ = −0.51 z² (√I / (1 + √I) − 0.3 I) (Ion Association, Butterworths, 1962),
+  // rounded to 0.1: the activity-corrected end of the range between it and the value with
+  // concentrations for activities, which is up to 0.5 higher at 0.1 M for ions of charge 2 or 3.
+  // Given here with the value with concentrations, then the earlier value where it changed:
+  // NaHSO4 1.49 (1.56; was 1.4), KHC2O4 2.47 (2.64; was 2.7), NH4H2PO4, KH2PO4 and NaH2PO4 4.49
+  // (4.70; NH4H2PO4 was 4.0), boric acid 5.13 (5.13; was 5.3), NH4Cl 5.23 (5.13; was 5.1),
+  // (NH4)2SO4 5.40 (5.49, as the sulfate takes up protons as HSO4-; was 5.0), ammonium oxalate
+  // 6.25 (6.38; was 6.4), (NH4)2HPO4 7.94 (8.07), KHCO3 and NaHCO3 8.12 (8.34, a closed
+  // solution: was 8.2 and 8.3), sodium benzoate 8.50 (8.60; was 8.6), the acetates 8.77 (8.88;
+  // was 8.9), Na2HPO4 9.21 (9.72), sodium barbital 10.38 (10.49; it was 9.4), ammonia 11.12
+  // (11.12; was 11.3), K2CO3 and Na2CO3 11.39 (11.66; was 11.5). Borax is not calculated (its
+  // borate ions condense into polyborates at this strength). The alums are left out: the aluminum
+  // ion's first hydrolysis constant (pKa 4.97, The Hydrolysis of Cations, Wiley, 1976) is not the
+  // whole story at 0.1 M, where the ion pairs with sulfate (AlSO4+) and the ionic strength, near
+  // 0.6, is past where the activity equation holds)
+  ['Sodium hydrogen sulfate (bisulfate)', '0.1 M', 1.5], ['Tartaric acid', '0.1 M', 2.0], ['Citric acid', '0.1 M', 2.1],
+  ['Salicylic acid', 'Saturated', 2.4], ['Potassium hydrogen oxalate (bioxalate)', '0.1 M', 2.5], ['Succinic acid', '0.1 M', 2.7],
+  ['Benzoic acid', 'Saturated', 2.8], ['Ammonium dihydrogen phosphate (primary)', '0.1 M', 4.5],
   ['Potassium dihydrogen phosphate (primary)', '0.1 M', 4.5], ['Sodium dihydrogen phosphate (primary)', '0.1 M', 4.5],
-  ['Ammonium alum', '0.05 M', 4.6], ['Ammonium chloride', '0.1 M', 4.6], ['Boric acid', '0.1 M', 5.3],
-  ['Ammonium sulfate', '0.1 M', 5.5], ['Ammonium oxalate', '0.1 M', 6.4], ['Diammonium hydrogen phosphate (secondary)', '0.1 M', 7.9],
-  ['Sodium benzoate', '0.1 M', 8.0], ['Potassium bicarbonate', '0.1 M', 8.2], ['Sodium bicarbonate', '0.1 M', 8.3],
-  ['Sodium acetate', '0.1 M', 8.9], ['Borax', '0.1 M', 9.2], ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2],
-  ['Sodium barbital', '0.1 M', 9.4], ['Potassium acetate', '0.1 M', 9.7], ['Ammonia (aqueous)', '0.1 M', 11.3],
-  ['Potassium carbonate', '0.1 M', 11.5], ['Sodium carbonate', '0.1 M', 11.5], ['Calcium hydroxide', 'Saturated', 12.4],
+  ['Boric acid', '0.1 M', 5.1], ['Ammonium chloride', '0.1 M', 5.2], ['Ammonium sulfate', '0.1 M', 5.4],
+  ['Ammonium oxalate', '0.1 M', 6.2], ['Diammonium hydrogen phosphate (secondary)', '0.1 M', 7.9],
+  ['Potassium bicarbonate', '0.1 M', 8.1], ['Sodium bicarbonate', '0.1 M', 8.1], ['Sodium benzoate', '0.1 M', 8.5],
+  ['Sodium acetate', '0.1 M', 8.8], ['Potassium acetate', '0.1 M', 8.8], ['Borax', '0.1 M', 9.2],
+  ['Disodium hydrogen phosphate (secondary)', '0.1 M', 9.2], ['Sodium barbital', '0.1 M', 10.4], ['Ammonia (aqueous)', '0.1 M', 11.1],
+  ['Potassium carbonate', '0.1 M', 11.4], ['Sodium carbonate', '0.1 M', 11.4], ['Calcium hydroxide', 'Saturated', 12.4],
   ['Sodium hydroxide', '0.1 M', 12.9],
 ];
 
@@ -125,5 +147,6 @@ export const ACIDS_TABLE: KbTable = {
   sources: [
     { label: 'Common laboratory reference values, as supplied by the maintainer; molarities checked against % × density ÷ molar mass' },
     { label: 'CRC Handbook of Chemistry and Physics, Concentrative Properties of Aqueous Solutions: 36.0% HCl, 1.1791 g/mL at 20 °C (the chart printed 1.19)' },
+    { label: 'CRC Handbook of Chemistry and Physics, 84th ed. (2004), Dissociation Constants of Inorganic Acids and Bases and of Organic Acids and Bases: the pKa the salt, weak acid and ammonia pH values are calculated from, with activity coefficients' },
   ],
 };

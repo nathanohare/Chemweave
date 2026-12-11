@@ -23,17 +23,21 @@ export function hintFontClass(name: string, cls: FontClass): void {
   stacks.clear();
 }
 
-/** Fonts embedded in open documents, by lower-case name: the name each is loaded under. */
-const embedded = new Map<string, string>();
+/** Fonts embedded in open documents, by lower-case name: the names its copies are loaded under, newest first. */
+const embedded = new Map<string, string[]>();
 
 /**
  * A font embedded in a document is loaded under `alias`: it comes after the font itself, so it is
- * used only where the font isn't installed, before any stand-in.
+ * used only where the font isn't installed, before any stand-in. Each document's copy (Word keeps
+ * only the letters it uses) has an alias of its own, and all of them are listed, so each letter
+ * comes from a copy that has it (#741).
  */
 export function useEmbeddedFont(name: string, alias: string): void {
   const k = key(name);
-  if (!k || embedded.get(k) === alias) return;
-  embedded.set(k, alias);
+  if (!k) return;
+  const had = embedded.get(k) ?? [];
+  if (had[0] === alias) return;
+  embedded.set(k, [alias, ...had.filter((a) => a !== alias)]);
   stacks.clear();
 }
 
@@ -80,8 +84,8 @@ export function fallbackFonts(family: string): string[] {
     : c === 'serif' ? ['Times New Roman', 'Tinos']
       : c === 'mono' ? ['Courier New', 'Cousine']
         : [];
-  const own = embedded.get(f);
-  s = [...(own ? [own] : []), ...list.filter((x) => x.toLowerCase() !== f)];
+  const own = embedded.get(f) ?? [];
+  s = [...own, ...list.filter((x) => x.toLowerCase() !== f)];
   stacks.set(f, s);
   return s;
 }

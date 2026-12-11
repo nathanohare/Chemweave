@@ -5,9 +5,10 @@
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
 import { readCif, type CifBlock } from '../chem/cif';
-import { CrystalError, crystalTable, grow, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
-import { atomPoints, axisRotation, bestRotation, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
+import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
+import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
+import { infoIcon } from './info-tip';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
 
@@ -18,7 +19,8 @@ export interface CrystalOptions {
   /** Ask for a CIF file: its name and text, or null when cancelled. */
   pickFile(): Promise<{ name: string; text: string } | null>;
   /** Put text on the clipboard (the crystal data table): plain text and HTML. */
-  copy(text: string, html: string): Promise<void>;
+  /** Copy the text and its HTML; false when the clipboard couldn't be used (the app has said so). */
+  copy(text: string, html: string): Promise<boolean | void>;
   /** A file to open straight away (a CIF dropped or opened with File ▸ Open). */
   file?: { name: string; text: string };
 }
@@ -36,6 +38,8 @@ export function crystalFromBlock(block: CifBlock): CrystalSpec {
     table: crystalTable(block).map(([, label, value]) => [label, value]),
     axes: s.orth.map((row) => row.map(r)) as M3,
     ...(g.complete ? {} : { partial: true }),
+    ...(s.atoms.length > MAX_ATOMS ? { unitAtoms: s.atoms.length } : {}),
+    ...(s.noSymmetry ? { noSymmetry: s.noSymmetry } : {}), ...(s.unreadOps ? { unreadOps: s.unreadOps } : {}), ...(s.sharedSites ? { sharedSites: s.sharedSites } : {}),
   };
 }
 
@@ -87,7 +91,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
           </fieldset>
           <fieldset class="crystal-shown"><legend>Shown</legend><div class="crystal-parts"></div></fieldset>
         </div>
-        <div class="crystal-atoms">
+        <div class="crystal-atoms" hidden>
           <div class="crystal-atoms-head"><span data-info="Check an atom to label it, and choose where its label goes (Default: as Labels ▸ Position). Point at a row to find its atom in the drawing.">Atoms</span><span class="crystal-fill"></span><button type="button" class="link" data-act="atoms-all">All</button><button type="button" class="link" data-act="atoms-none">None</button></div>
           <input type="search" class="crystal-find" placeholder="Find (C1, N…)" aria-label="Find an atom" />
           <div class="crystal-atom-list" role="list"></div>
@@ -112,6 +116,19 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     // ---- the settings boxes
     const input = (n: string) => form.querySelector<HTMLInputElement>(`input[name=${n}]`)!;
     const show = () => {
+      const unavailable = !spec;
+      for (const fieldset of form.querySelectorAll<HTMLFieldSetElement>('.crystal-side fieldset')) {
+        fieldset.disabled = unavailable;
+        fieldset.title = unavailable ? 'Open a CIF file first' : '';
+      }
+      for (const control of form.querySelectorAll<HTMLInputElement | HTMLButtonElement>('.crystal-atoms input, .crystal-atoms button')) {
+        control.disabled = unavailable;
+        control.title = unavailable ? 'Open a CIF file first' : '';
+      }
+      place.disabled = unavailable;
+      place.title = unavailable ? 'Open a CIF file first' : '';
+      canvas.tabIndex = unavailable ? -1 : 0;
+      if (unavailable) canvas.style.cursor = '';
       const v = spec?.view ?? { ...defaultView(), ...lastLook };
       form.querySelectorAll<HTMLInputElement>('input[name=style]').forEach((r) => (r.checked = r.value === v.style));
       $<HTMLSelectElement>('select[name=probability]').value = String(v.probability);
@@ -127,11 +144,17 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
       for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input[name=labelSize], select[name=labelPlace], input[name=labelGap], select[name=labelStyle], input[name=leaders], [data-act=labels]')) el.disabled = !v.labels;
+      atomControls(unavailable || !v.labels);
+    };
+    /** The atom list's boxes, All and None: unavailable with Atom labels off (they say which atoms are labeled, and where). */
+    const atomControls = (off: boolean) => {
+      for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('.crystal-atom-list input, .crystal-atom-list select, [data-act=atoms-all], [data-act=atoms-none]')) control.disabled = off;
     };
     const read = () => {
       if (!spec) return;
       const v = spec.view;
-      v.style = (form.querySelector<HTMLInputElement>('input[name=style]:checked')?.value as XView['style']) ?? 'ortep';
+      // (a stick, fill or wire view, which the window has no button for, stays as it is: none of the two buttons is on)
+      v.style = (form.querySelector<HTMLInputElement>('input[name=style]:checked')?.value as XView['style'] | undefined) ?? v.style;
       v.probability = Number($<HTMLSelectElement>('select[name=probability]').value) as XView['probability'];
       for (const k of ['hydrogens', 'colour', 'principal', 'labels'] as const) v[k] = input(k).checked;
       const ls = parseFloat(input('labelSize').value);
@@ -147,6 +170,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       $<HTMLSelectElement>('select[name=probability]').disabled = !ortep;
       input('principal').disabled = !ortep;
       for (const el of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input[name=labelSize], select[name=labelPlace], input[name=labelGap], select[name=labelStyle], input[name=leaders], [data-act=labels]')) el.disabled = !v.labels;
+      atomControls(!v.labels);
     };
 
     // ---- molecules and disorder parts shown
@@ -157,17 +181,20 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       const s = spec;
       const mols = [...new Set(s.atoms.map((a) => a.mol))].sort((a, b) => a - b);
       const parts = [...new Set(s.atoms.map((a) => a.part).filter((p): p is string => !!p))].sort();
-      const row = (text: string, on: boolean, set: (v: boolean) => void) => {
+      const row = (text: string, on: boolean, set: (v: boolean) => void, note?: string) => {
         const l = el('label', { className: 'ask-check' });
         const c = el('input', { type: 'checkbox', checked: on });
         c.addEventListener('change', () => { set(c.checked); draw(); });
         l.append(c, el('span', { textContent: text }));
+        // (how the formula was read, where it is a guess: behind an "i")
+        if (note) l.append(infoIcon(note));
         box.append(l);
       };
       if (mols.length > 1) for (const m of mols) {
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m).map((a) => a.el))}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        const notes: string[] = [];
+        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m), notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
-        });
+        }, notes.join(' ') || undefined);
       }
       for (const p of parts) {
         row(`Disorder part ${p}`, !s.view.hiddenParts.includes(p), (on) => {
@@ -178,10 +205,11 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
     };
 
     // ---- the atom list: label each atom or not, and where
-    const SIDES: [LabelPlace | '', string][] = [['', 'Default'], ['auto', 'Auto'], ['right', 'Right'], ['left', 'Left'], ['above', 'Above'], ['below', 'Below'], ['center', 'On atom']];
+    const SIDES: [LabelPlace | '', string][] = [['', 'Default'], ['auto', 'Auto'], ['open', 'Open side'], ['right', 'Right'], ['left', 'Left'], ['above', 'Above'], ['below', 'Below'], ['center', 'On atom']];
     let hot: string | null = null;
     const fillAtoms = () => {
       const list = $<HTMLElement>('.crystal-atom-list');
+      $<HTMLElement>('.crystal-atoms').hidden = !spec?.atoms.length;
       list.innerHTML = '';
       if (!spec) return;
       const s = spec;
@@ -228,6 +256,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         row.addEventListener('pointerleave', () => { if (hot === a.label) { hot = null; draw(); } });
         list.append(row);
       }
+      atomControls(!s.view.labels);
     };
     /** All: every atom shown labelled (hydrogens too, when shown). None: no labels. */
     const setAllLabels = (on: boolean) => {
@@ -274,7 +303,6 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, cw, ch);
-      place.disabled = !spec;
       if (!spec) {
         shown = [];
         ctx.fillStyle = '#6b6b6b';
@@ -284,9 +312,10 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         ctx.textAlign = 'start';
         return;
       }
-      const v = { ...spec.view, zoom: fittingZoom(spec, spec.view, size.w, size.h) };
-      // while dragging: the other labels stay where they were (placing them all takes a moment)
-      if (frozen) v.labelOffsets = { ...frozen, ...spec.view.labelOffsets };
+      // while dragging: the other labels stay where they were (placing them all takes a moment), in
+      // the fitting of the zoom too, which draws the labels itself (twice) and would place them afresh
+      const held: XView = frozen ? { ...spec.view, labelOffsets: { ...frozen, ...spec.view.labelOffsets } } : spec.view;
+      const v = { ...held, zoom: fittingZoom(spec, held, size.w, size.h) };
       shown = crystalShapes(spec, v);
       if (!frozen) { placedAt = {}; for (const t of shown) if (t.kind === 'text' && t.key) putOwn(placedAt, t.key, [t.centre![0] - t.anchor![0], t.centre![1] - t.anchor![1]]); lastFull = performance.now(); }
       // the page's box for the figure, fitted to the canvas, then magnified about its middle
@@ -389,7 +418,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
         const heavy = spec.atoms.filter((a) => a.el !== 'H' && a.el !== 'D').length;
         const own = spec.atoms.filter((a) => a.own).length;
         const mols = new Set(spec.atoms.map((a) => a.mol)).size;
-        status.textContent = `${spec.atoms.length} atoms (${own} in the file, ${heavy} not hydrogen), ${mols} molecule${mols === 1 ? '' : 's'}.` + (spec.partial ? ' Stopped growing at 2000 atoms: a polymer or network.' : '');
+        // (an asymmetric unit cut short says how many atoms the file has, not only the ones shown)
+        const cut = crystalPartialNote(spec);
+        status.textContent = `${spec.atoms.length} atoms (${spec.unitAtoms ? `${spec.unitAtoms} in the file, ${own} of them shown` : `${own} in the file`}, ${heavy} not hydrogen), ${mols} molecule${mols === 1 ? '' : 's'}.` + (cut ? ` ${cut}` : '');
       } catch (err) {
         spec = null;
         status.textContent = err instanceof CrystalError ? err.message : 'This structure could not be drawn.';
@@ -427,8 +458,9 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       else if ((act === 'atoms-all' || act === 'atoms-none') && spec) setAllLabels(act === 'atoms-all');
       else if (act === 'copy-table' && spec?.table) {
         const rows = spec.table;
-        await opts.copy(rows.map(([l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
-        status.textContent = 'Copied the table: paste it into Word, Excel or a document here.';
+        const copied = await opts.copy(rows.map(([l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
+        // (false: the clipboard couldn't be used, and the app has said so)
+        if (copied !== false) status.textContent = 'Copied the table: paste it into Word, Excel or a document here.';
       } else if (view !== undefined && spec) {
         if (view === 'best') spec.view.rotation = bestRotation(spec.atoms.filter((a) => a.el !== 'H' && a.el !== 'D').map((a) => a.xyz));
         else if (spec.axes) { const n = Number(view); spec.view.rotation = axisRotation([spec.axes[0][n], spec.axes[1][n], spec.axes[2][n]]); }
@@ -465,10 +497,123 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
   });
 }
 
-/** A molecule's formula for the list of what is shown (Hill order). */
-function formulaOf(els: string[]): string {
+/**
+ * A molecule's formula for the list of what is shown (Hill order), counting what is really there once.
+ *
+ * Each atom counts as much as its site is occupied, and the sums are rounded (CIF core dictionary,
+ * _atom_site_occupancy: "the fraction of the atom type present at this site"). So the alternate positions of a
+ * disordered atom (parts 1 and 2 of _atom_site_disorder_group, occupancies 0.6 and 0.4) count once together, every
+ * disordered region of a molecule counts (parts 1 and 2, then 3 and 4), and a molecule disordered about a special
+ * position (a negative part, whose copy made by symmetry is the other orientation, each half occupied) counts once.
+ *
+ * A figure made before occupancies were kept has none on its disordered atoms. Then, as the dictionary gives no
+ * other way to tell the alternatives apart (_atom_site_disorder_assembly isn't kept either), the atoms with no
+ * part, those of a negative part (all of them: they aren't an alternative to parts 1 and 2), and those of the
+ * lowest positive part (in number order: 9 before 10) are counted: one region's alternatives once, though a
+ * second region's are then left out. A heavy hydrogen (D) is counted as H here, as it was before (left as it
+ * was: whether to show D separately is for the maintainer to decide).
+ */
+/** Most bonds an atom of these elements makes in a molecule (H and the halogens one, O two, B, C, N and Si four). */
+const MOST_BONDS: Record<string, number> = { H: 1, D: 1, F: 1, Cl: 1, Br: 1, I: 1, O: 2, B: 4, C: 4, N: 4, Si: 4 };
+
+/**
+ * Whether an atom has more neighbours, within the distance a bond is read at when a crystal's molecules are grown
+ * (covalent radii, Cordero et al., Dalton Trans. 2008, 2832, plus 0.45 Å; two H atoms never bonded), than its element
+ * makes bonds (MOST_BONDS): the mark of two orientations of one molecule drawn over each other.
+ */
+function overBonded(atoms: { el: string; xyz?: readonly number[] }[]): boolean {
+  const at = atoms.filter((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite)).sort((a, b) => a.xyz![0] - b.xyz![0]);
+  const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : el === 'D' ? COVALENT.H : 1.5);
+  const reach = 2 * Math.max(...at.map((a) => r(a.el)), 0) + 0.45;
+  const n = at.map(() => 0);
+  for (let i = 0; i < at.length; i++) {
+    const a = at[i].xyz!;
+    for (let j = i + 1; j < at.length && at[j].xyz![0] - a[0] <= reach; j++) {
+      const hi = at[i].el === 'H' || at[i].el === 'D', hj = at[j].el === 'H' || at[j].el === 'D';
+      if (hi && hj) continue;
+      const b = at[j].xyz!, d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      if (d >= 0.1 && d <= r(at[i].el) + r(at[j].el) + 0.45) { n[i]++; n[j]++; }
+    }
+  }
+  return at.some((a, i) => n[i] > (MOST_BONDS[a.el] ?? Infinity));
+}
+
+export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
+  const grouped = (p: string | undefined): p is string => !!p && p !== '0';
+  const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
+  const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
   const n = new Map<string, number>();
-  for (const e of els) n.set(e === 'D' ? 'H' : e, (n.get(e === 'D' ? 'H' : e) ?? 0) + 1);
+  const weight = (a: { part?: string; occ?: number }): number => {
+    const w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
+    if (old && grouped(a.part)) { const k = Number(a.part); return Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    return w;
+  };
+  // (a molecule's sites weighed against its own fullest one: a solvent molecule half there, or one
+  // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
+  // only some of its sites shared keeps their shares; one disordered about a special position, a
+  // negative part, holds both its orientations already, each half there)
+  // (only where it can be told apart from a site shared within the molecule: the atoms outside a disorder part
+  // all equally there, a disorder region weighed by its parts' shares added up, and no two of the atoms outside a
+  // part that are alternatives of one another, two atoms of one element (not H) closer than any bond between
+  // them can be, under 1.0 Å (N≡N, 1.10 Å, is the shortest such bond: CRC Handbook, bond lengths), as a molecule
+  // disordered over two orientations with no disorder-group column is, each orientation half there, or an atom with
+  // more bonds than its element makes, overBonded, as those orientations further apart show)
+  // Parts are added up as one region: two disorder regions in one molecule, with no _atom_site_disorder_assembly to
+  // tell them apart, are left unscaled)
+  const special = atoms.some((a) => Number(a.part) < 0);
+  const plain = atoms.filter((a) => !grouped(a.part));
+  const looks = new Set(plain.map((a) => weight(a).toFixed(2)));
+  const partTop = new Map<string, number>();
+  for (const a of atoms) if (grouped(a.part)) partTop.set(a.part, Math.max(partTop.get(a.part) ?? 0, weight(a)));
+  const region = [...partTop.values()].reduce((m, w) => m + w, 0);
+  const shared = plain.filter((a) => weight(a) < 1 && a.el !== 'H' && a.el !== 'D');
+  const placed = shared.every((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite));
+  // (sorted along x, so only atoms within 1 Å along x are compared: a large cluster stays quick)
+  const byX = placed && !special && looks.size <= 1 ? [...shared].sort((a, b) => a.xyz![0] - b.xyz![0]) : [];
+  let overlaps = false;
+  for (let i = 0; i < byX.length && !overlaps; i++) {
+    const a = byX[i].xyz!;
+    for (let j = i + 1; j < byX.length && byX[j].xyz![0] - a[0] < 1.0; j++) {
+      const b = byX[j].xyz!;
+      if (byX[j].el === byX[i].el && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1.0) { overlaps = true; break; }
+    }
+  }
+  // (orientations further apart: one atom then has more bonds, by the distances the molecule was grown by, covalent
+  // radii plus 0.45 Å, than its element can make, the O of one half water bonded to the other's O and its two H)
+  if (!overlaps && byX.length) overlaps = overBonded(plain);
+  // (and a molecule of nothing but k equally shared atoms of one element, no H placed, each 1/k there: the k places
+  // of one disordered atom (a water's O with its H not found), not one molecule partly there, but for the halogens'
+  // own molecules, F2, Cl2, Br2, I2, as long as theirs (1.42, 1.99, 2.28, 2.67 Å: CRC Handbook, bond lengths); a
+  // half-there O2 can't be told from a water's O over two places: read as that, with a note saying so)
+  if (!overlaps && byX.length && shared.length === plain.length && plain.every((a) => a.el === plain[0].el)) {
+    const k = Math.round(1 / weight(plain[0]));
+    const own: Record<string, number> = { F: 1.42, Cl: 1.99, Br: 2.28, I: 2.67 };
+    const far = (own[plain[0].el] ?? Infinity) * 0.95;
+    const apart = byX.some((a, i) => byX.some((b, j) => j > i && Math.hypot(a.xyz![0] - b.xyz![0], a.xyz![1] - b.xyz![1], a.xyz![2] - b.xyz![2]) >= far));
+    if (k >= 2 && Math.abs(k * weight(plain[0]) - 1) < 0.02 && plain.length === k && !apart) {
+      overlaps = true;
+      notes?.push(`Read as one ${plain[0].el} atom over ${k} places, each ${Math.round(100 / k)}% there, with no H found: a molecule of ${k} ${plain[0].el} atoms only partly there would look the same.`);
+    }
+  }
+  // (the atoms outside a part say how much of the molecule is there, however many disorder regions it has, each
+  // adding up to that; with none, its one region's parts added up)
+  let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, plain.length ? weight(plain[0]) : region) : 1;
+  // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
+  // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
+  if (!placed && top > 0 && top < 1 && !partTop.size && plain.length) {
+    const c = new Map<string, number>();
+    for (const a of plain) { const e = a.el === 'D' ? 'H' : a.el; c.set(e, (c.get(e) ?? 0) + 1); }
+    const copies = Math.round(1 / top);
+    if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
+  }
+  for (const a of atoms) {
+    let w = weight(a);
+    if (top > 0 && top < 1) w /= top;
+    const e = a.el === 'D' ? 'H' : a.el;
+    n.set(e, (n.get(e) ?? 0) + w);
+  }
+  // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
+  for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
   const order = [...n.keys()].sort((a, b) => (n.has('C') ? (a === 'C' ? -1 : b === 'C' ? 1 : a === 'H' ? -1 : b === 'H' ? 1 : 0) : 0) || a.localeCompare(b));
   return order.map((e) => e + (n.get(e)! > 1 ? n.get(e) : '')).join('');
 }

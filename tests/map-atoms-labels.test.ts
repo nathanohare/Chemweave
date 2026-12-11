@@ -11,6 +11,7 @@ import { arialWidth } from '../src/text-metrics';
 import { sceneOf } from '../src/morph/scene';
 import { resolve } from '../src/morph/mapping';
 import { chemMap, mapAtoms } from '../src/morph/atom-map';
+import { kindOf } from '../src/morph/kind';
 import { turnPairs } from '../src/morph/turn';
 import { addNicknames } from '../src/chem/labels';
 
@@ -535,3 +536,140 @@ describe('outside reviews: labels written with their own atom, and deuterium in 
   }));
 });
 
+
+describe('Map Atoms: carbonyl ligands and written labels on both sides', () => {
+  it('reads a carbonyl ligand written OC on a metal as bonded through its carbon', arial(() => {
+    // Ni(CO)(PPh3)3, its CO bonded to nickel through carbon, as in every terminal carbonyl
+    // (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Pearson 2014, §13.3.1): the CO
+    // written OC, as it is to the left of the metal; in the product the same CO is drawn out, Ni–C≡O
+    const ni = (x: number, drawn: boolean): Mol => [[
+      [x, 100, 28],
+      ...(drawn ? [[x - L, 100, 6], [x - 2 * L, 100, 8]] as Spec[] : [[x - L, 100, 6, { label: 'OC' }]] as Spec[]),
+      [x + L, 100, 15, { label: 'PPh3' }], [x, 100 - L, 15, { label: 'PPh3' }], [x, 100 + L, 15, { label: 'PPh3' }],
+    ], drawn ? [[0, 1], [1, 2, 3], [0, 3], [0, 4], [0, 5]] : [[0, 1], [0, 2], [0, 3], [0, 4]]];
+    const { sm, products: [p], map } = reaction(ni(20, false), [ni(160 + 2 * L, true)], 80);
+    expect(map.numbers.get(p[0])).toBe(map.numbers.get(sm[0]));
+    // (the OC label's atom is the carbon of the drawn-out CO, not its oxygen)
+    expect(map.numbers.get(sm[1])).toBeDefined();
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+    expect(map.numbers.get(p[2])).not.toBe(map.numbers.get(sm[1]));
+  }));
+
+  it('pairs a written CO2H, CO2Et or CH2OH label with the label it becomes, not with the chain\'s far carbon', arial(() => {
+    // Fischer esterification (propanoic acid to methyl propanoate), ester hydrolysis (ethyl
+    // propanoate to propanoic acid) and acetylation of 1-propanol to propyl acetate, the group
+    // written as a label on both sides (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed.,
+    // OUP 2012, ch. 10): the chain's atoms keep their places, end to end
+    for (const [l, r] of [['CO2H', 'CO2Me'], ['CO2Et', 'CO2H'], ['CH2OH', 'CH2OAc']]) {
+      const { sm, products: [p], map } = reaction(
+        [[[0, 100, 6], [W, 100 - L / 2, 6], [2 * W, 100, 6, { label: l }]], [[0, 1], [1, 2]]],
+        [[[[140, 100, 6], [140 + W, 100 - L / 2, 6], [140 + 2 * W, 100, 6, { label: r }]], [[0, 1], [1, 2]]]], 70);
+      for (let i = 0; i < 3; i++) expect(map.numbers.get(p[i]), `${l} to ${r}, atom ${i}`).toBe(map.numbers.get(sm[i]));
+    }
+  }));
+});
+
+describe('Map Atoms: which written labels pair as the same atom', () => {
+  it('pairs an acid or alcohol with its ester, ether or acetate, and not two esters or two ethers', () => {
+    // CO2H and its methyl or ethyl ester, CH2OH and its acetate: the same atom the bonds meet and
+    // the same up to the oxygen, the ester's or acetate's group added on it (Clayden, Greeves and
+    // Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 10)
+    const k = (label: string) => kindOf({ z: 6, label });
+    const twins = (x: string, y: string) => k(x).core === k(y).core && !!k(x).bare !== !!k(y).bare;
+    expect(twins('CO2H', 'CO2Me')).toBe(true);
+    expect(twins('CO2Et', 'CO2H')).toBe(true);
+    expect(twins('CH2OH', 'CH2OAc')).toBe(true);
+    // two esters, an ether and an ester, a nitro group and a carbamate: other groups
+    expect(twins('CO2Me', 'CO2Et')).toBe(false);
+    expect(twins('OMe', 'OAc')).toBe(false);
+    expect(twins('NO2', 'NHBoc')).toBe(false);
+  });
+});
+
+describe('Map Atoms: an acid or alcohol label pairs with its ester only when no exact label is there', () => {
+  it('keeps an unchanged monomethyl malonate (HO2C–CH2–CO2Me) atom for atom, not the acid with the ester', arial(() => {
+    // Monomethyl malonate, the acid and the ester written as labels, drawn the same on both sides (a
+    // step that leaves it unchanged): each label is its own partner (malonic acid half ester,
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 25)
+    const half = (x: number): Mol => [[[x, 100, 6, { label: 'HO2C' }], [x + W, 100 - L / 2, 6], [x + 2 * W, 100, 6, { label: 'CO2Me' }]], [[0, 1], [1, 2]]];
+    const { sm, products: [p], map } = reaction(half(0), [half(140)], 70);
+    for (let i = 0; i < 3; i++) expect(map.numbers.get(p[i]), `atom ${i}`).toBe(map.numbers.get(sm[i]));
+    // and with a longer chain, HO2C–(CH2)3–CO2Me (monomethyl glutarate)
+    const glut = (x: number): Mol => [[[x, 100, 6, { label: 'HO2C' }], [x + W, 100 - L / 2, 6], [x + 2 * W, 100, 6], [x + 3 * W, 100 - L / 2, 6], [x + 4 * W, 100, 6, { label: 'CO2Me' }]],
+      [[0, 1], [1, 2], [2, 3], [3, 4]]];
+    const g = reaction(glut(0), [glut(160)], 80);
+    for (let i = 0; i < 5; i++) expect(g.map.numbers.get(g.products[0][i]), `glutarate atom ${i}`).toBe(g.map.numbers.get(g.sm[i]));
+  }));
+
+  it('pairs oxalic acid written HO2C–CO2H with dimethyl oxalate written MeO2C–CO2Me', arial(() => {
+    // Fischer esterification of oxalic acid to dimethyl oxalate (Clayden, Greeves and Warren,
+    // Organic Chemistry, 2nd ed., OUP 2012, ch. 10): both carbons written as labels on both sides
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 6, { label: 'HO2C' }], [W, 100 - L / 2, 6, { label: 'CO2H' }]], [[0, 1]]],
+      [[[[140, 100, 6, { label: 'MeO2C' }], [140 + W, 100 - L / 2, 6, { label: 'CO2Me' }]], [[0, 1]]]], 70);
+    expect(map.numbers.get(sm[0])).toBeDefined();
+    expect(map.numbers.get(sm[1])).toBeDefined();
+    expect(new Set([map.numbers.get(p[0]), map.numbers.get(p[1])])).toEqual(new Set([map.numbers.get(sm[0]), map.numbers.get(sm[1])]));
+  }));
+});
+
+describe('Map Atoms: a carbonyl ligand written with its mass', () => {
+  it('reads a carbonyl ligand written 18OC on a metal as bonded through its carbon, its oxygen ¹⁸O', arial(() => {
+    // a terminal carbonyl is bonded to the metal through carbon (Miessler, Fischer and Tarr,
+    // Inorganic Chemistry, 5th ed., Pearson 2014, §13.3.1), whatever the oxygen's mass: C¹⁸O is
+    // used to follow carbonyl exchange (Crabtree, The Organometallic Chemistry of the Transition
+    // Metals, 6th ed., Wiley 2014, §4.1)
+    const k = kindOf({ z: 6, label: '18OC' }, 1, true);
+    expect(k.attach).toBe('6');
+    expect(k.key).not.toBe(kindOf({ z: 6, label: 'OC' }, 1, true).key);
+    const ni = (x: number, drawn: boolean): Mol => [[
+      [x, 100, 28],
+      ...(drawn ? [[x - L, 100, 6], [x - 2 * L, 100, 8, { isotope: 18 }]] as Spec[] : [[x - L, 100, 6, { label: '18OC' }]] as Spec[]),
+      [x + L, 100, 15, { label: 'PPh3' }], [x, 100 - L, 15, { label: 'PPh3' }], [x, 100 + L, 15, { label: 'PPh3' }],
+    ], drawn ? [[0, 1], [1, 2, 3], [0, 3], [0, 4], [0, 5]] : [[0, 1], [0, 2], [0, 3], [0, 4]]];
+    const { sm, products: [p], map } = reaction(ni(20, false), [ni(160 + 2 * L, true)], 80);
+    expect(map.numbers.get(sm[1])).toBeDefined();
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+  }));
+});
+
+describe('Map Atoms: an exact label partner beats an acid–ester twin when growing from a pair', () => {
+  it('pairs the unchanged ester with an ester, not an acid with it, when one acid of a methyl hydrogen methanetricarboxylate is esterified', arial(() => {
+    // HC(CO2H)2(CO2Me) to HC(CO2H)(CO2Me)2: one carboxylic acid esterified (Fischer esterification,
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 10), the centre paired
+    // by hand. The ester already there stays an ester; only an acid becomes the new ester
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 100, 6], [0, 100 - L, 6, { label: 'CO2H' }], [W, 100 + L / 2, 6, { label: 'CO2H' }], [-W, 100 + L / 2, 6, { label: 'CO2Me' }]],
+        [[0, 1], [0, 2], [0, 3]]);
+      // (the product's esters drawn before its acid, so the first one looked at is an ester)
+      b = mol(doc, [[200, 100, 6], [200, 100 - L, 6, { label: 'CO2Me' }], [200 - W, 100 + L / 2, 6, { label: 'CO2Me' }], [200 + W, 100 + L / 2, 6, { label: 'CO2H' }]],
+        [[0, 1], [0, 2], [0, 3]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const m = chemMap(doc, sceneOf(doc, a, r), sceneOf(doc, b, r), new Map(), new Map([[String(a[0]), String(b[0])]]));
+    expect([String(b[1]), String(b[2])]).toContain(m.get(String(a[3])));
+    expect([String(a[1]), String(a[2])].map((k) => m.get(k))).toContain(String(b[3]));
+  }));
+
+  it('keeps an unchanged HO2C–CH2–CO2Me beside acetic acid esterified to methyl acetate, each label with its own', arial(() => {
+    // monomethyl malonate unchanged (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP
+    // 2012, ch. 25) beside the Fischer esterification of acetic acid to methyl acetate (ch. 10): the
+    // step has more acids on the left and more esters on the right, but the malonate's own labels
+    // still pair with themselves, its CH2 paired by hand
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [], acoh: number[] = [], acome: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 100, 6], [W, 100 - L / 2, 6, { label: 'CO2Me' }], [-W, 100 - L / 2, 6, { label: 'HO2C' }]], [[0, 1], [0, 2]]);
+      acoh = mol(doc, [[0, 160, 6], [W, 160 - L / 2, 6, { label: 'CO2H' }]], [[0, 1]]);
+      // (the product's ester drawn before its acid)
+      b = mol(doc, [[200, 100, 6], [200 + W, 100 - L / 2, 6, { label: 'CO2Me' }], [200 - W, 100 - L / 2, 6, { label: 'HO2C' }]], [[0, 1], [0, 2]]);
+      acome = mol(doc, [[200, 160, 6], [200 + W, 160 - L / 2, 6, { label: 'CO2Me' }]], [[0, 1]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const m = chemMap(doc, sceneOf(doc, [...a, ...acoh], r), sceneOf(doc, [...b, ...acome], r), new Map(), new Map([[String(a[0]), String(b[0])]]));
+    expect(m.get(String(a[1]))).toBe(String(b[1]));
+    expect(m.get(String(a[2]))).toBe(String(b[2]));
+  }));
+});

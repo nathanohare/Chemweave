@@ -24,8 +24,8 @@ export interface SiXrayHost {
   idOf(id: string): string;
   /** The page is drawn again after a change of file, block or compound. */
   redraw(): void;
-  /** Put text on the clipboard as plain text and HTML (the crystal data table). */
-  copyRich(text: string, html: string): Promise<void>;
+  /** Put text on the clipboard as plain text and HTML (the crystal data table); false when the clipboard couldn't be used (the app has said so). */
+  copyRich(text: string, html: string): Promise<boolean | void>;
   /** A change to the project's files, run with the project's other changes in order (when the host keeps them in order). */
   change?<T>(f: () => Promise<T>): Promise<T>;
 }
@@ -123,7 +123,7 @@ export class SiXrayPage {
     const capBox = el('div');
     fig.append(capBox);
 
-    const [{ xrayBlock, xrayDrawing, xrayAutoCaption, xrayCompound, xrayTableCaption, xrayTableRows }, { crystalSvg }, { crystalTable }, { readCif }] = await Promise.all([import('../si/xray'), import('../design/xray'), import('../chem/crystal'), import('../chem/cif')]);
+    const [{ xrayBlock, xrayDrawing, xrayAutoCaption, xrayCompound, xrayTableCaption, xrayTableRows }, { crystalSvg, crystalPartialNote }, { crystalTable }, { readCif }] = await Promise.all([import('../si/xray'), import('../design/xray'), import('../chem/crystal'), import('../chem/cif')]);
     const cif = await p.folder.readText(`${this.s.folder}/${file}`);
     if (cif === null) { pic.replaceWith(el('p', 'muted si-note', `${file} is no longer in the project.`)); return; }
     const blocks = readCif(cif).filter((b) => b.rows('_atom_site_label').length);
@@ -143,6 +143,9 @@ export class SiXrayPage {
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crystalSvg(got.spec, got.w, got.h));
     img.style.width = `${got.w * (96 / 72)}px`;
     pic.append(img);
+    // (a structure cut short says so under it, as the Crystal Structure window does)
+    const cut = crystalPartialNote(got.spec);
+    if (cut) pic.append(el('p', 'muted si-note', cut));
 
     // the figure caption: automatic, or typed
     const ref = xrayCompound(this.data, (id) => p.compounds.some((c) => c.id === id));
@@ -274,11 +277,11 @@ export class SiXrayPage {
     const svg = crystalSvg(spec, w, h);
     if (cmd === 'copy-svg') {
       const { copySvg } = await import('../io/clipboard');
-      this.host.flash(await copySvg(svg).catch((e: unknown) => `Could not copy: ${String(e)}`));
+      this.host.flash(await copySvg(svg, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
     } else if (cmd === 'copy-picture') {
       const { copyPictureItems } = await import('../io/clipboard');
       const canvas = await svgCanvas(svg, w, h, 300);
-      this.host.flash(await copyPictureItems(crystalItems(spec, w, h), { x1: 0, y1: 0, x2: w, y2: h }, canvas, 300).catch((e: unknown) => `Could not copy: ${String(e)}`));
+      this.host.flash(await copyPictureItems(crystalItems(spec, w, h), { x1: 0, y1: 0, x2: w, y2: h }, canvas, 300, 'Save as Picture').catch((e: unknown) => `Could not copy: ${String(e)}`));
     } else if (cmd === 'save-picture') {
       const { saveFileDialog, writeFile, SVG, PICTURE } = await import('../io/files');
       const got = await saveFileDialog(`${this.s.name || 'crystal structure'}.svg`, [SVG, PICTURE]).catch(() => null);
@@ -310,7 +313,8 @@ export class SiXrayPage {
     if (!this.block) { this.host.flash('Choose the CIF file first (Crystal Structure ▸ Choose CIF).'); return; }
     const { xrayTableRows } = await import('../si/xray');
     const rows = xrayTableRows(this.data, this.block);
-    await this.host.copyRich(rows.map(([, l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([, l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`);
+    // (false: the clipboard couldn't be used, and the host has said so)
+    if (await this.host.copyRich(rows.map(([, l, v]) => `${marksPlain(l)}\t${marksPlain(v)}`).join('\n'), `<table>${rows.map(([, l, v]) => `<tr><td>${marksHtml(l)}</td><td>${marksHtml(v)}</td></tr>`).join('')}</table>`) === false) return;
     this.host.flash('Copied the crystal data table: paste it into Word, Excel or a document here.');
   }
 

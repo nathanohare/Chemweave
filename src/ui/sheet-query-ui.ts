@@ -10,9 +10,11 @@
 // or asked for again; web pages can be read only where the site allows it.
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { answeredWithError, webHost } from '../web-error';
 import type { SheetView } from './sheet-view';
 import { popupMenu } from './sheet-view';
 import { ToolWindow } from './tool-window';
+import { addInfo } from './info-tip';
 import { ask } from './ask';
 import type { Sheet, Workbook } from '../sheet/workbook';
 import { cellName, parseCellRef, parseRange } from '../sheet/refs';
@@ -20,13 +22,13 @@ import { formatValue } from '../sheet/numfmt';
 import { isError, type Value } from '../sheet/values';
 import {
   type Query, type QuerySource, type QueryStep, type QTable, type ColType, type FilterTest,
-  TYPE_NAMES, FILTER_NAMES, DELIMITERS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
+  TYPE_NAMES, FILTER_NAMES, DELIMITERS, FILE_ORIGINS, newQueryId, newQueryName, textTable, jsonTable, jsonPaths, htmlTables,
   rawTable, firstSteps, runSteps, stepName, splitCount, sourceText,
 } from '../sheet/query';
 import { queryTable, queryOfTable, resultRange, addedColumns, sizeProblem, loadProblem, wouldCover, writeResult, fitWidths, DATE_FORMAT, DATETIME_FORMAT } from '../sheet/query-sheet';
 import { openBytesDialog, readPath, type FileType } from '../io/files';
 import { baseName, windowsPath } from '../io/path-name';
-import { decodeText } from '../io/sheet-files';
+import { decodeCsvText, decodeText, detectFileOrigin } from '../io/sheet-files';
 import { readXlsx } from '../io/xlsx';
 import { readXls, isXls } from '../io/xls';
 import { readOds, isOds } from '../io/ods';
@@ -69,8 +71,11 @@ const pickedIn = (wb: Workbook): Map<string, Uint8Array> => {
   return m;
 };
 
-/** A web address read (in the desktop app, by the app; in a browser, where the site allows it). */
-async function readUrl(url: string): Promise<Uint8Array> {
+/**
+ * A web address read (in the desktop app, by the app; in a browser, where the site allows it).
+ * A message names only the site, never the whole address: its query can hold a key.
+ */
+export async function fetchWebSource(url: string): Promise<Uint8Array> {
   if (desktop) {
     try {
       return new Uint8Array(await invoke<ArrayBuffer>('web_get', { url }));
@@ -82,15 +87,15 @@ async function readUrl(url: string): Promise<Uint8Array> {
   try {
     res = await fetch(url);
   } catch {
-    throw new Error(`Could not read ${url}. In a browser only sites that allow it can be read; the desktop app can read any page.`);
+    throw new Error(`Could not read ${webHost(url) || 'the address'}. In a browser only sites that allow it can be read; the desktop app can read any page.`);
   }
-  if (!res.ok) throw new Error(`${url} answered with an error (${res.status}).`);
+  if (!res.ok) throw new Error(answeredWithError(url, res.status));
   return new Uint8Array(await res.arrayBuffer());
 }
 
 /** A source file read again: by its path (desktop), from this session's copy, or asked for. */
 async function readFile(file: string, types: FileType[], wb: Workbook, queryId: number): Promise<Uint8Array> {
-  if (isUrl(file)) return readUrl(file);
+  if (isUrl(file)) return fetchWebSource(file);
   if (desktop && (windowsPath(file) ? /[\\/]/ : /\//).test(file)) {
     try {
       return await readPath(file);
@@ -170,7 +175,7 @@ interface Fetched { bytes: Uint8Array; book?: Workbook }
 /** The source read and turned into a table (throws a message to show when it can't be). */
 function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: boolean } {
   switch (src.kind) {
-    case 'text': return { table: textTable(decodeText(got.bytes), src.delimiter), headed: false };
+    case 'text': return { table: textTable(decodeCsvText(got.bytes, src.encoding), src.delimiter), headed: false };
     case 'json': {
       const text = decodeText(got.bytes);
       try {
@@ -192,8 +197,8 @@ function sourceTable(src: QuerySource, got: Fetched): { table: QTable; headed: b
 async function fetchSource(src: QuerySource, wb: Workbook, queryId: number): Promise<Fetched> {
   switch (src.kind) {
     case 'text': return { bytes: await readFile(src.file, TEXT_TYPES, wb, queryId) };
-    case 'json': return { bytes: src.url ? await readUrl(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
-    case 'web': return { bytes: await readUrl(src.url) };
+    case 'json': return { bytes: src.url ? await fetchWebSource(src.url) : await readFile(src.file ?? '', JSON_TYPES, wb, queryId) };
+    case 'web': return { bytes: await fetchWebSource(src.url) };
     case 'workbook': {
       const bytes = await readFile(src.file, BOOK_TYPES, wb, queryId);
       return { bytes, book: await readBook(bytes, src.file) };
@@ -284,7 +289,7 @@ export class SheetQueries {
     this.host.flash(`Reading ${url}…`, 30000);
     let bytes: Uint8Array;
     try {
-      bytes = await readUrl(url);
+      bytes = await fetchWebSource(url);
     } catch (e) {
       this.host.flash((e as Error).message, 9000);
       return;
@@ -528,7 +533,21 @@ export class SheetQueries {
       if (src.kind === 'text') {
         const opts = DELIMITERS.slice();
         if (!opts.some(([v]) => v === src.delimiter)) opts.push([src.delimiter, `"${src.delimiter}"`]);
-        select('Delimiter', opts, src.delimiter, (v) => { q.source = { ...src, delimiter: v }; reparse(); render(); });
+        // (the first steps made for the file as first read, while they are still those alone, are
+        // made again for the file read the new way: its headers and types are other ones now)
+        const reread = (source: QuerySource) => {
+          const auto = !!raw && JSON.stringify(q.steps) === JSON.stringify(firstSteps(raw, false));
+          q.source = source;
+          reparse();
+          if (auto && raw) { q.steps = firstSteps(raw, false); at = q.steps.length - 1; }
+          render();
+        };
+        // (Excel's File Origin shows the code page it takes the file to be in until one is chosen)
+        // (each from the source as it is now, not as it was when these lists were drawn: reread does
+        // not draw them again, so the other list's choice since then is kept)
+        const now = () => (q.source.kind === 'text' ? q.source : src);
+        select('File Origin', FILE_ORIGINS, src.encoding ?? (fetched ? detectFileOrigin(fetched.bytes) : 'utf-8'), (v) => reread({ ...now(), encoding: v }));
+        select('Delimiter', opts, src.delimiter, (v) => reread({ ...now(), delimiter: v }));
       } else if (src.kind === 'json' && fetched) {
         let paths: string[] = [];
         try { paths = jsonPaths(JSON.parse(decodeText(fetched.bytes))); } catch { /* shown as the problem */ }
@@ -891,7 +910,10 @@ export class SheetQueries {
     w.onClose = () => { if (this.paneWin === w) this.paneWin = null; };
     const list = el('div', 'qp-list');
     const qs = this.wb.queries;
-    if (!qs.length) list.append(el('p', 'muted', 'No queries yet. Data ▸ Get Data reads a CSV, JSON, web page or workbook and makes one.'));
+    if (!qs.length) {
+      list.append(el('p', 'muted', 'No queries yet.'));
+      addInfo(w.d.querySelector('h2'), 'Data ▸ Get Data creates a query from a CSV, JSON, web page or workbook.');
+    }
     for (const q of qs) {
       const item = el('div', 'qp-item');
       const place = queryTable(this.wb, q);
@@ -909,7 +931,7 @@ export class SheetQueries {
         const ok = await ask('Delete query?', [], { ok: 'Delete', note: `The query ${q.name} will be deleted; its table data will remain as values.` });
         if (!ok) return;
         if (this.wb !== wb) { this.host.flash(`${q.name} was not deleted: another workbook is showing now.`, 6000); return; }
-        wb.edit('Delete query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
+        wb.edit('Delete Query', () => wb.setQueries(wb.queries.filter((x) => x.id !== q.id)), this.host.view.place());
         this.queriesPane();
       });
       item.append(row);

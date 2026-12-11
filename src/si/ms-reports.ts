@@ -20,6 +20,7 @@
 // by hand is never changed, and a warning says when it differs from the reports'.
 
 import { zipEntryBytes } from '../io/ooxml';
+import { charOfNumber } from '../text/char-number';
 import { unzipSync, Inflate } from 'fflate';
 import type { Peak } from './chem';
 import { guarded, notAfter } from '../regex-behind';
@@ -249,7 +250,7 @@ export function readBytes(content: Uint8Array, name = ''): ReportData {
     if (root === 'mzData') return readMzdata(text);
     if (['.mzml', '.mzxml', '.mzdata'].includes(ext)) throw new ReportReadError(`${name} is not a readable ${ext.slice(1)} file.`);
   }
-  if (ext === '.mgf' || /^\s*BEGIN IONS/m.test(text)) return readMgf(text);
+  if (ext === '.mgf' || /^[ \t]*BEGIN IONS/m.test(text)) return readMgf(text);
   if (JCAMP_EXTENSIONS.includes(ext) || /^\s*##TITLE=/.test(text)) return readJcamp(text);
   return readTableText(text);
 }
@@ -1099,15 +1100,57 @@ export function readTableText(text: string): ReportData {
   if (delimited || (numeric >= 3 && numeric >= 0.5 * rows.length)) {
     const d = tableValues(rows, comma, 'peak list');
     if (d && d.mz.length) return d;
+    // (a table of calculated values only stays one, as readXlsx keeps it, unless the text gives a found m/z
+    // elsewhere, such as a "Found m/z: …" line under it)
+    if (d && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
+  } else {
+    // (and one too short to be taken for a table: a line that is only a calculated heading, "Calculated m/z",
+    // over lines that are each one number; never a labeled line of running text, "calcd for C8H9O2 137.0597")
+    const lines = text.split(/\r\n?|\n/).map((l) => l.trim()).filter(Boolean);
+    const heading = lines.length >= 2 && /^calc(?:ulated|d)?\.?(?:\s*(?:m\/z|mass|exact\s+mass))?\s*:?$/i.test(lines[0]);
+    if (heading && lines.slice(1).every((l) => cellNumber(l, comma) !== null)) {
+      const d = tableValues(rows, comma, 'peak list');
+      if (d && !d.mz.length && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
+    }
   }
   return parseReportText(text, 'text report');
+}
+
+/** Reports read as running text (one an Excel sheet), taken together as one. */
+function mergedText(reports: ReportData[], kind: string): ReportData {
+  const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
+  const intensity = new Map<number, number>();
+  for (const r of reports) {
+    for (const [i, v] of r.mz.entries()) {
+      (r.measured.has(r6(v)) ? measured : plain).push(v);
+      if (Number.isFinite(r.intensity[i]) && !intensity.has(v)) intensity.set(v, r.intensity[i]);
+    }
+    for (const v of r.calculated) calculated.push(v);
+  }
+  return textResult(kind, measured, calculated, plain, intensity);
+}
+
+/**
+ * A report read as running text, beside a table of calculated values only (`calc`): as running text the
+ * table's lone header would not count as one, so its calculated values would be taken for found ones.
+ * Only the values the text itself marks as found are kept ("Found m/z: 137.0597", even when it is the
+ * calculated value); with none, the table of calculated values.
+ */
+function withCalculated(prose: ReportData, calc: ReportData): ReportData {
+  // (only values the text marks as found: any other number there, a calculated value or another column of the
+  // table such as a neutral mass, would be taken for a found m/z)
+  const keep = prose.mz.map((v, i) => (prose.measured.has(r6(v)) ? i : -1)).filter((i) => i >= 0);
+  if (!keep.length) return calc;
+  return { ...prose, mz: keep.map((i) => prose.mz[i]), intensity: keep.map((i) => prose.intensity[i] ?? NaN), calculated: [...new Set([...prose.calculated, ...calc.calculated])] };
 }
 
 // ---------------------------------------------------------------- Excel .xlsx
 
 const XLSX_MAX_COLUMN = 16384, XLSX_MAX_COLUMNS = 256, XLSX_MAX_CELLS = 1_000_000;
 
-const xmlText = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&amp;/g, '&');
+/** A character written by its number, or the entity as written when the number has no character (past U+10FFFF, NUL or a surrogate half). */
+const entityChar = (m: string, n: number): string => charOfNumber(n) ?? m;
+const xmlText = (s: string): string => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (m, n) => entityChar(m, Number(n))).replace(/&#x([0-9a-f]+);/gi, (m, n) => entityChar(m, parseInt(n, 16))).replace(/&amp;/g, '&');
 
 function columnIndex(ref: string): number {
   const m = /^[A-Z]{1,8}/.exec(ref.toUpperCase());
@@ -1192,12 +1235,22 @@ export function readXlsx(content: Uint8Array): ReportData {
   let sheets: string[][][];
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
   let best: ReportData | null = null;
+  const calcSheets: ReportData[] = [];
   for (const rows of sheets) {
     const d = tableValues(rows, false, 'Excel file');
     if (d && d.mz.length && (!best || d.mz.length > best.mz.length)) best = d;
+    // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
+    else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
+  const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   if (best) return best;
-  return parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
+  // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
+  const each = sheets.map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
+  const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
+  // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
+  // lone header would not count as one, so the calculated value would be taken for a found one: the table
+  // is kept unless the text marks a value as found, by a label beside it: withCalculated)
+  return calcOnly ? withCalculated(prose, calcOnly) : prose;
 }
 
 // ---------------------------------------------------------------- picking the found m/z

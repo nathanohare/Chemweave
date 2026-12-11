@@ -5,6 +5,7 @@
 // A preview shows the slide as it will look; nothing changes until Apply, and Undo puts it back.
 
 import { addInfo, foldIntoInfo } from './info-tip';
+import { keepInRange } from './num-range';
 import type { Image } from '../deck/deck';
 import {
   type Background, type GradientStop, type PatternId, type TileAlign, type TileMirror,
@@ -59,6 +60,9 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     const d = document.createElement('dialog');
     d.className = 'master-dialog bg-dialog';
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Apply without a word)
+    form.noValidate = true;
     d.append(form);
     const h = document.createElement('h2');
     h.textContent = 'Format Background';
@@ -68,7 +72,7 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     foldIntoInfo(note, h);
     const preview = document.createElement('canvas');
     preview.className = 'bg-preview';
-    const PW = 280, PH = Math.round(PW / Math.max(0.2, o.aspect));
+    const PW = 200, PH = Math.round(PW / Math.max(0.2, o.aspect));
     preview.style.width = `${PW}px`;
     preview.style.height = `${PH}px`;
     form.append(h, note, preview);
@@ -104,8 +108,7 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
     const num = (v: number, min: number, max: number, on: (v: number) => void, step = 1) => {
       const i = document.createElement('input');
       i.type = 'number';
-      i.min = String(min);
-      i.max = String(max);
+      keepInRange(i, min, max);
       i.step = String(step);
       i.value = String(+v.toFixed(2));
       i.className = 'md-num';
@@ -206,6 +209,8 @@ export function formatBackground(o: BackgroundDialogOptions): Promise<Background
         remove.type = 'button';
         remove.textContent = '✕';
         remove.title = 'Remove this stop';
+        // (a name other than its ✕, so pressing it counts as a change when the window is clicked outside)
+        remove.setAttribute('aria-label', `Remove stop ${k + 1}`);
         remove.disabled = gradient.stops.length <= 2;
         remove.addEventListener('click', () => { gradient = { ...gradient, stops: gradient.stops.filter((_, j) => j !== k) }; buildGradient(); draw(); });
         row(gradControls, `Stop ${k + 1}`,

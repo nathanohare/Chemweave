@@ -7,6 +7,8 @@ import { addInfo } from './info-tip';
 export interface Field {
   name: string;
   label: string;
+  /** Use a compact window when this is the only field. */
+  compact?: boolean;
   value: string;
   /** Text after the box, such as a unit. */
   unit?: string;
@@ -14,6 +16,8 @@ export interface Field {
   type?: 'number' | 'text' | 'textarea' | 'checkbox' | 'color' | 'password' | 'heading';
   /** Grey example text shown in an empty box. */
   placeholder?: string;
+  /** Grow a textarea from three to eight rows as lines are entered. */
+  growRows?: boolean;
   /** A number box's range: what is typed outside it is brought back to the nearest end. */
   min?: number;
   max?: number;
@@ -66,10 +70,11 @@ export interface AskActions {
 }
 
 /** Show the fields; resolves with what was entered, or null if the window was cancelled. */
-export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
+export function ask(title: string, fields: Field[], opts: { ok?: string; note?: string; className?: string; /** Only an OK button, for a message. */ noCancel?: boolean; /** A short list under the note (two columns: what, and its value). */ lines?: [string, string][]; /** A list of points under the note (each a line of its own, left aligned). */ points?: string[]; preview?: AskPreview; /** Called with the values as they are typed or picked (a live preview). */ onInput?: (values: Record<string, string>) => void; /** A row of buttons under the fields that act at once (Export Settings…), with a name, its help behind an "i", and a line they can write to. */ actions?: AskActions; /** Something of the caller's own under the fields (a table to edit), read by the caller when the window is saved. */ body?: HTMLElement } = {}): Promise<Record<string, string> | null> {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
-    d.className = 'ask';
+    d.className = opts.className ? `ask ${opts.className}` : 'ask';
+    if (fields.length === 1 && fields[0].compact) d.classList.add('ask-compact');
     const form = document.createElement('form');
     form.className = 'ask-form';
     form.noValidate = true;
@@ -125,6 +130,12 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
         ta.rows = 8;
         ta.value = f.value;
         ta.spellcheck = false;
+        if (f.growRows) {
+          ta.classList.add('ask-growing');
+          const resize = () => { ta.rows = Math.max(3, Math.min(8, ta.value.split('\n').length)); };
+          resize();
+          ta.addEventListener('input', resize);
+        }
         if (f.placeholder) ta.placeholder = f.placeholder;
         input = ta;
         row.classList.add('ask-wide');
@@ -386,6 +397,8 @@ export function ask(title: string, fields: Field[], opts: { ok?: string; note?: 
     const first = form.querySelector<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox], [type=color], :disabled), textarea:not(:disabled)');
     first?.focus();
     first?.select();
+    // a message with only its one button (About): that button has the focus, not a link in the message
+    if (!first && !fields.length && opts.noCancel) ok.focus();
   });
 }
 

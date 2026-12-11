@@ -14,7 +14,7 @@
 
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
-import type { AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
+import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
@@ -43,7 +43,7 @@ import {
   type WordPane, withFloat,
 } from '../document/document';
 import { linkedHf } from '../document/sections';
-import { parseFieldInstr, type DocProps } from '../document/fields';
+import { parseFieldInstr, seqShowsOther, type DocProps } from '../document/fields';
 import { shownSize } from '../document/doc-layout';
 import { coveringCell, layoutTable, tableColumnLimit, wideTableNote, rowsWithin, LONG_TABLE_NOTE, WORD_MAX_COLS } from '../table';
 import { chemdrawCdx, isChemDraw, readEmbedded } from './ole-object';
@@ -56,9 +56,9 @@ import { retypedDiagram } from '../design/diagrams';
 import { fmtText, parseRev, revText } from '../document/revisions';
 import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
-import { mathText, ommlToTex } from '../document/math';
+import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
-import { listIndent, ownStyleXml, tableText } from './docx-write';
+import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
@@ -66,16 +66,18 @@ import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { elementXml, readKeptParts, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
-import { GEOS, GEO_BY_ID } from '../design/geo';
-import { maxOf } from './min-max';
+import { GEOS, GEO_BY_ID, freeformId } from '../design/geo';
+import { wordShapePaths } from './word-shape-path';
+import { chordLocal } from '../objects';
+import { maxOf, minOf } from './min-max';
 import { cropFraction, cropKeeps } from '../render/crop';
 
 export interface DocxReadDeps {
   /**
-   * A font face embedded in the file (TrueType, its embedding allowed), for showing the document
-   * where the font isn't installed.
+   * The faces of a font embedded in the file (TrueType, their embedding allowed), all of one
+   * font's at once, for showing the document where the font isn't installed.
    */
-  embeddedFont?(family: string, bold: boolean, italic: boolean, data: Uint8Array): void;
+  embeddedFont?(family: string, faces: { bold: boolean; italic: boolean; data: Uint8Array }[]): void;
   /** A ChemDraw drawing (CDX data) as a drawing in the document's style; null when it can't be read. */
   chemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
   /**
@@ -138,7 +140,9 @@ const WARN = {
   cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
+  boxes: 'Some Word shapes came in as boxes.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
+  chartCut: 'Some charts have more data than can be kept here, so some of their numbers were left out.',
   vmerge: 'Table cells merged down a column were split (merging across a row is kept).',
   nested: 'A table inside a table cell was kept as text.',
   cellObjects: 'Pictures and structures inside table cells were left out.',
@@ -150,10 +154,10 @@ const WARN = {
   citations: 'Citations from a reference manager were kept as plain text.',
   pageText: 'Text after the page number in the header or footer was left out.',
   ole: 'Linked objects (and embedded ones that could not be read) came in as pictures.',
-  restart: 'Caption numbers that were set to start again were numbered straight through.',
   hfPictures: 'Pictures and tables in the header and footer were left out.',
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
+  diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
@@ -164,6 +168,7 @@ const WARN = {
   pictureKinds: 'Some pictures are in a format that can\'t be shown here, or their file is missing, and were left out.',
   moves: 'Text moved while changes were tracked, without a name for the move, shows as a deletion and an insertion.',
   propChanges: 'Tracked changes to paragraph, section and table formatting were accepted (changes to text and its formatting are kept).',
+  rowControls: 'Content controls around whole table rows or cells were left out. The rows and cells in them were kept.',
 };
 
 type Pos = 'base' | 'sub' | 'sup';
@@ -563,8 +568,10 @@ class DocxReader {
     const v = this.a(el, 'w') ?? '';
     const n = parseFloat(v);
     if (!Number.isFinite(n) || n <= 0) return undefined;
-    return this.textW * (v.trim().endsWith('%') ? n / 100 : n / 5000);
+    return (this.cellRoom ?? this.textW) * (v.trim().endsWith('%') ? n / 100 : n / 5000);
   }
+  /** The width of the table cell being read (a table inside it is measured by it), or null outside a table. */
+  private cellRoom: number | null = null;
 
   /** A measure in twentieths of a point, in points. */
   private tw(el: Element | null | undefined, name: string): number | undefined {
@@ -1031,7 +1038,8 @@ class DocxReader {
     if (!out.some((p) => p.num || p.cellNums?.length)) return;
     const counters = new Map<string, (number | undefined)[]>(), pending = new Map<string, (number | undefined)[]>();
     const used = new Set<string>();
-    // (the last item counted began at a start override: Word's Restart Numbering, kept as restart beside its start number)
+    // (the last item counted began a count: at a start override, Word's Restart Numbering, or at its
+    // level's start, a list of other levels or a level begun again; kept as restart beside its start number)
     let began = false;
     const count = (nm: { id: string; abs: string; ilvl: number }) => {
       began = false;
@@ -1041,7 +1049,9 @@ class DocxReader {
       pending.set(nm.abs, pend);
       if (!used.has(nm.id)) { used.add(nm.id); for (const [l, v] of this.numOverrides.get(nm.id)?.starts ?? []) pend[l] = v; }
       const L = nm.ilvl;
-      if (pend[L] !== undefined) { c[L] = pend[L]; pend[L] = undefined; began = true; } else c[L] = c[L] === undefined ? levels[L]?.start ?? 0 : c[L]! + 1;
+      // (a level whose count begins here, at a start override or at its own start, begins afresh in
+      // Word even where the item before it here shows the same number: kept as restart too)
+      if (pend[L] !== undefined) { c[L] = pend[L]; pend[L] = undefined; began = true; } else if (c[L] === undefined) { c[L] = levels[L]?.start ?? 0; began = true; } else c[L] = c[L]! + 1;
       for (let m = L + 1; m < 9; m++) {
         const r = levels[m]?.restart;
         const after = r === undefined || r > m ? m : r;
@@ -1107,6 +1117,7 @@ class DocxReader {
       if (cls) hintFontClass(name, cls);
       // fonts embedded in the file (obfuscated with their key, ECMA-376 part 1, 17.8.1)
       if (!this.deps.embeddedFont || !path) continue;
+      const faces: { bold: boolean; italic: boolean; data: Uint8Array }[] = [];
       for (const [tag, bold, italic] of [['embedRegular', false, false], ['embedBold', true, false], ['embedItalic', false, true], ['embedBoldItalic', true, true]] as const) {
         const el = f.getElementsByTagNameNS(W_NS, tag)[0];
         const id = el ? rAttr(el, 'id') : null;
@@ -1117,9 +1128,10 @@ class DocxReader {
         try {
           const ttf = obfuscate(bytes, key);
           // (a font whose maker restricts embedding is left to the computer's own)
-          if (embeddable(ttf)) this.deps.embeddedFont(name, bold, italic, ttf);
+          if (embeddable(ttf)) faces.push({ bold, italic, data: ttf });
         } catch { /* a damaged font is skipped */ }
       }
+      if (faces.length) this.deps.embeddedFont(name, faces);
     }
   }
 
@@ -1611,12 +1623,20 @@ class DocxReader {
   private boxText(content: Element, styled = false, look: CellLook | null = null, cell = false): { runs: TextRun[]; paras: ParaStyle[]; nums: CellNum[]; cmtLeft: number[] } {
     // (a stray section break inside doesn't change the page the body after it is measured on)
     // (and comments on a point waiting for text stay where they are: in the body, or in here)
-    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext;
+    // (a text box or a note in a table cell is not measured by the cell: only the cell's own text is)
+    // (nor is a content control round the paragraph, text or table holding it the box's, note's or
+    // cell's own: its own controls are read in it, as a cell's are)
+    const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext, room = this.cellRoom;
+    const cc = { block: this.ccBlock, run: this.ccRun, c4w: this.c4w };
     this.out = [];
     this.cmtNext = [];
     this.cellLook = look;
+    this.ccBlock = undefined;
+    this.ccRun = undefined;
+    this.c4w = null;
+    if (!cell) this.cellRoom = null;
     let cmtLeft: number[] = [];
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; }
+    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; }
     const got = this.out;
     this.out = out;
     this.breakNext = brk;
@@ -2279,9 +2299,9 @@ class DocxReader {
     return id;
   }
 
-  /** The content control round the text being read, for its runs (not in table cells, whose runs keep none). */
-  private ccMark(ctx: Ctx): { cc?: string } {
-    return this.ccRun && !ctx.cell ? { cc: this.ccRun } : {};
+  /** The content control round the text being read, for its runs (drawn tables' cells too, #758). */
+  private ccMark(_ctx: Ctx): { cc?: string } {
+    return this.ccRun ? { cc: this.ccRun } : {};
   }
 
   private pageBreak(ctx: Ctx, column = false): void {
@@ -2322,7 +2342,7 @@ class DocxReader {
           }
           // another program's content control round text (Chem4Word's structure, a form field): kept round it
           const before = this.ccRun, c4w = this.c4w;
-          if (!ctx.cell) this.ccRun = this.control(el);
+          this.ccRun = this.control(el);
           const guid = this.c4wGuid(el);
           if (guid) this.c4w = { guid, done: false };
           this.inline(kids(kid(el, 'sdtContent')), ctx);
@@ -2355,43 +2375,86 @@ class DocxReader {
   private math(el: Element, ctx: Ctx): void {
     if (this.swallowing()) return;
     // tracked changes inside the equation (Word marks each changed math run, m:r, with w:ins or
-    // w:del in its w:rPr): kept as the equation before them, deleted, and after them, inserted,
-    // so accepting or rejecting gives the one or the other (coordinators #224)
-    const marks = (kind: 'ins' | 'del') => Array.from(el.getElementsByTagNameNS(this.W, kind)).filter((m) => (m.parentNode as Element | null)?.localName === 'rPr');
-    const ins = marks('ins'), del = marks('del');
-    const without = (gone: Element[]): string => {
-      if (!gone.length) return ommlToTex(el);
-      const runs = new Set<Element>();
-      for (const m of gone) { const r = m.parentNode?.parentNode as Element | null; if (r && r.localName === 'r') runs.add(r); }
+    // w:del in its w:rPr, and a structure, a fraction or a root, in its m:ctrlPr): kept as the
+    // equation before them, deleted, and after them, inserted, so accepting or rejecting gives the
+    // one or the other (coordinators #224)
+    // (a structure marked so is there, or not, with all it holds; one Word marks inserted and
+    // then deleted, w:del inside the w:ins, is in neither, as a run marked both is)
+    const ins: Element[] = [], del: Element[] = [];
+    const gone = { ins: new Set<Element>(), del: new Set<Element>() };
+    for (const kind of ['ins', 'del'] as const) {
+      for (const m of Array.from(el.getElementsByTagNameNS(this.W, kind))) {
+        const pr = m.parentNode as Element | null, r = pr?.parentNode as Element | null;
+        const what = mathStructureOf(m) ?? (pr?.localName === 'rPr' && r?.localName === 'r' ? r : null);
+        if (!what) continue;
+        gone[kind].add(what);
+        (kind === 'ins' ? ins : del).push(m);
+      }
+    }
+    const without = (drop: Set<Element>): Element => {
+      if (!drop.size) return el;
       const copy = el.cloneNode(true) as Element;
-      const all = Array.from(el.getElementsByTagNameNS('*', 'r')), copies = Array.from(copy.getElementsByTagNameNS('*', 'r'));
-      all.forEach((r, k) => { if (runs.has(r)) copies[k].parentNode?.removeChild(copies[k]); });
+      // (each run and structure to go found in its copy in one walk of both, in the same order)
+      const all = elementsIn(el), copies = elementsIn(copy);
+      const going = copies.filter((_, k) => drop.has(all[k]));
+      for (const c of going) c.parentNode?.removeChild(c);
       // a fraction, script, root or other structure left with no text of its own goes too, so an
       // equation inserted whole has no empty "before" (innermost first: reverse document order)
-      for (const s of Array.from(copy.getElementsByTagNameNS('*', '*')).reverse()) {
-        if (MATH_STRUCTURES.has(s.localName) && !Array.from(s.getElementsByTagNameNS('*', 't')).some((t) => t.textContent)) s.parentNode?.removeChild(s);
+      for (const s of elementsIn(copy).reverse()) {
+        if (STRUCTURES.has(s.localName) && !Array.from(s.getElementsByTagNameNS('*', 't')).some((t) => t.textContent)) s.parentNode?.removeChild(s);
       }
-      return ommlToTex(copy);
+      return copy;
     };
-    const tex = without(del);
-    const was = ins.length || del.length ? without(ins) : tex;
+    const after = without(gone.del), afterTex = ommlToTex(after);
+    const before = ins.length || del.length ? without(gone.ins) : after;
+    const tex = afterTex, was = before === after ? afterTex : ommlToTex(before);
     if (!tex && !was) return;
     const revOf = (kind: 'ins' | 'del', m: Element | undefined) => revText({ kind, author: (m && this.a(m, 'author')) ?? '', date: (m && this.a(m, 'date')) ?? '' });
-    // the equation before the changes, deleted, then after them, inserted (inside an outer
-    // insertion or deletion, the one that is there)
-    const both = was !== tex && !this.rev;
-    const emit = (t: string) => {
-      if (ctx.cell) this.emitText(ctx, mathText(t), ctx.base);
-      else this.emitObject(ctx, { kind: 'math', tex: t }, ctx.base);
+    const emit = (t: string, from?: Element, kind?: 'ins' | 'del') => {
+      if (ctx.cell) { this.emitText(ctx, mathText(t), ctx.base); return; }
+      // (each changed run's own author and time, where changes by several people are in it)
+      const revs = from && kind ? this.mathRunRevs(from, t, kind) : undefined;
+      this.emitObject(ctx, { kind: 'math', tex: t, ...(revs ? { revs } : {}) }, ctx.base);
     };
     if (ctx.cell) this.warn('equations');
     else if (el.localName === 'oMathPara') this.displayMath = true;
-    if (!both) { emit(tex || was); return; }
-    const before = this.rev;
+    // inside an outer insertion, the equation after the changes in it (what was deleted in what
+    // was inserted is in neither view, as in Word); inside an outer deletion, the one before them
+    const outer = parseRev(this.rev);
+    if (outer) { const shown = outer.kind === 'del' ? was : tex; if (shown) emit(shown); return; }
+    if (was === tex) { emit(tex); return; }
+    // else the equation before the changes, deleted, then after them, inserted
+    const saved = this.rev;
     try {
-      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); emit(was); }
-      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); emit(tex); }
-    } finally { this.rev = before; }
+      if (was) { this.rev = revOf('del', del[0] ?? ins[0]); emit(was, before, 'del'); }
+      if (tex) { this.rev = revOf('ins', ins[0] ?? del[0]); emit(tex, after, 'ins'); }
+    } finally { this.rev = saved; }
+  }
+
+  /**
+   * The tracked change of each math run of an equation (`tex`, read from `from`), in the order
+   * the equation's runs are written ('' for one with none of its own), when the runs carry
+   * changes by different people or at different times; else undefined (the equation's own does).
+   */
+  private mathRunRevs(from: Element, tex: string, kind: 'ins' | 'del'): string[] | undefined {
+    // each character's change, as read
+    const chars: string[] = [];
+    for (const r of Array.from(from.getElementsByTagNameNS('*', 'r'))) {
+      const m = Array.from(r.getElementsByTagNameNS(this.W, kind)).find((x) => (x.parentNode as Element | null)?.localName === 'rPr');
+      const rev = m ? revText({ kind, author: this.a(m, 'author') ?? '', date: this.a(m, 'date') ?? '' }) : '';
+      const text = Array.from(r.childNodes).filter((k): k is Element => k.nodeType === 1 && (k as Element).localName === 't').map((t) => t.textContent ?? '').join('');
+      for (const _ of text) chars.push(rev);
+    }
+    if (new Set(chars.filter(Boolean)).size < 2) return undefined;
+    // each run as written, by the characters it takes
+    const out: string[] = [];
+    let i = 0;
+    for (const m of toOmml(tex).matchAll(/<m:r>[\s\S]*?<\/m:r>/g)) {
+      const text = (/<m:t[^>]*>([\s\S]*?)<\/m:t>/.exec(m[0])?.[1] ?? '').replace(/&(lt|gt|quot|apos|amp);/g, (_, k: string) => ({ lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' })[k]!);
+      out.push(chars[i] ?? '');
+      i += [...text].length;
+    }
+    return i === chars.length ? out : undefined;
   }
 
   private run(el: Element, ctx: Ctx): void {
@@ -2481,13 +2544,22 @@ class DocxReader {
       // a field inside another's instruction (EndNote's EN.CITE.DATA): its data is the outer field's
       const outer = this.fields[this.fields.length - 1];
       if (f.data && outer?.phase === 'instr' && !outer.data) outer.data = f.data;
-      if (f.ref) f.ref.text = f.text;
-      if (f.form !== undefined) this.formEnded(f);
-      if (f.before) this.link = f.before.link;
-      if (f.cite !== undefined) this.keepCite(f.cite, f.text);
-      if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
-      this.keptEnded(f);
+      this.fieldEnded(f);
     }
+  }
+
+  /**
+   * A field's end, a long one's (fldChar end) or a simple one's (the end of w:fldSimple): what it
+   * showed goes to what it became (a reference, a form field, a kept citation or field), a link
+   * it opened is closed, and a bibliography kept as Word had it stops taking paragraphs (#760).
+   */
+  private fieldEnded(f: Field): void {
+    if (f.ref) f.ref.text = f.text;
+    if (f.form !== undefined) this.formEnded(f);
+    if (f.before) this.link = f.before.link;
+    if (f.cite !== undefined) this.keepCite(f.cite, f.text);
+    if (f.bib !== undefined && this.capture?.id === f.bib) this.keepEntries();
+    this.keptEnded(f);
   }
 
   /** A manager's citation kept as Word showed it: its text stands while it, and the document, cite what they do now. */
@@ -2501,7 +2573,7 @@ class DocxReader {
   /** A field kept as Word had it: what it showed is its result. */
   private keptEnded(f: Field): void {
     const o = f.kept !== undefined ? this.objects[f.kept] : undefined;
-    if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si') o.text = f.text;
+    if ((o?.kind === 'field' && o.code === 'word') || o?.kind === 'si' || (o?.kind === 'seq' && o.switches !== undefined)) o.text = f.text;
   }
 
   /**
@@ -2617,9 +2689,7 @@ class DocxReader {
     this.startField(f, ctx, el);
     this.inline(kids(el), ctx);
     this.fields.pop();
-    if (f.ref) f.ref.text = f.text;
-    if (f.before) this.link = f.before.link;
-    this.keptEnded(f);
+    this.fieldEnded(f);
   }
 
   /** A field's instruction is known: caption numbers and references become ours; other fields keep the text Word showed. */
@@ -2629,13 +2699,16 @@ class DocxReader {
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
+    // (one hidden (\h) keeps the text Word showed; one starting again (\r, \s), repeating the last number (\c), not in
+    // arabic numbers or with a numeric picture is kept as Word had it, showing that text and still counting, as rtf.ts does)
     if (seq && !/\\h\b/i.test(seq[3])) {
-      if (/\\[rs]\s*\d/i.test(seq[3])) this.warn('restart');
+      const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
-      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2] }, f.props);
+      const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;
       for (const name of this.openMarks.values()) if (!this.markSeq.has(name)) this.markSeq.set(name, id);
       f.swallow = true;
+      if (other) f.kept = id;
       return;
     }
     // an index entry or a citation marked for a table of authorities: kept on its paragraph
@@ -2938,7 +3011,11 @@ class DocxReader {
    * lumOff...: ECMA-376 part 1, 20.1.2.3), a system colour as last shown. Null when there is none to read.
    */
   private solidFillOf(spPr: Element | null): string | null {
-    const c = kids(kid(spPr, 'solidFill'))[0];
+    return this.colourOf(kids(kid(spPr, 'solidFill'))[0]);
+  }
+
+  /** A DrawingML colour element (a:srgbClr, a:schemeClr, a:sysClr) as "#rrggbb", as solidFillOf reads it. */
+  private colourOf(c: Element | undefined): string | null {
     if (!c) return null;
     const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v : null);
     if (c.localName === 'srgbClr') { const v = ok(c.getAttribute('val')); return v ? `#${v.toLowerCase()}` : null; }
@@ -2971,35 +3048,8 @@ class DocxReader {
     const data = kid(box, 'graphic', 'graphicData');
     const pic = kid(data, 'pic');
     const wsp = kid(data, 'wsp');
-    const content = kid(wsp, 'txbx', 'txbxContent');
-    if (wsp && content) {
-      // a text box: its text, fill, line and place
-      const spPr = kid(wsp, 'spPr');
-      const look = readLook(spPr);
-      const fillClr = this.solidFillOf(spPr);
-      const grad = gradOf(kid(spPr, 'gradFill'));
-      const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
-      const float = (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) };
-      const { runs, paras, cmtLeft } = this.boxText(content, true);
-      const geo = this.shapeGeo(spPr, name);
-      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
-      this.emitObject(ctx, o, r);
-      // (a comment on a point in a text box with no text: on the text box)
-      if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
-      return;
-    }
-    // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
-    const bare = wsp ? kid(wsp, 'spPr') : null;
-    const bareGeo = bare && (kid(bare, 'prstGeom') || kid(bare, 'custGeom')) ? this.shapeGeo(bare, name) ?? (kid(bare, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
-    if (wsp && bareGeo) {
-      const look = readLook(bare);
-      const fillClr = this.solidFillOf(bare);
-      const grad = gradOf(kid(bare, 'gradFill'));
-      const fill = fillClr ?? (kid(bare, 'noFill') ? undefined : kid(bare, 'solidFill') ? '#ffffff' : grad?.fill);
-      const float = (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) };
-      this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
-      return;
-    }
+    // a text box, or a shape with no text in it (Word's Insert > Shapes)
+    if (wsp && this.wordShape(wsp, name, shown, (look) => (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) }, r, ctx)) return;
     const chartEl = kid(data, 'chart');
     if (!pic && chartEl) {
       // a chart: Word's own (its numbers come from what Word cached), or ours when it charts the same numbers
@@ -3010,9 +3060,12 @@ class DocxReader {
       const kept = mine ? this.model?.charts?.[Number(mine[1])] : undefined;
       // (and, in files with its print, still the same type with the same look: not changed in Word)
       const print = mine ? this.model?.chartPrints?.[Number(mine[1])] : undefined;
-      const chosen = sizedBox(kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got)) ? freshBox(kept) : got.box, shown.w, shown.h);
-      if (chosen !== got.box) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
-      if (chosen === got.box && got.partial) this.warn('chartParts');
+      const ours = !!kept && sameBoxData(kept, got.box) && (typeof print !== 'string' || chartPrintMatches(print, got));
+      const chosen = sizedBox(ours ? freshBox(kept!) : got.box, shown.w, shown.h);
+      if (ours) rethemed(chosen.chart, (this.chartTheme ??= themeColorsOf(this.pkg, this.main)));
+      // (Word's own chart, at whatever size it is shown: what of it can't be kept is said)
+      if (!ours && got.partial) this.warn('chartParts');
+      if (!ours && got.cut) this.warn('chartCut');
       const float = box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null;
       this.emitObject(ctx, { kind: 'picture', src: chartBoxPng(chosen, shown.w, shown.h), w: round(shown.w), h: round(shown.h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(float ? { float } : {}), ...wordPr, ...alt }, r);
       return;
@@ -3024,9 +3077,9 @@ class DocxReader {
     const ours = new RegExp(`^${DRAWING_NAME} (\\d+)$`).exec(name);
     const m = ours ? this.model?.drawings?.[Number(ours[1])] : undefined;
     const look = pic ? readLook(kid(pic, 'spPr')) : null;
-    const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr);
+    const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
     // one of ours by its name whose picture is no longer the one written: Word's picture
-    if (m?.contents && !mineNow) this.warn('drawingChanged');
+    if (m?.contents && !mineNow) this.warn(!pic && group ? 'diagramChanged' : 'drawingChanged');
     if (m?.contents && mineNow) {
       // cropped or recoloured in Word: the structure (whole, and in its colors), with them kept to save back to Word
       const wordLook = this.wordLookOf(pic, m);
@@ -3039,9 +3092,7 @@ class DocxReader {
       // a diagram's shapes may have been typed into in Word: their words go back into its text
       const contents = group ? retypedDiagram(structuredClone(m.contents), groupTexts(group)) : structuredClone(m.contents);
       // turned and flipped as a whole (Arrange > Rotate), on the picture or on the group of shapes
-      const xf = kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm');
-      const rot = (((Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0) % 360) + 360) % 360;
-      const turn = { ...(rot ? { rot: round(rot) } : {}), ...(yes(xf?.getAttribute('flipH') ?? null) ? { flipH: true } : {}), ...(yes(xf?.getAttribute('flipV') ?? null) ? { flipV: true } : {}) };
+      const turn = xfrmTurn(kid(pic ? kid(pic, 'spPr') : kid(group!, 'grpSpPr'), 'xfrm'));
       this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.frame ? { frame: structuredClone(m.frame) } : {}), ...(look ? { look } : {}), ...(float ? { float } : {}), ...wordPr, ...(contentsAlt(contents) ? {} : alt), ...turn, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...(wordLook ? { wordLook: { ...wordLook, print: contentsPrint(contents) } } : {}) }, r);
       return;
     }
@@ -3052,10 +3103,126 @@ class DocxReader {
   }
 
   /**
+   * A shape of Word's (wps:wsp) as one of ours: a text box with its text, fill, line and place, or
+   * a shape with no text in it, empty; a line or connector as an arrow, a shape of its own geometry
+   * as a freeform (wordPaths), one the library has no shape for as a box. False (nothing added) for
+   * one not read here. `place` is where it goes, given its frame and shadow; `inGroup`: one of a
+   * Word group's shapes, whose boxes keep their height. A line, connector or outline of its own is
+   * turned and flipped with its group (`groupTurn`); a box or text box is placed where the group
+   * puts it but stays upright, as one turned on its own does.
+   */
+  private wordShape(wsp: Element, name: string, shown: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, inGroup = false, /** The Word group's turn and flips, when it has any. */ groupTurn?: Turn): boolean {
+    const spPr = kid(wsp, 'spPr');
+    const content = kid(wsp, 'txbx', 'txbxContent');
+    const ext = kid(spPr, 'xfrm', 'ext');
+    const emu = { w: emuOf(ext?.getAttribute('cx')) || 0, h: emuOf(ext?.getAttribute('cy')) || 0 };
+    if (content) {
+      // a text box: its text, fill, line and place
+      const look = readLook(spPr);
+      const fillClr = this.solidFillOf(spPr);
+      const grad = gradOf(kid(spPr, 'gradFill'));
+      const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
+      const float = place(look);
+      const { runs, paras, cmtLeft } = this.boxText(content, true);
+      let geo = this.shapeGeo(spPr, name);
+      // a shape of its own geometry (one outline, not turned): that outline
+      if (!geo && kid(spPr, 'custGeom') && !Number(kid(spPr, 'xfrm')?.getAttribute('rot')) && !groupTurn?.rot) {
+        const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
+        if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
+      }
+      // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
+      // the middle when Word has it there, rather than the box shrinking to its text
+      if (!geo && inGroup && kid(wsp, 'bodyPr')?.getAttribute('anchor') === 'ctr') geo = 'rect';
+      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
+      this.emitObject(ctx, o, r);
+      // (a comment on a point in a text box with no text: on the text box)
+      if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
+      return true;
+    }
+    // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
+    let bareGeo = spPr && (kid(spPr, 'prstGeom') || kid(spPr, 'custGeom')) ? this.shapeGeo(spPr, name) ?? (kid(spPr, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
+    // a line, connector or shape of its own geometry: as arrows and freeforms
+    if (!bareGeo && this.wordPaths(wsp, spPr, shown, emu, place, r, ctx, groupTurn)) return true;
+    // a shape of Word's the library has no shape for: a box, with its fill and outline (said so)
+    if (!bareGeo && kid(spPr, 'prstGeom')) { bareGeo = 'rect'; this.warn('boxes'); }
+    if (!bareGeo) return false;
+    const look = readLook(spPr);
+    const fillClr = this.solidFillOf(spPr);
+    const grad = gradOf(kid(spPr, 'gradFill'));
+    const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
+    const float = place(look);
+    this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
+    return true;
+  }
+
+  /**
+   * A line, connector or shape of its own geometry of Word's (wordShapePaths): each open path an
+   * arrow (with Word's line ends, color, width and dashes) in a figure of its own, each closed one a
+   * freeform shape with its fill and outline. False (nothing added) when it is none of these.
+   */
+  private wordPaths(wsp: Element, spPr: Element | null, shown: { w: number; h: number }, emu: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, groupTurn?: Turn): boolean {
+    const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
+    if (!paths) return false;
+    const ln = kid(spPr, 'ln');
+    const lnRef = kids(kid(wsp, 'style', 'lnRef'))[0];
+    // the line: its own, or the shape style's (wps:style's a:lnRef) when it gives none
+    const lineClr = ln && kid(ln, 'noFill') ? null : this.solidFillOf(ln) ?? this.colourOf(lnRef) ?? (ln || lnRef ? '#000000' : null);
+    const width = ln?.getAttribute('w') ? fromEmu(ln.getAttribute('w')) : 0.75;
+    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    const dashed = !!dash && dash !== 'solid';
+    const shadow = readLook(spPr)?.shadow;
+    for (const p of paths) {
+      const xs = p.pts.map((q) => q.x), ys = p.pts.map((q) => q.y);
+      const box = { x1: minOf(xs), y1: minOf(ys), x2: maxOf(xs), y2: maxOf(ys) };
+      const tail = p.pts[0], head = p.pts[p.pts.length - 1];
+      const loop = Math.hypot(head.x - tail.x, head.y - tail.y) < 0.5;
+      if (p.closed || loop) {
+        // a freeform shape (an open one that ends where it starts: its outline only)
+        if (box.x2 - box.x1 < 0.01 || box.y2 - box.y1 < 0.01) continue;
+        const closed = p.closed;
+        const fill = closed && p.filled ? this.solidFillOf(spPr) ?? (kid(spPr, 'gradFill') ? gradOf(kid(spPr, 'gradFill'))?.fill : undefined) ?? undefined : undefined;
+        if (!fill && !lineClr) continue;
+        const look: FigureLook = { ...(lineClr ? { frame: round(width) } : {}), ...(lineClr && lineClr !== '#000000' ? { frameColor: lineClr } : {}), ...(shadow ? { shadow } : {}) };
+        const fl = place(look);
+        if (!fl.inline) { fl.x = round(fl.x + box.x1); fl.y = round(fl.y + box.y1); }
+        this.emitObject(ctx, { kind: 'textbox', geo: freeformId(p.pts, box, closed), runs: [], w: round(box.x2 - box.x1), h: round(box.y2 - box.y1), float: fl, ...(fill ? { fill } : {}), ...(look.frame || look.shadow ? { look } : {}) }, r);
+        continue;
+      }
+      if (!lineClr) continue;
+      // Word's "head end" is where the line starts, its "tail end" where it finishes
+      const end = (n: string) => { const e = kid(ln, n); const t = e?.getAttribute('type'); return t && t !== 'none' ? e : null; };
+      const atStart = end('headEnd'), atEnd = end('tailEnd');
+      const pts = atStart && !atEnd ? [...p.pts].reverse() : p.pts;
+      const one = atEnd ?? atStart;
+      const size = (k: string | null | undefined) => (k === 'sm' ? 0.6 : k === 'lg' ? 1.5 : 1);
+      const lw = Math.max(width, 0.5);
+      const a = pts[0], b = pts[pts.length - 1];
+      // (one straight segment is a straight arrow; anything else follows its path, as curves)
+      const straight = pts.length === 4 && [pts[1], pts[2]].every((q) => Math.abs((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) < 1e-6 * Math.max(1, Math.hypot(b.x - a.x, b.y - a.y) ** 2));
+      const pad = 2 + lw * 4 * size(one?.getAttribute('w'));
+      const frame = { x: round(box.x1 - pad), y: round(box.y1 - pad), w: round(box.x2 - box.x1 + 2 * pad), h: round(box.y2 - box.y1 + 2 * pad) };
+      const arrow: Arrow = {
+        id: 1, tail: { x: a.x, y: a.y }, head: { x: b.x, y: b.y }, headStyle: one ? 'full' : 'none', tailStyle: atStart && atEnd ? 'full' : 'none',
+        headType: one?.getAttribute('type') === 'arrow' ? 'angle' : 'solid', line: dashed ? 'dashed' : 'solid', noGo: false, equilibrium: false, sweep: 0,
+        headLength: lw * 10 * size(one?.getAttribute('len')), headWidth: lw * 2.5 * size(one?.getAttribute('w')), lineWidth: round(width),
+        ...(lineClr !== '#000000' ? { color: lineClr } : {}),
+        ...(straight ? {} : { bez: pts.slice(1, -1).map((q) => chordLocal(a, b, q)) }),
+      };
+      // (floating where the line is; one in line with the text stays in the line)
+      const fl = place(null);
+      if (!fl.inline) { fl.x = round(fl.x + frame.x); fl.y = round(fl.y + frame.y); }
+      this.emitObject(ctx, { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [arrow], shapes: [] }, frame, ...(fl.inline ? {} : { float: fl }) }, r);
+    }
+    return true;
+  }
+
+  /**
    * A group of pictures Word made (Group, or pasted as one), not one of ours: each picture is a
    * figure of its own, placed where the group has it and grouped with the rest (as Arrange >
    * Group does), so they move together. A group in the line becomes figures above and below the
-   * text at the paragraph. Shapes, text boxes and anything else in it are left out (and said so).
+   * text at the paragraph. Its shapes and text boxes are read as text boxes and shapes of ours,
+   * placed and grouped the same way (so one of our diagrams changed in Word opens as Word has it),
+   * its lines and connectors as arrows; anything else in it is left out (and said so).
    */
   private wordGroup(group: Element, box: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx): void {
     const base: Float = (box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null) ?? { wrap: 'topBottom', x: 0, y: 0, gapTop: 0, gapBottom: 0 };
@@ -3069,9 +3236,24 @@ class DocxReader {
     const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
     // the group's own space to points on the page, at the size it is shown
     const kx = root.ext.w > 0 ? shown.w / root.ext.w : 0, ky = root.ext.h > 0 ? shown.h / root.ext.h : 0;
-    for (const { pic, x, y, w, h } of pics.found) {
+    // the group turned or flipped as a whole (its own a:xfrm): each picture's middle flipped and
+    // turned round the group's middle, and the picture turned and flipped with it
+    const gt = xfrmTurn(kid(group, 'grpSpPr', 'xfrm'));
+    const turned = !!(gt.rot || gt.flipH || gt.flipV);
+    const a = ((gt.rot ?? 0) * Math.PI) / 180;
+    for (const found of pics.found) {
+      const { pic, w, h } = found;
+      let { x, y } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
       if (size.w <= 0 || size.h <= 0) continue;
+      if (turned) {
+        let dx = (x + w / 2) * kx - shown.w / 2, dy = (y + h / 2) * ky - shown.h / 2;
+        if (gt.flipH) dx = -dx;
+        if (gt.flipV) dy = -dy;
+        const cx = shown.w / 2 + dx * Math.cos(a) - dy * Math.sin(a), cy = shown.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+        x = kx > 0 ? (cx - (w * kx) / 2) / kx : x;
+        y = ky > 0 ? (cy - (h * ky) / 2) / ky : y;
+      }
       // (each picture where the group puts it, its own border drawn round it; the group's effects,
       // what of them its border doesn't take, kept clear of by the text)
       const look = readLook(kid(pic, 'spPr'));
@@ -3079,13 +3261,47 @@ class DocxReader {
       const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
       delete fl.name;
       delete fl.effect;
+      // (a group aligned on the page, centered or on the right: each picture at its own place in
+      // it, from the group's left as worked out, not aligned itself)
+      delete fl.align;
       const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
       if (fx) fl.effect = fx;
       if (rh !== null) this.stack.push({ fl, rh });
       const pr = kid(pic, 'nvPicPr', 'cNvPr');
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
-      this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl);
+      this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
     }
+    let left = false;
+    for (const found of pics.shapes) {
+      const { sp, w, h } = found;
+      let { x, y } = found;
+      const size = { w: round(w * kx), h: round(h * ky) };
+      // (its middle moved where the group's turn and flips put it, as a picture's above; its outline turned with it in wordShape)
+      if (turned) {
+        let dx = (x + w / 2) * kx - shown.w / 2, dy = (y + h / 2) * ky - shown.h / 2;
+        if (gt.flipH) dx = -dx;
+        if (gt.flipV) dy = -dy;
+        const cx = shown.w / 2 + dx * Math.cos(a) - dy * Math.sin(a), cy = shown.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+        x = kx > 0 ? (cx - (w * kx) / 2) / kx : x;
+        y = ky > 0 ? (cy - (h * ky) / 2) / ky : y;
+      }
+      // (a straight line or connector may have no width or no height: read as a line still)
+      if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; continue; }
+      const place = (look: FigureLook | null): Float => {
+        const [pl, pt] = lookExtent(look ?? undefined);
+        const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
+        delete fl.name;
+        delete fl.effect;
+        delete fl.align;
+        const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
+        if (fx) fl.effect = fx;
+        if (rh !== null) this.stack.push({ fl, rh });
+        return fl;
+      };
+      // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
+      if (!this.wordShape(sp, '', size, place, r, ctx, true, turned ? gt : undefined)) left = true;
+    }
+    if (left && !pics.skipped) this.warn('shapes');
   }
 
   /** A number for a new group of floating figures, not used by any group kept in the file. */
@@ -3096,7 +3312,7 @@ class DocxReader {
   private groups: number | null = null;
 
   /** A picture (pic:pic) of Word's: its file, cropping, effects and turn. */
-  private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null): void {
+  private wordPicture(pic: Element, name: string, alt: { alt?: string; wordPr?: WordPane }, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look: FigureLook | null, float: Float | null, outer?: Turn): void {
     const blip = kid(pic, 'blipFill', 'blip');
     const svg = blip ? Array.from(blip.getElementsByTagNameNS('*', 'svgBlip'))[0] : undefined;
     let target = this.relTarget(rAttr(svg, 'embed')) ?? this.relTarget(rAttr(blip, 'embed'));
@@ -3117,9 +3333,9 @@ class DocxReader {
     const f = (k: string) => Math.max(0, dmlFraction(sr?.getAttribute(k), 0));
     const crop = sr ? { l: f('l'), t: f('t'), r: f('r'), b: f('b') } : null;
     // turned and flipped (a:xfrm's rot in 60000ths of a degree)
-    const xf = kid(kid(pic, 'spPr'), 'xfrm');
-    const rot = (((Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0) % 360) + 360) % 360;
-    const turn = { ...(rot ? { rot: round(rot) } : {}), ...(yes(xf?.getAttribute('flipH') ?? null) ? { flipH: true } : {}), ...(yes(xf?.getAttribute('flipV') ?? null) ? { flipV: true } : {}) };
+    // (and, in a group turned or flipped as a whole, the group's turn with it)
+    const own = xfrmTurn(kid(kid(pic, 'spPr'), 'xfrm'));
+    const turn = outer ? turnInGroup(own, outer) : own;
     const more = { ...(crop && (crop.l || crop.t || crop.r || crop.b) && cropKeeps(crop.l, crop.r) && cropKeeps(crop.t, crop.b) ? { crop } : {}), ...(tidyFx(fx) ? { fx: tidyFx(fx) } : {}), ...alt, ...turn };
     this.picture(target, shown, r, ctx, look, float, more);
   }
@@ -3144,19 +3360,37 @@ class DocxReader {
     return { ...(cropped ? { crop } : {}), ...(fx ? { fx } : {}), w: m.w, h: m.h };
   }
 
-  private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string): boolean {
+  private isOurDrawing(m: DocxModel['drawings'][number], pic: Element | null, descr: string, group: Element | null = null): boolean {
     if (m.png === undefined && m.alt === undefined && m.svg === undefined) return true;
+    // a diagram written as a group of its shapes (Word reads that, not the picture): ours while the
+    // group holds the shapes as they would be written now, in their order, by their names, places,
+    // sizes and text, whatever its alt text (the person's to change, #757). Names alone are
+    // generic (Rectangle 1): a shape moved or retyped in Word, or another document's diagram
+    // pasted in, leaves the alt text to tell. A shape's geometry, fill or outline
+    // changed in Word, a shape added or taken out there, or a picture or other shape put in the
+    // group, makes it Word's whatever the alt text says: the diagram here would draw it as it was
+    if (!pic && group && m.contents) {
+      const want = diagramShapePrints(m.contents, this.drawingStyle);
+      const have = kids(group).filter((k) => k.localName === 'wsp').map(wspPrint);
+      if (want && want.length) {
+        if (groupHasOtherShapes(group) || want.length !== have.length) return false;
+        if (want.some((n, i) => !sameShapeLook(n, have[i]))) return false;
+        if (want.every((n, i) => n === have[i])) return true;
+      }
+    }
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
     const bytes = path ? this.pkg.bytes(path) : null;
     if (m.png !== undefined && bytes && bytesHash(bytes) === m.png) return true;
     // the SVG, which Word keeps as written: the picture is ours exactly while it is the same (the
-    // alt text is the person's to change, and stays with a picture changed by Change Picture)
+    // alt text is the person's to change, and stays with a picture changed by Change Picture).
+    // With no SVG (a file saved again by a program that leaves it out), the PNG's look tells, when
+    // the file kept it (#757); without it, the alt text Change Picture keeps can't
     if (m.svg !== undefined && pic) {
       const svg = Array.from(blip?.getElementsByTagNameNS('*', 'svgBlip') ?? [])[0];
       const svgPath = this.relTarget(rAttr(svg, 'embed'));
       const svgBytes = svgPath ? this.pkg.bytes(svgPath) : null;
-      return !!svgBytes && bytesHash(svgBytes) === m.svg;
+      if (svgBytes || !m.ahash) return !!svgBytes && bytesHash(svgBytes) === m.svg;
     }
     // a PNG alone, with other bytes: Word compressed it, or another picture was put in its place
     // (Change Picture keeps the name and alt text). Its look tells them apart: compressed, nearly
@@ -3165,9 +3399,12 @@ class DocxReader {
       const old = m.ahash.length === 16;
       const now = old ? pngAverageHash(bytes) : pngLookHash(bytes);
       if (now) return hashDistance(now, m.ahash) <= (old ? OLD_LOOK_BITS_CHANGED : LOOK_BITS_CHANGED);
+      // a picture whose look can't be worked out here (a JPEG, or one too big): another picture of
+      // the same shape keeps the name and alt text, so neither can tell; it is Word's picture
+      return false;
     }
-    // (a file saved before the look was kept, or a picture whose pixels can't be read here: Word
-    // compressing it keeps its shape, to a pixel each way, which another picture seldom has)
+    // (a file saved before the look was kept: Word compressing the picture keeps its shape, to a
+    // pixel each way, which another picture seldom has)
     const px = m.png !== undefined && bytes && path ? imageSize(bytes, pictureMime(path, bytes) ?? '') : null;
     if (px && px.w > 1 && px.h > 1 && m.w > 0 && m.h > 0) {
       const k = m.w / m.h;
@@ -3194,7 +3431,11 @@ class DocxReader {
     if (mime === 'image/x-wmf') this.warn('wmf');
     // a picture pasted into Word from Chemweave: the drawing rides inside it
     const inside = mime === 'image/x-emf' && !more.embed ? drawingInEmf(bytes) : null;
-    if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float)) return;
+    // (turned and flipped as Word shows the picture, as a picture pasted into PowerPoint is)
+    // (with its alt text, Word's pane settings and its cropping, as one of ours keeps them)
+    const turn = { ...(more.rot ? { rot: more.rot } : {}), ...(more.flipH ? { flipH: true } : {}), ...(more.flipV ? { flipV: true } : {}) };
+    const keep = { ...(more.alt ? { alt: more.alt } : {}), ...(more.wordPr ? { wordPr: more.wordPr } : {}), ...(more.crop ? { crop: more.crop } : {}) };
+    if (inside && this.drawingAt(this.deps.cdxml?.(inside, this.drawingStyle) ?? null, shown, r, ctx, look, float, undefined, turn, keep)) return;
     const px = imageSize(bytes, mime) ?? undefined;
     this.emitObject(ctx, { kind: 'picture', src: dataUrl(bytes, mime), w: round(shown.w), h: round(shown.h), px, ...more, ...(look ? { look } : {}), ...(float ? { float } : {}) }, r);
   }
@@ -3204,14 +3445,16 @@ class DocxReader {
     const shape = Array.from(el.getElementsByTagNameNS('*', 'shape'))[0];
     const img = shape ? Array.from(shape.getElementsByTagNameNS('*', 'imagedata'))[0] : undefined;
     const shown = vmlSize(shape?.getAttribute('style') ?? '');
+    // (turned and flipped as Word shows it, the same on every path below)
+    const turn = vmlTurn(shape?.getAttribute('style') ?? '');
     let embed: Embedded | null = null;
     if (object) {
       const ole = Array.from(object.getElementsByTagNameNS('*', 'OLEObject'))[0];
       const prog = ole?.getAttribute('ProgID') ?? '';
       // one of our structures saved as a ChemDraw object, not changed in ChemDraw since: our drawing
-      if (isChemDraw(prog) && ole && this.ourChemdraw(ole, shape, shown, r, ctx)) return;
+      if (isChemDraw(prog) && ole && this.ourChemdraw(ole, shape, shown, r, ctx, turn)) return;
       // a ChemDraw object is kept with Word's picture of it unless asked to redraw it here (or it has no picture)
-      if (isChemDraw(prog) && (this.deps.convertChemDraw || !img) && this.chemdraw(ole, shown, r, ctx)) return;
+      if (isChemDraw(prog) && (this.deps.convertChemDraw || !img) && this.chemdraw(ole, shown, r, ctx, turn)) return;
       // anything else is kept whole with its picture, and goes back into the Word file as it came
       embed = ole && img ? this.embedded(ole, prog) : null;
       if (ole && !embed) this.warn('ole');
@@ -3223,7 +3466,7 @@ class DocxReader {
       return;
     }
     if (drawn.some((k) => k.localName !== 'shape') || el.getElementsByTagNameNS(VML_NS, 'imagedata').length > 1) this.warn('shapes');
-    this.picture(this.relTarget(rAttr(img, 'id')), shown, r, ctx, null, null, embed ? { embed } : {});
+    this.picture(this.relTarget(rAttr(img, 'id')), shown, r, ctx, null, null, { ...(embed ? { embed } : {}), ...turn });
   }
 
   /** An embedded (not linked) object's part, kept as it is. */
@@ -3242,7 +3485,7 @@ class DocxReader {
    * still holds the CDX written (one changed in ChemDraw since is ChemDraw's). It is saved as the
    * setting says next time, unless it came from ChemDraw (`ole` in our part).
    */
-  private ourChemdraw(ole: Element, shape: Element | undefined, shown: { w: number; h: number }, r: RProps, ctx: Ctx): boolean {
+  private ourChemdraw(ole: Element, shape: Element | undefined, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}): boolean {
     const drawings = this.model?.drawings;
     if (!drawings) return false;
     const path = this.relTarget(rAttr(ole, 'id'));
@@ -3258,10 +3501,10 @@ class DocxReader {
     // alt text: a structure's own, not the description by SMILES written when it has none
     const descr = shape?.getAttribute('alt')?.trim() ?? '';
     const alt = descr && !/^Chemical structure( \(SMILES\): | or scheme$)/.test(descr) && !contentsAlt(contents) ? { alt: descr } : {};
-    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...alt }, r) !== null || ctx.cell;
+    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(m.ole ? { ole: m.ole } : {}), ...(m.fromPicture ? { fromPicture: structuredClone(m.fromPicture) } : {}), ...alt, ...turn }, r) !== null || ctx.cell;
   }
 
-  private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx): boolean {
+  private chemdraw(ole: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx, turn: Turn = {}): boolean {
     if (!this.deps.chemdraw) return false;
     const path = this.relTarget(rAttr(ole, 'id'));
     const bin = path ? this.pkg.bytes(path) : null;
@@ -3274,19 +3517,24 @@ class DocxReader {
     } catch {
       contents = null;
     }
-    return this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined);
+    return this.drawingAt(contents, shown, r, ctx, null, null, ole.getAttribute('ProgID') || undefined, turn);
   }
 
   /** A drawing in place of a picture, kept at the size the picture had (saved as a ChemDraw object with `ole`, its program name). False when there is none. */
-  private drawingAt(contents: Contents | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, ole?: string): boolean {
+  private drawingAt(contents: Contents | null, shown: { w: number; h: number }, r: RProps, ctx: Ctx, look?: FigureLook | null, float?: Float | null, ole?: string, turn: Turn = {}, keep: { alt?: string; wordPr?: WordPane; crop?: { l: number; t: number; r: number; b: number } } = {}): boolean {
     if (!contents) return false;
     const own = this.deps.drawingSize?.(contents, this.drawingStyle);
+    // (cropped in Word: the size it is shown at uncropped, as one of ours is read)
+    const c = keep.crop;
+    const fullW = c ? shown.w / cropFraction(c.l, c.r) : shown.w;
     let scale: number | undefined;
-    if (own && own.w > 0 && shown.w > 0) {
+    if (own && own.w > 0 && fullW > 0) {
       const natural = shownSize(own, 1, this.textW);
-      if (Math.abs(natural.w - shown.w) > 0.01 * shown.w) scale = round(shown.w / own.w, 1e4);
+      if (Math.abs(natural.w - fullW) > 0.01 * fullW) scale = round(fullW / own.w, 1e4);
     }
-    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}) }, r) !== null || ctx.cell;
+    const alt = keep.alt && !contentsAlt(contents) ? { alt: keep.alt } : {};
+    const wordLook = c && own && own.w > 0 && own.h > 0 ? { wordLook: { crop: c, print: contentsPrint(contents), w: own.w, h: own.h } } : {};
+    return this.emitObject(ctx, { kind: 'drawing', contents, scale, ...(look ? { look } : {}), ...(float ? { float } : {}), ...(ole ? { ole } : {}), ...turn, ...(keep.wordPr ? { wordPr: keep.wordPr } : {}), ...alt, ...wordLook }, r) !== null || ctx.cell;
   }
 
   // ---------------------------------------------------------------- tables
@@ -3296,8 +3544,10 @@ class DocxReader {
    * the start of its first cell, or (files from before it) by its alt-text title.
    */
   private ourTableId(tbl: Element): number | null {
-    const first = kids(this.rowsOf(tbl)[0] ?? null).find((k) => k.localName === 'tc');
-    for (const p of kids(first ?? null, 'p')) {
+    const first = this.rowsOf(tbl)[0];
+    // (its first paragraph may be inside a content control added in Word, round the cell or the paragraph)
+    const firstParas = (els: Element[]): Element[] => els.flatMap((k) => (k.localName === 'p' ? [k] : k.localName === 'sdt' ? firstParas(kids(kid(k, 'sdtContent'))) : []));
+    for (const p of firstParas(kids(first ? this.cellsOf(first)[0] ?? null : null))) {
       for (const b of kids(p, 'bookmarkStart')) {
         const m = new RegExp(`^${TABLE_MARK}(\\d+)$`).exec(b.getAttributeNS(W_NS, 'name') ?? '');
         if (m) return Number(m[1]);
@@ -3321,7 +3571,7 @@ class DocxReader {
     const made = this.model.tables[ourId].table?.cols;
     const most = tableColumnLimit(true, Array.isArray(made) ? Math.min(made.length, cols.length) : 0);
     // the cells, each with how many grid columns it spans
-    type Cell = { cell: TableCell; span: number; vmerge: boolean; borders: Element | null; fill?: string };
+    type Cell = { cell: TableCell; span: number; vmerge: boolean; restart?: boolean; borders: Element | null; fill?: string };
     const grid: Cell[][] = [];
     let head = 0, counting = true;
     for (const tr of rows) {
@@ -3336,9 +3586,8 @@ class DocxReader {
         const span = gridCount(this.a(kid(tcPr, 'gridSpan')), 1, most);
         const vm = kid(tcPr, 'vMerge');
         const vmerge = !!vm && this.a(vm) !== 'restart';
-        if (vmerge) this.warn('vmerge');
         const shd = kid(tcPr, 'shd')?.getAttributeNS(W_NS, 'fill');
-        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd && /^[0-9a-f]{6}$/i.test(shd) ? { fill: `#${shd.toLowerCase()}` } : {}) });
+        row.push({ cell: vmerge ? { runs: [] } : this.cellText(tc), span, vmerge, restart: !!vm && !vmerge, borders: kid(tcPr, 'tcBorders'), ...(shd && /^[0-9a-f]{6}$/i.test(shd) ? { fill: `#${shd.toLowerCase()}` } : {}) });
       }
       grid.push(row);
     }
@@ -3358,16 +3607,32 @@ class DocxReader {
     const table: TableData = { cols, rows: [], head: 0, lines: 'none' };
     // each cell's shading, by its place (used only for our own tables shaded in Word)
     const shades: (string | undefined)[][] = [];
+    // cells merged down a column (w:vMerge, as the writer puts them, #755): the cell each grid
+    // column's merge started at, while it carries on, as textTable reads them
+    // (a merge carries on only in a cell starting in its column and as wide as its first cell:
+    // another is no part of it, and the merge ends there)
+    const open = new Map<number, { cell: TableCell; span: number }>();
     for (const row of grid) {
       const out: TableCell[] = [];
       const shade: (string | undefined)[] = [];
       shades.push(shade);
       for (const c of row) {
         if (out.length >= cols.length) break;
-        shade[out.length] = c.fill;
-        out.push(c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - out.length) } : c.cell);
+        const at = out.length;
+        shade[at] = c.fill;
+        const was = c.vmerge ? open.get(at) : undefined;
+        const top = was && was.span === c.span ? was.cell : undefined;
+        if (top) top.rowSpan = (top.rowSpan ?? 1) + 1;
+        else {
+          if (c.vmerge) this.warn('vmerge');
+          for (const [k, o] of [...open]) if (k < at + c.span && k + o.span > at) open.delete(k);
+        }
+        const cell = top ? { runs: [] } : c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - at) } : c.cell;
+        out.push(cell);
+        if (c.restart) open.set(at, { cell, span: c.span });
         for (let k = 1; k < c.span && out.length < cols.length; k++) out.push({ runs: [] });
       }
+      for (const k of [...open.keys()]) if (k >= out.length) open.delete(k);
       while (out.length < cols.length) out.push({ runs: [] });
       table.rows.push(out);
     }
@@ -3415,7 +3680,10 @@ class DocxReader {
       final = structuredClone(mine.table);
       // its text bolded, coloured, resized or shaded in Word (its words the same; files with a
       // print only): Word's text and lines in our table
-      if (typeof mine.pr === 'string' && mine.pr !== wordTablePrint(tbl) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
+      // (and content controls put round its text in Word, which the table as made here hasn't, #758)
+      const controlled = table.rows.some((row) => row.some((c) => c.runs.some((r) => r.cc) || c.paras?.some((p) => p.cc)));
+      const printed = typeof mine.pr === 'string' && mine.pr !== wordTablePrint(tbl);
+      if ((controlled || printed) && final.rows.length === table.rows.length && final.cols.length === table.cols.length) {
         final.rows = final.rows.map((row, ri) => row.map((c, ci) => {
           const theirs = table.rows[ri][ci];
           const out: TableCell = { ...c, runs: theirs.runs };
@@ -3429,7 +3697,7 @@ class DocxReader {
           return out;
         }));
         final.size = table.size;
-        final.lines = table.lines;
+        if (printed) final.lines = table.lines;
       }
       // its title was written just before it as a paragraph, and its notes just after
       const title = final.title?.length ? rt.plainText(final.title) : null;
@@ -3553,7 +3821,15 @@ class DocxReader {
           // merged down a column: the first cell starts it, the ones under it carry it on
           const vmEl = kid(tcPr, 'vMerge');
           const vm = !vmEl ? null : this.a(vmEl) === 'restart' ? 'restart' : 'continue';
-          const cell: TableCell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook);
+          // (a table inside it takes a share of the cell's width, not the page's: its grid
+          // columns, else its own width, else what the table it is in had)
+          const at = row.reduce((n, c) => n + c.span, 0);
+          const grid = cols.length >= at + span ? cols.slice(at, at + span).reduce((x, y) => x + y, 0) : 0;
+          const room = grid > 0 ? grid : this.cellWidth(kid(tcPr, 'tcW'));
+          const outerRoom = this.cellRoom;
+          if (room && room > 0) this.cellRoom = room;
+          let cell: TableCell;
+          try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; }
           const fill = this.a(kid(tcPr, 'shd'), 'fill');
           if (fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff') cell.fill = `#${fill.toLowerCase()}`;
           const va = this.a(kid(tcPr, 'vAlign'));
@@ -3579,7 +3855,9 @@ class DocxReader {
     cols = cols.map((w) => round(Math.max(6, w)));
     const table: TableData = { cols, rows: [], head: 0, lines: 'none' };
     // the cell each grid column's merge down started at (while it carries on)
-    const open = new Map<number, TableCell>();
+    // (a merge carries on only in a cell starting in its column and as wide as its first cell, as
+    // the drawn-table reader reads them: another is no part of it, and the merge ends there)
+    const open = new Map<number, { cell: TableCell; span: number }>();
     // each cell's own lines, where it sits in the table (a merged cell's from each of its rows)
     const own: (CellBorders | undefined)[][] = [];
     for (const row of grid) {
@@ -3594,12 +3872,13 @@ class DocxReader {
           const cb: CellBorders = { ...(bs.top ? { top: bs.top } : {}), ...(bs.bottom ? { bottom: bs.bottom } : {}), ...(bs.left ? { left: bs.left } : {}), ...(bs.right ? { right: bs.right } : {}) };
           if (Object.keys(cb).length) lines[at] = cb;
         }
-        const top = c.vm === 'continue' ? open.get(at) : undefined;
+        const was = c.vm === 'continue' ? open.get(at) : undefined;
+        const top = was && was.span === c.span ? was.cell : undefined;
         if (top) top.rowSpan = (top.rowSpan ?? 1) + 1;
-        else for (let k = 0; k < c.span; k++) open.delete(at + k);
+        else for (const [k, o] of [...open]) if (k < at + c.span && k + o.span > at) open.delete(k);
         const cell = top ? { runs: [] } : c.span > 1 ? { ...c.cell, span: Math.min(c.span, cols.length - at) } : c.cell;
         out.push(cell);
-        if (c.vm === 'restart') open.set(at, cell);
+        if (c.vm === 'restart') open.set(at, { cell, span: c.span });
         for (let k = 1; k < c.span && out.length < cols.length; k++) out.push({ runs: [] });
       }
       // a column the row has no cell in ends any merge in it
@@ -3744,7 +4023,8 @@ class DocxReader {
     const walk = (el: Element | null) => {
       for (const c of kids(el)) {
         if (c.localName === 'tr') out.push(c);
-        else if (c.localName === 'sdt') walk(kid(c, 'sdtContent'));
+        // (a content control round rows: its rows are read, the control itself isn't kept)
+        else if (c.localName === 'sdt') { this.warn('rowControls'); walk(kid(c, 'sdtContent')); }
         else if (c.localName === 'customXml') walk(c);
       }
     };
@@ -3757,17 +4037,25 @@ class DocxReader {
     const out: Element[] = [];
     for (const c of kids(tr)) {
       if (c.localName === 'tc') out.push(c);
-      else if (c.localName === 'sdt') out.push(...kids(kid(c, 'sdtContent'), 'tc'));
+      // (a content control round cells: its cells are read, the control itself isn't kept)
+      else if (c.localName === 'sdt') { this.warn('rowControls'); out.push(...kids(kid(c, 'sdtContent'), 'tc')); }
       else if (c.localName === 'customXml') out.push(...kids(c, 'tc'));
     }
     return out;
   }
 
-  /** A cell's text: its paragraphs one after another (text only). */
+  /**
+   * A cell's text: its paragraphs one after another (text only), with other programs' content
+   * controls round paragraphs or text in it (#758).
+   */
   private cellText(tc: Element): TableCell {
     const runs: TextRun[] = [];
     const paras: ParaStyle[] = [];
     let align: Justify | undefined;
+    // (a control round the whole table isn't the cells' own)
+    const outer = { block: this.ccBlock, run: this.ccRun };
+    this.ccBlock = undefined;
+    this.ccRun = undefined;
     const walk = (els: Element[]) => {
       for (const el of els) {
         if (el.localName === 'p') {
@@ -3778,17 +4066,25 @@ class DocxReader {
           runs.push(...ctx.pieces[0].runs);
           const a = p.align ?? 'left';
           if (!paras.length) align = a;
-          paras.push(cleanPara({ align: a === align ? undefined : a }));
+          const ps = cleanPara({ align: a === align ? undefined : a, ...(this.ccBlock ? { cc: this.ccBlock } : {}) });
+          // (each line after a line break in it is a paragraph here, with the same look)
+          const lines = ctx.pieces[0].runs.reduce((n, r) => n + (r.obj === undefined ? r.text.split('\n').length - 1 : 0), 1);
+          for (let i = 0; i < lines; i++) paras.push(ps);
         } else if (el.localName === 'tbl') {
           this.warn('nested');
           for (const tr of this.rowsOf(el)) walk(this.cellsOf(tr).flatMap((c) => kids(c)));
-        } else if (el.localName === 'sdt') walk(kids(kid(el, 'sdtContent')));
+        } else if (el.localName === 'sdt') {
+          const before = this.ccBlock;
+          this.ccBlock = this.control(el);
+          walk(kids(kid(el, 'sdtContent')));
+          this.ccBlock = before;
+        }
       }
     };
-    walk(kids(tc));
+    try { walk(kids(tc)); } finally { this.ccBlock = outer.block; this.ccRun = outer.run; }
     const norm = rt.normalizeRuns(ownFormulaPos(runs));
     const cell: TableCell = { runs: norm };
-    if (paras.some((p) => p.align)) cell.paras = paras;
+    if (paras.some((p) => p.align || p.cc)) cell.paras = paras;
     if (align) cell.align = align;
     return cell;
   }
@@ -3850,6 +4146,8 @@ class DocxReader {
     const bodies: NonNullable<HeaderFooter['bodies']> = {};
     const first: HfZones = { header: ['', '', ''], footer: ['', '', ''] }, even: HfZones = { header: ['', '', ''], footer: ['', '', ''] };
     let firstUsed = false, evenUsed = false;
+    /** A first page header or footer of the file's own, under Different First Page, with the other pages' text. */
+    let sameText = false;
     for (const kind of ['header', 'footer'] as const) {
       const Kind = kind === 'header' ? 'Header' : 'Footer';
       let part: { page: { zone: number; prefix: string } | null };
@@ -3888,7 +4186,12 @@ class DocxReader {
         const f = this.hfPart(fp);
         if (f.page) numberedFirst = true;
         if (f.rich) { bodies[`first${Kind}`] = this.hfBody(fp!); firstUsed = true; }
-        else if (f.zones.some((z) => z)) { first[kind] = f.zones; firstUsed = true; }
+        // (the other pages' text without its number, as written here for a first page only without
+        // its number: that, not a first page of its own)
+        else if (f.zones.some((z) => z)) { first[kind] = f.zones; if (!titlePg || f.page || bodies[kind] || f.zones.join('\u0000') !== (hf[kind] ?? []).join('\u0000')) firstUsed = true; else sameText = true; }
+        // (an empty one, or none, under Different First Page where the other pages' has text: Word
+        // shows a blank first page there, not their text without its number)
+        else if (titlePg && (hf[kind].some((z) => z) || !!bodies[kind])) firstUsed = true;
       }
       if (oddEven) {
         const ep = refOf(kind, 'even');
@@ -3906,6 +4209,9 @@ class DocxReader {
         }
       }
     }
+    // (the other pages' text is a first page only without its number only where those pages have a
+    // number: with none, the file's own first page header is a first page of its own)
+    if (sameText && titlePg && hf.numbers === 'none') firstUsed = true;
     if (titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
     // a first page with a header or footer of its own (not just an empty one, which is a page without its number)
     if (titlePg && firstUsed) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
@@ -4297,7 +4603,7 @@ class DocxReader {
       ...(zoteroPrefs ? { zoteroPrefs } : {}),
       // (a theme made here from a Design choice is written from that choice, not kept)
       ...(this.kept ? { kept: parseDesign(m?.design) && this.kept.theme ? { ...this.kept, theme: undefined } : this.kept } : {}),
-      ...(usedControls(runs, out.map((p) => p.ps), this.controls) ?? {}),
+      ...(usedControls(runs, out.map((p) => p.ps), this.controls, objects, [hf, ...out.map((p) => p.ps.section?.hf)]) ?? {}),
       ...(m?.citeOptions && Object.keys(cleanOptions(m.citeOptions)).length ? { citeOptions: cleanOptions(m.citeOptions) } : {}),
     };
   }
@@ -4315,6 +4621,43 @@ function vmlSize(style: string): { w: number; h: number } {
     return v * ({ pt: 1, in: 72, cm: 72 / 2.54, mm: 72 / 25.4, px: 0.75, pc: 12 } as Record<string, number>)[unit];
   };
   return { w: get('width'), h: get('height') };
+}
+
+/** How a picture or drawing is turned (degrees clockwise, 0 to 360) and flipped: as an object keeps it. */
+type Turn = { rot?: number; flipH?: boolean; flipV?: boolean };
+
+function turnOf(deg: number, flipH: boolean, flipV: boolean): Turn {
+  const rot = round(((deg % 360) + 360) % 360);
+  return { ...(rot && rot !== 360 ? { rot } : {}), ...(flipH ? { flipH: true } : {}), ...(flipV ? { flipV: true } : {}) };
+}
+
+/** A DrawingML a:xfrm's turn (rot, in 60000ths of a degree) and flips (ECMA-376 Part 1, 20.1.7.6). */
+export function xfrmTurn(xf: Element | null | undefined): Turn {
+  return turnOf(Number(xf?.getAttribute('rot') ?? 0) / 60000 || 0, yes(xf?.getAttribute('flipH') ?? null), yes(xf?.getAttribute('flipV') ?? null));
+}
+
+/**
+ * A VML shape's turn and flips, from its style (ECMA-376 Part 4, 19.1.2.19 style: rotation in
+ * degrees, or in 65536ths of one with "fd"; flip "x", "y" or both).
+ */
+export function vmlTurn(style: string): Turn {
+  const rm = /(?:^|;)\s*rotation\s*:\s*(-?[\d.]+)\s*(fd)?/i.exec(style);
+  const deg = rm ? parseFloat(rm[1]) / (rm[2] ? 65536 : 1) : 0;
+  const fm = /(?:^|;)\s*flip\s*:\s*([^;]*)/i.exec(style);
+  const flips = (fm?.[1] ?? '').toLowerCase().split(/\s+/);
+  return turnOf(Number.isFinite(deg) ? deg : 0, flips.includes('x'), flips.includes('y'));
+}
+
+/**
+ * A picture's turn inside a group that is itself turned and flipped (`outer`): flipped first, then
+ * turned, as DrawingML draws a shape (ECMA-376 Part 1, 20.1.7.6). A flip across one axis turns the
+ * picture's own turn the other way; flips across both axes are a half turn.
+ */
+export function turnInGroup(inner: Turn, outer: Turn): Turn {
+  let deg = outer.rot ?? 0, h = !!outer.flipH, v = !!outer.flipV;
+  if (h && v) { deg += 180; h = v = false; }
+  const own = inner.rot ?? 0;
+  return turnOf(deg + (h !== v ? -own : own), !!inner.flipH !== h, !!inner.flipV !== v);
 }
 
 /** A picture's line and shadow (Word's Picture Format) as a frame and one of our two shadows. */
@@ -4417,11 +4760,12 @@ function schemeFor(levels: Level[], ilvl: number): string | null {
   return fits[0]?.id ?? null;
 }
 
-/** The content controls the text still has (those round runs or paragraphs), for DocText.controls. */
-function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, ContentControl>): { controls: Record<string, ContentControl> } | null {
-  const used = new Set<string>();
-  for (const r of runs) if (r.cc) used.add(r.cc);
-  for (const p of paras) if (p.cc) used.add(p.cc);
+/**
+ * The content controls the text still has (those round runs or paragraphs), for DocText.controls:
+ * in the text, and in its tables' cells, text boxes, notes and headers and footers (#758).
+ */
+function usedControls(runs: TextRun[], paras: ParaStyle[], all: Record<string, ContentControl>, objects: Record<number, DocObject> = {}, hfs: (HeaderFooter | undefined)[] = []): { controls: Record<string, ContentControl> } | null {
+  const used = usedControlIds(runs, paras, objects, hfs);
   if (!used.size) return null;
   const controls: Record<string, ContentControl> = {};
   for (const id of used) if (all[id]) controls[id] = all[id];
@@ -4451,10 +4795,12 @@ function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: {
 
 /**
  * The pictures in a Word group (wpg:wgp), with groups inside it, each placed in the outer group's
- * own units (EMU, from its top left). `skipped`: anything else was in it (shapes, text boxes).
+ * own units (EMU, from its top left), and its shapes and text boxes (wps:wsp) placed the same way.
+ * `skipped`: anything else was in it (a chart, ink, a graphic frame).
  */
-export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number }[]; skipped: boolean } {
+export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number }[]; shapes: { sp: Element; x: number; y: number; w: number; h: number }[]; skipped: boolean } {
   const found: { pic: Element; x: number; y: number; w: number; h: number }[] = [];
+  const shapes: { sp: Element; x: number; y: number; w: number; h: number }[] = [];
   let skipped = false;
   // a point in a group's children's units to the outer group's (an affine map per axis: v·k + d)
   type Map1 = { kx: number; dx: number; ky: number; dy: number };
@@ -4468,12 +4814,14 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
     for (const c of kids(g)) {
       const n = c.localName;
       if (n === 'cNvPr' || n === 'cNvGrpSpPr' || n === 'grpSpPr' || n === 'nvGrpSpPr' || n === 'extLst') continue;
-      if (n === 'pic') {
+      if (n === 'pic' || n === 'wsp') {
         const xf = kid(c, 'spPr', 'xfrm');
         const off = kid(xf, 'off'), ext = kid(xf, 'ext');
         const x = emuOf(off?.getAttribute('x')) || 0, y = emuOf(off?.getAttribute('y')) || 0;
         const w = emuOf(ext?.getAttribute('cx')) || 0, h = emuOf(ext?.getAttribute('cy')) || 0;
-        found.push({ pic: c, x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky });
+        const at = { x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky };
+        if (n === 'pic') found.push({ pic: c, ...at });
+        else shapes.push({ sp: c, ...at });
       } else if (n === 'grpSp' && depth < 20) walk(c, groupSpace(kid(c, 'grpSpPr', 'xfrm')), m, depth + 1);
       else skipped = true;
     }
@@ -4481,13 +4829,13 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
   // (the outer group itself sits at 0,0 of the figure: its own off is where Word puts the figure)
   const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
   walk(group, { ...root, off: { x: 0, y: 0 } }, { kx: 1, dx: 0, ky: 1, dy: 0 }, 0);
-  return { found, skipped };
+  return { found, shapes, skipped };
 }
 
 /** Whether a choice of contents is a Word group of nothing but pictures (read from the group itself). */
 function pictureGroup(choice: Element): boolean {
   const groups = Array.from(choice.getElementsByTagNameNS('*', 'wgp'));
-  return groups.length > 0 && groups.every((g) => { const got = groupPictures(g); return got.found.length > 0 && !got.skipped; });
+  return groups.length > 0 && groups.every((g) => { const got = groupPictures(g); return got.found.length > 0 && !got.shapes.length && !got.skipped; });
 }
 
 /** The room Word's effects take round a figure (wp:effectExtent) beyond what its look here takes, in points; null when none. */
@@ -4609,8 +4957,28 @@ function runsText(el: Element | null, breaks = false): string {
   return Array.from(el.getElementsByTagNameNS('*', '*')).filter((e) => breaks || (e.localName !== 'tab' && e.localName !== 'br')).map(runChar).join('');
 }
 
-/** OMML's structures (ECMA-376 Part 1, 22.1.2): fraction, scripts, root, delimiter and the rest. */
-const MATH_STRUCTURES = new Set(['acc', 'bar', 'borderBox', 'box', 'd', 'eqArr', 'f', 'func', 'groupChr', 'limLow', 'limUpp', 'm', 'nary', 'phant', 'rad', 'sPre', 'sSub', 'sSubSup', 'sSup']);
+/** OMML's structures (ECMA-376 Part 1, 22.1.2), as the writer marks them. */
+const STRUCTURES = new Set(MATH_STRUCTURES);
+
+/** The elements inside one, in document order (a walk: jsdom's lists of every element are slow to read whole). */
+function elementsIn(root: Element): Element[] {
+  const out: Element[] = [];
+  const walk = (e: Element) => { for (let c = e.firstElementChild; c; c = c.nextElementSibling) { out.push(c); walk(c); } };
+  walk(root);
+  return out;
+}
+
+/**
+ * The structure (a fraction, a root) a tracked change in its properties' m:ctrlPr marks, or null
+ * (the change may sit inside the other kind there: inserted, then deleted).
+ */
+function mathStructureOf(mark: Element): Element | null {
+  let ctrl = mark.parentNode as Element | null;
+  if (ctrl && (ctrl.localName === 'ins' || ctrl.localName === 'del')) ctrl = ctrl.parentNode as Element | null;
+  const pr = ctrl?.localName === 'ctrlPr' ? ctrl.parentNode as Element | null : null;
+  const s = pr?.parentNode as Element | null;
+  return pr && s && STRUCTURES.has(s.localName) && pr.localName === `${s.localName}Pr` ? s : null;
+}
 
 /**
  * A paragraph's runs (or several, joined by line breaks) with the subscript or superscript of a

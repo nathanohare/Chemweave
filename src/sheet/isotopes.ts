@@ -6,10 +6,10 @@
 // The pattern is the one the Analysis panel shows (src/chem/analysis.ts): isotopologues one mass
 // unit apart are summed into one peak at their mean m/z, as a mass spectrometer shows them.
 
-import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, type IsotopePeak } from '../chem/analysis';
+import { isotopePattern, ionCounts, formulaCounts, isotopesOf, labeledCounts, tooManyForPattern, type IsotopePeak } from '../chem/analysis';
 export { labeledCounts };
 import { parseAdduct, type Adduct } from '../chem/hrms';
-import { withoutCharge } from '../chem/formula';
+import { hasWildcard, withoutCharge } from '../chem/formula';
 import { CellError, ERR, isError, type Value } from './values';
 import { colIndex, parseCellRef } from './refs';
 import { elementNumber } from '../chem/elements';
@@ -133,7 +133,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
   let counts: Map<string, number> | null, charge: number;
   if ('mol' in src) {
     // a wildcard (*, R) stands for any atom: there is no one formula, so no isotope pattern (a SMILES with * is caught here too)
-    if (src.mol.unknownAtoms || src.mol.smiles?.includes('*')) return ERR.value('This structure has a wildcard or unknown atom (*), so it has no isotope pattern');
+    if (hasWildcard(src.mol)) return ERR.value('This structure has a wildcard or unknown atom (*), so it has no isotope pattern');
     // the formula ends with its charge (C4H12N2 2+ for a dication, C8H11N4O2+ for a cation), so drop
     // exactly that: the count before a single + belongs to the last element
     counts = formulaCounts(withoutCharge(src.mol.formula, src.mol.charge));
@@ -169,6 +169,7 @@ export function ionPeaks(src: IsotopeSource, adductText: string): { peaks: (Isot
     kept.set(key, list);
   }
   if (!list) {
+    if (tooManyForPattern(ion)) return ERR.value('This formula has too many atoms for an isotope pattern');
     // (named: tritium and elements with no stable isotope, such as Tc, have no natural pattern)
     const odd = [...ion.keys()].filter((e) => !/^\d/.test(e) && !isotopesOf(e));
     if (odd.length) return ERR.value(`There is no isotope pattern for ${odd.join(', ')}: ${odd.length > 1 ? 'these elements have' : 'this element has'} no stable isotopes found in nature`);
