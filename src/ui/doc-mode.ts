@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { sameThumb } from '../io/picture-thumb';
 import { cssEscape, tickMenuItems } from './escape';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
@@ -158,7 +159,9 @@ export interface DocModeHost {
   /** Something other than a drawing was copied (so a paste elsewhere doesn't fall back on an old drawing). */
   copiedOther?(): void;
   /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves, turned and flipped as shown. */
-  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }, /** Told the size in pixels of the PNG put on the clipboard. */ sized?: (px: { w: number; h: number }) => void): Promise<string>;
+  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }, /** Told the size in pixels of the PNG put on the clipboard, and its thumbnail. */ sized?: (px: { w: number; h: number; thumb?: number[] | null }) => void): Promise<string>;
+  /** The thumbnail of a pasted picture (pictureThumb in clipboard.ts), to tell it from the picture copied here when both are the same size. */
+  pastedThumb?(bytes: Uint8Array, mime: string): Promise<number[] | null>;
   /** The number of the last drawing put on the clipboard (see DocPaste.own). */
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
@@ -403,7 +406,7 @@ export class DocumentMode {
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
   private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
-  private clipPicture: { w: number; h: number } | null = null;
+  private clipPicture: { w: number; h: number; thumb?: number[] | null } | null = null;
   /** A figure copied or cut on its own (as a drawing, for ChemDraw and Word): which copy that was, so pasting it back here brings the figure whole (its frame, picture and look). */
   private clipFigure: { stamp: number; clip: OwnCopy } | null = null;
   /** Review > New Comment: comments beside the page. */
@@ -2349,10 +2352,21 @@ export class DocumentMode {
       // (with its Picture Format settings worked in, a shape cut too: what the shape hides is not copied)
       const copyPicture = this.host.copyPicture;
       // (known again by the size of the PNG actually made, which is smaller past 16 megapixels and rounded)
-      let made: { w: number; h: number } | null = null;
+      let made: { w: number; h: number; thumb?: number[] | null } | null = null;
       void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => { this.clipPicture = made ?? px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
+  }
+
+  /**
+   * Is a pasted picture the same size as the one copied here also that picture? A picture of the same
+   * size is often another (a screenshot, the same camera): its thumbnail must match too. Without a
+   * thumbnail on either side (no canvas), the size alone says so, as before.
+   */
+  private async samePicture(cp: { thumb?: number[] | null }, gp: { bytes: Uint8Array; mime: string }): Promise<boolean> {
+    if (!cp.thumb || !this.host.pastedThumb) return true;
+    const got = await this.host.pastedThumb(gp.bytes, gp.mime);
+    return !got || sameThumb(cp.thumb, got);
   }
 
   /** Paste (from the text field's paste event, or from a menu with null). */
@@ -2397,7 +2411,11 @@ export class DocumentMode {
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
     const gs = gp && cp && !plain && this.clip ? imageSize(gp.bytes, gp.mime) : null;
-    if (gs && gs.w === cp!.w && gs.h === cp!.h) { this.pasteOwn(this.clip!); this.caretAfterPaste(); return; }
+    if (gs && gs.w === cp!.w && gs.h === cp!.h && await this.samePicture(cp!, gp!)) {
+      // (another document shown while the picture was read: the paste goes nowhere rather than into it)
+      if (this.file !== f) return;
+      this.pasteOwn(this.clip!); this.caretAfterPaste(); return;
+    }
     // (Keep Text Only: a structure or picture copied with its text pastes as the text)
     // a figure copied or cut here on its own, still what the clipboard holds: the figure itself, with its frame, picture and look
     const cf = this.clipFigure;
