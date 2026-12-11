@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Resources } from 'openchemlib';
 import { buildModel } from '../src/chem/model3d-build';
-import { gaussianInput, orcaInput, xyzFile, type QmOptions } from '../src/chem/qm-input';
+import { gaussianInput, orcaInput, qmUnwrittenIsotopes, xyzFile, type QmOptions } from '../src/chem/qm-input';
 import { molfile3d } from '../src/ui/viewer3d';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -49,11 +49,24 @@ describe('QM input files of isotope-labeled structures', () => {
     expect(gaussianInput(model, 0, opts('gaussian')).match(/^C\(Iso=13\)\s/gm)).toHaveLength(1);
   });
 
-  it('writes a nuclide whose mass is not known plain in both programs, so the two files agree', () => {
-    const model = buildModel(molblock('[99Tc]C'), 1, 1);
-    if (!model) return;
-    expect(gaussianInput(model, 0, opts('gaussian'))).not.toMatch(/Iso=99/);
-    expect(orcaInput(model, 0, opts('orca'))).not.toMatch(/M = /);
+  it('writes a radionuclide outside the short list with its mass from the full table (36Cl)', () => {
+    // 36Cl: 35.96830698 u (NIST, Atomic Weights and Isotopic Compositions)
+    const model = buildModel(molblock('C[36Cl]'), 1, 1)!;
+    const gjf = gaussianInput(model, 0, opts('gaussian'));
+    expect(Number(/^Cl\(Iso=([\d.]+)\)\s/m.exec(gjf)![1])).toBeCloseTo(35.96830698, 6);
+    const line = orcaInput(model, 0, opts('orca')).split('\n').find((l) => /^Cl\s/.test(l))!;
+    expect(Number(/M = ([\d.]+)/.exec(line)![1])).toBeCloseTo(35.96830698, 6);
+    expect(qmUnwrittenIsotopes(model)).toEqual([]);
+  });
+
+  it('names a label no table has a mass for, written plain in both programs', () => {
+    const model = buildModel(molblock('C[36Cl]'), 1, 1)!;
+    // (no chlorine nuclide has mass number 300: no table of nuclide masses lists one)
+    const atoms = model.atoms.map((a) => (a.z === 17 ? { ...a, mass: 300 } : a));
+    const odd = { ...model, atoms };
+    expect(gaussianInput(odd, 0, opts('gaussian'))).not.toMatch(/Iso=/);
+    expect(orcaInput(odd, 0, opts('orca'))).not.toMatch(/M = /);
+    expect(qmUnwrittenIsotopes(odd)).toEqual(['300Cl']);
   });
 
   it('writes the labels into a 3-D molfile as an M  ISO line', () => {

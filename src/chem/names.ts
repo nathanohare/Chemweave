@@ -12,6 +12,8 @@ export interface NameResult {
   warnings: string[];
   /** Why the name could not be read. */
   message: string;
+  /** The name reader itself failed (it couldn't start, or stopped): the name wasn't read at all, so it says nothing about the name. */
+  failed?: true;
 }
 
 /** OPSIN's JSON reply as a NameResult; anything unexpected becomes a failure. */
@@ -128,7 +130,7 @@ export class NameReader {
         if (this.worker !== w) return;
         const message = 'The name reader failed: ' + (e.message || 'unknown error');
         reject(new Error(message));
-        for (const [, cb] of this.pending) cb({ ok: false, smiles: '', warnings: [], message });
+        for (const [, cb] of this.pending) cb({ ok: false, smiles: '', warnings: [], message, failed: true });
         this.pending.clear();
         if (this.started === started) { w.terminate(); this.worker = null; this.started = null; }
       };
@@ -151,7 +153,7 @@ export class NameReader {
     try {
       await this.start();
     } catch (e) {
-      return { ok: false, smiles: '', warnings: [], message: (e as Error).message };
+      return { ok: false, smiles: '', warnings: [], message: (e as Error).message, failed: true };
     }
     const id = this.nextId++;
     return new Promise<NameResult>((resolve) => {

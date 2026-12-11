@@ -3653,7 +3653,13 @@ const namer = new StructureNamer(new URL('pyodide/', document.baseURI).href, new
 const nameTools: NameTools = {
   graph: (molblock) => chem.namerGraph(molblock),
   propose: (graph) => namer.propose(graph),
-  read: async (name) => { const r = await names.read(name); return r.ok ? r.smiles : null; },
+  // (a reader that failed, rather than a name that didn't read back, is thrown, so nameOf doesn't keep
+  // "none" for the structure and the next try reads it afresh)
+  read: async (name) => {
+    const r = await names.read(name);
+    if (r.failed) throw new Error(r.message);
+    return r.ok ? r.smiles : null;
+  },
   canonical: (smiles) => chem.canonical(smiles),
 };
 /** Each structure's systematic name this session, by SMILES, for the Analysis panel. */
@@ -3778,6 +3784,8 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
   const r = await names.read(name);
   namesReady = true;
   if (!chem.ready) return { error: engineDownText() };
+  // (the name reader itself failed: the name wasn't read at all, so it isn't sent to PubChem, and the reason is shown)
+  if (r.failed) return { error: `${r.message.trim().replace(/([^.])$/, '$1.')} Try again.` };
   if (!r.ok) {
     const why = r.message.trim().replace(/([^.])$/, '$1.');
     const failed = (more: string): NameError => ({ ...unreadableName(name, why), details: `${why}${more ? ' ' + more : ''}` });
@@ -17070,7 +17078,8 @@ const analysisHost: AnalysisSettingsHost = {
 let namerTimer = 0;
 function startNamerSoon(): void {
   if (namerTimer || namer.ready) return;
-  namerTimer = window.setTimeout(() => { namer.start().then(() => scheduleAnalysis(true), () => { /* stays unnamed; tried again next session */ }); }, 3000);
+  // (the timer is cleared when it fires, so after the namer stops, a later analysis starts it again)
+  namerTimer = window.setTimeout(() => { namerTimer = 0; namer.start().then(() => scheduleAnalysis(true), () => { /* stays unnamed; tried again next session */ }); }, 3000);
 }
 /** What PubChem had on each structure looked up this session, by SMILES. */
 const pubchemStates = new Map<string, PubChemState>();

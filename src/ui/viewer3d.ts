@@ -20,7 +20,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, type XtbOptions, type XtbRunner } from '../chem/xtb';
-import { chargeAndMultiplicity, qmInput, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, qmInput, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -864,6 +864,9 @@ export class Viewer3d {
       return { name: `${name}.${f.ext}`, text: f.text };
     });
     await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+    // (a label neither table of nuclide masses has is written as a plain atom: say so)
+    const plain = qmUnwrittenIsotopes(m);
+    if (plain.length) this.flash(`No mass is known for ${plain.join(', ')}: written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'} in the ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'} input.`);
   }
 
   private async copyMol(): Promise<void> {

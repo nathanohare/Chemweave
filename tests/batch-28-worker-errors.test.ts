@@ -102,3 +102,27 @@ describe('a worker that fails after it has started', () => {
     expect(done).toBe(false);
   });
 });
+
+describe('after the outside review', () => {
+  it('name reader: a crash is marked as the reader failing, not as a name it could not read', async () => {
+    stubWorkers();
+    const r = new NameReader('data/');
+    const p = r.read('ethanol');
+    await sent(made[0], 'parse');
+    made[0].onerror!({ message: 'out of memory' });
+    await expect(p).resolves.toMatchObject({ ok: false, failed: true });
+  });
+
+  it('main: a failed reader is neither looked up on PubChem nor kept as "did not read back", and the namer starts again', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+    const toMol = src.slice(src.indexOf('async function nameToMolfile('));
+    // (the failed reader returns before the PubChem lookup)
+    expect(toMol.indexOf('if (r.failed) return')).toBeGreaterThan(0);
+    expect(toMol.indexOf('if (r.failed) return')).toBeLessThan(toMol.indexOf('pubchemName(name)'));
+    const tools = src.slice(src.indexOf('const nameTools: NameTools = {'));
+    expect(tools.slice(0, tools.indexOf('};'))).toMatch(/if \(r\.failed\) throw/);
+    const soon = src.slice(src.indexOf('function startNamerSoon('));
+    expect(soon.slice(0, soon.indexOf('\n}'))).toMatch(/setTimeout\(\(\) => \{ namerTimer = 0;/);
+  });
+});
