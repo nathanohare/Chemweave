@@ -225,6 +225,10 @@ describe('Version History ▸ restoreVersion flushes another window before takin
     // (typed while the backup version is written)
     const add = keeper.versions.add.bind(keeper.versions);
     keeper.versions.add = async (...args: Parameters<typeof add>) => { const r = await add(...args); main.document!.ed.type('typed meanwhile'); ws.noteChange(main); return r; };
+    // (and typed while the copy kept first was being made)
+    const copy = ws.copyOf.bind(ws);
+    let typedInCopy = false;
+    ws.copyOf = async (t) => { const r = await copy(t); if (!typedInCopy) { typedInCopy = true; main.document!.ed.type('typed in copy'); ws.noteChange(main); } return r; };
     state.answer = 1;
     const restore = (keeper as unknown as { restoreVersion(t: Tab, k: string, ver: unknown): Promise<boolean> }).restoreVersion.bind(keeper);
     expect(await restore(main, path, v)).toBe(false);

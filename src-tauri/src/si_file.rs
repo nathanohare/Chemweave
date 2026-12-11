@@ -648,6 +648,9 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
                 }
                 written += n as u64;
                 total += n as u64;
+                if pack_cancelled() {
+                    return Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()));
+                }
                 if total > max_bytes {
                     return Err(too_large());
                 }
@@ -678,14 +681,17 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
         }
         Ok(size)
     })();
-    // (stopped while it was written or checked: never put in place of the file)
-    let result = result.and_then(|size| if pack_cancelled() { Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display())) } else { Ok(size) });
     match result {
-        Ok(size) => match rename_retrying(&temp, file) {
-            Ok(()) => Ok(size),
-            Err(e) => {
+        // (stopped while it was written or checked: never put in place of the file)
+        Ok(size) => match unless_pack_cancelled(|| rename_retrying(&temp, file)) {
+            Some(Ok(())) => Ok(size),
+            Some(Err(e)) => {
                 let _ = std::fs::remove_file(&temp);
                 Err(format!("Could not save {}: {e}", file.display()))
+            }
+            None => {
+                let _ = std::fs::remove_file(&temp);
+                Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()))
             }
         },
         Err(e) => {
@@ -859,14 +865,25 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
     // (a working copy, inside the app's working folder, keeps the hidden files its project file had)
     // (any place working copies may be, an earlier version's folder of a portable copy too)
     let roots = working_roots(&app).unwrap_or_default();
+    if let Some(t) = &token {
+        packs().active.insert(t.clone());
+    }
     tauri::async_runtime::spawn_blocking(move || {
-        PACK_TOKEN.with(|t| *t.borrow_mut() = token.clone());
-        let got = pack_for_roots(Path::new(&root), Path::new(&file), &skip, &roots);
-        PACK_TOKEN.with(|t| *t.borrow_mut() = None);
-        if let Some(t) = token {
-            cancelled_packs().remove(&t);
+        // (put back however the pack ends, a panic too: the token stops nothing more, and is forgotten)
+        struct Done(Option<String>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                PACK_TOKEN.with(|t| *t.borrow_mut() = None);
+                if let Some(t) = &self.0 {
+                    let mut p = packs();
+                    p.active.remove(t);
+                    p.cancelled.remove(t);
+                }
+            }
         }
-        got
+        let _done = Done(token.clone());
+        PACK_TOKEN.with(|t| *t.borrow_mut() = token);
+        pack_for_roots(Path::new(&root), Path::new(&file), &skip, &roots)
     })
     .await
     .map_err(|e| format!("Could not save {shown}: {e}"))?
@@ -876,7 +893,18 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
 /// while an AutoSave was packing): what it wrote so far is deleted and the file is left as it was.
 #[tauri::command]
 pub fn si_pack_cancel(token: String) {
-    cancelled_packs().insert(token);
+    // (only a pack under way: a token that is not one, or one that just finished, is not kept)
+    let mut p = packs();
+    if p.active.contains(&token) {
+        p.cancelled.insert(token);
+    }
+}
+
+/// The packs under way with a token, and those of them stopped.
+#[derive(Default)]
+struct Packs {
+    active: std::collections::HashSet<String>,
+    cancelled: std::collections::HashSet<String>,
 }
 
 thread_local! {
@@ -884,14 +912,29 @@ thread_local! {
     static PACK_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-fn cancelled_packs() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
-    static CANCELLED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
-    CANCELLED.lock().unwrap_or_else(|e| e.into_inner())
+fn packs() -> std::sync::MutexGuard<'static, Packs> {
+    static PACKS: std::sync::LazyLock<std::sync::Mutex<Packs>> = std::sync::LazyLock::new(Default::default);
+    PACKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether the save this thread is making was stopped (`si_pack_cancel`).
 fn pack_cancelled() -> bool {
-    PACK_TOKEN.with(|t| t.borrow().as_ref().is_some_and(|t| cancelled_packs().contains(t)))
+    PACK_TOKEN.with(|t| t.borrow().as_ref().is_some_and(|t| packs().cancelled.contains(t)))
+}
+
+/// `then` unless the save this thread is making was stopped, with no stop let in between: the
+/// check and `then` hold the same lock `si_pack_cancel` takes (a stop sent while the file is
+/// being put in place waits, and finds the save over).
+fn unless_pack_cancelled<T>(then: impl FnOnce() -> T) -> Option<T> {
+    let token = PACK_TOKEN.with(|t| t.borrow().clone());
+    let Some(token) = token else { return Some(then()) };
+    let p = packs();
+    if p.cancelled.contains(&token) {
+        return None;
+    }
+    let got = then();
+    drop(p);
+    Some(got)
 }
 
 /// The message of a save stopped by `si_pack_cancel` (the app knows it by this start).
@@ -1468,11 +1511,19 @@ mod tests {
         std::fs::write(seed.join("project.json"), "{}").unwrap();
         let file = base.join("p.chemsi");
         std::fs::write(&file, b"before").unwrap();
+        // (a stop for a pack not under way is not kept)
+        si_pack_cancel("stop-me".into());
+        assert!(!packs().cancelled.contains("stop-me"));
+        packs().active.insert("stop-me".into());
+        si_pack_cancel("stop-me".into());
         PACK_TOKEN.with(|t| *t.borrow_mut() = Some("stop-me".into()));
-        cancelled_packs().insert("stop-me".into());
         let got = pack_within(&seed, &file, &[], MAX_ENTRIES, MAX_UNPACKED, None);
         PACK_TOKEN.with(|t| *t.borrow_mut() = None);
-        cancelled_packs().remove("stop-me");
+        {
+            let mut p = packs();
+            p.active.remove("stop-me");
+            p.cancelled.remove("stop-me");
+        }
         assert!(got.unwrap_err().starts_with(PACK_STOPPED));
         assert_eq!(std::fs::read(&file).unwrap(), b"before");
         // (nothing half written is left beside it)

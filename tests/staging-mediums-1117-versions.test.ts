@@ -105,7 +105,7 @@ describe('Restart copies and backups ▸ what is never taken for gone', () => {
     const tab = { id: 1, name: 'a.cdxml', mode: 'drawing', ref: { kind: 'path', path: '/w/a.cdxml' }, stamp: null, dirty: true } as unknown as Tab;
     const ws = {
       tabs: [tab], fileTabs: [tab], canAutoSave: () => false,
-      copyOf: async () => ({ name: 'a.cdxml', data: bytes('current') }),
+      copyOf: async () => ({ name: 'a.cdxml', data: bytes('current') }), token: () => 0,
       openAs: async () => tab,
     } as unknown as Workspace;
     let now = 1_700_000_000_000;

@@ -212,6 +212,8 @@ export interface WorkspaceHooks {
     flush(tab: Tab): Promise<void>;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
+    /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
+    stopAutoSave?(tab: Tab): void;
     /** How many changes the project has had (it goes up with each one), to tell a change made since a question was answered. */
     changes?(tab: Tab): number;
   };
@@ -1116,6 +1118,8 @@ export class Workspace {
   private closingAll: Promise<boolean> | null = null;
   /** Tabs whose changes were answered Don't Save while closing: an AutoSave in flight does not write over their files. */
   private discardedTabs = new Set<Tab>();
+  /** Don't Save was chosen for the tab as it (or the window) closes, and not taken back: AutoSave leaves it alone. */
+  discardChosen(tab: Tab): boolean { return this.discardedTabs.has(tab); }
 
   /** Close a tab, offering to save changes first. False when the user chose to keep it open. */
   close(tab: Tab = this.active): Promise<boolean> {
@@ -1250,7 +1254,7 @@ export class Workspace {
           const answer = await askSaveChanges(t.name);
           if (answer === 'cancel') return false;
           if (answer === 'save' && !(await this.save(t))) return false;
-          if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); }
+          if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
         }
         // a save still being written (AutoSave's, or one started just before) is finished before the
         // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open

@@ -6107,9 +6107,10 @@ const ws: Workspace = new Workspace(doc, {
       if (!st) return;
       st.discarded = true;
       // (an AutoSave packing now is stopped before it replaces the file)
-      const packing = 'autoPack' in st ? st.autoPack : undefined;
-      if (packing) void siFiles().then((f) => f.cancelPack(packing)).catch(() => {});
+      const file = t.si ? siFileStates.get(t.si) : undefined;
+      if (file) stopSiAutoSave(file);
     },
+    stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
@@ -11718,6 +11719,15 @@ const siOpening = new Set<string>();
 const folderKey = (path: string): string => pathKey(path);
 const siCall = <T,>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }): Promise<T> => invoke<T>(cmd, args as never, opts as never);
 let siFilesApi: SiFilesT | null = null;
+/** How a pack stopped by Don't Save says so (src-tauri/src/si_file.rs PACK_STOPPED). */
+const PACK_STOPPED = 'The save was stopped';
+
+/** An AutoSave packing the project now is stopped before it replaces the file (Don't Save chosen). */
+function stopSiAutoSave(st: { autoPack?: string }): void {
+  const packing = st.autoPack;
+  if (packing) void siFiles().then((f) => f.cancelPack(packing)).catch((e: unknown) => console.error('The AutoSave could not be stopped', e));
+}
+
 async function siFiles(): Promise<SiFilesT> {
   if (siFilesApi) return siFilesApi;
   const { SiFiles } = await import('./si/packed');
@@ -12009,12 +12019,12 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
   if (!to && !st.counter.dirty && how === 'autosaved') return true;
-  if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+  if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the working copy first
     await siMode?.saved(p).catch(() => {});
     // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
-    if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+    if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     const packed = await import('./si/packed');
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && !to) {
@@ -12048,22 +12058,23 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
     const changes = st.counter.changes;
     try {
       const skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
-      if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
       // (an AutoSave's pack can be stopped until it replaces the file: Don't Save chosen meanwhile stops it)
       const token = how === 'autosaved' ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` : undefined;
       st.autoPack = token;
       try { await (await siFiles()).pack(st.working.root, file, skip, token); } finally { if (st.autoPack === token) st.autoPack = undefined; }
     } catch (e) {
-      // (stopped because Don't Save was chosen: nothing to say, the file is as it was)
-      if (how === 'autosaved' && st.discarded) return false;
+      // (stopped because Don't Save was chosen: nothing to say, the file is as it was, and AutoSave goes on if the close is taken back)
+      if (how === 'autosaved' && (st.discarded || String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED))) return false;
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
     st.autoPaused = false;
-    st.stampUnknown = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
+    // (a stamp that couldn't be read after the save: the next save asks, as at open)
+    st.stampUnknown = !st.stamp;
     st.counter.saved = changes;
     st.notedDirty = st.counter.dirty;
     tab.savedAt = Date.now();
@@ -12416,14 +12427,14 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   while (st.saving) await st.saving.catch(() => false);
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
-  if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+  if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
-    if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+    if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && ref.kind === 'handle') {
       const now = await stampOf(ref);
@@ -12446,7 +12457,7 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     try {
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
       const data = await packWeb(st);
-      if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, data, CHEMSI);
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;

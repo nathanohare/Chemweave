@@ -153,7 +153,10 @@ describe('In-flight AutoSave and Word snapshot ▸ stopped after Don’t Save', 
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
     const save = main.slice(main.indexOf('async function saveSiFile('), main.indexOf('async function saveSiFileAs('));
     expect(save).toMatch(/\.pack\(st\.working\.root, file, skip, token\)/);
-    expect(main).toMatch(/discarded: \(t\) => \{[\s\S]{0,400}cancelPack\(packing\)/);
+    expect(main).toMatch(/discarded: \(t\) => \{[\s\S]{0,400}stopSiAutoSave\(file\)/);
+    expect(main).toMatch(/function stopSiAutoSave[\s\S]{0,200}cancelPack\(packing\)/);
+    // (and a pack stopped is said nowhere: AutoSave isn't paused for it)
+    expect(save).toContain('.startsWith(PACK_STOPPED)');
   });
 
   it('completes a timer Word snapshot in flight when closing() joins it while saveQuestionOpen is held', async () => {
@@ -381,6 +384,34 @@ describe('Closing the window ▸ input guard, re-entrancy, hung saves, SI re-che
     expect(await closing).toBe(false);
     expect(mocks.asked).toEqual(['Example SI', 'notes.docx', 'Example SI']);
     expect(discarded).toBe(false);
+  });
+
+  it('stops an SI AutoSave as soon as Don\u2019t Save is chosen for it, before the other tabs are asked about', async () => {
+    const order: string[] = [];
+    const { ws } = workspace({
+      si: {
+        dirty: () => true,
+        changes: () => 1,
+        flush: async () => {},
+        discarded: () => { order.push('discarded'); },
+        stopAutoSave: () => { order.push('stopped'); },
+        save: async () => true,
+        saveAs: async () => true,
+        open: async () => {},
+      },
+    });
+    const p = await SiProject.create(new MemoryFolder('Example'), 'Example SI');
+    const siTab = ws.openSi(p);
+    siTab.dirty = true;
+    const docTab = ws.newDocument();
+    docTab.name = 'notes.docx';
+    docTab.dirty = true;
+    mocks.onAsk = () => order.push(`asked ${mocks.asked.at(-1)}`);
+    mocks.answers.push('discard', 'cancel');
+    expect(await ws.closeAll()).toBe(false);
+    expect(order).toEqual(['asked Example SI', 'stopped', 'asked notes.docx']);
+    // (and Don't Save, taken back by Cancel, leaves AutoSave free again)
+    expect(ws.discardChosen(siTab)).toBe(false);
   });
 
   it('closeNow waits for an in-flight write on a single tab before dropping it', async () => {

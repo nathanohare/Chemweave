@@ -972,8 +972,8 @@ export class Keeper {
       if (!hash || !kept.some((k) => k.hash === hash)) {
         // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
         // only pictures of structures, so the tab's own file kind would lose part of what it has now)
+        // (the mark taken before the copy: a change made while it was encoded refuses the restore, as it isn't in the copy)
         const now = await this.ws.copyOf(tab);
-        mark = this.ws.token(tab);
         // Version History switched off: keep this one too, but leave every version kept before as it is
         const limits = p.versionsKeep > 0
           ? { keep: p.versionsKeep, days: p.versionsDays }
