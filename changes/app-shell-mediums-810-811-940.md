@@ -2,7 +2,6 @@ Fixed: Settings: clicking the page already showing no longer throws away what wa
 Fixed: Settings: Import Settings with the Settings window open makes the imported settings the page's starting point, so Discard or closing no longer puts the old ones back; a file of shortcuts only leaves what is typed on another page alone, and the message shows in the window.
 Fixed: Canvas: Check Figure for Journal no longer applies a finding (Fix, Select, Export, Use Journal Drawing Style) to another drawing, slide or keyframe brought to the front since the check; it checks the one in front again instead.
 Fixed: Files: Reload and Discard Mine keeps the tab when it is changed again while the file is read, since only the changes made before were agreed to be thrown away, and the "changed on disk" choices come back.
-Fixed: Files: closing a tab, or the window, right after Save asks again when the tab was changed while it was being saved, instead of closing it with those changes.
 Fixed: Files: on a system whose Save window leaves the extension off, saving as "Compound 1.5" asks before replacing an existing "Compound 1.5.mol".
 Fixed: Files: Recover Unsaved Work keeps each reopened tab's recovery copy until a new one has been made, so stopping again right after loses nothing; a copy made during a Save As records the new file and its format together.
 Fixed: Files: a Ketcher .json or V3000 molfile brought back by Recover Unsaved Work saves in its own format again.
