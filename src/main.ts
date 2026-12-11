@@ -18,7 +18,7 @@ import { pctToSlider, sliderToPct } from './ui/zoom-slider';
 import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing, upgradeInfoIcons } from './ui/info-tip';
 import { focusedTab, canvasFocused } from './ui/focus-tab';
 import { boxLendsTab } from './ui/drawing-box';
-import { showSlideViewButtons } from './ui/slide-view-buttons';
+import { editorPausedAfterShow, showSlideViewButtons } from './ui/slide-view-buttons';
 import { answeredWithError } from './web-error';
 import { SI_FOLDER_IN_BROWSER, SI_NO_SAVE_WHY } from './si/messages';
 import { bothLive, clampShare, dropSide, fitPicture, insertLabel, pictureOf, splitAfterDrop, type Side as SplitSide } from './ui/split-screen';
@@ -137,6 +137,7 @@ import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
 import { NOTE_BULLET, bulletEdits, notesCharLooks, notesLookOf, type NotesLook } from './deck/notes-look';
+import { otherVersionOfDeck, otherVersionOfFile } from './deck/other-version';
 import { RichInput } from './ui/rich-input';
 import type { TextFormat } from './text/format';
 import { shapeMathPicture, shapeMathScale, shapeMathSize } from './deck/equation';
@@ -9921,7 +9922,7 @@ function present(fromHere: boolean, notes = false, how: { custom?: number; windo
   // from the start: the first slide that isn't hidden; from here: this slide even when hidden, as in PowerPoint
   const from = fromHere ? d.index : order ? order[0] : d.firstShown();
   void loadShows().then((s) => (notes ? s.presenterView.start(d, from, opts) : s.presenter.start(d, from, opts)), (err: unknown) => {
-    editor.paused = false;
+    editor.paused = editorPausedAfterShow({ view: slideViewNow(), mode: ws.active.mode, drawing: !!cellEdit || splitDrawing });
     void showError(`The slide show could not be loaded: ${String(err)}`);
   });
 }
@@ -10002,7 +10003,8 @@ function wireShows(presenter: Presenter, presenterView: PresenterView, inkShape:
   };
 
   presenter.onEnd = presenterView.onEnd = (i, shown) => {
-    editor.paused = false;
+    // (Slide Sorter and Notes Page keep the slide's keys off: they cover it)
+    editor.paused = editorPausedAfterShow({ view: slideViewNow(), mode: ws.active.mode, drawing: !!cellEdit || splitDrawing });
     // carry on editing the slide the show ended on (when its presentation is still the one showing)
     const d = shown?.deck;
     const k = shown ? bySlideNow(shown, new Map([[i, i]])).keys().next().value : undefined;
@@ -13289,14 +13291,14 @@ async function compareSlides(): Promise<void> {
     if (!got) return;
     pick = got.with;
   }
-  const theirs = new Deck(new Doc());
+  let theirs: Deck;
   let name: string;
   if (pick === 'file') {
     const f = await openBytesDialog('PowerPoint presentations', [PPTX]).catch(async (e) => { await showError(String(e)); return null; });
     if (!f) return;
     try {
-      const got = (await import('./io/pptx-read')).readPptx(f.bytes);
-      theirs.load(got.slides.map((s) => theirs.makeSlide(s.layout, s.contents, s.notes, s, got.master)), got.size, got.master);
+      // (with its sections and settings: the references its slides cite are in them, and Accept takes them along)
+      theirs = otherVersionOfFile((await import('./io/pptx-read')).readPptx(f.bytes));
     } catch (e) {
       flash(`Could not read ${f.name}: ${e instanceof Error ? e.message : String(e)}`, 8000);
       return;
@@ -13304,8 +13306,7 @@ async function compareSlides(): Promise<void> {
     name = f.name;
   } else {
     const t = others[Number(pick)];
-    const src = t.deck!.copySlides(t.deck!.slides.map((_, i) => i));
-    theirs.load(src.slides.map((s) => theirs.makeSlide(s.layout, s.contents, s.notes, s.motion, src.master)), src.size, src.master);
+    theirs = otherVersionOfDeck(t.deck!);
     name = t.name;
   }
   if (deckNow() !== d) return;

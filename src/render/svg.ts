@@ -6,6 +6,7 @@ import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
 import { cssString } from './css-string';
 import { cropFraction } from './crop';
+import { visualText } from '../text/bidi';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
@@ -93,9 +94,14 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       out.push(turn ? `<g transform="${turn}">${svgImage(it)}</g>` : svgImage(it));
     } else {
       const family = /^(sans-serif|system-ui|helvetica)$/i.test(it.family) ? 'Arial' : it.family;
+      // right-to-left text (a right-to-left piece of a document's line): its letters in the order they
+      // are seen, as the PDF has them, from its left end (x), kept in that order by the reader (#962):
+      // by the attributes below, and for a reader that leaves them out, between a left-to-right
+      // override (U+202D) and its end (U+202C), as UAX #9 (explicit overrides) has it
+      const shown = it.rtl ? `\u202D${visualText(it.text, it.widths, true).text}\u202C` : it.text;
       out.push(
         `<text x="${n(it.x)}" y="${n(it.y)}" font-family="'${esc(cssString(family))}', Arial, Helvetica, sans-serif" font-size="${n(it.size)}"` +
-          `${it.bold ? ' font-weight="bold"' : ''}${it.italic ? ' font-style="italic"' : ''} ${it.stroke ? `fill="none" ${paint('stroke', it.color)} stroke-width="${n(it.stroke)}" stroke-linejoin="round"` : paint('fill', it.color)}${it.angle ? ` transform="rotate(${n(-it.angle)} ${n(it.x)} ${n(it.y)})"` : ''} xml:space="preserve">${esc(it.text)}</text>`,
+          `${it.bold ? ' font-weight="bold"' : ''}${it.italic ? ' font-style="italic"' : ''} ${it.stroke ? `fill="none" ${paint('stroke', it.color)} stroke-width="${n(it.stroke)}" stroke-linejoin="round"` : paint('fill', it.color)}${it.angle ? ` transform="rotate(${n(-it.angle)} ${n(it.x)} ${n(it.y)})"` : ''}${it.rtl ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} xml:space="preserve">${esc(shown)}</text>`,
       );
     }
     const c = it.clip;
