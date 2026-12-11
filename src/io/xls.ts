@@ -100,7 +100,6 @@ class StringReader {
   skipped = 0;
   constructor(private d: Uint8Array, public at: number, private breaks: number[] = [], private ansi = new TextDecoder('windows-1252')) {}
 
-  /** `cch` characters, 16-bit when `wide`; a CONTINUE part starts again with its own flags byte. */
   /** Point bi at the first break past `at`: found by halving when reading went back or starts fresh,
    *  so a formula's many strings never rescan every break from the first. */
   private seek(): void {
@@ -112,6 +111,7 @@ class StringReader {
     while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
   }
 
+  /** `cch` characters, 16-bit when `wide`; a CONTINUE part starts again with its own flags byte. */
   chars(cch: number, wide: boolean): string {
     let s = '';
     // characters that start right where a CONTINUE record does: it starts with its own flags byte
