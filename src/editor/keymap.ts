@@ -166,6 +166,8 @@ export const COMMAND_NAMES: Record<string, string> = {
   'nudge-far-left': 'Nudge Left 10 pt', 'nudge-far-right': 'Nudge Right 10 pt', 'nudge-far-up': 'Nudge Up 10 pt', 'nudge-far-down': 'Nudge Down 10 pt',
   'align-left': 'Align Left', 'align-hcenter': 'Align Center', 'align-right': 'Align Right',
   'align-top': 'Align Top', 'align-vcenter': 'Align Middle', 'align-bottom': 'Align Bottom',
+  'align-hcenter-box': 'Align Center: Box Centers', 'align-hcenter-focal': 'Align Center: Focal Points',
+  'align-vcenter-box': 'Align Middle: Box Centers', 'align-vcenter-focal': 'Align Middle: Focal Points',
   'distribute-h': 'Distribute Horizontally', 'distribute-v': 'Distribute Vertically',
   'distribute-h-gaps': 'Distribute Horizontally: Equal Gaps', 'distribute-v-gaps': 'Distribute Vertically: Equal Gaps',
   'distribute-h-focal': 'Distribute Focal Points Horizontally', 'distribute-v-focal': 'Distribute Focal Points Vertically',

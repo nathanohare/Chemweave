@@ -343,3 +343,21 @@ describe('keeping focal points sound', () => {
     expect(p[0].ring.some((id) => doc.atoms.get(id)!.focal)).toBe(false);
   });
 });
+
+describe('Align Center and Middle choices as their own commands', () => {
+  it('names each choice, gates it like Align, and lists it in Format ▸ Align and the canvas menu', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { COMMAND_NAMES } = await import('../src/editor/keymap');
+    const { whyNot } = await import('../src/editor/can-run');
+    const html = readFileSync('index.html', 'utf8');
+    const main = readFileSync('src/main.ts', 'utf8');
+    const cmds = ['align-hcenter-box', 'align-hcenter-focal', 'align-vcenter-box', 'align-vcenter-focal'];
+    for (const c of cmds) {
+      expect(COMMAND_NAMES[c], c).toMatch(/^Align (Center|Middle): (Box Centers|Focal Points)$/);
+      expect(html, c).toContain(`data-cmd="${c}">${COMMAND_NAMES[c]}</button>`);
+      expect(main, c).toContain(`{ cmd: '${c}' }`);
+      expect(main, c).toContain(`'${c}': () => align(`);
+      expect(whyNot(c, { count: 1 } as never), c).toBe(whyNot('align-hcenter', { count: 1 } as never));
+    }
+  });
+});

@@ -392,7 +392,7 @@ import { DeckStore, type DeckZoteroHost } from './deck/zotero-deck';
 import { DEFAULT_KEEP, type KeepPrefs } from './keep/prefs';
 import { Brush, paintObjects, pickObjectLook, type ObjectLook, type TextLook } from './format-painter';
 import { popupMenu } from './ui/popup-menu';
-import { DEFAULT_FOCAL_PREFS, focalAtoms, focalLostText, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs } from './chem/focal';
+import { DEFAULT_FOCAL_PREFS, focalAtoms, focalLostText, focalReference, parseFocalPrefs, setFocal, setFocalDefault, validFocalSpot, type FocalPrefs, type AlignBy } from './chem/focal';
 import { FOCAL_LOOKS, drawFocalMark } from './editor/focal-marks';
 import { favoriteName, favoriteSummary, freshFavoriteName, renamedFavorite, ribbonFavorites, withFavorite, type FormatFavorite } from './ui/format-favorites';
 import type { FavoriteLook } from './favorites';
@@ -5868,10 +5868,10 @@ function showDevTools(on: boolean): void {
   refreshBackstage();
 }
 
-function align(how: Align): void {
+function align(how: Align, by: AlignBy = focalPrefs.align): void {
   // once ever: structures that share a ring could line up on it
-  const tip = (how === 'hcenter' || how === 'vcenter') && focalPrefs.align !== 'box' && !focalPrefs.tipShown && editor.shareRingNoFocal();
-  if (!editor.align(how, focalPrefs.align)) { flash(WHY.align); return; }
+  const tip = (how === 'hcenter' || how === 'vcenter') && by !== 'box' && !focalPrefs.tipShown && editor.shareRingNoFocal();
+  if (!editor.align(how, by)) { flash(WHY.align); return; }
   if (tip) {
     focalPrefs.tipShown = true;
     storeSettings();
@@ -13750,6 +13750,11 @@ const COMMANDS: Record<string, () => unknown> = {
   'align-top': () => align('top'),
   'align-vcenter': () => align('vcenter'),
   'align-bottom': () => align('bottom'),
+  // (one choice of the Align Center / Middle menu, whatever the buttons are set to)
+  'align-hcenter-box': () => align('hcenter', 'box'),
+  'align-hcenter-focal': () => align('hcenter', 'focal'),
+  'align-vcenter-box': () => align('vcenter', 'box'),
+  'align-vcenter-focal': () => align('vcenter', 'focal'),
   // (Automatic, equal gaps or equal focal point spacing: the choice on the Distribute buttons' menu)
   'distribute-h': () => editor.distribute('h', distributeHow()) || flash(WHY.distribute),
   'distribute-v': () => editor.distribute('v', distributeHow()) || flash(WHY.distribute),
@@ -18791,6 +18796,7 @@ function drawingMenu(): MenuItem[] {
   const arrange: MenuItem[] = [
     { cmd: 'align-left' }, { cmd: 'align-hcenter' }, { cmd: 'align-right' }, null,
     { cmd: 'align-top' }, { cmd: 'align-vcenter' }, { cmd: 'align-bottom' }, null,
+    { cmd: 'align-hcenter-box' }, { cmd: 'align-hcenter-focal' }, { cmd: 'align-vcenter-box' }, { cmd: 'align-vcenter-focal' }, null,
     { cmd: 'distribute-h-gaps' }, { cmd: 'distribute-v-gaps' }, { cmd: 'distribute-h-focal' }, { cmd: 'distribute-v-focal' }, null,
     { cmd: 'arrange-row' }, { cmd: 'arrange-column' }, { cmd: 'arrange-grid' },
   ];

@@ -286,6 +286,9 @@ export const ICON_SET: Record<string, IconDef> = {
   'match-focal-points': { hue: 'teal', d: hex(7.25, 12, 5.25, 'p') + hex(16.75, 12, 5.25, 'p') + '<path d="M2 12h20" stroke-opacity=".45" stroke-dasharray="1.5 1.5"/><circle class="a" cx="7.25" cy="12" r="1.75"/><circle class="a" cx="16.75" cy="12" r="1.75"/>' },
   // three targets evenly spaced across
   'distribute-h-focal': { hue: 'gray', d: '<path class="a" d="M2.75 3.25v17.5M21.25 3.25v17.5"/><path d="M5.5 12h13" stroke-opacity=".4" stroke-dasharray="1.5 1.5"/><circle class="f a" cx="6.75" cy="12" r="2"/><circle class="f a" cx="12" cy="12" r="2"/><circle class="f a" cx="17.25" cy="12" r="2"/>' },
+  // two targets lined up on the dashed line
+  'align-hcenter-focal': { hue: 'gray', d: '<path class="a" d="M12 2.75v18.5" stroke-dasharray="2 2"/><circle class="f a" cx="12" cy="7.5" r="2.5"/><circle class="p" cx="12" cy="16.5" r="2.5"/>' },
+  'align-vcenter-focal': { hue: 'gray', d: '<path class="a" d="M2.75 12h18.5" stroke-dasharray="2 2"/><circle class="f a" cx="7.5" cy="12" r="2.5"/><circle class="p" cx="16.5" cy="12" r="2.5"/>' },
   'distribute-v-focal': { hue: 'gray', d: '<path class="a" d="M3.25 2.75h17.5M3.25 21.25h17.5"/><path d="M12 5.5v13" stroke-opacity=".4" stroke-dasharray="1.5 1.5"/><circle class="f a" cx="12" cy="6.75" r="2"/><circle class="f a" cx="12" cy="12" r="2"/><circle class="f a" cx="12" cy="17.25" r="2"/>' },
   group: { hue: 'gray', d: '<rect class="a" x="2.75" y="2.75" width="18.5" height="18.5" rx="2" stroke-dasharray="2.5 2"/><rect class="p" x="6" y="6" width="6.5" height="6.5" rx="1"/><circle class="f a" cx="15" cy="15" r="3.25"/>' },
   ungroup: { hue: 'gray', d: '<rect class="p" x="2.75" y="2.75" width="9" height="9" rx="1.5" stroke-dasharray="2.25 2"/><rect class="f a" x="12.25" y="12.25" width="9" height="9" rx="1.5" stroke-dasharray="2.25 2"/>' },

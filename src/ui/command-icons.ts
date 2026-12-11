@@ -89,6 +89,8 @@ export const COMMAND_ICONS: Record<string, string> = {
   'arrange-column': svg('<rect x="9" y="2" width="6" height="5"/><rect x="9" y="9.5" width="6" height="5"/><rect x="9" y="17" width="6" height="5"/>'),
   'arrange-grid': svg('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>'),
   'distribute-h-focal': svg('<line x1="3" y1="4" x2="3" y2="20"/><line x1="21" y1="4" x2="21" y2="20"/><circle cx="7" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="17" cy="12" r="2"/>'),
+  'align-hcenter-focal': svg('<line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2 2"/><circle cx="12" cy="8" r="2.5"/><circle cx="12" cy="16" r="2.5"/>'),
+  'align-vcenter-focal': svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="2 2"/><circle cx="8" cy="12" r="2.5"/><circle cx="16" cy="12" r="2.5"/>'),
   'distribute-v-focal': svg('<line x1="4" y1="3" x2="20" y2="3"/><line x1="4" y1="21" x2="20" y2="21"/><circle cx="12" cy="7" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="17" r="2"/>'),
   'set-focal-point': svg(hex(12, 12, 9) + '<circle cx="12" cy="12" r="3.5"/><path d="M12 6.5v2M12 15.5v2M6.5 12h2M15.5 12h2"/>'),
   'reset-focal-point': svg(hex(12, 12, 9) + '<circle cx="12" cy="12" r="3.5" stroke-dasharray="1.6 1.4"/><path d="M4 20L20 4"/>'),
