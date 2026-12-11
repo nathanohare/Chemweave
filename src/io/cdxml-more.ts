@@ -11,6 +11,7 @@
 // is used only while the file still shows that: a file changed in ChemDraw keeps ChemDraw's.
 
 import type { Arrow, Atom, Bond, Caption, Frame, MadeLabel, Pin, Shape, StereoLabel, TextRun } from '../model';
+import { chemDrawSafeText } from '../richtext';
 
 /** The tag's name. */
 export const MORE_TAG = 'Chem Illustrator settings';
@@ -262,7 +263,11 @@ function typedOverOut(l: StereoLabel): Record<string, unknown> {
  */
 export function captionMore(c: Caption, fileWidth: number | undefined, at: string, seen = ''): Record<string, unknown> | null {
   const v: Record<string, unknown> = {};
-  const marks = runMarks(c.runs);
+  // (fillCaption writes ℃/℉ as °C/°F; an untouched element from an input file keeps its original text)
+  const runs = !/[\u2103\u2109]/.test(seen) && c.runs.some((r) => /[\u2103\u2109]/.test(r.text))
+    ? c.runs.map((r) => ({ ...r, text: chemDrawSafeText(r.text) }))
+    : c.runs;
+  const marks = runMarks(runs);
   // (the print of the text they sit on: a short hash and its length, not the text again: review F8a-R14)
   if (marks.length) { v.marks = marks; v.marksAt = textPrint(seen); }
   if (c.width !== undefined && num(c.width) && !(fileWidth !== undefined && Math.abs(c.width - fileWidth) < 0.005)) { v.width = c.width; v.widthAt = at; }

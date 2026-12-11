@@ -1898,8 +1898,16 @@ type DocGuides = import('./editor/guides').CanvasGuides | null;
 const KEPT_ENTRY = 3;
 type KeptObject = { xml: string; refs: Record<string, string> };
 const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
-/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept). */
-export const keptKey = (k: KeptObject): string => `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
+/** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
+const keptKeyCache = new WeakMap<KeptObject, string>();
+/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
+export function keptKey(k: KeptObject): string {
+  const cached = keptKeyCache.get(k);
+  if (cached !== undefined) return cached;
+  const key = `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
+  keptKeyCache.set(k, key);
+  return key;
+}
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**

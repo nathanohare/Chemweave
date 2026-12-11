@@ -10,6 +10,7 @@ import { Doc, Bond, Atom, StereoInfo, isWedge, outsideValence, turnedOverWedge, 
 import { implicitHydrogens } from './elements';
 import { axialTags } from './axial';
 import { v2000Counts, v2000Lines } from './engine-guard';
+import { v30Continued, v30Indent } from './reaction-io';
 import { fitsV2000, molCoord } from './molfile-header';
 import { Vec, Rect, norm, sub, len, lerp, distToSegment } from '../geom';
 import { atomLabelGraph, labelBonds, labelSpec, layoutLabel, labelLook } from './labels';
@@ -446,10 +447,12 @@ function readV3000(lines: string[]): Ctab | null {
   const body: string[] = [];
   const tail: string[] = [];
   let pending = '';
+  // (a writer may put more spaces after "M  V30" on every line: taken off, as the other readers do)
+  const indent = v30Indent(lines.slice(4));
   for (const l of lines.slice(4)) {
     if (!l.startsWith('M  V30 ')) { if (pending) return null; tail.push(l); continue; }
     if (tail.length) return null;
-    const t = pending + l.slice(7);
+    const t = pending ? pending + v30Continued(l, indent) : l.slice(7).trimStart();
     if (t.endsWith('-')) { pending = t.slice(0, -1); continue; }
     pending = '';
     body.push(t);

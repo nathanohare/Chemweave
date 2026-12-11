@@ -92,7 +92,7 @@ export interface XlsxPictures {
   /** Structures saved as ChemDraw objects (Settings ▸ General), not pictures. */
   chemdrawObjects?: boolean;
   /** A structure as ChemDraw's data (CDX) and its picture as an EMF, with its size in points, for a ChemDraw object. */
-  chemdraw?(s: Structure, style: DocStyle): Promise<{ cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null> | { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null;
+  chemdraw?(s: Structure, style: DocStyle, notes?: string[]): Promise<{ cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null> | { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null;
   /** ChemDraw's data (CDX) as a structure, for one changed in ChemDraw from Excel. */
   readChemdraw?(cdx: Uint8Array, style: DocStyle): Contents | null;
 }
@@ -880,7 +880,7 @@ export class Axis {
  * Save a workbook as Excel's. With `macros` it is a macro-enabled workbook (.xlsm), carrying the
  * VBA project it was opened with, untouched.
  */
-export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean } = {}): Promise<Uint8Array> {
+export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean; notes?: string[] } = {}): Promise<Uint8Array> {
   // a sheet name Excel refuses (however it was made) is put right in a copy, and the formulas that use it follow
   const fixes: [number, string][] = [];
   const names = book.sheets.map((s) => s.name);
@@ -889,12 +889,14 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
     if (sheetNameProblem(n, others.slice(0, i))) fixes.push([i, (names[i] = fixSheetName(n, others))]);
   });
   if (!fixes.length) return writeBook(book, deps, opts);
+  // (the notes are said from this first pass: the copy keeps the ChemDraw objects it wrote, so the
+  // second doesn't write them again; each note is said once)
   const copy = (await readXlsx(await writeBook(book, deps, opts))).book;
   copy.build(() => { for (const [i, name] of fixes) copy.sheets[i].rename(name); });
   return writeBook(copy, deps, opts);
 }
 
-async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean }): Promise<Uint8Array> {
+async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: boolean; undated?: boolean; notes?: string[] }): Promise<Uint8Array> {
   const pkg = new Package();
   const vba = opts.macros ? book.macros : null;
   // theme links in fonts kept from the file hold while the theme written is the file's (or, with none, Excel's own still)
@@ -1219,7 +1221,9 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
           const cached = chemdrawFor.get(print);
           if (cached !== undefined) asObject = cached;
           else {
-            try { asObject = (await deps.chemdraw!(cell.structure, book.drawingStyle)) ?? null; } catch { asObject = null; }
+            const cdxNotes: string[] = [];
+            try { asObject = (await deps.chemdraw!(cell.structure, book.drawingStyle, cdxNotes)) ?? null; } catch { asObject = null; }
+            if (opts.notes) for (const raw of cdxNotes) if (raw) { const n = `${raw[0].toUpperCase()}${raw.slice(1).replace(/\.?$/, '.')}`; if (!opts.notes.includes(n)) opts.notes.push(n); }
             chemdrawFor.set(print, asObject);
           }
         }

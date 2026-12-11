@@ -38,7 +38,7 @@ const extOf = (name: string) => (/\.([^.\\/]+)$/.exec(name)?.[1] ?? '').toLowerC
 const baseOf = (name: string) => baseName(name).replace(/\.[^.]+$/, '');
 
 /** Open a sheet file. */
-export async function readSheetFile(bytes: Uint8Array, name: string, deps: SheetFileDeps): Promise<{ book: Workbook; warnings: string[] }> {
+export async function readSheetFile(bytes: Uint8Array, name: string, deps: SheetFileDeps, query?: QueryCounts): Promise<{ book: Workbook; warnings: string[] }> {
   const ext = extOf(name);
   if (ext === 'ods' || isOds(bytes)) return readOds(bytes);
   if (ext === 'xlsx' || ext === 'xlsm' || (isZip(bytes) && !['csv', 'tsv', 'txt', 'sdf', 'sd'].includes(ext))) return withMacroNote(await readXlsx(bytes, deps), ext);
@@ -47,13 +47,13 @@ export async function readSheetFile(bytes: Uint8Array, name: string, deps: Sheet
   if (ext === 'sdf' || ext === 'sd') {
     // a record whose stereo is given only by 3-D coordinates is drawn from the engine's flat layout
     // of it (one at a time); the record itself is still what is kept and written back
-    if (!deps.flattenMolfile) return readSdf(text, baseOf(name));
+    if (!deps.flattenMolfile) return readSdf(text, baseOf(name), undefined, [], { query });
     // (the file is split into records once, and the same records are read into the sheet)
     const parsed = readSdRecords(text);
     const flat = await flattenEach(parsed.records.map((r) => r.molblock), deps.flattenMolfile, deps.progress);
     const drawn = flat.map((f) => (f.flattened ? f.molblock : undefined));
     const flatFailed = flat.map((f) => f.failed);
-    return readSdf(text, baseOf(name), undefined, drawn, { parsed, flatFailed });
+    return readSdf(text, baseOf(name), undefined, drawn, { parsed, flatFailed, query });
   }
   const warnings: string[] = [];
   return { book: bookFromText(text, baseOf(name), ext === 'tsv' ? '\t' : 'auto', warnings), warnings };
@@ -80,7 +80,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   if (!deps.failure?.()) {
     if (ext === 'csv') return '\ufeff' + csvText(book.sheet);
     if (sd) return sdText();
-    return writeXlsx(book, deps, { macros: ext === 'xlsm' });
+    return writeXlsx(book, deps, { macros: ext === 'xlsm', notes });
   }
   const sheets = ext === 'csv' || sd ? [book.sheet] : book.sheets;
   for (const s of sheets) {
@@ -98,7 +98,7 @@ export async function writeSheetFile(book: Workbook, name: string, deps: SheetFi
   }
   if (ext === 'csv') return '﻿' + csvText(book.sheet);
   if (sd) return sdText();
-  return writeXlsx(book, deps, { macros: ext === 'xlsm' });
+  return writeXlsx(book, deps, { macros: ext === 'xlsm', notes });
 }
 
 /** Says that a workbook's macros are kept but never run (and lost when it is saved as .xlsx). */
@@ -357,7 +357,7 @@ const TITLE_HEAD = /^(name|compound|title)$/i;
 export function readSdf(
   text: string, sheetName: string, style?: DocStyle, drawn: (string | undefined)[] = [],
   /** `parsed`: the file's records when already read (readSheetFile); `flatFailed`: which records the engine couldn't lay out flat */
-  more: { parsed?: { records: SdRecord[]; truncated: number }; flatFailed?: boolean[] } = {},
+  more: { parsed?: { records: SdRecord[]; truncated: number }; flatFailed?: boolean[]; query?: QueryCounts } = {},
 ): { book: Workbook; warnings: string[] } {
   const { records: recs, truncated } = more.parsed ?? readSdRecords(text);
   const wb = new Workbook([safeSheetName(sheetName)]);
@@ -384,7 +384,7 @@ export function readSdf(
   const named = recs.some((r) => r.title) || fields.some((f) => TITLE_HEAD.test(f));
   let failed = 0, wide = 0, flatLost = 0;
   // (atom lists and query bonds a drawing can't hold, said as opening a molfile says them)
-  const query: QueryCounts = {};
+  const query: QueryCounts = more.query ?? {};
   wb.build(() => {
     // (a sheet ends at column XFD: items past it are left out, and said so)
     if (fields.length + (named ? 2 : 1) > MAX_COLS) { wide = fields.length + (named ? 2 : 1) - MAX_COLS; fields.length = MAX_COLS - (named ? 2 : 1); }

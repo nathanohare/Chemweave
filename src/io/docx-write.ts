@@ -90,7 +90,7 @@ export interface DocxDeps {
   /** Each paragraph's page number as laid out here, for the contents (without it Word works them out when the file opens). */
   pages?(t: DocText): string[] | undefined;
   /** A drawing as CDX, ChemDraw's own format, for a ChemDraw object (null when it can't be written). */
-  cdx?(contents: Contents, style: DocStyle): Uint8Array | null;
+  cdx?(contents: Contents, style: DocStyle, notes?: string[]): Uint8Array | null;
   /**
    * Structures and schemes saved as ChemDraw objects (a double-click in Word opens them in
    * ChemDraw); otherwise as pictures. One that came from a ChemDraw object goes back as one either way.
@@ -1736,11 +1736,13 @@ class DocxWriter {
   private async chemdrawDrawing(main: string, id: number, o: Extract<DocObject, { kind: 'drawing' }>, prog: string, rPr: string): Promise<string | null> {
     const t = this.t;
     let cdx: Uint8Array | null = null;
+    const notes: string[] = [];
     try {
-      cdx = this.deps.cdx?.(o.contents, t.drawingStyle) ?? null;
+      cdx = this.deps.cdx?.(o.contents, t.drawingStyle, notes) ?? null;
     } catch {
       cdx = null;
     }
+    for (const n of notes) if (n) this.deps.warn?.(`${n[0].toUpperCase()}${n.slice(1).replace(/\.?$/, '.')}`);
     if (!cdx) return null;
     const pic = await this.deps.picture(o.contents, t.drawingStyle, o.frame);
     if (!pic) return null;

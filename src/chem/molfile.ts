@@ -41,7 +41,7 @@ export interface MolExport {
   multicentreLeft?: number;
   /** Quadruple bonds written as single bonds: neither V2000 nor V3000 has a quadruple bond type. */
   quadrupleAsSingle?: number;
-  /** Ionic and partial bonds left out of a file (only with `files`), by kind: a molfile has no bond type for them. */
+  /** Ionic and partial bonds left out, by kind: a molfile has no bond type for them. */
   ionicLeft?: number;
   partialLeft?: number;
 }
@@ -691,7 +691,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const carbon = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && (!x.label || x.label === 'C' || x.label === 'CH'); };
     const nOrP = (m: number) => { const x = doc.atoms.get(m)!; return [7, 15, 33, 51].includes(x.z) && (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2; };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
-    const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter((m) => !plain(m) && carbon(m)), ...listed.filter(nOrP)];
+    const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter(nOrP), ...listed.filter((m) => !plain(m) && carbon(m))];
     let anion: number | undefined, doubles: Set<number> | null = null;
     let sys: NonNullable<(typeof systems)[number]> | null = null;
     for (const s of systems) {
@@ -703,7 +703,15 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       if (doubles) { sys = s; break; }
     }
-    if (anion === undefined || !doubles || !sys) continue;
+    if (anion === undefined || !doubles || !sys) {
+      // (no atom can be the anion, as in a ring with a C=CH2 out of it, the fulvene skeleton: its
+      // bonds are written Kekulé as a neutral ring where they can be, so no 1½ bond is left)
+      for (const s of systems) {
+        const neutral = s?.solve(-1);
+        if (s && neutral) { for (const bid of s.bonds) kekule.set(bid, neutral.has(bid) ? 2 : 1); break; }
+      }
+      continue;
+    }
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
     // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
     // that is the anion to the engine written with its valence (V3000 VAL=: 3 for a carbon, 2 for
@@ -1028,9 +1036,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // hydrogen bond (a1 the H) as one, both V3000 types (BIOVIA CTfile: bond types 9 and 10).
       if (outsideValence(b)) {
         if (files && (b.display === 'dative' || b.display === 'hydrogen')) bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: b.display === 'dative' ? 9 : 10, stereo: 0 });
-        // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say so)
-        else if (files && b.display === 'ionic') ionicLeft++;
-        else if (files) partialLeft++;
+        // (an ionic or partial bond has no molfile bond type: left out, and counted so a save can say
+        // so, the engine's molfile too, which NMR ▸ Save to Library keeps)
+        else if (b.display === 'ionic') ionicLeft++;
+        else if (b.display !== 'dative' && b.display !== 'hydrogen') partialLeft++;
         continue;
       }
       if (dative.has(b.id)) {
