@@ -60,7 +60,7 @@ function otherProgram(xml: string): string {
 }
 
 describe('chair stereo in CDXML (#321 on #1148)', () => {
-  it('gives wedges for a chair drawn with no depths, whose shape alone shows its configuration', () => {
+  it('gives wedges for a chair drawn with no depths (its shape alone shows its configuration)', () => {
     const doc = noDepths(template('b-glc-chair'));
     // (Chemweave reads it from the shape: the file says the same to another program)
     expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
@@ -82,7 +82,8 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
 
   it('keeps the file\'s wedges where the drawing read no longer shows the configuration (its depths dropped elsewhere)', () => {
     const xml = writeCdxml(template('trans-hydrindane'));
-    const dropped = xml.replace(new RegExp(`<objecttag[^>]*Name="${MORE_TAG}"[^>]*/>`, 'g'), '');
+    // (each of our settings tags on a structure taken out, as a program that drops what it doesn't know would)
+    const dropped = xml.split('<objecttag').map((part, i) => (i && part.includes(`Name="${MORE_TAG}"`) ? part.slice(part.indexOf('/>') + 2) : (i ? '<objecttag' : '') + part)).join('');
     expect(dropped).not.toBe(xml);
     const back = readCdxml(dropped).doc;
     expect([...back.bonds.values()].some((b) => b.display === 'wedge' || b.display === 'hashWedge')).toBe(true);
@@ -139,7 +140,7 @@ describe('a mirrored structure in a flipped PowerPoint group is noted (#321 on #
   it('when it is a ChemDraw object', async () => {
     expect(said(await flipped(wedged, true))).toBe(true);
   });
-  it('when its configuration is shown by a chair, its bonds plain', async () => {
+  it('when its configuration is shown by a chair with plain bonds', async () => {
     expect(said(await flipped((doc) => placeTemplate(doc, templateById('b-glc-chair')!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)), false))).toBe(true);
   });
 });

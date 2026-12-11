@@ -1878,13 +1878,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // another program, its depths dropped, keeps the file's wedge, so its stereo is not lost
     // (#321 on #1148)
     if (chairWedges.size) {
+      // (found once for each structure, by any of its atoms)
       const shown = new Map<number, Map<number, { display: BondDisplay; a1: number; a2: number }>>();
       for (const [id, w] of chairWedges) {
         const bd = doc.bonds.get(id);
         if (!bd) continue;
-        const first = Math.min(...doc.fragmentOf(bd.a1));
-        if (!shown.has(first)) shown.set(first, drawnDepthWedges(doc, doc.fragmentOf(bd.a1)));
-        const got = shown.get(first)!.get(id), narrow = w.narrowFirst ? bd.a1 : bd.a2;
+        if (!shown.has(bd.a1)) {
+          const f = doc.fragmentOf(bd.a1), got = drawnDepthWedges(doc, f);
+          for (const x of f) shown.set(x, got);
+        }
+        const got = shown.get(bd.a1)!.get(id), narrow = w.narrowFirst ? bd.a1 : bd.a2;
         if (got && got.display === w.display && got.a1 === narrow) continue;
         doc.updateBond(id, { display: w.display, ...(narrow === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
       }
