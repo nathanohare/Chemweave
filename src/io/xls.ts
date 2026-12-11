@@ -101,18 +101,27 @@ class StringReader {
   constructor(private d: Uint8Array, public at: number, private breaks: number[] = [], private ansi = new TextDecoder('windows-1252')) {}
 
   /** `cch` characters, 16-bit when `wide`; a CONTINUE part starts again with its own flags byte. */
+  /** Point bi at the first break past `at`: found by halving when reading went back or starts fresh,
+   *  so a formula's many strings never rescan every break from the first. */
+  private seek(): void {
+    if (this.bi === 0 || this.breaks[this.bi - 1] > this.at) {
+      let lo = 0, hi = this.breaks.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (this.breaks[m] <= this.at) lo = m + 1; else hi = m; }
+      this.bi = lo;
+    }
+    while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
+  }
+
   chars(cch: number, wide: boolean): string {
     let s = '';
     // characters that start right where a CONTINUE record does: it starts with its own flags byte
     // ([MS-XLS] 2.4.58 Continue, 2.5.293 XLUnicodeRichExtendedString)
     if (cch > 0) {
-      if (this.bi > 0 && this.breaks[this.bi - 1] > this.at) this.bi = 0;
-      while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
+      this.seek();
       if (this.bi > 0 && this.breaks[this.bi - 1] === this.at && this.at < this.d.length) { wide = (this.d[this.at++] & 1) === 1; this.skipped++; }
     }
     while (cch > 0) {
-      if (this.bi > 0 && this.breaks[this.bi - 1] > this.at) this.bi = 0;
-      while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
+      this.seek();
       const next = this.breaks[this.bi] ?? this.d.length;
       const fit = Math.min(cch, Math.floor((next - this.at) / (wide ? 2 : 1)));
       if (fit > 0) {
@@ -239,7 +248,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
     for (let i = 0; i < n; i++) args.unshift(pop());
     st.push(`${name}(${args.join(',')})`);
   };
-  end = Math.min(d.length, end);
+  // (a record cut short is unreadable, so its cached value is used, never part of the formula)
+  if (end > d.length) throw new Unreadable('formula cut short');
   let i = at;
   while (i < end) {
     const p = d[i++];
@@ -256,7 +266,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
         const r = new StringReader(d, i + 2, breaks);
         st.push(`"${r.chars(cch, wide).replace(/"/g, '""')}"`);
         // (CONTINUE flags bytes inside PtgStr sit in the joined bytes past cce)
-        if (r.skipped) end = Math.min(d.length, end + r.skipped);
+        if (r.skipped) end += r.skipped;
+        if (end > d.length || r.at > end) throw new Unreadable('formula string past its end');
         i = r.at;
         break;
       }
@@ -307,6 +318,9 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
       case 0x3d: st.push('#REF!'); i += 10; break;
       default: throw new Unreadable(`token ${p.toString(16)}`);
     }
+    // (a token whose operands run past the formula's cce, as only a damaged file has, is unreadable:
+    // the bytes after it are the record's other fields, never part of the formula)
+    if (i > end) throw new Unreadable('token past the formula');
   }
   if (st.length !== 1) throw new Unreadable('stack');
   return st[0];

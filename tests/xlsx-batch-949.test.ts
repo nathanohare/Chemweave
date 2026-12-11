@@ -86,6 +86,32 @@ describe('.xls BOUNDSHEET, NAME and formula PtgStr across CONTINUE breaks', () =
     expect(book.sheets[0].cell(2, 0)?.input).toBe('="Water"');
     expect(book.sheets[0].cell(3, 0)?.input).toBe('="\u03b1bc"&"!"');
   });
+
+  it('reads a damaged formula as its cached value, never part of it or bytes past its end', () => {
+    const f64 = (v: number) => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); return [...b]; };
+    const head = (r: number, cached: number, cce: number) => [...u16(r), ...u16(0), ...u16(0), ...f64(cached), ...u16(0), ...u32(0), ...u16(cce)];
+    // A1: =1+2 (PtgInt 1, PtgInt 2, PtgAdd: cce 7) cut short after its first token; cached 3
+    const cut = rec(0x0006, [...head(0, 3, 7), 0x1e, 1, 0]);
+    // A2: cce 1 holding only PtgFunc's token byte, its operand (PI, 19) past cce; cached 4
+    const past = rec(0x0006, [...head(1, 4, 1), 0x21, 19, 0]);
+    const book = open(plainSheet, [], [...cut, ...past]);
+    expect(book.sheets[0].cell(0, 0)?.input).toBe('3');
+    expect(book.sheets[0].cell(1, 0)?.input).toBe('4');
+  });
+
+  it('reads a formula of many strings across many CONTINUE records without rescanning every break', () => {
+    // ="a"&"a"&... (400 one-character strings), each string in its own CONTINUE record
+    const parts: number[][] = [];
+    const n = 400;
+    let cce = 0;
+    for (let k = 0; k < n; k++) { const t = [0x17, 1, 0, 0x61, ...(k ? [0x08] : [])]; parts.push(t); cce += t.length; }
+    const recs = [...rec(0x0006, [...u16(0), ...u16(0), ...u16(0), 0, 0, 0, 0, 0, 0, 0xff, 0xff, ...u16(0), ...u32(0), ...u16(cce), ...parts[0]])];
+    for (let k = 1; k < n; k++) recs.push(...rec(CONTINUE, parts[k]));
+    const started = performance.now();
+    const book = open(plainSheet, [], recs);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(book.sheets[0].cell(0, 0)?.input).toBe('=' + Array(n).fill('"a"').join('&'));
+  });
 });
 
 describe('Excel ChemDraw objects cached by structure', () => {
