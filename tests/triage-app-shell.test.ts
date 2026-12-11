@@ -236,7 +236,9 @@ describe('a file saved with pages before the first stays saved', () => {
 
 describe('AutoSave leaves a drawing alone while a structure is drawn in its place', () => {
   it('the workspace hook stops an automatic write while the drawing area holds a lent structure', () => {
-    expect(main).toContain("how === 'autosaved' && drawingLent(tab) ? 'stop' : keeper.beforeWrite(tab, ref, name, how)");
+    // (and a manual save stops too, with a note: app shell batch fix)
+    expect(main).toContain("if (!drawingLent(tab)) return keeper.beforeWrite(tab, ref, name, how);");
+    expect(main).toMatch(/if \(how !== 'autosaved'\) flash\([^;]*finish the structure being drawn first[^;]*\);\s*return 'stop';/);
     const b = body('drawingLent', 'function drawingLent(');
     expect(b).toContain('!!cellEdit');
     expect(b).toContain('ws.docOf(tab) === doc');
