@@ -39,6 +39,9 @@ describe('generic structures: no masses for element lists and R groups (#642)', 
       expect(s.mw, label).toBeNull();
       expect(s.exactMass, label).toBeNull();
       expect(s.note, label).toMatch(/no molecular weight or exact mass/);
+      // (and the note names what could be anything, an element list as more than one element)
+      if (label === '[Cl, Br]') expect(s.note, label).toMatch(/^\[Cl, Br\] could be more than one element\./);
+      if (label === 'R1') expect(s.note, label).toMatch(/^R1 could be anything\./);
       // (its SMILES, with * where the group is, is still given)
       if (label !== 'Alk') expect(s.smiles, label).toContain('*');
     }
