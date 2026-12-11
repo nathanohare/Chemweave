@@ -11,8 +11,8 @@ const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, 
 const AFTER_ACYL = /(?:C[OS]|C\(=?[OS]\)|S(?:O[2₂]|\(=?O\)[2₂]))$/;
 
 /** Groups written as letters before an atom that carries R groups (ArNHR2, PhPR2): each is one group on it. */
-const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy']);
-const GROUP_OR_ATOM = /Het|[A-Z][a-z]?/g;
+const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu', 'nBu', 'iBu', 'sBu', 'tBu', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy']);
+const GROUP_OR_ATOM = /Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?/g;
 
 export const rNumberPrefs = {
   /** Raise R numbers in atom labels and in text in formula style. */
@@ -41,8 +41,9 @@ export function rNumberDigits(text: string): number[] {
       let lead = 0;
       while (lead < toks.length && GROUPS.has(toks[lead])) lead++;
       const atoms = toks.slice(lead);
-      // (a word, not atoms: left alone)
+      // (a word, not atoms: left alone; a group alone before R, PhR2, too, but not Ar read as before)
       if (atoms.some((a) => GROUPS.has(a) || elementNumber(a) === undefined)) continue;
+      if (!atoms.length && letters !== 'Ar') continue;
       // the atom the R groups hang on, and the hydrogens written on it: those after it (CHR2), or
       // before it when nothing else is (HNR2), not every H in the word (NHCHR2 is CH with R2)
       let k = atoms.length - 1;
@@ -55,8 +56,11 @@ export function rNumberDigits(text: string): number[] {
       // metal or an onium; an N or P after a metal or an O (AuPR3, CuNR3, OPR3) keeps its three)
       const amide = heavy === 'N' && AFTER_ACYL.test(text.slice(0, at - letters.length) + atoms.slice(0, k).join(''));
       const room = heavy === undefined ? 0 : amide ? 2 : R_ROOM[heavy] ?? 0;
-      // (groups written just before the atom, with nothing else between: ArNHR2 is Ar, H and R² on N)
-      const free = room - hs - (before.every((a) => a === 'H') ? lead : 0);
+      // (groups written just before an N, P or As, with nothing else between: ArNHR2 is Ar, H and
+      // R² on N. Their room of three counts an onium's or a metal's fourth bond, which the group
+      // takes; the room of C, Si, B and the others leaves one bond out, which the group is: ArSiR3)
+      const full = heavy === 'N' || heavy === 'P' || heavy === 'As';
+      const free = room - hs - (full && before.every((a) => a === 'H') ? lead : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;

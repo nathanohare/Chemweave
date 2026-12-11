@@ -49,18 +49,24 @@ describe('Aromatic Circles back to double bonds, one ring system at a time', () 
 describe('R numbers after a group written before the atom', () => {
   // A neutral N has three bonds (an amine), so in ArNHR2 the N already carries Ar and H and has
   // room for one R: the 2 numbers it, R², rather than counting two R groups.
-  it('reads ArNHR2, PhNHR2 and HetNHR2 as R² and keeps ArPR2 a count', () => {
+  it('reads ArNHR2, PhNHR2 and HetNHR2 as R² and keeps ArPR2, ArSiR3 and PhBR2 counts', () => {
     expect(rNumberDigits('ArNHR2')).toEqual([5]);
     expect(rNumberDigits('PhNHR2')).toEqual([5]);
     expect(rNumberDigits('HetNHR2')).toEqual([6]);
     expect(rNumberDigits('NHR2')).toEqual([]);
     expect(rNumberDigits('ArPR2')).toEqual([]);
+    // (silicon and boron have their full room besides the aryl: an aryl silane or borane counts its R groups)
+    expect(rNumberDigits('ArSiR3')).toEqual([]);
+    expect(rNumberDigits('PhBR2')).toEqual([]);
+    expect(rNumberDigits('ArCHR2')).toEqual([]);
+    expect(rNumberDigits('PrNHR2')).toEqual([5]);
+    expect(rNumberDigits('iPrNHR2')).toEqual([6]);
   });
 });
 
 describe('template choices tell rings of different sizes apart', () => {
-  // Decalin (two fused six-membered rings) and bicyclopentyl (two five-membered rings joined by a
-  // bond) are different C10H18 compounds; every atom has the same neighbour counts in both.
+  // Decalin (decahydronaphthalene, two fused six-membered rings) and bicyclopentyl (two five-membered
+  // rings joined by a bond) are different C10H18 compounds (Clayden, Organic Chemistry, 2nd ed., ch. 16); every atom has the same neighbour counts in both.
   const tpl = (bonds: [number, number][]): Template => ({ id: 'own-t', name: 't', group: 'own', attach: 0,
     atoms: Array.from({ length: 10 }, (_, i) => [i * 10, (i % 2) * 10, 'C'] as [number, number, string]), bonds: bonds.map(([a, b]) => [a, b, 1] as [number, number, number]) });
   const decalin = tpl([[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [5, 6], [6, 7], [7, 8], [8, 9], [9, 0]]);
@@ -74,7 +80,7 @@ describe('template choices tell rings of different sizes apart', () => {
 
 describe('Expand Label in place keeps the hydrogens the engine states on Al', () => {
   // The molfile valence field (atom line columns 49-51, "vvv") gives an atom's valence with its
-  // hydrogens (BIOVIA, CTfile Formats); aluminium has no implicit-hydrogen rule there.
+  // hydrogens (BIOVIA, CTfile Formats); aluminum has no implicit-hydrogen rule there.
   const atomLine = (x: number, sym: string, vvv: number) => `${x.toFixed(4).padStart(10)}${'0.0000'.padStart(10)}${'0.0000'.padStart(10)} ${sym.padEnd(3)} 0  0  0  0  0${String(vvv).padStart(3)}  0  0  0  0  0  0`;
   const molblock = ['', '  test', '', '  2  1  0  0  0  0  0  0  0  0999 V2000', atomLine(0, 'Al', 2), atomLine(1.5, 'C', 0), '  1  2  1  0', 'M  END'].join('\n');
   it('draws the H of an [AlH]C group bridging two atoms', async () => {
@@ -110,7 +116,8 @@ describe('text boxes written to a molfile mark only a chain C=C "cis or trans"',
 
 describe('a label inside a group joins at the character its bond meets', () => {
   // F–CH2CH2–Cl drawn with the middle as one label, the Cl bond meeting its second C (ChemDraw's
-  // BeginAttach, a character index): 1-chloro-2-fluoroethane, FCH2CH2Cl, not 1-chloro-1-fluoroethane.
+  // BeginAttach, a character index): 1-chloro-2-fluoroethane, FCH2CH2Cl, not 1-chloro-1-fluoroethane
+  // (IUPAC substitutive names, Nomenclature of Organic Chemistry 2013, P-61.3).
   it('puts F and Cl on different carbons of CH2CH2', async () => {
     const { groupGraph } = await import('../src/chem/group-smiles');
     const doc = new Doc();
@@ -146,5 +153,24 @@ describe('Expand Label leaves a two-bond label whose bonds meet different atoms'
       lab = l.id;
     });
     expect(inPlaceSmiles(doc, doc.atoms.get(lab)!)).toBeNull();
+  });
+});
+
+describe('a group that starts at a label joins the rest at that label\'s first atom only', () => {
+  // The bond to the rest meets the second C of CH2CH2 and Cl the first: written from the first C,
+  // the group would put the join and Cl on one carbon (1-chloroethyl, not 2-chloroethyl; IUPAC 2013, P-61.3).
+  it('refuses the group rather than joining it at the wrong carbon', async () => {
+    const { groupGraph } = await import('../src/chem/group-smiles');
+    const doc = new Doc();
+    const ids = new Set<number>();
+    let lab = 0;
+    doc.edit('d', () => {
+      const rest = doc.addAtom(-14, 0, 6), l = doc.addAtom(14, 0, 6, { label: 'CH2CH2' }), cl = doc.addAtom(40, 0, 17);
+      doc.addBond(rest.id, l.id, 1, 'solid', { endAttach: 3 });
+      doc.addBond(l.id, cl.id);
+      ids.add(l.id); ids.add(cl.id);
+      lab = l.id;
+    });
+    expect(groupGraph(doc, ids, lab)).toBeNull();
   });
 });

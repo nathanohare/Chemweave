@@ -445,10 +445,10 @@ const ATE = new Set([5, 13, 31, 49, 81]);
 /**
  * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
  * C=C, C=N or N=N with something besides hydrogen on each end, not in a ring, not cumulated, and
- * without two of the same end group on one end (CH=CMe2). `deg` counts each atom's bonds to the
+ * without two of the same end group on one end (CH=CMe2). `outer` counts each atom's bonds to the
  * rest of the structure (none for a text box); the label's own bonds are added here.
  */
-function eitherDoubles(g: MiniGraph, outer: readonly number[]): boolean[] {
+function eitherDoubles(g: MiniGraph, outer: readonly number[], smallRing = Infinity): boolean[] {
   const deg = [...outer];
   const doubles = g.atoms.map(() => 0);
   for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
@@ -457,14 +457,15 @@ function eitherDoubles(g: MiniGraph, outer: readonly number[]): boolean[] {
   // (a ring only where the group has one: fewer bonds than atoms is a tree)
   const adjG = g.atoms.map(() => [] as number[]);
   g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
-  // (a ring of fewer than eight atoms: a C=C in one has no cis or trans to give, but one in a larger
-  // ring has, as cyclooctene's and COD's: trans-cyclooctene is the smallest stable trans ring alkene)
+  // (a ring: a label's ring is laid out, so its C=C keeps the cis the layout gives it. A text box's
+  // atoms are given made-up places, so there only a ring of fewer than `smallRing` atoms, whose C=C
+  // has no cis or trans, counts: one in COD or cyclooctene could be either)
   const inRing = (gb: { a: number; b: number }) => {
     if (g.bonds.length < g.atoms.length) return false;
     const dist = new Map([[gb.a, 0]]), queue = [gb.a];
     for (let q = 0; q < queue.length; q++) {
       const x = queue[q];
-      if (dist.get(x)! >= 6) break;
+      if (dist.get(x)! >= smallRing - 2) break;
       for (const i of adjG[x]) {
         const o = g.bonds[i];
         if (o === gb) continue;
@@ -732,7 +733,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     });
     // (positions are made up, so a chain double bond is written as either cis or trans, by the rule
     // the label path uses: not one in a ring, as a Kekulé benzene's, nor CH=CMe2's)
-    const either = eitherDoubles({ atoms: g.atoms, bonds: kb }, g.atoms.map(() => 0));
+    const either = eitherDoubles({ atoms: g.atoms, bonds: kb }, g.atoms.map(() => 0), 8);
     kb.forEach((b, i) => bonds.push({ a: base + b.a, b: base + b.b, order: b.order === 1.5 ? 4 : b.order, stereo: either[i] ? 3 : 0 }));
     for (const b of coord) bonds.push({ a: base + b.a, b: base + b.b, order: 9, stereo: 0 });
   };

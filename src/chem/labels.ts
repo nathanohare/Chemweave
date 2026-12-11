@@ -1105,6 +1105,8 @@ export function kekulize(g: MiniGraph): MiniBond[] {
   const needed = new Set(all.filter(needs));
   // Each ring system (atoms joined by aromatic bonds) on its own, as the structure reader does: a
   // system with no pattern keeps its 1.5 bonds, and the others still get theirs.
+  const aromAdj = new Map<number, number[]>();
+  for (const bi of arom) for (const [x, y] of [[g.bonds[bi].a, g.bonds[bi].b], [g.bonds[bi].b, g.bonds[bi].a]]) { const l = aromAdj.get(x) ?? []; l.push(y); aromAdj.set(x, l); }
   const sysOf = new Map<number, number>();
   let systems = 0;
   for (const start of all) {
@@ -1112,12 +1114,7 @@ export function kekulize(g: MiniGraph): MiniBond[] {
     const queue = [start];
     sysOf.set(start, systems);
     while (queue.length) {
-      const x = queue.pop()!;
-      for (const bi of arom) {
-        const b = g.bonds[bi];
-        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
-        if (y >= 0 && !sysOf.has(y)) { sysOf.set(y, systems); queue.push(y); }
-      }
+      for (const y of aromAdj.get(queue.pop()!) ?? []) if (!sysOf.has(y)) { sysOf.set(y, systems); queue.push(y); }
     }
     systems++;
   }

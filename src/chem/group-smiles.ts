@@ -46,6 +46,17 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
         && w.atoms.every((wa, k) => wa.z === lg.atoms[k].z && !!wa.dummy === !!lg.atoms[k].dummy)
         && w.bonds.every((wb, k) => wb.a === lg.bonds[k].a && wb.b === lg.bonds[k].b && wb.order === lg.bonds[k].order);
       if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
+      // (the group joins the rest at its first atom: a start label whose bond to the rest meets
+      // another of its atoms can't be written from there, so it is refused, not joined wrongly)
+      if (id === start && labelAt.has(id)) {
+        for (const bid of doc.adj.get(id) ?? []) {
+          const b = doc.bonds.get(bid)!;
+          if (ids.has(b.a1 === id ? b.a2 : b.a1) || outsideValence(b)) continue;
+          const at = b.a1 === id ? b.beginAttach : b.endAttach;
+          const k = at ? labelAtomAt(a.label, inner, at) : null;
+          if (k !== null && k !== 0) return null;
+        }
+      }
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)

@@ -188,11 +188,14 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
   // The smallest ring through each bond (0 for none): neighbour hashing alone can't tell rings of
   // one size from another, so decalin and bicyclopentyl, or spiro and fused rings, would look alike.
   const ringOf = new Map<string, number>();
+  // (rings of up to 12 atoms are told apart, so each search stops there and a big structure stays quick)
   for (const [ka, [a, b]] of edges) {
     const dist = new Map<number | string, number>([[a, 0]]);
     const queue: (number | string)[] = [a];
+    if ((nbrs.get(a)?.length ?? 0) < 2 || (nbrs.get(b)?.length ?? 0) < 2) { ringOf.set(ka, 0); continue; }
     for (let q = 0; q < queue.length && !dist.has(b); q++) {
       const x = queue[q];
+      if (dist.get(x)! >= 11) break;
       for (const [y] of nbrs.get(x) ?? []) {
         if (dist.has(y) || (x === a && y === b)) continue;
         dist.set(y, dist.get(x)! + 1);
