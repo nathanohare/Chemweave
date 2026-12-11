@@ -425,6 +425,18 @@ describe('hidden ChemDraw objects and the selection (coordinators #952)', () => 
     expect([...hidden].every((id) => doc.atoms.has(id))).toBe(true);
   });
 
+  it.each(['Tab', 'Space'])('%s from a keyboard highlight on an atom hidden since selects none of the hidden object', (key) => {
+    const doc = hiddenParts();
+    const ed = setup(doc);
+    const hidden = [...doc.atoms.values()].filter((a) => a.ole?.hidden).map((a) => a.id);
+    // (the drawing has the keys: the pointer is over it)
+    Object.assign(ed as unknown as object, { keyHot: { kind: 'atom', id: hidden[0] }, pointerInside: true });
+    (ed as unknown as { onKey(e: KeyboardEvent): void }).onKey(new KeyboardEvent('keydown', { key: key === 'Space' ? ' ' : key, code: key, cancelable: true }));
+    expect([...ed.sel.atoms].filter((id) => hidden.includes(id))).toEqual([]);
+    ed.deleteSelection();
+    expect(hidden.every((id) => doc.atoms.has(id))).toBe(true);
+  });
+
   it('a bond drawn to where a hidden object\'s atom is makes an atom of its own, not a bond to the hidden atom', () => {
     const doc = hiddenParts();
     const target = [...doc.atoms.values()].find((a) => a.ole?.hidden)!;

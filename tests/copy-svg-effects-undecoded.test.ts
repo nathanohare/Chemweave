@@ -16,6 +16,9 @@ import { Doc } from '../src/model';
 import { drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote } from '../src/io/clipboard';
 import { writeBatchItem } from '../src/io/batch-convert';
 import { dropUnreadFx } from '../src/render/picture';
+import { Deck, WIDE } from '../src/deck/deck';
+import { recordSlide } from '../src/deck/slide-view';
+import { itemsToSvg } from '../src/render/svg';
 
 // (a PNG's signature and header, ISO/IEC 15948, 4 x 1 pixels; the bytes after it mark it in the copy)
 const ORIGINAL = 'data:image/png;base64,' + btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 4, 0, 0, 0, 1, 0x4f, 0x52, 0x49, 0x47));
@@ -71,6 +74,42 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     });
     expect(dropUnreadFx(d)).toBe(1);
     expect([...d.shapes.values()].map((s) => s.fx)).toEqual([undefined]);
+  });
+
+  it('Export Picture to SVG of a slide leaves out a picture cut to a shape rather than writing the whole original', () => {
+    const slide = new Doc();
+    slide.edit('pic', () => slide.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' } }));
+    const page = { size: WIDE, master: Deck.blank(new Doc()).master, layout: 'blank' as const, index: 0 };
+    // (the slide as recorded holds the whole original until the picture is taken out)
+    expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).toContain(ORIGINAL.slice(22));
+    // Export Picture's slide branch takes it out of its copy of the slide when the file is an SVG
+    const main = readFileSync('src/main.ts', 'utf8');
+    const from = main.indexOf('const slide = snapshotOf(at.doc);');
+    expect(from).toBeGreaterThan(-1);
+    const branch = main.slice(from, main.indexOf('} else {', from));
+    expect(branch).toContain('unmade = type === SVG ? dropUnreadFx(slide) : 0;');
+    expect(dropUnreadFx(slide)).toBe(1);
+    expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).not.toContain(ORIGINAL.slice(22));
+  });
+
+  it('does not count a hidden picture whose effects are not there as one left out', async () => {
+    const d = new Doc();
+    d.edit('pic', () => {
+      d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' }, hidden: true } as never);
+      d.addShape({ kind: 'rect', x1: 50, y1: 0, x2: 90, y2: 10 } as never);
+    });
+    const got = await drawingSvgToShare(d, null);
+    expect(got?.svg ?? '').not.toContain(ORIGINAL.slice(22));
+    expect(got?.missed).toBe(0);
+  });
+
+  it('says the picture could not be read, not that nothing was selected, when only hidden things are left', async () => {
+    const d = new Doc();
+    d.edit('pic', () => {
+      d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' } });
+      d.addShape({ kind: 'rect', x1: 50, y1: 0, x2: 90, y2: 10, hidden: true } as never);
+    });
+    expect(await drawingSvgToShare(d, null)).toEqual({ svg: '', cropped: true, missed: 1 });
   });
 
   it('says a picture left out without calling it cropped', () => {

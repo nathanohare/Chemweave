@@ -71,7 +71,8 @@ export function holdsCroppedPicture(doc: Doc): boolean {
  * original. Asked after fxPicturesReady.
  */
 export function unreadFxPictures(doc: Doc): number[] {
-  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
+  // (a hidden one isn't drawn, so it isn't one left out: as the renderer's sortedShapes)
+  return [...doc.shapes.values()].filter((s) => s.kind === 'picture' && !s.hidden && !s.ole?.hidden && hidesPart(s.fx) && !fxCanvas(s)).map((s) => s.id);
 }
 
 /**

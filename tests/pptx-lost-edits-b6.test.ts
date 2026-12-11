@@ -205,6 +205,16 @@ describe('a table changed in PowerPoint', () => {
     expect(t.rowH?.[1]?.h).toBeGreaterThan(0);
   });
 
+  it('hidden, has its title and notes saved hidden too', async () => {
+    const d = new Doc();
+    d.bulk(() => {
+      d.addShape({ kind: 'table', x1: 400, y1: 250, x2: 600, y2: 320, hidden: true, table: { cols: [100, 100], rows: [[{ runs: [{ text: 'a' }] }, { runs: [{ text: 'b' }] }]], head: 0, lines: 'grid', title: [{ text: 'Table 1. Yields' }], notes: [{ text: 'a Isolated yield.' }] } } as never);
+    });
+    const xml = strFromU8(unzipSync(await save(d))['ppt/slides/slide1.xml']);
+    const shapeWith = (words: string) => { const at = xml.indexOf(words); expect(at).toBeGreaterThan(-1); return xml.slice(xml.lastIndexOf('<p:sp>', at), at); };
+    for (const words of ['Table 1. Yields', 'Isolated yield.']) expect(shapeWith(words)).toContain('hidden="1"');
+  });
+
   it('has no row heights of its own when none was changed', async () => {
     const t = readPptx(await save(table())).slides[0].contents.shapes.find((s) => s.kind === 'table')!.table!;
     expect(t.rowH).toBeUndefined();

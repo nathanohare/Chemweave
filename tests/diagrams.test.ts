@@ -375,12 +375,34 @@ describe('Word: a diagram changed in Word with its names, places and words kept'
     expect(await ours((x) => { const now = f(x); expect(now).not.toBe(x); return now; })).toBe(true);
   });
 
+  it('is Word\'s when a shape\'s outline was made a double line there', async () => {
+    // (ECMA-376 Part 1, 20.1.10.15 ST_CompoundLine: dbl, two lines of equal width)
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:ln w="(\d+)"/, '<a:ln w="$1" cmpd="dbl"')))).toBe(false);
+  });
+
   it('is Word\'s when a shape\'s outline was dashed there', async () => {
     expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:round\/>/, '<a:prstDash val="dash"/><a:round/>')))).toBe(false);
   });
 
   it('is Word\'s when a shape\'s outline color was changed there, written in lower case', async () => {
     expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/(<a:ln[^>]*><a:solidFill><a:srgbClr val=")[^"]*/, '$1ff0000')))).toBe(false);
+  });
+
+  it('opens as Word\'s shapes, with their words and the new fill, when a shape\'s fill was changed there', async () => {
+    const file = edit(await written(), /word\/document\.xml$/, (x) => firstSpPr(x.replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>'), (sp) => sp.replace(/(<a:solidFill>.*?val=")[^"]*/, '$1FF0000')));
+    const { doc, warnings } = await readDocx(file);
+    const boxes = Object.values(doc.objects).filter((o) => o.kind === 'textbox');
+    const text = (o: (typeof boxes)[number]) => (o.kind === 'textbox' ? o.runs.map((r) => r.text).join('') : '');
+    // the two steps typed above, each in a shape of its own, the first in the red it was given
+    expect(boxes.map(text).filter(Boolean)).toEqual(['Mix', 'Heat']);
+    expect(boxes.find((o) => text(o) === 'Mix')).toMatchObject({ fill: '#ff0000' });
+    expect(boxes.find((o) => text(o) === 'Heat')).not.toMatchObject({ fill: '#ff0000' });
+    // grouped together, as they were in Word
+    const groups = new Set(boxes.map((o) => o.float?.group));
+    expect(groups.size).toBe(1);
+    expect([...groups][0]).toBeTypeOf('number');
+    expect(warnings.some((w) => w.includes('diagrams were changed in Word'))).toBe(true);
+    expect(warnings.some((w) => w.includes('drawn shapes were left out'))).toBe(false);
   });
 
   it('is Word\'s when a picture was added to its group there', async () => {

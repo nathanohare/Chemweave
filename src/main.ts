@@ -10468,6 +10468,9 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
     const slide = snapshotOf(at.doc);
+    // (as for a drawing below: a picture whose effects picture isn't there is left out of an SVG,
+    // and said, not written whole; the copy is the export's alone)
+    unmade = type === SVG ? dropUnreadFx(slide) : 0;
     items = () => ({ items: recordSlide(page, slide).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
     png = (k) => {
       const c = document.createElement('canvas');

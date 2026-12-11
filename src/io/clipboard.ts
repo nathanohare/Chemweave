@@ -850,7 +850,8 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
   const unmade = dropUnreadFx(part);
   if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const pic = recordPicture(part);
-  if (!pic) return null;
+  // (nothing left to draw but hidden things: said as pictures that couldn't be read, when there were some)
+  if (!pic) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const got = await pictureSvgToShare(pic);
   return { ...got, missed: got.missed + unmade, cropped: true };
 }

@@ -7961,7 +7961,14 @@ export class Editor {
     if ((chord === 'Space' || chord === 'Tab') && this.keyHot && hs && (hs.kind === 'atom' || hs.kind === 'bond')) {
       e.preventDefault();
       this.keyHot = null;
-      this.selectFragment(hs.kind === 'atom' ? hs.id : this.doc.bonds.get(hs.id)!.a1, false);
+      // (a highlight on what has since been hidden, Selection Pane, starts nothing; and what of the
+      // molecule is hidden isn't selected with it, so Delete can't take what isn't drawn)
+      const at = hs.kind === 'atom' ? this.doc.atoms.get(hs.id) : undefined;
+      const bond = hs.kind === 'bond' ? this.doc.bonds.get(hs.id) : undefined;
+      if (at ? !oleHidden(at) : bond && !bondOleHidden(this.doc, bond)) {
+        this.selectFragment(at ? at.id : bond!.a1, false);
+        this.dropHiddenFromSelection();
+      }
       if (chord === 'Tab') this.selectNextStructure(1);
       return;
     }

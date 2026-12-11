@@ -154,6 +154,7 @@ const WARN = {
   hfPictures: 'Pictures and tables in the header and footer were left out.',
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
+  diagramChanged: 'Some diagrams were changed in Word (a shape\'s fill, outline or geometry, or a shape added or taken out), so they came in as text boxes and shapes, as Word has them.',
   drawingCrop: 'Cropping and color changes made in Word to some structures aren\'t shown here (the structures stay editable). They are saved back to Word while those structures are unchanged.',
   macros: 'This document has macros (VBA). They are never run here, and they are left out when it is saved.',
   fields: 'Some fields were kept as the text they showed.',
@@ -3034,35 +3035,8 @@ class DocxReader {
     const data = kid(box, 'graphic', 'graphicData');
     const pic = kid(data, 'pic');
     const wsp = kid(data, 'wsp');
-    const content = kid(wsp, 'txbx', 'txbxContent');
-    if (wsp && content) {
-      // a text box: its text, fill, line and place
-      const spPr = kid(wsp, 'spPr');
-      const look = readLook(spPr);
-      const fillClr = this.solidFillOf(spPr);
-      const grad = gradOf(kid(spPr, 'gradFill'));
-      const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
-      const float = (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) };
-      const { runs, paras, cmtLeft } = this.boxText(content, true);
-      const geo = this.shapeGeo(spPr, name);
-      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
-      this.emitObject(ctx, o, r);
-      // (a comment on a point in a text box with no text: on the text box)
-      if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
-      return;
-    }
-    // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
-    const bare = wsp ? kid(wsp, 'spPr') : null;
-    const bareGeo = bare && (kid(bare, 'prstGeom') || kid(bare, 'custGeom')) ? this.shapeGeo(bare, name) ?? (kid(bare, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
-    if (wsp && bareGeo) {
-      const look = readLook(bare);
-      const fillClr = this.solidFillOf(bare);
-      const grad = gradOf(kid(bare, 'gradFill'));
-      const fill = fillClr ?? (kid(bare, 'noFill') ? undefined : kid(bare, 'solidFill') ? '#ffffff' : grad?.fill);
-      const float = (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) };
-      this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
-      return;
-    }
+    // a text box, or a shape with no text in it (Word's Insert > Shapes)
+    if (wsp && this.wordShape(wsp, name, shown, (look) => (box.localName === 'anchor' ? this.floatOf(box, look, shown.w) : null) ?? { wrap: 'topBottom' as const, x: 0, y: 0, ...(box.localName === 'inline' ? { inline: true } : {}) }, r, ctx)) return;
     const chartEl = kid(data, 'chart');
     if (!pic && chartEl) {
       // a chart: Word's own (its numbers come from what Word cached), or ours when it charts the same numbers
@@ -3089,7 +3063,7 @@ class DocxReader {
     const look = pic ? readLook(kid(pic, 'spPr')) : null;
     const mineNow = !!m?.contents && this.isOurDrawing(m, pic, descr, group);
     // one of ours by its name whose picture is no longer the one written: Word's picture
-    if (m?.contents && !mineNow) this.warn('drawingChanged');
+    if (m?.contents && !mineNow) this.warn(!pic && group ? 'diagramChanged' : 'drawingChanged');
     if (m?.contents && mineNow) {
       // cropped or recoloured in Word: the structure (whole, and in its colors), with them kept to save back to Word
       const wordLook = this.wordLookOf(pic, m);
@@ -3115,10 +3089,47 @@ class DocxReader {
   }
 
   /**
+   * A shape of Word's (wps:wsp) as one of ours: a text box with its text, fill, line and place, or
+   * a shape with no text in it, empty. False (nothing added) for one not read here (a line, a
+   * connector). `place` is where it goes, given its frame and shadow.
+   */
+  private wordShape(wsp: Element, name: string, shown: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx): boolean {
+    const spPr = kid(wsp, 'spPr');
+    const content = kid(wsp, 'txbx', 'txbxContent');
+    if (content) {
+      // a text box: its text, fill, line and place
+      const look = readLook(spPr);
+      const fillClr = this.solidFillOf(spPr);
+      const grad = gradOf(kid(spPr, 'gradFill'));
+      const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
+      const float = place(look);
+      const { runs, paras, cmtLeft } = this.boxText(content, true);
+      const geo = this.shapeGeo(spPr, name);
+      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
+      this.emitObject(ctx, o, r);
+      // (a comment on a point in a text box with no text: on the text box)
+      if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
+      return true;
+    }
+    // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
+    const bareGeo = spPr && (kid(spPr, 'prstGeom') || kid(spPr, 'custGeom')) ? this.shapeGeo(spPr, name) ?? (kid(spPr, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
+    if (!bareGeo) return false;
+    const look = readLook(spPr);
+    const fillClr = this.solidFillOf(spPr);
+    const grad = gradOf(kid(spPr, 'gradFill'));
+    const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
+    const float = place(look);
+    this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
+    return true;
+  }
+
+  /**
    * A group of pictures Word made (Group, or pasted as one), not one of ours: each picture is a
    * figure of its own, placed where the group has it and grouped with the rest (as Arrange >
    * Group does), so they move together. A group in the line becomes figures above and below the
-   * text at the paragraph. Shapes, text boxes and anything else in it are left out (and said so).
+   * text at the paragraph. Its shapes and text boxes are read as text boxes and shapes of ours,
+   * placed and grouped the same way (so one of our diagrams changed in Word opens as Word has it);
+   * lines, connectors and anything else in it are left out (and said so).
    */
   private wordGroup(group: Element, box: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx): void {
     const base: Float = (box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null) ?? { wrap: 'topBottom', x: 0, y: 0, gapTop: 0, gapBottom: 0 };
@@ -3149,6 +3160,25 @@ class DocxReader {
       const descr = pr?.getAttribute('descr')?.trim() ?? '';
       this.wordPicture(pic, pr?.getAttribute('name') ?? '', descr ? { alt: descr } : {}, size, r, ctx, look, fl);
     }
+    let left = false;
+    for (const { sp, x, y, w, h } of pics.shapes) {
+      const size = { w: round(w * kx), h: round(h * ky) };
+      // (a straight line or connector has no width or no height)
+      if (size.w <= 0 || size.h <= 0) { left = true; continue; }
+      const place = (look: FigureLook | null): Float => {
+        const [pl, pt] = lookExtent(look ?? undefined);
+        const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
+        delete fl.name;
+        delete fl.effect;
+        const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
+        if (fx) fl.effect = fx;
+        if (rh !== null) this.stack.push({ fl, rh });
+        return fl;
+      };
+      // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
+      if (!this.wordShape(sp, '', size, place, r, ctx)) left = true;
+    }
+    if (left && !pics.skipped) this.warn('shapes');
   }
 
   /** A number for a new group of floating figures, not used by any group kept in the file. */
@@ -4583,10 +4613,12 @@ function groupSpace(xf: Element | null): { off: { x: number; y: number }; ext: {
 
 /**
  * The pictures in a Word group (wpg:wgp), with groups inside it, each placed in the outer group's
- * own units (EMU, from its top left). `skipped`: anything else was in it (shapes, text boxes).
+ * own units (EMU, from its top left), and its shapes and text boxes (wps:wsp) placed the same way.
+ * `skipped`: anything else was in it (a chart, ink, a graphic frame).
  */
-export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number }[]; skipped: boolean } {
+export function groupPictures(group: Element): { found: { pic: Element; x: number; y: number; w: number; h: number }[]; shapes: { sp: Element; x: number; y: number; w: number; h: number }[]; skipped: boolean } {
   const found: { pic: Element; x: number; y: number; w: number; h: number }[] = [];
+  const shapes: { sp: Element; x: number; y: number; w: number; h: number }[] = [];
   let skipped = false;
   // a point in a group's children's units to the outer group's (an affine map per axis: v·k + d)
   type Map1 = { kx: number; dx: number; ky: number; dy: number };
@@ -4600,12 +4632,14 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
     for (const c of kids(g)) {
       const n = c.localName;
       if (n === 'cNvPr' || n === 'cNvGrpSpPr' || n === 'grpSpPr' || n === 'nvGrpSpPr' || n === 'extLst') continue;
-      if (n === 'pic') {
+      if (n === 'pic' || n === 'wsp') {
         const xf = kid(c, 'spPr', 'xfrm');
         const off = kid(xf, 'off'), ext = kid(xf, 'ext');
         const x = emuOf(off?.getAttribute('x')) || 0, y = emuOf(off?.getAttribute('y')) || 0;
         const w = emuOf(ext?.getAttribute('cx')) || 0, h = emuOf(ext?.getAttribute('cy')) || 0;
-        found.push({ pic: c, x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky });
+        const at = { x: x * m.kx + m.dx, y: y * m.ky + m.dy, w: w * m.kx, h: h * m.ky };
+        if (n === 'pic') found.push({ pic: c, ...at });
+        else shapes.push({ sp: c, ...at });
       } else if (n === 'grpSp' && depth < 20) walk(c, groupSpace(kid(c, 'grpSpPr', 'xfrm')), m, depth + 1);
       else skipped = true;
     }
@@ -4613,13 +4647,13 @@ export function groupPictures(group: Element): { found: { pic: Element; x: numbe
   // (the outer group itself sits at 0,0 of the figure: its own off is where Word puts the figure)
   const root = groupSpace(kid(group, 'grpSpPr', 'xfrm'));
   walk(group, { ...root, off: { x: 0, y: 0 } }, { kx: 1, dx: 0, ky: 1, dy: 0 }, 0);
-  return { found, skipped };
+  return { found, shapes, skipped };
 }
 
 /** Whether a choice of contents is a Word group of nothing but pictures (read from the group itself). */
 function pictureGroup(choice: Element): boolean {
   const groups = Array.from(choice.getElementsByTagNameNS('*', 'wgp'));
-  return groups.length > 0 && groups.every((g) => { const got = groupPictures(g); return got.found.length > 0 && !got.skipped; });
+  return groups.length > 0 && groups.every((g) => { const got = groupPictures(g); return got.found.length > 0 && !got.shapes.length && !got.skipped; });
 }
 
 /** The room Word's effects take round a figure (wp:effectExtent) beyond what its look here takes, in points; null when none. */

@@ -2964,8 +2964,8 @@ const LINE_JOINS = new Set(['round', 'miter', 'bevel']);
  * out) and children, whatever prefixes and spacing a program writes it with, less what Word adds
  * or drops on its own when it saves the file: an empty adjust or guide list, a line join, a line
  * end of no kind (20.1.8.38 headEnd, 20.1.8.57 tailEnd: type none is the default), a solid dash
- * (the default), a line's cap, compound and alignment (cap, cmpd, algn: not drawn differently
- * here), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
+ * (the default), a line's cap and alignment (cap, algn: not drawn differently here) and a single
+ * line's compound (cmpd sng, the default: a double or other compound line is Word's change), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
  */
 function canonical(el: Element | undefined): string {
   if (!el) return '';
@@ -2978,7 +2978,7 @@ function canonical(el: Element | undefined): string {
   const hidden = name === 'ln' && kids.some((k) => k.localName === 'noFill');
   const attrs = Array.from(el.attributes)
     .filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:'))
-    .filter((a) => !(name === 'ln' && (['cap', 'cmpd', 'algn'].includes(a.localName) || (hidden && a.localName === 'w'))))
+    .filter((a) => !(name === 'ln' && (['cap', 'algn'].includes(a.localName) || (a.localName === 'cmpd' && a.value === 'sng') || (hidden && a.localName === 'w'))))
     .filter((a) => !((name === 'headEnd' || name === 'tailEnd') && ['w', 'len'].includes(a.localName) && a.value === 'med'))
     .map((a) => `${a.localName}=${name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value}`).sort();
   return `${name}(${attrs.join(' ')})[${kids.map(canonical).join('')}]`;

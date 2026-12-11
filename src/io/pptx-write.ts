@@ -1991,7 +1991,8 @@ class Writer {
     const sized = (runs: TextRun[], sz: number) => runs.map((r) => (r.size === undefined ? { ...r, size: sz } : r));
     const out: string[] = [];
     const part = (which: 'title' | 'notes', at: { x: number; y: number }, runs: TextRun[], sz: number) => {
-      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width };
+      // (hidden with the table: a hidden ChemDraw object's table, Selection Pane)
+      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width, ...(s.hidden ? { hidden: true } : {}) };
       out.push(this.text(path, c, next(), layout, styles, phCount, doc, { [TAG.tablePart]: JSON.stringify({ key, part: which }) }));
     };
     if (lay.title) part('title', lay.title, t.title!, size);
