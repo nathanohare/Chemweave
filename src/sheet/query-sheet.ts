@@ -77,8 +77,10 @@ export function addedColumns(s: Sheet, own: TableDef, t: QTable, q: Query): { co
   return out;
 }
 
-/** Whether a table column holds something a query never loads: a structure or a formula. */
+/** Whether a table column holds something a query never loads: a structure, a formula or a property column. */
 function madeByHand(s: Sheet, O: Range, c: number): boolean {
+  // a property column (Chemistry ▸ Insert Property Column) is one too
+  if (s.colDefs.has(c)) return true;
   for (let r = O.r1 + 1; r <= Math.min(O.r2, s.lastRow); r++) {
     const cell = s.cell(r, c);
     if (cell?.structure || cell?.input?.startsWith('=')) return true;
@@ -113,6 +115,12 @@ export function wouldCover(s: Sheet, R: Range, own: TableDef | null): boolean {
       if (own && inRange(own.range, r, c)) continue;
       if (cellHoldsContent(s.cell(r, c))) return true;
     }
+  }
+  // a property column there (its formula fills cells with nothing stored in them) is in use too
+  for (const [c, d] of s.colDefs) {
+    // (the table's own property columns aside; one in its columns starting below it is another's)
+    if (c < R.c1 || c > R.c2 || (own && c >= own.range.c1 && c <= own.range.c2 && d.firstRow <= own.range.r2)) continue;
+    if (d.firstRow <= R.r2 && Math.max(d.firstRow, R.r1) <= s.lastDataRow) return true;
   }
   return false;
 }
@@ -149,12 +157,39 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     if (h && !seen.has(h)) { seen.add(h); addAfter(h); }
   });
   // the added columns' cells (as many rows as the new table has), and their widths
-  const kept = moves.map((m) => ({
-    ...m,
-    head: s.value(own!.range.r1, m.from),
-    block: s.copy({ r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from }),
-    width: s.colWidths.get(m.from),
-  }));
+  // (a property column goes as a property column: its formula, which then reaches the new records too,
+  // and only the cells typed over it as cells; copied as they show, it would be a column of fixed formulas)
+  // where each column of the old table went (a query column by its header, an added one by its move): a
+  // formula in a kept column (a property column's, or one typed in a cell) reads the same column as before,
+  // wherever it now is; one reading a column the results no longer have shows #REF!, never another column
+  const colTo = new Map<number, number>();
+  if (own) {
+    for (let c = own.range.c1; c <= own.range.c2; c++) {
+      const h = oldHeads.get(c) ?? '';
+      const j = h ? cols.findIndex((name) => headKey(name) === h) : -1;
+      if (j >= 0) colTo.set(c, place[j]);
+    }
+    for (const m of moves) colTo.set(m.from, m.to);
+  }
+  const follow = (input: string): string => (own ? followColumns(input, own.range, colTo, R.r1 - own.range.r1, s.name) : input);
+  const kept = moves.map((m) => {
+    const B: Range = { r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from };
+    const block = s.copy(B);
+    const def = s.colDefs.get(m.from);
+    if (def) {
+      for (let r = B.r1; r <= B.r2; r++) {
+        if (!s.defAt(r, m.from)) continue;
+        const style = s.cell(r, m.from)?.style;
+        if (block.cells[r - B.r1]) block.cells[r - B.r1][0] = style ? { style } : undefined;
+        if (block.shown?.[r - B.r1]) block.shown[r - B.r1][0] = undefined;
+      }
+    }
+    for (const line of block.cells) {
+      const cell = line?.[0];
+      if (cell?.input?.startsWith('=')) line[0] = { ...cell, input: follow(cell.input) };
+    }
+    return { ...m, head: s.value(own!.range.r1, m.from), block, def: def && { ...def, formula: follow(def.formula) }, width: s.colWidths.get(m.from) };
+  });
   // what the old table covered and the new one doesn't is emptied
   if (own) {
     const O = own.range;
@@ -164,11 +199,14 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     // the old totals row's own look (bold totals) doesn't stay on the record that takes its place
     if (own.totals && O.r2 <= R.r2) s.clear({ r1: O.r2, c1: O.c1, r2: O.r2, c2: Math.min(O.c2, R.c2) }, 'all');
   }
+  // (the property columns are taken off first: one moving onto another's old place must not lose its own)
+  for (const k of kept) if (k.def) s.setColDef(k.from, undefined);
   for (const k of kept) {
     if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all');
     s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null });
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
+  for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + R.r1 - own!.range.r1 });
   // a kept column whose header is now also a query column's gets a numbered one: a table's headers are all different
   // (the names in use are taken first, so only the column that clashes is renamed, and to a name nobody has)
   const heads = new Set(cols.map(headKey));
@@ -262,6 +300,38 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     if (!s.filter) s.setFilter({ range: R, conditions: {} });
   }
   return { table, cols, errors, formats };
+}
+
+/**
+ * A formula of a column kept on refresh, reading the table's columns where they now are: each
+ * reference on this sheet to a column of the old table (`O`) goes to the column `colTo` gives it, and
+ * its rows inside the table move with the table (`dr`). A reference to a column that is gone, or a
+ * range whose columns no longer sit side by side in order, is broken (#REF!), as Excel shows a
+ * reference to deleted cells. References outside the table stay as they are: to cells above or below
+ * it (whole columns aside), and ranges reaching past its first or last column.
+ */
+export function followColumns(input: string, O: Range, colTo: Map<number, number>, dr: number, sheetName: string): string {
+  let changed = false;
+  const out = mapRefs(input, (x) => {
+    if (x.broken || (x.sheet && x.sheet.toLowerCase() !== sheetName.toLowerCase())) return x;
+    const b = x.b ?? x.a;
+    const lo = Math.min(x.a.col, b.col), hi = Math.max(x.a.col, b.col);
+    if (hi < O.c1 || lo > O.c2) return x;
+    // cells above or below the table (a constant under a query column) are not the table's
+    if (x.kind !== 'cols' && (Math.max(x.a.row, b.row) < O.r1 || Math.min(x.a.row, b.row) > O.r2)) return x;
+    // a range reaching past the table's columns is not one of its columns: it stays as it is
+    if (lo < O.c1 || hi > O.c2) return x;
+    // every column the reference spans must have gone to a run of columns in the same order
+    let ok = true;
+    const first = colTo.get(lo);
+    for (let c = lo; ok && c <= hi; c++) ok = first !== undefined && colTo.get(c) === first + (c - lo);
+    const rowIn = (r: number) => x.kind !== 'cols' && r >= O.r1 && r <= O.r2;
+    const move = (c: typeof x.a) => ({ ...c, col: colTo.get(c.col) ?? c.col, row: rowIn(c.row) ? c.row + dr : c.row });
+    const next = ok ? { ...x, a: move(x.a), b: x.b ? move(x.b) : undefined } : { ...x, broken: true };
+    if (next.broken || next.a.col !== x.a.col || next.a.row !== x.a.row || next.b?.col !== x.b?.col || next.b?.row !== x.b?.row) changed = true;
+    return next;
+  });
+  return changed ? out : input;
 }
 
 /** Column widths for a new load: wide enough for the header and the first rows' text, within reason. */

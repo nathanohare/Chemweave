@@ -6,6 +6,7 @@ import { rgbaToPng } from './emf-read';
 import { showableSrc } from './images';
 import { cssString } from './css-string';
 import { cropFraction } from './crop';
+import { visualText } from '../text/bidi';
 
 const n = (v: number): string => String(Math.round(v * 100) / 100);
 
@@ -57,7 +58,8 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     const px = await pixels(it.src).catch(() => null);
     // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
-    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px) : null;
+    // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
+    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
     if (!got) { missed++; continue; }
     const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
     let bin = '';
@@ -92,9 +94,14 @@ export function itemsToSvg(items: Item[], box: EmfBox): string {
       out.push(turn ? `<g transform="${turn}">${svgImage(it)}</g>` : svgImage(it));
     } else {
       const family = /^(sans-serif|system-ui|helvetica)$/i.test(it.family) ? 'Arial' : it.family;
+      // right-to-left text (a right-to-left piece of a document's line): its letters in the order they
+      // are seen, as the PDF has them, from its left end (x), kept in that order by the reader (#962):
+      // by the attributes below, and for a reader that leaves them out, between a left-to-right
+      // override (U+202D) and its end (U+202C), as UAX #9 (explicit overrides) has it
+      const shown = it.rtl ? `\u202D${visualText(it.text, it.widths, true).text}\u202C` : it.text;
       out.push(
         `<text x="${n(it.x)}" y="${n(it.y)}" font-family="'${esc(cssString(family))}', Arial, Helvetica, sans-serif" font-size="${n(it.size)}"` +
-          `${it.bold ? ' font-weight="bold"' : ''}${it.italic ? ' font-style="italic"' : ''} ${it.stroke ? `fill="none" ${paint('stroke', it.color)} stroke-width="${n(it.stroke)}" stroke-linejoin="round"` : paint('fill', it.color)}${it.angle ? ` transform="rotate(${n(-it.angle)} ${n(it.x)} ${n(it.y)})"` : ''} xml:space="preserve">${esc(it.text)}</text>`,
+          `${it.bold ? ' font-weight="bold"' : ''}${it.italic ? ' font-style="italic"' : ''} ${it.stroke ? `fill="none" ${paint('stroke', it.color)} stroke-width="${n(it.stroke)}" stroke-linejoin="round"` : paint('fill', it.color)}${it.angle ? ` transform="rotate(${n(-it.angle)} ${n(it.x)} ${n(it.y)})"` : ''}${it.rtl ? ' direction="ltr" unicode-bidi="bidi-override"' : ''} xml:space="preserve">${esc(shown)}</text>`,
       );
     }
     const c = it.clip;

@@ -3,6 +3,7 @@
 // newest JavaScript it uses with it: the Mac and Linux app windows don't have all of it.
 
 import type { ObjectPicture } from './object-picture';
+import { shownPage } from '../io/pdf-shown-page';
 
 /**
  * The first page at twice its size (sharp when printed), at most 2400 pixels on its longer side as
@@ -202,9 +203,10 @@ export async function pdfText(bytes: Uint8Array): Promise<string> {
       const content = await page.getTextContent();
       type Piece = { x: number; y: number; w: number; h: number; s: string };
       const pieces: Piece[] = [];
-      for (const it of content.items) {
-        if (!('str' in it) || !it.str) continue;
-        const t = it.transform as number[];
+      // (a page with a /Rotate, often a landscape report, is read as it is shown, upright)
+      const shown = shownPage(page, content.items.filter((it) => 'str' in it && !!it.str) as { str: string; transform: number[]; width: number; height: number }[]);
+      for (const it of shown.items) {
+        const t = it.transform;
         pieces.push({ x: t[4], y: t[5], w: it.width, h: Math.abs(t[3]) || it.height || 10, s: it.str });
       }
       // rows top to bottom; a piece joins a row when its baseline is within a third of its height

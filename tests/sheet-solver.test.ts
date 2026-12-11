@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { Workbook } from '../src/sheet/workbook';
-import { lp, modelNames, modelFromNames, type SolverModel } from '../src/sheet/solver';
+import { lp, modelNames, modelFromNames, violation, type Problem, type SolverModel } from '../src/sheet/solver';
 import { runSolver, keepAnswer, answerReport } from '../src/sheet/solver-sheet';
 
 function sheet(cells: Record<string, string>) {
@@ -121,5 +121,47 @@ describe('Solver', () => {
     expect(back.objective).toBe('=$B$5');
     expect(back.goal).toBe('min');
     expect(back.constraints).toEqual([{ lhs: '=$B$4', rel: '<=', rhs: '=10' }, { lhs: '=$B$1:$B$3', rel: 'int' }]);
+  });
+});
+
+// Excel's AllDifferent constraint: the k cells hold the whole numbers 1 to k, each once (Microsoft
+// Support, "Define and solve a problem by using Solver": "dif ... AllDifferent").
+describe('Solver: all-different constraints (#848)', () => {
+  const allDif = (groups: number[][], n: number): Problem => ({
+    n, x0: new Array(n).fill(1), lower: new Array(n).fill(1), upper: new Array(n).fill(n), integer: new Array(n).fill(true),
+    allDifferent: groups, limits: [], evaluate: () => ({ f: 0, g: [] }), precision: 1e-6, intTolerance: 0.01, convergence: 1e-4,
+    deadline: Infinity, maxEvaluations: 1, population: 10, seed: 1,
+  });
+
+  it('counts a repeated value as breaking the constraint', () => {
+    expect(violation(allDif([[0, 1, 2]], 3), [1, 1, 3], [])).toBeGreaterThan(0);
+    expect(violation(allDif([[0, 1, 2]], 3), [3, 1, 2], [])).toBe(0);
+    // a cell named twice in a group is one cell
+    expect(violation(allDif([[0, 1, 1, 2]], 3), [2, 3, 1], [])).toBe(0);
+  });
+
+  const distinct = (xs: number[]) => [...xs].sort((a, b) => a - b);
+
+  it('takes a cell named by two overlapping areas once', () => {
+    // minimise A1 + 2·A2 + 3·A3 over the orders of 1, 2, 3: A1 = 3, A2 = 2, A3 = 1, total 10
+    const { wb, s } = sheet({ A1: '1', A2: '1', A3: '1', A4: '=A1+2*A2+3*A3' });
+    const run = runSolver(wb, s, model({ engine: 'evolutionary', goal: 'min', objective: '=$A$4', vars: '=$A$1:$A$3', seed: 3, constraints: [{ lhs: '=$A$1:$A$2,$A$2:$A$3', rel: 'dif' }] }));
+    if (typeof run === 'string') throw new Error(run);
+    expect(distinct(run.result.x)).toEqual([1, 2, 3]);
+    expect(run.result.f).toBe(10);
+  });
+
+  it('never reports a repeated value in groups that share cells as keeping the constraints', () => {
+    // A1:A2 and A2:A3 each hold 1 and 2: A1 = A3, and A2 the other
+    const { wb, s } = sheet({ A1: '1', A2: '1', A3: '1', A4: '=A1+A2+A3' });
+    const two = runSolver(wb, s, model({ engine: 'evolutionary', goal: 'min', objective: '=$A$4', vars: '=$A$1:$A$3', seed: 5, constraints: [{ lhs: '=$A$1:$A$2', rel: 'dif' }, { lhs: '=$A$2:$A$3', rel: 'dif' }] }));
+    if (typeof two === 'string') throw new Error(two);
+    expect(two.result.status).toBe('converged');
+    expect(two.result.x[0]).toBe(two.result.x[2]);
+    expect(two.result.x[1]).not.toBe(two.result.x[0]);
+    // and A1, A3 also differing too: three cells, each pair holding 1 and 2, can't be done
+    const three = runSolver(wb, s, model({ engine: 'evolutionary', goal: 'min', objective: '=$A$4', vars: '=$A$1:$A$3', seed: 5, constraints: [{ lhs: '=$A$1:$A$2', rel: 'dif' }, { lhs: '=$A$2:$A$3', rel: 'dif' }, { lhs: '=$A$1,$A$3', rel: 'dif' }] }));
+    if (typeof three === 'string') throw new Error(three);
+    expect(three.result.status).toBe('infeasible');
   });
 });

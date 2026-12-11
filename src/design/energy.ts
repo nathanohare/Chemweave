@@ -1196,9 +1196,23 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       frags.push({ atoms, first: a, sig: drawnSig(placed), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
-    for (const q of [...(old.energy?.paths ?? []), ...d.paths].flatMap((p) => p.points)) {
-      if (!q.drawn?.atoms.length) continue;
-      const pieces = drawnPieces(q.drawn).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
+    // Each species drawn on the diagram took one structure: the old diagram's species (the new
+    // settings' for a diagram that kept none), each matched to one structure only, the first in the
+    // frame (the one drawn with the diagram; a copy put on by hand was added later), so a copy of a
+    // species put on the diagram by hand stays (coordinators #796, from #339).
+    // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
+    // (the same column, energy and name), so a second pathway's point doesn't take the copy.
+    const drewOnce = new Set<string>();
+    const before = old.energy ?? d;
+    const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
+      const one = `${k}|${q.g}|${q.label}`;
+      const drawn = !!q.drawn?.atoms.length;
+      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || drewOnce.has(one)) return [];
+      drewOnce.add(one);
+      return drawn ? [q] : [];
+    }));
+    for (const q of drew) {
+      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
         if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;
@@ -1210,7 +1224,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           if (!hit) break;
           found.push(hit);
         }
-        if (found.length === pieces.length) for (const g of found) drawnFor.add(g.first);
+        if (found.length === pieces.length) {
+          for (const g of found) drawnFor.add(g.first);
+          break;
+        }
       }
     }
     for (const g of frags) {
@@ -1223,7 +1240,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
   keepHideLock(doc, old, parts.shapes);
   // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
   const pad = 0.5 * doc.style.bondLength;
-  const frame: Frame = { atoms: [...kept.atoms, ...(parts.atoms ?? [])], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
+  // (the drawn structures first: the next redraw takes the first match of a species as its own,
+  // so a copy put on by hand, kept after them, stays through any number of redraws)
+  const frame: Frame = { atoms: [...(parts.atoms ?? []), ...kept.atoms], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   const r = (v: number) => Math.round(v * 100) / 100;
   const energy: EnergyData = { ...d, margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };
@@ -1498,9 +1517,9 @@ export function contentsBox(c: Contents, L: number): Rect {
 }
 
 /** Put a copy of a drawn structure (its atoms, bonds and text) in the drawing, moved by (dx, dy). Call inside an edit. */
-export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { atoms: number[]; captions: number[] } {
+export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[] } {
   const ids = new Map<number, number>();
-  const out = { atoms: [] as number[], captions: [] as number[] };
+  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[] };
   // multicentre points after the atoms they stand for
   for (const a of [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
@@ -1527,6 +1546,17 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { 
   for (const t of c.captions) {
     const { id: _id, attach: _at, ...rest } = structuredClone(t);
     out.captions.push(doc.addCaption({ ...rest, x: t.x + dx, y: t.y + dy }).id);
+  }
+  // (`withShapes`: the signs and dots stuck to the atoms, a salt's circled charges, on the copies;
+  // one stuck to an atom not placed, or to none, is left out)
+  if (withShapes) for (const sh of c.shapes) {
+    const { id: _id, ...rest } = structuredClone(sh);
+    if (!rest.pin) continue;
+    const ref = rest.pin.ref.map((x) => ids.get(x));
+    if (ref.some((x) => x === undefined)) continue;
+    rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
+    if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
   }
   return out;
 }

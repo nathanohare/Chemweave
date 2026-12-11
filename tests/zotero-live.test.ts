@@ -567,3 +567,44 @@ describe('Zotero\'s text for a citation kept from a Word file', () => {
     expect(citationTexts(host.t).get(id)).toBe('1,2');
   });
 });
+
+describe('Zotero citations in text boxes and headers', () => {
+  // (Zotero's ACS style numbers citations in superscript: ACS Style Guide, ch. 14)
+  const boxed = (): TestHost => {
+    const host = new TestHost('Text.', 5);
+    const t = newDocument();
+    host.t = {
+      ...host.t,
+      citeStyle: 'elsevier',
+      runs: [{ text: 'Text.' }, objectRun(2)],
+      objects: { 1: { kind: 'cite', refs: [] }, 2: { kind: 'textbox', runs: [{ text: 'Box ' }, objectRun(1)], w: 100, float: { x: 0, y: 0, wrap: 'square' } } as DocObject, 3: { kind: 'cite', refs: [] } },
+      hf: { ...t.hf, bodies: { header: { runs: [{ text: 'Head ' }, objectRun(3)] } } },
+    };
+    return host;
+  };
+  const boxRun = (h: TestHost, id: number) => (h.t.objects[2] as Extract<DocObject, { kind: 'textbox' }>).runs.find((r) => r.obj === id);
+
+  it('sets the text of a citation in a text box, raised as Zotero\'s style has it', async () => {
+    const host = boxed();
+    const z = fakeZotero([
+      () => ['Application.getActiveDocument', []],
+      () => ['Field.setText', [D, '1', '<sup>1</sup>', false]],
+      () => ['Document.complete', [D]],
+    ]);
+    expect(await runZotero('refresh', host, z.post)).toBe('done');
+    // (no error sent back: the citation was found)
+    expect(z.answers.some((a) => typeof a === 'object' && a !== null && 'error' in a)).toBe(false);
+    expect(boxRun(host, 1)?.sup).toBe(true);
+  });
+
+  it('raises a header\'s citation when Zotero\'s style puts citations in superscript', async () => {
+    const host = boxed();
+    await runZotero('setDocPrefs', host, fakeZotero([
+      () => ['Document.setDocumentData', [D, PREFS_HTTP]],
+      () => ['Document.complete', [D]],
+    ]).post);
+    expect(host.t.citeStyle).toBe('acs');
+    expect(host.t.hf.bodies?.header?.runs.find((r) => r.obj === 3)?.sup).toBe(true);
+    expect(boxRun(host, 1)?.sup).toBe(true);
+  });
+});

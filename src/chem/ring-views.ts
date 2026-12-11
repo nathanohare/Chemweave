@@ -785,6 +785,8 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
   // looking for rings, which takes long in a large lattice)
   if (onHexGrid(doc, atoms)) return null;
   let out: RingLayout | null = null;
+  // (atoms of the rings redrawn flat)
+  const flat = new Set<number>();
   // a second shaped ring that the first one's redrawing moves (two chairs in one structure)
   let later = false;
   // shaped rings that can't be redrawn flat (fused or bridged, as a decalin drawn as two chairs)
@@ -823,13 +825,18 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
         const lay = layoutRing(doc, vr, 'flat', nearestPlaces(doc, vr, 'flat'), faces, doc.style.bondLength * (ats[0].s ?? 1), centre);
         if (!lay) continue;
         out ??= { moves: new Map(), bonds: new Map() };
+        for (const x of vr.ring) flat.add(x);
         for (const [k, v] of lay.moves) if (!out.moves.has(k)) out.moves.set(k, v);
         for (const [k, v] of lay.bonds) out.bonds.set(k, v);
       }
     }
   }
+  // rings of any size drawn in perspective, puckered in their atoms' depths (a cage or fused rings
+  // from a template: camphor, cis-bicyclo[3.3.0]octane, cis-perhydroazulene), show their atoms'
+  // configuration by depth too, as a fused chair does (coordinators #795, from #393)
+  kept.push(...puckeredRings(doc, atoms, out, flat));
   if (kept.length) {
-    const wedges = depthWedges(doc, kept, out);
+    const wedges = depthWedges(doc, kept, out, flat);
     if (wedges.size) {
       out ??= { moves: new Map(), bonds: new Map() };
       for (const [k, v] of wedges) if (!out.bonds.has(k)) out.bonds.set(k, v);
@@ -857,6 +864,68 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
 }
 
 /**
+ * Rings (up to eight atoms, single bonds) among these atoms whose atoms all have a depth and
+ * don't lie in one plane: drawn in perspective from a 3-D shape (a template's). A flat ring turned
+ * as a sheet has depths too, but in one plane, and shows no configuration by them; a structure
+ * turned in 3-D (its atoms carry an xyz as well) has the depths of a conformer built for the turn,
+ * whose configuration is the builder's guess wherever the drawing gave none, so it is left out (the
+ * turn wedges the centres the drawing did show). Rings the stand-in `lay` redraws flat are left out.
+ * Fused or bridged rings only, sharing a bond or more with another ring: a single ring is drawn as
+ * a chair or boat for its stereo, read by the caller.
+ */
+function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null, flat: Set<number>): number[][] {
+  const out: number[][] = [];
+  // every ring met (puckered or not), by atom, to tell fused and bridged rings
+  const byAtom = new Map<number, number[][]>();
+  const done = new Set<string>();
+  const looked = new Set<number>();
+  // (an atom of a ring the stand-in redraws flat is left out; one it only moves, as a branch on
+  // that ring, is read where it moves to, its depth kept relative to the branch's first atom, so a
+  // fused bicyclic bonded to a flattened chair keeps its ring-fusion centres; #1136 outside review)
+  const at = (id: number) => { const p = lay?.moves.get(id); return p ? { ...p, depth: p.depth ?? 0 } : doc.atoms.get(id)!; };
+  const usable = (id: number) => { const a = doc.atoms.get(id)!; return a.depth !== undefined && !a.xyz && !flat.has(id); };
+  for (const id of atoms) {
+    const a = doc.atoms.get(id);
+    if (!a || a.multi || !usable(id) || doc.degree(id) < 3) continue;
+    const L = doc.style.bondLength * (a.s ?? 1);
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (looked.has(bid) || b.order !== 1 || outsideValence(b)) continue;
+      looked.add(bid);
+      for (const r of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
+        const key = [...r].sort((x, y) => x - y).join(',');
+        if (done.has(key)) continue;
+        done.add(key);
+        for (const x of r) { const l = byAtom.get(x); if (l) l.push(r); else byAtom.set(x, [r]); }
+        if (!r.every(usable)) continue;
+        const pts = r.map(at);
+        if ( !ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1)) continue;
+        // (the plane that fits the ring best, by Newell's method, and how far its atoms stand off it)
+        const n = [0, 0, 0];
+        const c = [0, 0, 0];
+        pts.forEach((p, k) => {
+          const q = pts[(k + 1) % pts.length];
+          n[0] += (p.y - q.y) * (p.depth! + q.depth!);
+          n[1] += (p.depth! - q.depth!) * (p.x + q.x);
+          n[2] += (p.x - q.x) * (p.y + q.y);
+          c[0] += p.x / pts.length; c[1] += p.y / pts.length; c[2] += p.depth! / pts.length;
+        });
+        const nl = Math.hypot(n[0], n[1], n[2]);
+        if (!nl) continue;
+        const off = Math.max(...pts.map((p) => Math.abs(((p.x - c[0]) * n[0] + (p.y - c[1]) * n[1] + (p.depth! - c[2]) * n[2]) / nl)));
+        if (off > 0.15 * L) out.push(r);
+      }
+    }
+  }
+  // (another ring met at two or more of its atoms)
+  return out.filter((r) => {
+    const seen = new Map<number[], number>();
+    for (const x of r) for (const o of byAtom.get(x) ?? []) if (o !== r) { const k = (seen.get(o) ?? 0) + 1; if (k >= 2) return true; seen.set(o, k); }
+    return false;
+  });
+}
+
+/**
  * Is a six-membered ring of these atoms drawn as a chair or boat (not a regular hexagon)? Clean
  * Up, which draws every ring flat, then leaves no depths behind.
  */
@@ -881,12 +950,155 @@ export function shapedRingIn(doc: Doc, atoms: Set<number>): boolean {
  * The atoms whose configuration a drawing in perspective shows by its shape and depth, as the
  * chemistry engine is shown them (flatStandIn's wedges): what Turn in 3-D keeps wedged as it
  * turns and what a plain Flip calls a mirror image. A drawing with depth that shows none (a
- * cyclohexane chair, camphor's or a bicyclic's cage drawn at rest) has none.
+ * plain cyclohexane chair, or a flat drawing turned as a sheet) has none; camphor's or a fused
+ * bicyclic's cage from a template shows its centres by its depths.
  */
 export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
   const out = new Set<number>();
   const st = flatStandIn(doc, atoms);
   if (st) for (const b of st.bonds.values()) if (b.display === 'wedge' || b.display === 'hashWedge') out.add(b.a1);
+  return out;
+}
+
+/** The six-membered rings of single bonds among these atoms drawn as a chair or boat. */
+function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
+  const rings: number[][] = [];
+  const done = new Set<string>();
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    if (doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
+    for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
+      const key = [...r].sort((x, y) => x - y).join(',');
+      if (r.length !== 6 || done.has(key)) continue;
+      done.add(key);
+      if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) continue;
+      const f = fitView(doc, { ring: r, subs: [] });
+      if (f.view !== 'flat' && f.misfit < FITS) rings.push(r);
+    }
+  }
+  return rings;
+}
+
+/**
+ * The handedness a wedge (`up`) or hash on bond `bid` gives atom `c` as drawn: +1 or −1 (its
+ * neighbours' page directions in id order, the bond's end out of or into the page), 0 when the
+ * drawing can't say.
+ */
+export function drawnHand(doc: Doc, c: number, bid: number, up: boolean): number {
+  const here = doc.atoms.get(c);
+  const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x));
+  if (!here || nbrs.length < 3 || nbrs.length > 4) return 0;
+  const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
+  nbrs.sort((u, w) => other(u) - other(w));
+  const v = nbrs.map((x) => {
+    const q = doc.atoms.get(other(x))!, dx = q.x - here.x, dy = q.y - here.y, l = Math.hypot(dx, dy) || 1;
+    return [dx / l, dy / l, x.id === bid ? (up ? 1 : -1) : 0];
+  });
+  const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
+  const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
+  const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+  return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
+}
+
+/**
+ * A file's structure whose depths were dropped (changed in another program) and whose chair,
+ * read from the page alone, shows the mirror image of what the file's wedges show (a chair turned
+ * half round looks the same as its mirror image, fitView): each such ring is given the depths of
+ * the reading its wedges show, kept only where that makes more of the wedges agree. `want` holds
+ * the file's wedges as drawnDepthWedges gives them (#321 on #1148).
+ */
+export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number, { display: BondDisplay; a1: number }>): void {
+  if (onHexGrid(doc, atoms)) return;
+  // (by the handedness each wedge gives its centre as drawn: the reading may wedge another bond
+  // of the same centre for the same configuration)
+  const agreeing = () => {
+    const got = drawnDepthWedges(doc, atoms);
+    const byCentre = new Map([...got].map(([id, g]) => [g.a1, { id, g }]));
+    let n = 0;
+    for (const [id, w] of want) {
+      const h = byCentre.get(w.a1);
+      if (h && drawnHand(doc, w.a1, h.id, h.g.display === 'wedge') === drawnHand(doc, w.a1, id, w.display === 'wedge')) n++;
+    }
+    return n;
+  };
+  let best = agreeing();
+  for (const r of perspectiveRings(doc, atoms)) {
+    if (best === want.size) return;
+    const ats = r.map((id) => doc.atoms.get(id)!);
+    // (a ring with depths of its own already says which reading it is)
+    if (ats.some((a) => a.depth !== undefined)) continue;
+    const fit = fitView(doc, { ring: r, subs: [] });
+    const sh = fit.view === 'flat' ? null : shapeOf(fit.shape ?? fit.view);
+    if (!sh) continue;
+    ats.forEach((a, i) => { a.depth = -sh.z[fit.pos[i]] * fit.scale; });
+    const n = agreeing();
+    if (n > best) best = n;
+    else for (const a of ats) delete a.depth;
+  }
+}
+
+/**
+ * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
+ * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
+ * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
+ * Empty for structures with no ring drawn in perspective.
+ */
+export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
+  if (onHexGrid(doc, atoms)) return new Map();
+  // (and fused or bridged rings puckered in 3-D with no chair among them, a cis-bicyclo[3.3.0]octane's
+  // or a perhydroazulene's, whose ring-fusion configuration the engine reads from their depths,
+  // flatStandIn: #321 on #1148)
+  const rings = perspectiveRings(doc, atoms);
+  const seenRing = new Set(rings.map((r) => [...r].sort((x, y) => x - y).join(',')));
+  for (const r of puckeredRings(doc, atoms, null, new Set())) {
+    const key = [...r].sort((x, y) => x - y).join(',');
+    if (!seenRing.has(key)) { seenRing.add(key); rings.push(r); }
+  }
+  const out = rings.length ? depthWedges(doc, rings, null, new Set()) : new Map<number, { display: BondDisplay; a1: number; a2: number }>();
+  if (!rings.length) return out;
+  // a configuration the engine reads from the shape alone (a chair with no depths, as a file or a
+  // hand drawing gives it: flatStandIn's wedges on the ring redrawn flat), moved to the drawn
+  // places: for each centre not wedged above, the plain bond that, wedged or hashed where it is
+  // drawn, gives the handedness the stand-in's wedge gives (#321 on #1148)
+  const st = flatStandIn(doc, atoms);
+  if (!st) return out;
+  const wedged = new Set([...out.values()].map((w) => w.a1)), used = new Set(out.keys());
+  const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
+  const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
+  const hand = (v: number[][]) => {
+    const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+    return { sign: Math.abs(d) < 0.05 ? 0 : Math.sign(d), size: Math.abs(d) };
+  };
+  const unit = (p: { x: number; y: number }, q: { x: number; y: number }) => { const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy) || 1; return [dx / l, dy / l]; };
+  const wedges = [...st.bonds.entries()].filter(([, w]) => w.display === 'wedge' || w.display === 'hashWedge').sort(([x], [y]) => x - y);
+  for (const [bid, w] of wedges) {
+    const c = w.a1;
+    if (wedged.has(c)) continue;
+    const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x));
+    if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
+    // (a centre the drawing already shows by a stereo bond of its own keeps only that one)
+    if (nbrs.some((x) => stereoAnchor(doc, x) === c)) continue;
+    const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
+    nbrs.sort((u, v) => other(u) - other(v));
+    // the handedness the stand-in shows: its wedge's neighbour out of the page, the rest in it
+    const laid = (id: number) => st.moves.get(id) ?? doc.atoms.get(id)!;
+    const want = hand(nbrs.map((x) => [...unit(laid(c), laid(other(x))), x.id === bid ? (w.display === 'wedge' ? 1 : -1) : 0])).sign;
+    if (!want) continue;
+    const here = doc.atoms.get(c)!;
+    const flat = nbrs.map((x) => unit(here, doc.atoms.get(other(x))!));
+    let best: { bond: Bond; sign: number; size: number } | null = null;
+    nbrs.forEach((x, k) => {
+      if (x.display !== 'solid' || used.has(x.id)) return;
+      for (const sign of [1, -1]) {
+        const h = hand(flat.map((v, j) => [v[0], v[1], j === k ? sign : 0]));
+        if (h.sign === want && (!best || h.size > best.size)) best = { bond: x, sign, size: h.size };
+      }
+    });
+    const b = best as { bond: Bond; sign: number; size: number } | null;
+    if (!b) continue;
+    used.add(b.bond.id);
+    wedged.add(c);
+    out.set(b.bond.id, { display: b.sign > 0 ? 'wedge' : 'hashWedge', a1: c, a2: other(b.bond) });
+  }
   return out;
 }
 
@@ -902,7 +1114,7 @@ export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && shape
  * for, is left to the drawing. Each wedge starts at its atom, on one of its plain single bonds
  * not wedged for another atom, wedged or hashed whichever gives the handedness its depths give.
  */
-function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<number, { display: BondDisplay; a1: number; a2: number }> {
+function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null, flatRing: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
   const out = new Map<number, { display: BondDisplay; a1: number; a2: number }>();
   // (an atom the stand-in redraws flat has no depth: it is in the page's plane, which is depth 0
   // for the branch moved with it, its depths kept relative to its first atom; so a ring-fusion
@@ -930,6 +1142,11 @@ function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<n
   // each centre's choices: a bond and wedged or hashed, best (clearest to read) first
   const choices: { c: number; opts: { bond: Bond; to: number; sign: number }[] }[] = [];
   for (const c of centres) {
+    // (not an atom placed by Turn in 3-D, whose depth is the conformer's guess for a centre the
+    // drawing left open, nor one with a ring-fusion H-Dot or H-Dash, which says its configuration
+    // itself; #1136 outside review)
+    const ca = doc.atoms.get(c)!;
+    if (ca.xyz || ca.hDot) continue;
     const nbrs = (doc.adj.get(c) ?? []).map((bid) => doc.bonds.get(bid)!).filter((x) => !outsideValence(x));
     if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
     if (nbrs.some((x) => stereoAnchor(doc, x) === c) || nbrs.some((x) => lay?.bonds.has(x.id))) continue;
@@ -937,6 +1154,15 @@ function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<n
     nbrs.sort((u, w) => other(u) - other(w));
     const p = at(c);
     if (p.depth === undefined || nbrs.some((x) => at(other(x)).depth === undefined)) continue;
+    // (only an atom placed in 3-D, two or more of its neighbours in front of or behind it: a
+    // branch moved with a ring atom shares its first atom's depth, so a side chain's centre (a
+    // sec-butyl's, a cyclohexyl's on a chair) sees depth only towards the ring, and would read a
+    // handedness its drawing never gave it, #321 on #1148)
+    const tiny = 0.05 * doc.style.bondLength * (doc.atoms.get(c)!.s ?? 1);
+    if (nbrs.filter((x) => Math.abs(at(other(x)).depth! - p.depth!) > tiny).length < 2) continue;
+    // (nor one bonded to an atom of a chair the stand-in redraws flat: that atom's depth is the
+    // page's plane, not drawn, so it shows no face; a cage atom with a ring drawn on as a chair)
+    if (nbrs.some((x) => flatRing.has(other(x)))) continue;
     const want = hand(nbrs.map((x) => {
       const q = at(other(x));
       const d = [q.x - p.x, q.y - p.y, q.depth! - p.depth!];

@@ -178,6 +178,43 @@ describe('a projection on the page', () => {
     expect(stale).toEqual([frame]);
   }, 60000);
 
+  it('is reported stale only by a change to its own structure, not again by an edit elsewhere (coordinators #932)', () => {
+    const { doc, frame, front } = placed();
+    doc.edit('Make N', () => doc.updateAtom(front, { z: 7 }));
+    let stale: number[] = [];
+    doc.edit('check', () => { stale = refitNewman(doc, new Map([['a' + front, null]])); });
+    expect(stale).toEqual([frame]);
+    // a bond drawn in another structure while the recalculation waits: not reported again, so the
+    // recalculation isn't folded into that unrelated step
+    let other = 0;
+    doc.edit('Draw', () => { other = doc.addBond(doc.addAtom(900, 900, 6).id, doc.addAtom(914, 900, 6).id, 1).id; });
+    doc.edit('check', () => { stale = refitNewman(doc, new Map([['b' + other, null]])); });
+    expect(stale).toEqual([]);
+    // a bond of its own structure changed: reported
+    const own = [...doc.bonds.values()].find((b) => b.a1 === front || b.a2 === front)!;
+    doc.edit('Order', () => doc.updateBond(own.id, { order: own.order }));
+    doc.edit('check', () => { stale = refitNewman(doc, new Map([['b' + own.id, { ...own }]])); });
+    expect(stale).toEqual([frame]);
+  }, 60000);
+
+  it('keeps the recalculation with the edit that made it stale through a move, not with the move (coordinators #932)', async () => {
+    const { staleStep } = await import('../src/design/newman');
+    const { doc, frame, front } = placed();
+    const link = () => doc.shapes.get(frame)!.newman!.link!;
+    doc.edit('Make N', () => doc.updateAtom(front, { z: 7 }));
+    let had = staleStep(undefined, structureKey(doc, doc.fragmentOf(link().front)), doc.lastStep());
+    const madeStale = had.step;
+    // a pure move of the structure: reported again, but the same structure
+    doc.edit('Move', () => { for (const a of [...doc.fragmentOf(front)]) doc.updateAtom(a, { x: doc.atoms.get(a)!.x + 5 }); });
+    had = staleStep(had, structureKey(doc, doc.fragmentOf(link().front)), doc.lastStep());
+    expect(had.step).toBe(madeStale);
+    // a second change to the structure: the recalculation goes with that one
+    doc.edit('Make O', () => doc.updateAtom(front, { z: 8 }));
+    had = staleStep(had, structureKey(doc, doc.fragmentOf(link().front)), doc.lastStep());
+    expect(had.step).toBe(doc.lastStep());
+    expect(had.step).not.toBe(madeStale);
+  }, 60000);
+
   it('lets go of a bond that is gone', () => {
     const { doc, frame, front, back } = placed();
     const bond = [...doc.bonds.values()].find((b) => (b.a1 === front && b.a2 === back) || (b.a1 === back && b.a2 === front))!;

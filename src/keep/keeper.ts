@@ -5,7 +5,8 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, pathExists, fileMissing, baseName, extensionOf, withExtension } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, pathExists, fileMissing, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { browserVersionKey } from './version-handles';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
@@ -52,14 +53,20 @@ export function versionStamp(at: number): string {
   return `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}.${two(d.getMinutes())}`;
 }
 
-function versionKey(ref: FileRef, name: string): string | null {
+async function versionKey(ref: FileRef, name: string, look = false): Promise<string | null> {
   if (ref.kind === 'path') return ref.path;
-  if (ref.kind === 'handle') return `browser:${ref.handle.name || name}`;
+  // (a browser file by a key of its own, not its name alone: two files of one name in different folders have one each;
+  // `look`, for Version History, claims none)
+  if (ref.kind === 'handle') return browserVersionKey(ref.handle, name, undefined, look);
   return null;
 }
 
-/** A modal window is open (one opened with showModal(); tool windows opened with show() stay open beside the work). */
+/**
+ * A modal window is open (one opened with showModal(); tool windows opened with show() stay open
+ * beside the work), or the system's Save Changes question, which no dialog element shows.
+ */
 function modalOpen(): boolean {
+  if (saveQuestionOpen()) return true;
   for (const d of document.querySelectorAll('dialog[open]')) {
     // (src/ui/modal-guard.ts marks every modal window; :modal where the browser knows it)
     if (d.classList.contains('is-modal')) return true;
@@ -274,7 +281,7 @@ export class Keeper {
   adopt(t: Tab, file: string, data: Uint8Array, token = this.ws.token(t)): void {
     if (this.ended || !t.dirty) return;
     // (`token`: its edit count when it was opened from the copy, so a change since is copied again)
-    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token }, file, data).catch(() => {});
+    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token, v3000: !!t.v3000, ketJson: !!t.ketJson }, file, data).catch(() => {});
   }
 
   /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
@@ -282,9 +289,12 @@ export class Keeper {
     const ws = this.ws, host = this.host;
     // (whether its drawing is lent out, and what it holds, are read when its turn comes to be
     // copied: the copies wait for others being made first, and a structure may be drawn meanwhile)
+    // (its name, file and how the file is written are read together, when its turn comes, as its token is:
+    // a Save As meanwhile changes them all, never the format alone beside the old name)
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
-      id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp,
+      id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
+      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
     }));
     return this.recovery.copy(tabs);
   }
@@ -367,7 +377,7 @@ export class Keeper {
       }
     }
     // the file as it was, before this session first writes over it
-    const key = versionKey(ref, name);
+    const key = await versionKey(ref, name);
     if (key && this.versions.firstSave(key)) {
       const was = p.versionsKeep > 0 ? await readRef(ref) : null;
       // the file is there with something in it, but couldn't be read: no copy of it can be kept
@@ -441,8 +451,7 @@ export class Keeper {
       this.missingPaused.delete(tab.id);
       closeNotice(`disk-${tab.id}`);
     }
-    const key = versionKey(tab.ref, tab.name);
-    if (key) void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => {});
+    void versionKey(tab.ref, tab.name).then((key) => { if (key) void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => {}); });
     // Save As somewhere else: the lock moves with it
     // (and who had the old file open says nothing about the new one: no "no longer open" notice for it)
     if (!sameRef(was, tab.ref)) {
@@ -548,7 +557,9 @@ export class Keeper {
         void this.changedOnDisk(t, disk);
         return;
       }
-      void this.reload(t);
+      // (a reload cut short, the tab edited while the file was read: the notice comes back at the next
+      // look at the file, as AutoSave stays paused, so Reload, Keep My Version and Open Their Version are offered again)
+      void this.reload(t).then((ok) => { if (!ok && this.ws.tabs.includes(t) && this.told.get(t.id) === mark) this.told.delete(t.id); });
     };
     notice(`disk-${t.id}`, `${t.name} changed on disk`,
       `It was changed ${when(disk.modified)} outside Chemweave: by another program, someone else in a shared folder, or OneDrive bringing in changes.` +
@@ -581,8 +592,10 @@ export class Keeper {
     if (busy()) return false;
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
+    // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
+    const asked = wasDirty ? this.ws.token(t) : 0;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
-    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty || !t.dirty);
+    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
     // (the stamp is taken before the bytes are read: a change made between the two then shows as a
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
@@ -826,7 +839,7 @@ export class Keeper {
     for (const s of left) {
       const mine = r.picked.filter((x) => x.session === s).map((x) => x.tab);
       // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
-      let done = mine;
+      let done = mine, held = 0;
       if (r.action === 'reopen') {
         done = [];
         for (const t of mine) {
@@ -836,9 +849,20 @@ export class Keeper {
           const ref: FileRef = t.path && desktop && !taken ? { kind: 'path', path: t.path } : { kind: 'none' };
           const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
           const tab = await this.ws.openAs(bytes, t.file, { name: taken ? `${stem} (recovered)${ext}` : t.name, ref, dirty: true, stamp: ref.kind === 'path' ? t.stamp : null });
-          if (tab) { opened++; done.push(t); }
+          if (tab) {
+            // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
+            if (t.v3000) tab.v3000 = true;
+            if (t.ketJson) tab.ketJson = true;
+            opened++;
+            // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
+            // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
+            // (when the new copy couldn't be written, or the app is closing, the old one is kept: it is the only copy)
+            const adopted = !tab.dirty || (!this.ended && await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).then(() => true, () => false));
+            if (adopted) done.push(t);
+            else held++;
+          }
         }
-        unread += mine.length - done.length;
+        unread += mine.length - done.length - held;
       }
       if (done.length) await this.recovery.forget(s, done.map((t) => t.file)).catch(() => {});
       if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});
@@ -852,13 +876,16 @@ export class Keeper {
 
   /** File > Versions and Recovery > Version History…: the kept versions of the tab's file. */
   async historyCommand(tab: Tab): Promise<void> {
-    const key = versionKey(tab.ref, tab.name);
+    // (only looked up: a browser file just looked at claims no key, so the versions kept under its name before
+    // stay with the file that saves first; one with no key of its own yet has no versions listed)
+    const found = await versionKey(tab.ref, tab.name, true);
+    const key = found ?? (tab.ref.kind === 'handle' ? '' : null);
     const p = this.prefs;
-    if (!key) {
+    if (key === null) {
       await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
       return;
     }
-    const list = await this.versions.list(key).catch(() => [] as Version[]);
+    const list = key ? await this.versions.list(key).catch(() => [] as Version[]) : [];
     const place = tab.ref.kind === 'path' ? tab.ref.path : tab.name;
     const note = p.versionsKeep
       ? `Up to ${p.versionsKeep} versions are kept${p.versionsDays ? `, for ${p.versionsDays} days` : ''} (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).`

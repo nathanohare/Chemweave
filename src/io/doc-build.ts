@@ -84,6 +84,11 @@ export class DocBuilder {
     return id;
   }
 
+  /** The paragraphs ended so far (a table counts as one): the place of the next. */
+  get paraCount(): number {
+    return this.paras.length;
+  }
+
   get hasText(): boolean {
     return this.open;
   }

@@ -564,9 +564,15 @@ export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint
   return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
 }
 
-/** The picture as shown, as a data URL, once loaded (for exports, which can wait). */
-export async function fxSrcAsync(p: FxPicture): Promise<string | undefined> {
+/**
+ * The picture as shown, as a data URL, once loaded (for exports, which can wait). When its settings
+ * can't be worked in it is its own image, unless `strict`: then it refuses, for a copy that must
+ * never hold what a shape cut or a removed background hides (a picture copied on its own).
+ */
+export async function fxSrcAsync(p: FxPicture, strict = false): Promise<string | undefined> {
   if (!hasFx(p.fx) || !p.src) return p.src;
   const png = await fxPng(p).catch(() => null);
-  return png ? dataUrl(png, 'image/png') : p.src;
+  if (png) return dataUrl(png, 'image/png');
+  if (strict) throw new Error('its Picture Format settings could not be worked in, so it was not copied');
+  return p.src;
 }

@@ -5,6 +5,7 @@ import { Doc, applyBase, frozenStereo } from '../model';
 import type { Selection } from '../editor/editor';
 import { turnMorphFor } from '../morph/turn-pairing';
 import { frameMembers } from '../editor/frames';
+import { withCompoundParts } from '../editor/compound-parts';
 
 /** The selected things (everything when `sel` is null) as a drawing of their own. */
 export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
@@ -49,7 +50,9 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
       const r = doc.arrows.get(id);
       if (r) { out.addArrow(structuredClone(r)); seen(id); }
     }
-    for (const id of ids.shapes) {
+    // (in the drawing's order, not the order they were picked in: a paste numbers them in this
+    // order, and an orbital's parts are told apart by their order, coordinators #796)
+    for (const id of [...ids.shapes].sort((a, b) => a - b)) {
       const s = doc.shapes.get(id);
       // a placeholder for a picture from ChemDraw has no picture in it to copy
       if (!s || s.picture) continue;
@@ -89,7 +92,9 @@ export function extractDrawing(doc: Doc, sel: Selection | null): Doc {
  * (editor/cut-guard.ts).
  */
 export function copiedIds(doc: Doc, sel: Selection | null): Selection {
-  if (sel) sel = withFrameMembers(doc, sel);
+  // (a compound object's parts as Delete takes them, a diagram's structures and their linked text
+  // too, so a cut copies all it deletes; coordinators #796, from #350)
+  if (sel) sel = withFrameMembers(doc, withCompoundParts(doc, sel));
   const atoms = new Set<number>(sel ? sel.atoms : doc.atoms.keys());
   const bonds = new Set<number>(sel ? sel.bonds : doc.bonds.keys());
   // a selected bond brings its atoms, and selected atoms bring the bonds between them

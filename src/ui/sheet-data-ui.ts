@@ -18,6 +18,7 @@ import { SHEET_REASONS } from '../sheet/can-run';
 import { readTyped, maxOf } from '../sheet/values';
 import { readDateTime } from '../sheet/dates';
 import { WildcardTooLong } from '../sheet/fn-criteria';
+import { windowOpened } from './window-open';
 
 export interface DataUiHost {
   readonly view: SheetView;
@@ -246,6 +247,7 @@ export class SheetData {
     document.body.append(d);
     // not modal: the sheet can be clicked and typed in while it is open
     d.show();
+    windowOpened(d);
     what.focus();
     what.select();
   }

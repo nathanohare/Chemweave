@@ -5,7 +5,7 @@
 import type { DocFile } from '../document/doc-file';
 import type { DocText } from '../document/document';
 import type { Deck } from '../deck/deck';
-import { citeCounts, citationWarning, citeSuper, fieldOrder, type Reference } from '../document/references';
+import { citeCounts, citationWarning, citeSuper, fieldOrder, withCitesRaised, type Reference } from '../document/references';
 import { citeFormat } from '../document/cite-styles';
 import type { RefHolder } from './references-dialog';
 
@@ -21,10 +21,9 @@ export function docHolder(key: string, name: string, file: DocFile, changed: () 
     citeOptions: () => file.t.citeOptions,
     // citations go up into superscript or down onto the line as the style has them
     setStyle: (style, options) => {
-      const t = file.t;
-      const sup = citeSuper(citeFormat(style, options));
-      const runs = t.runs.map((r) => (r.obj !== undefined && t.objects[r.obj]?.kind === 'cite' && !!r.sup !== sup ? { ...r, sup: sup || undefined, sub: undefined } : r));
-      file.ed.update({ ...t, runs, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation Style');
+      // (in table cells, notes, text boxes, headers and footers too)
+      const t = withCitesRaised(file.t, citeSuper(citeFormat(style, options)));
+      file.ed.update({ ...t, citeStyle: style, citeOptions: Object.keys(options).length ? options : undefined } as DocText, 'Citation Style');
       changed();
     },
     uses: () => citeCounts(file.t),
