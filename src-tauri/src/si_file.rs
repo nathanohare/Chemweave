@@ -332,7 +332,16 @@ fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
         bytes.extend_from_slice(rel.as_bytes());
         bytes.push(0);
     }
-    std::fs::write(&list, bytes).map_err(|e| format!("Could not write {}: {e}", list.display()))
+    // (written beside and renamed over: a pack reading the list meanwhile sees the old list or the
+    // new one, never a half-written one that would drop every kept file)
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = project.join(format!("{KEPT_HIDDEN}.{}-{n}.writing", std::process::id()));
+    std::fs::write(&temp, bytes).map_err(|e| format!("Could not write {}: {e}", list.display()))?;
+    std::fs::rename(&temp, &list).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("Could not write {}: {e}", list.display())
+    })
 }
 
 /// Parse a `.~hidden-kept` list (NUL-terminated, or one path per line as written by earlier versions).
@@ -457,7 +466,7 @@ fn is_hidden(rel: &str) -> bool {
 /// project: the .lock saying who has it open, the keeper's .~lock. and .~sweep. files, a save
 /// being written (.~saving.…, .….saving-…), and macOS's .DS_Store.
 fn app_file(name: &str) -> bool {
-    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
+    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || (name.starts_with(".~hidden-kept.") && name.ends_with(".writing")) || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
 }
 
 /// SI project files Chemweave writes via `write_bytes`: a leftover `<base>.<pid>-<n>.saving` from

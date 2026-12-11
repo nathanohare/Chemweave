@@ -12,7 +12,7 @@ import { escapeMarkupLines, markerLength, plainWithPlaces, startsMarker } from '
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
 // (a name's printed characters and its italic asterisks, as nameRuns reads them: the stereo asterisk of
 // (1R*) prints, also beside typed italics; coordinators #1162, from #1125)
-import { nameItalicStars, namePlainWithPlaces, typedItalics } from './chem-names';
+import { isStereoStar, nameItalicStars, namePlainWithPlaces, typedItalics } from './chem-names';
 
 /** What an edit of the preview's text at [start, end) is. */
 export type EditKind =
@@ -58,6 +58,16 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
   let put = typed;
   if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = typed.replace(/\*/g, '\\*');
   let out = raw.slice(0, ra) + put + kept + raw.slice(rb);
+  // (a name with italics typed: a stereo asterisk of (1R*) outside the edit whose ")" or "," the edit took
+  // out, or whose letter it changed, would turn italics on; it stays an asterisk, escaped, as it was shown)
+  if (toggles) {
+    const shift = put.length + kept.length - (rb - ra);
+    const was: number[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === '*' && raw[i - 1] !== '\\' && !stars.has(i) && (i < ra || i >= rb)) was.push(i < ra ? i : i + shift);
+    }
+    for (const j of was.reverse()) if (out[j] === '*' && !isStereoStar(out, j)) out = out.slice(0, j) + '\\' + out.slice(j);
+  }
   // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl")
   if (toggles && !put) {
     for (let i = Math.max(0, ra - 1); i <= ra + kept.length && i < out.length - 1;) {
@@ -503,7 +513,7 @@ export function shiftSpans(spans: readonly SourceSpan[], start: number, end: num
     }
     if (s.end <= start && !(into && s.src === into && s.end === start && start === end && !spans.some((x) => x.src === into && x.start < start && start < x.end))) { out.push(s); continue; }
     // (an empty stretch of custom text typed at is the one edited: it takes the text in, not moved past it)
-    if (s.start >= end && !(into && s.src === into && s.start === end && (s.end > end || s.end === s.start) && start === end && !spans.some((x) => x !== s && x.src === into && x.end === start))) {
+    if (s.start >= end && !(into && s.src === into && s.start === end && s.end > end && start === end && !spans.some((x) => x !== s && x.src === into && x.end === start))) {
       out.push({ ...s, start: s.start + delta, end: s.end + delta });
       continue;
     }

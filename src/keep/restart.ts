@@ -383,9 +383,9 @@ export async function forgetRestart(store: KeepStore, made?: number): Promise<vo
   if (made === undefined) return clear(store);
   const mine = `${stemOf(made)}-`;
   const list = await readList(store);
-  // (the attempt didn't get as far as writing its own list: only its own copies go)
+  // (the attempt didn't get as far as writing its own list: only its own copies go, and any of them left half written)
   if (!list || list.made !== made) {
-    for (const f of await store.list(FOLDER).catch(() => [])) if (!f.folder && f.name.startsWith(mine)) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
+    for (const f of await store.list(FOLDER).catch(() => [])) if (!f.folder && (f.name.startsWith(mine) || f.name.startsWith(`.~saving.${mine}`))) await store.remove(`${FOLDER}/${f.name}`).catch(() => {});
     return;
   }
   const keep = list.tabs.filter((t) => t.copy && !t.copy.startsWith(mine)).map((t) => ({ ...t, windowOf: undefined }));

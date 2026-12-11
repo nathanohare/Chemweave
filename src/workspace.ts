@@ -1126,15 +1126,20 @@ export class Workspace {
     return p;
   }
 
+  /** A split screen canvas beside `tab` (or `tab` itself in the pane): a caption still being typed in it is finished there, so it is counted. */
+  private leavePaneOf(tab: Tab): void {
+    if (this.pane && (tab === this.pane || tab === this.active) && this.pane !== this.active) {
+      this.hooks.paneLeave?.(this.pane);
+      this.noteChange(this.pane);
+    }
+  }
+
   private async closeNow(tab: Tab): Promise<boolean> {
     this.hooks.closing?.(tab);
     // (a cell whose typing a data validation alert holds is answered first: leaving the sheet would drop it)
     if (this.heldTyping()) return false;
     // (a split screen canvas: a caption still being typed in it is finished there first, so it is counted)
-    if (this.pane && (tab === this.pane || tab === this.active) && this.pane !== this.active) {
-      this.hooks.paneLeave?.(this.pane);
-      this.noteChange(this.pane);
-    }
+    this.leavePaneOf(tab);
     if (tab === this.active) this.noteChange(tab);
     // another window of a document: closing it closes nothing else (the document stays open in its other tabs)
     if (tab.windowOf) { this.drop(tab); return true; }
@@ -1148,10 +1153,7 @@ export class Workspace {
       clearTimeout(timer);
       if (!this.tabs.includes(tab)) return true;
       if (tab.windowOf) { this.drop(tab); return true; }
-      if (this.pane && (tab === this.pane || tab === this.active) && this.pane !== this.active) {
-        this.hooks.paneLeave?.(this.pane);
-        this.noteChange(this.pane);
-      }
+      this.leavePaneOf(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
     if (this.handOver(tab)) { this.drop(tab); return true; }
@@ -1167,10 +1169,7 @@ export class Workspace {
       // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
       if (tab === this.active) this.hooks.closing?.(tab);
       // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
-      if (this.pane && (tab === this.pane || tab === this.active) && this.pane !== this.active) {
-        this.hooks.paneLeave?.(this.pane);
-        this.noteChange(this.pane);
-      }
+      this.leavePaneOf(tab);
       if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
       if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }

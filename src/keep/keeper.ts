@@ -5,7 +5,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, fileMissing, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
 import { browserVersionKey } from './version-handles';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
@@ -371,9 +371,22 @@ export class Keeper {
       } else if (seen) {
         const unknown = seen === 'unknown';
         if (how === 'autosaved') {
-          this.paused.add(tab.id);
-          if (disk) await this.changedOnDisk(tab, disk, unknown);
-          else {
+          if (disk) {
+            this.paused.add(tab.id);
+            await this.changedOnDisk(tab, disk, unknown);
+          } else if (tab.stamp) {
+            // (a file kept a stamp of that can't be looked at for now, as a network drive away a moment:
+            // AutoSave waits, and goes on by itself once the file is seen again as it was, as for a missing one)
+            if (this.told.get(tab.id) !== MISSING) {
+              this.told.set(tab.id, MISSING);
+              if (!this.paused.has(tab.id)) { this.paused.add(tab.id); this.missingPaused.add(tab.id); }
+              notice(`disk-${tab.id}`, `AutoSave paused for ${tab.name}`, `${name} can’t be read just now, so it couldn’t be checked for changes made outside Chemweave. AutoSave goes on once it can be read again; Save saves it now.`, [
+                { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+                { label: 'Dismiss', run: () => {} },
+              ]);
+            }
+          } else {
+            this.paused.add(tab.id);
             this.missingPaused.delete(tab.id);
             notice(`disk-${tab.id}`, `AutoSave stopped for ${tab.name}`, `${name} couldn’t be checked for changes made outside Chemweave. AutoSave waits until you save it yourself (Ctrl+S).`, [
               { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
@@ -727,10 +740,11 @@ export class Keeper {
     // OneDrive's copy with this computer's name, when a change here and one elsewhere collided
     const copy = p.warnOpenElsewhere && inOneDrive(path) ? oneDriveConflictPath(path, this.me.host) : null;
     if (copy) {
-      const there = !(await fileMissing(copy));
+      // (only a copy seen to be there counts: one that can't be looked at just now leaves what was known)
+      const found = await pathFound(copy);
       const before = this.conflicts.get(t.id);
-      this.conflicts.set(t.id, there);
-      if (there && before === false) {
+      if (found !== null) this.conflicts.set(t.id, found);
+      if (found === true && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
           // (opened by its path, as File ▸ Open does: stamped before it is read, so a change OneDrive writes meanwhile is seen at a save)
           { label: 'Open a Copy', run: () => void this.ws.openPath(copy).catch((e: unknown) => this.host.flash(`Could not open ${baseName(copy)}: ${e instanceof Error ? e.message : String(e)}`)), main: true },
@@ -948,10 +962,11 @@ export class Keeper {
       // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
       // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
       this.ws.flushTab?.(tab);
-      const disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      let disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
+      if (disk) { this.ws.flushTab?.(tab); if (tab.dirty) disk = null; }
       const hash = disk ? contentHash(disk) : null;
       if (!hash || !kept.some((k) => k.hash === hash)) {
-        if (disk !== null || !tab.dirty) this.ws.flushTab?.(tab);
         // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
         // only pictures of structures, so the tab's own file kind would lose part of what it has now)
         const now = await this.ws.copyOf(tab);

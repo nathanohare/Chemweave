@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       if (!b) throw new Error('not found');
       return b.slice().buffer;
     }
-    if (cmd === 'path_exists') return disk.has(a.path);
+    if (cmd === 'path_exists' || cmd === 'path_found') return disk.has(a.path);
     throw new Error('unexpected ' + cmd);
   },
 }));

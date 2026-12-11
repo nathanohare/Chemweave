@@ -305,7 +305,12 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
         std::fs::create_dir_all(parent).map_err(|e| format!("Could not make the folder {}: {e}", parent.display()))?;
     }
     rename_retrying(&f, &t).map_err(|e| format!("Could not move {from}: {e}"))?;
-    crate::si_file::move_kept_hidden(project, &f, &t)
+    // (the move is done: a list that can't be updated must not make it look failed, as the page and
+    // its Undo would then take a moved file as still where it was)
+    if let Err(e) = crate::si_file::move_kept_hidden(project, &f, &t) {
+        eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+    }
+    Ok(())
 }
 
 /// SI projects: record a copied kept hidden file in the working copy's `.~hidden-kept` list

@@ -73,6 +73,7 @@ export class SiFigureEditor {
       this.captionBox = new SiRichBox(host.caption(id), {
         label: (ref) => host.label?.(ref) ?? ref,
         mentionable: () => host.mentionable?.() ?? [],
+        refused: (m) => host.flash(m),
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
           if (!host.captionStep) { void this.save({ [CAPTION_KEY]: v }); return; }

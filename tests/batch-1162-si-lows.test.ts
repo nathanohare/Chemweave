@@ -61,14 +61,14 @@ function makeMode(flashes: string[] = [], extra: Record<string, unknown> = {}): 
   return new SiMode(new Proxy(base, { get: (t, k: string) => (k in t ? t[k] : () => undefined) }) as never);
 }
 
-describe('Web SI save: recovered project with unknown file stamp uses savedOverCheck', () => {
-  it('wires stampUnknown and savedOverCheck into saveSiWeb as in saveSiFile', () => {
+describe('Desktop SI save: a project file gone or unreadable', () => {
+  it('tells a missing file from one that cannot be looked at, and pauses AutoSave for a missing one', () => {
     const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
-    const start = main.indexOf('async function saveSiWeb(');
+    const start = main.indexOf('async function saveSiFile(');
     const body = main.slice(start, main.indexOf('\n}\n', start));
-    expect(body).toMatch(/savedOverCheck\(st\.stamp, !!st\.stampUnknown, now\)/);
-    expect(body).toContain('st.stampUnknown = false;');
-    expect(main).toMatch(/stampUnknown: !!\(unsaved && projectFile && ref\.kind === 'handle' && !keptStamp\)/);
+    expect(body).toContain('const missing = now ? undefined : await fileMissing(file);');
+    expect(body).toMatch(/savedOverCheck\(st\.stamp, !!st\.stampUnknown, now, missing\)/);
+    expect(body).toMatch(/seen === 'missing'[\s\S]{0,120}if \(how === 'autosaved'\)/);
   });
 });
 
@@ -329,6 +329,17 @@ describe('compound names mixing a stereo asterisk and typed italics', () => {
     expect(applyToRaw(raw, printed, 3, 4, '', 'name')).toBe('(1R)-*tert*-butylbenzene');
     expect(applyPrintedChange(raw, printed, '(1R*)-sec-butylbenzene', 'name')).toBe('(1R*)-*sec*-butylbenzene');
     expect(applyPrintedChange(raw, printed, '(1R*)--butylbenzene', 'name')).toBe('(1R*)--butylbenzene');
+  });
+
+  it('keeps a stereo asterisk an asterisk when an edit in a name with typed italics takes its ")" away', () => {
+    const raw = '*tert*-butyl (1R*)-2-methyl';
+    const printed = 'tert-butyl (1R*)-2-methyl';
+    const got = applyPrintedChange(raw, printed, 'tert-butyl (1R*-2-methyl', 'name')!;
+    expect(got).toBe('*tert*-butyl (1R\\*-2-methyl');
+    expect(nameRuns(got).map((r) => [r.text, !!r.italic])).toEqual([['tert', true], ['-butyl (1R*-2-methyl', false]]);
+    // (a letter typed between the R and the asterisk)
+    const typed = applyPrintedChange(raw, printed, 'tert-butyl (1Rx*)-2-methyl', 'name')!;
+    expect(nameRuns(typed).map((r) => r.text).join('')).toBe('tert-butyl (1Rx*)-2-methyl');
   });
 });
 

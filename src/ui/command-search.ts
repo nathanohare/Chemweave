@@ -110,18 +110,39 @@ export function formerNames(label: string): string {
  * be inside its name, or start a word of where it lives or its tool tip. Names that start with
  * what was typed come first. Null when it doesn't match.
  */
+/** What was typed, read once for every item searched (the patterns for its sub- and superscripts made once). */
+interface Query {
+  words: { raw: string; pre: RegExp | null; any: RegExp | null }[];
+  scripts: boolean;
+  rawTyped: string;
+  typedPre: RegExp | null;
+}
+let lastQuery: { text: string; q: Query } | null = null;
+function readQuery(text: string): Query {
+  if (lastQuery?.text === text) return lastQuery.q;
+  const qw = rawWords(text).map((raw) => (hasScripts(raw) ? { raw, pre: scriptsRegExp(raw, 'uy', true), any: scriptsRegExp(raw, 'u', true) } : { raw, pre: null, any: null }));
+  const rawTyped = text.trim().toLowerCase().replace(/[…'’]/g, '');
+  const scripts = hasScripts(rawTyped);
+  const q: Query = { words: qw, scripts, rawTyped, typedPre: scripts ? scriptsRegExp(rawTyped, 'uy', true) : null };
+  lastQuery = { text, q };
+  return q;
+}
+
 export function matchScore(item: Pick<CommandItem, 'label' | 'place' | 'more'> & { id?: string }, query: string): number | null {
-  const qRaw = rawWords(query);
-  if (!qRaw.length) return 0;
+  const q = readQuery(query);
+  if (!q.words.length) return 0;
   const name = words(item.label), joined = plainScripts(item.label.toLowerCase());
-  const other = [...words(item.place), ...words(item.more ?? ''), ...words(formerNames(item.label))];
-  const rawName = rawWords(item.label), rawJoined = item.label.toLowerCase();
-  const rawOther = [...rawWords(item.place), ...rawWords(item.more ?? ''), ...rawWords(formerNames(item.label))];
+  const former = formerNames(item.label);
+  const other = [...words(item.place), ...words(item.more ?? ''), ...words(former)];
+  const rawJoined = item.label.toLowerCase();
+  // (the words as written, sub- and superscripts kept: only for a query that has some)
+  let rawName: string[] | null = null, rawOther: string[] | null = null;
   let score = 0;
-  for (const raw of qRaw) {
+  for (const { raw, pre, any } of q.words) {
     if (hasScripts(raw)) {
-      const pre = scriptsRegExp(raw, 'uy', true), any = scriptsRegExp(raw, 'u', true);
       if (!pre || !any) return null;
+      rawName ??= rawWords(item.label);
+      rawOther ??= [...rawWords(item.place), ...rawWords(item.more ?? ''), ...rawWords(former)];
       if (rawName.some((n) => stickyEquals(pre, n))) score += 5;
       else if (rawName.some((n) => stickyStarts(pre, n))) score += 4;
       else if (any.test(rawJoined)) score += 2;
@@ -136,9 +157,9 @@ export function matchScore(item: Pick<CommandItem, 'label' | 'place' | 'more'> &
       else return null;
     }
   }
-  const rawTyped = query.trim().toLowerCase().replace(/[…'’]/g, '');
-  if (hasScripts(rawTyped)) {
-    const pre = scriptsRegExp(rawTyped, 'uy', true);
+  const rawTyped = q.rawTyped;
+  if (q.scripts) {
+    const pre = q.typedPre;
     const rawLabel = rawJoined.replace(/[…'’]/g, '');
     if (pre) {
       if (stickyEquals(pre, rawLabel)) score += 10;

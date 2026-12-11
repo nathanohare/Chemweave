@@ -132,6 +132,53 @@ describe('Keeper restore with null stamp ▸ saved-over check', () => {
   });
 });
 
+describe('Keeper AutoSave ▸ a stamped file that cannot be read just now', () => {
+  it('pauses AutoSave and lets it go on by itself once the file is seen again as it was', async () => {
+    const ws = workspace();
+    const prefs = { ...DEFAULT_KEEP, versionsKeep: 0, recoveryMinutes: 0, lockFiles: false };
+    const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+    const path = '/files/share.cdxml';
+    const stamp = { modified: 1000, size: 50 };
+    state.files.set(path, cdxml(1));
+    state.stamps.set(path, stamp);
+    state.unreadable.add(path);
+    const tab = { id: 7, name: 'share.cdxml', mode: 'drawing', ref: { kind: 'path', path }, stamp, dirty: true } as unknown as Tab;
+    ws.tabs.push(tab);
+    expect(await keeper.beforeWrite(tab, tab.ref, tab.name, 'autosaved')).toBe('stop');
+    expect(keeper.isPaused(tab)).toBe(true);
+    // (the share is back, the file as it was): the next look at the disk lets AutoSave go on
+    state.unreadable.delete(path);
+    await (keeper as unknown as { checkDisk(t: Tab): Promise<void> }).checkDisk(tab);
+    expect(keeper.isPaused(tab)).toBe(false);
+  });
+});
+
+describe('OneDrive conflict copy ▸ a copy that cannot be looked at', () => {
+  it('is not taken for a new conflict copy', async () => {
+    const ws = workspace();
+    const prefs = { ...DEFAULT_KEEP, versionsKeep: 0, recoveryMinutes: 0, lockFiles: false };
+    const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+    (keeper as unknown as { me: { user: string; host: string } }).me = { user: 'jdoe', host: 'LAB-PC' };
+    const path = '/home/jdoe/OneDrive/Scheme.cdxml';
+    const tab = { id: 8, name: 'Scheme.cdxml', mode: 'drawing', ref: { kind: 'path', path }, stamp: null, dirty: false } as unknown as Tab;
+    ws.tabs.push(tab);
+    const check = (keeper as unknown as { checkLocks(t: Tab): Promise<void> }).checkLocks.bind(keeper);
+    await check(tab);
+    state.unreadable.add('/home/jdoe/OneDrive/Scheme-LAB-PC.cdxml');
+    await check(tab);
+    expect([...document.querySelectorAll('button')].some((b) => b.textContent === 'Open a Copy')).toBe(false);
+  });
+});
+
+describe('Free names ▸ a place that cannot be looked at', () => {
+  it('is never taken for a free name (pathExists rejects rather than answering "not there")', async () => {
+    const { pathExists } = await import('../src/io/files');
+    state.unreadable.add('/out/one.mol');
+    await expect(pathExists('/out/one.mol')).rejects.toThrow();
+    expect(await pathExists('/out/two.mol')).toBe(false);
+  });
+});
+
 describe('Version History ▸ restoreVersion flushes another window before taking its snapshot', () => {
   it('captures uncommitted typing from the second window in the backup version', async () => {
     let pending = 'uncommitted edit';

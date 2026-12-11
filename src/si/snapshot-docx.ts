@@ -118,6 +118,8 @@ export interface SnapshotHost {
   flash(msg: string, ms?: number): void;
   /** Done at a moment when the person isn't typing or scrolling (each spectrum PDF waits for one). */
   idle?(): Promise<void>;
+  /** Whether Don't Save was chosen for the project (as the window closes, before closing() is called for it). */
+  discarded?(p: SiProject): boolean;
 }
 
 /**
@@ -333,7 +335,7 @@ export class SnapshotKeeper {
     try {
       // (a timer's snapshot stops before writing if Don't Save was chosen or the Save Changes question
       // opened meanwhile; once closing() or saveNow() joins it, s.runningWhy is no longer 'timer')
-      const stop = () => s.discard || (s.runningWhy === 'timer' && saveQuestionOpen());
+      const stop = () => s.discard || !!this.host.discarded?.(p) || (s.runningWhy === 'timer' && saveQuestionOpen());
       // (what was saved last is in the folder before it is read; a timer's leaves what is being typed alone)
       await this.host.saved(p, why !== 'timer');
       if (stop()) { out = 'skipped'; return out; }
