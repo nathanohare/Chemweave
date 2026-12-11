@@ -282,6 +282,9 @@ describe('closing the window', () => {
     answers.push('discard', 'cancel');
     expect(await ws.closeAll()).toBe(false);
     expect(discarded).toEqual([]);
+    // (the window stays, so AutoSave goes on)
+    const q = await import('../src/io/files') as Record<string, unknown>;
+    expect((q.saveQuestionOpen as () => boolean)()).toBe(false);
   });
 
   it('Don\'t Save on every tab discards them once all are answered', async () => {
@@ -293,6 +296,9 @@ describe('closing the window', () => {
     answers.push('discard', 'discard');
     expect(await ws.closeAll()).toBe(true);
     expect(discarded).toEqual([a, b]);
+    // (AutoSave stays held while the window goes: a Don't Save is not undone by a save meanwhile)
+    const q = await import('../src/io/files') as Record<string, unknown>;
+    expect((q.saveQuestionOpen as () => boolean)()).toBe(true);
   });
 });
 

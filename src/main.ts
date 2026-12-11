@@ -11967,7 +11967,8 @@ setInterval(() => {
   // (not while the Save Changes question is open, the system's own dialog on the desktop: a save
   // now would keep the changes the person may be about to answer Don't Save for)
   if (saveQuestionOpen()) return;
-  const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)));
+  // (nor a project whose changes Don't Save threw away)
+  const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)) && !(siFileStates.get(t.si) ?? siWebStates.get(t.si))?.discarded);
   if (!tabs.length) return;
   const due = siAutoClock.due(tabs.map((t) => {
     const st = siFileStates.get(t.si!) ?? siWebStates.get(t.si!)!;

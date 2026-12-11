@@ -118,3 +118,55 @@ describe('AutoSave waits while the Save Changes question is open', () => {
     expect(open()).toBe(false);
   });
 });
+
+describe('an SI structure takes only its own counterions', () => {
+  const heavy = async (d: Doc): Promise<number> => {
+    const m = await formats();
+    const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
+    const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
+    try { return JSON.parse(rd.get_descriptors()).NumHeavyAtoms; } finally { rd.delete(); }
+  };
+
+  it('adds no ion to a neutral structure, though a note beside it reads Na+', async () => {
+    // ethanol, C2H6O, three heavy atoms (CRC Handbook, 97th ed.), with an unrelated "Na+" note
+    const d = new Doc();
+    d.edit('EtOH', () => {
+      const c1 = d.addAtom(0, 0), c2 = d.addAtom(L * 0.87, -L / 2), o = d.addAtom(L * 1.73, 0, 8);
+      d.addBond(c1.id, c2.id); d.addBond(c2.id, o.id);
+      d.addCaption({ x: 60, y: 0, runs: textRuns('Na+'), justify: 'left' });
+    });
+    expect(await heavy(d)).toBe(3);
+  });
+
+  it('takes the anion, not a cation of the same charge, for a cation', async () => {
+    // tetramethylammonium tetrafluoroborate, C4H12BF4N, ten heavy atoms (CRC Handbook, 97th ed.)
+    const d = new Doc();
+    d.edit('salt', () => {
+      d.addAtom(0, 0, 7, { charge: 1, label: 'NMe4' });
+      d.addCaption({ x: 30, y: 0, runs: textRuns('Na+'), justify: 'left' });
+      d.addCaption({ x: 40, y: 20, runs: textRuns('BF4−'), justify: 'left' });
+    });
+    expect(await heavy(d)).toBe(10);
+  });
+});
+
+describe('a web SI project file keeps the hidden files it was opened with', () => {
+  it('saves the hidden files that were in the file, and none made since', async () => {
+    const { zipSync, unzipSync, strToU8 } = await import('fflate');
+    const um = await import('../src/si/unpack-memory');
+    const folder = um.unpackToMemory(zipSync({ 'project.json': strToU8('{}'), '.notes/a.txt': strToU8('a'), 'run.saving/log.txt': strToU8('b'), '.lock': strToU8('l') }), 'Example.chemsi');
+    folder.files.set('.swap', strToU8('new'));
+    folder.files.set('.DS_Store', strToU8('x'));
+    const names = Object.keys(unzipSync(um.packMemory(folder))).sort();
+    expect(names).toEqual(['.notes/a.txt', 'project.json', 'run.saving/log.txt']);
+  });
+
+  it('keeps none in a project made in memory', async () => {
+    const { unzipSync, strToU8 } = await import('fflate');
+    const um = await import('../src/si/unpack-memory');
+    const folder = new MemoryFolder('New');
+    folder.files.set('project.json', strToU8('{}'));
+    folder.files.set('.notes/a.txt', strToU8('a'));
+    expect(Object.keys(unzipSync(um.packMemory(folder)))).toEqual(['project.json']);
+  });
+});

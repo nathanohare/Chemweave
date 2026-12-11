@@ -3,7 +3,7 @@
 // of its own to unpack into. It follows the desktop app (src-tauri/src/si_file.rs `unpack` and
 // `pack`): names that would leave the folder are left out, too many files or too much unpacked is
 // refused, the project's own folder is the top of the zip or the one folder in it that holds a
-// project.json, and packing leaves out hidden files, Office's owner files and build/.
+// project.json, and packing leaves out hidden files (but those the file was opened with), Office's owner files and build/.
 
 import { unzipSync, zipSync, type Zippable } from 'fflate';
 import { MemoryFolder } from './folder';
@@ -69,7 +69,12 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   const root = projectRoot([...byPath.keys()]);
   if (root === null) throw new SiUnpackError(`${name} is not an SI project file: it has no ${PROJECT_FILE}.`);
   const folder = new MemoryFolder(where);
-  for (const [p, v] of byPath) if (p.startsWith(root)) folder.files.set(p.slice(root.length), v);
+  for (const [p, v] of byPath) {
+    if (!p.startsWith(root)) continue;
+    const rel = p.slice(root.length);
+    folder.files.set(rel, v);
+    if (isHidden(rel) && !rel.split('/').some(appFile)) folder.keptHidden.add(rel);
+  }
   return folder;
 }
 
@@ -91,6 +96,15 @@ export function isProjectZip(bytes: Uint8Array): boolean {
   return projectRoot(names) !== null;
 }
 
+/** Whether a path is hidden: some part of it starts with ".". */
+function isHidden(path: string): boolean { return path.split('/').some((x) => x.startsWith('.')); }
+
+/** A name the app itself makes in a project's folder, never saved (as the desktop app: si_file.rs app_file). */
+function appFile(name: string): boolean {
+  return name === '.lock' || name === '.DS_Store' || name === '.~hidden-kept' || name.startsWith('.~lock.') || name.startsWith('.~sweep.')
+    || /\.\d+-\d+\.saving$/.test(name) || (name.startsWith('.') && name.includes('.saving-'));
+}
+
 /** Files that are compressed already are stored as they are (as the desktop app: si_file.rs STORED). */
 const STORED = new Set(['pdf', 'png', 'jpg', 'jpeg', 'gif', 'zip', 'docx', 'xlsx', 'pptx', '7z', 'gz', 'mp4', 'tif', 'tiff', 'webp', 'chemsi', 'cdx']);
 
@@ -102,7 +116,8 @@ function packable(folder: MemoryFolder, skip: readonly string[]): [string, Uint8
   const out: [string, Uint8Array][] = [];
   for (const path of [...folder.files.keys()].sort()) {
     const parts = path.split('/');
-    if (parts.some((x) => x.startsWith('.') || x.startsWith('~$'))) continue;
+    // (a hidden file is kept only when the project file it was opened from held it: one made since, such as the lock, is not the person's)
+    if (parts.some((x) => x.startsWith('~$')) || (isHidden(path) && !folder.keptHidden.has(path))) continue;
     if (parts[0] === 'build' || skip.includes(parts[0])) continue;
     out.push([path, folder.files.get(path)!]);
   }
@@ -122,7 +137,7 @@ export function reopenWarning(folder: MemoryFolder, skip: readonly string[] = []
 }
 
 /**
- * The project file for a folder in memory: a zip of its files, leaving out hidden files (the lock),
+ * The project file for a folder in memory: a zip of its files, leaving out hidden files (the lock) other than those it was opened with,
  * Office's owner files (~$…), build/ (Chemweave's own working files) and the top names in `skip`
  * (the Word snapshot: packed.ts packSkips). Refused only above what the desktop app opens (a file
  * it can open is never refused here); `reopenWarning` says when this web version could not open it.

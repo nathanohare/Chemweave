@@ -1097,7 +1097,10 @@ export class Workspace {
     const discard: Tab[] = [];
     // (AutoSave waits until every tab is answered: a Don't Save already given isn't undone by an
     // AutoSave while a later tab's question or Save As dialog is open)
+    // (and, once every tab is answered, it stays held while the window closes: a Don't Save
+    // isn't undone by an AutoSave while saves being written are finished and the app cleans up)
     const release = holdSaveQuestion();
+    let closing = false;
     try {
       for (const t of [...this.tabs]) {
         if (!t.dirty || t.windowOf) continue;
@@ -1108,7 +1111,8 @@ export class Workspace {
         if (answer === 'discard') discard.push(t);
       }
       for (const t of discard) this.hooks.si?.discarded(t);
-    } finally { release(); }
+      closing = true;
+    } finally { if (!closing) release(); }
     // a save still being written (AutoSave's, or one started just before) is finished before the
     // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
     await this.finishWrites();

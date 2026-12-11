@@ -1802,14 +1802,31 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 
 /**
  * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
- * and the ions typed as text beside them, so a counterion (BF4−) is kept with the cation and counted
- * in the formula and analysis worked out from it. Only ions: other text that reads as chemistry (a
- * compound number "IV", the compound's own name "EtOH", a solvent "CDCl3") is a note, not part of
- * the compound.
+ * and the counterions typed as text beside them, so a counterion (BF4−) is kept with the cation and
+ * counted in the formula and analysis worked out from it. Only ions that balance the drawn
+ * structures' charge, nearest first, and none for a neutral drawing: other text that reads as
+ * chemistry (a compound number "IV", the compound's own name "EtOH", a solvent "CDCl3", a note
+ * such as "Na+" beside a neutral compound) is a note, not part of the compound.
  */
 export function drawingMolfileToKeep(doc: Doc): string {
-  const ions = allSpecies(doc).filter((sp) => sp.graph.atoms.reduce((q, a) => q + a.charge, 0) !== 0);
-  return molfileToKeep(doc, [...doc.atoms.keys()], ions);
+  const ids = [...doc.atoms.keys()];
+  let left = ids.reduce((q, id) => q + (doc.atoms.get(id)?.charge ?? 0), 0);
+  const ions: ReturnType<typeof allSpecies> = [];
+  if (left && ids.length) {
+    const cx = ids.reduce((t, id) => t + doc.atoms.get(id)!.x, 0) / ids.length;
+    const cy = ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
+    const near = allSpecies(doc)
+      .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: Math.hypot(sp.x - cx, sp.y - cy) }))
+      .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left))
+      .sort((a, b) => a.d - b.d);
+    for (const x of near) {
+      if (Math.abs(x.q) > Math.abs(left)) continue;
+      ions.push(x.sp);
+      left += x.q;
+      if (!left) break;
+    }
+  }
+  return molfileToKeep(doc, ids, ions);
 }
 
 /** What sceneToDoc says about the file it drew. */

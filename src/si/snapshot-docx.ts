@@ -306,6 +306,8 @@ export class SnapshotKeeper {
     s.waiting = null;
     if (s.discard) return 'up-to-date';
     if (p.readOnly) return 'read-only';
+    // (a timer's that waited its turn behind another: not while the question to save changes is open either)
+    if (why === 'timer' && saveQuestionOpen()) { this.arm(p, s); return 'skipped'; }
     if (s.gen === s.done) {
       if (why !== 'manual') return 'up-to-date';
       // (asked again with nothing changed: the snapshot written last, still there as it was written, is the answer)
