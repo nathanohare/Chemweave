@@ -143,7 +143,7 @@ describe('copies and Word objects of a drawing with a cropped picture leave the 
     expect(pic).toContain('holdsCroppedPicture(doc) ? emf : withDrawing(emf, cdxml)');
   });
   it('Copy as SVG of a flipped SVG picture draws it, flips and all, rather than copying its file', () => {
-    const svg = fnSource('export function drawingSvg(', clip);
+    const svg = fnSource('function partSvg(', clip);
     expect(svg).toContain('!only.flipH && !only.flipV');
   });
   it('a browser paste of a drawing with no structures from another window reads the clipboard for the drawing', () => {
