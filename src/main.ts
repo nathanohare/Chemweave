@@ -17133,13 +17133,14 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
   const cutWas = cutPlaces();
   // (a hapto complex stays whole: its rings with their metal)
-  const res = await chem.fragments(ex.molblock, cuts, haptoJoins(doc, ex)).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  const joins = haptoJoins(doc, ex);
+  const res = await chem.fragments(ex.molblock, cuts, joins).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
   // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too;
   // other atoms may have moved, but not a broken bond's, which the line was drawn across)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {
@@ -17483,7 +17484,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
-type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[] };
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[]; joins: [number, number][] };
 
 /**
  * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
@@ -17495,14 +17496,16 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const species = { species: placeSpecies(doc, ions, editor.measure()) };
   const names = genericNames(f);
   const x = expandNumbered(doc, f, groups);
-  if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups };
+  // (with what holds each hapto complex together, from the drawing the molfile was written from, so
+  // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
+  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
   const ex = toMolfile(x.doc, x.ids, '', species);
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const at = new Map(ex.map.map((id, k) => [id, k]));
   const moved = new Map<number, [number, number]>();
   for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups };
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
 /**
@@ -17515,7 +17518,7 @@ async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boo
   if (ex.names.length) r = { ...r, partial: true };
   // (counted, and checked, as the command line counts: src/cli/ops.ts `structures`)
   // (a hapto complex in a unit weighed whole, its rings with their metal, as Mass Fragmentation does)
-  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts) => chem.fragments(mb, cuts, haptoJoins(doc, ex)), stale);
+  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins), stale);
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */

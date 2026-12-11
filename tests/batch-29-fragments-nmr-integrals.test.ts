@@ -96,3 +96,53 @@ describe('Check NMR Data, a range or multiplet listed without an integral (revie
     expect(r.matched?.[0]).toBe(5);
   });
 });
+
+describe('after the outside review', () => {
+  // Predicted rows given to the matcher as inputs, not chemistry under test: a 9H singlet and two
+  // 3H singlets near 2.05 ppm, and a 2H quartet; only the counting of H is checked.
+  const rows = [
+    { shift: 2.00, spread: 0.1, n: 9, mult: 's', label: 'tBu' },
+    { shift: 2.04, spread: 0.1, n: 3, mult: 's', label: 'Me1' },
+    { shift: 2.10, spread: 0.1, n: 3, mult: 's', label: 'Me2' },
+    { shift: 4.12, spread: 0.1, n: 2, mult: 'q', label: 'CH2' },
+  ];
+
+  it('Check NMR Data: a single peak without an integral takes the H of one row only', async () => {
+    const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (s).');
+    const r = checkData(list, rows);
+    expect(r.found).toBe(2);
+    expect(r.matched?.[1]).toBe(9);
+    expect(r.findings.some((f) => /integrals add up to 11H; the structure has 17H/.test(f.text))).toBe(true);
+  });
+
+  it('Check NMR Data: a peak whose brackets hold no multiplicity word is a single peak too', async () => {
+    const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (CH3).');
+    const r = checkData(list, rows);
+    expect(r.found).toBe(2);
+  });
+
+  it('Check NMR Data: the note names the peaks without an integral', async () => {
+    const { parsePeakLists, checkData } = await import('../src/chem/nmr/check');
+    const [list] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 4.12 (q, J = 7.1 Hz, 2H), 2.05 (s).');
+    expect(checkData(list, rows).findings.some((f) => /^2\.05 \(s\) has no integral/.test(f.text))).toBe(true);
+  });
+
+  it('Analysis panel: a repeat unit is weighed with only the hapto joins that stay on one side of its brackets', async () => {
+    const { weighLeftUnits } = await import('../src/chem/polymer');
+    const doc = new Doc();
+    const ids: number[] = [];
+    let crossing = 0;
+    doc.edit('Atoms', () => {
+      for (let i = 0; i < 4; i++) ids.push(doc.addAtom(i * 30, 0).id);
+      crossing = doc.addBond(ids[1], ids[2]).id;
+    });
+    // molfile atoms 0, 1 inside the brackets; 2, 3 outside; one join inside, one outside, one across
+    const ex = { molblock: 'mb', map: ids, joins: [[0, 1], [2, 3], [1, 3]] as [number, number][] };
+    const group = { text: '3', count: 3, inner: [ids[0], ids[1]], crossing: [{ bond: crossing, inner: ids[1], spine: 0 }] } as never;
+    let sent: [number, number][] = [];
+    await weighLeftUnits(doc, ex, [group], async (_mb, _cuts, joins) => { sent = joins; return []; });
+    expect(sent).toEqual([[0, 1], [2, 3]]);
+  });
+});

@@ -80,7 +80,7 @@ export interface CheckResult {
   /** Measured total (H or C, peaks of the structure only) and the structure's own. */
   measuredTotal: number | null;
   structureTotal: number;
-  /** The units (H or C) of the structure matched to each measured peak. */
+  /** What of the structure was matched to each measured peak: H for 1H, predicted rows (sets of equivalent carbons) for 13C. */
   matched?: number[];
 }
 
@@ -266,6 +266,9 @@ function pattern(m?: string): string | null {
   return !w || w === 'm' || w === 'br' ? null : w;
 }
 
+/** A cost no assignment takes: a row barred from a peak (checkData). */
+const BARRED = 1e6;
+
 /** Tolerances: below these a difference is never called off. */
 const TOL: Record<CheckNucleus, { shift: number; unmatched: number }> = { '1H': { shift: 0.1, unmatched: 4 }, '13C': { shift: 2, unmatched: 4 } };
 
@@ -280,7 +283,8 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // takes no more than one set (the most H of any row), so it, perhaps an impurity's, can't take the
   // H of several rows and hide that the integrals fall short
   const counted = (p: MeasuredPeak) => hasN && p.n !== undefined;
-  const single = (p: MeasuredPeak) => hasN && p.n === undefined && p.hi <= p.lo && pattern(p.mult) !== null;
+  // (any point peak but an m or br, whatever else its brackets say: "2.05 (CH3)", "(J = 7.1 Hz)")
+  const single = (p: MeasuredPeak) => hasN && p.n === undefined && p.hi <= p.lo && !(p.mult && pattern(p.mult) === null);
   const units = rows.map((r) => (nuc === '1H' ? Math.max(1, Math.round(r.n)) : 1));
   const oneSet = Math.max(1, ...units);
   const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : single(p) ? oneSet : 1e6) : Math.max(1, p.n ?? 1)));
@@ -299,7 +303,17 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   // (beyond its capacity a peak with an integral takes more at a cost, the integral being rarely
   // exact; a single peak without one, in a list with integrals, none: it has no integral to be off)
   const overflow = nuc === '1H' ? (hasN ? (pi: number) => (single(peaks[pi]) ? Infinity : 2.5) : 0) : 1.5;
-  const flow = minCostAssign(units, cap, rows.map((r) => peaks.map((p, pi) => cost(r, p, pi))), (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
+  // (and such a single peak takes the H of one row only, the one given most of it: a 9H and two
+  // 3H rows can't all sit on one bare singlet; the others are matched again without it)
+  const costs = rows.map((r) => peaks.map((p, pi) => cost(r, p, pi)));
+  let flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
+  for (let round = 0; round < peaks.length; round++) {
+    const shared = peaks.findIndex((p, pi) => nuc === '1H' && single(p) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
+    if (shared < 0) break;
+    const keep = rows.reduce((b, _r, k) => (flow[k][shared] > flow[b][shared] ? k : b), 0);
+    rows.forEach((_r, k) => { if (k !== keep) costs[k][shared] = BARRED; });
+    flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
+  }
   const out: RowMatch[] = rows.map((r, k) => {
     // the peak holding most of the row's units
     let best: number | null = null, most = 0;
@@ -372,8 +386,9 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
   });
   m.forEach((x, k) => { if (x.pattern) out.push({ severity: 'info', row: k, peak: x.peak ?? undefined, text: `${peakName(list.peaks[x.peak!], nuc)}: ${x.pattern}.` }); });
   // (peaks without an integral in a list with integrals: their H are counted as what was matched to them, so say so)
-  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && (matched[pi] ?? 0) > 0).length : 0;
-  if (bare) out.push({ severity: 'info', text: `${bare} ${bare === 1 ? 'peak has' : 'peaks have'} no integral: the total counts the H matched to ${bare === 1 ? 'it' : 'them'}.` });
+  // (named by shift; one matched to nothing is an extra peak, said above)
+  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && (matched[pi] ?? 0) > 0) : [];
+  if (bare.length) out.push({ severity: 'info', text: `${bare.map((p) => peakName(p, nuc)).join(', ')} ${bare.length === 1 ? 'has' : 'have'} no integral: the total counts the H matched to ${bare.length === 1 ? 'it' : 'them'}.` });
   if (listTotal !== null && Math.abs(listTotal - structureTotal) >= 1 && nuc === '1H') {
     const exch = rows.filter((r, k) => r.exchangeable && m[k].peak === null).reduce((t, r) => t + r.n, 0);
     if (Math.abs(listTotal + exch - structureTotal) >= 1) out.push({ severity: 'warn', text: `The integrals add up to ${+listTotal.toFixed(1)}H; the structure has ${structureTotal}H.` });

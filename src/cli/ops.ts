@@ -850,7 +850,10 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
       // from the engine would give a wrong formula: checked as the Analysis panel checks, src/chem/polymer.ts)
       const problem = leftUnitsProblem(groups, x ? x.left : groups, ids, !!r0.props);
       if (problem) { out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: problem }); continue; }
-      const units = await weighLeftUnits(doc, { ...ex, moved }, left, async (molblock, cuts) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: haptoJoins(doc, ex) })).results);
+      // (with what holds each hapto complex together, from the drawing the molfile was written from:
+      // the drawn-out one, so a metal copied by a unit is joined to its own rings)
+      const joins = haptoJoins(x ? x.doc : doc, raw);
+      const units = await weighLeftUnits(doc, { ...ex, moved, joins }, left, async (molblock, cuts, j) => (await ask<'fragments'>({ type: 'fragments', molblock, cuts, joins: j })).results);
       if (!units || units.some((u) => !u)) {
         out.push({ smiles: null, formula: '', mw: null, exactMass: null, charge: 0, inchi: null, inchiKey: null, ...base, error: 'This structure has a numbered repeat group that can\'t be drawn out or weighed unit by unit (no bond crosses its brackets, or its unit can\'t be cut out), so its formula, mass and SMILES aren\'t given.' });
         continue;
