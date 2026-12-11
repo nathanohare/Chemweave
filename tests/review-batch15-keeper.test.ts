@@ -7,7 +7,7 @@ import { describe, it, expect, vi } from 'vitest';
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => true,
   invoke: async (cmd: string) => {
-    if (cmd === 'path_exists') return false;
+    if (cmd === 'path_exists' || cmd === 'path_found') return false;
     if (cmd === 'file_held') return false;
     if (cmd === 'file_stamp') return null;
     throw new Error('unexpected ' + cmd);

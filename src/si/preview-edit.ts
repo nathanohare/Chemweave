@@ -10,7 +10,9 @@
 
 import { escapeMarkupLines, markerLength, plainWithPlaces, startsMarker } from './markup';
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
-import { typedItalics } from './chem-names';
+// (a name's printed characters and its italic asterisks, as nameRuns reads them: the stereo asterisk of
+// (1R*) prints, also beside typed italics; coordinators #1162, from #1125)
+import { isStereoStar, nameItalicStars, namePlainWithPlaces, typedItalics } from './chem-names';
 
 /** What an edit of the preview's text at [start, end) is. */
 export type EditKind =
@@ -38,20 +40,6 @@ export function markupOf(src: string): Markup {
   return s?.owner === 'c' && s.field === 'name' ? 'name' : markupSrc(src);
 }
 
-/** A compound name's printed characters, each with its place in the stored name (nameRuns's reading). */
-function namePlainWithPlaces(name: string): { plain: string; at: number[] } {
-  const at: number[] = [];
-  let plain = '';
-  const toggles = typedItalics(name);
-  for (let i = 0; i < name.length; i++) {
-    if (name[i] === '\\' && name[i + 1] === '*') { plain += '*'; at.push(i + 1); i++; continue; }
-    if (toggles && name[i] === '*') continue;
-    plain += name[i];
-    at.push(i);
-  }
-  return { plain, at };
-}
-
 /**
  * A compound name with its stored [ra, rb) replaced by `typed`. A name is markup only for its
  * italics, so nothing but an asterisk is escaped, and only where it would turn italics on or off;
@@ -63,10 +51,23 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
   if (raw[ra] === '*' && raw[ra - 1] === '\\') ra--;
   if (insert) rb = ra;
   const toggles = typedItalics(raw);
-  const kept = toggles ? raw.slice(ra, rb).replace(/\\\*/g, '').replace(/[^*]/g, '') : '';
+  // (the italic asterisks in what is taken out, not an escaped one or a stereo asterisk, which go with it)
+  const stars = toggles ? nameItalicStars(raw) : new Set<number>();
+  let kept = '';
+  for (let i = ra; i < rb; i++) if (stars.has(i)) kept += '*';
   let put = typed;
   if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = typed.replace(/\*/g, '\\*');
   let out = raw.slice(0, ra) + put + kept + raw.slice(rb);
+  // (a name with italics typed: a stereo asterisk of (1R*) outside the edit whose ")" or "," the edit took
+  // out, or whose letter it changed, would turn italics on; it stays an asterisk, escaped, as it was shown)
+  if (toggles) {
+    const shift = put.length + kept.length - (rb - ra);
+    const was: number[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i] === '*' && raw[i - 1] !== '\\' && !stars.has(i) && (i < ra || i >= rb)) was.push(i < ra ? i : i + shift);
+    }
+    for (const j of was.reverse()) if (out[j] === '*' && !isStereoStar(out, j)) out = out.slice(0, j) + '\\' + out.slice(j);
+  }
   // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl")
   if (toggles && !put) {
     for (let i = Math.max(0, ra - 1); i <= ra + kept.length && i < out.length - 1;) {
@@ -501,9 +502,18 @@ export function shiftSpans(spans: readonly SourceSpan[], start: number, end: num
   const put = end - start + delta;
   let given = false;
   for (const s of spans) {
+    // an empty span right at the insertion point (a custom text whose characters were all deleted)
+    // is the one edited when it is `into`, and otherwise stays before or moves after the text put in
+    if (start === end && s.start === start && s.end === start) {
+      if (into && s.src === into && !given && !spans.some((x) => x.src === into && x.start < start && start < x.end)) {
+        given = true;
+        out.push({ ...s, start, end: start + Math.max(0, put) });
+      } else out.push(given ? { ...s, start: s.start + delta, end: s.end + delta } : s);
+      continue;
+    }
     if (s.end <= start && !(into && s.src === into && s.end === start && start === end && !spans.some((x) => x.src === into && x.start < start && start < x.end))) { out.push(s); continue; }
     // (an empty stretch of custom text typed at is the one edited: it takes the text in, not moved past it)
-    if (s.start >= end && !(into && s.src === into && s.start === end && (s.end > end || s.end === s.start) && start === end && !spans.some((x) => x !== s && x.src === into && x.end === start))) {
+    if (s.start >= end && !(into && s.src === into && s.start === end && s.end > end && start === end && !spans.some((x) => x !== s && x.src === into && x.end === start))) {
       out.push({ ...s, start: s.start + delta, end: s.end + delta });
       continue;
     }

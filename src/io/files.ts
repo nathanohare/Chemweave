@@ -371,9 +371,18 @@ export async function readRef(ref: FileRef): Promise<Uint8Array | null> {
   return null;
 }
 
-/** Whether a file is there already (desktop app only). */
+/**
+ * Whether a file is there already (desktop app only). A place that can't be looked at (a network
+ * share gone, a folder it may not read) rejects rather than answering "not there", so a name is
+ * never taken as free to write over when it couldn't be checked.
+ */
 export async function pathExists(path: string): Promise<boolean> {
-  return invoke<boolean>('path_exists', { path });
+  return invoke<boolean>('path_found', { path });
+}
+
+/** Whether a file is there: true or false when it could be looked at, null when it couldn't (desktop app only). */
+export async function pathFound(path: string): Promise<boolean | null> {
+  try { return await invoke<boolean>('path_found', { path }); } catch { return null; }
 }
 
 /** Can Save write back to this file without asking? */

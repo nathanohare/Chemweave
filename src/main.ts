@@ -75,7 +75,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -147,6 +147,7 @@ import { pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
+import { blockWindowInput } from './ui/window-guard';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
 import { embedDrawingOf, snapshotOf, takeForExport } from './io/picture-embed';
 import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
@@ -1754,7 +1755,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && (cx || !/\s/.test(text))) {
     mb = await chem.smilesToMol(text.trim()).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (!quiet || /chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
+      if (!quiet || /chemistry engine|background worker/i.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     });
   }
@@ -1956,27 +1957,52 @@ function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.st
 const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
   edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
+    const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
-      const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
+      const notes = [];
+      if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
       const c = mb ? molContents(mb, [], style()) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
-      if (note) flash(note, 9000);
-      if (c) return c;
+      if (note) notes.push(note);
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
   },
   async fromText(text) {
-    if (!/\s/.test(text.trim()) && /[=#()\[\]@]|^[BCNOPSFIclbrcnops0-9]+$/.test(text.trim())) {
-      const mb = await chem.smilesToMol(text.trim()).catch(() => null);
-      const c = mb ? molContents(mb, [], style()) : null;
-      if (c) return c;
+    // (the window asked from: its notes are said there, never in one opened over it meanwhile)
+    const win = topModalWindow();
+    // (asked of the engine even before it is ready: the request waits for it, so a SMILES typed
+    // early is still read as SMILES rather than sent to the name reader)
+    // (an engine that stopped, or a structure too big for it, is said rather than sent to the name
+    // reader, as the species box does)
+    let engineError = '';
+    let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/chemistry engine|background worker/i.test(msg)) engineError = msg;
+      return null;
+    })).catch(() => null);
+    if (engineError) return { error: engineError };
+    // (a pasted molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+    const notes = [];
+    if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
+    if (mb) {
+      const c = molContents(mb, [], style());
+      const note = cxLeftOutNote(text);
+      if (note) notes.push(note);
+      // (said above the Energy Diagram or Diagram window, never under its backdrop)
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
-    return molContents(got.mb, got.attach, style()) ?? { error: 'The structure could not be drawn.' };
+    const c = molContents(got.mb, got.attach, style());
+    if (!c) return { error: 'The structure could not be drawn.' };
+    if (got.warnings.length) noteOnTop('Note: ' + got.warnings.join(' '), win);
+    return c;
   },
   thumb(contents, canvas) {
     const tmp = structureDoc(contents, style());
@@ -5618,7 +5644,7 @@ async function pasteSmiles(): Promise<void> {
     flash('Could not read the clipboard: ' + String(err));
     return;
   }
-  if (!text) { flash('The clipboard has no text on it.'); return; }
+  if (!text) { flash(copyWasRefused() ? 'There is no text to paste: the drawing copied last has none.' : 'The clipboard has no text on it.'); return; }
   await pasteChemistry(text);
 }
 
@@ -6102,7 +6128,15 @@ const ws: Workspace = new Workspace(doc, {
       openBytes: async (bytes: Uint8Array, name: string, ref: FileRef, stamp?: FileStamp | null) => !!(await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp)),
       isProjectZip: async (bytes: Uint8Array) => (await import('./si/unpack-memory')).isProjectZip(bytes),
     }),
-    discarded: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.discarded = true; },
+    discarded: (t) => {
+      const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined;
+      if (!st) return;
+      st.discarded = true;
+      // (an AutoSave packing now is stopped before it replaces the file)
+      const file = t.si ? siFileStates.get(t.si) : undefined;
+      if (file) stopSiAutoSave(file);
+    },
+    stopAutoSave: (t) => { const st = t.si ? siFileStates.get(t.si) : undefined; if (st) stopSiAutoSave(st); },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
@@ -8305,8 +8339,8 @@ async function openObjectFile(file: { name: string; bytes: Uint8Array }, changed
     && !window.confirm(`This object is a file named "${file.name}". Files like this can run programs on your computer. Open it only if you trust the document's source. Open it?`)) return null;
   let path: string;
   try {
-    const dir = await invoke<string>('ole_object_folder');
-    path = joinPath(dir, file.name.replace(/[\\/:*?"<>|]/g, '_'));
+    const [{ safeFilename }, dir] = await Promise.all([import('./si/ids'), invoke<string>('ole_object_folder')]);
+    path = joinPath(dir, safeFilename(file.name));
     await writeFile({ kind: 'path', path }, file.name, file.bytes, { description: file.name, extension: ext, mime: 'application/octet-stream' });
     const { openPath } = await import('@tauri-apps/plugin-opener');
     await openPath(path);
@@ -8640,14 +8674,16 @@ const compoundHost = {
   fromText: async (text) => {
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    // (the notes go with the library's own "Added" message, so neither hides the other)
+    const notes = r.notes.length ? ['Note: ' + r.notes.join(' ')] : [];
     const d = structureDoc(r.contents, ACS_1996);
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
     if (!s) return { error: 'The structure couldn\'t be read.' };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
-    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '' };
+    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
-    return smiles ? s : { ...s, name: text.trim() };
+    return smiles ? { ...s, notes } : { ...s, name: text.trim(), notes };
   },
   fromMolfiles: async (mbs, notes) => {
     const w = await weighMolfiles(mbs);
@@ -8858,6 +8894,8 @@ const findHost = {
     if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    // (said above the Find in Files window, never under its backdrop)
+    if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
     const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
@@ -10777,6 +10815,14 @@ function sheetKey(e: KeyboardEvent): boolean {
   return false;
 }
 
+/** A note said where it can be seen: above an open window (its backdrop hides the status bar), else in the status bar. */
+function noteOnTop(m: string, win?: Element): void {
+  // (in the window it was asked from, when that is still open: a slow lookup may come back after
+  // another window has opened over it)
+  if (win?.isConnected && (win as HTMLDialogElement).open !== false) sayInWindow(win, m, 9000);
+  else if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
+}
+
 /** A SMILES string, molfile or name as a drawing, for a cell. */
 async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
   const t = text.trim();
@@ -11220,7 +11266,7 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
       flash('Could not read the clipboard: ' + String(err));
       return;
     }
-    if (!text) { flash('The clipboard has no text on it.'); return; }
+    if (!text) { flash(copyWasRefused() ? 'There is no text to paste: the drawing copied last has none.' : 'The clipboard has no text on it.'); return; }
     await sheetMode.structureFromText(text);
   },
   'copy-mol': () => {
@@ -11462,6 +11508,7 @@ function loadSiMode(): Promise<SiMode> {
       // holds a bitmap of a drawing from here or ChemDraw, where the clipboard has the drawing)
       readClipboard: (e) => (nativeClipboard ? readNativeClipboard() : e ? readPasteEvent(e) : readWebClipboard()),
       pasteHoldsDrawing: (e) => pasteHoldsDrawing(e),
+      copyRefused: copyWasRefused,
       library: async () => {
         const lib = await useLibrary();
         return { now: lib.now, change: (f) => lib.change(f) };
@@ -11529,6 +11576,7 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
     // (a timer's snapshot leaves what is being typed alone: it is in the next one)
     saved: (p, all) => (!siMode ? Promise.resolve() : all ? siMode.saved(p) : siMode.pendingOf(p)),
     flash,
+    discarded: (p) => !!(siFileStates.get(p) ?? siWebStates.get(p))?.discarded,
     // (each spectrum PDF is drawn when nothing else is happening, so typing goes first; WebKit has no idle callback)
     idle: () => new Promise<void>((r) => { if ('requestIdleCallback' in window) window.requestIdleCallback(() => r(), { timeout: 2000 }); else setTimeout(r, 50); }),
   });
@@ -11689,6 +11737,8 @@ interface SiFileState {
   notedDirty: boolean;
   /** The person chose not to save the changes as it closed: the copy goes without being offered back. */
   discarded: boolean;
+  /** The AutoSave pack under way (its token), stopped before it replaces the file if Don't Save is chosen meanwhile. */
+  autoPack?: string;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
   /**
@@ -11708,6 +11758,15 @@ const siOpening = new Set<string>();
 const folderKey = (path: string): string => pathKey(path);
 const siCall = <T,>(cmd: string, args?: Record<string, unknown>, opts?: { headers: Record<string, string> }): Promise<T> => invoke<T>(cmd, args as never, opts as never);
 let siFilesApi: SiFilesT | null = null;
+/** How a pack stopped by Don't Save says so (src-tauri/src/si_file.rs PACK_STOPPED). */
+const PACK_STOPPED = 'The save was stopped';
+
+/** An AutoSave packing the project now is stopped before it replaces the file (Don't Save chosen). */
+function stopSiAutoSave(st: { autoPack?: string }): void {
+  const packing = st.autoPack;
+  if (packing) void siFiles().then((f) => f.cancelPack(packing)).catch((e: unknown) => console.error('The AutoSave could not be stopped', e));
+}
+
 async function siFiles(): Promise<SiFilesT> {
   if (siFilesApi) return siFilesApi;
   const { SiFiles } = await import('./si/packed');
@@ -11737,7 +11796,7 @@ function siAutoSaveOn(t: Tab): boolean {
 async function noteSiSource(p: SiProjectT, st: SiFileState, unsaved: boolean): Promise<boolean> {
   try {
     const files = await siFiles();
-    await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root });
+    await files.note(st.working, { file: p.file, title: p.title, opened: new Date().toISOString(), unsaved, stamp: st.stamp, root: st.working.root, ...(st.working.renamed?.length ? { renamed: st.working.renamed } : {}) });
     // (a note written, of either kind, ends the tries, and the next failure starts again from the shortest wait)
     stopNoteRetry(st);
     return true;
@@ -11783,7 +11842,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     if (opts.readOnly) project.readOnly = true;
     // (files Windows can't make under their own names were kept under another, and saving keeps them
     // so: a problem shown on the project's page, which stays, not a passing message)
-    if (w.renamed?.length) project.warnings.push(renamedNote(w.renamed));
+    if (w.renamed?.length) project.addOpenWarning(renamedNote(w.renamed));
     if (!project.readOnly) {
       const me = await invoke<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
       await project.acquireLock(me.user || 'Chemweave', me.host);
@@ -11802,7 +11861,9 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     await (await siFiles()).discard(w).catch(() => {});
     return null;
   }
-  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(opts.recovered && file && !opts.stamp) };
+  const stamp = opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null;
+  // (a file it saves to whose stamp couldn't be read, as it was opened or recovered: the first save asks)
+  const st: SiFileState = { working: w, counter, stamp, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(file && !stamp && opts.create === undefined) };
   // what opening changed (the Spectra section added) is part of what the file holds, unless it has unsaved changes already
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
@@ -11997,22 +12058,34 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
   if (!to && !st.counter.dirty && how === 'autosaved') return true;
+  if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the working copy first
     await siMode?.saved(p).catch(() => {});
+    // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
+    if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     const packed = await import('./si/packed');
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && !to) {
       const now = await stampOf({ kind: 'path', path: file });
-      // (a recovered project with no stamp of its file: it may have changed since, so asked once, as for a change seen)
-      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now), unknown = seen === 'unknown';
-      if (seen) {
+      const missing = now ? undefined : await fileMissing(file);
+      // (a recovered project with no stamp of its file, or one whose stamp couldn't be read while it
+      // may still be there: it may have changed since, so asked once, as for a change seen; a file
+      // gone pauses AutoSave rather than recreating it, while saving by hand recreates it)
+      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now, missing), unknown = seen === 'unknown';
+      if (seen === 'missing') {
         if (how === 'autosaved') {
-          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since these changes were recovered, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          if (!st.autoPaused) flash(`${baseName(file)} is no longer on disk, so AutoSave stopped for it. Save (Ctrl+S) recreates it, or File ▸ Save As saves it elsewhere.`, 10000);
           st.autoPaused = true;
           return false;
         }
-        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since these changes were recovered. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+      } else if (seen) {
+        if (how === 'autosaved') {
+          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since it was opened or recovered here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          st.autoPaused = true;
+          return false;
+        }
+        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened or recovered here. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
           { value: 'copy', label: 'Save As…', primary: true },
           { value: 'replace', label: 'Replace It' },
           { value: 'cancel', label: 'Cancel' },
@@ -12024,16 +12097,23 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
     const changes = st.counter.changes;
     try {
       const skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
-      await (await siFiles()).pack(st.working.root, file, skip);
+      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
+      // (an AutoSave's pack can be stopped until it replaces the file: Don't Save chosen meanwhile stops it)
+      const token = how === 'autosaved' ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` : undefined;
+      st.autoPack = token;
+      try { await (await siFiles()).pack(st.working.root, file, skip, token); } finally { if (st.autoPack === token) st.autoPack = undefined; }
     } catch (e) {
+      // (stopped because Don't Save was chosen: nothing to say, the file is as it was, and AutoSave goes on if the close is taken back)
+      if (how === 'autosaved' && (st.discarded || String(e instanceof Error ? e.message : e).startsWith(PACK_STOPPED))) return false;
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);
       return false;
     }
     st.autoPaused = false;
-    st.stampUnknown = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
+    // (a stamp that couldn't be read after the save: the next save asks, as at open)
+    st.stampUnknown = !st.stamp;
     st.counter.saved = changes;
     st.notedDirty = st.counter.dirty;
     tab.savedAt = Date.now();
@@ -12195,7 +12275,7 @@ async function recoverSiCopies(): Promise<void> {
     const what = recoveryAction(l, src, open);
     if (what === 'discard') await files.discard({ working: l.working, root: '' }).catch(() => {});
     if (what !== 'offer') continue;
-    offer.push({ w: { working: l.working, root: l.root }, src: src ?? { file: null, title: baseName(l.root), opened: '', unsaved: true, stamp: null, root: l.root } });
+    offer.push({ w: { working: l.working, root: l.root, ...(src?.renamed?.length ? { renamed: src.renamed } : {}) }, src: src ?? { file: null, title: baseName(l.root), opened: '', unsaved: true, stamp: null, root: l.root } });
   }
   if (!offer.length) return;
   const names = offer.map((o) => `“${o.src.title || (o.src.file ? baseName(o.src.file) : 'SI Project')}”`).join(', ');
@@ -12285,11 +12365,11 @@ async function mayWrite(handle: FileHandle, ask: boolean): Promise<boolean> {
  * The web version: an SI project opened from a file's bytes (null with `create`: a new project
  * of that title), unpacked into memory. `ref` is the file's handle where the browser gave one.
  */
-async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string, stamp?: FileStamp | null): Promise<SiProjectT | null> {
+async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, create?: string, unsaved = false, recoveryId?: string, stamp?: FileStamp | null, recoveredRenamed?: string[]): Promise<SiProjectT | null> {
   // the same file again (Chrome and Edge can tell): its tab
   const open = ref.kind === 'handle' ? await siWebTabOf(ref.handle) : undefined;
   if (open) { ws.activate(open); return open.si ?? null; }
-  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter }, { MemoryFolder }, ids] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder'), import('./si/ids')]);
+  const [{ SiProject, SiProjectError }, { unpackToMemory, SiUnpackError }, { siFileStem, asSiFile, ChangeCounter, renamedNote }, { MemoryFolder }, ids] = await Promise.all([import('./si/project'), import('./si/unpack-memory'), import('./si/packed'), import('./si/folder'), import('./si/ids')]);
   siIds = ids;
   // (unpacking a big project takes a moment, with the page still: said first, and drawn before it starts)
   if (bytes && bytes.length > 20e6) { flash(`Opening ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
@@ -12306,8 +12386,13 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   let project: SiProjectT;
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
+    if (recoveredRenamed?.length) {
+      const had = new Set(folder.renamed);
+      for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
+    }
     counter = new ChangeCounter(folder);
     project = create !== undefined ? await SiProject.create(siJournal(counter), create) : await SiProject.open(siJournal(counter));
+    if (folder.renamed.length) project.addOpenWarning(renamedNote(folder.renamed));
     if (project.readOnly) {
       // (saved by a newer version: read-only all the way down)
       folder.beforeChange = async () => { throw new SiProjectError('This SI project is open read-only.'); };
@@ -12386,12 +12471,14 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   while (st.saving) await st.saving.catch(() => false);
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
+  if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
+    if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && ref.kind === 'handle') {
       const now = await stampOf(ref);
@@ -12413,7 +12500,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     const changes = st.counter.changes;
     try {
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
-      await writeFile(ref, name, await packWeb(st), CHEMSI);
+      const data = await packWeb(st);
+      if (how === 'autosaved' && (st.discarded || ws.discardChosen(tab) || saveQuestionOpen())) return false;
+      await writeFile(ref, name, data, CHEMSI);
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
@@ -12507,7 +12596,7 @@ async function copySiWeb(t: Tab): Promise<void> {
     const bytes = await packWeb(st);
     const kept = await siWebKept();
     // (the note first: a copy with no note is taken for a broken one)
-    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString() }));
+    await putText(kept, `${key}/meta.json`, JSON.stringify({ name: st.name, title: p.title, at: new Date().toISOString(), ...(st.folder.renamed.length ? { renamed: st.folder.renamed } : {}) }));
     await kept.put(`${key}/project.chemsi`, bytes);
     // (saved, discarded or closed while this was being written: the copy is not wanted any more)
     if (!st.counter.dirty || st.discarded || siWebStates.get(p) !== st) { await kept.remove(key).catch(() => {}); return; }
@@ -12525,18 +12614,19 @@ async function recoverSiWeb(): Promise<void> {
   if (isTauri() || keepPrefs.recoveryMinutes <= 0) return;
   const kept = await siWebKept();
   const left = (await kept.list('si-recovery').catch(() => [])).filter((e) => e.folder);
-  const found: { id: string; name: string; title: string }[] = [];
+  const found: { id: string; name: string; title: string; renamed?: string[] }[] = [];
   const held = await heldRecoveries();
   for (const e of left) {
     // (another tab of this app may be working on it: its copy is not offered)
     if (held.has(e.name) || ws.tabs.some((t) => t.si && siWebStates.get(t.si)?.recoveryId === e.name)) continue;
-    const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string } : null)).catch(() => null);
+    const meta = await getText(kept, `si-recovery/${e.name}/meta.json`).then((m) => (m ? JSON.parse(m) as { name?: string; title?: string; renamed?: unknown } : null)).catch(() => null);
     if (!meta || !(await kept.get(`si-recovery/${e.name}/project.chemsi`))) {
       // (one being written right now has a note and no project yet: left alone for a minute)
       if (Date.now() - e.modified > 60_000) await kept.remove(`si-recovery/${e.name}`).catch(() => {});
       continue;
     }
-    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project' });
+    const renamed = Array.isArray(meta.renamed) ? meta.renamed.filter((x): x is string => typeof x === 'string' && !!x) : undefined;
+    found.push({ id: e.name, name: meta.name || 'SI Project.chemsi', title: meta.title || meta.name || 'SI Project', ...(renamed?.length ? { renamed } : {}) });
   }
   if (!found.length) return;
   const names = found.map((f) => `“${f.title}”`).join(', ');
@@ -12552,7 +12642,7 @@ async function recoverSiWeb(): Promise<void> {
     if (!bytes) continue;
     // (the copy is opened as unsaved: Save asks where to put it, and the copy goes once it is saved or dropped)
     // (the copy stays, and is the recovered project's own from now on: its next copy goes over it, and a save or a drop removes it)
-    await openSiWeb(bytes, /\.chemsi$/i.test(f.name) ? f.name : `${f.name}.chemsi`, { kind: 'none' }, undefined, true, f.id);
+    await openSiWeb(bytes, /\.chemsi$/i.test(f.name) ? f.name : `${f.name}.chemsi`, { kind: 'none' }, undefined, true, f.id, undefined, f.renamed);
   }
 }
 
@@ -13062,6 +13152,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'paste-smiles': async () => {
+    const file = docMode?.file;
+    // (and the window: a second window of the same document shares its file)
+    const tab = ws.active;
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -13069,10 +13162,15 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
       flash('Could not read the clipboard: ' + String(err));
       return;
     }
-    if (!text) { flash('The clipboard has no text on it.'); return; }
+    if (!text) { flash(copyWasRefused() ? 'There is no text to paste: the drawing copied last has none.' : 'The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
+    if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
+    // (the document's text, not the undo step: typing in a table cell has its own undo list)
+    const before = docMode.file?.t;
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
+    // (only when it was inserted: a protected document's refusal stays said)
+    if (r.notes.length && docMode.file?.t !== before) flash('Note: ' + r.notes.join(' '), 9000);
   },
   'name-to-structure': () => docMode.run('structure-from-name-doc'),
   // View > Document > New Window: the document in another tab too, with its own view and place
@@ -15715,13 +15813,16 @@ const restartHooks: RestartHooks = {
   openSi: async (si) => {
     // (a working copy gone meanwhile, as when a save finished as the app closed: the file has it all;
     // and only one of the app's own, in its working folder: the list is only trusted so far)
-    const ours = si.working ? await (await siFiles()).leftOver().catch(() => []) : [];
+    const files = si.working ? await siFiles() : null;
+    const ours = files ? await files.leftOver().catch(() => []) : [];
     const working = si.working && ours.some((l) => samePath(l.working, si.working!.working)) && folderKey(si.working.root).startsWith(`${folderKey(si.working.working)}/`) && !/(^|[\\/])\.\.([\\/]|$)/.test(si.working.root) ? si.working : null;
+    const src = working && files ? await files.source(working.working) : null;
+    const withRenamed = working && src?.renamed?.length ? { ...working, renamed: src.renamed } : working;
     // (unsaved changes to a project open already, or open elsewhere now: they open apart from its file, and Save As keeps them)
-    const elsewhere = !!working && !!si.file && !!(await keeper.heldBy(si.file).catch(() => null));
+    const elsewhere = !!withRenamed && !!si.file && !!(await keeper.heldBy(si.file).catch(() => null));
     const file = si.file && !elsewhere && !ws.tabs.some((t) => t.si?.file && samePath(t.si.file, si.file!)) ? si.file : null;
-    const p = working
-      ? await openSiWorking(working, file, { unsaved: true, recovered: true, stamp: si.stamp, suggest: si.file ? baseName(si.file) : undefined })
+    const p = withRenamed
+      ? await openSiWorking(withRenamed, file, { unsaved: true, recovered: true, stamp: si.stamp, suggest: si.file ? baseName(si.file) : undefined })
       : si.file ? await openSiProject(false, si.file) : null;
     return p ? siTabOf(p) ?? null : null;
   },
@@ -15737,6 +15838,8 @@ const restartHooks: RestartHooks = {
 
 /** The app is closing for an update, its tabs kept: the window closes without asking about unsaved changes. */
 let closingForUpdate = false;
+/** Lifts the input block put up while preparing for an update restart (called if keeping tabs fails). */
+let unblockUpdate: (() => void) | null = null;
 /** When the tabs were last kept for an update (the names of that attempt's copies come from it). */
 let restartMade: number | null = null;
 /** The tabs kept over an update are open again (with when they were kept), or there were none: the safety nets start then. */
@@ -15773,23 +15876,35 @@ const updates = new UpdateUI({
   // as when the window closes: the recovery copies and lock files aren't needed
   closing: async () => {
     restartMade = null;
-    finishTab();
-    await siSavedAll();
-    // (an SI project's save under way finishes first: it decides whether its working copy stays)
-    await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
-    // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
-    const { keepForRestart } = await import('./keep/restart');
-    const agreed = new Set(updates.unkeptAgreed);
-    const made = restartMade = Date.now();
-    const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
-    if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
-    closingForUpdate = true;
-    await keeper.end(); await diagnostics.end(); await releaseSiProjects();
+    // (stop edits immediately so nothing typed while tabs are copied is missed by the restart copy)
+    unblockUpdate?.();
+    unblockUpdate = blockWindowInput(window, document, 'dialog.update-restart');
+    try {
+      finishTab();
+      await siSavedAll();
+      await ws.finishWrites();
+      // (an SI project's save under way finishes first: it decides whether its working copy stays)
+      await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
+      // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
+      const { keepForRestart } = await import('./keep/restart');
+      const agreed = new Set(updates.unkeptAgreed);
+      const made = restartMade = Date.now();
+      const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
+      if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
+      closingForUpdate = true;
+      await keeper.end(); await diagnostics.end(); await releaseSiProjects();
+    } catch (err) {
+      unblockUpdate?.();
+      unblockUpdate = null;
+      throw err;
+    }
   },
   // (only what this attempt kept goes: copies an earlier restart couldn't open stay)
   keepFailed: () => {
     // (the window closes asking about unsaved work again)
     closingForUpdate = false;
+    unblockUpdate?.();
+    unblockUpdate = null;
     const made = restartMade;
     restartMade = null;
     if (made !== null) void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore(), made)).catch(() => {});
@@ -17239,37 +17354,52 @@ function revealStylePanel(focus = false): void {
 
 // Unsaved work: ask before the window closes.
 if (isTauri()) {
+  let windowClosing = false;
   getCurrentWindow().onCloseRequested(async (e) => {
     // closing for an update: every tab was kept, and comes back at the next start (and settings changed just now are written)
     // (a save being written, such as AutoSave's, is finished first, as when closing normally)
     if (closingForUpdate) { await ws.finishWrites(); await flushSettings().catch(() => {}); return; }
-    // (a slide show running, as on a Mac's ⌘Q: it ends first, so the question about unsaved work can be seen)
-    if (shows) await Promise.all([shows.presenter.finish(), shows.presenterView.finish()]);
-    finishTab();
-    // (an SI project saves as it is typed in: what was typed last is written before the window goes)
-    await siSavedAll();
-    if (!(await ws.closeAll())) {
-      // (a project "Don't Save" was answered for before a later tab's Cancel is kept as it was: its changes still count)
-      for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
-      e.preventDefault();
-      // (a Mac quit that is waiting for this answer is called off)
-      void invoke('quit_cancelled').catch(() => {});
-    }
-    // closing normally: the recovery copies and lock files aren't needed
-    else try {
-      // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
-      await flushSettings().catch(() => {});
-      await keeper.end();
-      await diagnostics.end();
-      // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
-      // (none of a project whose changes Don't Save threw away)
-      await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
-      await releaseSiProjects();
-    } catch (err) {
-      // (the window stays after all: AutoSave goes on, and a project Don't Save was answered for counts its changes again)
-      ws.cancelClose();
-      for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
-      throw err;
+    // (a second close request while the first is still asking or finishing up: ignore it so the first decides)
+    if (windowClosing) { e.preventDefault(); return; }
+    windowClosing = true;
+    let closing = false;
+    try {
+      // (a slide show running, as on a Mac's ⌘Q: it ends first, so the question about unsaved work can be seen)
+      if (shows) await Promise.all([shows.presenter.finish(), shows.presenterView.finish()]);
+      finishTab();
+      // (an SI project saves as it is typed in: what was typed last is written before the window goes)
+      await siSavedAll();
+      if (!(await ws.closeAll())) {
+        // (a project "Don't Save" was answered for before a later tab's Cancel is kept as it was: its changes still count)
+        for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
+        e.preventDefault();
+        // (a Mac quit that is waiting for this answer is called off)
+        void invoke('quit_cancelled').catch(() => {});
+      }
+      // closing normally: the recovery copies and lock files aren't needed
+      else {
+        // (block further edits while settings, recovery copies and SI snapshots finish so nothing typed now is lost unasked)
+        const unblock = blockWindowInput();
+        try {
+          // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
+          await flushSettings().catch(() => {});
+          await keeper.end();
+          await diagnostics.end();
+          // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
+          // (none of a project whose changes Don't Save threw away)
+          await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
+          await releaseSiProjects();
+          closing = true;
+        } catch (err) {
+          // (the window stays after all: input and AutoSave go on, and a project Don't Save was answered for counts its changes again)
+          unblock();
+          ws.cancelClose();
+          for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
+          throw err;
+        }
+      }
+    } finally {
+      if (!closing) windowClosing = false;
     }
   }).catch(() => {});
 } else {

@@ -10,6 +10,7 @@
 // changes can be recovered (`source.json` beside it says which file it came from).
 
 import { isSnapshotDocx } from './snapshot-docx';
+import { windowsSafeName } from './ids';
 import type { FolderEntry, SiFolder } from './folder';
 
 /** The extension of an SI project file. */
@@ -76,8 +77,9 @@ export class ChangeCounter implements SiFolder {
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
   exists(rel: string): Promise<boolean> { return this.inner.exists(rel); }
   list(rel: string, extensions: readonly string[]): Promise<string[]> { return this.inner.list(rel, extensions); }
-  entries(rel: string): Promise<FolderEntry[]> { return this.inner.entries(rel); }
+  entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> { return this.inner.entries(rel, opts); }
   remove(rel: string): Promise<void> { return this.inner.remove(rel); }
+  keepHiddenCopy(from: string, to: string): Promise<void> { return this.inner.keepHiddenCopy?.(from, to) ?? Promise.resolve(); }
 
   async writeText(rel: string, text: string): Promise<void> {
     try { await this.inner.writeText(rel, text); } finally { this.changed(rel); }
@@ -104,10 +106,22 @@ export function counterOf(folder: SiFolder): ChangeCounter | null {
 }
 
 /** Where an open project file's copy is: `working` is deleted when it closes; `root` is the project's folder in it. */
-/** The note for files renamed as an SI project was opened (a name Windows can't use: a device's, or with a colon, say). */
+/** The note for files renamed as an SI project was opened (Windows-unsafe names, or names shared with another file or folder). */
 export function renamedNote(renamed: readonly string[]): string {
+  const one = renamed.length === 1;
   const shown = renamed.slice(0, 3).join(', ') + (renamed.length > 3 ? ` and ${renamed.length - 3} more` : '');
-  return `${renamed.length === 1 ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows can't use, so ${renamed.length === 1 ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${renamed.length === 1 ? 'it' : 'them'} by the old name won't find ${renamed.length === 1 ? 'it' : 'them'}, and saving keeps the new ${renamed.length === 1 ? 'name' : 'names'}.`;
+  let unsafe = 0;
+  for (const r of renamed) {
+    const cut = r.indexOf(' → ');
+    const oldPath = cut >= 0 ? r.slice(0, cut) : r;
+    if (oldPath.split('/').some((part) => part !== '' && windowsSafeName(part) !== part)) unsafe++;
+  }
+  const reason = unsafe === renamed.length
+    ? `${one ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows can't use`
+    : unsafe === 0
+      ? `${one ? 'A file in this project shares a name with another file or folder' : `${renamed.length} files in this project share names with other files or folders`} in the project file`
+      : `${renamed.length} files in this project have names that could not be kept as they were (names Windows can't use, or names shared with another file or folder)`;
+  return `${reason}, so ${one ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${one ? 'it' : 'them'} by the old name won't find ${one ? 'it' : 'them'}, and saving keeps the new ${one ? 'name' : 'names'}.`;
 }
 
 export interface SiWorking {
@@ -123,7 +137,7 @@ export interface SiWorking {
  * yet), its title, whether it has changes not saved to the file, the file as it was when last
  * opened or saved (to tell whether it changed elsewhere since), and where the project's folder is.
  */
-export interface SiSource { file: string | null; title: string; opened: string; unsaved: boolean; stamp: { modified: number; size: number } | null; root: string }
+export interface SiSource { file: string | null; title: string; opened: string; unsaved: boolean; stamp: { modified: number; size: number } | null; root: string; renamed?: string[] }
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -136,7 +150,9 @@ export class SiFiles {
   /** A new, empty working folder for a project not saved as a file yet, its folder named `name`. */
   fresh(name: string): Promise<SiWorking> { return this.invoke<SiWorking>('si_new_working', { name }); }
   /** Pack a project folder into `file` (written beside it, then put in its place). Its size in bytes. */
-  pack(root: string, file: string, skip: string[] = []): Promise<number> { return this.invoke<number>('si_pack', { root, file, skip }); }
+  pack(root: string, file: string, skip: string[] = [], token?: string): Promise<number> { return this.invoke<number>('si_pack', { root, file, skip, token }); }
+  /** Stop the pack made under `token` before it replaces its file (Don't Save chosen while an AutoSave packed). */
+  cancelPack(token: string): Promise<void> { return this.invoke<void>('si_pack_cancel', { token }); }
   /** Delete a working copy (only ever one inside Chemweave's own working folder). */
   discard(w: SiWorking): Promise<void> { return this.invoke<void>('si_discard_working', { working: w.working }); }
   /** Working copies left from before (a crash): for recovery. */
@@ -150,10 +166,12 @@ export class SiFiles {
     try {
       const got = JSON.parse(await this.invoke<string>('read_text_file', { path: joinPath(working, 'source.json') })) as Partial<SiSource>;
       const st = got.stamp && typeof got.stamp === 'object' && typeof got.stamp.modified === 'number' && typeof got.stamp.size === 'number' ? { modified: got.stamp.modified, size: got.stamp.size } : null;
+      const renamed = Array.isArray(got.renamed) ? got.renamed.filter((x): x is string => typeof x === 'string' && !!x) : undefined;
       return {
         file: typeof got.file === 'string' ? got.file : null, title: typeof got.title === 'string' ? got.title : '', opened: typeof got.opened === 'string' ? got.opened : '',
         // (only a note that says so in as many words has nothing unsaved: one without the word may hold the only copy of changes, and is offered)
         unsaved: got.unsaved !== false, stamp: st, root: typeof got.root === 'string' ? got.root : '',
+        ...(renamed?.length ? { renamed } : {}),
       };
     } catch {
       return null;

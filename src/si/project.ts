@@ -22,7 +22,7 @@
 
 import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
-import { UNDO_HOLDING, type SiFolder } from './folder';
+import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
@@ -254,10 +254,20 @@ export class SiProject {
   references: Json[] = [];
   /** Problems found reading the project, said once when it opens. */
   warnings: string[] = [];
+  /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
+  private stickyWarnings: string[] = [];
+
+  /** Record a warning that stays across reload() (such as files renamed when a project file was unpacked). */
+  addOpenWarning(warning: string): void {
+    if (!this.stickyWarnings.includes(warning)) this.stickyWarnings.push(warning);
+    if (!this.warnings.includes(warning)) this.warnings.push(warning);
+  }
   /** Chemweave's additions to the flags (flag-threads.ts): replies, resolved flags, flags on section headings. */
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
   flagFileUnread = false;
+  /** Compound text files that are there but could not be read: shown empty and never written over. */
+  unreadTexts = new Set<string>();
   /**
    * Pages of PDFs that could not be drawn, found when they were last drawn (Compile or the Live
    * Preview, which print a box in their place): a compound's attached PDFs (spectra, other
@@ -411,7 +421,8 @@ export class SiProject {
     this.flagFile = fresh.flagFile;
     this.flagsChanged();
     this.flagFileUnread = fresh.flagFileUnread;
-    this.warnings = fresh.warnings;
+    this.unreadTexts = fresh.unreadTexts;
+    this.warnings = [...fresh.warnings, ...this.stickyWarnings.filter((w) => !fresh.warnings.includes(w))];
     this.savedFormat = fresh.savedFormat;
     this.savedBy = fresh.savedBy;
     // (never writable again here: the lock may have been found lost while the folder was read)
@@ -462,6 +473,7 @@ export class SiProject {
     this.warnings = [];
     this.skipped = new Map();
     this.texts = new Map();
+    this.unreadTexts = new Set();
     this.present = new Set();
     const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol']);
     for (const f of files) this.present.add(f);
@@ -492,8 +504,16 @@ export class SiProject {
       const at = f.lastIndexOf(`/${COMPOUNDS_DIR}/`);
       return at >= 0 && f.slice(at + COMPOUNDS_DIR.length + 2).split('/').length === 2;
     };
-    const textFiles = files.filter((f) => f.endsWith('.txt') && inCompound(f));
-    await Promise.all(textFiles.map(async (f) => this.texts.set(f, (await this.folder.readText(f)) ?? '')));
+    // (any case: an unreadable procedure.TXT is guarded as procedure.txt is, on a disk that doesn't tell them apart)
+    const textFiles = files.filter((f) => f.toLowerCase().endsWith('.txt') && inCompound(f));
+    const readTexts = await Promise.all(textFiles.map(async (f): Promise<{ ok: true; f: string; text: string } | { ok: false; f: string; why: string }> => {
+      try { return { ok: true, f, text: (await this.folder.readText(f)) ?? '' }; }
+      catch (e) { return { ok: false, f, why: e instanceof Error ? e.message : String(e) }; }
+    }));
+    for (const r of readTexts) {
+      if (r.ok) this.texts.set(r.f, r.text);
+      else { this.unreadTexts.add(r.f.toLowerCase()); this.warnings.push(`${r.f} could not be read (${r.why}), so it is shown empty and will not be overwritten.`); }
+    }
     this.settings = settings;
     this.top = top;
     this.savedTree = cloneJson(tree as unknown[]);
@@ -1563,7 +1583,7 @@ export class SiProject {
       // (the old file comes back from the Trash, so the section still has the file it names)
       if (entry) {
         const back = await this.folder.move(join(entry, nameOf(old)), join(s.folder, old)).then(() => true, () => false);
-        if (back) await this.folder.removeTrash(entry).catch(() => {});
+        if (back) await this.dropEntry(entry);
       }
       await this.setAside(passing).catch(() => {});
       throw e;
@@ -1604,8 +1624,8 @@ export class SiProject {
   /** A Trash entry that was begun and holds nothing but its description (the deletion failed) goes again. */
   private async dropEntry(entry: string): Promise<void> {
     try {
-      const inside = await this.folder.entries(entry);
-      if (inside.every((e) => e.name === 'entry.json')) await this.folder.removeTrash(entry);
+      const inside = await this.folder.entries(entry, { hidden: true });
+      if (inside.every((e) => e.name === 'entry.json' || isAppFile(e.name))) await this.folder.removeTrash(entry);
     } catch { /* (it shows in the Trash as a deletion that did not finish) */ }
   }
 
@@ -2019,6 +2039,8 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const path = this.textPath(c, key);
+    // (kept in lower case: a disk that ignores case may list Procedure.txt for procedure.txt)
+    if (this.unreadTexts.has(path.toLowerCase())) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then reload the project (Project ▸ Reload Project) and try again.`);
     if (!text && !this.present.has(path)) return;
     await this.folder.writeText(path, text);
     this.texts.set(path, text);
@@ -2348,6 +2370,9 @@ export class SiProject {
     };
     re(this.texts);
     re(this.present);
+    // (an unreadable text file moved with its compound stays never written over; kept in lower case)
+    const lf = from.toLowerCase() + '/';
+    for (const k of [...this.unreadTexts]) if (k.startsWith(lf)) { this.unreadTexts.delete(k); this.unreadTexts.add((to + k.slice(lf.length - 1)).toLowerCase()); }
   }
 
   /**

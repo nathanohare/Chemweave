@@ -45,15 +45,30 @@ fn working_root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 /// and deleted).
 fn working_roots(app: &tauri::AppHandle) -> Result<Vec<PathBuf>, String> {
     use tauri::Manager;
-    let mut roots = vec![working_root(app)?];
-    if let Ok(dir) = app.path().app_local_data_dir() {
-        if let Some(old) = working_root_in(None, Some(&dir)) {
-            if !roots.contains(&old) {
-                roots.push(old);
-            }
+    let first = working_root(app)?;
+    let local = app.path().app_local_data_dir().ok();
+    let mut roots = vec![first];
+    for old in working_roots_in(None, local.as_deref()) {
+        if !roots.contains(&old) {
+            roots.push(old);
         }
     }
     Ok(roots)
+}
+
+/// Every working root for a portable copy's data folder and the computer's own data folder
+/// (without repeats when both are the same).
+fn working_roots_in(portable: Option<&Path>, local: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(dir) = working_root_in(portable, None) {
+        roots.push(dir);
+    }
+    if let Some(old) = working_root_in(None, local) {
+        if !roots.contains(&old) {
+            roots.push(old);
+        }
+    }
+    roots
 }
 
 /// The working root for a portable copy's data folder if it has one, else inside the app's data folder.
@@ -98,8 +113,25 @@ fn safe_name(name: &str) -> String {
 
 /// A zipped name as the file it is unpacked to, for telling names apart: folders split at "/" or
 /// "\\", empty and "." parts dropped, in lower case ("sections//AUX.cdxml" is "sections/aux.cdxml").
+#[cfg(test)]
 fn name_key(name: &str) -> String {
     name.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/").to_lowercase()
+}
+
+/// The most folders and file a zipped name may have: an SI project nests only a few deep.
+const MAX_NAME_PARTS: usize = 64;
+/// The folder paths planning an unpack may hold, all files together, in bytes (as unpack-memory.ts).
+const MAX_PLAN_CHARS: usize = 64_000_000;
+
+/// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
+fn dir_is_case_insensitive(dir: &Path) -> bool {
+    let probe = dir.join(".~case-check-A");
+    if std::fs::File::create(&probe).is_err() {
+        return false;
+    }
+    let same = dir.join(".~case-check-a").exists();
+    let _ = std::fs::remove_file(&probe);
+    same
 }
 
 /// A zipped name as the names of its folders and file, split at "/" or "\\" with empty and "."
@@ -189,73 +221,213 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     std::fs::create_dir_all(into).map_err(|e| format!("Could not make the folder {}: {e}", into.display()))?;
     let mut total: u64 = 0;
     let mut buf = vec![0u8; 1 << 20];
-    // (the zip's own names, so a renamed file never takes the name of another in it)
-    // (in lower case: Windows tells names apart without it, so "_AUX.cdxml" takes "_aux.cdxml" there)
-    // (each as the file it is unpacked to, so "sections//_aux.cdxml" or "sections\\_aux.cdxml" is "sections/_aux.cdxml" too)
-    // (and each folder they imply, "sections" for "sections/a.cdxml", so a renamed file never takes a folder's name)
-    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    for n in zip.file_names().filter_map(|n| n.ok()) {
-        let key = name_key(&n);
-        let mut at = 0;
-        while let Some(i) = key[at..].find('/') {
-            names.insert(key[..at + i].to_string());
-            at += i + 1;
-        }
-        names.insert(key);
+    let case_insensitive = rename_devices || dir_is_case_insensitive(into);
+    struct PlannedEntry {
+        index: usize,
+        parts: Vec<String>,
+        is_dir: bool,
+        mapped_dirs: Vec<String>,
+        mapped_key: String,
+        skipped: bool,
     }
-    let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
-    // (the files made so far in this unpack, as name_key gives them: none is made twice, so a
-    // second entry for the same file, "/a.cdxml" after "a.cdxml", is renamed rather than written over it)
-    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let key_of = |s: &str| if case_insensitive { s.to_lowercase() } else { s.to_string() };
+    let join_key = |parent: &str, seg: &str| -> String {
+        let k = key_of(seg);
+        if parent.is_empty() { k } else { format!("{parent}/{k}") }
+    };
+    let mut planned: Vec<PlannedEntry> = Vec::with_capacity(zip.len());
+    let mut plan_chars: usize = 0;
+    let mut plan_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for i in 0..zip.len() {
+        let e = zip.by_index_raw(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
+        if e.is_symlink() {
+            continue;
+        }
+        let is_dir = e.is_dir();
+        let parts: Vec<String> = if rename_devices {
+            let Ok(raw) = e.name().map(|n| n.into_owned()) else { continue };
+            let Some(parts) = zipped_names(&raw) else { continue };
+            parts
+        } else {
+            let Some(rel) = e.enclosed_name() else { continue };
+            if !plain(&rel) || rel.as_os_str().is_empty() {
+                continue;
+            }
+            let mut parts = Vec::new();
+            let mut ok = true;
+            for c in rel.components() {
+                match c {
+                    Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if !ok || parts.is_empty() {
+                continue;
+            }
+            parts
+        };
+        // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
+        // would hold every one of its folder paths)
+        if parts.len() > MAX_NAME_PARTS {
+            return Err(format!("{} could not be opened: a file in it is nested {MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.", file.display()));
+        }
+        // (and the folder paths planning holds, all files together: many deep trees side by side,
+        // each under the depth limit, would still hold millions of them)
+        // (each folder counted once, as planning keeps it, so a big shallow project is never refused)
+        let mut key = String::new();
+        for (d, p) in parts.iter().enumerate() {
+            if d > 0 {
+                key.push('/');
+            }
+            key.push_str(&p.to_lowercase());
+            if d + 1 == parts.len() {
+                plan_chars += key.len();
+            } else if plan_dirs.insert(key.clone()) {
+                plan_chars += key.len();
+            }
+        }
+        if plan_chars > MAX_PLAN_CHARS {
+            return Err(format!("{} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.", file.display()));
+        }
+        planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
+    }
+    // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
+    planned.sort_by_key(|p| p.parts.last().map(|n| n.as_str()) != Some(PROJECT_FILE));
+    // (resolve folders one level at a time against mapped paths so every unmodified folder or file
+    // under a mapped parent reserves its name before renamed folders at that level are allocated,
+    // e.g. "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge into "_NUL/_AUX/")
+    let mut reserved: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut mapped_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dir_map: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
     // (how many "_" a renamed name last needed: the next of the same name starts there, so many
     // spellings of one name, "x/aux.txt", "x//aux.txt" ..., don't each try every count again)
     let mut bumps: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    'entries: for i in 0..zip.len() {
-        let mut entry = zip.by_index(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
-        let rel: PathBuf = if rename_devices {
-            // (a name that would leave the folder, "../x", is left out; a root or a drive, "/x" or
-            // "C:/x", is only a first name, made safe like any other)
-            let Ok(raw) = entry.name().map(|n| n.into_owned()) else { continue };
-            let Some(parts) = zipped_names(&raw) else { continue };
-            let safe: Vec<String> = parts.iter().map(|p| { let n = windows_safe_name(p); if n == *p { n } else { fit_name(n) } }).collect();
-            let mut rel: PathBuf = safe.iter().collect();
-            let file_entry = !entry.is_dir() && !entry.is_symlink();
-            // (a file renamed, or a second entry for a file already made, gets one more "_" in front
-            // while that name is taken, by a file already made, another file of the zip or a folder
-            // it implies, so it is kept, under a name that can be made)
-            if file_entry && (safe != parts || written.contains(&name_key(&rel.to_string_lossy()))) {
-                let last = safe.last().cloned().unwrap_or_default();
-                let start = name_key(&rel.to_string_lossy());
-                let mut n = bumps.get(&start).copied().unwrap_or(0);
-                loop {
-                    if n > 0 {
-                        rel.set_file_name(fit_name(format!("{}{last}", "_".repeat(n))));
+    let mut active: Vec<usize> = (0..planned.len()).collect();
+    let mut depth = 0usize;
+    while !active.is_empty() {
+        for &idx in &active {
+            let p = &planned[idx];
+            let raw = &p.parts[depth];
+            let is_seg_dir = p.is_dir || depth + 1 < p.parts.len();
+            let unchanged = !rename_devices || windows_safe_name(raw) == *raw;
+            if unchanged {
+                let child_key = join_key(&p.mapped_key, raw);
+                reserved.insert(child_key.clone());
+                if is_seg_dir {
+                    mapped_dirs.insert(child_key);
+                }
+            }
+        }
+        for &idx in &active {
+            let is_seg_dir = planned[idx].is_dir || depth + 1 < planned[idx].parts.len();
+            if !is_seg_dir {
+                continue;
+            }
+            let raw = planned[idx].parts[depth].clone();
+            let parent_key = planned[idx].mapped_key.clone();
+            let chosen = if !rename_devices {
+                raw
+            } else {
+                let n = windows_safe_name(&raw);
+                if n == raw {
+                    n
+                } else {
+                    let map_key = (parent_key.clone(), raw);
+                    if let Some(existing) = dir_map.get(&map_key) {
+                        existing.clone()
+                    } else {
+                        let base = fit_name(n);
+                        let start_key = join_key(&parent_key, &base);
+                        let mut bump = bumps.get(&start_key).copied().unwrap_or(0);
+                        let mut found_dir: Option<(String, String)> = None;
+                        while bump <= 1000 {
+                            let cand = if bump > 0 { fit_name(format!("{}{base}", "_".repeat(bump))) } else { base.clone() };
+                            let cand_key = join_key(&parent_key, &cand);
+                            let cand_path: PathBuf = planned[idx].mapped_dirs.iter().chain(std::iter::once(&cand)).collect();
+                            if !(into.join(&cand_path).exists() || reserved.contains(&cand_key)) {
+                                found_dir = Some((cand, cand_key));
+                                break;
+                            }
+                            bump += 1;
+                        }
+                        if let Some((cand, cand_key)) = found_dir {
+                            bumps.insert(start_key, bump);
+                            reserved.insert(cand_key.clone());
+                            mapped_dirs.insert(cand_key);
+                            dir_map.insert(map_key, cand.clone());
+                            cand
+                        } else {
+                            // (refused rather than left out, so a later save never loses the folder)
+                            return Err(format!("{} could not be opened: no name Windows can make was left for its folder \"{}\".", file.display(), map_key.1));
+                        }
                     }
-                    let k = name_key(&rel.to_string_lossy());
-                    if !(into.join(&rel).exists() || names.contains(&k) || written.contains(&k)) {
+                }
+            };
+            let next_key = join_key(&parent_key, &chosen);
+            planned[idx].mapped_dirs.push(chosen);
+            planned[idx].mapped_key = next_key;
+        }
+        depth += 1;
+        active.retain(|&idx| !planned[idx].skipped && depth < planned[idx].parts.len());
+    }
+    let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // (the files made so far in this unpack, keyed by mapped path: none is made twice, so a
+    // second entry for the same file is renamed rather than written over it)
+    let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for p in planned {
+        if p.skipped {
+            continue;
+        }
+        let mut entry = zip.by_index(p.index).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), p.index + 1))?;
+        if entry.is_symlink() {
+            continue;
+        }
+        let rel: PathBuf = if p.is_dir {
+            p.mapped_dirs.iter().collect()
+        } else {
+            let orig_last = p.parts.last().unwrap();
+            let (safe_last, file_changed) = if rename_devices {
+                let n = windows_safe_name(orig_last);
+                if n == *orig_last { (n, false) } else { (fit_name(n), true) }
+            } else {
+                (orig_last.clone(), false)
+            };
+            let mut rel: PathBuf = p.mapped_dirs.iter().collect();
+            rel.push(&safe_last);
+            let rel_key = join_key(&p.mapped_key, &safe_last);
+            let mut chosen_key = rel_key.clone();
+            if file_changed || written.contains(&rel_key) || mapped_dirs.contains(&rel_key) || into.join(&rel).exists() {
+                let mut n = bumps.get(&rel_key).copied().unwrap_or(0);
+                if !file_changed && n == 0 {
+                    n = 1;
+                }
+                loop {
+                    let cand_last = if n > 0 { fit_name(format!("{}{safe_last}", "_".repeat(n))) } else { safe_last.clone() };
+                    rel.set_file_name(&cand_last);
+                    chosen_key = join_key(&p.mapped_key, &cand_last);
+                    if !(into.join(&rel).exists() || reserved.contains(&chosen_key) || written.contains(&chosen_key) || mapped_dirs.contains(&chosen_key)) {
                         break;
                     }
                     n += 1;
-                    // (a zip made to use up every name: the file is left out rather than tried for ever)
-                    if n > 1000 {
-                        continue 'entries;
+                    // (a zip made to use up every name, or a name cut to 255 that no longer changes with
+                    // more "_": refused rather than left out, so a later save never loses the file)
+                    if n > 1000 || fit_name(format!("{}{safe_last}", "_".repeat(n))) == cand_last {
+                        return Err(format!("{} could not be opened: no name was left for its file \"{}\".", file.display(), p.parts.join("/")));
                     }
                 }
-                bumps.insert(start, n);
-                let note = format!("{} → {}", parts.join("/"), rel.to_string_lossy().replace('\\', "/"));
+                bumps.insert(rel_key, n);
+            }
+            written.insert(chosen_key);
+            let orig_path = p.parts.join("/");
+            let final_path = rel.to_string_lossy().replace('\\', "/");
+            if final_path != orig_path {
+                let note = format!("{orig_path} → {final_path}");
                 if noted.insert(note.clone()) {
                     renamed.push(note);
                 }
-            }
-            if file_entry {
-                written.insert(name_key(&rel.to_string_lossy()));
-            }
-            rel
-        } else {
-            // (a name that would leave the folder, "../x" or "/etc/x", is left out)
-            let Some(rel) = entry.enclosed_name() else { continue };
-            if !plain(&rel) || rel.as_os_str().is_empty() {
-                continue;
             }
             rel
         };
@@ -267,11 +439,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         if !out.starts_with(into) {
             continue;
         }
-        if entry.is_dir() {
+        if p.is_dir {
             std::fs::create_dir_all(&out).map_err(|e| format!("Could not make the folder {}: {e}", out.display()))?;
-            continue;
-        }
-        if entry.is_symlink() {
             continue;
         }
         if let Some(parent) = out.parent() {
@@ -302,20 +471,141 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     if list.is_dir() {
         std::fs::remove_dir_all(&list).map_err(|e| format!("Could not remove {}: {e}", list.display()))?;
     }
-    // (a name with a line break in it can't be listed, one per line: it is left out)
-    let kept: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN))?.into_iter().map(|(rel, _)| rel).filter(|rel| is_hidden(rel) && !rel.contains(['\n', '\r'])).collect();
+    let kept: Vec<String> = files_of(&project, &[], Some(&ALL_HIDDEN))?.into_iter().map(|(rel, _)| rel).filter(|rel| is_hidden(rel)).collect();
     write_kept_hidden(&project, &kept)?;
     Ok((project, renamed))
 }
 
 /// Write a working copy's list of the hidden files to keep (empty for a new project): a working
 /// copy without one was made by an earlier version, and keeps every hidden file (`pack_working`).
+/// Non-empty lists terminate each path with a NUL byte so names containing line breaks stay whole.
 fn write_kept_hidden(project: &Path, kept: &[String]) -> Result<(), String> {
     let list = project.join(KEPT_HIDDEN);
-    std::fs::write(&list, kept.join("\n")).map_err(|e| format!("Could not write {}: {e}", list.display()))
+    let mut bytes = Vec::new();
+    for rel in kept {
+        bytes.extend_from_slice(rel.as_bytes());
+        bytes.push(0);
+    }
+    // (written beside and renamed over: a pack reading the list meanwhile sees the old list or the
+    // new one, never a half-written one that would drop every kept file)
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = project.join(format!("{KEPT_HIDDEN}.{}-{n}.writing", std::process::id()));
+    std::fs::write(&temp, bytes).map_err(|e| format!("Could not write {}: {e}", list.display()))?;
+    std::fs::rename(&temp, &list).map_err(|e| {
+        let _ = std::fs::remove_file(&temp);
+        format!("Could not write {}: {e}", list.display())
+    })
 }
 
-/// Where a working copy lists the hidden files its project file had (see `unpack`), one path per line.
+/// Parse a `.~hidden-kept` list (NUL-terminated, or one path per line as written by earlier versions).
+fn parse_kept_hidden(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    if text.contains('\0') {
+        text.split('\0').filter(|l| !l.is_empty() && *l != "*").map(str::to_string).collect()
+    } else {
+        text.lines().filter(|l| !l.is_empty() && *l != "*").map(str::to_string).collect()
+    }
+}
+
+/// A path inside `root` with "/" between folders; None when it is not strictly inside `root`.
+fn rel_slash(root: &Path, path: &Path) -> Option<String> {
+    let rel = path.strip_prefix(root).ok()?;
+    let parts: Vec<String> = rel
+        .components()
+        .filter_map(|c| match c {
+            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Update a working copy's `.~hidden-kept` after a file or folder inside `project` moved from
+/// `from` to `to`, so kept hidden files inside a moved folder are not dropped on the next save.
+pub(crate) fn move_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result<(), String> {
+    let list = project.join(KEPT_HIDDEN);
+    if !list.is_file() {
+        return Ok(());
+    }
+    let (Some(from_rel), Some(to_rel)) = (rel_slash(project, from), rel_slash(project, to)) else {
+        return Ok(());
+    };
+    let text = std::fs::read_to_string(&list).map_err(|e| format!("Could not read {}: {e}", list.display()))?;
+    let prefix = format!("{from_rel}/");
+    let mut changed = false;
+    let updated: Vec<String> = parse_kept_hidden(&text)
+        .into_iter()
+        .map(|k| {
+            if k == from_rel {
+                changed = true;
+                to_rel.clone()
+            } else if let Some(rest) = k.strip_prefix(&prefix) {
+                changed = true;
+                format!("{to_rel}/{rest}")
+            } else {
+                k
+            }
+        })
+        .collect();
+    if changed {
+        write_kept_hidden(project, &updated)?;
+    }
+    Ok(())
+}
+
+/// Record copies under `to` in a working copy's `.~hidden-kept` whenever `from` (or a file
+/// inside it) is already listed there, so duplicating a scheme keeps its hidden files on save.
+pub(crate) fn copy_kept_hidden(project: &Path, from: &Path, to: &Path) -> Result<(), String> {
+    let list = project.join(KEPT_HIDDEN);
+    if !list.is_file() {
+        return Ok(());
+    }
+    let (Some(from_rel), Some(to_rel)) = (rel_slash(project, from), rel_slash(project, to)) else {
+        return Ok(());
+    };
+    if to_rel.split('/').any(app_file) {
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&list).map_err(|e| format!("Could not read {}: {e}", list.display()))?;
+    let prefix = format!("{from_rel}/");
+    let mut kept = parse_kept_hidden(&text);
+    let mut added = Vec::new();
+    for k in &kept {
+        let next = if k == &from_rel {
+            Some(to_rel.clone())
+        } else {
+            k.strip_prefix(&prefix).map(|rest| format!("{to_rel}/{rest}"))
+        };
+        if let Some(n) = next {
+            if !n.split('/').any(app_file) && !kept.contains(&n) && !added.contains(&n) {
+                added.push(n);
+            }
+        }
+    }
+    if !added.is_empty() {
+        kept.extend(added);
+        write_kept_hidden(project, &kept)?;
+    }
+    Ok(())
+}
+
+/// Drop entries under `removed` from a working copy's `.~hidden-kept` after a Trash folder is deleted.
+pub(crate) fn remove_kept_hidden(project: &Path, removed: &Path) {
+    let list = project.join(KEPT_HIDDEN);
+    let Ok(text) = std::fs::read_to_string(&list) else { return };
+    let Some(rel) = rel_slash(project, removed) else { return };
+    let prefix = format!("{rel}/");
+    let before = parse_kept_hidden(&text);
+    let after: Vec<String> = before.iter().filter(|k| **k != rel && !k.starts_with(&prefix)).cloned().collect();
+    if after.len() != before.len() {
+        let _ = write_kept_hidden(project, &after);
+    }
+}
+
+/// Where a working copy lists the hidden files its project file had (see `unpack`), NUL-terminated.
 const KEPT_HIDDEN: &str = ".~hidden-kept";
 
 /// Every hidden file, for `files_of`: what `unpack` reads to list them.
@@ -328,19 +618,34 @@ fn is_hidden(rel: &str) -> bool {
 
 /// A file the app (or the system) keeps in a project folder for itself, never part of the
 /// project: the .lock saying who has it open, the keeper's .~lock. and .~sweep. files, a save
-/// being written (….saving, .….saving-…), and macOS's .DS_Store.
+/// being written (.~saving.…, .….saving-…), and macOS's .DS_Store.
 fn app_file(name: &str) -> bool {
-    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
+    name == ".lock" || name == ".DS_Store" || name == KEPT_HIDDEN || (name.starts_with(".~hidden-kept.") && name.ends_with(".writing")) || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || temp_save(name) || (name.starts_with('.') && name.contains(".saving-"))
 }
 
+/// SI project files Chemweave writes via `write_bytes`: a leftover `<base>.<pid>-<n>.saving` from
+/// an earlier version (before `temp_beside` used the `.~saving.` prefix) is still ignored, while a
+/// person's own visible file such as `x.1-2.saving` is kept.
+const LEGACY_SI_TEMP_BASES: &[&str] = &[
+    "project.json", "references.json", "section.json", "compound.json", "scheme.json",
+    "front.json", "entry.json", "check.json", "dismissed.json",
+    "chemweave-custom-text.json", "chemweave-flags.json", "chemweave-preview-format.json",
+    "chemweave-styles.json", "dictionary.txt", "source.json",
+];
+
 /// A save's temporary file as the app names it beside its target (lib.rs temp_beside):
-/// "<name>.<process>-<n>.saving". Only that pattern: a file or folder of the person's own whose name
-/// merely ends in ".saving" ("run.saving") is part of the project.
+/// ".~saving.<name>.<process>-<n>.saving", plus leftover "<base>.<process>-<n>.saving" files from
+/// earlier versions for Chemweave's own SI metadata files. A person's own file whose name ends in
+/// ".saving" ("run.saving", "x.1-2.saving") is part of the project.
 fn temp_save(name: &str) -> bool {
     let Some(stem) = name.strip_suffix(".saving") else { return false };
-    let Some((_, tail)) = stem.rsplit_once('.') else { return false };
+    let Some((base, tail)) = stem.rsplit_once('.') else { return false };
     let Some((pid, n)) = tail.split_once('-') else { return false };
-    !pid.is_empty() && !n.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()) && n.bytes().all(|b| b.is_ascii_digit())
+    if pid.is_empty() || n.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    (base.starts_with(".~saving.") && base.len() > ".~saving.".len())
+        || LEGACY_SI_TEMP_BASES.iter().any(|known| base.eq_ignore_ascii_case(known))
 }
 
 /// Where the project's own folder is in a folder a project file was unpacked into: the folder
@@ -394,7 +699,7 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
-            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
+            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) || (cfg!(windows) && crate::windows_device_path(&name)) {
                 continue;
             }
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
@@ -435,7 +740,7 @@ pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<
     // A list that can't be read stops the save, so the file isn't replaced by one without them.)
     let list = root.join(KEPT_HIDDEN);
     let kept: std::collections::HashSet<String> = match std::fs::read_to_string(&list) {
-        Ok(text) => text.lines().filter(|l| !l.is_empty() && *l != "*").map(str::to_string).collect(),
+        Ok(text) => parse_kept_hidden(&text).into_iter().collect(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)),
         Err(e) => return Err(format!("Could not read {}: {e}", list.display())),
     };
@@ -446,6 +751,9 @@ pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<
 /// more than `max_entries` files or more than `max_bytes` in them: the limits `unpack` opens with,
 /// so a save never replaces a project file that opens with one that won't.
 fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: Option<&std::collections::HashSet<String>>) -> Result<u64, String> {
+    if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
+        return Err(format!("Could not save {}: it is not an ordinary file (it may be a pipe or a device).", file.display()));
+    }
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
@@ -497,12 +805,18 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
                 }
                 written += n as u64;
                 total += n as u64;
+                if pack_cancelled() {
+                    return Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()));
+                }
                 if total > max_bytes {
                     return Err(too_large());
                 }
                 zip.write_all(&buf[..n]).map_err(|e| format!("Could not write {}: {e}", file.display()))?;
             }
             sizes.push(written);
+            if pack_cancelled() {
+                return Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()));
+            }
         }
         let w = zip.finish().map_err(|e| format!("Could not write {}: {e}", file.display()))?;
         let out = w.into_inner().map_err(|e| format!("Could not write {}: {e}", file.display()))?;
@@ -525,11 +839,16 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
         Ok(size)
     })();
     match result {
-        Ok(size) => match rename_retrying(&temp, file) {
-            Ok(()) => Ok(size),
-            Err(e) => {
+        // (stopped while it was written or checked: never put in place of the file)
+        Ok(size) => match unless_pack_cancelled(|| rename_retrying(&temp, file)) {
+            Some(Ok(())) => Ok(size),
+            Some(Err(e)) => {
                 let _ = std::fs::remove_file(&temp);
                 Err(format!("Could not save {}: {e}", file.display()))
+            }
+            None => {
+                let _ = std::fs::remove_file(&temp);
+                Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()))
             }
         },
         Err(e) => {
@@ -675,22 +994,101 @@ pub fn si_new_working(app: tauri::AppHandle, name: String) -> Result<serde_json:
     Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy() }))
 }
 
+/// Whether `root` sits inside one of the app's working roots (`si_pack` then keeps the hidden
+/// files listed in its `.~hidden-kept`, rather than dropping every hidden file as for a folder
+/// of the person's own).
+fn in_working_roots(root: &Path, roots: &[PathBuf]) -> bool {
+    let working: Vec<PathBuf> = roots.iter().filter_map(|w| w.canonicalize().ok()).collect();
+    root.canonicalize().is_ok_and(|r| working.iter().any(|w| r.starts_with(w)))
+}
+
+/// Pack `root` into `file`, using `pack_working` when `root` sits inside one of `roots`, else `pack`.
+fn pack_for_roots(root: &Path, file: &Path, skip: &[String], roots: &[PathBuf]) -> Result<u64, String> {
+    if in_working_roots(root, roots) {
+        pack_working(root, file, skip)
+    } else {
+        pack(root, file, skip)
+    }
+}
+
 /// Save an SI project folder (a working folder, or a folder project for Save As) as one file.
 /// `skip`: more top folders of the project to leave out. Gives the file's size in bytes.
 #[tauri::command]
-pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>) -> Result<u64, String> {
+pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>, token: Option<String>) -> Result<u64, String> {
     crate::ai::guard_key_file(&app, &file)?;
     let skip = skip.unwrap_or_default();
     let shown = file.clone();
     // (off the main thread: a large project takes a moment)
     // (a working copy, inside the app's working folder, keeps the hidden files its project file had)
     // (any place working copies may be, an earlier version's folder of a portable copy too)
-    let working: Vec<PathBuf> = working_roots(&app).unwrap_or_default().into_iter().filter_map(|w| w.canonicalize().ok()).collect();
-    let inside = Path::new(&root).canonicalize().is_ok_and(|r| working.iter().any(|w| r.starts_with(w)));
-    tauri::async_runtime::spawn_blocking(move || if inside { pack_working(Path::new(&root), Path::new(&file), &skip) } else { pack(Path::new(&root), Path::new(&file), &skip) })
-        .await
-        .map_err(|e| format!("Could not save {shown}: {e}"))?
+    let roots = working_roots(&app).unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        // (put back however the pack ends, a panic too: the token stops nothing more, and is forgotten)
+        struct Done(Option<String>);
+        impl Drop for Done {
+            fn drop(&mut self) {
+                PACK_TOKEN.with(|t| *t.borrow_mut() = None);
+                if let Some(t) = &self.0 {
+                    packs().cancelled.remove(t);
+                }
+            }
+        }
+        let _done = Done(token.clone());
+        PACK_TOKEN.with(|t| *t.borrow_mut() = token);
+        pack_for_roots(Path::new(&root), Path::new(&file), &skip, &roots)
+    })
+    .await
+    .map_err(|e| format!("Could not save {shown}: {e}"))?
 }
+
+/// Stop the save `si_pack` is making under `token` before it replaces the file (Don't Save chosen
+/// while an AutoSave was packing): what it wrote so far is deleted and the file is left as it was.
+#[tauri::command]
+pub fn si_pack_cancel(token: String) {
+    // (kept even when it comes before its pack has started; stops for packs that never come, or
+    // came after the pack was done, are forgotten after a while)
+    let mut p = packs();
+    let now = std::time::Instant::now();
+    p.cancelled.retain(|_, at| now.duration_since(*at) < STALE_STOP);
+    p.cancelled.insert(token, now);
+}
+
+/// How long a stop is kept for a pack that hasn't come or has gone already.
+const STALE_STOP: Duration = Duration::from_secs(10 * 60);
+
+/// The packs stopped (see `si_pack_cancel`), with when.
+#[derive(Default)]
+struct Packs {
+    cancelled: std::collections::HashMap<String, std::time::Instant>,
+}
+
+thread_local! {
+    /// The token of the save this thread is making (see `si_pack_cancel`).
+    static PACK_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn packs() -> std::sync::MutexGuard<'static, Packs> {
+    static PACKS: std::sync::LazyLock<std::sync::Mutex<Packs>> = std::sync::LazyLock::new(Default::default);
+    PACKS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the save this thread is making was stopped (`si_pack_cancel`).
+fn pack_cancelled() -> bool {
+    PACK_TOKEN.with(|t| t.borrow().as_ref().is_some_and(|t| packs().cancelled.contains_key(t)))
+}
+
+/// `then` unless the save this thread is making was stopped. (A stop that comes once the file is
+/// being put in place is too late: the save is done by then. The lock isn't held meanwhile, as
+/// putting it in place may wait a moment for another program to let go of the file.)
+fn unless_pack_cancelled<T>(then: impl FnOnce() -> T) -> Option<T> {
+    if pack_cancelled() {
+        return None;
+    }
+    Some(then())
+}
+
+/// The message of a save stopped by `si_pack_cancel` (the app knows it by this start).
+pub(crate) const PACK_STOPPED: &str = "The save was stopped";
 
 /// Delete a working folder (the project closed, or its recovered changes were saved or
 /// discarded). Only a folder directly inside Chemweave's own si-working folder is deleted here.
@@ -970,6 +1368,138 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_zip_nested_too_deep_or_with_no_name_left() {
+        let base = tmp("refuse-deep");
+        let deep = base.join("deep.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&deep).unwrap());
+            z.start_file("project.json", SimpleFileOptions::default()).unwrap();
+            z.write_all(b"{}").unwrap();
+            let name = format!("{}a.txt", "d/".repeat(MAX_NAME_PARTS));
+            z.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let err = unpack(&deep, &base.join("open-deep"), true).unwrap_err();
+        assert!(err.contains("64 or more folders deep"), "{err}");
+        // (one name spelled 300 ways, a//x, a///x ...: past 251 "_" the name cut to 255 stops changing)
+        let many = base.join("many.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&many).unwrap());
+            z.start_file("project.json", SimpleFileOptions::default()).unwrap();
+            z.write_all(b"{}").unwrap();
+            let long = format!("{}.txt", "x".repeat(250));
+            for k in 1..=300 {
+                let name = format!("a{}{long}", "/".repeat(k));
+                z.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let err = unpack(&many, &base.join("open-many"), true).unwrap_err();
+        assert!(err.contains("no name was left"), "{err}");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn unpacks_renamed_folder_without_merging_or_failing_on_file_collision() {
+        let base = tmp("dir-collisions");
+        // (a renamed folder NUL/ must not merge into a real _NUL/ folder)
+        let merged = base.join("merge.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&merged).unwrap());
+            for name in ["project.json", "_NUL/a.txt", "NUL/b.txt", "NUL/c.txt"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (root, renamed) = unpack(&merged, &base.join("open-merge"), true).unwrap();
+        assert_eq!(std::fs::read(root.join("_NUL/a.txt")).unwrap(), b"_NUL/a.txt");
+        assert_eq!(std::fs::read(root.join("__NUL/b.txt")).unwrap(), b"NUL/b.txt");
+        assert_eq!(std::fs::read(root.join("__NUL/c.txt")).unwrap(), b"NUL/c.txt");
+        assert_eq!(renamed, vec!["NUL/b.txt → __NUL/b.txt".to_string(), "NUL/c.txt → __NUL/c.txt".to_string()]);
+        // (nested renamed folders: NUL/AUX/1.txt and NUL/_AUX/2.txt must not merge into _NUL/_AUX/, in either order)
+        for (tag, order) in [("aux-first", ["project.json", "NUL/AUX/1.txt", "NUL/_AUX/2.txt"]), ("under-first", ["project.json", "NUL/_AUX/2.txt", "NUL/AUX/1.txt"])] {
+            let nested = base.join(format!("{tag}.chemsi"));
+            let mut z = ZipWriter::new(std::fs::File::create(&nested).unwrap());
+            for name in order {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+            let (r, _) = unpack(&nested, &base.join(format!("open-{tag}")), true).unwrap();
+            assert_eq!(std::fs::read(r.join("_NUL/__AUX/1.txt")).unwrap(), b"NUL/AUX/1.txt");
+            assert_eq!(std::fs::read(r.join("_NUL/_AUX/2.txt")).unwrap(), b"NUL/_AUX/2.txt");
+            assert!(!r.join("_NUL/_AUX/1.txt").exists());
+        }
+        // (nested file and folder collisions inside a renamed folder)
+        let deep = base.join("deep.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&deep).unwrap());
+            for name in ["project.json", "NUL/aux.txt", "NUL/_aux.txt", "NUL/CON/a.txt", "NUL/_CON"] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (r, _) = unpack(&deep, &base.join("open-deep"), true).unwrap();
+        assert_eq!(std::fs::read(r.join("_NUL/__aux.txt")).unwrap(), b"NUL/aux.txt");
+        assert_eq!(std::fs::read(r.join("_NUL/_aux.txt")).unwrap(), b"NUL/_aux.txt");
+        assert_eq!(std::fs::read(r.join("_NUL/__CON/a.txt")).unwrap(), b"NUL/CON/a.txt");
+        assert_eq!(std::fs::read(r.join("_NUL/_CON")).unwrap(), b"NUL/_CON");
+        // (a file _aux beside a folder aux/, in either order, keeps both without failing)
+        for (tag, order) in [("file-first", ["project.json", "_aux", "aux/x.txt"]), ("dir-first", ["project.json", "aux/x.txt", "_aux"])] {
+            let file = base.join(format!("{tag}.chemsi"));
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for name in order {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(name.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+            let (r, _) = unpack(&file, &base.join(format!("open-{tag}")), true).unwrap();
+            assert_eq!(std::fs::read(r.join("_aux")).unwrap(), b"_aux");
+            assert_eq!(std::fs::read(r.join("__aux/x.txt")).unwrap(), b"aux/x.txt");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn unpacks_duplicate_and_case_variant_entries_without_overwriting() {
+        let base = tmp("dups");
+        let file = base.join("dups.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
+            for (name, body) in [("project.json", b"{}" as &[u8]), ("a//b.txt", b"first"), ("a/b.txt", b"second"), ("a/Note.txt", b"upper"), ("a/note.txt", b"lower")] {
+                z.start_file(name, SimpleFileOptions::default()).unwrap();
+                z.write_all(body).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let (win_root, win_renamed) = unpack(&file, &base.join("win"), true).unwrap();
+        assert_eq!(std::fs::read(win_root.join("a/b.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(win_root.join("a/_b.txt")).unwrap(), b"second");
+        assert_eq!(std::fs::read(win_root.join("a/Note.txt")).unwrap(), b"upper");
+        assert_eq!(std::fs::read(win_root.join("a/_note.txt")).unwrap(), b"lower");
+        assert_eq!(win_renamed.len(), 2);
+        // (on non-Windows, case variants stay distinct on a case-sensitive filesystem while exact duplicates are still kept)
+        let (unix_root, unix_renamed) = unpack(&file, &base.join("unix"), false).unwrap();
+        assert_eq!(std::fs::read(unix_root.join("a/b.txt")).unwrap(), b"first");
+        assert_eq!(std::fs::read(unix_root.join("a/_b.txt")).unwrap(), b"second");
+        if !dir_is_case_insensitive(&base) {
+            assert_eq!(std::fs::read(unix_root.join("a/Note.txt")).unwrap(), b"upper");
+            assert_eq!(std::fs::read(unix_root.join("a/note.txt")).unwrap(), b"lower");
+            assert!(!unix_root.join("a/_note.txt").exists());
+            assert_eq!(unix_renamed, vec!["a/b.txt → a/_b.txt".to_string()]);
+        } else {
+            assert_eq!(std::fs::read(unix_root.join("a/Note.txt")).unwrap(), b"upper");
+            assert_eq!(std::fs::read(unix_root.join("a/_note.txt")).unwrap(), b"lower");
+            assert_eq!(unix_renamed.len(), 2);
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn packs_and_unpacks_a_project() {
         let base = tmp("pack");
         let p = base.join("NaBH4 SI");
@@ -1028,6 +1558,7 @@ mod tests {
         std::fs::write(p.join(".lock"), "someone").unwrap();
         std::fs::write(p.join(".DS_Store"), "finder").unwrap();
         std::fs::write(p.join("project.json.12-3.saving"), "half").unwrap();
+        std::fs::write(p.join(".~saving.structure.mol.12-3.saving"), "half").unwrap();
         let file = base.join("Example SI.chemsi");
         // (a project file with hidden files, as another program or a hand-made zip has them)
         pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
@@ -1086,6 +1617,9 @@ mod tests {
     #[test]
     fn temp_save_names() {
         assert!(temp_save("project.json.12-3.saving"));
+        assert!(temp_save(".~saving.project.json.12-3.saving"));
+        assert!(temp_save(".~saving.x.1-2.saving"));
+        assert!(!temp_save("x.1-2.saving"));
         assert!(!temp_save("run.saving"));
         assert!(!temp_save("notes.v2.saving"));
         assert!(!temp_save(".saving"));
@@ -1249,5 +1783,144 @@ mod tests {
         let s = safe_name(&long);
         assert_eq!(s, "a".repeat(118));
         assert!(!s.ends_with('.') && !s.ends_with(' '));
+    }
+
+    #[test]
+    fn a_stopped_pack_leaves_the_file_as_it_was() {
+        let base = tmp("pack-stopped");
+        let seed = base.join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        std::fs::write(seed.join("project.json"), "{}").unwrap();
+        let file = base.join("p.chemsi");
+        std::fs::write(&file, b"before").unwrap();
+        // (a stop sent before its pack has started is kept for it)
+        si_pack_cancel("stop-me".into());
+        PACK_TOKEN.with(|t| *t.borrow_mut() = Some("stop-me".into()));
+        let got = pack_within(&seed, &file, &[], MAX_ENTRIES, MAX_UNPACKED, None);
+        PACK_TOKEN.with(|t| *t.borrow_mut() = None);
+        packs().cancelled.remove("stop-me");
+        assert!(got.unwrap_err().starts_with(PACK_STOPPED));
+        assert_eq!(std::fs::read(&file).unwrap(), b"before");
+        // (nothing half written is left beside it)
+        let left: Vec<_> = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".saving")).collect();
+        assert!(left.is_empty(), "{left:?}");
+        // (a pack under no stopped token goes on as before)
+        pack_within(&seed, &file, &[], MAX_ENTRIES, MAX_UNPACKED, None).unwrap();
+        assert_ne!(std::fs::read(&file).unwrap(), b"before");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn si_pack_checks_all_working_roots() {
+        let base = tmp("working-roots");
+        let stick = base.join("stick");
+        let local = base.join("local");
+        let roots = working_roots_in(Some(&stick), Some(&local));
+        assert_eq!(roots, vec![stick.join("si-working"), local.join("si-working")]);
+        assert_eq!(working_roots_in(Some(&local), Some(&local)), vec![local.join("si-working")]);
+        for r in &roots {
+            std::fs::create_dir_all(r).unwrap();
+        }
+        let seed = base.join("seed");
+        std::fs::create_dir_all(seed.join(".notes")).unwrap();
+        std::fs::write(seed.join("project.json"), "{}").unwrap();
+        std::fs::write(seed.join(".notes/a.txt"), "kept").unwrap();
+        std::fs::write(seed.join("x.1-2.saving"), "user").unwrap();
+        let src = base.join("src.chemsi");
+        pack_within(&seed, &src, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
+        let names_in = |file: &Path| -> Vec<String> {
+            let mut zip = ZipArchive::new(std::fs::File::open(file).unwrap()).unwrap();
+            (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect()
+        };
+        // working copies in either the portable root or the local root keep their listed hidden files
+        let (w_stick, _) = unpack(&src, &roots[0].join("w1"), false).unwrap();
+        let (w_local, _) = unpack(&src, &roots[1].join("w2"), false).unwrap();
+        let (outside, _) = unpack(&src, &base.join("outside"), false).unwrap();
+        let out_stick = base.join("out-stick.chemsi");
+        let out_local = base.join("out-local.chemsi");
+        let out_other = base.join("out-other.chemsi");
+        pack_for_roots(&w_stick, &out_stick, &[], &roots).unwrap();
+        pack_for_roots(&w_local, &out_local, &[], &roots).unwrap();
+        pack_for_roots(&outside, &out_other, &[], &roots).unwrap();
+        assert_eq!(names_in(&out_stick), vec![".notes/a.txt", "project.json", "x.1-2.saving"]);
+        assert_eq!(names_in(&out_local), vec![".notes/a.txt", "project.json", "x.1-2.saving"]);
+        assert_eq!(names_in(&out_other), vec!["project.json", "x.1-2.saving"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn moving_a_folder_keeps_its_listed_hidden_files() {
+        let base = tmp("move-hidden");
+        let p = base.join("Example SI");
+        std::fs::create_dir_all(p.join("sections/s1")).unwrap();
+        std::fs::write(p.join("project.json"), "{}").unwrap();
+        std::fs::write(p.join("sections/s1/.meta"), "kept").unwrap();
+        let file = base.join("Example SI.chemsi");
+        pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
+        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        let from = w.join("sections/s1");
+        let to = w.join("trash/t1/s1");
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::rename(&from, &to).unwrap();
+        move_kept_hidden(&w, &from, &to).unwrap();
+        pack_working(&w, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["project.json", "trash/t1/s1/.meta"]);
+        // permanently removing the Trash entry drops it from the kept list too
+        std::fs::remove_dir_all(w.join("trash/t1")).unwrap();
+        remove_kept_hidden(&w, &w.join("trash/t1"));
+        std::fs::create_dir_all(w.join("trash/t1/s1")).unwrap();
+        std::fs::write(w.join("trash/t1/s1/.meta"), "new").unwrap();
+        pack_working(&w, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn duplicating_a_hidden_file_keeps_its_copy_in_kept_hidden() {
+        let base = tmp("copy-hidden");
+        let p = base.join("Example SI");
+        std::fs::create_dir_all(p.join("sections/s1/compounds/k1/editor")).unwrap();
+        std::fs::write(p.join("project.json"), "{}").unwrap();
+        std::fs::write(p.join("sections/s1/compounds/k1/editor/.note"), "kept").unwrap();
+        let file = base.join("Example SI.chemsi");
+        pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
+        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        // an unkept hidden file added after opening stays unkept even when copied
+        std::fs::write(w.join("sections/s1/compounds/k1/editor/.swap"), "new").unwrap();
+        let to_dir = w.join("sections/s1/compounds/k2/editor");
+        std::fs::create_dir_all(&to_dir).unwrap();
+        for name in [".note", ".swap"] {
+            let from = w.join("sections/s1/compounds/k1/editor").join(name);
+            let to = to_dir.join(name);
+            std::fs::copy(&from, &to).unwrap();
+            copy_kept_hidden(&w, &from, &to).unwrap();
+        }
+        pack_working(&w, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec!["project.json", "sections/s1/compounds/k1/editor/.note", "sections/s1/compounds/k2/editor/.note"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_hidden_file_with_a_line_break_in_its_name() {
+        let base = tmp("nl-hidden");
+        let p = base.join("Example SI");
+        std::fs::create_dir_all(p.join(".notes")).unwrap();
+        std::fs::write(p.join("project.json"), "{}").unwrap();
+        std::fs::write(p.join(".notes/a\nb.txt"), "kept").unwrap();
+        let file = base.join("Example SI.chemsi");
+        pack_within(&p, &file, &[], MAX_ENTRIES, MAX_UNPACKED, Some(&ALL_HIDDEN)).unwrap();
+        let (w, _) = unpack(&file, &base.join("w"), false).unwrap();
+        pack_working(&w, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec![".notes/a\nb.txt", "project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

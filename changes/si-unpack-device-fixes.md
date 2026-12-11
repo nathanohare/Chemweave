@@ -1,0 +1,5 @@
+Fixed: SI Project: opening an SI project folder on Windows skips Windows reserved device names instead of failing, and an unreadable compound text file is reported on the project's page rather than stopping the project from opening.
+Fixed: Desktop app: saving files and opening embedded objects now refuse or rename Windows reserved device names consistently.
+Fixed: SI Project: unpacking a project file keeps renamed device-named folders (including nested folders) separate from existing folders and files of the same name, keeps duplicate entries without overwriting, preserves distinct letter-case filenames on case-sensitive systems, and matches the rename note wording to the reason.
+Fixed: Web version: opening an SI project file renames Windows-unsafe file and folder names, keeps paths with repeated slashes, and shows the rename note on the project's page, matching the desktop app.
+Fixed: SI Project: the note listing files renamed on opening stays on the project's page after Undo, Refresh, and crash recovery.

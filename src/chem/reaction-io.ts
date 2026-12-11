@@ -25,7 +25,9 @@ const SMILES_CHARS = /^[A-Za-z0-9@+\-[\]()=#$%/\\.:*~]+$/;
  */
 export function cxSmiles(text: string): { smiles: string; extras: string } | null {
   const m = /^(\S+)\s+\|(.*)\|$/.exec(text.trim());
-  return m && SMILES_CHARS.test(m[1]) && !m[1].includes('>') ? { smiles: m[1], extras: m[2] } : null;
+  // (a dative bond, N->[Cu] or [Cu]<-N, is a bond, not a reaction's arrow)
+  const plain = m ? m[1].replace(/->|<-/g, '-') : '';
+  return m && SMILES_CHARS.test(plain) && !plain.includes('>') ? { smiles: m[1], extras: m[2] } : null;
 }
 
 /**

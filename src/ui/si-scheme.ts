@@ -249,6 +249,7 @@ export class SiSchemePage {
       const rb = new SiRichBox(st[which], {
         label: (ref) => (ref.startsWith(STRUCT) ? '[structure]' : this.host.label(ref)),
         mentionable: () => this.host.mentionable(),
+        refused: (m) => this.host.flash(m),
         picture: (ref) => this.inlinePics.get(ref.slice(STRUCT.length)) ?? null,
         changed: (t) => void this.act('Edit Conditions', () => E.setConditions(this.p, this.k, st.id, which, t), false, true).then((ok) => { if (!ok) rb.unsaved(); }),
       }, true, which === 'top' ? 'Conditions above' : 'Conditions below');

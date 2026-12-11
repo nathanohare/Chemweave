@@ -45,7 +45,7 @@ describe('Restore Version ▸ the tab as it is now, kept first', () => {
     const keeper = keeperFor(tab, {
       // (a .csv file keeps only one sheet's values; the workbook as .xlsx keeps everything)
       encode: async () => ({ data: 'values only' }),
-      copyOf: async () => ({ name: 'Data.xlsx', data: bytes('the whole workbook') }),
+      copyOf: async () => ({ name: 'Data.xlsx', data: bytes('the whole workbook') }), token: () => 0,
       openAs: async () => tab,
       canAutoSave: () => false,
     } as unknown as Partial<Workspace>);
@@ -65,7 +65,7 @@ describe('Restore Version ▸ a tab with no changes since it was saved', () => {
   it('keeps no second copy of what is kept already, so the oldest version isn’t pushed out', async () => {
     const tab = { id: 1, name: 'Data.csv', mode: 'sheet', ref: { kind: 'path', path: '/w/Data.csv' }, stamp: null, dirty: false } as unknown as Tab;
     const keeper = keeperFor(tab, {
-      copyOf: async () => ({ name: 'Data.xlsx', data: bytes('the whole workbook') }),
+      copyOf: async () => ({ name: 'Data.xlsx', data: bytes('the whole workbook') }), token: () => 0,
       openAs: async () => tab,
       canAutoSave: () => false,
     } as unknown as Partial<Workspace>);

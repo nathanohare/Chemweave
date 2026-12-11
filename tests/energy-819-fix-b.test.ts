@@ -163,7 +163,7 @@ describe('a lock file that is there but cannot be read (desktop)', () => {
       isTauri: () => true,
       invoke: async (cmd: string, args: Record<string, string>) => {
         if (cmd === 'read_binary_file') throw new Error(there.has(args.path) ? `Could not read ${args.path}: Permission denied (os error 13)` : `Could not read ${args.path}: No such file or directory (os error 2)`);
-        if (cmd === 'path_exists') return there.has(args.path);
+        if (cmd === 'path_exists' || cmd === 'path_found') return there.has(args.path);
         if (cmd === 'file_held') return false;
         throw new Error('unexpected ' + cmd);
       },
