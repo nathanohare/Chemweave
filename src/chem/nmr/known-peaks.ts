@@ -2,7 +2,7 @@
 // the user imported into the Knowledge Base (their own copy of a published impurity table). Check
 // Data names extra peaks from these.
 
-import { cellNumbers, type Cell, type KbTable } from '../../kb/tables';
+import { cellShiftRanges, type Cell, type KbTable } from '../../kb/tables';
 import type { CheckNucleus, KnownPeak } from './check';
 import { subscriptFormula } from '../lab-calc';
 import { prettyChem } from '../../kb/pretty';
@@ -61,7 +61,8 @@ function namesOf(solvent: string): string[] {
 /** Whether a column's label names one of the solvents (a column of one solvent's shifts). */
 const namesSolvent = (label: string) => Object.values(SOLVENT_NAMES).some((names) => names.some((n) => holdsWord(label, n)));
 
-const nums = (c: Cell | undefined) => (c === undefined || c === null ? [] : cellNumbers(c));
+// (a range's two ends, "7.40−7.28", not a negative second shift)
+const nums = (c: Cell | undefined) => (c === undefined || c === null ? [] : cellShiftRanges(c).flatMap(([lo, hi]) => (lo === hi ? [lo] : [lo, hi])));
 
 /** Solvent and impurity peaks for a solvent (case-insensitive name, as a peak list writes it).
  *  imported: the Knowledge Base's imported tables (JSON) or null. */

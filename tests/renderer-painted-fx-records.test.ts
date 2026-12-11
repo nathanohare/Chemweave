@@ -2,7 +2,7 @@
 //
 // Coordinators #1079 (outside review of Chemweave #1114): a drawing put in order makes new layers at
 // each edit, so the record of painted highlights with effects took a new entry per edit and grew
-// without end. The same highlight painted again replaces its record; dropping every tile clears them.
+// without end. The same highlight painted again replaces a record it covers.
 
 import { describe, it, expect } from 'vitest';
 import { Renderer } from '../src/render/renderer';

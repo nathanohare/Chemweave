@@ -49,6 +49,10 @@ describe('Check Data', () => {
     expect(parsePeakLists('δH \u20130.05 (s, 6H)')[0].peaks[0].value).toBe(-0.05);
     expect(parsePeakLists('13C NMR (101 MHz, CDCl3) δC: \u20135.3')[0].peaks[0].value).toBe(-5.3);
     expect(parsePeakLists('13C NMR (101 MHz, CDCl3) δ 25.9, 18.3,\n\u20135.3.')[0].peaks.map((p) => p.value)).toEqual([25.9, 18.3, -5.3]);
+    // (an en dash that starts a line after a number is still a range's dash)
+    expect(parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40\n\u20137.28 (m, 5H)')[0].peaks[0]).toMatchObject({ lo: 7.28, hi: 7.4 });
+    // (and so is a figure dash)
+    expect(parsePeakLists('1H NMR (400 MHz, CDCl3) δ 7.40\u20127.28 (m, 5H)')[0].peaks[0]).toMatchObject({ lo: 7.28, hi: 7.4 });
   });
 
   it('reads ranges, broad and apparent multiplets', () => {
