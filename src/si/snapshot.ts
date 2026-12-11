@@ -23,7 +23,8 @@ const pad = (n: number): string => String(n).padStart(2, '0');
  * either is not snapshotted, rather than written as a zip that can't be made or opened.
  * (coordinators #808, from #585)
  */
-export const SNAPSHOT_MAX_FILES = 200_000;
+// (and no more than a zip without ZIP64, as zipSync writes, can count: 65,535 entries)
+export const SNAPSHOT_MAX_FILES = 65_535;
 export const SNAPSHOT_MAX_BYTES = 1024 ** 3;
 
 /** Every file of the project that goes in a snapshot, as paths from the project folder. */
@@ -45,7 +46,11 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
       if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
       if (e.name.startsWith('.tmp-') || e.name.startsWith('.') || e.link || e.appData) continue;
       // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
-      if (e.name.startsWith('~$') || /^ai-keys\.json/i.test(e.name)) continue;
+      // (and the live link's port and key, live-link.json, which a portable copy's data folder holds)
+      if (e.name.startsWith('~$') || /^ai-keys\.json/i.test(e.name) || /^live-link\.json$/i.test(e.name)) continue;
+      // (a name with a backslash, which only a Mac or Linux folder can hold, would be read as a path
+      // through the folder named before it, perhaps a link elsewhere: left out)
+      if (e.name.includes('\\')) continue;
       const path = join(rel, e.name);
       count++;
       if (e.folder) await walk(path);

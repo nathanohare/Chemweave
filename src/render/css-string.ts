@@ -19,5 +19,5 @@ export function safeColor(v: string | undefined | null): string | null {
   // (a value from a file may be no string at all)
   if (!v || typeof v !== 'string') return null;
   const t = v.trim();
-  return /^(#[0-9a-f]{3,8}|[a-z]+|(rgb|hsl)a?\([\d.,%\s]+\))$/i.test(t) ? t : null;
+  return /^(#[0-9a-f]{3,8}|[a-z]+|(rgb|hsl)a?\([\d.,%\s/]+\))$/i.test(t) ? t : null;
 }

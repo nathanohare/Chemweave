@@ -394,7 +394,7 @@ fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
-            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
+            if app_file(&name) || name.starts_with("~$") || crate::portable::is_private_file_name(&name) {
                 continue;
             }
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {

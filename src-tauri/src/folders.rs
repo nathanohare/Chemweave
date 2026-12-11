@@ -134,12 +134,18 @@ pub fn make_folder(path: String) -> Result<(), String> {
 /// document) would land outside it. A link anywhere on the way counts (the trash folder itself, or
 /// an entry in it), as for si_move. Other paths are fine. (coordinators #808, from #585)
 pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
-    // (read with "." and ".." taken out, as the system will: trash/../trash is the trash)
+    // (read with "." taken out, and ".." stepping back, as the system will, except after a trash or
+    // build folder: the system follows a linked one before it steps back, so trash/../x through a
+    // link lands beside the link's target, not in the project. The app's own paths never hold one.)
+    let trash_or_build = |c: &std::path::Component| c.as_os_str().to_str().map(|n| n.trim_end_matches(['.', ' '])).is_some_and(|n| n.eq_ignore_ascii_case("trash") || n.eq_ignore_ascii_case("build"));
     let mut norm = PathBuf::new();
     for c in path.components() {
         match c {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
+                if norm.components().any(|c| trash_or_build(&c)) {
+                    return Err(format!("The path {} steps back (\"..\") out of a trash or build folder, which the app doesn't write through.", path.display()));
+                }
                 norm.pop();
             }
             c => norm.push(c),
@@ -325,7 +331,7 @@ pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
             entry["link"] = serde_json::Value::Bool(true);
         }
         // (a portable copy's data folder, which a snapshot leaves out as packing does; coordinators #808)
-        if folder && (crate::portable::looks_like_data_folder(&e.path()) || crate::portable::get().is_some_and(|p| p.folder.canonicalize().ok() == e.path().canonicalize().ok())) {
+        if folder && (crate::portable::looks_like_data_folder(&e.path()) || crate::portable::get().is_some_and(|p| p.folder.canonicalize().is_ok_and(|d| e.path().canonicalize().is_ok_and(|x| x == d)))) {
             entry["appData"] = serde_json::Value::Bool(true);
         }
         out.push(entry);
@@ -542,6 +548,9 @@ mod tests {
         assert!(make_folder(root.join("trash").join("e1").to_string_lossy().into_owned()).is_err());
         assert!(!outside.join("e1").exists());
         assert!(not_through_project_link(&root.join("build").join("..").join("trash").join("x")).is_err());
+        // ".." after a linked trash or build folder: the system follows the link first (coordinators #808)
+        assert!(not_through_project_link(&root.join("trash").join("..").join("x")).is_err());
+        assert!(not_through_project_link(&root.join("sections").join("..").join("x")).is_ok());
         // an entry inside a real trash folder linked outside
         std::fs::remove_file(root.join("trash")).unwrap();
         std::fs::create_dir_all(root.join("trash")).unwrap();

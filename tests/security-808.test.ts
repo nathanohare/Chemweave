@@ -80,6 +80,53 @@ describe('a web link with a space before it (#808)', () => {
   });
 });
 
+describe('a file link (#808, round 2)', () => {
+  it('to another program\'s address written as file: is refused with a document folder too', async () => {
+    const flash = vi.fn();
+    const openHere = vi.fn(async () => true);
+    setLinkHost({ goTo: () => false, flash, openHere, folder: () => '/data/Example' } as never);
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await followLink('file:ms-msdt:/id x');
+    expect(openHere).not.toHaveBeenCalled();
+    expect(flash).toHaveBeenCalledTimes(1);
+    ask.mockRestore();
+  });
+
+  it('to a file whose name starts with a space opens that file, space and all', async () => {
+    const openHere = vi.fn(async (_p: string) => true);
+    setLinkHost({ goTo: () => false, flash: vi.fn(), openHere } as never);
+    await followLink(' notes.txt');
+    expect(openHere).toHaveBeenCalledTimes(1);
+    expect(openHere.mock.calls[0][0]).toMatch(/(^|[\\/]) notes\.txt$/);
+  });
+});
+
+describe('the Trash window (#808, round 2)', () => {
+  it('lists no link in the trash, to a folder elsewhere', async () => {
+    const { listTrash } = await import('../src/si/trash');
+    const read: string[] = [];
+    const folder = {
+      where: '/data/Example SI',
+      entries: async (rel: string) => (rel === 'trash' ? [{ name: 'away', folder: true, link: true }, { name: '2026-01-01-a', folder: true }] : []),
+      readText: async (rel: string) => { read.push(rel); return JSON.stringify({ name: 'x' }); },
+      readBytes: async () => null,
+      exists: async () => true,
+    };
+    const list = await listTrash({ readOnly: false, folder } as never);
+    expect(read.some((r) => r.includes('away'))).toBe(false);
+    expect(list.length).toBe(1);
+  });
+});
+
+describe('a fill color with a slash (#808, round 2)', () => {
+  it('is a color, as CSS writes one with an opacity', async () => {
+    const { safeColor } = await import('../src/render/css-string');
+    expect(safeColor('rgb(255 0 0 / 50%)')).toBe('rgb(255 0 0 / 50%)');
+    expect(safeColor('hsl(120 50% 50% / 0.5)')).toBe('hsl(120 50% 50% / 0.5)');
+    expect(safeColor('rgb(1 2 3 / 4)"><x')).toBeNull();
+  });
+});
+
 describe('a pen\'s swatch in the table borders menu (#808)', () => {
   it('draws only a color that is one', async () => {
     const { penSwatch } = await import('../src/ui/doc-tables-ui');
@@ -121,6 +168,20 @@ describe('Save Snapshot (#808, from #585)', () => {
       'Chemweave Data': [{ name: 'settings.json', folder: false }],
     });
     expect(await snapshotFiles(p)).toEqual(['project.json']);
+  });
+
+  it('leaves out the live link\'s port and key, and a name with a backslash that would be read through a link', async () => {
+    const { snapshotFiles } = await import('../src/si/snapshot');
+    const { p } = project({
+      '': [{ name: 'project.json', folder: false }, { name: 'external', folder: true, link: true }, { name: 'external\\notes.txt', folder: false }, { name: 'live-link.json', folder: false }],
+      external: [{ name: 'notes.txt', folder: false }],
+    });
+    expect(await snapshotFiles(p)).toEqual(['project.json']);
+  });
+
+  it('holds no more entries than a zip without ZIP64 can count', async () => {
+    const { SNAPSHOT_MAX_FILES } = await import('../src/si/snapshot');
+    expect(SNAPSHOT_MAX_FILES).toBeLessThanOrEqual(65_535);
   });
 
   it('is refused, before anything is read, for a project past the size it can be made at', async () => {

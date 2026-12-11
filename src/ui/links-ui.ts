@@ -79,7 +79,11 @@ export async function followLink(given: string): Promise<void> {
     // these have been used to start programs from a document
     const refuse = () => host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
     if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) { refuse(); return; }
-    const path = wholePath(filePath(link));
+    // (file:ms-msdt:… is ms-msdt:… once read as a path: tested before the document's folder goes in front)
+    if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
+    // (the path as written: a file whose name starts with a space keeps it; only control and
+    // invisible format characters before it are dropped)
+    const path = wholePath(filePath(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(/^[\p{Cc}\p{Cf}]+/u, '')));
     // (nor once it is read as a path: file:ms-msdt:… is ms-msdt:… by then; a drive letter, C:, is one letter)
     if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
