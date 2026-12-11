@@ -526,8 +526,11 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   // (only where it can be told apart from a site shared within the molecule: the atoms outside a disorder part
   // all equally there, a disorder region weighed by its parts' shares added up, and no two of the atoms outside a
   // part that are alternatives of one another, two atoms of one element (not H) closer than any bond between
-  // them can be, 1.15 Å (N≡N, 1.10 Å, is the shortest: CRC Handbook, bond lengths), as a molecule disordered
-  // over two orientations with no disorder-group column is, each orientation half there)
+  // them can be, under 1.0 Å (N≡N, 1.10 Å, is the shortest such bond: CRC Handbook, bond lengths), as a molecule
+  // disordered over two orientations with no disorder-group column is, each orientation half there; orientations
+  // whose like atoms all sit further apart can't be told from one molecule partly there, and are counted as that.
+  // Parts are added up as one region: two disorder regions in one molecule, with no _atom_site_disorder_assembly to
+  // tell them apart, are left unscaled)
   const special = atoms.some((a) => Number(a.part) < 0);
   const plain = atoms.filter((a) => !grouped(a.part));
   const looks = new Set(plain.map((a) => weight(a).toFixed(2)));
@@ -536,9 +539,16 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   const region = [...partTop.values()].reduce((m, w) => m + w, 0);
   const shared = plain.filter((a) => weight(a) < 1 && a.el !== 'H' && a.el !== 'D');
   const placed = shared.every((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite));
-  const overlaps = placed
-    ? shared.some((a, i) => shared.some((b, j) => j > i && b.el === a.el && Math.hypot(a.xyz![0] - b.xyz![0], a.xyz![1] - b.xyz![1], a.xyz![2] - b.xyz![2]) < 1.15))
-    : false;
+  // (sorted along x, so only atoms within 1 Å along x are compared: a large cluster stays quick)
+  const byX = placed && !special && looks.size <= 1 ? [...shared].sort((a, b) => a.xyz![0] - b.xyz![0]) : [];
+  let overlaps = false;
+  for (let i = 0; i < byX.length && !overlaps; i++) {
+    const a = byX[i].xyz!;
+    for (let j = i + 1; j < byX.length && byX[j].xyz![0] - a[0] < 1.0; j++) {
+      const b = byX[j].xyz!;
+      if (byX[j].el === byX[i].el && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1.0) { overlaps = true; break; }
+    }
+  }
   let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, Math.max(plain.length ? weight(plain[0]) : 0, region)) : 1;
   // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
   // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)

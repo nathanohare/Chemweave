@@ -516,9 +516,14 @@ export class Sketcher {
   private chain(v: Vec[]): void {
     const doc = this.h.doc;
     let last: number | null = null;
+    // (the atoms this chain made: under Lock Structures the chain may still close on them)
+    const made = new Set<number>();
+    let stopped = false;
     doc.edit('Sketch Bonds', () => {
       const L0 = this.L;
-      let cur: Atom = atomAt(doc, v[0], 0.35 * L0) ?? doc.addAtom(v[0].x, v[0].y, 6);
+      const start = atomAt(doc, v[0], 0.35 * L0);
+      let cur: Atom = start ?? doc.addAtom(v[0].x, v[0].y, 6);
+      if (!start) made.add(cur.id);
       for (let i = 1; i < v.length; i++) {
         const L = bondLength(doc, cur);
         // ending on an atom: join it (along a bond already there: one order higher)
@@ -541,13 +546,14 @@ export class Sketcher {
         } else ang = Math.round(ang / (30 * DEG)) * 30 * DEG;
         const to = add(cur, fromAngle(ang, L));
         // (Lock Structures: a bond would never end on or by a locked atom, which bondTo would join; the chain stops there)
-        if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id)) break;
+        if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id && !made.has(a.id))) { stopped = true; break; }
         cur = bondTo(doc, cur, to);
+        made.add(cur.id);
       }
       last = cur.id;
     });
     if (last !== null) this.h.setHot(last);
-    this.h.done();
+    if (stopped) this.passLocked(); else this.h.done();
   }
 }
 

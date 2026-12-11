@@ -42,6 +42,11 @@ describe('Crystal Structure ▸ a disordered molecule partly there', () => {
     expect(formulaOf(one(0, 1))).toBe('H2O');
   });
 
+  it('still counts a half-there molecule with a short bond between two like atoms whole', () => {
+    // dinitrogen, N2, N≡N 1.098 Å (CRC Handbook, bond lengths), a half-there N2 is still N2
+    expect(formulaOf([{ el: 'N', occ: 0.5, xyz: [0, 0, 0] }, { el: 'N', occ: 0.5, xyz: [1.098, 0, 0] }])).toBe('N2');
+  });
+
   it('counts a half-there water whose H atoms are split over two disorder parts whole', () => {
     // (O at 0.5 outside a part; each H split over parts 1 and 2, a quarter each)
     const atoms = [

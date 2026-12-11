@@ -88,6 +88,15 @@ describe('Lock Structures ▸ other Sketch strokes over a locked structure', () 
     expect(doc.bonds.size - m).toBe(0);
     expect(doc.atoms.size - n).toBe(0);
   });
+  it('a chain drawn away from the locked structure may still close on its own atoms', () => {
+    const { doc, L, sk } = setUp();
+    const m = doc.bonds.size;
+    // (three sides of a square a bond long, the fourth drawn short: squared, it closes the ring on its first atom)
+    const c = [{ x: 400, y: 400 }, { x: 400 + L, y: 400 }, { x: 400 + L, y: 400 + L }, { x: 400, y: 400 + L }, { x: 400, y: 400 + 0.4 * L }];
+    const ink = c.slice(1).flatMap((q, j) => Array.from({ length: 10 }, (_, i) => ({ x: c[j].x + (q.x - c[j].x) * i / 10, y: c[j].y + (q.y - c[j].y) * i / 10 }))).concat([c[4]]);
+    sk.stroke(ink);
+    expect(doc.bonds.size - m).toBe(4);
+  });
   it('a circle round a lone locked atom draws no ring over it', () => {
     const doc = new Doc();
     const L = doc.style.bondLength;
