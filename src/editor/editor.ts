@@ -582,15 +582,15 @@ export class Editor {
     snapAngleStep: 15 as 10 | 15 | 30,
     /** Show Terminal Methyls writes them as CH3 or as Me (Chemistry > Terminal Methyls as …). */
     methylStyle: 'Me' as MethylStyle,
-    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit > Settings). */
+    /** + and − on an atom give a charge in a circle (⊕, ⊖) rather than a plain sign in the label (Edit ▸ Settings). */
     circledCharges: false,
-    /** A click on something in a group selects the whole group, or just that thing (Edit > Settings). */
+    /** A click on something in a group selects the whole group, or just that thing (Edit ▸ Settings). */
     groupClick: 'group' as 'group' | 'item',
-    /** Selecting part of a group outlines the whole group (Edit > Settings). */
+    /** Selecting part of a group outlines the whole group (Edit ▸ Settings). */
     groupOutline: true,
-    /** Mechanism arrows left running into something by a change find their own way round (Edit > Settings). */
+    /** Mechanism arrows left running into something by a change find their own way round (Edit ▸ Settings). */
     rerouteArrows: true,
-    /** Draw Next Intermediate and Check Arrows are offered (Edit > Settings ▸ Drawing). */
+    /** Draw Next Intermediate and Check Arrows are offered (Edit ▸ Settings). */
     arrowProducts: true,
   };
   /**
@@ -4172,7 +4172,7 @@ export class Editor {
 
   /**
    * Give an atom a charge (the + and − keys), inside an edit. A charge of one is shown in a
-   * circle when circled charges are chosen (Edit > Settings) or the atom's charge is already
+   * circle when circled charges are chosen (Edit ▸ Settings) or the atom's charge is already
    * circled; otherwise, and for larger charges, as a plain sign by the atom. `circled` false
    * (the Style panel's Charge box) circles only a charge that is circled already.
    */
@@ -8402,7 +8402,9 @@ export class Editor {
     // its letters changed, say)
     const own = [...(doc.adj.get(id) ?? [])].map((b) => doc.bonds.get(b)).filter((b) => !!b);
     const already = !!was && !was.label && SYMBOLS[was.z] === t;
-    const asGroup = !asElement && !already && typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative');
+    // (a typed Ar is the generic aryl group, never argon, the maintainer's choice, coordinators #466:
+    // argon is had from the periodic table)
+    const asGroup = !asElement && !already && (t === 'Ar' || (typedGroup(t) && own.length <= 1 && !own.some((b) => b!.display === 'dative')));
     if (z !== undefined && t !== 'D' && t !== 'T' && !asGroup) { doc.updateAtom(id, { label: null, z, fileLabel: false }); return; }
     // "OH", "NH2", "HO", "H2N", "CH3": element with its normal hydrogens → automatic label
     const toks = tokenize(t);
@@ -9120,7 +9122,8 @@ export class Editor {
     // until it is bonded (Doc.addBond), not with the hydrogens worked out (NH3, OH2)
     const el = ELEMENT_WITH_H.exec(text)?.[1];
     // (Ac, Pr, Np and Ts written alone are the groups, as typed on an atom: applyLabel)
-    const z = el && el !== 'D' && el !== 'T' && !typedGroup(text) ? elementNumber(el) : undefined;
+    // (and Ar the generic aryl group, as typed on an atom)
+    const z = el && el !== 'D' && el !== 'T' && el !== 'Ar' && !typedGroup(text) ? elementNumber(el) : undefined;
     let id = 0;
     doc.edit('Text to Atom', () => {
       doc.removeCaption(caption);

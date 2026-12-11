@@ -753,7 +753,8 @@ export class Workspace {
       else await showError(`${name} is a workspace: open it with File ▸ Workspace ▸ Open Workspace in the desktop app.`);
       return ref.kind === 'path';
     }
-    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+    // (a ZIP's whole signature, PK\x03\x04 or an empty one's PK\x05\x06: a molfile titled PK11195 is text)
+    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6));
     try {
       let ok: boolean;
       let recovered: boolean | undefined;
@@ -1103,7 +1104,29 @@ export class Workspace {
       if (answer === 'discard') discard.push(t);
     }
     for (const t of discard) this.hooks.si?.discarded(t);
+    // a save still being written (AutoSave's, or one started just before) is finished before the
+    // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
+    await this.finishWrites();
     return true;
+  }
+
+  /**
+   * Wait for the saves being written to finish, those started meanwhile too, but no longer than
+   * `closeWait` in all. (A save waiting on a question, as File Changed on Disk, waits as long.)
+   */
+  async finishWrites(): Promise<void> {
+    const until = Date.now() + this.closeWait;
+    const waited = new Set<Promise<unknown>>();
+    for (;;) {
+      const pending = [...this.writing.values()].filter((w) => !waited.has(w));
+      const left = until - Date.now();
+      if (!pending.length || left <= 0) return;
+      for (const w of pending) waited.add(w);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const out = await Promise.race([Promise.allSettled(pending).then(() => false), new Promise<boolean>((r) => { timer = setTimeout(() => r(true), left); })]);
+      clearTimeout(timer);
+      if (out) return;
+    }
   }
 
   get anyDirty(): boolean {
@@ -1310,6 +1333,9 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
+    // another .json name, written as ChemDoodle JSON, is saved as that again)
+    if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     tab.savedAt = Date.now();
     tab.savedHow = how;
     tab.stamp = await stampOf(ref);

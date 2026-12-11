@@ -195,6 +195,8 @@ export class RibbonEditor {
   private change(f: (p: RibbonPrefs) => RibbonPrefs): void {
     const before = this.hooks.get();
     const next = { ...before, [this.ribbon]: f(before[this.ribbon] ?? {}) };
+    // (a change that changes nothing, as a drop back where it was, is no step for Undo to take back)
+    if (JSON.stringify(next[this.ribbon]) === JSON.stringify(before[this.ribbon] ?? {})) { this.draw(); return; }
     this.undo.push(before);
     if (this.undo.length > 100) this.undo.shift();
     this.hooks.set(next);
@@ -287,7 +289,9 @@ export class RibbonEditor {
       drop: (w) => {
         if (w.kind !== 'at' || w.at === i) { this.draw(); return; }
         const order = tabOrder(this.info().plan, this.prefs());
-        this.change((p) => ({ ...p, tabs: moved(order, i, w.at) }));
+        const next = moved(order, i, w.at);
+        if (sameList(next, order)) { this.draw(); return; }
+        this.change((p) => ({ ...p, tabs: next }));
       },
     }));
     t.addEventListener('keydown', (e) => {
@@ -421,14 +425,18 @@ export class RibbonEditor {
   }
 
   /** The grid's contents put in this order (the tab's groups, or your group's commands). */
-  private put(keys: string[]): void {
+  /** Put these in the tab or group open; false, with nothing changed, when they are as they were. */
+  private put(keys: string[]): boolean {
+    // (a command or group dropped or added back where it is moves nothing: no step for Undo to take back)
+    if (sameList(keys, this.keys())) { this.draw(); return false; }
     const g = this.group;
-    if (g) { this.change((p) => ({ ...p, own: { ...p.own, [g.slice(4)]: { ...p.own![g.slice(4)], items: keys } } })); return; }
+    if (g) { this.change((p) => ({ ...p, own: { ...p.own, [g.slice(4)]: { ...p.own![g.slice(4)], items: keys } } })); return true; }
     // hidden groups keep their places among the others
     const tab = this.tab;
     const hidden = new Set(this.prefs().hiddenGroups ?? []);
     const all = this.layout()[tab] ?? [];
     this.change((p) => this.setGroups(tab, withHiddenKept(all, keys, hidden), { ...p, hiddenGroups: (p.hiddenGroups ?? []).filter((x) => !keys.includes(x)) }));
+    return true;
   }
 
   private remove(i: number): void {
@@ -464,10 +472,8 @@ export class RibbonEditor {
           this.say(`Moved ${this.describe(key).label} to the ${this.tabName(to)} tab.`);
         } else if (w.kind === 'at') {
           if (from === null && this.group && !keys.includes(key) && !ownGroupRoom(keys)) { this.say(OWN_GROUP_FULL); this.draw(); return; }
-          if (from === null) this.put(inserted(keys, key, w.at));
-          else if (w.at !== from) this.put(moved(keys, from, w.at));
-          else this.draw();
-          if (from === null) this.say(`Put ${this.describe(key).label} in.`);
+          // (a command dropped back where it is, from the list on the left as from the grid, moves nothing)
+          if (this.put(from === null ? inserted(keys, key, w.at) : moved(keys, from, w.at)) && from === null) this.say(`Put ${this.describe(key).label} in.`);
         } else if (from !== null) this.remove(from);
         else this.draw();
       },
@@ -554,8 +560,7 @@ export class RibbonEditor {
       // in a group, and not for a command it holds already, which moves to the end)
       const keys = this.keys();
       if (this.group && !keys.includes(it.key) && !ownGroupRoom(keys)) { this.say(OWN_GROUP_FULL); return; }
-      this.put(inserted(this.keys(), it.key, this.keys().length));
-      this.say(`Put ${it.label} in.`);
+      if (this.put(inserted(this.keys(), it.key, this.keys().length))) this.say(`Put ${it.label} in.`);
     };
     add.addEventListener('click', addIt);
     r.append(ic, name, add);
@@ -563,4 +568,9 @@ export class RibbonEditor {
     r.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !add.disabled) { e.preventDefault(); addIt(); } });
     return r;
   }
+}
+
+/** Two lists hold the same things in the same order. */
+function sameList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((k, j) => k === b[j]);
 }

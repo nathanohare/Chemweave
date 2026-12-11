@@ -313,7 +313,7 @@ export class CanvasRibbon {
       label.className = 'rb-label';
       label.textContent = g.name;
       group.append(row, label);
-      // the Font group's ⬊, as every mode's Font group has one (G5-26)
+      // the Font group's dialog box launcher, as every mode's Font group has one (G5-26)
       if (g.special === 'font') {
         const launch = document.createElement('button');
         launch.type = 'button';

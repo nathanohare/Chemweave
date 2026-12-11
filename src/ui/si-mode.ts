@@ -3154,7 +3154,12 @@ export class SiMode {
       rows.push(row);
       list.append(row);
     });
-    if (!p.references.length) card.append(el('p', 'muted si-note', 'No references yet: References ▸ Add by DOI, or From My Library.'));
+    if (!p.references.length) {
+      // (how to add one is behind an "i", not a line of its own)
+      const none = el('p', 'muted si-note', 'No references.');
+      addInfo(none, 'Use References ▸ Add by DOI, or From My Library, to add one.');
+      card.append(none);
+    }
     card.append(list);
     out.append(card);
     void p.referenceUses().then((uses) => {
@@ -7684,7 +7689,9 @@ export class SiMode {
     const analyzed = mol === null ? undefined : this.analyzed.get(mol);
     let formula = analyzed?.formula ?? '';
     if (mol !== null && analyzed?.labeled) {
-      formula = (await this.cachedFacts([mol]))[0]?.info?.formula ?? '';
+      // (facts that can't be read leave the formula as worked out, labels dropped: a ¹³C- or
+      // D-labeled compound with fluorine still gets its ¹⁹F guess; only a guess, the chemist picks)
+      formula = (await this.cachedFacts([mol]))[0]?.info?.formula || formula;
       if (this.project !== p || !p.compounds.includes(c)) return;
     }
     const guess = guessPastedType(c, hasFluorine(formula));

@@ -129,7 +129,7 @@ export function askActionButton(slides: SlideChoice[], regions: SlideChoice[] = 
       // the navigation set: back, home and next together
       const s2 = Math.round(S * 0.66), gap = s2 + 2;
       const set = SET.map((id, i) => icon(defs.find((g) => g.id === id)!.draw(s2, s2), i * gap, (20 - s2) / 2)).join('');
-      tile('set', `Navigation set: Back, Home, Next and the slide picker${SET.length > 4 ? ', and Look around freely' : ''} together`, `<svg viewBox="-1 -6 ${SET.length * 22} 32" width="${SET.length * 22}" height="32" aria-hidden="true">${set}</svg>`);
+      tile('set', `Navigation set: Back, Home, Next${SET.includes('actLook') ? ', the slide picker and Look around freely' : ' and the slide picker'} together`, `<svg viewBox="-1 -6 ${SET.length * 22} 32" width="${SET.length * 22}" height="32" aria-hidden="true">${set}</svg>`);
     };
     for (const l of ACTION_LOOKS) {
       const b = document.createElement('button');

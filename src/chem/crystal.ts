@@ -15,6 +15,7 @@
 
 import { CifBlock, cifMarked, cifNumber, cifPlain } from './cif';
 import { notAfter } from '../regex-behind';
+import { elementNumber } from './elements';
 
 export type V3 = [number, number, number];
 export type M3 = [V3, V3, V3];
@@ -108,7 +109,16 @@ export interface Structure {
   noSymmetry?: string;
   /** How many of the symmetry operations the CIF lists could not be read (and were left out). */
   unreadOps?: number;
+  /**
+   * Sites the CIF shares between two or more elements (a mixed-occupancy Fe/Mn site): each is drawn
+   * as one atom, the element with the largest share (the first listed on a tie), and listed here with
+   * every element's share, so what was left out is said.
+   */
+  sharedSites?: SharedSite[];
 }
+
+/** A site shared by two or more elements: the label drawn and each element's share (its occupancy). */
+export interface SharedSite { label: string; shares: { element: string; occupancy: number }[] }
 
 export interface GrownAtom {
   site: number;
@@ -174,6 +184,9 @@ export function parseSymop(text: string): [M3, V3] {
   return [rot, trans];
 }
 
+/** Capital letter pairs that are a group's formula in a type symbol or label (NO3, PO4, CN), not an element. */
+const FORMULA_PAIRS = new Set(['NO', 'PO', 'CN', 'CO', 'SO', 'OH', 'NH', 'CH', 'BO', 'HO', 'ON', 'OC', 'NC', 'CS', 'SC', 'BH', 'HN', 'HC', 'BF', 'PF', 'SF']);
+
 /** Whether an operation is the identity, x,y,z (no turn, no shift, or a shift of whole cells). */
 const isIdentity = ([rot, t]: [M3, V3]): boolean => rot.every((row, i) => row.every((v, j) => Math.abs(v - (i === j ? 1 : 0)) < 1e-9)) && t.every((v) => Math.abs(v - Math.round(v)) < 1e-9);
 
@@ -188,6 +201,8 @@ function isP1(name: string): boolean {
 }
 
 const TWO_LETTER_UNLIKELY = new Set(['Cs', 'Ca', 'Co', 'Cu', 'Cd', 'Ce', 'Hf', 'Os', 'Np', 'Nb', 'Sc', 'Sn', 'In', 'Ho', 'Pb']);
+/** Whether a symbol is an element's (any, also one with no radius in COVALENT: Pu, Np, Th…). */
+const isElement = (sym: string): boolean => sym === 'D' || (sym !== 'T' && elementNumber(sym) !== undefined);
 
 /** The element of an atom: its type symbol ("C", "O2-", "Cl1-" → "C", "O", "Cl"), else the letters its label starts with ("CL1" → "Cl", "C12A" → "C"). */
 export function elementOf(label: string, typeSymbol: string | null | undefined): string {
@@ -197,10 +212,22 @@ export function elementOf(label: string, typeSymbol: string | null | undefined):
     if (!m) continue;
     const letters = m[1];
     const two = letters[0].toUpperCase() + letters.slice(1, 2).toLowerCase();
-    if (letters.length === 2 && two in COVALENT && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
+    // (a type symbol may name any element, Pu or Np, but one with no radius here only written exactly,
+    // with nothing but a number or charge after it, so "NO3", "PO4" and "CN" stay N, P and C; a
+    // label's letters only an element with a radius here, as before)
+    const rest = source.slice(letters.length);
+    // (a type symbol compared without case, PU or pu as Pu; and a label that is an element's
+    // letters as written and a number, Pu1 with no type symbol, names that element too; review of PR #1074)
+    const exact = (el: string) => source.toLowerCase().startsWith(el.toLowerCase()) && (el.length === letters.length ? /^[\d.+\-]*$/.test(rest) : true);
+    // (but a capital pair that is a group's formula, NO3, PO4, CN, is never No, Po or Cn)
+    // (a label in capitals, CM1, keeps its old reading: only a type symbol is compared without case)
+    const asWritten = (el: string) => source.startsWith(el) || (source === typeSymbol && el.length === 2 && !FORMULA_PAIRS.has(el.toUpperCase()));
+    // (and never one past curium, which no crystal structure here holds: CF3 stays C, HS H, OG O)
+    const known = (el: string) => el in COVALENT || (isElement(el) && (elementNumber(el) ?? 0) <= 96 && exact(el) && asWritten(el) && (source === typeSymbol || (el.length === 2 && /^\d/.test(rest) && !TWO_LETTER_UNLIKELY.has(el))));
+    if (letters.length === 2 && known(two) && (source === typeSymbol || !TWO_LETTER_UNLIKELY.has(two))) return two;
     const one = letters[0].toUpperCase();
-    if (one in COVALENT) return one;
-    if (two in COVALENT) return two;
+    if (known(one)) return one;
+    if (known(two)) return two;
   }
   return 'C';
 }
@@ -267,7 +294,31 @@ export function structureFromCif(block: CifBlock): Structure {
     atoms.push({ label, element, frac: frac as V3, u, anisotropic, occupancy: occ ?? 1, part: part === '.' || part === '?' ? '' : part });
   }
   if (!atoms.length) throw new CrystalError("The CIF's atoms have no positions.");
-  return { name: block.name, cell: c6, symops, atoms, orth, ...(noSymmetry ? { noSymmetry } : {}), ...(unread ? { unreadOps: unread } : {}) };
+  const { kept, shared } = oneAtomPerSite(atoms);
+  return { name: block.name, cell: c6, symops, atoms: kept, orth, ...(noSymmetry ? { noSymmetry } : {}), ...(unread ? { unreadOps: unread } : {}), ...(shared.length ? { sharedSites: shared } : {}) };
+}
+
+/**
+ * A site shared by two or more elements (substitutional disorder: one place, the same disorder part,
+ * an Fe and an Mn listed with their occupancies) as one atom, the element with the largest share (the
+ * first listed on a tie), the way crystallography programs show such a site by default (Diamond draws
+ * its representative atom; the CSD keeps a single representative position), rather than two atoms on
+ * top of each other that a formula would count in full. The sites are given back so the figure can say
+ * which they are (review of PR #1074).
+ */
+function oneAtomPerSite(atoms: XAtomSite[]): { kept: XAtomSite[]; shared: SharedSite[] } {
+  const at = (a: XAtomSite) => `${a.part}|${a.frac.map((v) => Math.round((v - Math.floor(v + 1e-6)) * 2000) % 2000).join(',')}`;
+  const bySite = new Map<string, XAtomSite[]>();
+  for (const a of atoms) { const k = at(a); const l = bySite.get(k); if (l) l.push(a); else bySite.set(k, [a]); }
+  const drop = new Set<XAtomSite>();
+  const shared: SharedSite[] = [];
+  for (const l of bySite.values()) {
+    if (new Set(l.map((a) => a.element)).size < 2) continue;
+    const main = l.reduce((m, a) => (a.occupancy > m.occupancy ? a : m), l[0]);
+    for (const a of l) if (a !== main) drop.add(a);
+    shared.push({ label: main.label, shares: l.map((a) => ({ element: a.element, occupancy: a.occupancy })) });
+  }
+  return { kept: drop.size ? atoms.filter((a) => !drop.has(a)) : atoms, shared };
 }
 
 const covalent = (el: string): number => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : 1.5);
