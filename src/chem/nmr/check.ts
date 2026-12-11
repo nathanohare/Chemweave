@@ -86,7 +86,7 @@ export interface CheckResult {
 // Reading peak lists
 
 const NUM = String.raw`-?\d+(?:\.\d+)?`;
-const DASH = String.raw`\s*[-–—−]\s*`;
+const DASH = String.raw`\s*[-‒–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
 // A peak's brackets, with one level of brackets inside them (a coupling written J(C,F) = 245 Hz or
@@ -125,8 +125,14 @@ export const plainDigits = (t: string): string => t
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
-  // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen)
-  const t = plainDigits(text.replace(/ /g, ' ').replace(/[\u2010\u2011]/g, '-'));
+  // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
+  // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
+  // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
+  // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon, a colon,
+  // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
+  // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
+  const t = plainDigits(text.replace(/ /g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
+    .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'));
   const marks: { at: number; nuc: CheckNucleus }[] = [];
   const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])\b/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C' });
