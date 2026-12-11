@@ -510,11 +510,13 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
   /**
    * The π-system of an η-bonded ring or chain, to write out Kekulé: its bonds (those among the listed
    * atoms, and the 1½ ring bonds joined to them), and `solve`, the double bonds with `anion` taking
-   * none and every other carbon one (null when there is no such pattern). Null when it is too big
-   * to work out here (left as before).
+   * none and every other carbon, and every listed Si, Ge, N, P, As or Sb with room, one (null when
+   * there is no such pattern). Null when it is too big to work out here (left as before).
    */
   /** The usual valence of a ring atom in an η-bonded ligand (B, C, N, O, Si, P, S, Ge, As, Se, Sb, Te). */
   const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 8: 2, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 34: 2, 51: 3, 52: 2 };
+  /** The ring atoms of an η-bonded ligand other than carbon that take a double bond where they have room (Si, Ge, N, P, As, Sb). */
+  const NEEDS_DOUBLE = new Set([14, 32, 7, 15, 33, 51]);
   const hapticSystem = (listed: number[], inner: (m: number) => Bond[], wide: boolean) => {
     const bonds = new Set<number>();
     for (const m of listed) for (const b of inner(m)) if (!kekule.has(b.id) && (b.order === 1 || b.order === 1.5 || b.order === 2)) bonds.add(b.id);
@@ -556,9 +558,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const most = h === null || x.charge ? 0 : (VALENCE[x.z] ?? 0) - h;
       room.set(m, !dbl && used + 1 <= most);
     }
-    // (a carbon, Si or Ge, and a ring N, P, As or Sb with two bonds and no H, takes a double bond:
-    // left without one it would gain a hydrogen, as the N of a triazolyl or tetrazolyl would)
-    const needs = (m: number) => { const x = doc.atoms.get(m)!; return [6, 14, 32, 7, 15, 33, 51].includes(x.z) && !x.charge && !fixedDouble.has(m) && !!room.get(m); };
+    // (a carbon takes a double bond where it has room; so does a listed Si, Ge, N, P, As or Sb,
+    // which left without one would gain a hydrogen, as the N of a triazolyl or tetrazolyl would. One
+    // in a ring fused to it, a pyrrole's NH drawn with 1½ bonds, may go without, as before)
+    const listedSet = new Set(listed);
+    const needs = (m: number) => {
+      const x = doc.atoms.get(m)!;
+      return (x.z === 6 || (listedSet.has(m) && NEEDS_DOUBLE.has(x.z))) && !x.charge && !fixedDouble.has(m) && !!room.get(m);
+    };
     const solve = (anion: number): Set<number> | null => {
       // (an atom with a double bond out of the system already, a fulvene's ring C=CH2, is no anion)
       if (fixedDouble.has(anion)) return null;
@@ -651,7 +658,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
     // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
     // that is the anion to the engine written with its valence (V3000 VAL=: 3 for a carbon, 2 for
-    // an N or P), so readers give it the hydrogens it has (the CH of C5H5, the CH2 of an allyl's
+    // an N, P, As or Sb), so readers give it the hydrogens it has (the CH of C5H5, the CH2 of an allyl's
     // end, none on a pyrrolyl's N), not one more. (A neutral ring of aromatic bonds instead is one
     // RDKit, for one, can't read.) A file without them (`multicentres` false: Marvin, CML, KET)
     // keeps the engine's ionic form, Cp⁻ and Fe²⁺, which is whole without the bonds.
@@ -856,9 +863,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // the count as shown ([N] in SMILES). Check Structure warns when that valence is unusual.
     // (a charge typed in the label, N+ or NH+, is the atom's too: the label is its element and hydrogens
     // without the sign, as for the bare N)
-    // (a ring carbon labelled CH or C that a file writes as an η-bonded ligand's anion takes that
-    // anion's valence, as an unlabelled one does: its 1½ bonds give the label no valence of its own)
-    const val = g.atoms.length === 1 && hapticValence.has(id) ? hapticValence.get(id)! : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
+    // (a ring carbon labelled CH or C that a file writes as an η-bonded ligand's anion: its 1½ bonds
+    // give the label no valence of its own, so it is the bonds as written out plus the hydrogens the
+    // label shows, CH on a Cp 3; the bare symbol C shows none of its own and takes the anion's)
+    const hv = g.atoms.length === 1 ? hapticValence.get(id) : undefined;
+    const typedH = hv !== undefined && a.label !== SYMBOLS[a.z] ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)

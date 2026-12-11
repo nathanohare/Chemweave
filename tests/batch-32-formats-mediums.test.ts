@@ -129,11 +129,12 @@ describe('η-bonded rings the whole-system choice must not break', () => {
     }
   });
 
-  it('gives an azolyl ring its own hydrogens: triazolyl C2H2N3, tetrazolyl CHN4', () => {
+  it('gives an azolyl ring its own hydrogens: triazolyl C2H2N3, tetrazolyl CHN4, imidazolyl and pyrazolyl C3H3N2', () => {
     // 1,2,4-triazole is C2H3N3 (PubChem CID 9257), 1,2,3-triazole C2H3N3 (CID 67516) and 1H-tetrazole
     // CH2N4 (CID 67519); each azolide anion has one hydrogen fewer (C2H2N3⁻, CHN4⁻), so with Cp⁻ on
     // Fe²⁺ the complexes are C7H7FeN3 and C6H6FeN4
-    const cases: [number[], string][] = [[[0, 1, 3], 'C7H7FeN3'], [[0, 1, 2], 'C7H7FeN3'], [[0, 1, 2, 3], 'C6H6FeN4']];
+    // (imidazole and pyrazole are C3H4N2, PubChem CID 795 and 1048: the azolides C3H3N2⁻, C8H8FeN2 with CpFe)
+    const cases: [number[], string][] = [[[0, 1, 3], 'C7H7FeN3'], [[0, 1, 2], 'C7H7FeN3'], [[0, 1, 2, 3], 'C6H6FeN4'], [[0, 2], 'C8H8FeN2'], [[0, 1], 'C8H8FeN2']];
     // (every turn of the ring, so each ring place is listed first and each carbon is tried as the anion)
     for (const [first, formula] of cases) for (let turn = 0; turn < 5; turn++) for (const drawn of ['circled', 'kekule']) {
       const ns = first.map((i) => (i + turn) % 5);
@@ -150,6 +151,44 @@ describe('η-bonded rings the whole-system choice must not break', () => {
       });
       expect([ns.join(','), drawn, ...formulas(d)]).toEqual([ns.join(','), drawn, formula, formula]);
     }
+  });
+
+  it('leaves the NH of a pyrrole ring fused to an η⁵ ring drawn with 1½ bonds its hydrogen', () => {
+    // cyclopenta[c]pyrrolyl on CpFe: the five-ring carbons Cp⁻ (Elschenbroich, ch. 15), the fused
+    // ring with its NH (opposite the fusion bond) and two CH (pyrrole C4H5N, PubChem CID 8027): C7H6N⁻, so C12H11FeN
+    const d = new Doc();
+    d.edit('a', () => {
+      const L = d.style.bondLength;
+      const fe = d.addAtom(0, 0, 26).id;
+      const five = pentagon(d, -30);
+      circled(d, five);
+      const far = [d.addAtom(L * 1.7, -30 - L * 0.4).id, d.addAtom(L * 2.0, -30 + L * 0.4, 7).id, d.addAtom(L * 1.2, -30 + L * 0.8).id];
+      const ring2 = [five[1], ...far, five[2]];
+      for (let i = 0; i < 4; i++) d.addBond(ring2[i], ring2[i + 1], 1.5, 'solid', { circle: true });
+      bondHapto(d, fe, five);
+      const cp = pentagon(d, 30);
+      circled(d, cp);
+      bondHapto(d, fe, cp);
+    });
+    expect(formulas(d)).toEqual(['C12H11FeN', 'C12H11FeN']);
+  });
+
+  it('keeps the hydrogens a label shows on an η³-allyl end taken as the anion', () => {
+    // allyl ends typed CH, drawn CH=CH–CH on PdCl: each end has the one hydrogen its label shows
+    // (the label is a hand-set count, as Check Structure warns), so the file agrees with the formula
+    const d = new Doc();
+    d.edit('a', () => {
+      const pd = d.addAtom(0, 20, 46).id;
+      d.addBond(pd, d.addAtom(-30, 20, 17).id, 1);
+      const c = [d.addAtom(-20, -10).id, d.addAtom(0, -20).id, d.addAtom(20, -10).id];
+      d.addBond(c[0], c[1], 2);
+      d.addBond(c[1], c[2], 1);
+      d.updateAtom(c[0], { label: 'CH' });
+      d.updateAtom(c[2], { label: 'CH' });
+      bondHapto(d, pd, c);
+    });
+    const [engine, file] = formulas(d);
+    expect(file).toBe(engine);
   });
 });
 
