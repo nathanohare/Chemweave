@@ -144,11 +144,11 @@ describe('F304: Cut deletes what it copied', () => {
     expect(wait).toBeGreaterThan(-1);
     expect(b.slice(0, wait)).toContain("sameDrawing('The cut', 'done')");
     const after = b.slice(wait);
-    expect(after.indexOf('if (here.left()) return;')).toBeLessThan(after.indexOf('editor.deleteSelection(true)'));
+    expect(after.indexOf('if (here.left()) return;')).toBeLessThan(after.indexOf('editor.deleteSelection({ asIs: true, whole: true })'));
     // (selected with what Shift+clicks said about it, #1133)
     const pick = after.indexOf('editor.selectWithNotes({ atoms: keep(took.atoms');
     expect(pick).toBeGreaterThan(-1);
-    expect(pick).toBeLessThan(after.indexOf('editor.deleteSelection(true)'));
+    expect(pick).toBeLessThan(after.indexOf('editor.deleteSelection({ asIs: true, whole: true })'));
   });
 });
 

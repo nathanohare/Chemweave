@@ -13,6 +13,8 @@ export interface Picture {
   items: Item[];
   /** The area the picture shows, in points (the drawing plus a small margin). */
   box: EmfBox;
+  /** Pictures left out: their effects hide part of them and couldn't be worked in (not decoded in time, or no browser). */
+  missed?: number;
 }
 
 // The recording renderer never draws on screen, so it gets stand-in canvases.
@@ -32,7 +34,7 @@ export function recordPicture(doc: Doc, margin = 2, /** Change the renderer firs
   withMeasure(measure, () => r.drawDocument(ctx as unknown as CanvasRenderingContext2D, doc));
   const b = itemBounds(ctx.items);
   if (!b) return null;
-  return { items: ctx.items, box: { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin } };
+  return { items: ctx.items, box: { x1: b.x1 - margin, y1: b.y1 - margin, x2: b.x2 + margin, y2: b.y2 + margin }, ...(ctx.missed ? { missed: ctx.missed } : {}) };
 }
 
 /** The picture as an EMF without the pictures (photos) in it: for where its pixels can't be read (no browser, or no time to wait). */
@@ -92,7 +94,7 @@ export function dropUnreadFx(doc: Doc): number {
  */
 export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number; empty: boolean }> {
   const cut = await cropPicturesForSvg(p.items, imagePixels);
-  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed, empty: !cut.items.length };
+  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed + (p.missed ?? 0), empty: !cut.items.length };
 }
 
 // Bitmaps are kept below these sizes so a huge drawing does not run the computer out of memory.

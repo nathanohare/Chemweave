@@ -92,7 +92,8 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     slide.edit('pic', () => slide.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' } }));
     const page = { size: WIDE, master: Deck.blank(new Doc()).master, layout: 'blank' as const, index: 0 };
     // (the slide as recorded holds the whole original until the picture is taken out)
-    expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).toContain(ORIGINAL.slice(22));
+    // (the renderer itself no longer draws it whole either, since #1147: a gray box in its place; the copy below also counts it)
+    expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).not.toContain(ORIGINAL.slice(22));
     // Export Picture's slide branch takes it out of its copy of the slide when the file is an SVG
     const main = readFileSync('src/main.ts', 'utf8');
     const from = main.indexOf('const slide = snapshotOf(at.doc);');
@@ -109,8 +110,8 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     behind.edit('pic', () => behind.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { bg: {} } }));
     const page = { size: WIDE, master: { ...master, items: behind.contents() }, layout: 'blank' as const, index: 0 };
     const box = { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h };
-    // (the master's picture is drawn behind the slide, whole, when nothing is left out)
-    expect(itemsToSvg(recordSlide(page, new Doc()), box)).toContain(ORIGINAL.slice(22));
+    // (the master's picture is not drawn whole behind the slide even when nothing is taken out: the renderer leaves it a gray box, since #1147)
+    expect(itemsToSvg(recordSlide(page, new Doc()), box)).not.toContain(ORIGINAL.slice(22));
     let unmade = 0;
     const svg = itemsToSvg(recordSlide(page, new Doc(), (d) => { const c = new Doc(); c.loadFrom(d); unmade += dropUnreadFx(c); return c; }), box);
     expect(svg).not.toContain(ORIGINAL.slice(22));

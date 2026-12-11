@@ -13,7 +13,7 @@
 // is Word's TOC field for a caption label (\c "Figure").
 
 import { chartPictureNow } from '../render/chart-box-paint';
-import { allHf, hfFieldText, numbersFor, zonesFor } from '../document/hf-bodies';
+import { allHf, hfFieldText, numbersFor, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -1300,7 +1300,8 @@ class DocxWriter {
     const shown = this.shown.get(id) ?? '';
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
-      return field(rPr, ` SEQ ${xml(name)} \\* ARABIC \\* CHARFORMAT `, shown);
+      // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      return field(rPr, ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, shown);
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
@@ -2017,17 +2018,31 @@ class DocxWriter {
     const hf = sec.hf;
     const fullW = Math.max(36, pg.w - pg.left - pg.right);
     const refs: string[] = [];
+    // (a linked section with a first page of its own, whose owner's first page part holds the other pages' text, only
+    // without its number: Word would show that text on this section's first page, so it gets first page parts of its own,
+    // blank or the owner's kept first page header and footer, as shown here (linkedHf))
+    const owner = sec.linked ? secs.slice(0, sec.index).reverse().find((s) => !s.linked)?.hf : undefined;
+    const ownFirst = !!owner && sec.titlePg === true && !owner.firstPage && hasTitlePg(owner);
     const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean, asDefault = false) => {
-      if (sec.linked) return;
+      if (sec.linked && !(ownFirst && type === 'first')) return;
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
-      const body = hf.bodies?.[key];
+      // (a first page that is only without its number, not one of its own (Different First Page off):
+      // the other pages' text there, plain or not, whatever first page header was kept from before;
+      // only for this section's own first page, not one asked for by a linked section after it,
+      // which shows this section's first page header and footer as they are)
+      const numberOnly = type === 'first' && !hf.firstPage && hasTitlePg(hf);
+      const kept = hf.bodies?.[numberOnly ? kind : key];
+      // (and there without its page number fields, as shown here on such a first page)
+      const body = numberOnly && kept ? withoutPageFields(kept, t.objects) : kept;
+      const zones = numberOnly ? hf[kind] : zonesFor(hf, key);
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
-        : this.headerFooter(kind, numbered, hf, fullW, pg, zonesFor(hf, key), numbersFor(hf, key));
+        : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));
       // a blank one in a section after the first (not linked to the one before) is written as an
       // empty part: without a reference of its own Word shows the one before's (17.10.5;
-      // coordinators #224)
-      if (!xmlText && sec.index > 0) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
+      // coordinators #224); and a blank first page's in the first section too, so the file says
+      // it is blank (docx-read reads it so), not a first page without its number
+      if (!xmlText && (sec.index > 0 || (type === 'first' && !!hf.firstPage))) xmlText = `${HEAD}<w:${kind === 'header' ? 'hdr' : 'ftr'} ${PART_NS}><w:p/></w:${kind === 'header' ? 'hdr' : 'ftr'}>`;
       if (!xmlText) return;
       this.hfParts[kind]++;
       this.pkg.add(`word/${name}`, xmlText, kind === 'header' ? DOCX_CT.header : DOCX_CT.footer);

@@ -37,7 +37,7 @@ import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, cellLabelText, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -1075,12 +1075,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const f of figs) readFragment(f);
   };
 
-  /** The text of a label ChemDraw made from a cell's text: a fragment of one labelled node. */
-  const labelText = (frag: Element): Element | null => {
-    const nodes = kids(frag).filter((k) => k.nodeName === 'n');
-    if (nodes.length !== 1 || kids(frag).some((k) => k.nodeName === 'b')) return null;
-    return kids(nodes[0]).find((k) => k.nodeName === 't') ?? null;
-  };
+  /** The text of a label ChemDraw made from a cell's text, or null for a structure (cellLabelText). */
+  const labelText = cellLabelText;
 
   const headOf = (v: string | null): Arrow['headStyle'] => (v === 'Full' ? 'full' : v === 'HalfLeft' ? 'halfLeft' : v === 'HalfRight' ? 'halfRight' : 'none');
 

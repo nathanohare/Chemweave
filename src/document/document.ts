@@ -529,7 +529,15 @@ export type DocObject =
    */
   | { kind: 'table'; table: TableData }
   /** A caption's number (Figure 1, Scheme 2): it counts the captions of its name. */
-  | { kind: 'seq'; name: string; /** A compound number's compounds in the linked SI: by the letter typed after the number ('' for none), the compound's id in the SI project. */ si?: Record<string, string> }
+  | {
+    kind: 'seq'; name: string; /** A compound number's compounds in the linked SI: by the letter typed after the number ('' for none), the compound's id in the SI project. */ si?: Record<string, string>;
+    /**
+     * A SEQ field from Word kept as Word had it, its number not this program's own: its switches
+     * (\c, \r 7, \* ROMAN…) and the text Word showed (`text`, shown as it is). It still counts in
+     * its sequence, as in Word (seqStep), so the numbers after it stay Word's.
+     */
+    switches?: string; text?: string;
+  }
   /** A reference to a caption ("see Figure 2"), which follows its number. */
   | { kind: 'ref'; target: number }
   /** A citation of references in the document's list (by their ids): numbers in order of first citation. */
@@ -1298,6 +1306,42 @@ export function compoundSeqs(t: Pick<DocText, 'runs' | 'objects'>): number[] {
 }
 
 /**
+ * A sequence's number after a caption number of it, `n` the number before: one more; for a SEQ
+ * field kept as Word had it, as Word counts it (Word's field reference, SEQ): \c repeats the
+ * number before, \r starts again at its number, \s (again at each heading) at the number it showed.
+ */
+export function seqStep(o: { switches?: string; text?: string }, n: number): number {
+  const sw = o.switches;
+  if (sw === undefined) return n + 1;
+  if (/\\c\b/i.test(sw)) return n;
+  const r = /\\r\s*(\d+)/i.exec(sw);
+  if (r) return Number(r[1]);
+  const t = o.text?.trim() ?? '';
+  // (\s written with or without a space before its heading level: \s 1, \s1)
+  if (/\\s(?![a-z])/i.test(sw)) {
+    // (the number it showed, in arabic numbers, roman numerals (\* ROMAN, \* roman) or letters (\* ALPHABETIC: A to Z, then AA, BB…))
+    if (/^\d+$/.test(t)) return Number(t);
+    const roman = /\\\*\s*roman\b/i.test(sw) ? romanValue(t) : null;
+    if (roman) return roman;
+    if (/\\\*\s*alphabetic\b/i.test(sw) && /^([a-z])\1*$/i.test(t)) return (t.length - 1) * 26 + t.toLowerCase().charCodeAt(0) - 96;
+    // (another format led by its number, as \* Ordinal's 1st)
+    const lead = /^(\d+)/.exec(t);
+    if (lead) return Number(lead[1]);
+  }
+  return n + 1;
+}
+
+/** A roman numeral's value (either case), or null when it isn't one written the usual way. */
+function romanValue(text: string): number | null {
+  const t = text.toLowerCase();
+  if (!/^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/.test(t) || !t) return null;
+  const val: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  let n = 0;
+  for (let i = 0; i < t.length; i++) n += val[t[i]] < (val[t[i + 1]] ?? 0) ? -val[t[i]] : val[t[i]];
+  return n;
+}
+
+/**
  * What each field shows: a caption's number counts the captions of its name before it (the
  * third Figure caption shows 3); a reference shows its caption's label and number, as Word's
  * "label and number" does: the caption's text from its start up to the number ("Figure S3").
@@ -1334,9 +1378,10 @@ export function fieldTexts(t: Pick<DocText, 'runs' | 'objects'> & Partial<Pick<D
     if (o?.kind === 'form') { shown.set(id, formShown(o)); continue; }
     if (o?.kind === 'si') { shown.set(id, o.text || '??'); continue; }
     if (o?.kind !== 'seq') continue;
-    const n = (counts.get(o.name) ?? 0) + 1;
+    const n = seqStep(o, counts.get(o.name) ?? 0);
     counts.set(o.name, n);
-    shown.set(id, String(n));
+    // (one kept as Word had it but with no result in its file: the number it counts to)
+    shown.set(id, o.text || String(n));
   }
   if (order.some((id) => t.objects[id]?.kind === 'ref')) {
     const lined = flatRuns({ runs: top, objects: t.objects }, true);
