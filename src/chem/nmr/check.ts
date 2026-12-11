@@ -128,10 +128,11 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
   // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
   // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
-  // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon or δ,
-  // as in "18.3, –5.3", which word processors type for a minus)
+  // so it is a minus only where a shift starts: at the start of the text or a line, or after a comma,
+  // a semicolon, a colon, = or δ (δH, δC), as in "18.3, –5.3" or "δC: –5.3", which word processors
+  // type for a minus)
   const t = plainDigits(text.replace(/ /g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
-    .replace(/(^|[,;δ][ \t]*)[\u2012\u2013](?=\d)/g, '$1-'));
+    .replace(/(^|[,;:=\r\n]|δ[HC]?)([ \t]*)[\u2012\u2013](?=\d)/g, '$1$2-'));
   const marks: { at: number; nuc: CheckNucleus }[] = [];
   const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])\b/g;
   for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C' });

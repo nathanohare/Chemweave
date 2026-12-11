@@ -56,6 +56,7 @@ describe('searching', () => {
     // (a typographic minus is a minus, as the tables print negative values: coordinators #1083's sibling)
     expect(searchedShift('\u22120.05')).toBe(-0.05);
     expect(cellShiftRanges('\u22120.05, 0.10\u2013\u22120.20')).toEqual([[-0.05, -0.05], [-0.2, 0.1]]);
+    expect(cellShiftRanges('7.40\u22127.28')).toEqual([[7.28, 7.4]]);
     expect(searchedShift('DMSO')).toBeNull();
     expect(cellNumbers('7.09, 7.01, 2.08')).toEqual([7.09, 7.01, 2.08]);
   });

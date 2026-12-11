@@ -163,12 +163,13 @@ function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
 }
 
-/** A shift cell's peaks as ranges: "3.69–3.46" is one multiplet spanning both, a lone number a point. */
+/** A shift cell's peaks as ranges: "3.69–3.46" (or with the minus sign, "3.69−3.46") is one multiplet
+ *  spanning both, a lone number a point. */
 export function cellShiftRanges(c: Cell): [number, number][] {
   if (c === null) return [];
   if (typeof c === 'number') return [[c, c]];
   const out: [number, number][] = [];
-  for (const m of c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+  for (const m of c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*[–−]\s*([-−]?\d+(?:\.\d+)?))?/g)) {
     const a = Number(m[1].replace('−', '-'));
     const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);

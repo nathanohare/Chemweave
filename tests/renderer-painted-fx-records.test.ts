@@ -33,4 +33,12 @@ describe('records of painted highlights with effects', () => {
     r.notePainted(doc, 'L', group([1, 2]), new Set([1, 2]));
     expect(r.paintedFx.get(doc)!.groups.size).toBe(3);
   });
+
+  it('keeps a record with an atom the new one lacks, as its tiles may still show it', () => {
+    const doc = new Doc(), r = renderer();
+    r.notePainted(doc, 'K', group([1, 2, 3]), new Set([1, 2, 3]));
+    r.notePainted(doc, 'K', group([1, 2]), new Set([1, 2]));
+    expect(r.paintedFx.get(doc)!.groups.size).toBe(2);
+    expect(r.paintedFx.get(doc)!.ids.has(3)).toBe(true);
+  });
 });
