@@ -198,3 +198,35 @@ describe('a web SI project file never saves the AI keys', () => {
     expect(Object.keys(unzipSync(um.packMemory(folder))).sort()).toEqual(['.cfg/a.txt', 'project.json']);
   });
 });
+
+describe('a charge written in a label counts for the counterion', () => {
+  it('keeps BF4− typed beside a drawn NH3+ label', async () => {
+    const m = await formats();
+    // methylammonium tetrafluoroborate, CH6N+ BF4−: 7 heavy atoms (C, N, B, 4 F; CRC Handbook, 97th ed.)
+    const d = new Doc();
+    d.edit('salt', () => {
+      const c = d.addAtom(0, 0), n = d.addAtom(L, 0, 7, { label: 'NH3+' });
+      d.addBond(c.id, n.id);
+      d.addCaption({ x: L * 2.5, y: 0, runs: textRuns('BF4−'), justify: 'left' });
+    });
+    const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
+    const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
+    try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(7); } finally { rd.delete(); }
+  });
+});
+
+describe('the counterions taken balance the charge exactly', () => {
+  it('takes sulfate, not a nearer chloride alone, for a dication', async () => {
+    const m = await formats();
+    // magnesium sulfate, MgSO4: 6 heavy atoms (CRC Handbook, 97th ed.); a stray Cl− note nearer the Mg2+
+    const d = new Doc();
+    d.edit('salt', () => {
+      d.addAtom(0, 0, 12, { charge: 2 });
+      d.addCaption({ x: L, y: 0, runs: textRuns('Cl−'), justify: 'left' });
+      d.addCaption({ x: L * 3, y: 0, runs: textRuns('SO₄²⁻'), justify: 'left' });
+    });
+    const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
+    const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
+    try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(6); } finally { rd.delete(); }
+  });
+});

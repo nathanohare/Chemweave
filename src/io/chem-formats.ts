@@ -42,6 +42,7 @@ import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, maxOf } from './min-max';
+import { atomCharge } from '../label-charge';
 
 // ---------------------------------------------------------------- the plain scene
 
@@ -1810,22 +1811,27 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
  */
 export function drawingMolfileToKeep(doc: Doc): string {
   const ids = [...doc.atoms.keys()];
-  let left = ids.reduce((q, id) => q + (doc.atoms.get(id)?.charge ?? 0), 0);
+  // (a charge written in a label counts too: NH3+, CO2- (atomCharge, as the molfile writes it))
+  const left = ids.reduce((q, id) => { const a = doc.atoms.get(id); return q + (a ? atomCharge(a) : 0); }, 0);
   const ions: ReturnType<typeof allSpecies> = [];
   if (left && ids.length) {
     // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a large structure)
-    const charged = ids.map((id) => doc.atoms.get(id)!).filter((a) => a.charge);
+    const charged = ids.map((id) => doc.atoms.get(id)!).filter((a) => atomCharge(a));
     const dist = (x: number, y: number) => minOf(charged.map((a) => Math.hypot(x - a.x, y - a.y)));
     const near = allSpecies(doc)
       .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
       .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left))
-      .sort((a, b) => a.d - b.d);
-    for (const x of near) {
-      if (Math.abs(x.q) > Math.abs(left)) continue;
-      ions.push(x.sp);
-      left += x.q;
-      if (!left) break;
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 10);
+    // (the nearest set of them that balances the charge exactly, or none: a nearer Cl− beside Mg²⁺ with
+    // SO4²− typed further off is not taken alone to leave MgCl⁺; at most the ten nearest are tried)
+    let best = -1, bestD = Infinity;
+    for (let mask = 1; mask < 1 << near.length; mask++) {
+      let q = left, d = 0;
+      for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; d += near[i].d; }
+      if (!q && d < bestD) { best = mask; bestD = d; }
     }
+    if (best > 0) near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.sp); });
   }
   return molfileToKeep(doc, ids, ions);
 }
