@@ -828,6 +828,10 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
       }
     }
   }
+  // rings of any size drawn in perspective, puckered in their atoms' depths (a cage or fused rings
+  // from a template: camphor, cis-bicyclo[3.3.0]octane, cis-perhydroazulene), show their atoms'
+  // configuration by depth too, as a fused chair does (coordinators #795, from #393)
+  kept.push(...puckeredRings(doc, atoms, out));
   if (kept.length) {
     const wedges = depthWedges(doc, kept, out);
     if (wedges.size) {
@@ -854,6 +858,53 @@ export function flatStandIn(doc: Doc, atoms: Set<number>): RingLayout | null {
     }
   }
   return out;
+}
+
+/**
+ * Rings (up to eight atoms, single bonds) among these atoms whose atoms all have a depth and
+ * don't lie in one plane: drawn in perspective from a 3-D shape. A flat ring turned as a sheet
+ * has depths too, but in one plane, and shows no configuration by them. Rings the stand-in
+ * `lay` redraws flat are left out.
+ */
+function puckeredRings(doc: Doc, atoms: Set<number>, lay: RingLayout | null): number[][] {
+  const out: number[][] = [];
+  const all: number[][] = [];
+  const done = new Set<string>();
+  for (const id of atoms) {
+    const a = doc.atoms.get(id);
+    if (!a || a.depth === undefined || a.multi || doc.degree(id) < 3 || lay?.moves.has(id)) continue;
+    const L = doc.style.bondLength * (a.s ?? 1);
+    for (const bid of doc.adj.get(id) ?? []) {
+      const b = doc.bonds.get(bid)!;
+      if (b.order !== 1 || outsideValence(b)) continue;
+      for (const r of ringsThroughBond(doc, bid, 8, (e) => !outsideValence(e))) {
+        const key = [...r].sort((x, y) => x - y).join(',');
+        if (done.has(key)) continue;
+        done.add(key);
+        all.push(r);
+        const pts = r.map((x) => doc.atoms.get(x)!);
+        if (pts.some((p) => p.depth === undefined || lay?.moves.has(p.id)) || !ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1)) continue;
+        // (the plane that fits the ring best, by Newell's method, and how far its atoms stand off it)
+        const n = [0, 0, 0];
+        const c = [0, 0, 0];
+        pts.forEach((p, k) => {
+          const q = pts[(k + 1) % pts.length];
+          n[0] += (p.y - q.y) * (p.depth! + q.depth!);
+          n[1] += (p.depth! - q.depth!) * (p.x + q.x);
+          n[2] += (p.x - q.x) * (p.y + q.y);
+          c[0] += p.x / pts.length; c[1] += p.y / pts.length; c[2] += p.depth! / pts.length;
+        });
+        const nl = Math.hypot(n[0], n[1], n[2]);
+        if (!nl) continue;
+        const off = Math.max(...pts.map((p) => Math.abs(((p.x - c[0]) * n[0] + (p.y - c[1]) * n[1] + (p.depth! - c[2]) * n[2]) / nl)));
+        if (off > 0.15 * L) out.push(r);
+      }
+    }
+  }
+  // (fused or bridged rings only, sharing a bond or more with another: a single ring is drawn as a
+  // chair or boat for its stereo, read above, and a ring of a structure turned in 3-D has depths
+  // that show a configuration only where the drawing gave one)
+  return out.filter((r) => all.some((o) => o !== r && o.filter((x) => r.includes(x)).length >= 2));
 }
 
 /**

@@ -207,15 +207,15 @@ pub(crate) mod win {
     use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
     use std::mem::ManuallyDrop;
-    use std::sync::mpsc::{channel, Sender};
+    use std::sync::mpsc::{channel, Receiver, Sender};
     use std::sync::{Mutex, OnceLock};
     use tauri::Emitter;
     use windows::core::{implement, w, ComObject, IUnknown, IUnknownImpl, Interface, Ref, BOOL, GUID, HRESULT, PCWSTR, PWSTR};
     use windows::Win32::Foundation::{
-        CLASS_E_NOAGGREGATION, DV_E_DVASPECT, DV_E_FORMATETC, E_FAIL, E_NOTIMPL, E_OUTOFMEMORY, HGLOBAL, HWND, LPARAM, OLE_E_BLANK,
+        CLASS_E_NOAGGREGATION, DV_E_DVASPECT, DV_E_FORMATETC, E_FAIL, E_NOTIMPL, E_OUTOFMEMORY, HGLOBAL, HWND, LPARAM, LRESULT, OLE_E_BLANK,
         OLE_E_NOCONNECTION, POINTL, RECT, SIZE, S_FALSE, S_OK, WPARAM,
     };
-    use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, GetWinMetaFileBits, SetEnhMetaFileBits, SetMetaFileBitsEx, HDC, LOGPALETTE, MM_ANISOTROPIC};
+    use windows::Win32::Graphics::Gdi::{DeleteEnhMetaFile, DeleteMetaFile, GetDC, GetWinMetaFileBits, ReleaseDC, SetEnhMetaFileBits, SetMetaFileBitsEx, LOGPALETTE, MM_ANISOTROPIC};
     use windows::Win32::System::Com::StructuredStorage::{
         CreateILockBytesOnHGlobal, GetHGlobalFromILockBytes, IPersistStorage, IPersistStorage_Impl, IStorage, ReadClassStg,
         StgCreateDocfileOnILockBytes, StgOpenStorageOnILockBytes, WriteClassStg, WriteFmtUserTypeStg,
@@ -233,8 +233,11 @@ pub(crate) mod win {
         OleRegEnumVerbs, OleRegGetMiscStatus, OleRegGetUserType, CF_ENHMETAFILE, CF_METAFILEPICT, OBJECTDESCRIPTOR, OLECLOSE,
         OLECLOSE_NOSAVE, OLEGETMONIKER, OLEIVERB_HIDE, OLEMISC, OLEWHICHMK, USERCLASSTYPE,
     };
-    use windows::Win32::System::Threading::GetCurrentThreadId;
-    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW, TranslateMessage, MSG, PM_NOREMOVE, WM_APP, WM_USER};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostMessageW, RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WM_APP, WNDCLASSW,
+    };
 
     /// The object type's class id: made for this app, used nowhere else.
     pub const CLSID: GUID = GUID::from_u128(0x171931c4_e8b6_4d52_a649_5d43133b5231);
@@ -304,48 +307,71 @@ pub(crate) mod win {
 
     type Job = Box<dyn FnOnce() + Send>;
     const WAKE: u32 = WM_APP + 0x31;
-    static THREAD: OnceLock<(u32, Mutex<Sender<Job>>)> = OnceLock::new();
+    /// The object thread's message-only window (as a number: a window handle can't cross threads in
+    /// Rust's types) and the queue of jobs for it.
+    static THREAD: OnceLock<(isize, Mutex<Sender<Job>>)> = OnceLock::new();
     static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+    thread_local! {
+        /// The object thread's end of the job queue, read by its window when woken.
+        static JOBS: RefCell<Option<Receiver<Job>>> = const { RefCell::new(None) };
+    }
+
+    /// The object thread's window: a wake runs the jobs waiting. A message to a window, unlike a thread
+    /// message, is still delivered while COM or a dialog runs its own message loop on the thread (one
+    /// with no window is dropped there, and the caller waited its full minute; coordinators #180).
+    unsafe extern "system" fn wake_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WAKE {
+            // (each job taken out before it runs: a job that waits on COM can be woken again inside)
+            while let Some(job) = JOBS.with(|j| j.borrow().as_ref().and_then(|rx| rx.try_recv().ok())) {
+                job();
+            }
+            return LRESULT(0);
+        }
+        unsafe { DefWindowProcW(hwnd, msg, w, l) }
+    }
 
     pub fn start(app: tauri::AppHandle) {
         let _ = APP.set(app);
         let (tx, rx) = channel::<Job>();
-        let (ready_tx, ready_rx) = channel::<u32>();
+        let (ready_tx, ready_rx) = channel::<isize>();
         std::thread::Builder::new()
             .name("embedded drawings".into())
             .spawn(move || unsafe {
                 let _ = OleInitialize(None);
-                // make this thread's message queue before anyone posts to it
-                let mut msg = MSG::default();
-                let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+                JOBS.with(|j| *j.borrow_mut() = Some(rx));
+                let instance = GetModuleHandleW(None).map(|m| m.into()).unwrap_or_default();
+                let class = w!("ChemweaveEmbeddedDrawings");
+                let wc = WNDCLASSW { lpfnWndProc: Some(wake_proc), hInstance: instance, lpszClassName: class, ..Default::default() };
+                let _ = RegisterClassW(&wc);
+                let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, PCWSTR::null(), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(instance), None);
+                let Ok(hwnd) = hwnd else {
+                    let _ = ready_tx.send(0);
+                    return;
+                };
                 let factory: IClassFactory = Factory.into();
                 let registered = CoRegisterClassObject(&CLSID, &factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE).is_ok();
-                let _ = ready_tx.send(if registered { GetCurrentThreadId() } else { 0 });
+                let _ = ready_tx.send(if registered { hwnd.0 as isize } else { 0 });
                 if !registered {
                     return;
                 }
+                let mut msg = MSG::default();
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                    if msg.hwnd.is_invalid() && msg.message == WAKE {
-                        while let Ok(job) = rx.try_recv() {
-                            job();
-                        }
-                        continue;
-                    }
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
             })
             .ok();
-        if let Ok(id) = ready_rx.recv() {
-            if id != 0 {
-                let _ = THREAD.set((id, Mutex::new(tx)));
+        if let Ok(hwnd) = ready_rx.recv() {
+            if hwnd != 0 {
+                let _ = THREAD.set((hwnd, Mutex::new(tx)));
             }
         }
     }
 
     /// Run `job` on the object thread and wait for its answer.
     pub fn call(job: impl FnOnce() -> Result<(), String> + Send + 'static) -> Result<(), String> {
-        let (id, tx) = THREAD.get().ok_or("Editing drawings for other programs isn't running.")?;
+        let (hwnd, tx) = THREAD.get().ok_or("Editing drawings for other programs isn't running.")?;
         let (done_tx, done_rx) = channel();
         tx.lock()
             .unwrap()
@@ -353,7 +379,7 @@ pub(crate) mod win {
                 let _ = done_tx.send(job());
             }))
             .map_err(|_| "Editing drawings for other programs has stopped.")?;
-        unsafe { PostThreadMessageW(*id, WAKE, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
+        unsafe { PostMessageW(Some(HWND(*hwnd as *mut core::ffi::c_void)), WAKE, WPARAM(0), LPARAM(0)) }.map_err(|e| e.to_string())?;
         done_rx
             .recv_timeout(std::time::Duration::from_secs(60))
             .map_err(|_| "The other program did not answer.".to_string())?
@@ -697,17 +723,35 @@ pub(crate) mod win {
                 let size = extent(&s.emf).ok_or_else(|| windows::core::Error::from(OLE_E_BLANK))?;
                 unsafe {
                     let emf = SetEnhMetaFileBits(&s.emf);
-                    let n = GetWinMetaFileBits(emf, None, MM_ANISOTROPIC.0, HDC::default());
+                    if emf.is_invalid() {
+                        return Err(E_OUTOFMEMORY.into());
+                    }
+                    // (the conversion needs a reference device, the screen's: with none it can fail;
+                    // coordinators #180)
+                    let screen = GetDC(None);
+                    let n = GetWinMetaFileBits(emf, None, MM_ANISOTROPIC.0, screen);
                     let mut bits = vec![0u8; n as usize];
-                    let got = if n > 0 { GetWinMetaFileBits(emf, Some(&mut bits), MM_ANISOTROPIC.0, HDC::default()) } else { 0 };
+                    let got = if n > 0 { GetWinMetaFileBits(emf, Some(&mut bits), MM_ANISOTROPIC.0, screen) } else { 0 };
+                    if !screen.is_invalid() {
+                        let _ = ReleaseDC(None, screen);
+                    }
                     let _ = DeleteEnhMetaFile(Some(emf));
                     if got == 0 {
                         return Err(E_FAIL.into());
                     }
-                    let wmf = SetMetaFileBitsEx(&bits);
+                    let wmf = SetMetaFileBitsEx(&bits[..got as usize]);
+                    if wmf.is_invalid() {
+                        return Err(E_OUTOFMEMORY.into());
+                    }
                     let pict = METAFILEPICT { mm: MM_ANISOTROPIC.0, xExt: size.cx, yExt: size.cy, hMF: wmf };
                     let bytes = std::slice::from_raw_parts(&pict as *const _ as *const u8, std::mem::size_of::<METAFILEPICT>());
-                    let h = global(bytes)?;
+                    let h = match global(bytes) {
+                        Ok(h) => h,
+                        Err(e) => {
+                            let _ = DeleteMetaFile(wmf);
+                            return Err(e);
+                        }
+                    };
                     return Ok(medium(TYMED_MFPICT.0, STGMEDIUM_0 { hMetaFilePict: h.0 }));
                 }
             }
