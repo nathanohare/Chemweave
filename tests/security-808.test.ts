@@ -92,6 +92,15 @@ describe('a file link (#808, round 2)', () => {
     ask.mockRestore();
   });
 
+  it('to a file whose name starts with a space and # is a file, not a place in this file', async () => {
+    const openHere = vi.fn(async (_p: string) => true);
+    const goTo = vi.fn(() => true);
+    setLinkHost({ goTo, flash: vi.fn(), openHere } as never);
+    await followLink(' #notes.cdxml');
+    expect(goTo).not.toHaveBeenCalled();
+    expect(openHere).toHaveBeenCalledTimes(1);
+  });
+
   it('to a file whose name starts with a space opens that file, space and all', async () => {
     const openHere = vi.fn(async (_p: string) => true);
     setLinkHost({ goTo: () => false, flash: vi.fn(), openHere } as never);
@@ -115,6 +124,20 @@ describe('the Trash window (#808, round 2)', () => {
     const list = await listTrash({ readOnly: false, folder } as never);
     expect(read.some((r) => r.includes('away'))).toBe(false);
     expect(list.length).toBe(1);
+  });
+
+  it('lists nothing when the trash folder itself is a link to a folder elsewhere', async () => {
+    const { listTrash } = await import('../src/si/trash');
+    const read: string[] = [];
+    const folder = {
+      where: '/data/Example SI',
+      entries: async (rel: string) => (rel === '' ? [{ name: 'trash', folder: true, link: true }] : rel === 'trash' ? [{ name: '2026-01-01-a', folder: true }] : []),
+      readText: async (rel: string) => { read.push(rel); return JSON.stringify({ name: 'x' }); },
+      readBytes: async () => null,
+      exists: async () => true,
+    };
+    expect(await listTrash({ readOnly: false, folder } as never)).toEqual([]);
+    expect(read).toEqual([]);
   });
 });
 
@@ -170,13 +193,13 @@ describe('Save Snapshot (#808, from #585)', () => {
     expect(await snapshotFiles(p)).toEqual(['project.json']);
   });
 
-  it('leaves out the live link\'s port and key, and a name with a backslash that would be read through a link', async () => {
+  it('leaves out a name with a backslash that would be read through a link, and keeps a file of the live link\'s name outside a data folder', async () => {
     const { snapshotFiles } = await import('../src/si/snapshot');
     const { p } = project({
       '': [{ name: 'project.json', folder: false }, { name: 'external', folder: true, link: true }, { name: 'external\\notes.txt', folder: false }, { name: 'live-link.json', folder: false }],
       external: [{ name: 'notes.txt', folder: false }],
     });
-    expect(await snapshotFiles(p)).toEqual(['project.json']);
+    expect(await snapshotFiles(p)).toEqual(['live-link.json', 'project.json']);
   });
 
   it('holds no more entries than a zip without ZIP64 can count', async () => {
@@ -203,14 +226,26 @@ describe('Save Snapshot (#808, from #585)', () => {
 });
 
 describe('a project folder on disk (#808, round 2)', () => {
-  it('lists no link and no name with a backslash, for whatever reads the project (Duplicate, Trash, reports)', async () => {
+  // (the link test itself is the Rust one, folders.rs through_link: here, that every read asks it)
+  it('reads every file through the project-aware read, and a file reached through a link reads as not there', async () => {
     const { DiskFolder } = await import('../src/si/folder');
-    const invoke = async (cmd: string) => {
+    const calls: [string, Record<string, unknown>][] = [];
+    const invoke = async (cmd: string, args: Record<string, unknown>) => {
+      calls.push([cmd, args]);
       if (cmd === 'path_exists') return true;
-      if (cmd === 'si_list_dir') return [{ name: 'a.cdxml', folder: false }, { name: 'away.cdxml', folder: false, link: true }, { name: 'external\\notes.txt', folder: false }, { name: 'sub', folder: true, link: true }];
+      if (cmd === 'si_list_dir') return [{ name: 'own.cdxml', folder: false }, { name: 'away.cdxml', folder: false, link: true }];
+      if (cmd === 'si_read_file') {
+        if (String(args.path).includes('away')) throw new Error(`${String(args.path)} is reached through a link to another place, so it isn't read as part of the project (through a link).`);
+        return new Uint8Array([1]).buffer;
+      }
       throw new Error(cmd);
     };
     const folder = new DiskFolder('/data/Example SI', invoke as never);
-    expect((await folder.entries('editor')).map((e) => e.name)).toEqual(['a.cdxml']);
+    // (every entry is listed, links too: emptiness and taken names go by all of them)
+    expect((await folder.entries('editor')).map((e) => e.name)).toEqual(['away.cdxml', 'own.cdxml']);
+    expect(await folder.readBytes('editor/own.cdxml')).toEqual(new Uint8Array([1]));
+    expect(await folder.readBytes('editor/away.cdxml')).toBeNull();
+    expect(calls.filter(([c]) => c === 'si_read_file').every(([, a]) => a.root === '/data/Example SI')).toBe(true);
+    expect(calls.some(([c]) => c === 'read_binary_file')).toBe(false);
   });
 });

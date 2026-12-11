@@ -69,7 +69,8 @@ export async function followLink(given: string): Promise<void> {
   // (read past spaces, control and invisible format characters before it, as the link it is:
   // ' ms-msdt:' is still another program's address, ' https://' still a web page; coordinators #808, from #908)
   const link = given.replace(/^[\s\p{Cc}\p{Cf}]+/u, '');
-  const kind = linkKind(link);
+  // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
+  const kind = /^[\p{Cc}\p{Cf}]*[ \u00a0]+#/u.test(given) ? 'file' : linkKind(link);
   if (kind === 'place') {
     if (!host.goTo(link)) host.flash(`The place this link goes to (${describeLink(link, (p) => host.placeName?.(p) ?? null)}) isn't in the file any more.`);
     return;

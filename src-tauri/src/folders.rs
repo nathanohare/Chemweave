@@ -129,6 +129,25 @@ pub fn make_folder(path: String) -> Result<(), String> {
     std::fs::create_dir_all(&path).map_err(|e| format!("Could not make the folder {path}: {e}"))
 }
 
+/// Whether `path`, below an SI project's folder `root`, goes through a link anywhere below the root,
+/// its last part included (a Windows junction counts: the standard library reads one as a link). A
+/// ".." below the root counts too. A path not under the root is not looked at. (coordinators #808)
+pub(crate) fn through_link(root: &Path, path: &Path) -> bool {
+    let Ok(rest) = path.strip_prefix(root) else { return false };
+    let mut at = root.to_path_buf();
+    for c in rest.components() {
+        match c {
+            std::path::Component::Normal(n) => at.push(n),
+            std::path::Component::ParentDir => return true,
+            _ => continue,
+        }
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// An error when `path` goes through an SI project's trash or build folder and, once links (and
 /// junctions) are followed, leaves the project: what the app writes there (a trash entry, a built
 /// document) would land outside it. A link anywhere on the way counts (the trash folder itself, or
@@ -137,13 +156,14 @@ pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
     // (read with "." taken out, and ".." stepping back, as the system will, except after a trash or
     // build folder: the system follows a linked one before it steps back, so trash/../x through a
     // link lands beside the link's target, not in the project. The app's own paths never hold one.)
-    let trash_or_build = |c: &std::path::Component| c.as_os_str().to_str().map(|n| n.trim_end_matches(['.', ' '])).is_some_and(|n| n.eq_ignore_ascii_case("trash") || n.eq_ignore_ascii_case("build"));
+    // (only a project's: a trash or build folder beside a project.json)
+    let projects = |p: &Path| p.ancestors().any(|d| d.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(['.', ' '])).is_some_and(|n| n.eq_ignore_ascii_case("trash") || n.eq_ignore_ascii_case("build")) && d.parent().is_some_and(|r| r.join("project.json").is_file()));
     let mut norm = PathBuf::new();
     for c in path.components() {
         match c {
             std::path::Component::CurDir => {}
             std::path::Component::ParentDir => {
-                if norm.components().any(|c| trash_or_build(&c)) {
+                if projects(&norm) {
                     return Err(format!("The path {} steps back (\"..\") out of a trash or build folder, which the app doesn't write through.", path.display()));
                 }
                 norm.pop();
@@ -551,6 +571,8 @@ mod tests {
         // ".." after a linked trash or build folder: the system follows the link first (coordinators #808)
         assert!(not_through_project_link(&root.join("trash").join("..").join("x")).is_err());
         assert!(not_through_project_link(&root.join("sections").join("..").join("x")).is_ok());
+        // (a folder named trash outside any project is no project's)
+        assert!(not_through_project_link(&outside.join("trash").join("..").join("x")).is_ok());
         // an entry inside a real trash folder linked outside
         std::fs::remove_file(root.join("trash")).unwrap();
         std::fs::create_dir_all(root.join("trash")).unwrap();
@@ -562,6 +584,17 @@ mod tests {
         assert!(not_through_project_link(&root.join("build").join("x.docx")).is_ok());
         assert!(not_through_project_link(&outside.join("trash").join("x")).is_ok());
         assert!(not_through_project_link(&root.join("sections").join("a.txt")).is_ok());
+        // reads: through a linked folder, a linked file, or "..", below the project folder only
+        std::fs::write(outside.join("notes.txt"), "x").unwrap();
+        std::fs::create_dir_all(root.join("editor")).unwrap();
+        std::fs::write(root.join("editor").join("own.cdxml"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("away")).unwrap();
+        std::os::unix::fs::symlink(outside.join("notes.txt"), root.join("editor").join("leaf.txt")).unwrap();
+        assert!(through_link(&root, &root.join("away").join("notes.txt")));
+        assert!(through_link(&root, &root.join("editor").join("leaf.txt")));
+        assert!(through_link(&root, &root.join("editor").join("..").join("away")));
+        assert!(!through_link(&root, &root.join("editor").join("own.cdxml")));
+        assert!(!through_link(&root, &outside.join("notes.txt")));
         std::fs::remove_dir_all(&base).unwrap();
     }
 

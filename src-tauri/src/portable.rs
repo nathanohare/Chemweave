@@ -85,7 +85,8 @@ pub fn looks_like_data_folder(dir: &Path) -> bool {
 }
 
 /// A file the app keeps for itself that holds a secret: the AI keys (by any of their names) and
-/// the live link's port and key (live.rs). Never packed or snapshotted, wherever it is.
+/// the live link's port and key (live.rs). Either marks a folder named as a data folder as one,
+/// which packs and snapshots then leave out whole.
 pub fn is_private_file_name(name: &str) -> bool {
     crate::ai::is_key_file_name(name) || name.eq_ignore_ascii_case("live-link.json")
 }

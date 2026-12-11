@@ -115,6 +115,18 @@ fn read_binary_file(app: tauri::AppHandle, path: String) -> Result<tauri::ipc::R
     read_user_file(std::path::Path::new(&path), MAX_READ).map(tauri::ipc::Response::new)
 }
 
+/// Read a file of an SI project (`root` is its folder), as read_binary_file does, unless the way to
+/// it goes through a link (or a junction) below the project folder, its own name included: what a
+/// link reaches is not the project's own, and a planted link would read a file from elsewhere into
+/// a copy, a snapshot or a document. (coordinators #808)
+#[tauri::command(async)]
+fn si_read_file(app: tauri::AppHandle, root: String, path: String) -> Result<tauri::ipc::Response, String> {
+    if folders::through_link(std::path::Path::new(&root), std::path::Path::new(&path)) {
+        return Err(format!("{path} is reached through a link to another place, so it isn't read as part of the project (through a link)."));
+    }
+    read_binary_file(app, path)
+}
+
 /// The size of a file dropped on the page, for a drop zone to judge before it reads it (as it does
 /// a page drop's files), refused as `read_user_file` would refuse it: a folder, a pipe, a device,
 /// or a file too large to read.
@@ -921,6 +933,7 @@ pub fn run() {
             read_text_file,
             write_text_file,
             read_binary_file,
+            si_read_file,
             dropped_file_size,
             write_binary_file,
             path_exists,

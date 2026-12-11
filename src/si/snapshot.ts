@@ -46,8 +46,9 @@ async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: num
       if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
       if (e.name.startsWith('.tmp-') || e.name.startsWith('.') || e.link || e.appData) continue;
       // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
-      // (and the live link's port and key, live-link.json, which a portable copy's data folder holds)
-      if (e.name.startsWith('~$') || /^ai-keys\.json/i.test(e.name) || /^live-link\.json$/i.test(e.name)) continue;
+      // (the live link's port and key, live-link.json, are left out with the data folder that holds them,
+      // which it marks as one: a file of that name elsewhere is the project's own)
+      if (e.name.startsWith('~$') || /^ai-keys\.json/i.test(e.name)) continue;
       // (a name with a backslash, which only a Mac or Linux folder can hold, would be read as a path
       // through the folder named before it, perhaps a link elsewhere: left out)
       if (e.name.includes('\\')) continue;
