@@ -376,17 +376,22 @@ export async function readDrawings(file: string, input: Uint8Array | PagedInput,
     // (line numbers counted in the file, blank and # lines too, so a message points at the right line)
     const smilesRecords = () => text().split(/\r?\n/).flatMap((line, n) => { const [r] = splitSmilesList(line); return r ? [{ n, r }] : []; });
     const lines = records(smilesRecords);
+    const warnings: string[] = [];
+    let extraWarnings = 0;
     let k = -1;
     for (const { n, r } of lines) {
       k++;
       if (!inPage(k)) continue;
       try {
         const d = await drawingOfMany([{ text: r.smiles, kind: 'smiles' }]);
+        // (only the first 10 are kept: the rest are counted)
+        for (const w of d.warnings) { if (warnings.length < 10) warnings.push(`line ${n + 1}: ${w.replace(/\.$/, '')}`); else extraWarnings++; }
         drawings.push({ name: r.name || `${stem}_${n + 1}`, doc: d.doc, record: true, index: k });
       } catch (e) {
         which.push(`line ${n + 1}: ${(e as Error).message}`);
       }
     }
+    if (warnings.length) notes.push(...warnings.map((w) => `${file}: ${w}`), ...(extraWarnings ? [`${file}: and ${extraWarnings} more notes from reading it`] : []));
     total = k + 1;
   } else if (inPage(0)) {
     const t = text();

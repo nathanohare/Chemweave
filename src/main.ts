@@ -75,7 +75,7 @@ import { NMR_SOLVENTS, NmrPanel, solventLabel } from './ui/nmr-panel';
 import { paintCanRun, clearCanRun, cantRun, menuAsksLazily } from './ui/can-run';
 import { whyNot, WHY, NEEDS, type Picked } from './editor/can-run';
 import { scaleFactor } from './editor/scale-factor';
-import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
+import { afterModalWindows, dragBehindWindow, DROP_BEHIND_WINDOW, dropFailureMessage, dropFailureReason, dropOpensByPath, fileDropAction, filesTaken, mayBePicture, modalWindowOpen, pasteTarget, pointIn, refuseDropBehindWindow, sayInTopWindow, sayInWindow, topModalWindow, whileNoModalWindow, type DropPlace } from './ui/window-drop';
 import { NativeDrag, isNativeDragCopy, lazyFile, refusedFile } from './ui/native-drop';
 import { StepCache } from './chem/step-cache';
 import { toolboxPreview, type ToolCells } from './ui/toolbox-preview';
@@ -1754,7 +1754,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && (cx || !/\s/.test(text))) {
     mb = await chem.smilesToMol(text.trim()).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (!quiet || /chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
+      if (!quiet || /chemistry engine|background worker/i.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     });
   }
@@ -1956,27 +1956,52 @@ function molContents(mb: string, attach: number[] = [], style: DocStyle = doc.st
 const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
   edit: (contents, title) => new Promise((resolve) => editCellStructure(contents, title, (c) => resolve(c), style())),
   async paste() {
+    const win = topModalWindow();
     let p: Pasted;
     try { p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard(); } catch (e) { return { error: 'Could not read the clipboard: ' + String(e) }; }
     if (p.kind === 'drawing' && !isEmpty(p.doc)) { fitPasted(p.doc, style()); return p.doc.contents(); }
     if (p.kind === 'text') {
-      const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      let mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
+      // (as From Name or SMILES: a 3-D molfile laid out flat, and the note said above the window)
+      const notes = [];
+      if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
       const c = mb ? molContents(mb, [], style()) : null;
       const note = c ? cxLeftOutNote(p.text) : '';
-      if (note) flash(note, 9000);
-      if (c) return c;
+      if (note) notes.push(note);
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
   },
   async fromText(text) {
-    if (!/\s/.test(text.trim()) && /[=#()\[\]@]|^[BCNOPSFIclbrcnops0-9]+$/.test(text.trim())) {
-      const mb = await chem.smilesToMol(text.trim()).catch(() => null);
-      const c = mb ? molContents(mb, [], style()) : null;
-      if (c) return c;
+    // (the window asked from: its notes are said there, never in one opened over it meanwhile)
+    const win = topModalWindow();
+    // (asked of the engine even before it is ready: the request waits for it, so a SMILES typed
+    // early is still read as SMILES rather than sent to the name reader)
+    // (an engine that stopped, or a structure too big for it, is said rather than sent to the name
+    // reader, as the species box does)
+    let engineError = '';
+    let mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/chemistry engine|background worker/i.test(msg)) engineError = msg;
+      return null;
+    })).catch(() => null);
+    if (engineError) return { error: engineError };
+    // (a pasted molfile whose stereo is given only by 3-D coordinates is laid out flat with it kept)
+    const notes = [];
+    if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) notes.push(flattenNote(1)); }
+    if (mb) {
+      const c = molContents(mb, [], style());
+      const note = cxLeftOutNote(text);
+      if (note) notes.push(note);
+      // (said above the Energy Diagram or Diagram window, never under its backdrop)
+      if (c) { if (notes.length) noteOnTop(notes.join(' '), win); return c; }
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
-    return molContents(got.mb, got.attach, style()) ?? { error: 'The structure could not be drawn.' };
+    const c = molContents(got.mb, got.attach, style());
+    if (!c) return { error: 'The structure could not be drawn.' };
+    if (got.warnings.length) noteOnTop('Note: ' + got.warnings.join(' '), win);
+    return c;
   },
   thumb(contents, canvas) {
     const tmp = structureDoc(contents, style());
@@ -8640,14 +8665,16 @@ const compoundHost = {
   fromText: async (text) => {
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    // (the notes go with the library's own "Added" message, so neither hides the other)
+    const notes = r.notes.length ? ['Note: ' + r.notes.join(' ')] : [];
     const d = structureDoc(r.contents, ACS_1996);
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
     if (!s) return { error: 'The structure couldn\'t be read.' };
     // a name typed is kept as its name, a CAS RN as its CAS RN; SMILES isn't either
     const cas = readCas(text);
-    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '' };
+    if (cas?.kind === 'cas') return { ...s, cas: cas.cas, name: casMemory.byCas(cas.cas)?.name ?? '', notes };
     const smiles = chem.ready ? await molfileOrSmiles(text, (x) => chem.smilesToMol(x)).catch(() => null) : null;
-    return smiles ? s : { ...s, name: text.trim() };
+    return smiles ? { ...s, notes } : { ...s, name: text.trim(), notes };
   },
   fromMolfiles: async (mbs, notes) => {
     const w = await weighMolfiles(mbs);
@@ -8858,6 +8885,8 @@ const findHost = {
     if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    // (said above the Find in Files window, never under its backdrop)
+    if (r.notes.length) noteOnTop('Note: ' + r.notes.join(' '));
     const d = structureDoc(r.contents, ACS_1996);
     const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
@@ -10775,6 +10804,14 @@ function sheetKey(e: KeyboardEvent): boolean {
     if (command(arg)) return true;
   }
   return false;
+}
+
+/** A note said where it can be seen: above an open window (its backdrop hides the status bar), else in the status bar. */
+function noteOnTop(m: string, win?: Element): void {
+  // (in the window it was asked from, when that is still open: a slow lookup may come back after
+  // another window has opened over it)
+  if (win?.isConnected && (win as HTMLDialogElement).open !== false) sayInWindow(win, m, 9000);
+  else if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
 }
 
 /** A SMILES string, molfile or name as a drawing, for a cell. */
@@ -13067,6 +13104,9 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'paste-smiles': async () => {
+    const file = docMode?.file;
+    // (and the window: a second window of the same document shares its file)
+    const tab = ws.active;
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -13076,8 +13116,13 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     }
     if (!text) { flash('The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
+    if (!file || docMode?.file !== file || !docActive() || ws.active !== tab) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
+    // (the document's text, not the undo step: typing in a table cell has its own undo list)
+    const before = docMode.file?.t;
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
+    // (only when it was inserted: a protected document's refusal stays said)
+    if (r.notes.length && docMode.file?.t !== before) flash('Note: ' + r.notes.join(' '), 9000);
   },
   'name-to-structure': () => docMode.run('structure-from-name-doc'),
   // View > Document > New Window: the document in another tab too, with its own view and place
