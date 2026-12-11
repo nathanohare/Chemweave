@@ -234,6 +234,11 @@ export function violation(p: Problem, x: number[], g: number[]): number {
     if (!Number.isFinite(x[j])) return Infinity;
     v = Math.max(v, p.lower[j] - x[j], x[j] - p.upper[j]);
   }
+  // an all-different group holds 1 to k, each once (Excel's AllDifferent): sorted, its k-th value is k
+  for (const grp of p.allDifferent) {
+    const vals = [...new Set(grp)].map((j) => x[j]).sort((a, b) => a - b);
+    vals.forEach((xv, k) => (v = Math.max(v, Math.abs(xv - (k + 1)))));
+  }
   return Math.max(0, v);
 }
 
@@ -617,15 +622,29 @@ function evolutionary(p: Problem, ctr: Counter): SolveResult {
     return { status: 'error', x: p.x0, f: NaN, g: [], evaluations: 0, message: 'The Evolutionary engine needs bounds on every variable cell (constraints such as $B$2 <= 100 and $B$2 >= 0).' };
   }
   const rand = rng(p.seed);
+  // each group once, each cell once in its group (a block named twice, or two areas that overlap)
+  const seenGroups = new Set<string>();
+  const groups = p.allDifferent.map((g) => [...new Set(g)].sort((a, b) => a - b)).filter((g) => {
+    const key = g.join(',');
+    if (seenGroups.has(key)) return false;
+    seenGroups.add(key);
+    return true;
+  });
   const tidy = (x: number[]) => {
     const y = x.map((v, j) => {
       const c = Math.min(p.upper[j], Math.max(p.lower[j], v));
       return p.integer[j] ? Math.round(c) : c;
     });
-    // all-different groups: put the values in the order the vector ranks them
-    for (const grp of p.allDifferent) {
-      const order = grp.map((j) => ({ j, v: y[j] })).sort((a, b) => a.v - b.v);
-      order.forEach((o, k) => (y[o.j] = k + 1));
+    // all-different groups: put the values in the order the vector ranks them; groups that share
+    // cells are repaired again until they all agree (or a few rounds pass: violation() then says the
+    // answer breaks one, so it is never reported as keeping them)
+    for (let round = 0; round <= groups.length; round++) {
+      let changed = false;
+      for (const grp of groups) {
+        const order = grp.map((j) => ({ j, v: y[j] })).sort((a, b) => a.v - b.v);
+        order.forEach((o, k) => { if (y[o.j] !== k + 1) { y[o.j] = k + 1; changed = true; } });
+      }
+      if (!changed || groups.length < 2) break;
     }
     return y;
   };

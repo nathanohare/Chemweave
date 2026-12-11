@@ -77,8 +77,10 @@ export function addedColumns(s: Sheet, own: TableDef, t: QTable, q: Query): { co
   return out;
 }
 
-/** Whether a table column holds something a query never loads: a structure or a formula. */
+/** Whether a table column holds something a query never loads: a structure, a formula or a property column. */
 function madeByHand(s: Sheet, O: Range, c: number): boolean {
+  // a property column (Chemistry ▸ Insert Property Column) is one too
+  if (s.colDefs.has(c)) return true;
   for (let r = O.r1 + 1; r <= Math.min(O.r2, s.lastRow); r++) {
     const cell = s.cell(r, c);
     if (cell?.structure || cell?.input?.startsWith('=')) return true;
@@ -149,12 +151,22 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     if (h && !seen.has(h)) { seen.add(h); addAfter(h); }
   });
   // the added columns' cells (as many rows as the new table has), and their widths
-  const kept = moves.map((m) => ({
-    ...m,
-    head: s.value(own!.range.r1, m.from),
-    block: s.copy({ r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from }),
-    width: s.colWidths.get(m.from),
-  }));
+  // (a property column goes as a property column: its formula, which then reaches the new records too,
+  // and only the cells typed over it as cells; copied as they show, it would be a column of fixed formulas)
+  const kept = moves.map((m) => {
+    const B: Range = { r1: own!.range.r1, c1: m.from, r2: Math.min(own!.totals ? own!.range.r2 - 1 : own!.range.r2, dataEnd), c2: m.from };
+    const block = s.copy(B);
+    const def = s.colDefs.get(m.from);
+    if (def) {
+      for (let r = B.r1; r <= B.r2; r++) {
+        if (!s.defAt(r, m.from)) continue;
+        const style = s.cell(r, m.from)?.style;
+        if (block.cells[r - B.r1]) block.cells[r - B.r1][0] = style ? { style } : undefined;
+        if (block.shown?.[r - B.r1]) block.shown[r - B.r1][0] = undefined;
+      }
+    }
+    return { ...m, head: s.value(own!.range.r1, m.from), block, def, width: s.colWidths.get(m.from) };
+  });
   // what the old table covered and the new one doesn't is emptied
   if (own) {
     const O = own.range;
@@ -164,11 +176,14 @@ export function writeResult(s: Sheet, at: { row: number; col: number }, t: QTabl
     // the old totals row's own look (bold totals) doesn't stay on the record that takes its place
     if (own.totals && O.r2 <= R.r2) s.clear({ r1: O.r2, c1: O.c1, r2: O.r2, c2: Math.min(O.c2, R.c2) }, 'all');
   }
+  // (the property columns are taken off first: one moving onto another's old place must not lose its own)
+  for (const k of kept) if (k.def) s.setColDef(k.from, undefined);
   for (const k of kept) {
     if (k.from !== k.to) s.clear({ r1: R.r1, c1: k.to, r2: R.r2, c2: k.to }, 'all');
     s.paste({ row: R.r1, col: k.to }, { ...k.block, origin: null });
     if (k.from !== k.to && k.width !== undefined) s.setColWidth(k.to, k.width);
   }
+  for (const k of kept) if (k.def) s.setColDef(k.to, { ...k.def, firstRow: k.def.firstRow + R.r1 - own!.range.r1 });
   // a kept column whose header is now also a query column's gets a numbered one: a table's headers are all different
   // (the names in use are taken first, so only the column that clashes is renamed, and to a name nobody has)
   const heads = new Set(cols.map(headKey));

@@ -1,0 +1,5 @@
+Fixed: Spreadsheet: refreshing a query keeps a property column added to its table, with its formula filled into the new rows and any value typed over it kept. Fixes #848.
+Fixed: Spreadsheet: Solver's AllDifferent constraint is never reported as kept when two of its cells hold the same value, and a cell named twice in its range (two areas that overlap) counts once. Fixes #848.
+Fixed: Spreadsheet: Copy as Picture, Save as Picture and the settings panel of a dashboard chart tile show what the tile shows, with its slicers, the other charts' picks and its grouping applied. Fixes #871.
+Fixed: Spreadsheet: a chart copied onto a dashboard from a sheet keeps reading that sheet's cells, also after saving and opening the file. Fixes #907.
+Changed: Spreadsheet: a drop-down list item can hold a comma: type it in double quotes in Data ▸ Data Validation ("Run 1, repeat", Run 2). Such a list, and a typed list longer than 255 characters (no longer refused), goes to Excel on a hidden sheet as Excel keeps it, and comes back as typed. Fixes #989.

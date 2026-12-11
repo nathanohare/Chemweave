@@ -57,6 +57,68 @@ export function seenValidationId(id: number): void {
   if (id >= nextId) nextId = id + 1;
 }
 
+/**
+ * A typed drop-down list's items: separated by commas, each trimmed. An item in double quotes may
+ * hold commas ("Run 1, repeat"), with "" for a quote inside it. A quote is an ordinary character
+ * anywhere else: inside an item (5" tube), never closed, or with more of the item after its close
+ * ("Pd" black). Excel's own typed lists have no quotes (every comma separates); a list with an item
+ * holding a comma goes to Excel on a hidden sheet, as a reference to its cells.
+ */
+export function typedListItems(text: string): string[] {
+  const out: string[] = [];
+  let i = 0;
+  const n = text.length;
+  while (i <= n) {
+    while (i < n && (text[i] === ' ' || text[i] === '\t')) i++;
+    let item: string | null = null;
+    if (text[i] === '"') {
+      // a quoted item: up to the quote that isn't doubled, then up to the next comma
+      let j = i + 1, inner = '';
+      for (; j < n; j++) {
+        if (text[j] !== '"') { inner += text[j]; continue; }
+        if (text[j + 1] === '"') { inner += '"'; j++; continue; }
+        break;
+      }
+      // (only when the closing quote ends the item: "Pd" black is an item with quotes in it)
+      const comma = j < n ? text.indexOf(',', j + 1) : -1;
+      const end = comma < 0 ? n : comma;
+      if (j < n && !text.slice(j + 1, end).trim()) {
+        item = inner;
+        i = end + 1;
+      }
+    }
+    if (item === null) {
+      const comma = text.indexOf(',', i);
+      const end = comma < 0 ? n : comma;
+      item = text.slice(i, end).trim();
+      i = end + 1;
+    }
+    if (item !== '') out.push(item);
+  }
+  return out;
+}
+
+/** An item as typed in a list: in quotes when it would not read back as itself otherwise (a comma in it, or quotes around it). */
+const typedItem = (x: string): string => {
+  const plain = !x.includes(',') && x.trim() === x && (!x.startsWith('"') || typedListItems(x)[0] === x);
+  return plain ? x : `"${x.replace(/"/g, '""')}"`;
+};
+
+/** Items as a typed list (A, B, "Run 1, repeat"), read back by typedListItems. */
+export function typedListText(items: readonly string[]): string {
+  return items.map(typedItem).join(', ');
+}
+
+/**
+ * A list typed in Excel (where every comma separates and a quote is an ordinary character), as it
+ * is typed here: unchanged unless an item is wrapped in quotes ("x"), which is then quoted again.
+ */
+export function fromExcelTypedList(text: string): string {
+  const parts = text.split(',');
+  const odd = (p: string) => p.trimStart().startsWith('"') && typedListItems(p)[0] !== p.trim();
+  return parts.some(odd) ? parts.map((p) => (odd(p) ? typedItem(p.trim()) : p)).join(',') : text;
+}
+
 /** A new id for a rule (one read from a file whose id another rule has). */
 export function newValidationId(): number {
   return nextId++;
@@ -329,7 +391,7 @@ export function listItems(v: Validation, sheet: Sheet, host: ValidationHost, row
 function readList(v: Validation, sheet: Sheet, host: ValidationHost, row: number, col: number): string[] | null {
   const src = (v.value1 ?? '').trim();
   if (!src) return [];
-  if (!src.startsWith('=')) return src.split(',').map((x) => x.trim()).filter((x) => x !== '');
+  if (!src.startsWith('=')) return typedListItems(src);
   const home = homeOf(v);
   const ref = splitRef(src, row - home.row, col - home.col);
   if (!ref) return formulaList(src, v, sheet, host, row, col);
@@ -443,7 +505,7 @@ export function describeValidation(v: Validation): string {
     case 'length': return `text with a length ${lim}`;
     case 'list': {
       const src = (v.value1 ?? '').trim();
-      return src.startsWith('=') ? `one of the items in ${src.slice(1)}` : `one of: ${src.split(',').map((x) => x.trim()).filter(Boolean).join(', ')}`;
+      return src.startsWith('=') ? `one of the items in ${src.slice(1)}` : `one of: ${((items) => items.join(items.some((x) => x.includes(',')) ? '; ' : ', '))(typedListItems(src))}`;
     }
     case 'custom': return `a value for which ${v.value1 ?? ''} is TRUE`;
   }

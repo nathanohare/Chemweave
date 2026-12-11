@@ -50,7 +50,7 @@ import { Dashboard, seenTileId, newTileId, type Tile } from '../sheet/dashboard'
 import { condFormatsXml, condFormatsExt, dxfXml, tableXml, readDxfs, readCondFormats, readTable, ruleMatches, queryHolds } from './xlsx-format';
 import type { CondFormat, CfLook } from '../sheet/conditional';
 import { seenCondFormatId, newCondFormatId } from '../sheet/conditional';
-import { seenValidationId, newValidationId } from '../sheet/validation';
+import { seenValidationId, newValidationId, typedListItems, typedListText } from '../sheet/validation';
 import type { Validation } from '../sheet/validation';
 import { TableDef, tableColumnNames, seenTableId, newTableId } from '../sheet/table-styles';
 import { pageSetupXml, printNames, readPageSetup, objectAnchorXml, readObjects, ReadAnchor } from './xlsx-print';
@@ -924,14 +924,14 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   const freeBlock = blockFinder();
   const saved = fileValues(book, freeBlock);
   pkg.defaultType('png', 'image/png');
-  // drop-down lists too long for Excel to hold typed: their items on a hidden sheet, as Excel does itself
+  // drop-down lists Excel can't hold typed (too long, or an item with a comma): their items on a hidden sheet, as Excel does itself
   const lists: { ref: string; text: string; items: string[] }[] = [];
   let listSheet = 'Lists';
   for (let k = 2; book.sheets.some((s) => s.name.toLowerCase() === listSheet.toLowerCase()); k++) listSheet = `Lists (${k})`;
   const longList = (text: string): string => {
     const had = lists.find((l) => l.text === text);
     if (had) return had.ref;
-    const items = text.split(',').map((x) => x.trim()).filter((x) => x !== '');
+    const items = typedListItems(text);
     const col = colName(lists.length);
     const ref = `${quoteSheet(listSheet)}!$${col}$1:$${col}$${Math.max(1, items.length)}`;
     lists.push({ ref, text, items });
@@ -2703,8 +2703,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         if (!items) return v;
         // the list as typed here while the hidden sheet still holds it, else as Excel left it there
         const typed = model?.lists?.find((l) => '=' + l.ref === v.value1);
-        const same = typed && typed.text.split(',').map((x) => x.trim()).filter((x) => x !== '').join('\u0000') === items.join('\u0000');
-        return { ...v, value1: same ? typed.text : items.join(', ') };
+        const same = typed && typedListItems(typed.text).join('\u0000') === items.join('\u0000');
+        return { ...v, value1: same ? typed.text : typedListText(items) };
       });
       // (rules left out of Excel's copy for their chemistry come back, where Excel moved their cells)
       // (each in its place among the rules, as near as Excel's copy allows)

@@ -18,7 +18,7 @@ import { noteText } from '../sheet/notes';
 import { readFileFormula } from '../sheet/array-formulas';
 import { cleanNoteRuns, noteRuns, sliceNoteRuns, type CommentNote, type NoteRun } from '../document/comments';
 import { cellName, colOf, parseRange, rangeName, rowOf, Range, keyOf } from '../sheet/refs';
-import { Validation, ValidationKind, ValidationOp, AlertStyle, limitNumber, limitText, newValidation } from '../sheet/validation';
+import { Validation, ValidationKind, ValidationOp, AlertStyle, limitNumber, limitText, newValidation, typedListItems, fromExcelTypedList } from '../sheet/validation';
 
 const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 const TC_NS = 'http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments';
@@ -321,16 +321,22 @@ const MAX_TYPED_LIST = 255;
 
 /**
  * A sheet's data validation rules as Excel writes them ('' for none). `fn` puts Excel's prefixes on
- * newer functions; `longList` gives a list typed as items that is too long for Excel as a range of
- * cells holding them.
+ * newer functions; `longList` gives a list typed as items that Excel can't hold typed (too long, or an
+ * item with a comma) as a range of cells holding them.
  */
 export function validationsXml(list: Validation[], fn: (f: string) => string, longList?: (text: string) => string, dateShift = 0): string {
   const rules: string[] = [];
   for (const v of list) {
     if (!v.ranges.length) continue;
     const typed = (v.value1 ?? '').trim();
-    const long = v.kind === 'list' && !!longList && !typed.startsWith('=') && typed.length > MAX_TYPED_LIST;
-    const f1 = v.kind === 'any' ? null : long ? longList!(typed) : formulaFor(v.kind, v.value1, fn, dateShift);
+    const typedList = v.kind === 'list' && !typed.startsWith('=');
+    // a typed list as Excel has it: its items joined by commas (as typed, when no item was put in quotes);
+    // too long for Excel, or with an item holding a comma (which Excel would split), it goes on the hidden sheet
+    const items = typedList ? typedListItems(typed) : [];
+    const asTyped = typed.split(',').map((x) => x.trim()).filter((x) => x !== '');
+    const excelText = typedList && (asTyped.length !== items.length || asTyped.some((x, i) => x !== items[i])) ? items.join(',') : typed;
+    const long = typedList && !!longList && (excelText.length > MAX_TYPED_LIST || items.some((x) => x.includes(',')));
+    const f1 = v.kind === 'any' ? null : long ? longList!(typed) : formulaFor(v.kind, typedList ? excelText : v.value1, fn, dateShift);
     if (v.kind !== 'any' && f1 === null) continue;
     const comparing = v.kind !== 'any' && v.kind !== 'list' && v.kind !== 'custom';
     const op = v.op ?? 'between';
@@ -363,7 +369,7 @@ export function readLimit(kind: ValidationKind, f: string | null | undefined, da
   const t = readFileFormula(f.trim()).slice(1);
   if (kind === 'list') {
     const lit = /^"((?:[^"]|"")*)"$/.exec(t);
-    return lit ? lit[1].replace(/""/g, '"') : '=' + t;
+    return lit ? fromExcelTypedList(lit[1].replace(/""/g, '"')) : '=' + t;
   }
   if (kind === 'custom') return '=' + t;
   const n = Number(t);
