@@ -404,6 +404,8 @@ const CT = {
 export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
   'image/tiff': 'tiff', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'video/mp4': 'mp4',
+  // (PowerPoint 365 inserts WebP pictures as .webp parts; a deck that held one keeps it, #795)
+  'image/webp': 'webp',
 });
 
 // ---------------------------------------------------------------- what goes where
