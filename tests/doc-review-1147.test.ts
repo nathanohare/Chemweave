@@ -101,6 +101,13 @@ describe('SEQ fields kept as Word had them still count (#1147 review)', () => {
     expect(strFromU8(new Uint8Array(await writeRtf(doc)))).toContain('SEQ Figure \\\\* ROMAN');
   });
 
+  it('counts on from one that starts again at a heading in roman numbers or letters (\\s with \\* ROMAN, \\* ALPHABETIC) (#1147 outside review)', () => {
+    // (Word's field reference, SEQ: \\s n resets the number at each heading of level n; the next caption counts on from it)
+    const back = readRtf(bytes(rtf(`\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '1')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '2')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\s 1 \\\\* ROMAN', 'I')}\\par\\pard Figure ${rtfField('SEQ Figure \\\\* ARABIC', '2')}\\par`
+      + `\\pard Table ${rtfField('SEQ Table \\\\s 1 \\\\* ALPHABETIC', 'B')}\\par\\pard Table ${rtfField('SEQ Table \\\\* ARABIC', '3')}\\par`))).doc;
+    expect(seqs(back)).toEqual(['1', '2', 'I', '2', 'B', '3']);
+  });
+
   it('keeps the zeros of a numeric picture in an RTF file (\\# "000")', () => {
     const back = readRtf(bytes(rtf(`\\pard Compound ${rtfField('SEQ Compound \\\\# "000"', '001')}\\par`))).doc;
     expect(documentPlainText(back)).toContain('Compound 001');

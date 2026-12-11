@@ -374,6 +374,24 @@ describe('opening files made by Word', () => {
     expect(documentPlainText(doc)).toBe('Table C\nScheme iv\nagain 5');
   });
 
+  it('keeps a SEQ field that starts again (\\r, \\s) as Word had it, counting on from its number, and saves it back (#1147 outside review)', async () => {
+    // (Word's field reference, SEQ: \\r n resets the number to n; \\s n resets it at each heading of level n)
+    const seq = (instr: string, shown: string) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>${shown}</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const { doc, warnings } = await readDocx(wordFile(
+      `<w:p><w:r><w:t xml:space="preserve">Figure </w:t></w:r>${seq('SEQ Figure \\r 7', '7')}</w:p>` +
+      `<w:p><w:r><w:t xml:space="preserve">Figure </w:t></w:r>${seq('SEQ Figure', '8')}</w:p>` +
+      `<w:p><w:r><w:t xml:space="preserve">Table </w:t></w:r>${seq('SEQ Table \\s 1', '1')}</w:p>`,
+    ));
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'seq')).toEqual([
+      { kind: 'seq', name: 'Figure', switches: '\\r 7', text: '7' }, { kind: 'seq', name: 'Figure' }, { kind: 'seq', name: 'Table', switches: '\\s 1', text: '1' },
+    ]);
+    expect(documentPlainText(doc)).toBe('Figure 7\nFigure 8\nTable 1');
+    expect(warnings.join(' ')).not.toContain('start again');
+    // saved back with its switch, so Word's Update Field gives what it gave
+    const xml = strFromU8(unzipSync(await writeDocx(doc, { async picture() { return null; }, async svgToPng() { return new Uint8Array(); } }))['word/document.xml']);
+    expect(xml).toContain('SEQ Figure \\r 7');
+  });
+
   it('keeps a reference to something that is not a caption as the text Word showed', async () => {
     const { doc } = await readDocx(wordFile('<w:p><w:bookmarkStart w:id="1" w:name="cmpd"/><w:r><w:t>3b</w:t></w:r><w:bookmarkEnd w:id="1"/><w:r><w:t xml:space="preserve"> and </w:t></w:r><w:fldSimple w:instr=" REF cmpd \\h "><w:r><w:t>3b</w:t></w:r></w:fldSimple></w:p>'));
     expect(Object.keys(doc.objects)).toEqual([]);

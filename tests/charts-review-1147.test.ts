@@ -125,6 +125,25 @@ describe('outer category levels (#1147 review)', () => {
     expect(d[0].levels!.length * rows).toBeLessThanOrEqual(1_000_000);
   });
 
+  it('counts every row each outer level reads against MAX_LEVEL_LABELS, hidden ones too, over all the series (#1147 outside review)', () => {
+    const wb = new Workbook(['Sheet1']);
+    const s = wb.sheet;
+    const rows = 1000, inner = 1500;
+    wb.edit('x', () => {
+      for (let r = 0; r < rows; r++) { s.setInput(r, inner, `c${r}`); s.setInput(r, inner + 1, String(r)); }
+      // (all rows but the first hidden: one category shown, a thousand rows read for each level)
+      for (let r = 1; r < rows; r++) s.hiddenRows.set(r, true);
+    });
+    const col = (c: number) => { let t = ''; for (let k = c + 1; k > 0; k = Math.floor((k - 1) / 26)) t = String.fromCharCode(65 + ((k - 1) % 26)) + t; return t; };
+    const one = { x: `=Sheet1!$${col(inner)}$1:$${col(inner)}$${rows}`, xLevels: `=Sheet1!$A$1:$${col(inner)}$${rows}`, y: `=Sheet1!$${col(inner + 1)}$1:$${col(inner + 1)}$${rows}` };
+    const c = { id: 1, kind: 'column', at: AT, w: 400, h: 300, x: {}, y: {}, legend: 'none', series: [one, one] } as Chart;
+    const d = chartData(wb, s, c);
+    expect(d[0].cats).toHaveLength(1);
+    // (1,499 outer columns of 1,000 rows each, for two series, would be 2,998,000 cells read)
+    expect(((d[0].levels?.length ?? 0) + (d[1].levels?.length ?? 0)) * rows).toBeLessThanOrEqual(1_000_000);
+    expect(d[0].levels!.length).toBeGreaterThan(0);
+  });
+
   it('works out each row\'s group before hidden rows are taken away', () => {
     const wb = new Workbook(['Data']);
     const s = wb.sheet;
@@ -164,6 +183,39 @@ describe('outer category levels (#1147 review)', () => {
     expect(out).not.toContain('<c:v>Pd</c:v>');
     // (unchanged: the part as it was)
     expect(refreshChartCaches(xml, (ref) => ({ ...now, 'Sheet1!$A$2:$A$3': ['Pd', null] })[ref.replace(/^=/, '')] ?? null)).toBe(xml);
+  });
+
+  it('reads no more than a chart\'s labels in all when bringing a crafted multi-level cache up to date (#1147 outside review)', () => {
+    // (30 levels over 100,000 rows: 3 million labels, more than MAX_LEVEL_LABELS (1,000,000) a chart here shows)
+    const lvls = Array.from({ length: 30 }, () => `<c:lvl>${pt(0, 'x')}</c:lvl>`);
+    const xml = levelChart('Sheet1!$A$2:$AD$100001', lvls);
+    let read = 0;
+    const out = refreshChartCaches(xml, (ref, text) => {
+      if (!text || !/\$100001$/.test(ref)) return null;
+      read += 100000;
+      // (stopped here when the budget is passed by more than a level)
+      if (read > 1_000_000 + 100000) throw new Error('read past the label budget');
+      return new Array<string | null>(100000).fill('y');
+    });
+    // (left as it was)
+    expect(out).toBe(xml);
+  });
+
+  it('counts as cut a cached point placed past the most kept when the count is missing (#1147 outside review)', async () => {
+    const { cachesOf } = await import('../src/io/office-chart');
+    // (ECMA-376 part 1, 21.2.2.150 pt: idx is the point's place; 21.2.2.120 ptCount left out)
+    const doc = parse(`<c:chartSpace xmlns:c="${C}"><c:numRef><c:f>Sheet1!$B$1:$B$200000</c:f><c:numCache>${pt(0, '1')}${pt(120000, '2')}</c:numCache></c:numRef></c:chartSpace>`);
+    const cut = { values: 0 };
+    cachesOf(doc, cut);
+    expect(cut.values).toBeGreaterThan(0);
+  });
+
+  it('turns away a pasted chart whose outer category levels are not a reference (#1147 outside review)', async () => {
+    const { soundChart } = await import('../src/io/clip-check');
+    const box = newChartBox('column');
+    const withLevels = (xLevels: unknown) => ({ ...box, chart: { ...box.chart, series: [{ ...box.chart.series[0], xLevels }] } });
+    expect(soundChart(withLevels('=Sheet1!$A$1:$B$4'))).toBe(true);
+    expect(soundChart(withLevels(5))).toBe(false);
   });
 
   it('does not give a dashboard\'s Excel copy the source\'s levels with the shown numbers', async () => {

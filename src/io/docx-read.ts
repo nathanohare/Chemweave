@@ -151,7 +151,6 @@ const WARN = {
   citations: 'Citations from a reference manager were kept as plain text.',
   pageText: 'Text after the page number in the header or footer was left out.',
   ole: 'Linked objects (and embedded ones that could not be read) came in as pictures.',
-  restart: 'Caption numbers that were set to start again were numbered straight through.',
   hfPictures: 'Pictures and tables in the header and footer were left out.',
   pictureWatermark: 'A picture watermark was left out (text watermarks are kept).',
   drawingChanged: 'Some structures were changed in Word (Change Picture) or copied in from another file, so they came in as pictures.',
@@ -2687,11 +2686,10 @@ class DocxReader {
     if (this.swallowing(true)) return;
     const ins = f.instr.trim();
     const seq = /^SEQ\s+(?:"([^"]+)"|(\S+))(.*)$/i.exec(ins);
-    // (one hidden (\h) keeps the text Word showed; one repeating the last number (\c), not in arabic
-    // numbers or with a numeric picture is kept as Word had it, showing that text and still counting)
+    // (one hidden (\h) keeps the text Word showed; one starting again (\r, \s), repeating the last number (\c), not in
+    // arabic numbers or with a numeric picture is kept as Word had it, showing that text and still counting, as rtf.ts does)
     if (seq && !/\\h\b/i.test(seq[3])) {
-      const other = seqShowsOther(seq[3]);
-      if (!other && /\\[rs]\s*\d/i.test(seq[3])) this.warn('restart');
+      const other = /\\[rs]\b/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
       const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;

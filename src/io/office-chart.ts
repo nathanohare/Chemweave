@@ -58,8 +58,10 @@ function pointCount(v: string | null | undefined, pts: Element[], cut?: { values
   const n = Math.floor(Number(v));
   // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
   const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < MAX_POINTS ? Math.max(m, i + 1) : m; }, 0));
-  // (a count past the most kept: the points there are left out, so the reader can say so)
-  if (cut && counted > MAX_POINTS) cut.values += counted - MAX_POINTS;
+  // (a count past the most kept: the points there are left out, so the reader can say so; and so are points placed past
+  // it where the count is missing or smaller)
+  const past = pts.reduce((k, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= MAX_POINTS ? k + 1 : k; }, 0);
+  if (cut) cut.values += counted > MAX_POINTS ? counted - MAX_POINTS : past;
   return Math.max(0, Math.min(MAX_POINTS, counted));
 }
 

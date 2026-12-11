@@ -13,7 +13,7 @@
 // is Word's TOC field for a caption label (\c "Figure").
 
 import { chartPictureNow } from '../render/chart-box-paint';
-import { allHf, hfFieldText, numbersFor, zonesFor } from '../document/hf-bodies';
+import { allHf, hfFieldText, numbersFor, withoutPageFields, zonesFor } from '../document/hf-bodies';
 import type { CellBorders, Contents, Justify, ParaStyle, PictureFx, TableData, TextRun } from '../model';
 import { bakedPart } from '../render/picture-fx';
 import { blipEffectsXml, imgPropsXml, pictureGeomXml } from './picture-xml';
@@ -2014,8 +2014,13 @@ class DocxWriter {
     const hf = sec.hf;
     const fullW = Math.max(36, pg.w - pg.left - pg.right);
     const refs: string[] = [];
+    // (a linked section with a first page of its own, whose owner's first page part holds the other pages' text, only
+    // without its number: Word would show that text on this section's first page, so it gets first page parts of its own,
+    // blank or the owner's kept first page header and footer, as shown here (linkedHf))
+    const owner = sec.linked ? secs.slice(0, sec.index).reverse().find((s) => !s.linked)?.hf : undefined;
+    const ownFirst = !!owner && sec.titlePg === true && !owner.firstPage && hasTitlePg(owner);
     const add = async (kind: 'header' | 'footer', type: 'default' | 'first' | 'even', numbered: boolean, asDefault = false) => {
-      if (sec.linked) return;
+      if (sec.linked && !(ownFirst && type === 'first')) return;
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
       // (a first page that is only without its number, not one of its own (Different First Page off):
@@ -2023,7 +2028,9 @@ class DocxWriter {
       // only for this section's own first page, not one asked for by a linked section after it,
       // which shows this section's first page header and footer as they are)
       const numberOnly = type === 'first' && !hf.firstPage && hasTitlePg(hf);
-      const body = hf.bodies?.[numberOnly ? kind : key];
+      const kept = hf.bodies?.[numberOnly ? kind : key];
+      // (and there without its page number fields, as shown here on such a first page)
+      const body = numberOnly && kept ? withoutPageFields(kept, t.objects) : kept;
       const zones = numberOnly ? hf[kind] : zonesFor(hf, key);
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
         : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));

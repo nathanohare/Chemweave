@@ -543,6 +543,17 @@ export function fxSrc(p: FxPicture): string | undefined {
   return m.url;
 }
 
+/**
+ * fxSrc for a picture given to someone (a file, a copy, a printout): nothing, rather than the whole
+ * original, when its settings hide part of it (cut to a shape, background removed, a color made
+ * see-through) and they can't be worked in now (its image timed out or failed to decode, or there is
+ * no browser, as on the command line). The part hidden must never reach the file.
+ */
+export function fxSrcToShare(p: FxPicture): string | undefined {
+  const src = fxSrc(p);
+  return src === p.src && hidesPart(p.fx) ? undefined : src;
+}
+
 /** The picture with only the settings `only` says worked in, as PNG bytes, once its image has loaded (null with nothing to do). */
 export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint8Array | null> {
   const fx = only === 'baked' ? bakedPart(p.fx) : tidyFx(p.fx);
