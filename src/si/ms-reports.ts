@@ -1103,8 +1103,26 @@ export function readTableText(text: string): ReportData {
     // (a table of calculated values only stays one, as readXlsx keeps it, unless the text gives a found m/z
     // elsewhere, such as a "Found m/z: …" line under it)
     if (d && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
+  } else if (rows.length >= 2) {
+    // (and one too short to be taken for a table, a "Calculated m/z" heading over one value)
+    const d = tableValues(rows, comma, 'peak list');
+    if (d && !d.mz.length && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
   }
   return parseReportText(text, 'text report');
+}
+
+/** Reports read as running text (one an Excel sheet), taken together as one. */
+function mergedText(reports: ReportData[], kind: string): ReportData {
+  const measured: number[] = [], calculated: number[] = [], plain: number[] = [];
+  const intensity = new Map<number, number>();
+  for (const r of reports) {
+    for (const [i, v] of r.mz.entries()) {
+      (r.measured.has(r6(v)) ? measured : plain).push(v);
+      if (Number.isFinite(r.intensity[i]) && !intensity.has(v)) intensity.set(v, r.intensity[i]);
+    }
+    calculated.push(...r.calculated);
+  }
+  return textResult(kind, measured, calculated, plain, intensity);
 }
 
 /**
@@ -1221,7 +1239,9 @@ export function readXlsx(content: Uint8Array): ReportData {
   }
   const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   if (best) return best;
-  const prose = parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
+  // (each sheet read on its own: a header on one sheet says nothing of the values on the next)
+  const each = sheets.map((rows) => parseReportText(rows.map((r) => r.join('  ')).join('\n'), 'Excel file'));
+  const prose = each.length === 1 ? each[0] : mergedText(each, 'Excel file');
   // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
   // lone header would not count as one, so the calculated value would be taken for a found one: the table
   // is kept unless the text marks a value as found, by a label beside it: withCalculated)

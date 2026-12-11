@@ -27,7 +27,7 @@ import type { ParaStyle, TextRun } from '../model';
 import type { CompiledSi, SiStructureRef, SiTableRef } from '../si/compile-doc';
 import { PT_PER_CM, borderDragRange, borderInsideSpan } from '../si/table-format';
 import { blockAt, editableSrc, markedPara, fieldOfSrc, pageToFollow, parseSrc, readingLine, spanAt, type SourceBlock, type SourceSpan } from '../si/source-map';
-import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, markupSrc, printedOf, shiftSpans } from '../si/preview-edit';
+import { applyPrintedChange, applyToRaw, customIdOf, customSrc, editKind, locateEdit, isCustomSrc, markupOf, printedOf, shiftSpans } from '../si/preview-edit';
 import { customAnchor, customPiece, customShown, newCustomId, type CustomText, type PlacedCustom } from '../si/custom-text';
 import { siPreviewPrefs } from './mode-prefs';
 import { pastedLooks } from './si-paste-html';
@@ -1931,7 +1931,8 @@ export class SiPreview {
       const onKeys = look === 'clear' || look === 'unlink' ? [] : (Object.keys(look) as (keyof FormatLook)[]).filter((k) => look[k] !== false);
       for (const [src, [a, b]] of parts) {
         const printed = printedNow.get(src)!;
-        const inField = look !== 'unlink' && markupSrc(src) && editableSrc(src) && (look === 'clear' || markupOnly(look));
+        // (a compound name is markup only for its italics, nameRuns: its other looks, and its italics put on here, go in the side file)
+        const inField = look !== 'unlink' && markupOf(src) === true && editableSrc(src) && (look === 'clear' || markupOnly(look));
         if (!inField) { sideFile(src, printed, a, b); continue; }
         if (!stored.has(src)) { const raw = await this.api.read(src, owner); stored.set(src, raw === null ? null : { from: raw, now: raw }); }
         const st = stored.get(src);

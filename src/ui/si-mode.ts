@@ -2543,13 +2543,18 @@ export class SiMode {
   /** Put a Canvas structure on an existing compound page (its structure before is replaced). */
   async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string): Promise<boolean> {
     const p = tab.si;
-    const c = p?.compounds.find((x) => x.id === compoundId);
-    if (!p || !c) return false;
+    if (!p || !p.compounds.some((x) => x.id === compoundId)) return false;
     try {
       await this.saved(p);
-      const j = journalOf(p.folder);
-      await (j ? j.step('Replace Structure', () => p.setStructure(c, molfile)) : p.setStructure(c, molfile));
-      this.forgetStructure(c, p);
+      // (in the project's queue, as every change is, with the compound found again in its turn: one held from
+      // before the wait may be about to be read again, after a failed change or Undo)
+      let c: SiCompound | undefined;
+      await this.change(p, 'Replace Structure', async () => {
+        c = p.compounds.find((x) => x.id === compoundId);
+        if (!c) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
+        await p.setStructure(c, molfile);
+      });
+      if (c) this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return true;
     } catch (e) {
@@ -6324,6 +6329,9 @@ export class SiMode {
           // (what is in memory may now differ from the files until they are read again below: a change
           // already waiting behind this one (a box left, a box ticked) is refused, not saved with it)
           p.revision++;
+          // (and when nothing was written, read back now, in this same turn: a change asked for meanwhile, which
+          // finds the compound again in its turn (a structure from the Canvas), never meets the refused value)
+          if (j && j.written === before) { try { await p.reload(); } catch (r) { this.readBackFailed(p, r); } }
           throw e;
         } finally {
           wrote = !j || j.written !== before;
@@ -6387,9 +6395,11 @@ export class SiMode {
    * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
    */
   private async readBack(p: SiProject, first?: () => Promise<void>): Promise<void> {
-    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) {
-      p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. Close it and open it again to go on editing.`);
-    }
+    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) { this.readBackFailed(p, e); }
+  }
+
+  private readBackFailed(p: SiProject, e: unknown): void {
+    p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */
@@ -7093,7 +7103,7 @@ export class SiMode {
         const got = await p.whileSure(() => (redo ? j.redo() : j.undo()));
         if (got !== null) {
           // (files put back but not read again: what is in memory is not saved over them, as after a Live Link change, readBack)
-          try { await p.reload(); } catch (e) { p.stopSaving(`${redo ? 'Redo' : 'Undo'} put files back, but Chemweave could not read the project again from them (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. Close it and open it again to go on editing.`); }
+          try { await p.reload(); } catch (e) { p.stopSaving(`${redo ? 'Redo' : 'Undo'} put files back, but Chemweave could not read the project again from them (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`); }
           // (a found m/z the step put back isn't filled again from the reports at once: Ctrl+Z goes on past a fill to the change that caused it)
           const k = this.kept(p);
           k.undone.clear();

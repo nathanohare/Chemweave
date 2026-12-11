@@ -56,7 +56,13 @@ export function typeFromText(text: string): string {
     const nucleus = `${plainDigits(m.groups!.mass)}${m.groups!.el}`;
     return OWN_TYPES.includes(nucleus) ? nucleus : 'Other NMR';
   }
-  if (TWO_D.test(text)) return twoD(text) ? '2D NMR' : '1H';
+  if (TWO_D.test(text)) {
+    if (twoD(text)) return '2D NMR';
+    // (a 1-D experiment of another nucleus named with no "NMR", "19F 1D NOESY": its nucleus; else a proton's)
+    const named = /(?:^|[^\w{])([\d⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3})\s*([A-CE-Z][a-z]?)(?![a-z])/.exec(text);
+    const nucleus = named ? `${plainDigits(named[1])}${named[2]}` : '';
+    return OWN_TYPES.includes(nucleus) ? nucleus : '1H';
+  }
   if (HPLC.test(text)) return 'HPLC/SFC';
   if (IR.test(text)) return 'IR';
   return '';

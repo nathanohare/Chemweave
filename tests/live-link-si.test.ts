@@ -792,3 +792,51 @@ describe('#1139 review: compounds from before the project was read again', () =>
     expect(o.p.readOnly).toBe(true);
   });
 });
+
+describe('#1139 outside review round 2', () => {
+  const METHANE = '\n  Example\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
+  it('a Canvas structure put on a compound while a Live Link write fails never saves the refused value', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await tick(700);
+    const write = o.f.writeText.bind(o.f);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((r) => { enter = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    let once = true;
+    o.f.writeText = async (rel, text) => {
+      if (once && rel.startsWith(b.folder + '/')) { once = false; enter(); await gate; throw new Error('The disk is full.'); }
+      return write(rel, text);
+    };
+    const live = call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await entered;
+    const put = o.mode.replaceFromCanvas(o.tab as never, b.id, METHANE);
+    release();
+    await live; await put;
+    o.f.writeText = write;
+    expect(JSON.stringify(fileOf(o, byPrinted(o, '2b')))).not.toContain('"57"');
+  });
+  it('a report or file is not taken off a compound from before the project was read again', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await o.p.addHrmsReport(b, 'report.txt', new TextEncoder().encode('m/z 137.0597'));
+    const there = () => [...o.f.files.keys()].some((k) => k.startsWith(b.folder + '/') && k.endsWith('/report.txt'));
+    expect(there()).toBe(true);
+    await o.p.reload();
+    await expect(o.p.removeHrmsReport(b, 'report.txt')).rejects.toThrow(/read again from its files/);
+    expect(there()).toBe(true);
+    const src = readFileSync('src/si/project.ts', 'utf8');
+    const rm = src.slice(src.indexOf('  async removeAttachment('));
+    expect(rm.indexOf('this.checkThere(c')).toBeLessThan(rm.indexOf('moveToTrash('));
+  });
+  it('a project made read-only because it could not be read again keeps its changes on close (web)', () => {
+    const p = new SiProject(new MemoryFolder('x'), '0');
+    p.stopSaving('test');
+    expect(p.readOnly).toBe(true);
+    expect(p.stoppedSaving).toBe(true);
+    const src = readFileSync('src/main.ts', 'utf8');
+    expect(src).toMatch(/t\.si!\.readOnly && !t\.si!\.stoppedSaving/);
+    expect(src).toMatch(/web\.discarded \|\| \(si\.readOnly && !si\.stoppedSaving\)/);
+    expect(src).toMatch(/\(!si\.readOnly \|\| si\.stoppedSaving\) && si\.lock/);
+  });
+});

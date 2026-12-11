@@ -284,6 +284,8 @@ export class SiProject {
   private programVersion: string;
   /** Pages and sections sent to the Trash: a late save of one (a lookup that finishes afterwards) must not make its folder again. */
   private gone = new WeakSet<object>();
+  /** Made read-only by stopSaving while open: its changes so far are still its own, to be saved or kept (not one opened read-only). */
+  stoppedSaving = false;
   /** Pages, sections and scheme pages from before the project was read again (reloadNow): never saved. */
   private replaced = new WeakSet<object>();
   /** Goes up each time the project is read again: its sections, pages and compounds are new objects from then on (the ones from before must not be saved). */
@@ -430,6 +432,7 @@ export class SiProject {
   stopSaving(why: string): void {
     if (this.readOnly) return;
     this.readOnly = true;
+    this.stoppedSaving = true;
     this.lostWhy = why;
     this.onReadOnly?.(why);
   }
@@ -2058,6 +2061,8 @@ export class SiProject {
    */
   async removeAttachment(c: SiCompound, def: FieldDef, file: string): Promise<void> {
     this.checkWritable();
+    // (before the file is moved: a compound in the Trash, or from before the project was read again, keeps it)
+    this.checkThere(c, compoundName(c) || 'This compound');
     const items = valuesOf(c)[def.key];
     if (!Array.isArray(items)) return;
     const item = (items as Json[]).find((i) => isObj(i) && i.file === file);
@@ -2109,6 +2114,7 @@ export class SiProject {
   /** Move a stored file or folder to the Trash and take it off the list. */
   async removePrivateItem(c: SiCompound, name: string): Promise<void> {
     this.checkWritable();
+    this.checkThere(c, compoundName(c) || 'This compound');
     const items = valuesOf(c).private_files;
     if (!Array.isArray(items)) return;
     // (a plain name only: a hand-edited "../structure.mol" never leaves private/)
@@ -2143,6 +2149,7 @@ export class SiProject {
   /** Move a report file (or folder) to the Trash and take it off the list; `then` may fill or clear Found, in the same save. */
   async removeHrmsReport(c: SiCompound, name: string, then?: () => Promise<void>): Promise<void> {
     this.checkWritable();
+    this.checkThere(c, compoundName(c) || 'This compound');
     const value = this.hrmsValue(c);
     const items = Array.isArray(value.reports) ? (value.reports as Json[]) : [];
     const item = items.find((i) => isObj(i) && i.file === name && /^[^/\\]+$/.test(name) && !/^\.\.?$/.test(name));

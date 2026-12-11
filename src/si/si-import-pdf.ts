@@ -53,6 +53,7 @@ export function inkBox(rgba: Uint8ClampedArray | Uint8Array, w: number, h: numbe
 /** A PDF's pages, for cutting pictures out of them: their text pieces, sizes, and parts drawn as pictures. */
 export class PdfPages {
   private spansCache = new Map<number, Span[]>();
+  private turnedCache = new Map<number, boolean>();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   protected constructor(protected doc: any, private destroy: () => void, readonly count: number) {}
 
@@ -78,15 +79,22 @@ export class PdfPages {
       const content = await page.getTextContent();
       const shown = shownPage(page, (content.items as { str?: string }[]).filter((i) => 'str' in i) as Parameters<typeof pdfSpans>[0]);
       this.spansCache.set(n, pdfSpans(shown.items, shown.top, () => '').frames[0] ?? []);
+      this.turnedCache.set(n, shown.turned);
       try { page.cleanup(); } catch { /* (being drawn: freed after) */ }
     }
     return this.spansCache.get(n)!;
   }
 
+  /** Whether page `n`'s text is placed as the page is shown, turned (shownPage): its size and pictures are then too. */
+  private async turned(n: number): Promise<boolean> {
+    if (!this.turnedCache.has(n)) await this.spans(n);
+    return this.turnedCache.get(n) ?? false;
+  }
+
   /** [width, height] of page `n` (pt). */
   async size(n: number): Promise<[number, number]> {
     const page = await this.doc.getPage(n);
-    if (!(Number(page.rotate) % 360)) return [page.view[2] - page.view[0], page.view[3] - page.view[1]];
+    if (!(await this.turned(n))) return [page.view[2] - page.view[0], page.view[3] - page.view[1]];
     const view = page.getViewport({ scale: 1 });       // (a turned page: its size as shown)
     return [view.width, view.height];
   }
@@ -95,13 +103,15 @@ export class PdfPages {
   async cut(n: number, box: Box): Promise<Cut | null> {
     if (typeof document === 'undefined') return null;
     const page = await this.doc.getPage(n);
+    const turned = await this.turned(n);
     const [bw, bh] = [box[2] - box[0], box[3] - box[1]];
     if (bw <= 0 || bh <= 0) return null;
     const scale = Math.min(DPI / 72, MAX_PIXELS / Math.max(bw, bh));
     // (a turned page is drawn as shown, which its text's places are measured on, from its top left corner)
-    const view = Number(page.rotate) % 360
+    // (a page with a /Rotate whose text is written upright is drawn as written, unturned, as its text was placed)
+    const view = turned
       ? page.getViewport({ scale, offsetX: -box[0] * scale, offsetY: -box[1] * scale })
-      : page.getViewport({ scale, offsetX: (page.view[0] - box[0]) * scale, offsetY: -box[1] * scale });
+      : page.getViewport({ scale, rotation: 0, offsetX: (page.view[0] - box[0]) * scale, offsetY: -box[1] * scale });
     // (a page drawn at 300 dpi is tens of megabytes: the canvases and the page's own data are given back at once, not when the PDF is closed)
     const canvas = document.createElement('canvas');
     let out: HTMLCanvasElement | null = null;

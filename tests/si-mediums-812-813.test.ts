@@ -356,3 +356,62 @@ describe('#1139 outside review: Live Preview editing', () => {
     expect(editKind(spans as never, 5, 5, 'x', 'Name 91%')).toEqual({ kind: 'field', src: 'custom:1' });
   });
 });
+
+// Round 2 of the outside review of PR #1139 (GPT 6.2 Sol High, GPT 6.2 Astra High, Gemini 4 Hydrogen High, GPT 6.1 Terra High)
+describe('#1139 outside review round 2: Import SI', () => {
+  const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
+  it('reads a dash after a space after mp, touching the number, as a separator', () => {
+    const mp = (t: string) => (I.parseCompound('1', 'aspirin', [para(t)]).values as Record<string, Record<string, string>>).mp?.value;
+    expect(mp('mp –120–122 °C.')).toBe('120–122');
+  });
+  it('reads a negative EI charge written as a superscript minus', () => {
+    // (C6F6⁻•, m/z 185.9910, as worked out above from the AME2020 masses)
+    const hrms = (t: string) => (I.parseCompound('1', 'hexafluorobenzene', [para(t)]).values as Record<string, Record<string, string>>).hrms;
+    const neg = hrms('HRMS (EI) calcd for C6F6⁻ 185.9910, found 185.9907.');
+    expect(neg.adduct).toBe('[M]−•');
+    expect(neg.formula).toBe('C6F6');
+    expect(hrms('HRMS (EI⁻) calcd for C6F6 185.9910, found 185.9907.').adduct).not.toBe('[M]+•');
+  });
+  it('names a 1D NOESY of another nucleus by its nucleus', () => {
+    expect(typeFromText('19F 1D NOESY')).toBe('19F');
+    expect(typeFromText('1D NOESY')).toBe('1H');
+  });
+});
+
+describe('#1139 outside review round 2: HRMS report files', () => {
+  const text = (r: string, t: string) => `<c r="${r}" t="inlineStr"><is><t>${t}</t></is></c>`;
+  it('gives no found m/z for a text file of a calculated heading over one value', () => {
+    expect(readTableText('Calculated m/z\n137.0597\n').mz).toEqual([]);
+  });
+  it('reads each Excel sheet on its own: a measured header with no rows says nothing of the next sheet', async () => {
+    const measured = `<worksheet><sheetData><row r="1">${text('A1', 'Measured m/z')}${text('B1', 'Intensity')}</row></sheetData></worksheet>`;
+    const calc = `<worksheet><sheetData><row r="1">${text('A1', 'Calculated m/z')}</row><row r="2"><c r="A2"><v>137.0597</v></c></row></sheetData></worksheet>`;
+    const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': strToU8(measured), 'xl/worksheets/sheet2.xml': strToU8(calc) });
+    expect((await readReport(xlsx, 'calc.xlsx')).mz).not.toContain(137.0597);
+  });
+  it('says whether a page with a /Rotate was turned, and Import SI draws and measures it the same way', () => {
+    const page = { rotate: 90, view: [0, 0, 612, 792], getViewport: () => ({ transform: [0, 1, 1, 0, 0, 0], height: 612 }) };
+    expect(shownPage(page, [{ str: 'm/z', transform: [1, 0, 0, 1, 100, 200], width: 10 }]).turned).toBe(false);
+    expect(shownPage(page, [{ str: 'm/z', transform: [0, 1, -1, 0, 100, 200], width: 10 }]).turned).toBe(true);
+    const src = readFileSync('src/si/si-import-pdf.ts', 'utf8');
+    const size = src.slice(src.indexOf('  async size('), src.indexOf('  async cut('));
+    expect(size).toMatch(/await this\.turned\(n\)/);
+    const cut = src.slice(src.indexOf('  async cut('));
+    expect(cut.slice(0, cut.indexOf('getContext'))).toMatch(/const turned = await this\.turned\(n\);[\s\S]*rotation: 0/);
+  });
+});
+
+describe('#1139 outside review round 2: SI Warnings and Live Preview', () => {
+  it('a General Information figure whose picture is gone cites nothing', async () => {
+    const p = {
+      readFrontText: async (k: string) => (k === 'general' ? '!figure{f-1} \n' : ''),
+      ownerFigures: async () => ({ 'f-1': { file: '', caption: 'See @cite{r-8}.' } }),
+      sections: [], anchored: new Map(), generalProcedures: () => [], folder: { readText: async () => null },
+    } as unknown as SiProject;
+    expect((await otherTexts(p)).map((t) => t.text).join('\n')).not.toContain('@cite{r-8}');
+  });
+  it('puts Bold and the other looks on part of a compound name in the side formatting, never as markup in the name', () => {
+    const src = readFileSync('src/ui/si-preview.ts', 'utf8');
+    expect(src).toMatch(/const inField = look !== 'unlink' && markupOf\(src\) === true && editableSrc\(src\)/);
+  });
+});

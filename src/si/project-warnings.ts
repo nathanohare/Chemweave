@@ -94,9 +94,9 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
   return out;
 }
 
-/** The captions of the figures a text places, one a line ("" when none). */
+/** The captions of the figures a text places, one a line ("" when none); not of one whose picture is gone, left out of the document. */
 function figureCaptions(t: string, figs: Json): string {
-  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
+  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f) && !!text(dict(figs[f]).file)));
   return [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim()).join('\n');
 }
 
