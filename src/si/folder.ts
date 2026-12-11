@@ -261,7 +261,10 @@ export class DiskFolder implements SiFolder {
   async entries(rel: string): Promise<FolderEntry[]> {
     if (!(await this.exists(rel))) return [];
     const got = await this.invoke<FolderEntry[]>('si_list_dir', { path: this.abs(rel) });
-    return got.filter((e) => !e.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    // (never a link, to a file or folder elsewhere, nor a name with a backslash, which only a Mac or
+    // Linux folder can hold and which reads as a path through the folder named before it: whatever
+    // lists the project (Duplicate, Trash, reports, snapshots) lists only its own files; coordinators #808)
+    return got.filter((e) => !e.name.startsWith('.') && !e.link && !e.name.includes('\\')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {
     if (!isTrashPath(rel)) throw new Error(`Only the project's Trash can be emptied this way (not ${rel}).`);

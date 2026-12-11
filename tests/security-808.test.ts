@@ -201,3 +201,16 @@ describe('Save Snapshot (#808, from #585)', () => {
     expect(written.size).toBe(0);
   });
 });
+
+describe('a project folder on disk (#808, round 2)', () => {
+  it('lists no link and no name with a backslash, for whatever reads the project (Duplicate, Trash, reports)', async () => {
+    const { DiskFolder } = await import('../src/si/folder');
+    const invoke = async (cmd: string) => {
+      if (cmd === 'path_exists') return true;
+      if (cmd === 'si_list_dir') return [{ name: 'a.cdxml', folder: false }, { name: 'away.cdxml', folder: false, link: true }, { name: 'external\\notes.txt', folder: false }, { name: 'sub', folder: true, link: true }];
+      throw new Error(cmd);
+    };
+    const folder = new DiskFolder('/data/Example SI', invoke as never);
+    expect((await folder.entries('editor')).map((e) => e.name)).toEqual(['a.cdxml']);
+  });
+});
