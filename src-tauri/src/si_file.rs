@@ -68,7 +68,8 @@ fn plain(p: &Path) -> bool {
 
 /// Whether a path in a zip has a Windows device name ("NUL", "COM1", "aux.cdxml") as one of its
 /// folders or its file name: on Windows such a file can't be made (File::create would open the
-/// device), so `unpack` leaves it out there.
+/// device), so `unpack` renames it there (windows_safe_name).
+#[cfg(test)]
 fn has_device_name(rel: &Path) -> bool {
     rel.components().any(|c| matches!(c, Component::Normal(n) if crate::windows_device_path(&n.to_string_lossy())))
 }
@@ -95,36 +96,41 @@ fn safe_name(name: &str) -> String {
     if crate::windows_device_path(&s) { format!("_{s}") } else { s }
 }
 
-/// A zipped path with each folder or file name that is a Windows device name ("aux.cdxml", "NUL")
-/// given a "_" in front ("_aux.cdxml"), so the file can be made there; None when it has none.
-fn device_safe(rel: &Path) -> Option<PathBuf> {
-    if !has_device_name(rel) {
-        return None;
-    }
-    // (joined name by name, never collected from components: a later one that looks like a drive,
-    // "C:notes.txt", would otherwise take the place of the path so far on Windows)
-    let mut out = PathBuf::new();
-    for c in rel.components() {
-        let Component::Normal(n) = c else { return None };
-        let n = n.to_string_lossy();
-        if n.contains(':') {
-            return None;
-        }
-        out.push(if crate::windows_device_path(&n) { format!("_{n}") } else { n.into_owned() });
-    }
-    Some(out)
-}
-
 /// A zipped name as the file it is unpacked to, for telling names apart: folders split at "/" or
 /// "\\", empty and "." parts dropped, in lower case ("sections//AUX.cdxml" is "sections/aux.cdxml").
 fn name_key(name: &str) -> String {
     name.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/").to_lowercase()
 }
 
-/// Whether a path from a zip is only names (no root, drive, "." or ".."), none with a ":" in it
-/// (a drive or, on Windows, a file's hidden stream), so it stays inside the folder it is unpacked into.
-fn only_names(rel: &Path) -> bool {
-    rel.components().all(|c| matches!(c, Component::Normal(n) if !n.to_string_lossy().contains(':')))
+/// A zipped name as the names of its folders and file, split at "/" or "\\" with empty and "."
+/// parts dropped; None when it would leave the folder (a ".." in it) or is nothing.
+fn zipped_names(raw: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for part in raw.split(['/', '\\']) {
+        if part.is_empty() || part == "." {
+            continue;
+        }
+        if part == ".." {
+            return None;
+        }
+        out.push(part.to_string());
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// One folder or file name as Windows can make it: the characters it refuses (<>:"|?* and
+/// control characters, a ":" also being a drive or a file's hidden stream there) as "_", a dot or
+/// space at the end (which Windows drops) with "_" after it, and a device name ("NUL", "aux.cdxml")
+/// with "_" in front. A name Windows can make as it is comes back unchanged.
+fn windows_safe_name(n: &str) -> String {
+    let mut s: String = n.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
+    if s.ends_with('.') || s.ends_with(' ') {
+        s.push('_');
+    }
+    if crate::windows_device_path(&s) {
+        s = format!("_{s}");
+    }
+    s
 }
 
 /// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
@@ -132,8 +138,11 @@ fn only_names(rel: &Path) -> bool {
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
 /// Also gives the zipped names that were renamed as they were unpacked ("sections/aux.cdxml →
 /// sections/_aux.cdxml"). With `rename_devices` (on Windows), a file or folder named like a
-/// Windows device is unpacked with a "_" in front: writing it as it is would write to the device,
-/// or fail, and leaving it out would lose it at the next save, which packs the folder again.
+/// Windows device, or with a name Windows can't make ("Scheme 1: overview.cdxml"), is unpacked
+/// under a name it can (windows_safe_name): writing it as it is would write to the device, or
+/// fail, and leaving it out would lose it at the next save, which packs the folder again. (The
+/// zip library's own check of names leaves all of these out on Windows, so its names are read
+/// here instead, with the same "..", root and drive checks.)
 pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
     let mut renamed: Vec<String> = Vec::new();
     // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
@@ -158,40 +167,53 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     // (the zip's own names, so a renamed file never takes the name of another in it)
     // (in lower case: Windows tells names apart without it, so "_AUX.cdxml" takes "_aux.cdxml" there)
     // (each as the file it is unpacked to, so "sections//_aux.cdxml" or "sections\\_aux.cdxml" is "sections/_aux.cdxml" too)
-    let names: std::collections::HashSet<String> = zip.file_names().filter_map(|n| n.ok()).map(name_key).collect();
+    let names: std::collections::HashSet<String> = zip.file_names().filter_map(|n| n.ok()).map(|n| name_key(&n)).collect();
     let mut noted: std::collections::HashSet<String> = std::collections::HashSet::new();
     // (the names given to renamed files in this unpack: never given twice)
     let mut given: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // (how many "_" a renamed name last needed: the next of the same name starts there, so many
+    // spellings of one name, "x/aux.txt", "x//aux.txt" ..., don't each try every count again)
+    let mut bumps: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
-        // (a name that would leave the folder, "../x" or "/etc/x", is left out)
-        let Some(rel) = entry.enclosed_name() else { continue };
-        if !plain(&rel) || rel.as_os_str().is_empty() {
-            continue;
-        }
-        // (on Windows, a name with a ":" is a drive or a file's hidden stream, never a file of the project: left out)
-        if rename_devices && !only_names(&rel) {
-            continue;
-        }
-        // (a file or folder named like a Windows device, "NUL" or "aux.cdxml", gets a "_" in front
-        // there, and another while that name is taken, so it is kept, under a name that can be made)
-        let rel = match device_safe(&rel).filter(|_| rename_devices) {
-            Some(mut safe) => {
-                let key = |p: &Path| name_key(&p.to_string_lossy());
-                while into.join(&safe).exists() || names.contains(&key(&safe)) || given.contains(&key(&safe)) {
-                    let name = safe.file_name().map(|n| format!("_{}", n.to_string_lossy())).unwrap_or_default();
-                    safe.set_file_name(name);
-                }
-                if !entry.is_dir() && !entry.is_symlink() {
-                    given.insert(key(&safe));
-                    let note = format!("{} → {}", rel.to_string_lossy().replace('\\', "/"), safe.to_string_lossy().replace('\\', "/"));
-                    if noted.insert(note.clone()) {
-                        renamed.push(note);
+        let rel: PathBuf = if rename_devices {
+            // (a name that would leave the folder, "../x", is left out; a root or a drive, "/x" or
+            // "C:/x", is only a first name, made safe like any other)
+            let Ok(raw) = entry.name().map(|n| n.into_owned()) else { continue };
+            let Some(parts) = zipped_names(&raw) else { continue };
+            let safe: Vec<String> = parts.iter().map(|p| windows_safe_name(p)).collect();
+            let mut rel: PathBuf = safe.iter().collect();
+            // (a file renamed gets one more "_" in front while that name is taken, by a file
+            // already made or another file of the zip, so it is kept, under a name that can be made)
+            if safe != parts && !entry.is_dir() && !entry.is_symlink() {
+                let last = safe.last().cloned().unwrap_or_default();
+                let start = name_key(&rel.to_string_lossy());
+                let mut n = bumps.get(&start).copied().unwrap_or(0);
+                loop {
+                    if n > 0 {
+                        rel.set_file_name(format!("{}{last}", "_".repeat(n)));
                     }
+                    let k = name_key(&rel.to_string_lossy());
+                    if !(into.join(&rel).exists() || names.contains(&k) || given.contains(&k)) {
+                        given.insert(k);
+                        break;
+                    }
+                    n += 1;
                 }
-                safe
+                bumps.insert(start, n);
+                let note = format!("{} → {}", parts.join("/"), rel.to_string_lossy().replace('\\', "/"));
+                if noted.insert(note.clone()) {
+                    renamed.push(note);
+                }
             }
-            None => rel,
+            rel
+        } else {
+            // (a name that would leave the folder, "../x" or "/etc/x", is left out)
+            let Some(rel) = entry.enclosed_name() else { continue };
+            if !plain(&rel) || rel.as_os_str().is_empty() {
+                continue;
+            }
+            rel
         };
         // (only names, so the file is made inside the folder whatever the zip's names were)
         if !rel.components().all(|c| matches!(c, Component::Normal(_))) {
@@ -737,8 +759,6 @@ mod tests {
         assert_eq!(std::fs::read(root.join("sections/_aux.cdxml")).unwrap(), b"sections/_aux.cdxml");
         assert_eq!(std::fs::read(root.join("_NUL")).unwrap(), b"NUL");
         assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "NUL → _NUL".to_string()]);
-        // (no file of it is made outside the folder it is unpacked into, whatever its names)
-        assert!(!base.join("notes.txt").exists());
         if !cfg!(windows) {
             let (root, renamed) = unpack(&file, &base.join("open2"), false).unwrap();
             assert!(root.join("sections/aux.cdxml").is_file());
@@ -753,8 +773,8 @@ mod tests {
         let file = base.join("SI.chemsi");
         {
             let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
-            // (a doubled slash and a backslash name the same file as "sections/_aux.cdxml" once unpacked;
-            // a folder named like a device with a drive-like name after it must not leave the folder)
+            // (a doubled slash names the same file as "sections/_aux.cdxml" once unpacked; a folder
+            // named like a device with a drive-like name after it stays in the folder, renamed)
             for name in ["project.json", "sections/aux.cdxml", "sections//_aux.cdxml", "AUX/C:notes.txt", "NUL/x.txt"] {
                 z.start_file(name, SimpleFileOptions::default()).unwrap();
                 z.write_all(name.as_bytes()).unwrap();
@@ -766,14 +786,17 @@ mod tests {
         assert_eq!(std::fs::read(root.join("sections/_aux.cdxml")).unwrap(), b"sections//_aux.cdxml");
         assert_eq!(std::fs::read(root.join("sections/__aux.cdxml")).unwrap(), b"sections/aux.cdxml");
         assert_eq!(std::fs::read(root.join("_NUL/x.txt")).unwrap(), b"NUL/x.txt");
-        // (the name with a ":" is left out, and nothing is made outside the folder)
-        assert!(!root.join("_AUX").exists());
-        assert!(!base.join("notes.txt").exists() && !base.join("C:notes.txt").exists());
-        assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "NUL/x.txt → _NUL/x.txt".to_string()]);
+        // (the name with a ":" is renamed too, inside the folder, and listed)
+        assert_eq!(std::fs::read(root.join("_AUX/C_notes.txt")).unwrap(), b"AUX/C:notes.txt");
+        assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "AUX/C:notes.txt → _AUX/C_notes.txt".to_string(), "NUL/x.txt → _NUL/x.txt".to_string()]);
         assert_eq!(name_key("Sections\\\\./_AUX.cdxml"), "sections/_aux.cdxml");
-        assert!(device_safe(Path::new("AUX/C:notes.txt")).is_none());
-        assert_eq!(device_safe(Path::new("a/aux.cdxml")), Some(PathBuf::from("a").join("_aux.cdxml")));
-        assert!(!only_names(Path::new("a/C:b")) && only_names(Path::new("a/b.cdxml")));
+        assert_eq!(zipped_names("a//./b\\c.txt"), Some(vec!["a".to_string(), "b".to_string(), "c.txt".to_string()]));
+        assert_eq!(zipped_names("a/../b"), None);
+        assert_eq!(zipped_names("/"), None);
+        assert_eq!(windows_safe_name("C:notes.txt"), "C_notes.txt");
+        assert_eq!(windows_safe_name("aux.cdxml"), "_aux.cdxml");
+        assert_eq!(windows_safe_name("draft. "), "draft. _");
+        assert_eq!(windows_safe_name("Scheme 1.cdxml"), "Scheme 1.cdxml");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

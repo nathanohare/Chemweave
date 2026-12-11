@@ -1428,11 +1428,12 @@ export class Workspace {
   /** The workspaces being opened now, outermost first (where each came from). */
   private workspacesOpening: string[] = [];
   /**
-   * A workspace is being opened from a link in a file (set by the app while it follows one): the
+   * How many links in files the app is following now (a count, so two followed at once each
+   * keep it set until both are done). While any is, a workspace opened from one: the
    * files it lists on another computer are read only once the person says yes, as the link's own
    * file is (links-ui.ts), since the link and the workspace may come from anyone.
    */
-  fromLink = false;
+  fromLink = 0;
 
   private async openWorkspaceFiles(text: string, path: string): Promise<void> {
     let list;
@@ -1446,7 +1447,7 @@ export class Workspace {
     const opened: (Tab | null)[] = [];
     const missing: string[] = [];
     // (opened from a link: files on another computer are asked about once, and left closed on No)
-    const far = this.fromLink ? list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)) : [];
+    const far = this.fromLink > 0 ? list.tabs.map((e) => resolveIn(folder, e.file)).filter((f) => networkPath(f) && !samePath(f, path)) : [];
     const farOk = !far.length || window.confirm(`${baseName(path)} lists files on another computer on the network:\n\n${far.slice(0, 5).join('\n')}${far.length > 5 ? `\n…and ${far.length - 5} more` : ''}\n\nOpen them? Only open files you trust, from computers you trust.`);
     const leftClosed: string[] = [];
     for (const e of list.tabs) {

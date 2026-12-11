@@ -32,6 +32,22 @@ describe('Check NMR Data ▸ an imported impurity table with solvents among its 
     expect(importedPeaks(json, 'CDCl3', '1H').map((x) => x.shift)).toEqual([7.26]);
   });
 
+  it('never takes a column headed Compound, or one merely starting with Solvent, as the solvents', () => {
+    // (the numbers are parse inputs only, no chemistry claim)
+    const later = JSON.stringify([{ id: 'user-6', title: 'Example', columns: [{ key: 'n', label: 'No.' }, { key: 'name', label: 'Compound' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ n: '1', name: 'Acetone', h: '2.09' }, { n: '2', name: 'Example B', h: '1.96' }] }]);
+    expect(importedPeaks(later, 'Acetone-d6', '1H').map((x) => x.shift)).toEqual([2.09, 1.96]);
+    const free = JSON.stringify([{ id: 'user-7', title: 'Example', columns: [{ key: 'name', label: 'Name' }, { key: 'f', label: 'Solvent-free' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ name: 'Example A', f: 'yes', h: '1.1' }, { name: 'Example B', f: 'no', h: '2.2' }] }]);
+    expect(importedPeaks(free, 'CDCl3', '1H').map((x) => x.shift)).toEqual([1.1, 2.2]);
+  });
+
+  it('takes a first column of solvents under another header, and reads a shift column labelled with subscripts', () => {
+    // (CHCl3 in CDCl3 7.26 and DMSO-d5 in DMSO-d6 2.50: Gottlieb et al. 1997, as above)
+    const medium = JSON.stringify([{ id: 'user-8', title: 'Example', columns: [{ key: 'm', label: 'Medium' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ m: 'CDCl3', h: '7.26' }, { m: 'DMSO-d6', h: '2.50' }] }]);
+    expect(importedPeaks(medium, 'CDCl3', '1H').map((x) => x.shift)).toEqual([7.26]);
+    const sub = JSON.stringify([{ id: 'user-9', title: 'Example', columns: [{ key: 'name', label: 'Name' }, { key: 'a', label: '1H CDCl₃', shift: '1H' }, { key: 'b', label: '1H DMSO-d₆', shift: '1H' }], rows: [{ name: 'Example A', a: '7.26', b: '2.50' }] }]);
+    expect(importedPeaks(sub, 'CDCl3', '1H').map((x) => x.shift)).toEqual([7.26]);
+  });
+
   it('takes a Solvent column after the names over the first column', () => {
     // (the numbers are parse inputs only, no chemistry claim)
     const json = JSON.stringify([{ id: 'user-5', title: 'Example', columns: [{ key: 'name', label: '' }, { key: 'sol', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ name: 'Acetone', sol: 'CDCl3', h: '2.17' }, { name: 'Acetone', sol: 'DMSO-d6', h: '2.09' }] }]);

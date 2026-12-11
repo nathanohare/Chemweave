@@ -2629,8 +2629,8 @@ setLinkHost({
     if (!/\.(cdxml|cdx|cds|mol|rxn|mrv|ket|cml|docx|pptx|xlsx|xlsm|xls|ods|csv|tsv|sdf|sd)$/i.test(path) && !path.toLowerCase().endsWith(`.${WORKSPACE.extension}`)) return false;
     if (!isTauri()) return false;
     // (a workspace opened from a link asks before reading the files it lists on another computer)
-    ws.fromLink = true;
-    try { await openRecent(path); } finally { ws.fromLink = false; }
+    ws.fromLink++;
+    try { await openRecent(path); } finally { ws.fromLink--; }
     return true;
   },
   folder: () => (ws.active.ref.kind === 'path' ? folderOf(ws.active.ref.path) : null),

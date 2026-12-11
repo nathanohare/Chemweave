@@ -45,7 +45,8 @@ const SOLVENT_NAMES: Record<string, string[]> = {
 const isWordChar = (ch: string | undefined) => ch !== undefined && ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9'));
 /** Whether text holds a name as a whole word (not inside a longer word), case aside. */
 function holdsWord(text: string, name: string): boolean {
-  const t = text.toLowerCase(), n = name.toLowerCase();
+  // (NFKC: a label written with real subscripts, "1H CDCl₃", holds CDCl3)
+  const t = text.normalize('NFKC').toLowerCase(), n = name.toLowerCase();
   for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) {
     if (!isWordChar(t[i - 1]) && !isWordChar(t[i + n.length])) return true;
   }
@@ -82,21 +83,20 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
 }
 
 /**
- * A table's column of solvents, which its rows are for: one whose header says Solvent; else
- * another column holding this solvent's name; else the first column, where the compounds' names
- * are, only when it has no header and most of its names are solvents' (a table of acetone, THF and
- * toluene as impurities, under a header such as Compound, is never one).
+ * A table's column of solvents, which its rows are for: one whose header is Solvent (or NMR
+ * Solvent, as the Knowledge Base's own Solvent filter column is: ui/knowledge-base.ts), or else a
+ * column holding this solvent's name in which most names are solvents', under a header that
+ * doesn't say it holds compounds (a table of acetone, THF and toluene as impurities, under
+ * Compound or Impurity, is never one; one under Medium is).
  */
 function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean) {
-  const headed = t.columns.find((c) => !c.shift && typeof c.label === 'string' && /\bsolvents?\b/i.test(c.label));
+  const headed = t.columns.find((c) => !c.shift && typeof c.label === 'string' && /^\s*(nmr\s+)?solvents?\s*$/i.test(c.label));
   if (headed) return headed;
-  const other = t.columns.find((c, k) => k > 0 && !c.shift && t.rows.some((r) => sameSolvent(r[c.key])));
-  if (other) return other;
-  const first = t.columns[0];
-  if (!first || first.shift || (typeof first.label === 'string' && first.label.trim())) return undefined;
-  const filled = t.rows.map((r) => r[first.key]).filter((v) => v !== null && v !== undefined && v !== '');
-  const solvents = filled.filter(anySolvent).length;
-  return filled.some(sameSolvent) && solvents * 3 >= filled.length * 2 ? first : undefined;
+  return t.columns.find((c) => {
+    if (c.shift || (typeof c.label === 'string' && /compound|impurit|substance|name|analyte|species/i.test(c.label))) return false;
+    const filled = t.rows.map((r) => r[c.key]).filter((v) => v !== null && v !== undefined && v !== '');
+    return filled.some(sameSolvent) && filled.filter(anySolvent).length * 3 >= filled.length * 2;
+  });
 }
 
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a

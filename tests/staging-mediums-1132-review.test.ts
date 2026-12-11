@@ -67,7 +67,7 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
     const text = setUp();
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const { ws, flashes } = workspace();
-    ws.fromLink = true;
+    ws.fromLink = 1;
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
     expect(ask).toHaveBeenCalledTimes(1);
     expect(String(ask.mock.calls[0][0])).toContain(FAR);
@@ -80,10 +80,10 @@ describe('A workspace opened from a link ▸ files it lists on another computer'
     const text = setUp();
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const { ws } = workspace();
-    ws.fromLink = true;
+    ws.fromLink = 1;
     await ws.openWorkspace(text, 'C:\\Work\\P.ciworkspace');
     expect(reads).toContain(FAR);
-    ws.fromLink = false;
+    ws.fromLink = 0;
     ask.mockClear();
     reads.length = 0;
     const other = workspace().ws;
