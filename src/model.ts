@@ -3,7 +3,7 @@
 // be undone as one step.
 
 import type { SectionBreak, Embedded } from './document/document';
-import { Vec, Rect, boundSweep, boundArcDegrees } from './geom';
+import { Vec, Rect, boundSweep } from './geom';
 import { DocStyle, ACS_1996 } from './style';
 import { arrowPoints, gluePoint, paintedBox } from './objects';
 import { followPins, shiftArrowPins, shiftPin } from './chem/pins';
@@ -3276,10 +3276,11 @@ export function fileOrderShown(order: string): number | null {
  * through here, so the screen, hit tests, paths and files all see the same arc. The same object when
  * nothing changes.
  */
-export function arcInBounds<A extends Pick<Arrow, 'sweep'> & Partial<Pick<Arrow, 'ellipse'>>>(a: A): A {
+export function arcInBounds<A extends Pick<Arrow, 'sweep'>>(a: A): A {
+  // (a ChemDraw ellipse's angle is left as it is: its curve is the Bézier pieces made from it, which
+  // it must still match to be written back as that arc, and the pieces were made no more than a turn
+  // round, as ellipseArcPoints makes them; a file's angle past a turn is brought in range as it is read)
   const sweep = boundSweep(a.sweep ?? 0);
-  const ang = a.ellipse ? boundArcDegrees(a.ellipse.angular) : 0;
-  const sweepOk = sweep === (a.sweep ?? 0) || (a.sweep === undefined && !sweep);
-  if (sweepOk && (!a.ellipse || ang === a.ellipse.angular)) return a;
-  return { ...a, ...(sweepOk ? {} : { sweep }), ...(a.ellipse && ang !== a.ellipse.angular ? { ellipse: { ...a.ellipse, angular: ang } } : {}) };
+  if (sweep === (a.sweep ?? 0) || (a.sweep === undefined && !sweep)) return a;
+  return { ...a, sweep };
 }

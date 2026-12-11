@@ -856,7 +856,10 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   // innermost first, an outer level's points only where a group starts (a label given)
   // (one budget for the whole chart part, all its series together, as a chart here reads them: a crafted chart
   // of many series sharing long labels doesn't get it again for each)
-  let labels = 0, chars = 0;
+  let labels = 0, chars = 0, read = 0;
+  // (the cells read in all, kept or not: twice the labels kept, so a cache left as it was after reading part of it
+  // still leaves room for the others)
+  const MAX_LEVEL_READ = 2 * MAX_LEVEL_LABELS;
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
     const f = kid(el, 'f')?.textContent?.trim();
     const cache = kid(el, 'multiLvlStrCache');
@@ -870,9 +873,13 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     // MAX_LEVEL_CHARS characters: many cells of one long shared text would be written out in full for each)
     // (counted against the budget only when the whole cache is brought up to date: one over it is left as it was,
     // and doesn't take the budget from the later ones)
+    // (and every cell read counts toward a cap of the work for the whole part, a cache left as it was too:
+    // many oversized series don't each read up to the whole budget again)
     let bl = 0, bc = 0;
     for (let li = 0; li < block.levels; li++) {
+      if (read >= MAX_LEVEL_READ) break;
       const v = valuesOf(block.ref(li), true);
+      read += v?.length ?? 0;
       if (!v || labels + bl + v.length > MAX_LEVEL_LABELS) break;
       bl += v.length;
       const pts = v.map((x) => (x === null || x === '' ? null : String(x)));

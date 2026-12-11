@@ -3,4 +3,4 @@ Fixed: Document: a document that wasn't showing, or hadn't been shown yet, when 
 Fixed: Canvas: a curved arrow whose sweep is more than a whole turn, from a pasted drawing, a saved file or a ChemDraw file, is drawn, selected and saved as what is left past its whole turns, not as a huge or misshapen arc that could stop the drawing from showing.
 Fixed: Spreadsheet, Document and Slides: a chart's outer category levels past the size cap are kept without their text, so the chart keeps its levels when saved, and a later series' labels are still brought up to date.
 Fixed: Document: a rotated Word group whose shapes lie on one line places each of them where the turn puts it, and a shape of its own geometry whose size can't be read is left out and said so.
-Fixed: Canvas and Files: a curved arrow to the gap between two labelled atoms in a ChemDraw file with a tiny bond length no longer hangs the program.
+Fixed: Canvas and Files: a curved arrow to the gap between two labeled atoms in a ChemDraw file with a tiny bond length no longer hangs the program.

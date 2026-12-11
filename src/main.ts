@@ -15084,6 +15084,8 @@ function setSplitSide(drawing: boolean): void {
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
   else setHint(ws.active.mode === 'sheet' ? SHEET_HINT : DOC_HINT);
+  // (a figure's picture that loaded while the canvas beside the document had the keys: the document laid out again)
+  if (!drawing && docActive() && docMode?.figuresStale()) docMode.fontsChanged();
 }
 
 /** Show a tab (its tab clicked): a canvas live beside a document or sheet gets the keys there instead of showing alone. */

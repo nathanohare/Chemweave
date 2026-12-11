@@ -541,11 +541,13 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     // chart keeps its levels and saves them, only their text left out; and counted only when kept)
     if (outer?.length) {
       d.levels = outer.map((f, li) => {
-        if (li >= room) return cats.map(() => '');
+        // (kept as an empty level, which draws and saves as a level with no labels: not a blank for each
+        // category, which over many levels of a tall block would take the memory the budget keeps)
+        if (li >= room) return [];
         const v = levelLabels(wb, f, home, chart.showHidden, leaveOut);
         const row = cats.map((_, j) => v[j] ?? '');
         const n = row.reduce((t, x) => t + x.length, 0);
-        if (chars + n > MAX_LEVEL_CHARS) return cats.map(() => '');
+        if (chars + n > MAX_LEVEL_CHARS) return [];
         chars += n;
         return row;
       });

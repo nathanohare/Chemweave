@@ -62,7 +62,7 @@ function presetPath(geom: Element, prst: string, w: number, h: number): WordPath
 
 /** A number of a custom geometry's point (a guide's name, not worked out here, is null). */
 function num(v: string | null): number | null {
-  if (v === null || !/^-?\d+(\.\d+)?$/.test(v.trim())) return null;
+  if (v === null || !/^[+-]?\d+(\.\d+)?$/.test(v.trim())) return null;
   // (a number too big to be a number, hundreds of digits in a damaged or hostile file, is not read either)
   const n = Number(v);
   return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : null;
