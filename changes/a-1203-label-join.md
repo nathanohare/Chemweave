@@ -1,0 +1,2 @@
+Fixed: Labels written with brackets or a repeated count, such as (CH2)2NH2 or CH2CF3: a bond drawn to a later atom of the label, such as the N, now joins that atom in saved files and Contract Label, instead of the label's first atom.
+Fixed: Expand Label on a label with one bond drawn to a later atom of it, such as CH3CH2 joined at its CH2, now joins the bond to that atom instead of the label's first atom.

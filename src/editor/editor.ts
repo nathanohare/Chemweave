@@ -25,7 +25,7 @@ import { TEMPLATES, Template, Placement, templateById, templatePoints, placePoin
 import { fusions3d } from '../chem/fuse3d';
 import { labelAlignPatch, type LabelAlign } from '../chem/label-align';
 import { bondHapto, haptoEnd, haptoLook, haptoTarget, haptoText, ringAround, splitHapto } from '../chem/hapto';
-import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, labelSmiles, ligandTemplateFor } from '../chem/expand';
+import { expandInPlace, expandLigand, expandWithMolblock, freeLigandFor, inPlaceSmiles, ligandTemplateFor, oneBondSmiles } from '../chem/expand';
 import { styleFromFace, plainText } from '../richtext';
 import * as rt from '../richtext';
 import { applyFormat, formatWhole, type TextFormat } from '../text/format';
@@ -2940,7 +2940,7 @@ export class Editor {
       if (!a?.label) continue;
       const deg = doc.degree(id);
       if (ligandTemplateFor(doc, a) || (!deg && nameStandsForGroup(a) && freeLigandFor(a.label))) out.push({ id, template: true, smiles: null });
-      else if (deg <= 1) out.push({ id, template: false, smiles: labelSmiles(a, deg) });
+      else if (deg <= 1) out.push({ id, template: false, smiles: oneBondSmiles(doc, a) });
       else { const smiles = inPlaceSmiles(doc, a); if (smiles) out.push({ id, template: false, smiles }); }
     }
     return out;

@@ -105,6 +105,35 @@ export function labelSmiles(a: Atom, ext: number): string | null {
   return g && g.atoms.length && !g.atoms.some((x) => x.dummy) ? miniSmiles(g) : null;
 }
 
+/**
+ * The SMILES Expand Label draws a label with one bond (or none) out from: labelSmiles, except that a
+ * label whose bond meets another of its characters (ChemDraw's BeginAttach or EndAttach: Cl on the N
+ * of CH2NH2, as the molfile writer joins it) is written from that atom, so the bond goes to it. A
+ * label kept with its own group that is the label as written can't be turned round here, so null:
+ * left as it is rather than drawn joined at the wrong atom.
+ */
+export function oneBondSmiles(doc: Doc, a: Atom): string | null {
+  const deg = doc.degree(a.id);
+  const smi = labelSmiles(a, deg);
+  if (!smi || deg !== 1 || !a.label) return smi;
+  const b = doc.bonds.get((doc.adj.get(a.id) ?? [])[0]);
+  const at = !b ? undefined : b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
+  if (!at) return smi;
+  const own = valenceOfBonds([b!].filter((x) => !outsideValence(x)).map((x) => x.order));
+  // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
+  const g = atomLabelGraph(a, own);
+  if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return smi;
+  const k = labelAtomAt(a.label, own, at);
+  if (k === null || k === 0) return smi;
+  if (a.group) return null;
+  const lg = labelGraph(a.label, deg);
+  if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
+  // (the label's graph with atom k first, so its SMILES starts there)
+  const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
+  const atoms = lg.atoms.map((_, i) => ({ ...lg.atoms[swap(i)] }));
+  return miniSmiles({ atoms, bonds: lg.bonds.map((x) => ({ ...x, a: swap(x.a), b: swap(x.b) })) });
+}
+
 /** The elements whose atoms inside a label get the hydrogens their valence asks for (miniSmiles): B, C, N, O, F, Si, P, S, Cl, Br, I. */
 const FILLED = new Set([5, 6, 7, 8, 9, 14, 15, 16, 17, 35, 53]);
 

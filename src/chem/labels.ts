@@ -2218,33 +2218,69 @@ export function labelGraphWithMass(label: string, mass: number, ext = 1): MiniGr
  * Which atom of the label's graph (labelGraph(label, ext)) character `at` of the label stands for:
  * the C of the second CH2 in CH2CH2 for a bond that meets that character (ChemDraw's BeginAttach and
  * EndAttach). A hydrogen's character is its atom's (the one before it, or after it for a leading H).
- * Only for a label read as written, one element token for each atom (CH2CH2, CH=CHCH3, OCH2O);
- * null for anything else (abbreviations, bracketed groups, a label read backwards), where the
- * caller keeps the label's first atom.
+ * Only for a label read as written: its element tokens, a count written out as that many atoms
+ * (CF3's three F) and a bracketed run as that many copies ((CH2)2NH2, CH(CH3)2), give the graph's
+ * atoms in order, each with the hydrogens written after it (the N of (CH2)2NH2, a CF3's first F).
+ * Null for a character in a repeated run (which copy of (CH2)3 it means can't be told) and for
+ * anything else (abbreviations, rings such as C6H5, a label read backwards), where the caller
+ * keeps the label's first atom.
  */
 export function labelAtomAt(label: string, ext: number, at: number): number | null {
   if (!Number.isInteger(at) || at < 0 || at >= label.length || NICKNAMES[label] || isGenericLabel(label)) return null;
   const toks = tokenize(label);
-  if (toks.some((t) => t.kind !== 'el' && !(t.kind === 'other' && t.text in BOND_SIGNS))) return null;
-  const heavy: { tok: Token; h: number }[] = [];
+  // the atoms the text spells out, in order (element and hydrogens), and the atom each token is
+  type Spelled = { z: number; h: number };
+  const atomOf = new Map<Token, Spelled>();
+  const AMBIGUOUS: Spelled = { z: -1, h: 0 };
+  const runs: Spelled[][] = [[]];
+  // (the tokens of each run: those in a run repeated, (CH2)3, stand for no one copy, so for none)
+  const runToks: Token[][] = [[]];
+  let leadingH = 0;
   for (const t of toks) {
-    if (t.kind !== 'el') continue;
-    if (t.text === 'H') { if (heavy.length) heavy[heavy.length - 1].h += t.count; continue; }
-    if (t.count !== 1) return null;
-    heavy.push({ tok: t, h: 0 });
+    const run = runs[runs.length - 1];
+    if (t.kind === 'other') {
+      if (t.text in BOND_SIGNS) continue;
+      if (t.text === '(') { runs.push([]); runToks.push([]); continue; }
+      if (t.text !== ')' || runs.length < 2 || t.charge) return null;
+      const inner = runs.pop()!;
+      const innerToks = runToks.pop()!;
+      if (!inner.length) return null;
+      runToks[runToks.length - 1].push(...innerToks);
+      if (t.count > 1) for (const it of innerToks) atomOf.set(it, AMBIGUOUS);
+      const outer = runs[runs.length - 1];
+      outer.push(...inner);
+      for (let c = 1; c < t.count; c++) outer.push(...inner.map((x) => ({ ...x })));
+      continue;
+    }
+    if (t.kind !== 'el') return null;
+    const z = elementNumber(t.text);
+    if (z === undefined) return null;
+    runToks[runToks.length - 1].push(t);
+    if (t.text === 'H') {
+      // (on the heavy atom written last in its run; a leading H, HN or HO, on the first atom)
+      const owner = run[run.length - 1];
+      if (owner) { owner.h += t.count; atomOf.set(t, owner); } else if (runs.length === 1) leadingH += t.count;
+      else return null;
+      continue;
+    }
+    const made: Spelled[] = Array.from({ length: Math.max(1, t.count) }, (_, c) => ({ z, h: c === 0 && leadingH && !runs[0].length ? leadingH : 0 }));
+    if (made[0].h) leadingH = 0;
+    run.push(...made);
+    atomOf.set(t, made[0]);
   }
+  if (runs.length !== 1 || leadingH) return null;
+  const spelled = runs[0];
+  for (const t of toks) if (t.kind === 'el' && t.text === 'H' && !atomOf.has(t)) atomOf.set(t, spelled[0]);
   const g = labelGraph(label, ext);
-  if (!g || g.atoms.length !== heavy.length || heavy.length < 2) return null;
-  // (read as written: each atom the element and hydrogens of its token, in order)
-  if (g.atoms.some((a, k) => a.z !== elementNumber(heavy[k].tok.text) || (a.hCount ?? 0) !== heavy[k].h)) return null;
+  if (!g || g.atoms.length !== spelled.length || spelled.length < 2) return null;
+  // (read as written: each atom the element and hydrogens of its place in the text)
+  if (g.atoms.some((a, k) => a.z !== spelled[k].z || (a.hCount ?? 0) !== spelled[k].h)) return null;
   let hit = -1;
   for (let k = 0; k < toks.length; k++) if ((toks[k].at ?? 0) <= at) hit = k;
-  if (hit < 0) return null;
-  const t = toks[hit];
-  if (t.kind !== 'el') return null;
-  if (t.text !== 'H') return heavy.findIndex((x) => x.tok === t);
-  const before = heavy.filter((x) => (x.tok.at ?? 0) < (t.at ?? 0)).length;
-  return before ? before - 1 : 0;
+  if (hit < 0 || toks[hit].kind !== 'el') return null;
+  const target = atomOf.get(toks[hit]);
+  const k = target ? spelled.indexOf(target) : -1;
+  return k >= 0 ? k : null;
 }
 
 const groupGraphs = new Map<string, MiniGraph>();
