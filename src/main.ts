@@ -46,6 +46,7 @@ import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenu
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
+import { withCompoundParts } from './editor/compound-parts';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
@@ -112,8 +113,8 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
-  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats } from './io/clipboard';
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+  nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
 import { writeCdxml } from './io/cdxml-write';
@@ -122,7 +123,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -130,7 +131,7 @@ import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
 import { AutoSaveClock } from './keep/autosave';
-import { sameStamp, holderText } from './keep/shared';
+import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
 import { NEW_ITEMS } from './ui/new-items';
 import { Deck, shownSlides, LayoutId, WIDE, STANDARD, Image as SlideImage, sizeName, SlideSize, slideBackground, slideColours, type SlideSource, contentArea, deckLayouts, type SizeFit, isBuiltinLayout, hasItems, refsBoxRect, placeholderRect, textStyles, frameFields, isEmptyText } from './deck/deck';
@@ -257,7 +258,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -355,7 +356,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToKeep, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -405,7 +406,7 @@ import { addRecent as addRecentSymbol } from './text/symbols';
 import type { CellBlock } from './sheet/workbook';
 import { DEFAULT_AI, type AiPrefs } from './ai/link';
 import type { AssistantAction, AssistantMode, SendItem } from './ai/assistant';
-import { cappedText, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assistant';
+import { cappedText, proposalLeftOut, proposalTarget, readsDrawing, TEXT_CAP } from './ai/assistant';
 import type { AssistantBar } from './ui/assistant-bar';
 import { aiSettingsDialog } from './ui/ai-settings';
 import { freeSpace } from './editor/free-space';
@@ -937,6 +938,9 @@ function pasteOptions(r: DOMRect, mode: 'drawing' | 'slides' | 'design' = 'drawi
 }
 /** Keep Text Only: the clipboard's words as a text box, never a structure or picture (PowerPoint's and Word's paste option). */
 async function pasteTextOnly(): Promise<void> {
+  // (after a drawing copied here that the browser would not put on the clipboard, that drawing is what Paste means:
+  // the older text still on the clipboard is not pasted in its place)
+  if (refusedCopyDrawing()) { flash('There is no text to paste: the drawing copied last has none.'); return; }
   let text = '';
   try { text = await readClipboardText(); } catch (err) { flash('Could not read the clipboard: ' + String(err)); return; }
   if (!text.trim()) { flash('There is no text on the clipboard to paste.'); return; }
@@ -1481,7 +1485,9 @@ async function cut(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.cut); return; }
   // what is copied is what is deleted, even when the selection, slide or tab changes while the copy
   // is made (review F304)
-  const s = editor.sel;
+  // (with every part of a compound object in it, a diagram's structures and their linked text
+  // too: what Delete takes, so nothing is deleted that wasn't copied; coordinators #796, from #350)
+  const s = withCompoundParts(doc, editor.sel);
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
@@ -1502,7 +1508,7 @@ async function cut(): Promise<void> {
   if (here.left()) return;
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
   editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
-  editor.deleteSelection();
+  editor.deleteSelection(true);
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
 
@@ -1574,7 +1580,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 
 /** A structure pasted into a Smart Scheme's dashed species box: a drawing, a SMILES string or a molfile. */
 async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
-  let drawing: Doc | null = null;
+  let drawing: Doc | null = null, leftOutNote = '';
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { fitPasted(got.doc, doc.style); drawing = got.doc; }
   else if (got.kind === 'text') {
     const here = sameDrawing('The structure');
@@ -1588,6 +1594,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
     if (here.left() || told) return;
     const c = mb ? molContents(mb) : null;
     if (c) drawing = structureDoc(c, doc.style);
+    if (c) leftOutNote = cxLeftOutNote(got.text);
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
   const here = sameDrawing('The structure');
@@ -1595,6 +1602,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
   const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
   if (pick === 'cancel' || here.left()) return;
   editor.fillSpeciesBox(holder, drawing, pick === 'keep');
+  if (leftOutNote) flash(leftOutNote, 9000);
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
@@ -1949,6 +1957,8 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     if (p.kind === 'text') {
       const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
       const c = mb ? molContents(mb, [], style()) : null;
+      const note = c ? cxLeftOutNote(p.text) : '';
+      if (note) flash(note, 9000);
       if (c) return c;
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
@@ -2628,7 +2638,9 @@ setLinkHost({
     // drawings, documents, slides, sheets and workspaces open in a tab here
     if (!/\.(cdxml|cdx|cds|mol|rxn|mrv|ket|cml|docx|pptx|xlsx|xlsm|xls|ods|csv|tsv|sdf|sd)$/i.test(path) && !path.toLowerCase().endsWith(`.${WORKSPACE.extension}`)) return false;
     if (!isTauri()) return false;
-    await openRecent(path);
+    // (a workspace opened from a link asks before reading the files it lists on another computer)
+    ws.fromLink++;
+    try { await openRecent(path); } finally { ws.fromLink--; }
     return true;
   },
   folder: () => (ws.active.ref.kind === 'path' ? folderOf(ws.active.ref.path) : null),
@@ -4229,7 +4241,8 @@ async function applyAssistantAction(a: AssistantAction): Promise<string> {
   }
   selectNewAtoms(ids);
   await keepPasteInside();
-  return old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.';
+  // (a CXSMILES's polymer brackets and the like are not drawn: said, as pasting one says)
+  return (old.length ? 'Replaced the selected structure.' : a.replace ? 'Drew the structure as a new one (nothing was selected to replace).' : 'Drew the structure.') + proposalLeftOut(a.smiles);
 }
 
 
@@ -4375,7 +4388,7 @@ const liveHost: LiveHost = {
     // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
     const busy = windowBusy(liveWindowState());
     if (busy) throw new Error(busy);
-    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who);
+    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who, () => windowBusy(liveWindowState()));
     if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);
     return done;
   },
@@ -5429,7 +5442,8 @@ const nameDialog = new NameDialog(async (name, closed) => {
   // a SMILES string (or molfile) is drawn as it is; anything else is read as a name
   const here = sameDrawing('The structure');
   const mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
-  const got = mb ? { mb, attach: [], warnings: [] } : await nameToMolfile(name);
+  const note = mb ? cxLeftOutNote(name) : '';
+  const got = mb ? { mb, attach: [], warnings: note ? [note] : [] } : await nameToMolfile(name);
   // (and not when the window was cancelled while the name was being read)
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
@@ -6031,8 +6045,10 @@ const docRead: DocxReadDeps = {
 const ws: Workspace = new Workspace(doc, {
   remember: (path) => rememberFile(path),
   si: {
-    // (a web project open read-only has nothing to save: a write it refused still counts as a change)
-    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly); },
+    // (a web project open read-only has nothing to save: a write it refused still counts as a change; one made
+    // read-only while open because it couldn't be read again, stopSaving, still has the changes made before)
+    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly && !t.si!.stoppedSaving); },
+    changes: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return st ? st.counter.changes : 0; },
     save: (t, how) => saveSiFile(t, how),
     saveAs: (t) => saveSiFileAs(t),
     open: async (path) => { await openSiProject(false, path); },
@@ -6068,8 +6084,12 @@ const ws: Workspace = new Workspace(doc, {
   besideKeys: () => setSplitSide(true),
   // every way of closing a tab (×, middle-click, Delete, Ctrl+W) finishes a figure or cell structure first
   closing: () => finishTab(),
+  typingHeld: (t) => t.mode === 'sheet' && t === ws.active && !!(sheetMode as SheetMode | undefined)?.typingHeld(),
   // (the drawing beside a document or sheet goes out of the editor: a freeform or pen letters still being drawn end in it)
-  paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); },
+  paneLeave: () => { editor.sketcher.flush(); editor.finishUnfinished(); editor.closeCaption(); },
+  // (a canvas beside a document or sheet reloaded from disk: at the zoom and scroll it had there)
+  paneEntered: (p) => { p.view ??= { ...renderer.view }; editor.setKeyHot(null); editor.lastEdited = null; editor.cropping = null; paneEntered(); },
+  drawingStructure: () => !!cellEdit,
   changed: () => { renderTabs(); updateTitle(); layoutSplit(); tickAutoSave(); },
   flash,
   pptx: pptxOptions(),
@@ -6237,6 +6257,8 @@ function finishTab(): void {
   }
   finishCellStructure(true);
   finishTyping();
+  // a cell or formula bar value still being typed in a sheet goes into its cell, so the tab reads unsaved
+  if (ws.active.mode === 'sheet') (sheetMode as SheetMode | undefined)?.commitTyping();
 }
 
 /** Set the window up for a tab that has just come to the front. */
@@ -10052,6 +10074,7 @@ async function batchConvert(): Promise<void> {
     failed += got.failed;
     flatFailed += got.flatFailed;
     leftOut += got.leftOut;
+    if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
     addQueryCounts(query, got.query);
     for (const it of got.items) {
       if (format === 'smi') {
@@ -10634,7 +10657,7 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
   const flatNotes: string[] = [];
   if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNotes.push(flattenNote(1)); }
-  if (mb) got = { mb, attach: [], warnings: flatNotes };
+  if (mb) { const note = cxLeftOutNote(text); got = { mb, attach: [], warnings: note ? [...flatNotes, note] : flatNotes }; }
   else if (smilesOnly) return { error: `"${t}" isn't SMILES.` };
   else {
     const named = await nameToMolfile(t);
@@ -10684,6 +10707,9 @@ function cdxmlOnClipboard(text: string): Doc | null {
 async function readCells(e: ClipboardEvent | null, markNeeded = false): Promise<ClipboardCells> {
   const dec = (b: Uint8Array) => new TextDecoder().decode(b).replace(/\0+$/, '');
   const drawingOf = (d: Doc): Contents => { fitPasted(d, sheetStyle()); return d.contents(); };
+  // (a drawing copied here that the browser would not put on the clipboard: it, not the older cells or text the clipboard still holds)
+  const refused = refusedCopyDrawing();
+  if (refused) return { drawing: drawingOf(refused), foreign: true };
   if (nativeClipboard) {
     const t = await nativeFirst(['CF_UNICODETEXT']);
     const text = t ? dec(t[1]) : undefined;
@@ -11010,7 +11036,7 @@ window.addEventListener('keydown', (e) => {
   if (askingDiscard) return;
   askingDiscard = true;
   const e0 = cellEdit;
-  void ask('Discard Changes?', [], { ok: 'Discard', note: 'Esc cancels the structure: what was drawn since it opened will be lost. Done keeps it.' }).then((ok) => {
+  void ask('Discard Changes?', [], { ok: 'Discard', note: 'Esc cancels the structure: what was drawn since it opened will be lost. Apply keeps it.' }).then((ok) => {
     askingDiscard = false;
     if (cellEdit !== e0) return;
     if (ok) finishCellStructure(false);
@@ -11044,11 +11070,16 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   'select-all': () => sheetMode.selectAll(),
   'copy-smiles': async () => {
     if (!chem.ready) { flash(engineDownText('')); return; }
-    const smiles = await sheetMode.copySmiles();
+    // (and, when some structures were refused and others copied, how many were left out and why)
+    let left = '';
+    const smiles = await sheetMode.copySmiles((note) => { left = note; });
     // (copySmiles has said why when there is nothing to copy: no structure in the cells, or why one was refused)
     if (!smiles) return;
     const n = smiles.split('\n').length;
-    await copyText(smiles, n > 1 ? `Copied ${n} SMILES, one per line.` : 'Copied SMILES: ' + smiles);
+    const done = n > 1 ? `Copied ${n} SMILES, one per line.` : `Copied SMILES: ${smiles}`;
+    // (shown as long as the message for none copied, as some structures were left out)
+    if (left) await copyTextSaying(smiles, `${done}${n > 1 ? '' : '.'} ${left}`, (msg) => flash(msg, 10000));
+    else await copyText(smiles, done);
   },
   'paste-smiles': async () => {
     let text = '';
@@ -11129,7 +11160,9 @@ function loadDocMode(): Promise<DocumentMode> {
       copiedOther: () => forgetCopy(),
       lastCopyStamp: () => lastCopyStamp(),
       copyPicture: (src, crop, turn, shown, sized) => copyImage(src, crop, turn, shown, sized),
+      pastedThumb: (bytes, mime) => pastedPictureThumb(bytes, mime),
       readPaste: (e) => readDocPaste(e),
+      copyRefused: copyWasRefused,
       toStructure: (text, style) => textToStructure(text, style),
       pickPicture: () => pickPicture(),
       structureReader: {
@@ -11239,7 +11272,8 @@ function loadSiMode(): Promise<SiMode> {
         const m = structureMolfile(c, siStyleNow());
         if (!m.molblock) return m;
         const d = structureDoc(c, siStyleNow());
-        return { molblock: molfileToKeep(d, [...d.atoms.keys()]) };
+        // (its text boxes too: a counterion typed as text, BF4−, is part of the compound)
+        return { molblock: drawingMolfileToKeep(d) };
       },
       pictureOf: (mol) => {
         const d = keptMolfileDoc(mol, siStyleNow());
@@ -11523,6 +11557,11 @@ interface SiFileState {
   discarded: boolean;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
+  /**
+   * Recovered with no stamp of the file it saves to (the copy was set aside before one was taken):
+   * the file may have changed since, so the first save asks, as for a file changed elsewhere.
+   */
+  stampUnknown?: boolean;
   /** A note of unsaved changes that could not be written, tried again after `ms` (noteSiSource). */
   noteRetry?: { ms: number; timer: number | null };
   /** Its tab (or the window) closed: nothing more is tried for it on a timer. */
@@ -11601,13 +11640,16 @@ const SI_NOTE_RETRY_MS = 2000, SI_NOTE_RETRY_MOST_MS = 60000;
  * changes not in any file yet (a converted folder, a recovered copy, a zip that isn't a project file).
  */
 async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?: string; unsaved?: boolean; readOnly?: boolean; stamp?: FileStamp | null; suggest?: string; recovered?: boolean } = {}): Promise<SiProjectT | null> {
-  const [{ SiProject, SiProjectError }, { DiskFolder }, { ChangeCounter }, { setSnapshotFolder }] = await Promise.all([import('./si/project'), import('./si/folder'), import('./si/packed'), import('./si/snapshot-docx')]);
+  const [{ SiProject, SiProjectError }, { DiskFolder }, { ChangeCounter, renamedNote }, { setSnapshotFolder }] = await Promise.all([import('./si/project'), import('./si/folder'), import('./si/packed'), import('./si/snapshot-docx')]);
   const counter = new ChangeCounter(new DiskFolder(w.root, siCall));
   let project: SiProjectT;
   try {
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
+    // (files Windows can't make under their own names were kept under another, and saving keeps them
+    // so: a problem shown on the project's page, which stays, not a passing message)
+    if (w.renamed?.length) project.warnings.push(renamedNote(w.renamed));
     if (!project.readOnly) {
       const me = await invoke<{ user: string; host: string }>('who_am_i').catch(() => ({ user: '', host: '' }));
       await project.acquireLock(me.user || 'Chemweave', me.host);
@@ -11626,7 +11668,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     await (await siFiles()).discard(w).catch(() => {});
     return null;
   }
-  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false };
+  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(opts.recovered && file && !opts.stamp) };
   // what opening changed (the Spectra section added) is part of what the file holds, unless it has unsaved changes already
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
@@ -11828,13 +11870,15 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && !to) {
       const now = await stampOf({ kind: 'path', path: file });
-      if (st.stamp && now && !sameStamp(st.stamp, now)) {
+      // (a recovered project with no stamp of its file: it may have changed since, so asked once, as for a change seen)
+      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now), unknown = seen === 'unknown';
+      if (seen) {
         if (how === 'autosaved') {
-          if (!st.autoPaused) flash(`${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since these changes were recovered, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
           st.autoPaused = true;
           return false;
         }
-        const pick = await askChoice('SI Project Changed Elsewhere', `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since these changes were recovered. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
           { value: 'copy', label: 'Save As…', primary: true },
           { value: 'replace', label: 'Replace It' },
           { value: 'cancel', label: 'Cancel' },
@@ -11854,6 +11898,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
       return false;
     }
     st.autoPaused = false;
+    st.stampUnknown = false;
     st.stamp = await stampOf({ kind: 'path', path: file });
     st.counter.saved = changes;
     st.notedDirty = st.counter.dirty;
@@ -11963,7 +12008,11 @@ async function saveSiFileAs(tab: Tab): Promise<boolean> {
 // delay), and at least every few minutes while they keep coming
 const siAutoClock = new AutoSaveClock();
 setInterval(() => {
-  const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)));
+  // (not while the Save Changes question is open, the system's own dialog on the desktop: a save
+  // now would keep the changes the person may be about to answer Don't Save for)
+  if (saveQuestionOpen()) return;
+  // (nor a project whose changes Don't Save threw away)
+  const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)) && !(siFileStates.get(t.si) ?? siWebStates.get(t.si))?.discarded);
   if (!tabs.length) return;
   const due = siAutoClock.due(tabs.map((t) => {
     const st = siFileStates.get(t.si!) ?? siWebStates.get(t.si!)!;
@@ -12296,7 +12345,8 @@ async function heldRecoveries(): Promise<Set<string>> {
 const siWebCopyClock = new AutoSaveClock();
 if (!isTauri()) setInterval(() => {
   if (keepPrefs.recoveryMinutes <= 0) return;
-  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && !t.si.readOnly);
+  // (and one made read-only while open, stopSaving: its recovery copy kept up to date, to be offered back)
+  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && (!t.si.readOnly || t.si.stoppedSaving));
   if (!tabs.length) return;
   const due = siWebCopyClock.due(tabs.map((t) => {
     const st = siWebStates.get(t.si!)!;
@@ -12313,6 +12363,8 @@ async function copySiWeb(t: Tab): Promise<void> {
   const p = t.si;
   const st = p ? siWebStates.get(p) : undefined;
   if (!p || !st || !st.counter.dirty || st.copied === st.counter.changes) return;
+  // (not while the question to save changes is open, nor for a project Don't Save was answered for: no copy of changes thrown away)
+  if (saveQuestionOpen() || st.discarded) return;
   const changes = st.counter.changes;
   const key = `si-recovery/${st.recoveryId}`;
   try {
@@ -12691,12 +12743,12 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     if (pending) { st.notedDirty = true; await noteSiSource(si, st, true); stopNoteRetry(st); }
   }
   if (web) await siSavesDone(web);
-  if (!si.readOnly && si.lock && (await si.lockStillOurs().catch(() => false))) {
+  if ((!si.readOnly || si.stoppedSaving) && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});
     await si.release().catch(() => {});
   }
   // (its recovery copy goes with it unless it holds changes the person didn't choose to drop: offered back at the next start)
-  if (web && (!web.counter.dirty || web.discarded || si.readOnly)) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
+  if (web && (!web.counter.dirty || web.discarded || (si.readOnly && !si.stoppedSaving))) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
   siWebStates.delete(si);
   // a project file's working copy goes, unless it holds changes the person didn't choose to drop (offered back at the next start)
   if (st && (!st.counter.dirty || st.discarded)) {
@@ -12775,6 +12827,9 @@ async function readDocPaste(e: ClipboardEvent | null): Promise<DocPaste> {
   // (the last drawing copied here, read back: which copy it is, so a figure cut here comes back whole)
   const drawingOf = (d: Doc): Contents => { fitPasted(d, docStyle()); return d.contents(); };
   const drawn = (d: Doc): DocPaste => { const own = ownCopyStamp(d); return { drawing: drawingOf(d), ...(own ? { own } : {}) }; };
+  // (a drawing copied here that the browser would not put on the clipboard: it, not the older content the clipboard still holds)
+  const refused = refusedCopyDrawing();
+  if (refused) return drawn(refused);
   if (nativeClipboard) {
     const got = await nativeClipboardDrawing();
     if (got) return drawn(got);
@@ -15510,8 +15565,9 @@ const restartHooks: RestartHooks = {
     return p ? siTabOf(p) ?? null : null;
   },
   // (an SI project's AutoSave is held off by its own state)
-  paused: (t) => keeper.isPaused(t) || !!(t.si && siFileStates.get(t.si)?.autoPaused),
-  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
+  // (a project open from the browser's files as well as the desktop's)
+  paused: (t) => keeper.isPaused(t) || !!(t.si && (siFileStates.get(t.si) ?? siWebStates.get(t.si))?.autoPaused),
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
   adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),
@@ -17034,7 +17090,7 @@ if (isTauri()) {
       void invoke('quit_cancelled').catch(() => {});
     }
     // closing normally: the recovery copies and lock files aren't needed
-    else {
+    else try {
       // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
       await flushSettings().catch(() => {});
       await keeper.end();
@@ -17043,6 +17099,11 @@ if (isTauri()) {
       // (none of a project whose changes Don't Save threw away)
       await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
       await releaseSiProjects();
+    } catch (err) {
+      // (the window stays after all: AutoSave goes on, and a project Don't Save was answered for counts its changes again)
+      ws.cancelClose();
+      for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
+      throw err;
     }
   }).catch(() => {});
 } else {

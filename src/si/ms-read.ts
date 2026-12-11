@@ -19,9 +19,10 @@ import { zipEntryBytes } from '../io/ooxml';
 import { parseNoDoctype, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
+import { shownPage, type PdfPiece } from '../io/pdf-shown-page';
 
 /** Raised whenever reading changes, so that what an older version read (manuscript/check.json) is read again. */
-export const READER_VERSION = 4;
+export const READER_VERSION = 5;
 
 /** Called with a message; return false to stop. */
 export type Progress = ((message: string) => boolean | void) | null;
@@ -156,7 +157,6 @@ export function dehyphenate(textIn: string): string {
 
 // ---------------------------------------------------------------- PDF
 
-interface PdfPiece { str: string; transform: number[]; width: number; fontName?: string; hasEOL?: boolean }
 
 /** A character's width in em, roughly. */
 function charWidth(ch: string): number {
@@ -165,6 +165,9 @@ function charWidth(ch: string): number {
   if (isUpper(ch)) return 0.65;
   return 0.5;
 }
+
+// (shownPage is shared with the HRMS report reader, render/pdf-page.ts pdfText)
+export { shownPage } from '../io/pdf-shown-page';
 
 /**
  * A page's text pieces with their boxes (y down), in frames: the upright text first, then text
@@ -249,8 +252,9 @@ export async function readPdf(name: string, bytes: Uint8Array, progress: Progres
         // (the fonts' own names, to tell bold IDs, come with the page's drawing operations)
         try { await page.getOperatorList(); } catch { /* names unknown: no bold */ }
         const fontOf = (id: string): string => { try { return String(page.commonObjs.get(id)?.name ?? ''); } catch { return ''; } };
-        const items = (content.items as PdfPiece[]).filter((i) => 'str' in i);
-        ({ frames, plain, slanted } = pdfSpans(items, page.view[3], fontOf));
+        // (a turned page, often a landscape table, placed as it is shown: else its lines come out scrambled)
+        const shown = shownPage(page, (content.items as PdfPiece[]).filter((i) => 'str' in i));
+        ({ frames, plain, slanted } = pdfSpans(shown.items, shown.top, fontOf));
         page.cleanup();
       } catch (e) {
         if (e instanceof Stopped) throw e;

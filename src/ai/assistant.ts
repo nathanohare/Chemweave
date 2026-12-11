@@ -14,7 +14,7 @@
 import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
-import { cxSmiles } from '../chem/reaction-io';
+import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
 export interface SendItem {
@@ -229,4 +229,14 @@ export function logRequest(e: LogEntry): void {
 
 export function clearRequestLog(): void {
   try { storage()?.removeItem(LOG_KEY); } catch { /* nothing kept */ }
+}
+
+/**
+ * What a proposed structure's CXSMILES has that the drawing leaves out (polymer brackets and other
+ * S-groups, link nodes ...), as a sentence to add after "Drew the structure.", as pasting one says;
+ * empty when nothing is left out.
+ */
+export function proposalLeftOut(smiles: string): string {
+  const note = cxLeftOutNote(smiles);
+  return note ? ' ' + note : '';
 }

@@ -2256,24 +2256,112 @@ export function atomLabelGraph(a: { label?: string | null; group?: string }, ext
 }
 
 /**
- * A group as text that doesn't depend on how it was written: the ring bonds are made alternating
- * (so an aromatic spelling and a Kekulé one agree, fused rings included), and each atom counts its
- * hydrogens as written ([CH2]) or as its bonds leave them (a plain C), so the same group written
- * either way agrees. The atom that joins the structure is first.
+ * A group's atoms and bonds, read the same however it was written: the ring bonds made alternating
+ * (so an aromatic spelling and a Kekulé one agree, fused rings included), and each atom described
+ * by its element, charge, isotope, hydrogens (as written, [CH2], or as its bonds leave them, a plain
+ * C), bonds and their sum. The atom that joins the structure (the first) has one more bond, to it.
  */
-function groupKey(g: MiniGraph): string {
-  const bonds = kekulize(g);
+function groupForm(g: MiniGraph): { kind: string[]; nb: { to: number; order: number; ring: boolean }[][] } {
+  const n = g.atoms.length;
+  // (made alternating with the joining atom's bond to the structure in place, as kekuleForms does,
+  // so a ring atom that joins the structure never takes a double bond it has no room for: the N of
+  // an N-pyrrolyl; where that leaves rings aromatic, as for a pyridine-type N that joins by its lone
+  // pair (bpy, phen), the group's own Kekulé structure, the one that leaves fewer)
+  const left = (bs: MiniBond[]) => bs.filter((b) => b.order === 1.5).length;
+  const joined = n ? kekulize({ atoms: [...g.atoms, { z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [...g.bonds, { a: 0, b: n, order: 1 }] }).slice(0, g.bonds.length) : [];
+  let bonds = joined;
+  if (left(joined)) { const own = kekulize(g); if (left(own) < left(joined)) bonds = own; }
   const deg = g.atoms.map(() => 0), sum = g.atoms.map(() => 0);
   for (const b of bonds) { deg[b.a]++; deg[b.b]++; sum[b.a] += b.order; sum[b.b] += b.order; }
-  const atom = (i: number) => {
-    const a = g.atoms[i];
-    // (the first atom has one more bond, to the structure it joins)
+  const kind = g.atoms.map((a, i) => {
     const h = a.hCount ?? implicitHydrogens(a.z, sum[i] + (i === 0 ? 1 : 0), a.charge);
-    return `${a.z}${a.dummy ? '*' : ''}${a.charge}h${h}i${a.iso ?? 0}d${deg[i]}v${sum[i]}`;
+    return `${i === 0 ? '^' : ''}${a.z}${a.dummy ? '*' : ''}${a.charge}h${h}i${a.iso ?? 0}d${deg[i]}v${sum[i]}`;
+  });
+  const nb: { to: number; order: number; ring: boolean }[][] = g.atoms.map(() => []);
+  // (a ring bond: a single or double one there may be either in another Kekulé form, so only the
+  // atoms' own bond sums tell them apart)
+  const inRing = ringBonds(n, bonds);
+  bonds.forEach((b, k) => {
+    if (b.a === b.b || b.a >= n || b.b >= n) return;
+    const ring = (b.order === 1 || b.order === 2 || b.order === 1.5) && inRing[k];
+    nb[b.a].push({ to: b.b, order: b.order, ring });
+    nb[b.b].push({ to: b.a, order: b.order, ring });
+  });
+  return { kind, nb };
+}
+
+/** The most rounds of refining atom classes (a long chain would take as many as it has atoms; the atom-by-atom match after them is exact all the same). */
+const SAME_GROUP_ROUNDS = 64;
+
+/**
+ * Whether two groups are the same structure, however either is written (groupForm): the same atoms
+ * joined the same way, the joining atom to the joining atom. So p-tolyl and m-tolyl, or 1,5- and
+ * 1,4-cyclooctadiene, are different groups although they have the same atoms and bonds.
+ */
+function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
+  const n = p.atoms.length;
+  if (n !== q.atoms.length || p.bonds.length !== q.bonds.length) return false;
+  if (!n) return true;
+  const P = groupForm(p), Q = groupForm(q);
+  const bondKey = (e: { order: number; ring: boolean }) => (e.ring && e.order !== 3 ? 'r' : String(e.order));
+  // each atom's class, refined by its neighbours' classes until it no longer splits (the same names in both groups)
+  const ids = new Map<string, number>();
+  const intern = (k: string) => { let v = ids.get(k); if (v === undefined) ids.set(k, v = ids.size); return v; };
+  let cp = P.kind.map(intern), cq = Q.kind.map(intern);
+  const count = (c: number[]) => new Set(c).size;
+  for (let round = 0; round < Math.min(n, SAME_GROUP_ROUNDS); round++) {
+    const next = (c: number[], f: typeof P) => c.map((x, i) => intern(`${x}:${f.nb[i].map((e) => `${bondKey(e)}${c[e.to]}`).sort().join(',')}`));
+    const np = next(cp, P), nq = next(cq, Q);
+    const settled = count(np) === count(cp) && count(nq) === count(cq);
+    cp = np; cq = nq;
+    if (settled) break;
+  }
+  const bag = (c: number[]) => [...c].sort((x, y) => x - y).join(',');
+  if (bag(cp) !== bag(cq)) return false;
+  // then atom by atom, from the joining atom outward, each to one of the same class
+  // (the joining atom's part first, then the other separate parts, largest first: a lone atom, with
+  // no bonds, always fits an unused atom of its class, so many alike ones come last, where they need
+  // no going back, and a part that doesn't match is found before them)
+  const part = new Array<number>(n).fill(-1);
+  const parts: number[][] = [];
+  for (let s0 = 0; s0 < n; s0++) {
+    if (part[s0] >= 0) continue;
+    const list = [s0];
+    part[s0] = parts.length;
+    for (let k = 0; k < list.length; k++) for (const e of P.nb[list[k]]) if (part[e.to] < 0) { part[e.to] = parts.length; list.push(e.to); }
+    parts.push(list);
+  }
+  const order = [parts[0], ...parts.slice(1).sort((x, y) => y.length - x.length)].flat();
+  const to = new Array<number>(n).fill(-1), used = new Array<boolean>(n).fill(false);
+  let steps = 0;
+  // (an atom with no neighbour placed, the first of each separate part, tries only the atoms of its class)
+  const byClass = new Map<number, number[]>();
+  cq.forEach((c, j) => { const l = byClass.get(c); if (l) l.push(j); else byClass.set(c, [j]); });
+  const fits = (i: number, j: number) => {
+    if (cp[i] !== cq[j] || used[j]) return false;
+    for (const e of P.nb[i]) {
+      if (to[e.to] < 0) continue;
+      const f = Q.nb[j].find((x) => x.to === to[e.to]);
+      if (!f || bondKey(f) !== bondKey(e)) return false;
+    }
+    return true;
   };
-  const atoms = g.atoms.map((_, i) => atom(i)).sort();
-  const edges = bonds.map((b) => [atom(b.a), atom(b.b)].sort().join('-')).sort();
-  return (g.atoms.length ? atom(0) : '') + '@' + atoms.join(',') + '|' + edges.join(',');
+  const place = (k: number): boolean => {
+    if (k === n) return true;
+    if (++steps > 200_000) return false;
+    const i = order[k];
+    // (an atom with a neighbour placed already goes to one of that neighbour's partner's neighbours)
+    const by = P.nb[i].find((e) => to[e.to] >= 0);
+    const tries = by ? [...new Set(Q.nb[to[by.to]].map((e) => e.to))] : byClass.get(cp[i]) ?? [];
+    for (const j of tries) {
+      if (!fits(i, j)) continue;
+      to[i] = j; used[j] = true;
+      if (place(k + 1)) return true;
+      to[i] = -1; used[j] = false;
+    }
+    return false;
+  };
+  return place(0);
 }
 
 /**
@@ -2286,14 +2374,23 @@ function groupKey(g: MiniGraph): string {
  */
 export function nameStandsForGroup(a: { label?: string | null; group?: string }): boolean {
   if (!a.group || !a.label) return true;
+  // (asked on every electron count and tip: worked out once for each name and group)
+  // (a nickname of the person's own, added or taken away, changes what a name stands for: nicknameVersion)
+  const key = `${nicknameVersion}\u0000${a.label}\u0000${a.group}`;
+  const was = standsFor.get(key);
+  if (was !== undefined) return was;
   const named = labelGraph(a.label);
   const kept = atomLabelGraph(a, 0);
-  if (!named || !kept) return !named;
-  return groupKey(named) === groupKey(kept);
+  const same = !named || !kept ? !named : sameGroup(named, kept);
+  if (standsFor.size > 500) standsFor.clear();
+  standsFor.set(key, same);
+  return same;
 }
+/** nameStandsForGroup's answers, by name and group. */
+const standsFor = new Map<string, boolean>();
 
 /** The elements that give a lone pair in the ligands counted here: N, O, P, S, As, Se, Sb, Te. */
-const DONOR_ELEMENTS = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
+export const DONOR_ELEMENTS: ReadonlySet<number> = new Set([7, 8, 15, 16, 33, 34, 51, 52]);
 
 /**
  * Whether a contracted label's group has the same donor atoms (the same elements, as many of each)

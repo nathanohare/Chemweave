@@ -159,7 +159,19 @@ export function orbitalParts(doc: Doc, id: number): Shape[] {
   const s = doc.shapes.get(id);
   if (!s?.orb) return [];
   if (s.grp === undefined) return [s];
-  return [...doc.shapes.values()].filter((x) => x.grp === s.grp && x.orb?.kind === s.orb!.kind);
+  // Orbitals grouped together (Group on two p orbitals) share a group and a kind: each one's parts
+  // were added in a row, numbered from 0, so a part numbered no higher than the one before starts
+  // the next orbital (coordinators #796, from #523).
+  const same = [...doc.shapes.values()].filter((x) => x.grp === s.grp && x.orb?.kind === s.orb!.kind).sort((a, b) => a.id - b.id);
+  const runs: Shape[][] = [];
+  for (const x of same) {
+    const run = runs[runs.length - 1];
+    // (a part with no number, from a damaged file, is an orbital of its own)
+    const n = x.orb!.part, last = run?.[run.length - 1].orb!.part;
+    if (run && Number.isFinite(n) && Number.isFinite(last) && n > last!) run.push(x);
+    else runs.push([x]);
+  }
+  return runs.find((r) => r.includes(s)) ?? [s];
 }
 
 /** The atom an orbital's parts are stuck to, if any. */

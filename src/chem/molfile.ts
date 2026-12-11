@@ -5,7 +5,7 @@
 import { attachCode } from './attach-codes';
 import { Doc, isMetalAtom, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, valenceOfBonds } from './elements';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, negativeChargeSite, valenceOfBonds } from './elements';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
@@ -673,6 +673,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const doubles = kekuleDoubles(doc, part, true, kekule);
     if (doubles) for (const bid of part) kekule.set(bid, doubles.has(bid) ? 2 : 1);
   }
+  // (pairs given to each metal so far, by the metal's id)
+  const took = new Map<number, number>();
   if (!files) for (const id of ids) {
     const a = doc.atoms.get(id)!;
     if (isMetalAtom(a) || charged.has(id)) continue;
@@ -687,7 +689,23 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     let own = 0;
     for (const bid of doc.adj.get(id) ?? []) { const b = doc.bonds.get(bid)!; if (!outsideValence(b) && !mb.includes(b)) own += b.order; }
     let keep = doc.valenceSum(id) - own - radicalElectrons(a);
-    for (const b of mb) { if (keep >= b.order) keep -= b.order; else dative.add(b.id); }
+    // (a bridging atom's bond to boron, aluminum and the like is the one it gives, written below as
+    // an ate complex, whichever order the bonds were drawn in: the Tebbe reagent's Cl keeps its
+    // ordinary bond to Ti, mirrored or not; coordinators #795, from #393)
+    // Among the rest: a double bond (Ti=O) before a single one; a metal that has already been given a
+    // pair by another bridge before one that hasn't, so the pairs spread over the metals (Al2Cl6:
+    // one bridging Cl gives to each Al, never both to one); then the lighter metal, so a chloride
+    // bridging Ti and Zr writes the same whichever was drawn first (a labelled metal, LnTi, by the
+    // metal its label starts with).
+    const other = (b: Bond) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!;
+    const metalZ = (m: ReturnType<typeof other>) => (m.label ? leadingMetal(m.label) ?? m.z : m.z);
+    const ate = (b: Bond) => ATE.has(other(b).z);
+    const given = (b: Bond) => took.get(other(b).id) ?? 0;
+    const order = [...mb].sort((x, y) => Number(ate(x)) - Number(ate(y)) || y.order - x.order || given(y) - given(x) || metalZ(other(x)) - metalZ(other(y)));
+    for (const b of order) {
+      if (keep >= b.order) keep -= b.order;
+      else { dative.add(b.id); took.set(other(b).id, given(b) + 1); }
+    }
   }
   // Boron, aluminum, gallium and indium take no dative bond past their three bonds in the
   // engine: a pair given to one (the chloride bridging to the aluminum of the Tebbe reagent) is

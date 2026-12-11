@@ -85,8 +85,11 @@ export function favoriteCellLook(look: FavoriteLook): { patch: CellStyle; border
     if (run.font) patch.font = run.font;
     if (run.size) patch.size = run.size;
   }
+  // (a shape's own color, with no text color, is its outline's: not the text's when the fill is that color too, or the text
+  // would vanish into it; a text color set by hand is kept)
   const color = run?.color ?? look.colour?.color;
-  if (color && /^#[0-9a-f]{6}$/i.test(color)) patch.color = color;
+  const hidden = !run?.color && !!patch.fill && color?.toLowerCase() === patch.fill.toLowerCase();
+  if (color && /^#[0-9a-f]{6}$/i.test(color) && !hidden) patch.color = color;
   const j = look.text?.justify;
   if (j === 'left' || j === 'center' || j === 'right') patch.align = j;
   let borders = savedCellBorders(look.cellBorders);
