@@ -4644,7 +4644,7 @@ const SAME_FLIPPED_H = new Set(['rect', 'roundRect', 'ellipse', 'triangle', 'dia
   'upArrow', 'downArrow', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcDatabase', 'fcConnector', 'fcMerge',
   'labRbf', 'labRbf3', 'labErlenmeyer', 'labVial', 'labTestTube', 'labStirPlate', 'labBath']);
 /** Preset shapes that look the same flipped top to bottom. */
-const SAME_FLIPPED_V = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'hexagon', 'octagon', 'plus', 'leftArrow', 'rightArrow', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcConnector']);
+const SAME_FLIPPED_V = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'hexagon', 'octagon', 'plus', 'leftArrow', 'rightArrow', 'leftRightArrow', 'chevron', 'homePlate', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcConnector']);
 /** Preset shapes that look the same turned half way round. */
 const SAME_HALF_TURNED = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'parallelogram', 'hexagon', 'octagon', 'plus', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcData', 'fcPredefined', 'fcPreparation', 'fcConnector']);
 

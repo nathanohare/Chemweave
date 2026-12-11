@@ -91,8 +91,9 @@ describe('a picture loaded while the canvas beside a document had the keys (#116
     const src = readFileSync('src/main.ts', 'utf8');
     const at = src.indexOf('function setSplitSide(drawing: boolean): void {');
     const body = src.slice(at, src.indexOf('\n}\n', at));
-    expect(body).toContain('figuresStale()');
-    expect(body).toContain('fontsChanged()');
+    expect(body).toContain('docFiguresCatchUp()');
+    const help = src.slice(src.indexOf('function docFiguresCatchUp(): void {'));
+    expect(help.slice(0, help.indexOf('\n}\n'))).toMatch(/figuresStale\(\)[\s\S]*fontsChanged\(\)/);
   });
 });
 
@@ -123,5 +124,43 @@ describe('a custom path size written with a plus sign (#1166 outside review)', (
       + `<a:custGeom><a:pathLst><a:path w="+${40 * EMU}" h="${40 * EMU}"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="${40 * EMU}" y="${40 * EMU}"/></a:lnTo></a:path></a:pathLst></a:custGeom></wps:spPr>`;
     const sp = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
     expect(wordShapePaths(sp, 40, 40, { w: 40 * EMU, h: 40 * EMU })).not.toBeNull();
+  });
+});
+
+describe('round 2 of the outside review of #1166', () => {
+  it('charges a level read that gives up at an error cell the cells it went through, toward the whole part\'s cap', () => {
+    const n = 900_000, series = 6;
+    const pt = (i: number, v: string) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`;
+    const ser = (k: number) => `<c:ser><c:idx val="${k}"/><c:order val="${k}"/><c:cat><c:multiLvlStrRef><c:f>S${k}!$A$1:$B$${n}</c:f><c:multiLvlStrCache><c:ptCount val="${n}"/><c:lvl>${pt(0, 'a')}</c:lvl><c:lvl>${pt(0, 'g')}</c:lvl></c:multiLvlStrCache></c:multiLvlStrRef></c:cat>`
+      + `<c:val><c:numRef><c:f>S${k}!$C$1:$C$2</c:f><c:numCache><c:ptCount val="2"/>${pt(0, '1')}${pt(1, '2')}</c:numCache></c:numRef></c:val></c:ser>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><c:chartSpace xmlns:c="${C}"><c:chart><c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>`
+      + Array.from({ length: series }, (_, k) => ser(k)).join('')
+      + '<c:axId val="1"/><c:axId val="2"/></c:barChart><c:catAx><c:axId val="1"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:crossAx val="1"/></c:valAx></c:plotArea></c:chart></c:chartSpace>';
+    let scanned = 0;
+    refreshChartCaches(xml, (ref) => {
+      // (each level's column gone through to its last cell, an error there: nothing read)
+      if (ref.includes('$A$1:') || ref.includes('$B$1:')) { scanned += n; return null; }
+      return null;
+    });
+    expect(scanned).toBeGreaterThan(0);
+    expect(scanned).toBeLessThanOrEqual(2 * MAX_LEVEL_LABELS + n);
+  });
+
+  it('lays the document out again for a picture that loaded meanwhile, however the keys come back to it', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    const body = (head: string) => { const at = src.indexOf(head); return src.slice(at, src.indexOf('\n}\n', at)); };
+    for (const head of ['function setSplitSide(drawing: boolean): void {', 'function closeSplit(keepMain = false): void {', 'function finishCellStructure(keep: boolean): void {']) {
+      expect(body(head)).toContain('docFiguresCatchUp()');
+    }
+  });
+
+  it('counts a level with no labels the same however long, and gives it no room on the chart', () => {
+    expect(readFileSync('src/sheet/chart-box.ts', 'utf8')).toContain("x.some(Boolean) ? x.join('\\u0001') : ''");
+    expect(readFileSync('src/render/chart-draw.ts', 'utf8')).toContain('.filter((l) => l.some(Boolean))');
+  });
+
+  it('says nothing of a chevron or pentagon arrow flipped top to bottom, which look the same', async () => {
+    expect(await notes(' flipV="1"', shape('chevron'))).not.toContain('unflipped');
+    expect(await notes(' flipV="1"', shape('homePlate'))).not.toContain('unflipped');
   });
 });

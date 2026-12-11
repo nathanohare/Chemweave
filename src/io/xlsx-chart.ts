@@ -692,7 +692,7 @@ export function seriesAcross(el: Element): boolean | undefined {
  * column (points down the rows) or the last row (points across the columns). Null for a reference
  * that isn't one block on one sheet within the sheet's size.
  */
-export function levelBlock(f: string, levels: number, points: number, /** The series' values run across a row (true) or down a column (false), when known: which way a square block runs. */ across?: boolean): { levels: number; ref: (level: number) => string; block: string } | null {
+export function levelBlock(f: string, levels: number, points: number, /** The series' values run across a row (true) or down a column (false), when known: which way a square block runs. */ across?: boolean): { levels: number; ref: (level: number) => string; block: string; /** The cells in each level's column or row. */ cells: number } | null {
   const m = /^((?:'(?:[^']|'')+'|[^!]+)!)\$?([A-Z]{1,3})\$?(\d{1,7}):\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(f.trim().replace(/^=/, ''));
   if (!m) return null;
   const colOf = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
@@ -710,6 +710,7 @@ export function levelBlock(f: string, levels: number, points: number, /** The se
   const n = Math.max(1, Math.min(levels, down ? cols : rows));
   return {
     levels: n,
+    cells: down ? rows : cols,
     ref: (li) => (down ? `${m[1]}$${name(c2 - li)}$${r1}:$${name(c2 - li)}$${r2}` : `${m[1]}$${name(c1)}$${r2 - li}:$${name(c2)}$${r2 - li}`),
     // (the block of those levels only: no more columns or rows than the cache has levels)
     block: n === (down ? cols : rows) ? f.trim().replace(/^=/, '') : down ? `${m[1]}$${name(c2 - n + 1)}$${r1}:$${name(c2)}$${r2}` : `${m[1]}$${name(c1)}$${r2 - n + 1}:$${name(c2)}$${r2}`,
@@ -877,9 +878,11 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     // many oversized series don't each read up to the whole budget again)
     let bl = 0, bc = 0;
     for (let li = 0; li < block.levels; li++) {
+      // (a read that gives up part way, at an error cell, is charged the level's cells: it has still gone
+      // through the cells before it)
       if (read >= MAX_LEVEL_READ) break;
       const v = valuesOf(block.ref(li), true);
-      read += v?.length ?? 0;
+      read += v ? v.length : block.cells;
       if (!v || labels + bl + v.length > MAX_LEVEL_LABELS) break;
       bl += v.length;
       const pts = v.map((x) => (x === null || x === '' ? null : String(x)));

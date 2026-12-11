@@ -561,7 +561,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
   const tickFs = fs * 0.92;
   const cats = boxes ? boxes.cats : data[0]?.cats ?? [];
   // (category labels in several levels: the outer levels' groups, beside the categories, the next level out first)
-  const outer = boxes || xy ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat));
+  // (a level with no labels, such as one left out past the budget, takes no room)
+  const outer = boxes || xy ? [] : (data[0]?.levels ?? []).map((l) => l.slice(0, ncat)).filter((l) => l.some(Boolean));
   const outerW = horizontal ? outer.map((l) => Math.min(l.reduce((m, t) => Math.max(m, measure(ctx, t, opt(tickFs, { plain: true }))), 0), w * 0.2)) : [];
   const leftLabels = horizontal ? cats.slice(0, ncat) : vAxis.ticks.map(vAxis.label);
   const leftW = leftLabels.reduce((m, l) => Math.max(m, measure(ctx, l, opt(tickFs, { plain: true }))), 0);

@@ -11111,6 +11111,7 @@ function finishCellStructure(keep: boolean): void {
   if (siTab) siMode?.refresh();
   if (!result && sheet) sheetMode?.focus();
   if (!result && words) docMode?.focus();
+  if (words) docFiguresCatchUp();
 }
 
 /** A cell's drawing area: 6 × 4 in, then 9 × 6 in, then the whole window (Bigger steps through them, then back). */
@@ -15084,8 +15085,15 @@ function setSplitSide(drawing: boolean): void {
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
   else setHint(ws.active.mode === 'sheet' ? SHEET_HINT : DOC_HINT);
-  // (a figure's picture that loaded while the canvas beside the document had the keys: the document laid out again)
-  if (!drawing && docActive() && docMode?.figuresStale()) docMode.fontsChanged();
+  if (!drawing) docFiguresCatchUp();
+}
+
+/**
+ * A figure's picture that loaded while the canvas beside the document (or a figure drawn in place) had the keys:
+ * the document laid out again once it has them back, by whichever way they come back.
+ */
+function docFiguresCatchUp(): void {
+  if (docActive() && docMode?.figuresStale()) docMode.fontsChanged();
 }
 
 /** Show a tab (its tab clicked): a canvas live beside a document or sheet gets the keys there instead of showing alone. */
@@ -15186,7 +15194,7 @@ function closeSplit(keepMain = false): void {
   analysisKey = '';
   scheduleAnalysis(true);
   if (sheet) { setHint(SHEET_HINT); sheetMode?.focus(); }
-  if (words) { setHint(DOC_HINT); docMode?.focus(); }
+  if (words) { setHint(DOC_HINT); docMode?.focus(); docFiguresCatchUp(); }
   resize();
   renderer.repaintAll();
   mainResized();
