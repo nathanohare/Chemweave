@@ -41,6 +41,7 @@ import { zipEntryBytes } from '../io/ooxml';
 import { compileSi, type CompileHost, type PagePicture } from './compile-doc';
 import { journalOf } from './journal';
 import { safeFilename } from './ids';
+import { saveQuestionOpen } from '../io/save-question';
 import type { SiFolder } from './folder';
 import type { SiProject } from './project';
 import type { DocText } from '../document/document';
@@ -276,7 +277,12 @@ export class SnapshotKeeper {
 
   private arm(p: SiProject, s: State): void {
     if (s.timer || s.closed || p.readOnly) return;
-    s.timer = setTimeout(() => { s.timer = null; void this.snapshot(p, 'timer'); }, this.every);
+    s.timer = setTimeout(() => {
+      s.timer = null;
+      // (not while the question to save changes is open: Don't Save must leave nothing behind)
+      if (saveQuestionOpen()) { this.arm(p, s); return; }
+      void this.snapshot(p, 'timer');
+    }, this.every);
   }
 
   /** Make the project's snapshot (in turn); a timer's is skipped while one is being made. */
@@ -300,6 +306,8 @@ export class SnapshotKeeper {
     s.waiting = null;
     if (s.discard) return 'up-to-date';
     if (p.readOnly) return 'read-only';
+    // (a timer's that waited its turn behind another: not while the question to save changes is open either)
+    if (why === 'timer' && saveQuestionOpen()) { this.arm(p, s); return 'skipped'; }
     if (s.gen === s.done) {
       if (why !== 'manual') return 'up-to-date';
       // (asked again with nothing changed: the snapshot written last, still there as it was written, is the answer)

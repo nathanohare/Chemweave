@@ -369,6 +369,16 @@ export class SheetMode {
     this.view.refresh();
   }
 
+  /** A cell or formula bar value still being typed goes into the cell (before a save, or closing). */
+  commitTyping(): void {
+    if (this.tab?.book) this.view.commitEdit();
+  }
+
+  /** Whether typing is still held out of its cell by a data validation alert. */
+  typingHeld(): boolean {
+    return !!this.tab?.book && this.view.typingHeld;
+  }
+
   /** Before another tab shows: finish typing and keep the selection and scroll. */
   leave(): void {
     const t = this.tab;
@@ -1203,11 +1213,14 @@ export class SheetMode {
       if (o.kind === 'picture') return false;
       const next: SheetObject = { ...o };
       const sh = look.shape, run = look.text?.run;
-      if (sh?.filled !== undefined) next.fill = sh.filled && sh.fillColor ? sh.fillColor : 'none';
+      // (a shape's fill with no color of its own is its outline's color, as the shape is drawn, and as cells take it: favoriteCellLook)
+      const fill = sh?.filled ? sh.fillColor ?? sh.color : undefined;
+      if (sh?.filled !== undefined) next.fill = fill ?? 'none';
       if (sh?.lineWidth !== undefined) { if (sh.lineWidth <= 0) next.line = 'none'; else { next.lineW = sh.lineWidth; if (sh.color) next.line = sh.color; } }
       else if (sh?.color) next.line = sh.color;
+      // (a look's own color, with no text color, is its outline's: not the text's when the fill is that color too)
       const color = run?.color ?? look.colour?.color;
-      if (color) next.color = color;
+      if (color && (run?.color || !fill || color.toLowerCase() !== fill.toLowerCase())) next.color = color;
       if (run?.bold !== undefined) next.bold = run.bold || undefined;
       if (run?.italic !== undefined) next.italic = run.italic || undefined;
       if (run?.font) next.font = run.font;
@@ -1861,7 +1874,7 @@ export class SheetMode {
     });
     if (!got) return;
     if (!this.editSheet(s, 'Structure from Name', (sh) => sh.setStructure(r, c, got.contents), { r1: r, c1: c, r2: r, c2: c })) return;
-    if (got.notes.length) this.host.flash('Note from the name reader: ' + got.notes.join(' '), 9000);
+    if (got.notes.length) this.host.flash('Note: ' + got.notes.join(' '), 9000);
   }
 
   /**
@@ -1883,6 +1896,8 @@ export class SheetMode {
     wb.edit('Structure from Typing', () => s.setStructure(r, c, res.contents), this.view.place());
     this.view.refresh();
     this.host.changed();
+    // (what the drawing leaves out of a CXSMILES, or what a name reader noted)
+    if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }
 
   /** SMILES pasted as text (from Excel, a paper or a web page) is drawn in its cells, as one step that Undo takes back to the text. */
@@ -1904,14 +1919,17 @@ export class SheetMode {
     if (!texts.length) return;
     if (more) this.host.flash(`${PASTED_SMILES_MAX} SMILES strings are being drawn; the rest stay as text. Paste them again, in parts, to draw them.`, 8000);
     const got: { r: number; c: number; text: string; contents: Contents }[] = [];
+    const notes = new Set<string>();
     for (const t of texts) {
       const res = await this.host.toStructure(t.text, wb.drawingStyle, true);
-      if (!('error' in res)) got.push({ ...t, contents: res.contents });
+      if (!('error' in res)) { got.push({ ...t, contents: res.contents }); for (const n of res.notes) notes.add(n); }
     }
     // only cells that still hold the text pasted (and only if the sheet is still there)
     const still = got.filter((g) => this.book === wb && s.cell(g.r, g.c)?.input === g.text && !s.cell(g.r, g.c)?.structure);
     if (!still.length) return;
-    this.editSheet(s, still.length > 1 ? 'Structures from SMILES' : 'Structure from SMILES', () => { for (const g of still) s.setStructure(g.r, g.c, g.contents); }, undefined, true);
+    if (!this.editSheet(s, still.length > 1 ? 'Structures from SMILES' : 'Structure from SMILES', () => { for (const g of still) s.setStructure(g.r, g.c, g.contents); }, undefined, true)) return;
+    // (each note once, however many cells it came from)
+    if (notes.size) this.host.flash('Note: ' + [...notes].join(' '), 9000);
   }
 
   /** Edit > Paste Special > Paste SMILES: a SMILES string, molfile or name drawn as a structure in the active cell. */
@@ -1928,7 +1946,7 @@ export class SheetMode {
     if ('error' in res) { this.host.flash(res.error, 9000); return; }
     // (the sheet may have changed during the look-up: the structure goes where it was asked for)
     if (!this.editSheet(s, 'Paste Structure', (sh) => sh.setStructure(r, c, res.contents), { r1: r, c1: c, r2: r, c2: c }, true)) return;
-    if (res.notes.length) this.host.flash('Note from the name reader: ' + res.notes.join(' '), 9000);
+    if (res.notes.length) this.host.flash('Note: ' + res.notes.join(' '), 9000);
   }
 
   /** The structure in the active cell, if it holds one. */
@@ -2527,6 +2545,8 @@ export class SheetMode {
     if (!read) return;
     const { got, fromClip, block } = read;
     if (!block && got.drawing) {
+      // (Paste Values or Paste Formatting: a drawing is neither, and never takes a cell's formula or value away)
+      if (what !== 'all') { this.host.flash(what === 'formats' ? 'There is no formatting to paste: the clipboard holds a drawing.' : 'There are no values to paste: the clipboard holds a drawing.'); return; }
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
@@ -2580,8 +2600,12 @@ export class SheetMode {
     if (!fromClip && !got.own && what !== 'formats') void this.pastedSmiles(s, target);
   }
 
-  /** Copy as SMILES: the structures in the selection, one per line. */
-  async copySmiles(): Promise<string | null> {
+  /**
+   * Copy as SMILES: the structures in the selection, one per line. `leftOut` is told, when some were
+   * copied and others refused (an atom with too many bonds), how many were left out and why, for the
+   * message saying what was copied.
+   */
+  async copySmiles(leftOut?: (note: string) => void): Promise<string | null> {
     const v = this.view;
     const s = v.sheet;
     if (!s) return null;
@@ -2592,6 +2616,9 @@ export class SheetMode {
     let failure: ChemistryEngineError | undefined;
     // (the first structure that couldn't be read for another reason, a structure the engine refuses)
     let other: CellError | undefined;
+    let refused = 0;
+    /** Each reason a structure was refused, once. */
+    const why = new Set<string>();
     for (const k of s.keysIn(R).sort((a, b) => a - b)) {
       if (s.hiddenRows.has(rowOf(k)) || s.hiddenCols.has(colOf(k))) continue;
       const st = s.cells.get(k)?.structure;
@@ -2600,14 +2627,14 @@ export class SheetMode {
       if (isError(p)) {
         if (p.code === '#BUSY!') busy = true;
         else if (p instanceof ChemistryEngineError) failure ??= p;
-        else other ??= p;
+        else { other ??= p; refused++; why.add((p.detail || p.code).replace(/\.$/, '')); }
         continue;
       }
       out.push(p.smiles);
     }
     if (busy) {
       await this.chem.settled();
-      return this.copySmiles();
+      return this.copySmiles(leftOut);
     }
     // (a failed engine could not read the structures: say so, rather than copy some of them)
     if (failure) { this.host.flash(`${failure.detail} No SMILES were copied.`, 10000); return null; }
@@ -2616,6 +2643,7 @@ export class SheetMode {
       this.host.flash(other ? `No SMILES were copied: ${other.detail || other.code}` : 'Select cells with structures in them to copy their SMILES.', other ? 10000 : undefined);
       return null;
     }
+    if (other) leftOut?.(`${refused} structure${refused === 1 ? ' was' : 's were'} left out (${[...why].join('; ')}).`);
     return out.join('\n');
   }
 

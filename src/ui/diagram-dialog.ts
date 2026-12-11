@@ -287,6 +287,35 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
     const effectiveRows = (): DiagramRow[] =>
       rows.map((r, idx) => (!r.label.trim() && rowStructs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
 
+    /** The structures the rows `rs`, holding `structs`, keep on Save (a Block list's sub-item keeps none). */
+    const keptSet = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): Set<Contents> => {
+      const eff = rs.map((r, idx) => (!r.label.trim() && structs[idx]?.atoms.length ? { ...r, label: '[]' } : r));
+      const valid = diagramStructureLines({ layout, text: fromRows(eff, layout).text });
+      let n = 0;
+      const kept = new Set<Contents>();
+      eff.forEach((r, idx) => {
+        const line = '\t'.repeat(Math.max(0, r.level)) + r.label;
+        if (!line.trim()) return;
+        n++;
+        const st = structs[idx];
+        if (st?.atoms.length && valid.has(n)) kept.add(st);
+      });
+      return kept;
+    };
+    /**
+     * Would these rows lose a structure on Save that the rows now keep? Then the change is not made
+     * and the window says why (an item indented into a Block list's sub-item, or joined to one;
+     * coordinators #932, from #955).
+     */
+    const LOSES = 'That would lose a structure on Save. Remove the structure first.';
+    const loses = (rs: DiagramRow[], structs: (Contents | null | undefined)[]): boolean => {
+      // (by which structures are kept, not how many: a change that keeps one in place of another loses one too)
+      const after = keptSet(rs, structs);
+      if ([...keptSet(rows, rowStructs)].every((st) => after.has(st))) return false;
+      setStructError(LOSES);
+      return true;
+    };
+
     const currentStructures = (): Record<string, Contents> => {
       const out: Record<string, Contents> = {};
       const eff = effectiveRows();
@@ -822,7 +851,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           if (rows[i].level <= 0) return;
           const parts = f.parts() as LabelPart[];
           const [a] = f.selection() ?? [f.text().length, f.text().length];
-          rows[i] = applyWordsToRow(rows[i], nameOfParts(parts), Math.max(0, rows[i].level - 1), layout);
+          const moved = applyWordsToRow(rows[i], nameOfParts(parts), Math.max(0, rows[i].level - 1), layout);
+          if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return;
+          rows[i] = moved;
           edited();
           showRows({ i, at: a });
           draw();
@@ -830,7 +861,9 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
         indentBtn?.addEventListener('click', () => {
           const parts = f.parts() as LabelPart[];
           const [a] = f.selection() ?? [f.text().length, f.text().length];
-          rows[i] = applyWordsToRow(rows[i], nameOfParts(parts), rows[i].level + 1, layout);
+          const moved = applyWordsToRow(rows[i], nameOfParts(parts), rows[i].level + 1, layout);
+          if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return;
+          rows[i] = moved;
           edited();
           showRows({ i, at: a });
           draw();
@@ -871,7 +904,13 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
       }
     };
 
-    const edited = (): void => { sample = false; later(); };
+    // (a note on a change refused, that it would lose a structure, goes once something else is changed)
+    const BOTH = 'Both items hold a structure, so they can\'t be joined. Remove one structure first.';
+    const edited = (): void => {
+      sample = false;
+      if (structNote.textContent === LOSES || structNote.textContent === BOTH) setStructError(null);
+      later();
+    };
 
     /** Enter, Tab, Shift+Tab, Backspace at start, and ArrowUp/ArrowDown navigate and structure cards. */
     const rowKey = (e: KeyboardEvent, f: RichField, i: number): boolean => {
@@ -908,16 +947,28 @@ export function askDiagram(editing: DiagramData | null, o: DiagramDialogOptions)
           return false;
         }
         const nextLevel = Math.max(0, row.level + (e.shiftKey ? -1 : 1));
-        rows[i] = applyWordsToRow(row, nameOfParts(parts), nextLevel, layout);
+        const moved = applyWordsToRow(row, nameOfParts(parts), nextLevel, layout);
+        // (an item with a structure that would stop holding one, a Block list's sub-item, stays: its
+        // structure would be lost on Save; coordinators #932, from #955)
+        if (loses(rows.map((r, k) => (k === i ? moved : r)), rowStructs)) return true;
+        rows[i] = moved;
         showRows({ i, at: a });
         edited();
         return true;
       }
       if (e.key === 'Backspace' && a === 0 && b === 0 && i > 0) {
+        // (two items that each hold a structure aren't joined: one structure would be lost on Save;
+        // coordinators #932, from #955)
+        if (rowStructs[i - 1]?.atoms.length && rowStructs[i]?.atoms.length) {
+          setStructError(BOTH);
+          return true;
+        }
         const prev = fields[i - 1].parts() as LabelPart[];
         const at = prev.reduce((x, p) => x + p.text.length, 0);
         const merged = applyWordsToRow(rows[i - 1], nameOfParts([...prev, ...parts]), rows[i - 1].level, layout);
         const mergedStruct = rowStructs[i - 1] ?? rowStructs[i] ?? null;
+        // (nor one with a structure joined to an item where it would be lost, a Block list's sub-item)
+        if (loses([...rows.slice(0, i - 1), merged, ...rows.slice(i + 1)], [...rowStructs.slice(0, i - 1), mergedStruct, ...rowStructs.slice(i + 1)])) return true;
         rows.splice(i - 1, 2, merged);
         // (the merged item is the one whose structure it keeps)
         const mergedKey = !rowStructs[i - 1] && rowStructs[i] ? rowKeys[i] : rowKeys[i - 1];

@@ -6,6 +6,7 @@ import { dismissPopupMenu } from './popup-menu';
 import type { BorderLine, CellMargins, TableData, TableLook } from '../model';
 import * as rt from '../richtext';
 import { coveringCell } from '../table';
+import { safeColor } from '../render/css-string';
 import { paraRange } from '../text/paragraphs';
 import type { DocFile } from '../document/doc-file';
 import { objectOffsets } from '../document/document';
@@ -339,9 +340,11 @@ export function penSwatch(b: BorderLine): string {
   const s = strokeOf(b);
   const dash = s.dash.length ? ` stroke-dasharray="${s.dash.join(' ')}"` : '';
   const w = Math.min(4, s.w * 1.4);
+  // (a color from a file only when it is one: it goes into the swatch's HTML; coordinators #808)
+  const color = safeColor(b.color) ?? '#000000';
   const lines = b.style === 'none' ? '' : s.double
-    ? `<line x1="2" y1="${8 - w}" x2="38" y2="${8 - w}" stroke="${b.color}" stroke-width="${w}"/><line x1="2" y1="${8 + w}" x2="38" y2="${8 + w}" stroke="${b.color}" stroke-width="${w}"/>`
-    : `<line x1="2" y1="8" x2="38" y2="8" stroke="${b.color}" stroke-width="${w}"${dash}/>`;
+    ? `<line x1="2" y1="${8 - w}" x2="38" y2="${8 - w}" stroke="${color}" stroke-width="${w}"/><line x1="2" y1="${8 + w}" x2="38" y2="${8 + w}" stroke="${color}" stroke-width="${w}"/>`
+    : `<line x1="2" y1="8" x2="38" y2="8" stroke="${color}" stroke-width="${w}"${dash}/>`;
   return `<svg width="40" height="16" viewBox="0 0 40 16" aria-hidden="true">${lines}</svg>`;
 }
 

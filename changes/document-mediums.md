@@ -1,0 +1,7 @@
+Fixed: References: deleting a reference from My Library no longer promises an Undo that can't bring it back; Undo Delete in the References window now puts it back with its tags, collections and PDF, and clicked again brings back the deletes before it in turn; a reference pasted back in the meantime is not added twice.
+Fixed: Document: changing the citation style, here or in Zotero, now moves citations in table cells, footnotes, endnotes, text boxes and headers and footers between superscript and the line too, and Zotero can update a citation in a text box.
+Fixed: References: Fill in from Crossref with a new DOI clears the volume, issue and pages the new article's record doesn't have, instead of keeping the old article's.
+Fixed: Document: Review ▸ Combine keeps a reviewer's tracked deletions inside tables, footnotes and text boxes, on the right words also where the original already had tracked changes, and counts them among the changes found.
+Fixed: Document: moving a heading or paragraph to or from the top of the document (Navigation pane or Outline) no longer loses a section break.
+Fixed: Document: plain header, footer and page number text in a font whose name has a number (Source Serif 4) is now drawn and measured in that font.
+Fixed: Document: copying a picture cut to a shape on its own no longer puts the uncut picture on the clipboard when the shape can't be applied; the copy is refused with a message instead, and Cut leaves the picture in place, as it does when the browser won't take the picture.

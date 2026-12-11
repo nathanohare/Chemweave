@@ -10,6 +10,7 @@
 
 import { escapeMarkupLines, markerLength, plainWithPlaces, startsMarker } from './markup';
 import { editableSrc, parseSrc, type SourceSpan } from './source-map';
+import { typedItalics } from './chem-names';
 
 /** What an edit of the preview's text at [start, end) is. */
 export type EditKind =
@@ -24,6 +25,64 @@ export function markupSrc(src: string): boolean {
   const s = parseSrc(src);
   if (!s) return false;
   return s.path === '@text' || s.path.startsWith('values.') || (s.owner === 's' && s.field === 'caption') || (s.owner === 'c' && (s.field === 'nmr' || s.field === 'references' || s.field === 'name'));
+}
+
+/**
+ * How a source's stored value is lined up with its printed text: as markup (true), as plain text
+ * (false), or as a compound name ('name'), which is markup only for its italics (*…*, and \* for an
+ * asterisk): its _, __ and the asterisk of (1R*) print as they are (chem-names.ts nameRuns).
+ */
+export type Markup = boolean | 'name';
+export function markupOf(src: string): Markup {
+  const s = parseSrc(src);
+  return s?.owner === 'c' && s.field === 'name' ? 'name' : markupSrc(src);
+}
+
+/** A compound name's printed characters, each with its place in the stored name (nameRuns's reading). */
+function namePlainWithPlaces(name: string): { plain: string; at: number[] } {
+  const at: number[] = [];
+  let plain = '';
+  const toggles = typedItalics(name);
+  for (let i = 0; i < name.length; i++) {
+    if (name[i] === '\\' && name[i + 1] === '*') { plain += '*'; at.push(i + 1); i++; continue; }
+    if (toggles && name[i] === '*') continue;
+    plain += name[i];
+    at.push(i);
+  }
+  return { plain, at };
+}
+
+/**
+ * A compound name with its stored [ra, rb) replaced by `typed`. A name is markup only for its
+ * italics, so nothing but an asterisk is escaped, and only where it would turn italics on or off;
+ * the italic asterisks in what is taken out stay (an emptied *…* goes).
+ */
+function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
+  const insert = rb <= ra;
+  // (an escaped asterisk is taken out, or typed before, with its backslash)
+  if (raw[ra] === '*' && raw[ra - 1] === '\\') ra--;
+  if (insert) rb = ra;
+  const toggles = typedItalics(raw);
+  const kept = toggles ? raw.slice(ra, rb).replace(/\\\*/g, '').replace(/[^*]/g, '') : '';
+  let put = typed;
+  if (toggles || typedItalics(raw.slice(0, ra) + typed + kept + raw.slice(rb))) put = typed.replace(/\*/g, '\\*');
+  let out = raw.slice(0, ra) + put + kept + raw.slice(rb);
+  // (italics left with nothing in them go: "*tert*-butyl" with "tert" taken out is "-butyl")
+  if (toggles && !put) {
+    for (let i = Math.max(0, ra - 1); i <= ra + kept.length && i < out.length - 1;) {
+      if (out[i] === '*' && out[i + 1] === '*' && out[i - 1] !== '\\') { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
+    }
+  }
+  // (a name with no italics typed: taking out the ")" or "," after the stereo asterisk of (1R*) would make
+  // that asterisk turn italics on; it stays an asterisk, escaped, as it was shown)
+  if (!toggles && typedItalics(out)) {
+    let esc = '';
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === '\\' && out[i + 1] === '*') { esc += '\\*'; i++; } else esc += out[i] === '*' ? '\\*' : out[i];
+    }
+    out = esc;
+  }
+  return out;
 }
 
 /** Whether a source's value can hold more than one paragraph (a text kept in its own file). */
@@ -70,6 +129,10 @@ export function editKind(spans: readonly SourceSpan[], start: number, end: numbe
     if (!writable(within.src)) return { kind: 'locked', src: within.src };
     return lineOk(within.src) ? { kind: 'field', src: within.src } : { kind: 'locked', src: within.src };
   }
+  // (a stretch of custom text emptied by the person, still there until the preview is drawn again: typing
+  // there goes back into it, not into a field that ends or starts at the same place)
+  const emptied = spans.find((s) => s.start === at && s.end === at && isCustomSrc(s.src));
+  if (emptied) return { kind: 'field', src: emptied.src };
   const before = spans.find((s) => s.end === at);
   const after = spans.find((s) => s.start === at);
   if (before && writable(before.src) && lineOk(before.src)) return { kind: 'field', src: before.src };
@@ -161,9 +224,9 @@ function lineUpMiddle(a: string, b: string): { map: number[]; gaveUp: [number, n
  * pass), so a long field with a great deal of formatting is lined up as one without; `gaveUp`
  * is the stretch of `printed` that was too different from the stored text to be lined up.
  */
-function lineUpStored(raw: string, printed: string, markup: boolean): { map: number[]; gaveUp: [number, number] | null } {
+function lineUpStored(raw: string, printed: string, markup: Markup): { map: number[]; gaveUp: [number, number] | null } {
   if (!markup) return lineUpMiddle(raw, printed);
-  const { plain, at } = plainWithPlaces(raw);
+  const { plain, at } = markup === 'name' ? namePlainWithPlaces(raw) : plainWithPlaces(raw);
   const { map, gaveUp } = lineUpMiddle(plain, printed);
   return { map: map.map((j) => (j < 0 ? -1 : at[j])), gaveUp };
 }
@@ -191,7 +254,7 @@ export function printedOf(text: string, spans: readonly SourceSpan[], src: strin
  * printed text is `printed`) is replaced with `typed`; null when the change is to characters the
  * program added (they aren't in the stored value).
  */
-export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: boolean): string | null {
+export function applyToRaw(raw: string, printed: string, pa: number, pb: number, typed: string, markup: Markup): string | null {
   const { map, gaveUp } = lineUpStored(raw, printed, markup);
   // every printed character changed must be one of the stored value's
   for (let i = pa; i < pb; i++) if (map[i] < 0) return null;
@@ -220,6 +283,7 @@ export function applyToRaw(raw: string, printed: string, pa: number, pb: number,
     }
   }
   let rb = pb > pa ? map[pb - 1] + 1 : ra;
+  if (markup === 'name') return nameEdit(raw, ra, rb, typed);
   // (a change that would land inside a mention or citation: its printed label was matched to letters of its id)
   if (markup && insideLink(raw, ra, rb)) return null;
   // (an escaped character starts with its backslash: what is typed before it goes before that)
@@ -438,7 +502,8 @@ export function shiftSpans(spans: readonly SourceSpan[], start: number, end: num
   let given = false;
   for (const s of spans) {
     if (s.end <= start && !(into && s.src === into && s.end === start && start === end && !spans.some((x) => x.src === into && x.start < start && start < x.end))) { out.push(s); continue; }
-    if (s.start >= end && !(into && s.src === into && s.start === end && s.end > end && start === end && !spans.some((x) => x.src === into && x.end === start))) {
+    // (an empty stretch of custom text typed at is the one edited: it takes the text in, not moved past it)
+    if (s.start >= end && !(into && s.src === into && s.start === end && (s.end > end || s.end === s.start) && start === end && !spans.some((x) => x !== s && x.src === into && x.end === start))) {
       out.push({ ...s, start: s.start + delta, end: s.end + delta });
       continue;
     }
@@ -486,7 +551,7 @@ export function printedHunks(before: string, now: string): { pa: number; pb: num
 const MAX_HUNKS = 40;
 
 /** The stored value after its printed text went from `before` to `now`: each change put in on its own (null: one touches words the program writes). */
-export function applyPrintedChange(raw: string, before: string, now: string, markup: boolean): string | null {
+export function applyPrintedChange(raw: string, before: string, now: string, markup: Markup): string | null {
   let out = raw, printed = before;
   let hunks = printedHunks(before, now);
   // (many changes, as a field retyped, aren't separate edits but one rewrite: one change, as before)

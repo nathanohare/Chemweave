@@ -84,11 +84,23 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  */
 export function cxSmilesLeftOut(extras: string): string[] {
   const out: string[] = [];
-  if (/(^|,)Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)LN:/.test(extras)) out.push('link nodes');
-  if (/(^|,)LO:/.test(extras)) out.push('ligand orders');
+  // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
+  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
+  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
+  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
   if (/\$_AV:/.test(extras)) out.push('atom values');
   return out;
+}
+
+/**
+ * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
+ * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
+ * pasting one does.
+ */
+export function cxLeftOutNote(text: string): string {
+  const cx = cxSmiles(text.trim());
+  const out = cx ? cxSmilesLeftOut(cx.extras) : [];
+  return out.length ? `Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';
 }
 
 /**
@@ -294,6 +306,17 @@ export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
     ...block('REACTANT', parts.reactants), ...block('PRODUCT', parts.products), ...block('AGENT', parts.agents), 'M  END', ''].join('\n');
 }
 
+/**
+ * Whether an RXN file was written by Chemweave (its program line, the third, as rxnBlock and rxnBlockV3000 write
+ * it): only then are its species' and/or stereo groups numbered across the reaction, a group spanning two species
+ * one group. Another program's numbers each species' groups from 1 on their own, as a molfile does.
+ */
+export function rxnWrittenHere(text: string): boolean {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const at = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
+  return at >= 0 && lines[at + 2]?.trim() === 'Chemweave';
+}
+
 /** A V3000 line's text after "M  V30" (any spaces after it allowed), or null for a line that isn't one. */
 const v30 = (l: string): string | null => (l.startsWith('M  V30 ') ? l.slice(7).trimStart() : null);
 /** A V3000 keyword line's words, one space apart ("BEGIN REACTANT"). */
@@ -311,6 +334,7 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
+  const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
   for (let i = at + 5; i < lines.length; i++) {
@@ -323,9 +347,16 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
       let j = i;
       while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;
       if (j >= lines.length) return null;
-      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more spaces)
-      const ctab = lines.slice(i, j + 1).map((l) => { const t = v30(l); return t === null ? l : 'M  V30 ' + t; });
-      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
+      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more spaces; a line
+      // going on from one ending in "-" keeps its text as written, as its leading space may part two words)
+      const ctab = lines.slice(i, j + 1).map((l, k, all) => {
+        const t = v30(l);
+        if (t === null) return l;
+        return k > 0 && all[k - 1].trimEnd().endsWith('-') && l.startsWith('M  V30 ') ? l : 'M  V30 ' + t;
+      });
+      // (the program line Chemweave's own, as its reader takes its own molfiles, only for a file it wrote; left blank
+      // for another program's)
+      into.push(['', ours ? '  Chemweave' : '', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
       i = j;
     }
   }
@@ -345,7 +376,7 @@ export function rxnV2000Counts(counts: string): { nr: number; np: number; na: nu
 /** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  let i = lines.findIndex((l) => l.startsWith('$RXN'));
+  let i = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
   if (i < 0) return null;
   if (lines[i].includes('V3000')) return parseRxnV3000(lines, i);
   const counts = rxnV2000Counts(lines[i + 4] ?? '');

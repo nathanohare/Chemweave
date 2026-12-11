@@ -7,7 +7,7 @@
 // (faded, wiped or moved as the animations say), so even big slides play smoothly.
 
 import { Doc, applyBase, captionBase, type Caption, type Media, type Shape } from '../model';
-import { playWindow, volumeAt } from './media';
+import { playableUrl, playWindow, volumeAt } from './media';
 import { layoutText, PPT_SINGLE } from '../text/layout';
 import { measureText } from '../render/renderer';
 import { linkAtPoint } from '../links';
@@ -1027,6 +1027,22 @@ export class Player {
     this.dropBehind();
     for (const v of this.carried) this.drop(v);
     this.carried = [];
+    // (the files' blob: URLs, kept while the show ran, are let go now)
+    for (const u of this.urls.values()) u.done();
+    this.urls.clear();
+  }
+
+  /**
+   * Each video or sound's file as a URL to play it from: a file kept in the drawing as a data: URL
+   * plays from a blob: URL (see playableUrl), made once while it plays, which a sound playing across
+   * slides goes on using; each is let go when nothing plays it any more (see videos), and all when
+   * the show stops.
+   */
+  private urls = new Map<string, { url: string; done: () => void }>();
+  private playable(src: string): string {
+    let u = this.urls.get(src);
+    if (!u) { u = playableUrl(src); this.urls.set(src, u); }
+    return u.url;
   }
 
   /**
@@ -1067,7 +1083,7 @@ export class Player {
    * part of its file between its trims, at its volume, faded in and out, round and round unless
    * it plays once.
    */
-  private videos(on: boolean, carry = false): void {
+  private videos(on: boolean, carry = false, release = true): void {
     const host = this.canvas.parentElement;
     const spots = on && host ? [...this.current.videoSpots(this.done, this.idleFired()), ...this.current.hiddenSpots].filter((x) => !(this.noNarration && x.media.narration)) : [];
     const keep = new Set(spots.map((s) => s.id));
@@ -1080,6 +1096,11 @@ export class Player {
     }
     // a sound carried over that has finished is let go
     this.carried = this.carried.filter((v) => { if (!v.el.paused) return true; this.drop(v); return false; });
+    // and the blob: URLs of files nothing plays now, nor will on this slide (a big video's copy is
+    // not kept for the whole show: shown again, it is made again)
+    const using = new Set([...this.vids.values(), ...this.carried].map((v) => v.media.src).concat(spots.map((x) => x.media.src)));
+    // (not during a camera move on the slide: its videos are hidden while it flies, then shown again)
+    if (release) for (const [src, u] of this.urls) if (!using.has(src)) { u.done(); this.urls.delete(src); }
     if (!host || !spots.length) return;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     for (const s of spots) {
@@ -1095,7 +1116,8 @@ export class Player {
         if (el instanceof HTMLVideoElement) el.playsInline = true;
         el.muted = this.quiet || !!m.mute;
         el.preload = 'auto';
-        el.src = m.src;
+        // (a file kept in the drawing as a data: URL plays from a blob: URL: see playable)
+        el.src = this.playable(m.src);
         el.style.position = 'absolute';
         el.style.pointerEvents = 'none';
         el.style.objectFit = 'fill';
@@ -1958,7 +1980,7 @@ export class Player {
         this.idle();
         return;
       }
-      this.videos(false);
+      this.videos(false, false, false);
       this.drawNow(ctx, -1, this.firedAt(now));
       return;
     }
@@ -1989,7 +2011,7 @@ export class Player {
         this.idle();
         return;
       }
-      this.videos(false);
+      this.videos(false, false, false);
       // (the view's glide eases in and out the same both ways, so time simply runs backwards)
       this.drawNow(ctx, m.len * (1 - f), this.firedAt(now));
       return;

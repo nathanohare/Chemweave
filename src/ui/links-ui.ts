@@ -65,8 +65,12 @@ export function wholePath(p: string): string {
 export { networkPath };
 
 /** Follow a link: a web page or DOI in the browser, an e-mail in the mail program, a file, or a place here. */
-export async function followLink(link: string): Promise<void> {
-  const kind = linkKind(link);
+export async function followLink(given: string): Promise<void> {
+  // (read past spaces, control and invisible format characters before it, as the link it is:
+  // ' ms-msdt:' is still another program's address, ' https://' still a web page; coordinators #808, from #908)
+  const link = given.replace(/^[\s\p{Cc}\p{Cf}]+/u, '');
+  // (a place in this file is written #name, never with a space before it: ' #notes.cdxml' is a file)
+  const kind = /^[\p{Cc}\p{Cf}]*[ \u00a0]+#/u.test(given) ? 'file' : linkKind(link);
   if (kind === 'place') {
     if (!host.goTo(link)) host.flash(`The place this link goes to (${describeLink(link, (p) => host.placeName?.(p) ?? null)}) isn't in the file any more.`);
     return;
@@ -74,11 +78,15 @@ export async function followLink(link: string): Promise<void> {
   if (kind === 'file') {
     // another program's address (ms-msdt:, search-ms: and the like) is not a file: links like
     // these have been used to start programs from a document
-    if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) {
-      host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
-      return;
-    }
-    const path = wholePath(filePath(link));
+    const refuse = () => host.flash(`This link (${link.slice(0, 80)}) isn't a web page, an email address or a file, so it isn't followed.`);
+    if (/^[a-z][a-z0-9+.-]+:/i.test(link) && !/^file:/i.test(link)) { refuse(); return; }
+    // (file:ms-msdt:… is ms-msdt:… once read as a path: tested before the document's folder goes in front)
+    if (/^[a-z][a-z0-9+.-]+:/i.test(filePath(link).replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
+    // (the path as written: a file whose name starts with a space keeps it; only control and
+    // invisible format characters before it are dropped)
+    const path = wholePath(filePath(/^[a-z][a-z0-9+.-]+:/i.test(link) ? link : given.replace(/^[\p{Cc}\p{Cf}]+/u, '')));
+    // (nor once it is read as a path: file:ms-msdt:… is ms-msdt:… by then; a drive letter, C:, is one letter)
+    if (/^[a-z][a-z0-9+.-]+:/i.test(path.replace(/^[\s\p{Cc}\p{Cf}]+/u, ''))) { refuse(); return; }
     // a path on another computer (\\server\share, //server/share) is read from that computer, which
     // asks this one to sign in to it: the person says yes first, before anything is read, here too
     const network = networkPath(path);

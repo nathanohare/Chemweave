@@ -12,6 +12,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount, paraRange } from '../text/paragraphs';
 import { defaultStyles, setParaStyles, styleOf, type BreakKind, type DocText } from './document';
+import { sectionsInPlace } from './sections';
 
 export type DocViewKind = 'print' | 'read' | 'web' | 'outline' | 'draft';
 
@@ -245,7 +246,8 @@ export function moveParas(t: DocText, o: OutlineState, first: number, last: numb
   const order = [...range(0, q0), ...range(p0, p1 + 1), ...range(q0, q1 + 1), ...range(p1 + 1, n)];
   const where = new Map<number, number>();
   order.forEach((old, i) => where.set(old, i));
-  const out = { ...t, runs, paras: order.map((p) => paras[p]) };
+  // (section breaks stay at their places: one moved to the top would be lost)
+  const out = { ...t, runs, paras: sectionsInPlace(paras, order.map((p) => paras[p])) };
   return { t: out, first: where.get(first)!, last: where.get(last)!, moved: (p) => where.get(p) ?? p };
 }
 

@@ -15,6 +15,17 @@ export function sameStamp(a: FileStamp | null, b: FileStamp | null): boolean {
   return a.size === b.size && Math.abs(a.modified - b.modified) < 1000;
 }
 
+/**
+ * Before saving over a file: was it changed since it was opened or saved here? `changed` when its
+ * stamp differs; `unknown` when no stamp was taken (a recovered copy set aside before one was) and
+ * the file is there, since it may have changed meanwhile; null when it is safe to save over.
+ */
+export function savedOverCheck(kept: FileStamp | null, stampUnknown: boolean, now: FileStamp | null): 'changed' | 'unknown' | null {
+  if (!now) return null;
+  if (!kept) return stampUnknown ? 'unknown' : null;
+  return sameStamp(kept, now) ? null : 'changed';
+}
+
 // (splitPath: a path's folder, with its separator, and file name; a backslash splits only a Windows path)
 export { splitPath };
 

@@ -14,7 +14,11 @@ import { add, dist, dot, len, mul, normDegrees, perp, sub } from '../geom';
 const REACH = 0.9;
 /** A charge sign may sit further off its atom (in the middle of its ring, as on tropylium). */
 const CHARGE_REACH = 1.6;
-const CHARGES = new Set(['CirclePlus', 'CircleMinus', 'Plus', 'Minus']);
+/** Symbols that show a charge of one: circled, or a + or − moved off a label. */
+export const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
+/** The radical cation and anion symbols (a dot and a sign). */
+export const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
+const CHARGES = new Set(CHARGE_SIGNS);
 /** A chiral flag sits a bond length or so below its structure, and may be moved further by hand and stay its flag. */
 const FLAG_REACH = 3;
 const EPS = 1e-3;
