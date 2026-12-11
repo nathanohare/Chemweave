@@ -19,6 +19,12 @@ export const LIGAND_TEMPLATE: Record<string, string> = Object.assign(Object.crea
 });
 
 /** How a ligand's drawing on a metal bonds it. */
+/**
+ * Alkene ligands bonded side-on that have no drawing of their own to say so (ligandBonding): dba,
+ * whose first atom is its carbonyl O. A text box and a file leave them free beside the metal.
+ */
+export const ALKENE_LIGANDS: ReadonlySet<string> = new Set(['dba']);
+
 export interface LigandBonding {
   /** The element of each atom bonded to the metal (dppe P and P, PHOX P and N, MeCN N). */
   donors: number[];

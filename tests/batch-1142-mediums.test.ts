@@ -173,6 +173,10 @@ describe('a label on a metal written as a formula gets the same coordination bon
     // (a ligand with no drawing of its own keeps the old rule: both N of en)
     expect(fileDonors('PtCl2(en)')).toEqual([7, 7]);
   });
+  it('no carbonyl O of dba bonded to Pd: dba binds by its C=C, as the text box leaves it free', () => {
+    expect(fileDonors('Pd(dba)2')).toEqual([]);
+    expect(fileDonors('Pd2(dba)3')).toEqual([]);
+  });
 });
 
 describe('a contracted label over a group of more than 300 atoms', () => {
@@ -191,5 +195,35 @@ describe('a contracted label over a group of more than 300 atoms', () => {
       expect(nameStandsForGroup({ label: 'Zarm', group: byFirst })).toBe(true);
       expect(nameStandsForGroup({ label: 'Zarm', group: bySecond })).toBe(false);
     } finally { removeNickname('Zarm'); }
+  });
+});
+
+describe('a contracted label over a ring that joins the structure by a ring atom', () => {
+  it('reads an N-pyrrolyl group the same written aromatic or alternating (the N joins, so it has no double bond)', () => {
+    addNicknames({ Zpyl: 'n1cccc1' });
+    try {
+      expect(nameStandsForGroup({ label: 'Zpyl', group: 'N1C=CC=C1' })).toBe(true);
+      expect(nameStandsForGroup({ label: 'Zpyl', group: 'n1cccc1' })).toBe(true);
+      // (a 2-pyrrolyl joins by a C: another group)
+      expect(nameStandsForGroup({ label: 'Zpyl', group: 'c1ccc[nH]1' })).toBe(false);
+    } finally { removeNickname('Zpyl'); }
+  });
+});
+
+describe('a contracted label over a large symmetric group', () => {
+  // a tree of quaternary carbons, three branches at each, four levels deep (121 C)
+  const tree = (depth: number): string => (depth ? `C(${tree(depth - 1)})(${tree(depth - 1)})${tree(depth - 1)}` : 'C');
+  it('is compared quickly, and one leaf moved still tells them apart', () => {
+    const t = tree(4);
+    // (the same tree written with its branches in another order, and with one leaf carbon moved down a level)
+    const reordered = `C(${tree(3)})(C(${tree(2)})(${tree(2)})${tree(2)})${tree(3)}`;
+    const moved = t.replace(/C\(C\)\(C\)C$/, 'C(C)(CC)');
+    addNicknames({ Ztree: t });
+    try {
+      const start = performance.now();
+      expect(nameStandsForGroup({ label: 'Ztree', group: reordered })).toBe(true);
+      expect(nameStandsForGroup({ label: 'Ztree', group: moved })).toBe(false);
+      expect(performance.now() - start).toBeLessThan(2000);
+    } finally { removeNickname('Ztree'); }
   });
 });

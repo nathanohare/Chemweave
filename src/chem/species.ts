@@ -13,7 +13,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './eleme
 import { graphSmiles } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { givenPairs } from './given-pairs';
-import { ligandBonding } from './ligand-bonding';
+import { ALKENE_LIGANDS, ligandBonding } from './ligand-bonding';
 import { L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -278,8 +278,6 @@ function readFormula(body: string, written: number): Species | null {
 /** Elements whose atom gives a metal a lone pair (groups 15 to 17), as given-pairs.ts counts them. */
 const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-/** An alkene ligand, bonded side-on, that has no drawing of its own to say so (ligandBonding): dba, whose first atom is its carbonyl O. */
-const ALKENE_LIGANDS = new Set(['dba']);
 
 /**
  * A metal formula as drawn (Species.drawn): each neutral ligand's lone pairs given to its metal kept
