@@ -33,3 +33,61 @@ describe('a table title inside a list item', () => {
     expect(rt.plainText(back.runs)).not.toContain('Yields');
   });
 });
+
+describe('OpenDocument headers and footers', () => {
+  const N = (d: DocText) => runStyleOf(d.styles.Normal);
+  const plainDoc = (hf: Partial<DocText['hf']>): DocText => {
+    const d = newDocument();
+    return { ...d, hf: { ...d.hf, ...hf }, runs: [{ ...N(d), text: 'Body text' }], paras: [paraFromStyle(d.styles.Normal, {})] };
+  };
+  const stylesOf = async (d: DocText) => strFromU8(unzipSync(await writeOdt(d))['styles.xml']);
+
+  // ODF 1.3 Part 3, 16.9 style:master-page: style:header, style:footer, style:header-left (even
+  // pages), style:header-first (the first page); 7.7 text:page-number and text:page-count
+  it('saves the header and footer on the master page, the page number a live field, and opens them again', async () => {
+    const d = plainDoc({ header: ['Example Lab', '', 'Report'], footer: ['', '', ''], numbers: 'footer-center' });
+    const x = await stylesOf(d);
+    expect(x).toMatch(/<style:master-page style:name="Standard" style:page-layout-name="pm1"><style:header>.*Example Lab.*<\/style:header><style:footer>.*<text:page-number text:select-page="current">1<\/text:page-number>.*<\/style:footer><\/style:master-page>/);
+    // (the styles its paragraphs use in styles.xml with it, where a master page's must be)
+    const used = [...x.matchAll(/<style:(?:header|footer)>.*?<\/style:(?:header|footer)>/g)].flatMap((m) => [...m[0].matchAll(/text:style-name="([^"]+)"/g)].map((n) => n[1]));
+    for (const name of used) expect(x).toContain(`style:name="${name}"`);
+    const back = readOdt(await writeOdt(d)).doc;
+    expect(back.hf).toMatchObject({ header: ['Example Lab', '', 'Report'], footer: ['', '', ''], numbers: 'footer-center' });
+    expect(back.hf.bodies).toBeUndefined();
+  });
+
+  it('keeps a first page of its own and even pages of their own, with the page number on the outside', async () => {
+    const d = plainDoc({
+      header: ['', 'Chapter', ''], numbers: 'footer-right', prefix: 'S',
+      firstPage: true, onFirst: false, first: { header: ['Title page', '', ''], footer: ['', '', ''] },
+      oddEven: true, even: { header: ['', 'Chapter', ''], footer: ['', '', ''] },
+    });
+    const x = await stylesOf(d);
+    expect(x).toMatch(/<style:header>.*<style:header-left>.*<style:header-first>.*<style:footer>.*<style:footer-left>.*<style:footer-first>/);
+    const back = readOdt(await writeOdt(d)).doc.hf;
+    expect(back).toMatchObject({ header: ['', 'Chapter', ''], numbers: 'footer-right', prefix: 'S', firstPage: true, onFirst: false, oddEven: true });
+    expect(back.first?.header).toEqual(['Title page', '', '']);
+    expect(back.even?.header).toEqual(['', 'Chapter', '']);
+  });
+
+  it('opens a LibreOffice header with the number of pages as its paragraphs, fields and all', () => {
+    const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"';
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NSD} office:version="1.3"><office:master-styles><style:master-page style:name="Standard"><style:footer><text:p>Page <text:page-number text:select-page="current">1</text:page-number> of <text:page-count>2</text:page-count></text:p></style:footer></style:master-page></office:master-styles></office:document-styles>`;
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSD} office:version="1.3"><office:body><office:text><text:p>Body</text:p></office:text></office:body></office:document-content>`;
+    const file = zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.text'), 'content.xml': strToU8(content), 'styles.xml': strToU8(styles) });
+    const back = readOdt(file).doc;
+    expect(back.hf.numbers).toBe('none');
+    const foot = back.hf.bodies?.footer;
+    expect(foot && rt.plainText(foot.runs.filter((r) => r.obj === undefined))).toBe('Page  of ');
+    const codes = (foot?.runs ?? []).filter((r) => r.obj !== undefined).map((r) => { const o = back.objects[r.obj!]; return o?.kind === 'field' ? o.code : o?.kind; });
+    expect(codes).toEqual(['page', 'numpages']);
+  });
+
+  it('opens a file with no header or footer with no page numbers', () => {
+    const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NSD} office:version="1.3"><office:master-styles><style:master-page style:name="Standard"/></office:master-styles></office:document-styles>`;
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSD} office:version="1.3"><office:body><office:text><text:p>Body</text:p></office:text></office:body></office:document-content>`;
+    const back = readOdt(zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.text'), 'content.xml': strToU8(content), 'styles.xml': strToU8(styles) })).doc;
+    expect(back.hf.numbers).toBe('none');
+  });
+});
