@@ -171,3 +171,25 @@ describe('a square block of category levels (#1147 outside review, after merge)'
     expect(xc.levelBlock('Sheet1!$A$1:$B$2', 2, 2, false)?.ref(0)).toBe('Sheet1!$B$1:$B$2');
   });
 });
+
+describe('a Document figure laid out while its picture loads (#1147 outside review, after merge)', () => {
+  it('is said once, so the document is laid out again when the picture has loaded, and before PDF export and print', async () => {
+    const { FigurePictures } = await import('../src/document/' + 'figures');
+    const { imageFor } = await import('../src/render/images');
+    const { Doc } = await import('../src/model');
+    const { newDocument } = await import('../src/document/document');
+    const src = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    // (jsdom never finishes decoding it: it stays loading)
+    imageFor(src);
+    const d = new Doc();
+    d.edit('pic', () => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 30, src } as never));
+    const figs = new FigurePictures();
+    figs.size(d.contents(), newDocument().drawingStyle);
+    expect(figs.takeLoadingSeen()).toBe(true);
+    expect(figs.takeLoadingSeen()).toBe(false);
+    // the app lays the document out again on it: when a picture has loaded, and before a PDF or print is made
+    const { readFileSync } = await import('node:fs');
+    const main = readFileSync('src/main.ts', 'utf8');
+    expect(main.split('figures.takeLoadingSeen()').length - 1).toBeGreaterThanOrEqual(3);
+  });
+});
