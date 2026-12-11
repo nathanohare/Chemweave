@@ -14,6 +14,21 @@ import { cmtIds } from '../src/document/comments';
 const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
 const deps: DocxDeps = { async picture() { return null; } };
+// The text of a document part with every tag dropped except the comment range marks, read one
+// tag at a time (no pattern replace, so a "<" left behind by one pass can't turn into a new tag).
+function textAndRanges(xml: string): string {
+  let out = '';
+  let i = 0;
+  while (i < xml.length) {
+    if (xml[i] !== '<') { out += xml[i++]; continue; }
+    const end = xml.indexOf('>', i);
+    if (end < 0) { out += xml.slice(i); break; }
+    const tag = xml.slice(i, end + 1);
+    if (tag.startsWith('<w:commentRange')) out += tag;
+    i = end + 1;
+  }
+  return out;
+}
 const u8 = (s: string) => new Uint8Array(strToU8(s));
 const rels = (list: [string, string, string][]) => `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([id, type, target]) => `<Relationship Id="${id}" Type="${type}" Target="${target}"/>`).join('')}</Relationships>`;
 const comment = (id: number, text: string) => `<w:comment w:id="${id}" w:author="Researcher" w:date="2026-10-14T16:00:00Z"><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:comment>`;
@@ -57,7 +72,7 @@ describe('a Word comment on a point (a range with no text)', () => {
     const xml = strFromU8(unzipSync(bytes)['word/document.xml']);
     const wid = commentWordId(bytes, 'Add the solvent here');
     // (its range starts and ends with no text between, just after "Benzene")
-    const plain = xml.replace(/<w:commentReference[^>]*\/>/g, '').replace(/<w:t[^>]*>([^<]*)<\/w:t>/g, '$1').replace(/<(?!w:commentRange)[^>]+>/g, '');
+    const plain = textAndRanges(xml);
     expect(plain).toContain(`Benzene<w:commentRangeStart w:id="${wid}"/><w:commentRangeEnd w:id="${wid}"/> was`);
   });
 });
@@ -80,7 +95,7 @@ describe('a Word comment on a point with no character before it in its line', ()
     // (and saved back as a point before that character)
     const bytes = await writeDocx(doc, deps);
     const wid = commentWordId(bytes, 'Add the solvent here');
-    const xml = strFromU8(unzipSync(bytes)['word/document.xml']).replace(/<w:t[^>]*>([^<]*)<\/w:t>/g, '$1').replace(/<(?!w:commentRange)[^>]+>/g, '');
+    const xml = textAndRanges(strFromU8(unzipSync(bytes)['word/document.xml']));
     expect(xml).toContain(`<w:commentRangeStart w:id="${wid}"/><w:commentRangeEnd w:id="${wid}"/>Benzene`);
     expect(textOf((await readDocx(bytes)).doc.runs, 0)).toBe('B');
   });
@@ -160,7 +175,7 @@ describe('a Word comment on a point: outside review', () => {
   it('next to an emoji (two UTF-16 code units): saved back as a point, not a range round the emoji', async () => {
     const bytes = await writeDocx((await readDocx(wordFile(para(t('Benzene \u{1F600}') + point(0) + t(' was stirred.'))))).doc, deps);
     const wid = commentWordId(bytes, 'Add the solvent here');
-    const xml = strFromU8(unzipSync(bytes)['word/document.xml']).replace(/<w:t[^>]*>([^<]*)<\/w:t>/g, '$1').replace(/<(?!w:commentRange)[^>]+>/g, '');
+    const xml = textAndRanges(strFromU8(unzipSync(bytes)['word/document.xml']));
     expect(xml).toContain(`\u{1F600}<w:commentRangeStart w:id="${wid}"/><w:commentRangeEnd w:id="${wid}"/> was`);
   });
 
