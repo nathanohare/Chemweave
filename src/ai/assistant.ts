@@ -14,7 +14,7 @@
 import { cutAt } from '../feedback';
 import { isTauri } from '@tauri-apps/api/core';
 import type { AiQuestion, AiImage } from './link';
-import { cxSmiles, cxSmilesLeftOut } from '../chem/reaction-io';
+import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
 
 /** One thing a request would carry, shown in the "Will send" list (the person can switch it off). */
 export interface SendItem {
@@ -237,7 +237,6 @@ export function clearRequestLog(): void {
  * empty when nothing is left out.
  */
 export function proposalLeftOut(smiles: string): string {
-  const cx = cxSmiles(smiles.trim());
-  const out = cx ? cxSmilesLeftOut(cx.extras) : [];
-  return out.length ? ` Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';
+  const note = cxLeftOutNote(smiles);
+  return note ? ' ' + note : '';
 }

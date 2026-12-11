@@ -257,7 +257,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -1574,7 +1574,7 @@ async function pasteFrom(read: () => Pasted | Promise<Pasted>, at?: { x: number;
 
 /** A structure pasted into a Smart Scheme's dashed species box: a drawing, a SMILES string or a molfile. */
 async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
-  let drawing: Doc | null = null;
+  let drawing: Doc | null = null, leftOutNote = '';
   if (got.kind === 'drawing' && !isEmpty(got.doc) && got.doc.atoms.size) { fitPasted(got.doc, doc.style); drawing = got.doc; }
   else if (got.kind === 'text') {
     const here = sameDrawing('The structure');
@@ -1588,6 +1588,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
     if (here.left() || told) return;
     const c = mb ? molContents(mb) : null;
     if (c) drawing = structureDoc(c, doc.style);
+    if (c) leftOutNote = cxLeftOutNote(got.text);
   }
   if (!drawing) { flash('There is no structure on the clipboard to put in this species: copy a structure, a SMILES string or a molfile.', 6000); return; }
   const here = sameDrawing('The structure');
@@ -1595,6 +1596,7 @@ async function pasteIntoSpeciesBox(holder: number, got: Pasted): Promise<void> {
   const pick = await askStereoGroups(doc, drawing).catch(() => 'renumber' as const);
   if (pick === 'cancel' || here.left()) return;
   editor.fillSpeciesBox(holder, drawing, pick === 'keep');
+  if (leftOutNote) flash(leftOutNote, 9000);
 }
 
 /** Cells from Excel, Word or a sheet become a table in the ACS style, with the first row as headings. */
@@ -1949,6 +1951,8 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     if (p.kind === 'text') {
       const mb = await molfileOrSmiles(p.text, (s) => chem.smilesToMol(s));
       const c = mb ? molContents(mb, [], style()) : null;
+      const note = c ? cxLeftOutNote(p.text) : '';
+      if (note) flash(note, 9000);
       if (c) return c;
     }
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
@@ -5432,7 +5436,8 @@ const nameDialog = new NameDialog(async (name, closed) => {
   // a SMILES string (or molfile) is drawn as it is; anything else is read as a name
   const here = sameDrawing('The structure');
   const mb = chem.ready ? await molfileOrSmiles(name, (s) => chem.smilesToMol(s)).catch(() => null) : null;
-  const got = mb ? { mb, attach: [], warnings: [] } : await nameToMolfile(name);
+  const note = mb ? cxLeftOutNote(name) : '';
+  const got = mb ? { mb, attach: [], warnings: note ? [note] : [] } : await nameToMolfile(name);
   // (and not when the window was cancelled while the name was being read)
   if (here.left() || closed()) return null;
   if ('error' in got) return got;
@@ -10643,7 +10648,7 @@ async function textToStructure(text: string, style: DocStyle, smilesOnly = false
   // (a molfile typed or pasted in whose stereo is given only by 3-D coordinates is laid out flat with it kept)
   const flatNotes: string[] = [];
   if (mb && is3D(mb)) { const f = await flatten3D(mb, chem); mb = f.molblock; if (f.failed) flatNotes.push(flattenNote(1)); }
-  if (mb) got = { mb, attach: [], warnings: flatNotes };
+  if (mb) { const note = cxLeftOutNote(text); got = { mb, attach: [], warnings: note ? [...flatNotes, note] : flatNotes }; }
   else if (smilesOnly) return { error: `"${t}" isn't SMILES.` };
   else {
     const named = await nameToMolfile(t);
