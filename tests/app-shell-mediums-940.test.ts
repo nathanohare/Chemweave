@@ -50,7 +50,14 @@ describe('Import Structures from Picture', () => {
     const src = readFileSync('src/main.ts', 'utf8');
     const at = src.indexOf('async function readPictures(');
     const body = src.slice(at, src.indexOf('\n}\n', at));
-    expect(body).toMatch(/const from = ws\.active;/);
+    expect(body).toMatch(/async function readPictures\(pics: PictureFile\[\], from: Tab\)/);
+    // (taken when the command is given, before the picture is chosen or read: another tab can come forward meanwhile)
+    for (const head of ['async function importPicture(', 'async function importPastedPicture(', 'async function importPdf(']) {
+      const at2 = src.indexOf(head);
+      const b = src.slice(at2, src.indexOf('\n}\n', at2));
+      expect(b.indexOf('const from = ws.active;'), head).toBeGreaterThan(0);
+      expect(b.indexOf('const from = ws.active;'), head).toBeLessThan(b.indexOf('await '));
+    }
     expect(body).toMatch(/ws\.hold\(from\)/);
     expect(body).toMatch(/place: placeReadIn\(from, importHost\.place\)/);
     const helper = src.slice(src.indexOf('function placeReadIn('), src.indexOf('\n}\n', src.indexOf('function placeReadIn(')));
@@ -79,5 +86,17 @@ describe('The welcome card and windows', () => {
     expect(src).toMatch(/onWindowOpen\(\(\) => welcomeAside\?\.\(\)\)/);
     expect(src).not.toMatch(/\$\('#welcome-close'\)\.click\(\)/);
     for (const f of ['src/ui/arrange-dialog.ts', 'src/ui/periodic-table.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/welcome-close/);
+    // the Start view, shown in the card's place once it has been seen, is put away too
+    const start = src.slice(src.indexOf('function showStartView('), src.indexOf('\n}\n', src.indexOf('function showStartView(')));
+    expect(start).toMatch(/welcomeAside = off;/);
+  });
+
+  it('windows that leave the drawing usable (opened with show, not showModal) say so too', () => {
+    for (const f of ['src/ui/symbol-window.ts', 'src/ui/sheet-data-ui.ts', 'src/ui/knowledge-base.ts', 'src/ui/ligand-library.ts']) {
+      const s = readFileSync(f, 'utf8');
+      const shows = s.match(/\bd\.show\(\)/g)?.length ?? 0;
+      expect(shows, f).toBeGreaterThan(0);
+      expect(s.match(/windowOpened\(/g)?.length ?? 0, f).toBe(shows);
+    }
   });
 });

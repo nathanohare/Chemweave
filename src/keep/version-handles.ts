@@ -31,17 +31,27 @@ function idbStore(): HandleStore | null {
     r.onerror = () => reject(r.error);
   }));
   return {
-    async all() {
-      const [keys, values] = await Promise.all([req('readonly', (s) => s.getAllKeys()), req('readonly', (s) => s.getAll())]);
-      return keys.map((k, i) => ({ key: String(k), handle: values[i] as FileHandle }));
-    },
+    // (keys and handles read together, in one pass over the store, so a handle can't be paired with another's key)
+    all: () => open().then((d) => new Promise((resolve, reject) => {
+      const out: { key: string; handle: FileHandle }[] = [];
+      const r = d.transaction('handles', 'readonly').objectStore('handles').openCursor();
+      r.onsuccess = () => {
+        const c = r.result;
+        if (!c) { resolve(out); return; }
+        out.push({ key: String(c.key), handle: c.value as FileHandle });
+        c.continue();
+      };
+      r.onerror = () => reject(r.error);
+    })),
     async put(key, handle) { await req('readwrite', (s) => s.put(handle, key)); },
   };
 }
 
 let shared: HandleStore | null | undefined;
-/** Keys already found for handles this session (the same handle object asks once). */
-const known = new WeakMap<object, string>();
+/** Keys found, or being found, for handles this session (the same handle object asks once, even when asked twice at once). */
+const known = new WeakMap<object, Promise<string>>();
+/** One lookup at a time: two files of the same name saved together would otherwise both take the plain key. */
+let queue: Promise<unknown> = Promise.resolve();
 
 /**
  * The key a browser file's versions are filed under. The first file of a name keeps the plain
@@ -49,24 +59,27 @@ const known = new WeakMap<object, string>();
  * file of that name gets `browser:<id>:<name>`. Where the page can't keep handles, or the browser
  * can't tell two handles apart, the name alone, as before.
  */
-export async function browserVersionKey(handle: FileHandle, name: string, store: HandleStore | null = (shared ??= idbStore())): Promise<string> {
+export function browserVersionKey(handle: FileHandle, name: string, store: HandleStore | null = (shared ??= idbStore())): Promise<string> {
   const plain = `browser:${handle.name || name}`;
+  const h = handle as Handle;
+  if (!store || !h.isSameEntry) return Promise.resolve(plain);
   const got = known.get(handle);
   if (got) return got;
-  const h = handle as Handle;
-  if (!store || !h.isSameEntry) return plain;
-  try {
+  const find = queue.then(async () => {
     const all = await store.all();
     const named = all.filter((e) => e.handle?.name === h.name);
     for (const e of named) {
-      if (await h.isSameEntry(e.handle).catch(() => false)) { known.set(handle, e.key); return e.key; }
+      if (await h.isSameEntry!(e.handle).catch(() => false)) return e.key;
     }
     const key = named.some((e) => e.key === plain) ? `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}` : plain;
     await store.put(key, handle);
-    known.set(handle, key);
     return key;
-  } catch {
-    // (storage refused: as before, by name)
+  }).catch(() => {
+    // (storage refused: as before, by name, and asked again next time)
+    known.delete(handle);
     return plain;
-  }
+  });
+  queue = find;
+  known.set(handle, find);
+  return find;
 }

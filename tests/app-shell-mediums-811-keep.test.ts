@@ -40,6 +40,18 @@ describe('Recover Unsaved Work ▸ Reopen', () => {
     expect(adopt.mock.calls[0][0]).toMatchObject({ id: 9, token: 3 });
   });
 
+  it('keeps the old copy when the new one could not be written (storage full)', async () => {
+    const tab = { id: 9, name: 'Example.json', ref: { kind: 'none' }, stamp: null, dirty: true, mode: 'drawing' } as unknown as Tab;
+    const { keeper } = setUp(tab);
+    const s = old();
+    vi.spyOn(keeper.recovery, 'read').mockResolvedValue(enc('<CDXML/>'));
+    vi.spyOn(keeper.recovery, 'adopt').mockRejectedValue(new Error('QuotaExceededError'));
+    const forget = vi.spyOn(keeper.recovery, 'forget').mockResolvedValue();
+    ui.recover = { action: 'reopen', picked: s.tabs.map((t) => ({ session: s, tab: t })) };
+    await priv(keeper).offer([s], false);
+    expect(forget).not.toHaveBeenCalled();
+  });
+
   it('puts back how its file is written: a Ketcher .json saves as Ketcher’s, a V3000 molfile as V3000', async () => {
     const tab = { id: 9, name: 'Example.json', ref: { kind: 'none' }, stamp: null, dirty: true, mode: 'drawing' } as unknown as Tab;
     const { keeper } = setUp(tab);

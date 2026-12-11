@@ -809,7 +809,7 @@ export class Keeper {
     for (const s of left) {
       const mine = r.picked.filter((x) => x.session === s).map((x) => x.tab);
       // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
-      let done = mine;
+      let done = mine, held = 0;
       if (r.action === 'reopen') {
         done = [];
         for (const t of mine) {
@@ -826,11 +826,13 @@ export class Keeper {
             opened++;
             // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
             // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
-            if (!this.ended && tab.dirty) await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).catch(() => {});
-            done.push(t);
+            // (when the new copy couldn't be written, or the app is closing, the old one is kept: it is the only copy)
+            const adopted = !tab.dirty || (!this.ended && await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).then(() => true, () => false));
+            if (adopted) done.push(t);
+            else held++;
           }
         }
-        unread += mine.length - done.length;
+        unread += mine.length - done.length - held;
       }
       if (done.length) await this.recovery.forget(s, done.map((t) => t.file)).catch(() => {});
       if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});

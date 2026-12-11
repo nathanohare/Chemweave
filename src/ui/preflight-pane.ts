@@ -207,7 +207,7 @@ export class PreflightPane {
       b.type = 'button';
       b.textContent = 'Use Journal Drawing Style';
       b.title = `Redraw all structures in the "${style}" drawing style (bond length, line widths, label font and size), the settings ${j.name.replace(/ \(.*/, '')} publishes for structures drawn at print size. Undo reverts it.`;
-      b.addEventListener('click', () => { this.host.useStyle(style); this.refresh(); });
+      b.addEventListener('click', () => { if (this.current()) { this.host.useStyle(style); this.refresh(); } });
       btns.append(b);
     }
     const ex = document.createElement('button');

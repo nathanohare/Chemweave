@@ -13,6 +13,19 @@ describe('SI recovery at start', () => {
     expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '/w/1/Example SI' }, src, new Set())).toBe('offer');
     expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '/w/1/Example SI' }, { ...src!, unsaved: false }, new Set())).toBe('discard');
   });
+
+  it('one with no project folder and such a note is still deleted once it is old, as one with no note is', async () => {
+    const files = new SiFiles(async <T,>(cmd: string): Promise<T> => {
+      if (cmd === 'read_text_file') return '{"title": "Example SI"}' as T;
+      throw new Error(cmd);
+    });
+    const src = await files.source('/w/2');
+    const now = Date.UTC(2026, 0, 31), old = Date.UTC(2026, 0, 1), recent = Date.UTC(2026, 0, 30);
+    expect(recoveryAction({ working: '/w/2', modified: old, mine: false, root: '' }, src, new Set(), now)).toBe('discard');
+    expect(recoveryAction({ working: '/w/2', modified: recent, mine: false, root: '' }, src, new Set(), now)).toBe('skip');
+    // (a note that says changes are unsaved keeps it, however old)
+    expect(recoveryAction({ working: '/w/2', modified: old, mine: false, root: '' }, { ...src!, unstated: undefined }, new Set(), now)).toBe('skip');
+  });
 });
 
 describe('Cropped pictures in exported files', () => {
@@ -30,6 +43,8 @@ describe('Cropped pictures in exported files', () => {
     const b = body('async function exportPdf(');
     expect(b.indexOf('cropPicturesForSvg(')).toBeGreaterThan(0);
     expect(b.indexOf('cropPicturesForSvg(')).toBeLessThan(b.indexOf('writePdf('));
+    // (inside the try: a picture too big to cut gives a message, not a progress window left open)
+    expect(b.lastIndexOf('try {', b.indexOf('cropPicturesForSvg('))).toBeGreaterThan(b.indexOf('watch?.show()'));
   });
 });
 
@@ -52,6 +67,19 @@ describe('Version History in the web version', () => {
     expect(await browserVersionKey(handle('B'), 'results.cdxml', store)).toBe(kb);
     // a browser that can't tell handles apart keeps the name
     expect(await browserVersionKey({ name: 'x.cdxml' } as never, 'x.cdxml', store)).toBe('browser:x.cdxml');
+  });
+
+  it('two files of the same name saved at the same moment still get a history each, and one file asked twice at once is kept once', async () => {
+    const { browserVersionKey } = await import('../src/keep/version-handles');
+    const kept: { key: string; handle: never }[] = [];
+    const slow = () => new Promise((r) => setTimeout(r, 5));
+    const store = { all: async () => { await slow(); return [...kept]; }, put: async (key: string, handle: never) => { await slow(); kept.push({ key, handle }); } };
+    const handle = (where: string) => ({ name: 'data.cdxml', where, isSameEntry: async (o: { where?: string }) => o.where === where }) as never;
+    const a = handle('A'), b = handle('B');
+    const [ka, ka2, kb] = await Promise.all([browserVersionKey(a, 'data.cdxml', store), browserVersionKey(a, 'data.cdxml', store), browserVersionKey(b, 'data.cdxml', store)]);
+    expect(ka).toBe(ka2);
+    expect(kb).not.toBe(ka);
+    expect(kept).toHaveLength(2);
   });
 });
 

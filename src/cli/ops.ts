@@ -745,7 +745,7 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
       // svg.ts cropPicturesForSvg says; the command line can't read a picture's pixels to cut it down, so it is left out)
       const p = picture();
       const cut = await cropPicturesForSvg(p.items, async () => null);
-      return { data: itemsToSvg(cut.items, p.box), notes: cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png or pdf`] : [] };
+      return { data: itemsToSvg(cut.items, p.box), notes: cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png (the command line's pdf shows pictures as gray boxes)`] : [] };
     }
     case 'png': {
       const want = png.dpi ?? 300;

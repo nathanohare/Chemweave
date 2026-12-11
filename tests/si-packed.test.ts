@@ -93,7 +93,7 @@ describe('the desktop app’s side', () => {
     expect(await files.source('/data/si-working/2')).toBe(null);
     written.set('/data/si-working/3/source.json', '{"file": 4, "unsaved": "yes", "stamp": {"modified": "x"}}');
     // (an "unsaved" that isn't false may hide unsaved changes: offered, not deleted)
-    expect(await files.source('/data/si-working/3')).toEqual({ file: null, title: '', opened: '', unsaved: true, stamp: null, root: '' });
+    expect(await files.source('/data/si-working/3')).toEqual({ file: null, title: '', opened: '', unsaved: true, stamp: null, root: '', unstated: true });
   });
 });
 

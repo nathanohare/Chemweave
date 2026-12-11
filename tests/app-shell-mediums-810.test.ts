@@ -47,14 +47,15 @@ describe('Check Figure for Journal', () => {
     const fixed: string[] = [];
     const selected: string[] = [];
     const exported: string[] = [];
+    const styled: string[] = [];
     let checks = 0;
     const pane = new PreflightPane({
       // a figure far wider than any journal column, so Make It Fit is offered
       figure: () => { checks++; return { items: [], box: { x1: 0, y1: 0, x2: 3000, y2: 200 } }; },
       select: () => { selected.push(front); },
       fix: () => { fixed.push(front); return false; },
-      styleFor: () => undefined,
-      useStyle: () => {},
+      styleFor: () => 'ACS 1996',
+      useStyle: () => { styled.push(front); },
       exportFor: () => { exported.push(front); },
       open: () => {},
       whose: () => front,
@@ -75,6 +76,13 @@ describe('Check Figure for Journal', () => {
     expect(exported).toEqual([]);
     document.querySelector<HTMLButtonElement>('.preflight-pane .pf-buttons .primary')!.click();
     expect(exported).toEqual(['tab A']);
+    // and Use Journal Drawing Style restyles only the figure that was checked
+    const styleBtn = () => [...document.querySelectorAll<HTMLButtonElement>('.preflight-pane .pf-buttons button')].find((b) => b.textContent === 'Use Journal Drawing Style')!;
+    front = 'tab B';
+    styleBtn().click();
+    expect(styled).toEqual([]);
+    styleBtn().click();
+    expect(styled).toEqual(['tab B']);
     expect(selected).toEqual([]);
   });
 });
@@ -88,6 +96,7 @@ describe('Split screen: a canvas live beside another tab, once clicked', () => {
     ['Export Molfile names the file after it', 'async function exportMolfile('],
     ['Print prints it', 'async function printNow('],
     ['Export Picture exports it', 'async function exportPicture('],
+    ['Export to PDF exports it', 'async function exportPdf('],
     ['the Compound Library says Insert puts a compound into it', 'function compoundInsertsInto('],
   ] as const) {
     it(`${name}, not the tab beside it`, () => {
@@ -97,4 +106,16 @@ describe('Split screen: a canvas live beside another tab, once clicked', () => {
       expect(b).not.toMatch(/deckNow\(\)/);
     });
   }
+});
+
+describe('The live link (an AI model adding to the drawing) with a canvas live beside another tab', () => {
+  const src = readFileSync('src/main.ts', 'utf8');
+  const body = (head: string) => { const at = src.indexOf(head); expect(at).toBeGreaterThan(0); return src.slice(at, src.indexOf('\n}\n', at)); };
+  it('adds to the canvas once it is clicked, not refusing because a document is the tab beside it', () => {
+    expect(body('function liveFront(')).toMatch(/const t = focusTab\(\);/);
+    expect(body('function liveTab(')).toMatch(/if \(which === null\) return focusTab\(\);/);
+    const text = src.slice(src.indexOf('  text: async (text, who) => {'), src.indexOf('  text: async (text, who) => {') + 120);
+    expect(text).toMatch(/const t = focusTab\(\);/);
+    expect(src).not.toMatch(/kind: MODE_NAMES\[t\.mode\], front: t === ws\.active/);
+  });
 });

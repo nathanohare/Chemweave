@@ -4253,7 +4253,7 @@ function liveDoc(t: Tab): Doc | null {
 }
 
 function liveTab(which: string | number | null): Tab {
-  if (which === null) return ws.active;
+  if (which === null) return focusTab();
   const t = typeof which === 'number' ? ws.tabs[Math.floor(which) - 1] : ws.tabs.find((x) => x.name === which) ?? ws.tabs.find((x) => x.name.toLowerCase() === which.toLowerCase());
   if (!t) throw new Error(`No tab ${typeof which === 'number' ? `number ${which}` : `named "${which}"`} is open. Open tabs: ${ws.tabs.map((x, i) => `${i + 1}. ${x.name}`).join('; ')}.`);
   return t;
@@ -4275,7 +4275,8 @@ function liveWindowState(): LiveWindowState {
 
 /** The front tab, when what it shows can be added to; else why not. */
 function liveFront(): Tab {
-  const t = ws.active;
+  // (a canvas live beside a document or sheet, once clicked, is the one in front: focusTab)
+  const t = focusTab();
   // (the kind of tab first; then never in the middle of something the person is doing: it would join their step of Undo, or land under a window)
   const problem = frontProblem({ name: t.name, kind: MODE_NAMES[t.mode], drawable: t.mode === 'drawing' || t.mode === 'slides' || t.mode === 'design' }, liveWindowState());
   if (problem) throw new Error(problem);
@@ -4287,7 +4288,7 @@ const liveHost: LiveHost = {
   savePrefs: (p) => { livePrefs = p; storeSettings(); },
   tabs: (): LiveTab[] => ws.tabs.map((t, i) => {
     const readWith = t.si ? 'app_read_si' : liveDoc(t) ? 'app_read_drawing' : undefined;
-    return { index: i + 1, name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, unsaved: t.dirty, readable: !!readWith, ...(readWith ? { readWith } : {}) };
+    return { index: i + 1, name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), unsaved: t.dirty, readable: !!readWith, ...(readWith ? { readWith } : {}) };
   }),
   read: async (which): Promise<LiveDrawing> => {
     const t = liveTab(which);
@@ -4297,10 +4298,10 @@ const liveHost: LiveHost = {
     // (what the person hid in the Selection Pane or Layers panel is not sent)
     const cdxml = writeCdxml(withoutHidden(d), { name: t.name, textMeasure: measureText });
     // (the selection is the front tab's only: a canvas beside a document, in the background, has its own, which the keys aren't on)
-    const mols = d === doc && t === ws.active && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
+    const mols = d === doc && t === focusTab() && editor.sel.atoms.size ? chosenStructures().map((f) => toMolfile(doc, f, '')).filter((ex) => !ex.generic.length).map((ex) => ex.molblock) : [];
     const selected: string[] = [];
     if (chem.ready) for (const mb of mols) { const smi = await chem.molToSmiles(mb).catch(() => null); if (smi) selected.push(smi); }
-    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === ws.active, cdxml, selected };
+    return { name: t.name, kind: MODE_NAMES[t.mode], front: t === focusTab(), cdxml, selected };
   },
   insert: async (cdxml, replace, who) => {
     const t = liveFront();
@@ -4343,7 +4344,7 @@ const liveHost: LiveHost = {
     return `${old.length ? (frags.length > 1 ? `Replaced the ${frags.length} selected structures` : 'Replaced the selected structure') : 'Added the drawing'} in "${t.name}" (selected there; one Undo step).`;
   },
   text: async (text, who) => {
-    const t = ws.active;
+    const t = focusTab();
     if (t.mode === 'document') {
       // (the same as for a drawing: not behind a slide show, a window or a structure being drawn)
       const busy = windowBusy(liveWindowState());
@@ -9214,33 +9215,36 @@ const importHost: ImportHost = {
 /** File > Import > Import Structures from Picture: the selected picture, or one chosen from a file. */
 async function importPicture(): Promise<void> {
   finishTyping();
+  // (the tab the command was given in, before the picture is read or chosen: another can come forward meanwhile)
+  const from = ws.active;
   const sel = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => s?.kind === 'picture' && !!s.src);
   // (a cropped picture is read as it is shown: the part its crop hides is never read or sent)
   const pics: PictureFile[] = sel.length ? await selectedPictures(sel) : await pickPicture().then((p) => (p ? [p] : []));
-  await readPictures(pics);
+  await readPictures(pics, from);
 }
 
 /** File > Import > Paste Picture as Structure: a picture on the clipboard (a screenshot, or copied from a paper). */
 async function importPastedPicture(): Promise<void> {
   finishTyping();
+  const from = ws.active;
   let got: { bytes: Uint8Array; mime: string } | null = null;
   try {
     const p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
     if (p.kind === 'picture') got = { bytes: p.bytes, mime: p.mime };
   } catch { /* nothing readable */ }
   if (!got) { flash('Copy a picture of a structure first (a screenshot works), then use this again.'); return; }
-  await readPictures([{ name: 'Pasted picture', ...got }]);
+  await readPictures([{ name: 'Pasted picture', ...got }], from);
 }
 
 /** File > Import > Import Structures from PDF: every drawing on the pages, read and offered on the review screen. */
 async function importPdf(): Promise<void> {
   finishTyping();
+  const from = ws.active;
   if (!await canReadStructures(importHost)) return;
   const f = await openBytesDialog('PDF files', [], ['pdf']).catch(async (e) => { await showError(String(e)); return null; });
   if (!f) return;
   // the pages are read with only a progress line showing, so another tab may show by the time Place
-  // is pressed: the structures go to the tab the import started in, kept even if it is an empty new drawing
-  const from = ws.active;
+  // is pressed: the structures go to the tab the import started in (taken before the file was chosen), kept even if it is an empty new drawing
   const release = ws.hold(from);
   try {
     await readPdf(f, from);
@@ -9279,11 +9283,10 @@ async function readPdf(f: { name: string; bytes: Uint8Array }, from: Tab): Promi
   });
 }
 
-async function readPictures(pics: PictureFile[]): Promise<void> {
+async function readPictures(pics: PictureFile[], from: Tab): Promise<void> {
   if (!pics.length) return;
   // the pictures are read (by the AI model, a while) and reviewed while another tab can come to the front:
   // the structures go to the tab the import started in, as Import Structures from PDF's do (readPdf)
-  const from = ws.active;
   const release = ws.hold(from);
   try {
     await importPictureFiles({ ...importHost, place: placeReadIn(from, importHost.place) }, pics);
@@ -10281,14 +10284,17 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   watch?.show();
   // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
   // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
+  // (each picture read once, however many slides it is on)
   let missed = 0;
-  for (const p of pages) {
-    if (!p.items.some((it) => it.kind === 'image' && it.crop)) continue;
-    const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
-    p.items = cut.items;
-    missed += cut.missed;
-  }
+  const read = new Map<string, ReturnType<typeof imagePixels>>();
+  const pixelsOnce = (src: string) => { let got = read.get(src); if (!got) read.set(src, got = imagePixels(src)); return got; };
   try {
+    for (const p of pages) {
+      if (!p.items.some((it) => it.kind === 'image' && it.crop)) continue;
+      const cut = await cropPicturesForSvg(p.items, pixelsOnce);
+      p.items = cut.items;
+      missed += cut.missed;
+    }
     const bytes = await writePdf(pages, { title: name.replace(/\.[^.]+$/, ''), image: pdfImage, fonts: pdfFonts, fallback: pdfFallbackFonts, ...(attach ? { attachments: attach } : {}), ...(watch ? { progress: (d: number, t: number) => watch.progress(d, t) } : {}) });
     await writeFile(target.ref, target.name, bytes, PDF);
   } catch (e) {
@@ -20954,7 +20960,7 @@ const welcomeCard = $('#welcome');
 if (isMac) for (const k of welcomeCard.querySelectorAll('kbd')) k.textContent = k.textContent!.replace(/^Alt$/, '⌥').replace(/^Ctrl$/, '⌘');
 /** While the welcome card shows: looks, on each change, for drawing having started. */
 let welcomeWatch: (() => void) | null = null;
-/** While the welcome card shows: puts it away without counting it as seen (a window opened over it). */
+/** While the welcome card or the Start view shows: puts it away without counting the card as seen (a window opened over it). */
 let welcomeAside: (() => void) | null = null;
 // any window opening (a command's window, Settings, a tool window) puts the card away rather than
 // leaving it under the window; the desktop app shows it again at the next start, as it wasn't closed
@@ -20990,11 +20996,13 @@ function showStartView(): void {
   const seen = doc.version;
   const tab = ws.active;
   const off = () => {
-    welcomeWatch = null;
+    welcomeWatch = welcomeAside = null;
     if (card.hidden) return;
     card.hidden = true;
     if (!again.checked) { startView = false; storeSettings(); }
   };
+  // (a window opening puts it away too, as it does the welcome card)
+  welcomeAside = off;
   card.onclick = (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-start]');
     if (!b) return;

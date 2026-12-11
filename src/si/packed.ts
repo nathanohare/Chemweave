@@ -111,7 +111,11 @@ export interface SiWorking { working: string; root: string }
  * yet), its title, whether it has changes not saved to the file, the file as it was when last
  * opened or saved (to tell whether it changed elsewhere since), and where the project's folder is.
  */
-export interface SiSource { file: string | null; title: string; opened: string; unsaved: boolean; stamp: { modified: number; size: number } | null; root: string }
+export interface SiSource {
+  file: string | null; title: string; opened: string; unsaved: boolean; stamp: { modified: number; size: number } | null; root: string;
+  /** Read back from a note that did not say whether anything was unsaved (unsaved is then true, to be safe). */
+  unstated?: boolean;
+}
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -142,6 +146,7 @@ export class SiFiles {
         file: typeof got.file === 'string' ? got.file : null, title: typeof got.title === 'string' ? got.title : '', opened: typeof got.opened === 'string' ? got.opened : '',
         // (only a note that says so in as many words has nothing unsaved: one without the word may hold the only copy of changes, and is offered)
         unsaved: got.unsaved !== false, stamp: st, root: typeof got.root === 'string' ? got.root : '',
+        ...(typeof got.unsaved === 'boolean' ? {} : { unstated: true }),
       };
     } catch {
       return null;
@@ -161,14 +166,14 @@ export const STRAY_COPY_DAYS = 14;
  * copy, or a copy with every change saved), or offered back. A copy whose note is missing or
  * can't be read is offered rather than deleted: it may hold the only copy of changes. One whose
  * project folder isn't found can't be opened as a project, so it is left alone, unless its note
- * says everything in it was saved, or it has no note at all (an unpack cut short, most likely)
+ * says everything in it was saved, or it has no note at all, or one that doesn't say (an unpack cut short, most likely)
  * and its folder was last changed more than STRAY_COPY_DAYS ago (`now`, ms), so it isn't kept
  * forever. A note that says changes are unsaved keeps it, however old.
  */
 export function recoveryAction(l: LeftOver, src: SiSource | null, open: ReadonlySet<string>, now = Date.now()): 'skip' | 'discard' | 'offer' {
   if (l.mine || open.has(l.working)) return 'skip';
   if (src && !src.unsaved) return 'discard';
-  if (!l.root) return !src && l.modified > 0 && now - l.modified > STRAY_COPY_DAYS * 24 * 3600 * 1000 ? 'discard' : 'skip';
+  if (!l.root) return (!src || src.unstated) && l.modified > 0 && now - l.modified > STRAY_COPY_DAYS * 24 * 3600 * 1000 ? 'discard' : 'skip';
   return 'offer';
 }
 

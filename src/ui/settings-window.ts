@@ -427,6 +427,8 @@ export class SettingsWindow {
     const sec = section ?? resolved.section;
     if (this.page === targetId && this.current) {
       // the page already showing: keep what is typed on it (building it again would drop unapplied changes), only move to the section asked for
+      // (and the section asked for is not kept for the page's next rebuild, after Apply, to jump to)
+      this.targetSection = undefined;
       if (sec) this.pane.querySelector<HTMLElement>(`[data-sec="${CSS.escape(sec)}"]`)?.scrollIntoView({ block: 'start' });
       return;
     }
