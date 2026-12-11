@@ -73,3 +73,40 @@ describe('pasting slides with a layout of their own', () => {
     expect(here.master.layouts?.map((l) => l.name)).toEqual(['Quote']);
   });
 });
+
+describe('pasting slides with a layout of their own, again and from this deck', () => {
+  const withLayout = (name: string, y: number): Deck => {
+    const d = Deck.blank(new Doc());
+    const master = { ...defaultMaster(), layouts: [{ id: 'u1', name, boxes: [{ ph: 'title' as const, x: 0.1, y, w: 0.8, h: 0.15, justify: 'center' as const }] }] };
+    d.load([d.makeSlide('u1', undefined, '', {}, master)], d.size, master);
+    return d;
+  };
+
+  it('pasted twice from the same other deck, its layout comes in once', () => {
+    const here = withLayout('Quote', 0.1), there = withLayout('Big Number', 0.6);
+    here.pasteSlides(there.copySlides([0]), false, 0);
+    here.pasteSlides(there.copySlides([0]), false, 1);
+    expect(here.master.layouts?.map((l) => l.name)).toEqual(['Quote', 'Big Number']);
+    expect(here.slides[2].layout).toBe(here.slides[1].layout);
+  });
+
+  it('the same layout stored with its fields in another order is the same layout', () => {
+    const here = withLayout('Quote', 0.1), there = withLayout('Big Number', 0.6);
+    here.pasteSlides(there.copySlides([0]), false, 0);
+    const copy = there.copySlides([0]);
+    const l = copy.master.layouts![0];
+    copy.master.layouts = [{ boxes: l.boxes, name: l.name, id: l.id }];
+    here.pasteSlides(copy, false, 1);
+    expect(here.master.layouts?.length).toBe(2);
+  });
+
+  it('copied in this deck, its layout edited in Slide Master, then pasted: the slide follows the edited layout', () => {
+    const here = withLayout('Quote', 0.1);
+    const copy = here.copySlides([0]);
+    here.setLayouts([{ id: 'u1', name: 'Quote', boxes: [{ ph: 'title', x: 0.1, y: 0.4, w: 0.8, h: 0.15, justify: 'center' }] }]);
+    here.pasteSlides(copy, false, 0);
+    expect(here.slides[1].layout).toBe('u1');
+    expect(here.master.layouts?.length).toBe(1);
+    expect(layoutDef(here.master, here.slides[1].layout).boxes[0].y).toBe(0.4);
+  });
+});

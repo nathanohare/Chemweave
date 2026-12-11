@@ -792,6 +792,9 @@ export function deckLayouts(m: Master | undefined): LayoutDef[] {
   ];
 }
 
+/** Two layouts alike in all but their ids (whatever order their fields were stored in). */
+const sameLayout = (a: LayoutDef, b: LayoutDef): boolean => sameData({ ...a, id: '' }, { ...b, id: '' });
+
 /** A layout of the deck (Title and Content in place of one the deck doesn't have). */
 export function layoutDef(m: Master | undefined, id: LayoutId): LayoutDef {
   const own = m?.layouts?.find((x) => x.id === id);
@@ -2554,11 +2557,19 @@ export class Deck {
     const added = missing.map((id) => copyLayout(layoutDef(from.master, id)));
     // (a layout of its own with the id of another one here: each deck numbers its own u1, u2…, so the
     // same id can be another layout; it comes in under a new id, its slides with it)
+    // (not from this deck itself: its slides follow its own layouts as they are now, edited in
+    // Slide Master since the copy or not; and one pasted before, from the same deck or another, is
+    // used again rather than added once more)
     const renamed = new Map<LayoutId, LayoutId>();
     const all = [...deckLayouts(this.master), ...added];
+    const sameDeck = from.origin !== undefined && from.origin === this.uid;
     for (const id of used) {
-      if (isBuiltinLayout(id) || missing.includes(id) || JSON.stringify(layoutDef(this.master, id)) === JSON.stringify(layoutDef(from.master, id))) continue;
-      const def = { ...copyLayout(layoutDef(from.master, id)), id: newLayoutId(all) };
+      if (sameDeck || isBuiltinLayout(id) || missing.includes(id)) continue;
+      const theirs = layoutDef(from.master, id);
+      if (sameLayout(layoutDef(this.master, id), theirs)) continue;
+      const twin = all.find((l) => !isBuiltinLayout(l.id) && sameLayout(l, theirs));
+      if (twin) { renamed.set(id, twin.id); continue; }
+      const def = { ...copyLayout(theirs), id: newLayoutId(all) };
       added.push(def);
       all.push(def);
       renamed.set(id, def.id);
@@ -2607,7 +2618,6 @@ export class Deck {
     // when they still name the same slide in this deck, and are let go when they would name another slide here
     const copyOf = new Map<number, number>();
     from.slides.forEach((c, k) => { if (c.id !== undefined) copyOf.set(c.id, slides[k].id); });
-    const sameDeck = from.origin === this.uid;
     for (const made of slides) {
       made.doc.bulk(() => relinkSlides(made.doc, (link) => {
         const n = slideOfLink(link);

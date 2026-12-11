@@ -59,6 +59,46 @@ describe('videos in the slide show (#873)', () => {
   });
 });
 
+describe('videos in the slide show, shown again (#873)', () => {
+  it('a slide shown again plays from the same blob: URL, made once for the show and let go when it stops', () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.setLayout('blank' as never);
+    d.addSlide('blank');
+    const made: string[] = [], revoked: string[] = [];
+    const U = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+    const was = { c: U.createObjectURL, r: U.revokeObjectURL };
+    U.createObjectURL = () => { const u = `blob:test/${made.length}`; made.push(u); return u; };
+    U.revokeObjectURL = (u: string) => { revoked.push(u); };
+    try {
+      const canvas = document.createElement('canvas');
+      const host = document.createElement('div');
+      host.append(canvas);
+      document.body.append(host);
+      HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+      HTMLMediaElement.prototype.pause = noop;
+      const doc = d.docOf(0);
+      doc.edit('video', () => doc.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 200, y2: 120, src: 'data:image/png;base64,AAAA', px: { w: 1, h: 1 }, video: { src: 'data:video/mp4;base64,AAAA' } } as never));
+      (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 1;
+      const p = new Player(canvas, d);
+      p.resize(960, 540, 1);
+      p.show(0);
+      p.show(1);
+      expect(host.querySelector('video')).toBeNull();
+      p.show(0);
+      expect(host.querySelector('video')!.getAttribute('src')).toBe('blob:test/0');
+      expect(made).toEqual(['blob:test/0']);
+      expect(revoked).toEqual([]);
+      p.stop();
+      expect(revoked).toEqual(['blob:test/0']);
+      host.remove();
+    } finally {
+      U.createObjectURL = was.c;
+      U.revokeObjectURL = was.r;
+    }
+  });
+});
+
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 40, 0, 0, 0, 30]);
 const pptxOpts: PptxOptions = { async picture() { return null; }, async svgToPng() { return PNG; } };
 
@@ -144,7 +184,8 @@ describe('right-to-left text in a printed SVG (#962)', () => {
     const item: Item = { kind: 'text', text, x: 10, y: 20, size: 12, family: 'Arial', bold: false, italic: false, color: '#000000', widths: [...text].map(() => 6), rtl: true };
     const svg = itemsToSvg([item], { x1: 0, y1: 0, x2: 200, y2: 100 });
     const el = /<text[^>]*>([^<]*)<\/text>/.exec(svg)!;
-    expect(el[1]).toBe(`123 ${[...word].reverse().join('')}`);
+    // (wrapped in a left-to-right override, U+202D, and its end, U+202C, for a reader that ignores unicode-bidi)
+    expect(el[1]).toBe(`\u202D123 ${[...word].reverse().join('')}\u202C`);
     expect(el[0]).toContain('unicode-bidi="bidi-override"');
     expect(el[0]).toContain('direction="ltr"');
     expect(el[0]).toContain('x="10"');

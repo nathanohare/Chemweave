@@ -170,13 +170,16 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
   /**
    * 2 for two group labels written with the same atom their bonds meet, one with more than carbon
-   * and hydrogen (CO2H and CO2Me, CH2OH and CH2OAc): the same atom, so they pair as it would,
-   * rather than each with a plain carbon on the other side (the chain turned end to end).
+   * and hydrogen, that are an acid or alcohol and its ester or ether (CO2H and CO2Me, CH2OH and
+   * CH2OAc): the same up to their first atoms other than carbon, and one of them no more than that
+   * (see AtomKind.core). They pair as that atom would, rather than each with a plain carbon on the
+   * other side (the chain turned end to end). Two esters (CO2Me and CO2Et), or OMe and OAc, are
+   * other groups, as before.
    */
   const twin = (x: string, y: string) => {
     const p = info(x), q = info(y);
     if (!p?.attach || !q?.attach || p.key === q.key || !p.key.startsWith('group:') || !q.key.startsWith('group:')) return 0;
-    return p.attach === q.attach && !!p.written && !!q.written && (!!p.main || !!q.main) ? 2 : 0;
+    return p.attach === q.attach && !!p.written && !!q.written && (!!p.main || !!q.main) && p.core === q.core && !!p.bare !== !!q.bare ? 2 : 0;
   };
   const same = (x: string, y: string) => samePairing(info(x), info(y)) || twin(x, y) > 0;
   // Exact group matches and matches through a plain atom use separate buckets.

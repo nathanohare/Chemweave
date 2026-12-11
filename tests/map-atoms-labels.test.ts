@@ -11,6 +11,7 @@ import { arialWidth } from '../src/text-metrics';
 import { sceneOf } from '../src/morph/scene';
 import { resolve } from '../src/morph/mapping';
 import { chemMap, mapAtoms } from '../src/morph/atom-map';
+import { kindOf } from '../src/morph/kind';
 import { turnPairs } from '../src/morph/turn';
 import { addNicknames } from '../src/chem/labels';
 
@@ -566,4 +567,21 @@ describe('Map Atoms: carbonyl ligands and written labels on both sides', () => {
       for (let i = 0; i < 3; i++) expect(map.numbers.get(p[i]), `${l} to ${r}, atom ${i}`).toBe(map.numbers.get(sm[i]));
     }
   }));
+});
+
+describe('Map Atoms: which written labels pair as the same atom', () => {
+  it('pairs an acid or alcohol with its ester, ether or acetate, and not two esters or two ethers', () => {
+    // CO2H and its methyl or ethyl ester, CH2OH and its acetate: the same atom the bonds meet and
+    // the same up to the oxygen, the ester's or acetate's group added on it (Clayden, Greeves and
+    // Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 10)
+    const k = (label: string) => kindOf({ z: 6, label });
+    const twins = (x: string, y: string) => k(x).core === k(y).core && !!k(x).bare !== !!k(y).bare;
+    expect(twins('CO2H', 'CO2Me')).toBe(true);
+    expect(twins('CO2Et', 'CO2H')).toBe(true);
+    expect(twins('CH2OH', 'CH2OAc')).toBe(true);
+    // two esters, an ether and an ester, a nitro group and a carbamate: other groups
+    expect(twins('CO2Me', 'CO2Et')).toBe(false);
+    expect(twins('OMe', 'OAc')).toBe(false);
+    expect(twins('NO2', 'NHBoc')).toBe(false);
+  });
 });

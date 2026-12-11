@@ -2417,6 +2417,8 @@ class Reader {
       };
       arrow.tail = at(a.tail);
       arrow.head = at(a.head);
+      // (mirrored by one flip, it bends the other way round from its tail to its head; two flips are a half turn)
+      if (!!box.flipH !== !!box.flipV) arrow.sweep = -a.sweep;
     } else if (box && !a.elbow) {
       arrow.tail = turned({ x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 });
       arrow.head = turned({ x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 });

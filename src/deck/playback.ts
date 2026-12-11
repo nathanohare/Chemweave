@@ -1027,6 +1027,21 @@ export class Player {
     this.dropBehind();
     for (const v of this.carried) this.drop(v);
     this.carried = [];
+    // (the files' blob: URLs, kept while the show ran, are let go now)
+    for (const u of this.urls.values()) u.done();
+    this.urls.clear();
+  }
+
+  /**
+   * Each video or sound's file as a URL to play it from, made once for the show: a file kept in
+   * the drawing as a data: URL plays from a blob: URL (see playableUrl), which a slide shown again,
+   * or a sound playing across slides, goes on using; all are let go when the show stops.
+   */
+  private urls = new Map<string, { url: string; done: () => void }>();
+  private playable(src: string): string {
+    let u = this.urls.get(src);
+    if (!u) { u = playableUrl(src); this.urls.set(src, u); }
+    return u.url;
   }
 
   /**
@@ -1041,9 +1056,9 @@ export class Player {
     this.videos(false, changing);
   }
 
-  private vids = new Map<number, { el: HTMLMediaElement; media: Media; tick: number; release: () => void }>();
+  private vids = new Map<number, { el: HTMLMediaElement; media: Media; tick: number }>();
   /** Sounds playing on from slides before (Play Across Slides). */
-  private carried: { el: HTMLMediaElement; media: Media; tick: number; release: () => void }[] = [];
+  private carried: { el: HTMLMediaElement; media: Media; tick: number }[] = [];
   private hush = false;
   /**
    * Media on the slides play without sound (presenter view: the audience's window has it). Set
@@ -1095,9 +1110,8 @@ export class Player {
         if (el instanceof HTMLVideoElement) el.playsInline = true;
         el.muted = this.quiet || !!m.mute;
         el.preload = 'auto';
-        // (a file kept in the drawing as a data: URL plays from a blob: URL, let go when the element is: see playableUrl)
-        const { url, done: release } = playableUrl(m.src);
-        el.src = url;
+        // (a file kept in the drawing as a data: URL plays from a blob: URL: see playable)
+        el.src = this.playable(m.src);
         el.style.position = 'absolute';
         el.style.pointerEvents = 'none';
         el.style.objectFit = 'fill';
@@ -1125,7 +1139,7 @@ export class Player {
           if (m.rewind) el.currentTime = win().start;
           this.fullScreen(v!, false);
         });
-        v = { el, media: m, tick, release };
+        v = { el, media: m, tick };
         this.vids.set(s.id, v);
         if (m.start !== 'click') this.play(v);
       }
@@ -1163,11 +1177,10 @@ export class Player {
     if (s) this.place(v.el, s);
   }
 
-  private drop(v: { el: HTMLMediaElement; tick: number; release: () => void }): void {
+  private drop(v: { el: HTMLMediaElement; tick: number }): void {
     clearInterval(v.tick);
     v.el.pause();
     v.el.remove();
-    v.release();
   }
 
   /** A click in the show on a video or a sound's icon starts or pauses it; false when there is none there. */

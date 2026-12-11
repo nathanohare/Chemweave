@@ -39,6 +39,13 @@ export interface AtomKind {
   skeleton?: string;
   /** For a group label: what the atom its bonds meet is bonded to inside the group ("8", "8" for CO2Me's carbon), to tell which drawn atom it is. */
   around?: string[];
+  /**
+   * For a group label: the group as far as its first atoms other than carbon, without what is bonded
+   * to them beyond (the same for CO2H, CO2Me and CO2Et, and for CH2OH and CH2OAc), and whether that
+   * is the whole group (bare: CO2H, CH2OH), for pairing an acid or alcohol with its ester or ether.
+   */
+  core?: string;
+  bare?: boolean;
 }
 
 /**
@@ -144,7 +151,21 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, 
     const edges = g.bonds.filter((b) => keep[b.a] && keep[b.b]).map((b) => [b.a, b.b, b.order] as [number, number, number]);
     const skeleton = rootedKey(nodes, edges, keep, false);
     const around = nbs[0].map((i) => nodes[i]).sort();
-    return { key: `group:${rootedKey(nodes, edges, keep, true)}`, attach, written, ring, inner, skeleton, around, ...(written && hetero ? { main: attach } : {}) };
+    // (the group up to its first atoms other than carbon, reached through carbon from the atom its
+    // bonds meet, without what hangs on them: CO2H, CO2Me and CO2Et all C(=O)O, CH2OH and CH2OAc C–O)
+    const near = new Set([0]);
+    const todo = [0];
+    while (todo.length) {
+      const u = todo.pop()!;
+      if (u !== 0 && (g.atoms[u].dummy || g.atoms[u].z !== 6)) continue;
+      for (const v of nbs[u]) if (!near.has(v)) { near.add(v); todo.push(v); }
+    }
+    // (with a deuterium on one of those atoms: CO2D is as bare as CO2H)
+    const onNear = (i: number) => g.bonds.some((b) => (b.a === i && near.has(b.b)) || (b.b === i && near.has(b.a)));
+    const nearKeep = keep.map((k, i) => k && (near.has(i) || (!heavy(i) && onNear(i))));
+    const core = rootedKey(nodes, edges, nearKeep, true);
+    const bare = keep.every((k, i) => !k || nearKeep[i]);
+    return { key: `group:${rootedKey(nodes, edges, keep, true)}`, attach, written, ring, inner, skeleton, around, core, bare, ...(written && hetero ? { main: attach } : {}) };
   }
   if (!g) {
     // a label that can't be read as a formula: an element only when it is that element with its
