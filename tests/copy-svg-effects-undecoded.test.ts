@@ -5,6 +5,7 @@
 // not be made (its image not decoded in time, or not decodable). Here no image decodes (jsdom), so
 // the effects picture is never there; the wait for it is cut short.
 import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 
 vi.mock('../src/render/picture-fx', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/render/picture-fx')>();
@@ -12,7 +13,9 @@ vi.mock('../src/render/picture-fx', async (importOriginal) => {
 });
 
 import { Doc } from '../src/model';
-import { drawingSvgToShare, documentPictureSvgToShare } from '../src/io/clipboard';
+import { drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote } from '../src/io/clipboard';
+import { writeBatchItem } from '../src/io/batch-convert';
+import { dropUnreadFx } from '../src/render/picture';
 
 // (a PNG's signature and header, ISO/IEC 15948, 4 x 1 pixels; the bytes after it mark it in the copy)
 const ORIGINAL = 'data:image/png;base64,' + btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 4, 0, 0, 0, 1, 0x4f, 0x52, 0x49, 0x47));
@@ -44,5 +47,47 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     const got = await documentPictureSvgToShare({ kind: 'picture', src: ORIGINAL, w: 40, h: 10 });
     expect(got?.svg).toContain(ORIGINAL);
     expect(got?.missed).toBe(0);
+  });
+
+  it('Batch Convert to SVG leaves out a picture cut to a shape rather than writing the whole original, and counts it', async () => {
+    const d = new Doc();
+    d.edit('pic', () => {
+      d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' } });
+      d.addShape({ kind: 'rect', x1: 50, y1: 0, x2: 90, y2: 10 } as never);
+    });
+    let missed = 0;
+    const svg = await writeBatchItem({ name: 'Example', doc: d }, 'svg', 300, false, (n) => { missed += n; });
+    expect(typeof svg === 'string' ? svg : '').not.toContain(ORIGINAL.slice(22));
+    expect(missed).toBe(1);
+    // (the drawing converted is left as it was)
+    expect(d.shapes.size).toBe(2);
+  });
+
+  it('takes the pictures whose effects are not there out of a copy (as Export Picture\'s SVG does)', () => {
+    const d = new Doc();
+    d.edit('pic', () => {
+      d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { bg: {} } });
+      d.addShape({ kind: 'picture', x1: 50, y1: 0, x2: 90, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 } });
+    });
+    expect(dropUnreadFx(d)).toBe(1);
+    expect([...d.shapes.values()].map((s) => s.fx)).toEqual([undefined]);
+  });
+
+  it('says a picture left out without calling it cropped', () => {
+    expect(missedPicturesNote(1)).toBe('One picture could not be read in time, so it was left out.');
+    expect(missedPicturesNote(2)).toBe('2 pictures could not be read in time, so they were left out.');
+    expect(missedPicturesNote(0)).toBe('');
+  });
+
+  it('every Copy as SVG says so when pictures were left out, and when nothing could be copied', () => {
+    const main = readFileSync('src/main.ts', 'utf8');
+    const command = (from: string) => { const at = main.indexOf(from); expect(at).toBeGreaterThan(-1); return main.slice(at, main.indexOf('\n  },', at)); };
+    // the spreadsheet's (a structure in a cell) and the Document's
+    for (const body of [command("'copy-svg': async () => {\n    const d = activeStructureDoc();"), command("'copy-svg': async () => {\n    const d = pickedFigureDoc();")]) {
+      expect(body).toContain('SVG_NOT_READ');
+      expect(body).toContain('missedPicturesNote(got.missed)');
+    }
+    // (no message calls a picture left out for its effects a cropped one)
+    expect(main).not.toMatch(/cropped picture'? : `\$\{got\.missed\} cropped pictures/);
   });
 });

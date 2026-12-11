@@ -2954,11 +2954,34 @@ function diagramFrame(c: Contents): Contents['shapes'][number] | null {
   return frame;
 }
 
-/** An element as its local names, attributes (sorted, namespace declarations left out) and children: the same whatever prefixes and spacing a program writes it with. */
+/** Lists in a geometry that say nothing while empty (ECMA-376 Part 1, 20.1.9: avLst, gdLst, ahLst, cxnLst). */
+const EMPTY_SAYS_NOTHING = new Set(['avLst', 'gdLst', 'ahLst', 'cxnLst']);
+/** A line's join (20.1.8.52 round, 20.1.8.43 miter, 20.1.8.9 bevel): Word adds, drops or changes it without the line looking otherwise here. */
+const LINE_JOINS = new Set(['round', 'miter', 'bevel']);
+
+/**
+ * An element as what it draws: its local names, attributes (sorted, namespace declarations left
+ * out) and children, whatever prefixes and spacing a program writes it with, less what Word adds
+ * or drops on its own when it saves the file: an empty adjust or guide list, a line join, a line
+ * end of no kind (20.1.8.38 headEnd, 20.1.8.57 tailEnd: type none is the default), a solid dash
+ * (the default), a line's cap, compound and alignment (cap, cmpd, algn: not drawn differently
+ * here), a hidden line's width, and a color's case (srgbClr val is hex, 20.1.2.3.32).
+ */
 function canonical(el: Element | undefined): string {
   if (!el) return '';
-  const attrs = Array.from(el.attributes).filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:')).map((a) => `${a.localName}=${a.value}`).sort();
-  return `${el.localName}(${attrs.join(' ')})[${Array.from(el.children).map(canonical).join('')}]`;
+  const name = el.localName;
+  const kids = Array.from(el.children);
+  if (EMPTY_SAYS_NOTHING.has(name) && !kids.length) return '';
+  if (LINE_JOINS.has(name)) return '';
+  if ((name === 'headEnd' || name === 'tailEnd') && (el.getAttribute('type') ?? 'none') === 'none') return '';
+  if (name === 'prstDash' && (el.getAttribute('val') ?? 'solid') === 'solid') return '';
+  const hidden = name === 'ln' && kids.some((k) => k.localName === 'noFill');
+  const attrs = Array.from(el.attributes)
+    .filter((a) => a.name !== 'xmlns' && !a.name.startsWith('xmlns:'))
+    .filter((a) => !(name === 'ln' && (['cap', 'cmpd', 'algn'].includes(a.localName) || (hidden && a.localName === 'w'))))
+    .filter((a) => !((name === 'headEnd' || name === 'tailEnd') && ['w', 'len'].includes(a.localName) && a.value === 'med'))
+    .map((a) => `${a.localName}=${name === 'srgbClr' && a.localName === 'val' ? a.value.toUpperCase() : a.value}`).sort();
+  return `${name}(${attrs.join(' ')})[${kids.map(canonical).join('')}]`;
 }
 
 /** A shape's fill (ECMA-376 Part 1, 20.1.8: the fill element in its spPr). */

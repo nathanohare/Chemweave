@@ -417,11 +417,12 @@ export class Sketcher {
     const r = resample(pts, 0.1 * L), reach = 0.3 * L;
     const near = (p: Vec) => r.some((q) => dist(p, q) < reach);
     const atoms = new Set<number>(), bonds = new Set<number>();
+    // (an atom or bond of a ChemDraw object hidden in the Selection Pane isn't shown: never erased)
     for (const p of r) {
-      for (const a of doc.atomsNear(p, reach)) atoms.add(a.id);
+      for (const a of doc.atomsNear(p, reach)) if (shown(a)) atoms.add(a.id);
       for (const b of doc.bondsNear(p, reach)) {
         const p1 = doc.atoms.get(b.a1)!, p2 = doc.atoms.get(b.a2)!;
-        if (near(mul(add(p1, p2), 0.5))) bonds.add(b.id);
+        if (shown(p1) && shown(p2) && near(mul(add(p1, p2), 0.5))) bonds.add(b.id);
       }
     }
     if (!atoms.size && !bonds.size) return;
@@ -457,6 +458,7 @@ export class Sketcher {
     let best: { a: Atom; b: Atom; d: number } | null = null;
     for (const bd of nearby) {
       const a = doc.atoms.get(bd.a1)!, b = doc.atoms.get(bd.a2)!;
+      if (!shown(a) || !shown(b)) continue;
       const da = Math.min(...r.map((p) => dist(p, a))), db = Math.min(...r.map((p) => dist(p, b)));
       if (da < 0.3 * L && db < 0.3 * L && (!best || da + db < best.d)) best = { a, b, d: da + db };
     }
@@ -511,15 +513,18 @@ export class Sketcher {
 
 const unit = (p: Vec): Vec => { const l = Math.hypot(p.x, p.y) || 1; return { x: p.x / l, y: p.y / l }; };
 
+/** Whether an atom is shown: not one of a ChemDraw object hidden in the Selection Pane (it can't be picked, so a stroke never reaches it). */
+const shown = (a: Atom): boolean => !a.ole?.hidden;
+
 function nearestAtom(doc: Doc, p: Vec, r: number): Atom | undefined {
   let best: Atom | undefined, bd = r;
-  for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi) { bd = d; best = a; } }
+  for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && shown(a)) { bd = d; best = a; } }
   return best;
 }
 
 function nearestOnPath(doc: Doc, path: Vec[], r: number): Atom | undefined {
   let best: Atom | undefined, bd = r;
-  for (const p of path) for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi) { bd = d; best = a; } }
+  for (const p of path) for (const a of doc.atomsNear(p, r)) { const d = dist(a, p); if (d < bd && !a.multi && shown(a)) { bd = d; best = a; } }
   return best;
 }
 
@@ -527,7 +532,7 @@ function nearestOnPath(doc: Doc, path: Vec[], r: number): Atom | undefined {
 export function ringAround(doc: Doc, c: Vec, r: number): number[] | null {
   const L = doc.style.bondLength;
   const cand = doc.atomsNear(c, Math.max(r * 1.8, ringRadius(8, L) * 1.1))
-    .filter((a) => !a.multi)
+    .filter((a) => !a.multi && shown(a))
     .sort((a, b) => dist(a, c) - dist(b, c));
   for (let n = 3; n <= 8; n++) {
     const R = ringRadius(n, L);

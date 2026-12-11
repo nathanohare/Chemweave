@@ -3212,19 +3212,17 @@ class DocxReader {
     // a diagram written as a group of its shapes (Word reads that, not the picture): ours while the
     // group holds the shapes as they would be written now, in their order, by their names, places,
     // sizes and text, whatever its alt text (the person's to change, #757). Names alone are
-    // generic (Rectangle 1): a shape added, taken out, moved or retyped in Word, or another
-    // document's diagram pasted in, leaves the alt text to tell. A shape's geometry, fill or outline
-    // changed in Word, or a picture or other shape put in the group, makes it Word's whatever the
-    // alt text says: the diagram here would draw it as it was
+    // generic (Rectangle 1): a shape moved or retyped in Word, or another document's diagram
+    // pasted in, leaves the alt text to tell. A shape's geometry, fill or outline
+    // changed in Word, a shape added or taken out there, or a picture or other shape put in the
+    // group, makes it Word's whatever the alt text says: the diagram here would draw it as it was
     if (!pic && group && m.contents) {
       const want = diagramShapePrints(m.contents, this.drawingStyle);
       const have = kids(group).filter((k) => k.localName === 'wsp').map(wspPrint);
       if (want && want.length) {
-        if (groupHasOtherShapes(group)) return false;
-        if (want.length === have.length) {
-          if (want.some((n, i) => !sameShapeLook(n, have[i]))) return false;
-          if (want.every((n, i) => n === have[i])) return true;
-        }
+        if (groupHasOtherShapes(group) || want.length !== have.length) return false;
+        if (want.some((n, i) => !sameShapeLook(n, have[i]))) return false;
+        if (want.every((n, i) => n === have[i])) return true;
       }
     }
     const blip = kid(pic, 'blipFill', 'blip');

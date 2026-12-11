@@ -2,7 +2,14 @@
 //
 // Add Series: a series name that reads both as a cell and as a formula (C10, CO2, B2).
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// (Add Series' dialog, answered as a person would fill it in)
+const answer: { got: Record<string, string> | null; fields: { name: string; label: string; help?: string }[] } = { got: null, fields: [] };
+vi.mock('../src/ui/ask', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/ui/ask')>()),
+  ask: vi.fn(async (_title: string, fields: { name: string; label: string; help?: string }[]) => { answer.fields = fields; return answer.got; }),
+}));
 import { seriesNameIsCell, seriesCellFilled, nameIsRef, type Chart } from '../src/sheet/chart';
 import { SheetCharts } from '../src/ui/sheet-chart-ui';
 import { Workbook } from '../src/sheet/workbook';
@@ -123,13 +130,19 @@ describe('the chart panel\'s series Name field (outside review)', () => {
     const charts = new SheetCharts({ view: { sheet: s, wb }, flash: () => {} } as never);
     charts.target = { get: () => chart, set: (c) => { chart = c; }, remove: () => {} };
     const typeName = (v: string) => {
-      const el = charts.panel(chart).find((r) => r.firstElementChild?.textContent === 'Name');
+      // (the row's label, less the "i" beside it)
+      const el = charts.panel(chart).find((r) => r.firstElementChild?.firstChild?.textContent === 'Name');
       const input = el!.querySelector('input')!;
       input.value = v;
       input.dispatchEvent(new Event('change'));
       return chart.series[0];
     };
-    return { typeName, get chart() { return chart; } };
+    const addSeries = async (name: string) => {
+      answer.got = { name, y: 'B2:B3', x: '' };
+      await charts.addSeries();
+      return chart.series[chart.series.length - 1];
+    };
+    return { typeName, addSeries, get chart() { return chart; } };
   }
 
   it('keeps a formula typed there, such as CO2 or H2, as the name, even when that cell has something in it', () => {
@@ -149,5 +162,17 @@ describe('the chart panel\'s series Name field (outside review)', () => {
     const { typeName } = setup();
     // (the field shows the reference as stored; changed back to it, it is still the cell)
     expect(nameIsRef(typeName('=Data!$B$1'))).toBe(true);
+  });
+
+  it('Add Series keeps CO2 or H2 typed as the name the same way, even when that cell has something in it', async () => {
+    const { addSeries } = setup();
+    const got = await addSeries('CO2');
+    expect(got.name).toBe('CO2');
+    expect(nameIsRef(got)).toBe(false);
+    expect(answer.fields.find((f) => f.name === 'name')?.label).toBe('Name');
+    expect(answer.fields.find((f) => f.name === 'name')?.help).toBeTruthy();
+    // (a cell written as one is the cell)
+    expect(nameIsRef(await addSeries('=B1'))).toBe(true);
+    expect(nameIsRef(await addSeries('$B$1'))).toBe(true);
   });
 });

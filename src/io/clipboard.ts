@@ -33,8 +33,8 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { fxCanvas, fxPicturesReady, hasFx, hidesPart } from '../render/picture-fx';
-import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
+import { fxPicturesReady, hasFx } from '../render/picture-fx';
+import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
@@ -847,14 +847,24 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
   if (withFx.length) await fxPicturesReady(withFx);
   // (one whose effects picture still isn't there, its image not decoded in time or not decodable,
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
-  const unread = withFx.filter((s) => hidesPart(s.fx) && !fxCanvas(s));
-  if (unread.length) part.bulk(() => { for (const s of unread) part.removeShape(s.id); });
-  const unmade = unread.length;
+  const unmade = dropUnreadFx(part);
   if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const pic = recordPicture(part);
   if (!pic) return null;
   const got = await pictureSvgToShare(pic);
   return { ...got, missed: got.missed + unmade, cropped: true };
+}
+
+/** Said when Copy as SVG had nothing to copy but pictures it couldn't read (drawingSvgToShare's svg ''). */
+export const SVG_NOT_READ = 'Not copied: the picture could not be read. Try again once it shows.';
+
+/**
+ * Said after Copy as SVG, Export Picture or a table cell's picture when pictures were left out
+ * (drawingSvgToShare's `missed`): cropped ones not read, or ones cut to a shape or with their
+ * background removed whose effects could not be worked out in time.
+ */
+export function missedPicturesNote(n: number): string {
+  return !n ? '' : n === 1 ? 'One picture could not be read in time, so it was left out.' : `${n} pictures could not be read in time, so they were left out.`;
 }
 
 /**

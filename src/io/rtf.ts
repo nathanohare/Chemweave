@@ -564,7 +564,8 @@ class RtfReader {
     this.flushTable();
     const ps = this.paraStyle(true);
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
-    this.b.endPara(ps);
+    // (the mark is deleted or inserted only when \par itself is, as in the cell and note paths above)
+    this.b.endPara(ps, this.look().rev);
     this.soft = soft;
   }
 

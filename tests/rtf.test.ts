@@ -6,6 +6,7 @@ import { describe, it, expect } from 'vitest';
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { readRtf, writeRtf, rtfText, isRtf, dttmOf, RTF_CHANGES_NOTE } from '../src/io/rtf';
 import * as rt from '../src/richtext';
+import { decide } from '../src/document/revisions';
 import type { TextRun } from '../src/model';
 
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
@@ -132,6 +133,23 @@ describe('Tracked changes in RTF (#763)', () => {
     expect(doc.runs.find((r) => r.text.includes('\n'))?.rev).toBeUndefined();
     const again = readRtf(await writeRtf(doc, {})).doc;
     expect(rt.plainText(again.runs)).toBe('Keep old\nNext');
+  });
+
+  it('keeps a paragraph mark deleted inside the deleted group as a deletion, so accepting joins the paragraphs', async () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Keep{\\deleted\\revauthdel1  old\\par}Next\\par}`;
+    const { doc } = readRtf(bytes(src));
+    expect(doc.runs.find((r) => r.text.includes('\n'))?.rev).toBe('del|Researcher|');
+    expect(rt.plainText(decide(doc, true).runs)).toBe('KeepNext');
+    // (saved, a deleted paragraph mark joins its paragraph to the next, as before #1081)
+    const again = readRtf(await writeRtf(doc, {})).doc;
+    expect(rt.plainText(again.runs)).toBe('Keep oldNext');
+  });
+
+  it('keeps a paragraph mark inserted inside the inserted group as an insertion, so rejecting joins the paragraphs', () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Keep{\\revised\\revauth1\\par New}\\par}`;
+    const { doc } = readRtf(bytes(src));
+    expect(doc.runs.find((r) => r.text.includes('\n'))?.rev).toBe('ins|Researcher|');
+    expect(rt.plainText(decide(doc, false).runs)).toBe('Keep');
   });
 
   it('reads a DTTM with a day its month doesn\'t have as no date', () => {

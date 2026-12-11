@@ -437,6 +437,19 @@ describe('hidden ChemDraw objects and the selection (coordinators #952)', () => 
     expect((doc.adj.get(target.id) ?? []).length).toBe(bonds);
   });
 
+  it('an atom dragged onto where a hidden object\'s atom is doesn\'t become one with it', () => {
+    const doc = hiddenParts();
+    const target = [...doc.atoms.values()].find((a) => a.ole?.hidden)!;
+    let mine = 0;
+    doc.edit('Draw', () => { mine = doc.addAtom(target.x, target.y + 3 * doc.style.bondLength).id; });
+    const ed = setup(doc);
+    ed.sel.atoms.add(mine);
+    const join = (ed as unknown as { joinTarget(id: number, at: { x: number; y: number }): { id: number } | null }).joinTarget.bind(ed);
+    expect(join(mine, { x: target.x + 1, y: target.y })).toBeNull();
+    doc.edit('Show', () => { for (const x of [...doc.atoms.values()]) if (x.ole) doc.updateAtom(x.id, { ole: { id: 1, prog: PROG } }); });
+    expect(join(mine, { x: target.x + 1, y: target.y })?.id).toBe(target.id);
+  });
+
   it('hiding it from the Selection Pane takes it out of the selection, so Delete leaves it', () => {
     const doc = hiddenParts();
     doc.edit('Show', () => {
@@ -486,6 +499,12 @@ describe('a hidden ChemDraw object made only of text (outside review of the Sele
     [...section.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Hide All')!.click();
     expect([...doc.captions.values()][0].ole?.hidden).toBe(true);
     const got = await saved(doc);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toContain('hidden="1"');
+  });
+
+  it('hidden as a whole while its text also carries a Hide of its own, is still in the saved file, hidden', async () => {
+    const got = await saved(textOnly({ id: 1, prog: PROG, hidden: true }, true));
     expect(got).toHaveLength(1);
     expect(got[0]).toContain('hidden="1"');
   });

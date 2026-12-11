@@ -3149,11 +3149,12 @@ export class Editor {
     const doc = this.doc;
     const r = Math.max(this.tol(10), doc.style.bondLength * 0.2);
     let best: Atom | null = null, bestD = r;
-    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to one)
+    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to
+    // one; nor is an atom of a hidden ChemDraw object, not shown)
     const self = doc.atoms.get(id);
     if (!self || self.multi || self.attach) return null;
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }

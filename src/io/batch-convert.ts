@@ -8,13 +8,13 @@ import type { DocStyle } from '../style';
 import { readCdxml } from './cdxml';
 import { writeCdxml } from './cdxml-write';
 import { fitsInside, pngWithDrawing, svgWithDrawing } from './picture-drawing';
-import { embedDrawingOf } from './picture-embed';
+import { embedDrawingOf, snapshotOf } from './picture-embed';
 import { cdxToCdxml, cdxmlToCdx } from './cdx';
 import { smilesMolfile } from '../chem/molfile';
 import { cxLeftOutNote } from '../chem/reaction-io';
 import { addQueryCounts, chemFormatOf, molfileToSave, molNoteSentences, queryNotes, readScene, sceneToDoc, type MolNoteSource, type QueryCounts } from './chem-formats';
 import { allSpecies } from '../chem/species';
-import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
+import { recordPicture, pictureCanvas, canvasPng, pictureSvgToShare, holdsCroppedPicture, dropUnreadFx, unreadFxPictures, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from '../render/picture';
 import { pngWithDpi } from '../render/emf-read';
 import { fxPicturesReady } from '../render/picture-fx';
 
@@ -206,7 +206,8 @@ export async function readBatchFile(file: string, bytes: Uint8Array, deps: Batch
 /**
  * One drawing in the chosen format. Null when there is nothing to write (an empty drawing).
  * `keep`: SVG and PNG pictures keep the drawing inside, so Chemweave opens them again as it.
- * `missed`: told how many cropped pictures were left out of an SVG because they couldn't be read.
+ * `missed`: told how many pictures were left out of an SVG because they couldn't be read (cropped
+ * ones, and ones cut to a shape or with their background removed whose effects aren't there).
  * `notes`: given what had to change for the format to hold the drawing (a CDX file's positions, for one).
  * `mols`: given each molfile written, so what it holds differently from the drawing can be said (molNoteSentences).
  */
@@ -226,11 +227,16 @@ export async function writeBatchItem(it: BatchItem, format: Exclude<BatchFormat,
       mols?.push(ex);
       return ex.molblock;
     }
-    case 'svg': { const p = recordPicture(d, 4); if (!p) return null;
+    case 'svg': {
+      // (a picture cut to a shape or with its background removed whose effects picture isn't there
+      // would be the whole original: left out, from a copy, and said with the ones that couldn't be read)
+      const shown = unreadFxPictures(d).length ? snapshotOf(d) : d;
+      const unmade = shown === d ? 0 : dropUnreadFx(shown);
+      const p = recordPicture(shown, 4); if (!p) { if (unmade) missed?.(unmade); return null; }
       const inside = keep ? own() : null;
       // (cropped pictures cut down to the part shown)
       const { svg, missed: n } = await pictureSvgToShare(p);
-      if (n) missed?.(n);
+      if (n + unmade) missed?.(n + unmade);
       return inside ? svgWithDrawing(svg, inside) : svg; }
     case 'png': {
       const p = recordPicture(d, 4);
@@ -276,7 +282,7 @@ export interface BatchTally {
 /** The message after Batch Convert: what was converted, and what was missed or written differently, in sentences; `notes` when there is more than the count to read. */
 export function batchSummary(t: BatchTally): { text: string; notes: boolean } {
   const { failed, empty, flatFailed, missedPictures, leftOut } = t;
-  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} cropped picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
+  const notes = [failed ? `${failed} could not be read` : '', empty ? `${empty} had no structure${t.format === 'smi' ? ' SMILES can show' : ''}` : '', flatFailed ? `${flatFailed} 3-D structure${flatFailed === 1 ? '' : 's'} could not be laid out flat, so ${flatFailed === 1 ? 'its' : 'their'} stereochemistry may be lost` : '', missedPictures ? `${missedPictures} picture${missedPictures === 1 ? '' : 's'} could not be read and ${missedPictures === 1 ? 'was' : 'were'} omitted` : '',
     leftOut ? `${leftOut} atom${leftOut === 1 ? '' : 's'} with no place in the file (no coordinates) ${leftOut === 1 ? 'was' : 'were'} left out` : '',
     ...[...t.changed].map(([c, n]) => (n > 1 ? `${c} (in ${n} structures)` : c)), ...queryNotes(t.query)].filter(Boolean).join('; ');
   // (nothing converted: nothing is written, so the file chosen isn't replaced by an empty one)

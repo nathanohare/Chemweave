@@ -283,7 +283,7 @@ export class SheetCharts {
     if (!c) return;
     const last = c.series[c.series.length - 1];
     const got = await ask('Add Series', [
-      { name: 'name', label: 'Name (or a cell)', value: '' },
+      { name: 'name', label: 'Name', value: '', help: SERIES_NAME_TIP },
       { name: 'y', label: 'Values', value: '', placeholder: 'C2:C10' },
       { name: 'x', label: isXY(c.kind) ? 'X values' : 'Category labels', value: last?.x ?? '', placeholder: 'A2:A10' },
       ...(c.kind === 'bubble' ? [{ name: 'size', label: 'Bubble sizes', value: '', placeholder: 'D2:D10' }] : []),
@@ -295,14 +295,13 @@ export class SheetCharts {
   }
 
   /**
-   * A series name typed (Add Series, the panel's Name): a cell as a reference, anything else as text
-   * (a leading = that is no cell stays text). In the panel's Name (`written`) a cell is one written
-   * as a reference (=B2, $B$2, Sheet2!B2), so CO2 or H2 typed there stays the name even when that
-   * cell is filled; Add Series, whose box says "or a cell", also takes a filled cell typed bare.
+   * A series name typed (Add Series, the panel's Name): a cell when written as a reference (=B2,
+   * $B$2, Sheet2!B2), anything else as text (a leading = that is no cell stays text), so CO2 or H2
+   * typed bare stays the name even when that cell is filled (SERIES_NAME_TIP).
    */
-  private seriesName(typed: string, written = false): Pick<Series, 'name' | 'nameText'> {
+  private seriesName(typed: string): Pick<Series, 'name' | 'nameText'> {
     const t = typed.trim();
-    const asRef = !written || t.startsWith('=') || t.includes('$') || t.includes('!');
+    const asRef = t.startsWith('=') || t.includes('$') || t.includes('!');
     const isCell = asRef && seriesNameIsCell(typed, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase()));
     return { name: isCell ? this.asRef(typed) : t || undefined, nameText: !isCell && t.startsWith('=') ? true : undefined };
   }
@@ -530,7 +529,9 @@ export class SheetCharts {
     const fits = chartFits(c, data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
-      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v, true), 'Series Name'), `Series ${i + 1}`)));
+      const nameRow = row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series Name'), `Series ${i + 1}`));
+      addInfo(nameRow.firstElementChild, SERIES_NAME_TIP);
+      out.push(nameRow);
       out.push(row(levels ? 'Weights' : 'Values', text(s.y, (v) => v && this.patchSeries(i, { y: this.asRef(v)! }, 'Series Values'), '', true)));
       if ((c.kind !== 'pie' || i === 0) && c.kind !== 'histogram') out.push(row(isXY(c.kind) ? 'X values' : levels ? 'Categories' : 'Labels', text(s.x ?? '', (v) => this.patchSeries(i, { x: this.asRef(v) }, 'Series X Values'), c.kind === 'box' ? 'one box' : '1, 2, 3…', true)));
       if (levels) {
@@ -634,6 +635,9 @@ function clean<T extends object>(o: T): T {
   for (const k of Object.keys(out)) if (out[k] === undefined || out[k] === '') delete out[k];
   return out as T;
 }
+
+/** How a series name is told from a cell (Add Series, the panel's Name): CO2 or H2 typed bare is a name. */
+const SERIES_NAME_TIP = 'Type a name, or a cell written as =B2 or $B$2 to take the name from it.';
 
 // ---------------------------------------------------------------- panel controls
 

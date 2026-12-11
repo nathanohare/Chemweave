@@ -352,6 +352,37 @@ describe('Word: a diagram changed in Word with its names, places and words kept'
     expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:prstGeom prst="[^"]*"/, '<a:prstGeom prst="ellipse"')))).toBe(false);
   });
 
+  it('is Word\'s when a shape was added to its group there, whatever its alt text says', async () => {
+    // (a copy of the group's second shape, an arrow, given a name and id of its own, as Word's Copy and Paste into a group does)
+    expect(await ours((x) => x.replace(/(<wps:wsp><wps:cNvPr id="2"[^>]*>.*?<\/wps:wsp>)/, (sp) => sp + sp.replace(/<wps:cNvPr id="2" name="[^"]*"/, '<wps:cNvPr id="9" name="Right arrow 9"')))).toBe(false);
+  });
+
+  // what Word does to a shape's own properties when it saves the file, without changing how it looks
+  // (ECMA-376 Part 1: 20.1.9.5 avLst may be left out when empty; 20.1.8.52 round is a line join;
+  // 20.1.8.38 headEnd and 20.1.8.57 tailEnd default to type none; 20.1.2.3.32 srgbClr val is hex
+  // either case; 20.1.2.2.24 ln's cap, cmpd and algn; an empty element may be written self-closing)
+  it.each([
+    ['drops the empty adjust lists', (x: string) => x.replace(/<a:avLst><\/a:avLst>/g, '')],
+    ['writes the empty adjust lists self-closing', (x: string) => x.replace(/<a:avLst><\/a:avLst>/g, '<a:avLst/>')],
+    ['drops the line joins', (x: string) => x.replace(/<a:round\/>/g, '')],
+    ['changes the line joins', (x: string) => x.replace(/<a:round\/>/g, '<a:miter lim="800000"/>')],
+    ['adds line ends of no kind', (x: string) => x.replace(/<\/a:ln>/g, '<a:headEnd/><a:tailEnd type="none" w="med" len="med"/></a:ln>')],
+    ['writes the colors in lower case', (x: string) => x.replace(/<a:srgbClr val="([0-9A-F]{6})"/g, (_m, v: string) => `<a:srgbClr val="${v.toLowerCase()}"`)],
+    ['adds the line\'s cap, compound and alignment', (x: string) => x.replace(/<a:ln w="(\d+)">/g, '<a:ln w="$1" cap="flat" cmpd="sng" algn="ctr">')],
+    ['gives a hidden line a width', (x: string) => x.replace(/<a:ln><a:noFill\/><\/a:ln>/g, '<a:ln w="9525"><a:noFill/></a:ln>')],
+    ['writes a solid dash', (x: string) => x.replace(/<a:round\/>/g, '<a:prstDash val="solid"/><a:round/>')],
+  ])('is still the diagram when Word %s', async (_what, f) => {
+    expect(await ours((x) => { const now = f(x); expect(now).not.toBe(x); return now; })).toBe(true);
+  });
+
+  it('is Word\'s when a shape\'s outline was dashed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:round\/>/, '<a:prstDash val="dash"/><a:round/>')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s outline color was changed there, written in lower case', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/(<a:ln[^>]*><a:solidFill><a:srgbClr val=")[^"]*/, '$1ff0000')))).toBe(false);
+  });
+
   it('is Word\'s when a picture was added to its group there', async () => {
     // a picture in a group (ECMA-376 Part 1, 20.2.2.5 pic; [MS-ODRAWXML] 2.4 wgp holds pic:pic)
     const pic = '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="99" name="Picture 99"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="91440" cy="91440"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>';
