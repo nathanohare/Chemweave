@@ -157,7 +157,7 @@ As you drag a shape near another, pink lines show when edges or centers line up,
 
 ## Arranging
 
-The ribbon's **Arrange** group has **Bring to Front**, **Bring Forward**, **Send to Back** and **Send Backward**, **Align Left**, **Align Center**, **Align Right**, **Align Top**, **Align Middle** and **Align Bottom**, and **Distribute Horizontally** and **Distribute Vertically** to space things evenly.
+The ribbon's **Arrange** group has **Bring to Front**, **Bring Forward**, **Send to Back** and **Send Backward**, **Align Left**, **Align Center**, **Align Right**, **Align Top**, **Align Middle** and **Align Bottom** (the **▾** on Align Center or Middle picks Automatic, Box Centers or Focal Points), and **Distribute Horizontally** and **Distribute Vertically** to space things evenly (the **▾** on either picks Automatic, Equal Gaps or Equal Focal Point Spacing, as on the Canvas).
 
 ## The Layers panel
 

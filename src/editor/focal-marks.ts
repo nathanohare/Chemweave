@@ -79,6 +79,8 @@ export interface LayoutPreview {
   offsets: Vec[];
   /** The line the centers come onto (Align Center: a vertical line at x; Align Middle: across at y). */
   line?: { axis: 'x' | 'y'; at: number };
+  /** The points that line up are the box centers, not focal points (Align by Box Centers). */
+  centers?: boolean;
 }
 
 /**
@@ -86,6 +88,8 @@ export interface LayoutPreview {
  * line they line up on.
  */
 export function drawLayoutPreview(ctx: CanvasRenderingContext2D, doc: Doc, pv: LayoutPreview, px: number, color: string, look: FocalLook): void {
+  // the point of each unit that lines up: its focal point, or its box center (Align by Box Centers)
+  const at = (u: Unit): Vec => (pv.centers ? { x: (u.box.x1 + u.box.x2) / 2, y: (u.box.y1 + u.box.y2) / 2 } : focusOf(u));
   ctx.save();
   // the copies: bonds as plain lines, captions, arrows and shapes as their boxes
   ctx.strokeStyle = color;
@@ -117,7 +121,7 @@ export function drawLayoutPreview(ctx: CanvasRenderingContext2D, doc: Doc, pv: L
   ctx.globalAlpha = 1;
   // the line they line up on
   if (pv.line) {
-    const fs = pv.units.map((u, i) => { const f = focusOf(u); return { x: f.x + pv.offsets[i].x, y: f.y + pv.offsets[i].y }; });
+    const fs = pv.units.map((u, i) => { const f = at(u); return { x: f.x + pv.offsets[i].x, y: f.y + pv.offsets[i].y }; });
     ctx.strokeStyle = color;
     ctx.lineWidth = px;
     ctx.setLineDash([4 * px, 3 * px]);
@@ -131,9 +135,9 @@ export function drawLayoutPreview(ctx: CanvasRenderingContext2D, doc: Doc, pv: L
   ctx.restore();
   // each focal point where it is now (faint) and where it would go
   pv.units.forEach((u, i) => {
-    const f = focusOf(u), d = pv.offsets[i];
+    const f = at(u), d = pv.offsets[i], own = !pv.centers && !!u.focus;
     const moved = Math.hypot(d.x, d.y) >= 1e-3;
-    if (moved) drawFocalMark(ctx, f, px, color, look, !!u.focus, true);
-    drawFocalMark(ctx, { x: f.x + d.x, y: f.y + d.y }, px, color, look, !!u.focus);
+    if (moved) drawFocalMark(ctx, f, px, color, look, own, true);
+    drawFocalMark(ctx, { x: f.x + d.x, y: f.y + d.y }, px, color, look, own);
   });
 }
