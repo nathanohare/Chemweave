@@ -8,7 +8,7 @@
 // \titlepg, \facingp, \chpgn, \field, \bkmkstart).
 
 import { describe, it, expect } from 'vitest';
-import { captionRuns, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import { captionRuns, documentPlainText, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { blankRef } from '../src/document/references';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import type { ParaStyle, TextRun } from '../src/model';
@@ -151,6 +151,33 @@ describe('RTF headers and footers', () => {
     expect(hf.first?.header).toEqual(['', '', '']);
   });
 
+  it('keeps a tracked deletion in a plain header as a tracked change, not as header text (#1119)', () => {
+    const src = '{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\sectd{\\header \\pard\\qc Example Lab {\\deleted\\revauthdel1 Draft }Report\\par}\\pard Body.\\par}';
+    const hf = readRtf(bytes(src)).doc.hf;
+    // (not the three plain places, which would keep "Draft" whatever Accept All does)
+    expect(hf.header.join('')).not.toContain('Draft');
+    const body = hf.bodies?.header;
+    expect(body).toBeDefined();
+    const del = body!.runs.find((r) => r.text.includes('Draft'));
+    expect(del?.rev).toBeDefined();
+    expect(plain(body!.runs)).toBe('Example Lab Draft Report');
+  });
+
+  it('reads an empty first-page header written with \\titlepg as a blank first page, the others\' header not on it (#1119)', async () => {
+    const src = '{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\sectd\\titlepg{\\header \\pard\\qc Example Lab\\par}{\\headerf \\pard\\par}\\pard Body.\\par}';
+    const hf = readRtf(bytes(src)).doc.hf;
+    expect(hf.header).toEqual(['', 'Example Lab', '']);
+    expect(hf.firstPage).toBe(true);
+    expect(hf.first?.header).toEqual(['', '', '']);
+    // and this program's own: a blank first-page header and footer round-trip
+    const d = doc();
+    d.hf = { ...d.hf, header: ['', 'Chapter 2', ''], footer: ['', '', ''], numbers: 'none', firstPage: true, first: { header: ['', '', ''], footer: ['', '', ''] } };
+    const back = readRtf(bytes(text(await writeRtf(d)))).doc.hf;
+    expect(back.header).toEqual(['', 'Chapter 2', '']);
+    expect(back.firstPage).toBe(true);
+    expect(back.first?.header).toEqual(['', '', '']);
+  });
+
   it('keeps a header in another size than Normal\'s (24 pt Arial) as its paragraphs, and one in Normal\'s look as plain text', () => {
     const big = readRtf(bytes('{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Arial;}}{\\stylesheet{\\s0\\fs22 Normal;}}\\sectd{\\header \\pard\\qc \\fs48 Example Lab\\par}\\pard Body.\\par}')).doc.hf;
     expect(big.header).toEqual(['', '', '']);
@@ -285,6 +312,90 @@ describe('RTF contents, figures, index and authorities as fields', () => {
     expect(out).toContain('{\\field\\flddirty{\\*\\fldinst{ TOA');
   });
 
+  it('writes index entries and marked citations as XE and TA fields in their paragraphs, read back as marks, not text (#1119)', async () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [objectRun(1, n), { ...n, text: '\nBenzene is aromatic.\n' }, objectRun(2, n)],
+      paras: [paraFromStyle(d.styles.Normal, {}), { ...paraFromStyle(d.styles.Normal, {}), xe: [{ main: 'benzene', sub: 'aromaticity' }], ta: [{ short: 'Example Act', long: 'Example Act of 1900', cat: 2 }] }, paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'index' }, 2: { kind: 'toa', cat: 2 } },
+    };
+    const out = text(await writeRtf(t));
+    // (Word's field codes, as docx-write writes them: Update Field on the INDEX and TOA finds them)
+    expect(out).toContain('{\\field{\\*\\fldinst{ XE "benzene:aromaticity" }}{\\fldrslt{}}}');
+    expect(out).toContain('{\\field{\\*\\fldinst{ TA \\\\l "Example Act of 1900" \\\\s "Example Act" \\\\c 2 }}{\\fldrslt{}}}');
+    expect(out).toMatch(/\{\\fldrslt\{\}\}\}\{[^{}]*Benzene is aromatic\./);
+    const back = readRtf(bytes(out)).doc;
+    // the marks on their paragraph, and none of their codes in the text
+    const at = back.paras.findIndex((p) => p.xe);
+    expect(back.paras[at].xe).toEqual([{ main: 'benzene', sub: 'aromaticity' }]);
+    expect(back.paras[at].ta).toEqual([{ short: 'Example Act', long: 'Example Act of 1900', cat: 2 }]);
+    // (the INDEX and TOA fields' results list them; the marked paragraph is its own text only)
+    expect(plain(back.runs)).not.toMatch(/XE |TA /);
+    expect(plain(back.runs).split('\n')[at]).toBe('Benzene is aromatic.');
+  });
+
+  it('writes the index entries and marked citations of a line after a line break (Shift+Enter) too (#1119 review)', async () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal);
+    const t: DocText = {
+      ...d,
+      runs: [objectRun(1, n), { ...n, text: '\nBenzene is aromatic.\nToluene is too.\n' }, objectRun(2, n)],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, {}),
+        { ...paraFromStyle(d.styles.Normal, {}), soft: true, xe: [{ main: 'toluene' }], ta: [{ short: 'Example Act', long: 'Example Act of 1900', cat: 2 }] }, paraFromStyle(d.styles.Normal, {})],
+      objects: { 1: { kind: 'index' }, 2: { kind: 'toa', cat: 2 } },
+    };
+    const out = text(await writeRtf(t));
+    // (after the line break, in the line they belong to, as docx-write writes them in its own paragraph)
+    expect(out).toMatch(/\\line \{\\field\{\\\*\\fldinst\{ XE "toluene" \}\}\{\\fldrslt\{\}\}\}\{\\field\{\\\*\\fldinst\{ TA [^]*?Toluene is too\./);
+    const back = readRtf(bytes(out)).doc;
+    expect(back.paras.flatMap((p) => p.xe ?? [])).toEqual([{ main: 'toluene' }]);
+    expect(back.paras.flatMap((p) => p.ta ?? [])).toEqual([{ short: 'Example Act', long: 'Example Act of 1900', cat: 2 }]);
+  });
+
+  it('keeps a SEQ field that repeats the last number or is not in arabic numbers as the text it showed (#1119 review)', () => {
+    // (Word's field reference, SEQ: \\c inserts the last number again; \\* ALPHABETIC shows letters)
+    const f = (instr: string, shown: string) => `{\\field{\\*\\fldinst{ ${instr} }}{\\fldrslt{${shown}}}}`;
+    const src = `{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard Table ${f('SEQ Table \\\\* ALPHABETIC', 'C')}\\par\\pard again ${f('SEQ Figure \\\\c', '5')}\\par\\pard Figure ${f('SEQ Figure \\\\* ARABIC', '1')}\\par}`;
+    const back = readRtf(bytes(src)).doc;
+    // (only the arabic one is a caption number of this program's own; the others are kept as Word had
+    // them, showing that text and still counting in their sequences: #1147 review)
+    expect(Object.values(back.objects).filter((o) => o.kind === 'seq')).toEqual([
+      { kind: 'seq', name: 'Table', switches: '\\* ALPHABETIC', text: 'C' }, { kind: 'seq', name: 'Figure', switches: '\\c', text: '5' }, { kind: 'seq', name: 'Figure' },
+    ]);
+    expect(documentPlainText(back).split('\n').slice(0, 3)).toEqual(['Table C', 'again 5', 'Figure 1']);
+  });
+
+  it('writes caption numbers as SEQ fields and the Caption style in the stylesheet, read back as caption numbers (#1119)', async () => {
+    const d = newDocument();
+    const n = runStyleOf(d.styles.Normal), c = runStyleOf(d.styles.Caption);
+    const t: DocText = {
+      ...d,
+      runs: [objectRun(1, n), { ...n, text: '\n' }, ...captionRuns('Figure', '', 2, c), { ...c, text: ' Benzene\n' }, ...captionRuns('Figure', '', 3, c), { ...c, text: ' Toluene' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Caption, { style: 'Caption' }), paraFromStyle(d.styles.Caption, { style: 'Caption' })],
+      objects: { 1: { kind: 'tof' }, 2: { kind: 'seq', name: 'Figure' }, 3: { kind: 'seq', name: 'Figure' } },
+    };
+    const out = text(await writeRtf(t));
+    // (a table of figures without a label lists the Caption style: TOC \t "Caption,1"; Word's name for it is "caption")
+    expect(out).toContain('TOC \\\\h \\\\z \\\\t "Caption,1"');
+    expect(out).toMatch(/\{\\stylesheet[^]*\{\\s16 caption;\}[^]*\}/);
+    expect(out).toMatch(/\\pard\\plain\\s16\\q[lcrj][^]*Benzene/);
+    expect(out).toMatch(/\{\\field\{\\\*\\fldinst\{ SEQ Figure \\\\\* ARABIC \\\\\* CHARFORMAT \}\}\{\\fldrslt\{\{[^{}]*\s1\}\}\}\}/);
+    expect(out).toMatch(/\{\\field\{\\\*\\fldinst\{ SEQ Figure \\\\\* ARABIC \\\\\* CHARFORMAT \}\}\{\\fldrslt\{\{[^{}]*\s2\}\}\}\}/);
+    const back = readRtf(bytes(out)).doc;
+    // read back: the captions in the Caption style, their numbers this program's own again, the text the same
+    const caps = back.paras.filter((p) => p.style === 'Caption');
+    expect(caps).toHaveLength(2);
+    const seqs = Object.values(back.objects).filter((o) => o.kind === 'seq');
+    expect(seqs).toEqual([{ kind: 'seq', name: 'Figure' }, { kind: 'seq', name: 'Figure' }]);
+    const { fieldTexts } = await import('../src/document/document');
+    const lines = (x: DocText) => { const shown = fieldTexts(x); return x.runs.map((r) => (r.obj !== undefined && x.objects[r.obj]?.kind === 'seq' ? shown.get(r.obj) : r.text)).join('').split('\n').slice(-2); };
+    // (the caption paragraphs themselves, after the figure list's own lines: as they were)
+    expect(lines(back)).toEqual(lines(t));
+    expect(lines(back)[1]).toMatch(/^Figure 2\. +Toluene$/);
+  });
+
   it('writes each bookmark name once: an old _Toc mark no link goes to, or one now another heading\'s, is left out', async () => {
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
@@ -371,5 +482,30 @@ describe('ODT: what it leaves out, said', () => {
     const none: string[] = [];
     await writeOdt(plainDoc, { warn: (w) => none.push(w) });
     expect(none).toEqual([]);
+  });
+});
+
+describe('a formatted footer on a first page only without its number, saved as RTF (#1147 outside review)', () => {
+  it('leaves the page number field out of the first page footer (\\footerf), and keeps it in the others\' (\\footer)', async () => {
+    // (RTF 1.9.1, Headers and Footers: \titlepg gives the first page \headerf and \footerf; Fields: a PAGE field gives the page number)
+    const d = newDocument();
+    d.objects = { 7: { kind: 'field', code: 'page' } };
+    d.hf = { ...d.hf, header: ['', '', ''], footer: ['Page', '', ''], numbers: 'footer-center', onFirst: false, firstPage: false, first: undefined,
+      bodies: { footer: { runs: [{ text: 'Page ' }, { obj: 7, text: '￼' }], paras: [{}] } } } as typeof d.hf;
+    const out = text(await writeRtf(d));
+    const group = (word: string) => { const at = out.indexOf(`{\\${word} `); return at < 0 ? '' : out.slice(at, out.indexOf('\\par}', at)); };
+    expect(group('footer')).toContain('PAGE');
+    expect(group('footerf')).toContain('Page');
+    expect(group('footerf')).not.toContain('PAGE');
+  });
+});
+
+describe('RTF Different First Page with the same header text and no page numbers (#1147 outside review)', () => {
+  it('keeps the first page as one of its own, so editing the others\' header leaves page 1 alone', () => {
+    // (RTF 1.9.1, Headers and Footers: \titlepg gives the first page \headerf; with no page number there is no number to leave off)
+    const src = '{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\sectd\\titlepg{\\header \\pard\\qc Example Lab\\par}{\\headerf \\pard\\qc Example Lab\\par}\\pard Body.\\par}';
+    const hf = readRtf(bytes(src)).doc.hf;
+    expect(hf.numbers).toBe('none');
+    expect(hf.firstPage).toBe(true);
   });
 });

@@ -6,7 +6,7 @@
 
 import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
-import type { Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
+import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
 import { fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
@@ -27,10 +27,10 @@ import { linkFromTarget, officeTarget } from '../links';
 import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, toaInstr, toaItems, type ListItem } from '../document/index-toa';
-import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
+import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
-import type { FieldObj } from '../document/fields';
+import { seqShowsOther, type FieldObj } from '../document/fields';
 
 const TWIP = 20;
 const twip = (pt: number) => Math.round(pt * TWIP);
@@ -146,6 +146,8 @@ interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
+  /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
+  seq?: { name: string; placed: boolean; /** One kept as Word had it (DocObject seq's switches): the object, gathering the text it showed. */ kept?: Extract<DocObject, { kind: 'seq' }> };
 }
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
@@ -307,6 +309,9 @@ class RtfReader {
   private normalSize: number | undefined;
   /** Bookmarks (\bkmkstart) met in the paragraph being read. */
   private marks: string[] = [];
+  /** Index entries and marked citations (XE and TA fields) met in the body paragraph being read. */
+  private xe: IndexMark[] = [];
+  private ta: AuthorityMark[] = [];
   private bkmkName = '';
   /** The text of a list item's number (\listtext) when its list isn't in the list table, put in the text. */
   private listText = '';
@@ -378,7 +383,7 @@ class RtfReader {
     }
     // (input that stops inside a note or a text box keeps what was read of it)
     while (this.note) this.endNote();
-    if (this.marks.length && this.b.hasText) this.par();
+    if ((this.marks.length || this.xe.length || this.ta.length) && this.b.hasText) this.par();
     this.flushTable();
     // (the document's paper, \\paperw and the like, that \\sectd puts back; the first section's own on it)
     const paper = { ...this.b.doc.page, ...this.page };
@@ -461,6 +466,15 @@ class RtfReader {
     if (this.field && this.stack.length === this.field.depth) {
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
+      // (a caption number with no result text: in the look round it)
+      if (this.field.seq && !this.field.seq.placed) this.place(this.field.seq.kept ?? { kind: 'seq', name: this.field.seq.name }, this.look());
+      // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its body paragraph, as docx-read keeps them
+      const ins = this.field.inst.trim();
+      if (!this.note && !this.ps.intbl && /^(XE|TA)\b/i.test(ins)) {
+        const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
+        if (xe) this.xe.push(xe);
+        if (ta) this.ta.push(ta);
+      }
       this.field = this.field.outer;
     }
     if (this.shape && this.stack.length === this.shape.depth) this.shapes.pop();
@@ -527,6 +541,12 @@ class RtfReader {
     if (this.st.hidden) return;
     const pg = this.field?.page;
     if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
+    const sq = this.field?.seq;
+    if (sq) {
+      if (sq.kept) sq.kept.text += t;
+      if (!sq.placed && t.trim()) { sq.placed = true; this.place(sq.kept ?? { kind: 'seq', name: sq.name }, this.look()); }
+      return;
+    }
     const look = this.look();
     if (this.note && !this.hfCell()) { this.flushHfTable(); this.note.runs.push({ ...look, text: t }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, text: t }); return; }
@@ -606,6 +626,8 @@ class RtfReader {
     this.flushTable();
     const ps = this.paraStyle(true);
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
+    if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
+    if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
     this.b.endPara(ps);
     this.soft = soft;
   }
@@ -663,6 +685,16 @@ class RtfReader {
           return;
         }
         if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
+        // a caption's or a compound's number (SEQ, as docx-read reads Word's): this program's own number, not the text it showed;
+        // one that starts again (\r, \s), repeats the last (\c), is not in arabic numbers or has a numeric
+        // picture (\#) is kept as Word had it, showing that text and still counting in its sequence;
+        // a hidden one (\h), or one in a header or footer (not part of the text's sequence), keeps its text
+        const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
+        if (sq && !/\\h\b/i.test(sq[3])) {
+          const name = sq[1] ?? sq[2];
+          const kept = /\\[rs](?![a-z])/i.test(sq[3]) || seqShowsOther(sq[3]);
+          this.field!.seq = { name, placed: false, ...(kept ? { kept: { kind: 'seq' as const, name, switches: sq[3].trim(), text: '' } } : {}) };
+        }
         return;
       }
       // the page number in a header or footer, the old way (RTF 1.9.1, Special Characters: \chpgn)
@@ -1146,7 +1178,8 @@ class RtfReader {
       const own: [string, string, string] = ['', '', ''];
       let field = false;
       for (const r of runsOf[p]) {
-        if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color !== '#000000')) return null;
+        // (a tracked insertion or deletion keeps its paragraphs, so Accept and Reject still see it)
+        if (r.rev || r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color !== '#000000')) return null;
         if (r.obj !== undefined) {
           if (!this.pageFields.has(r.obj) || page) return null;
           field = true;
@@ -1227,7 +1260,8 @@ class RtfReader {
     }
     if (sec.titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
     // a first page of its own, unless it is the others' without the number
-    const sameAsOthers = !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
+    // (only where the other pages have a number to leave off: with none, it is a first page of its own, as docx-read reads it)
+    const sameAsOthers = hf.numbers !== 'none' && !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
     if (sec.titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
     if (Object.keys(bodies).length) hf.bodies = bodies;
@@ -1609,12 +1643,14 @@ class RtfWriter {
     const out = [`{\\s0${ns > 0 ? `\\fs${Math.round(ns * 2)}` : ''} Normal;}`];
     for (let n = 1; n <= 9; n++) if (this.t.styles[headingId(n)]) out.push(`{\\s${n}\\outlinelevel${n - 1} heading ${n};}`);
     if (this.t.styles.Title) out.push('{\\s15 Title;}');
+    // (Word's name for its Caption style, which a table of figures without a label lists: TOC \\t "Caption,1")
+    if (this.t.styles.Caption) out.push('{\\s16 caption;}');
     return `{\\stylesheet${out.join('')}}`;
   }
 
   private styleNum(ps: ParaStyle): number {
     const h = /^Heading(\d)$/.exec(ps.style ?? '');
-    return h ? Number(h[1]) : ps.style === 'Title' ? 15 : 0;
+    return h ? Number(h[1]) : ps.style === 'Title' ? 15 : ps.style === 'Caption' && this.t.styles.Caption ? 16 : 0;
   }
 
   /**
@@ -1828,6 +1864,12 @@ class RtfWriter {
       const text = fmt && /^\d+$/.test(raw) ? formatNumber(Number(raw), fmt) : raw;
       return this.field(o.code === 'page' ? ` PAGE ${this.pageSwitch()}` : ' NUMPAGES ', this.run({ ...r, obj: undefined, text }));
     }
+    // a caption's or a compound's number: Word's SEQ field as docx-write writes it, the number shown here as its result (a table of figures counts them)
+    if (o.kind === 'seq') {
+      const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
+      // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      return this.field(` SEQ ${name} ${o.switches !== undefined ? `${o.switches} ` : '\\* ARABIC \\* CHARFORMAT '}`, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+    }
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
     if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', 1) });
@@ -1966,7 +2008,12 @@ class RtfWriter {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no, box);
-    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + this.markFields(ps) + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+  }
+
+  /** A paragraph's (or a line's) index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA). */
+  private markFields(ps: ParaStyle): string {
+    return [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
   }
 
   /** A paragraph's bookmarks to write: each name once in the file; an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */
@@ -2127,7 +2174,9 @@ class RtfWriter {
       // the first page as the others, without its number
       titlepg = true;
       for (const kind of ['header', 'footer'] as const) {
-        const b = hf.bodies?.[kind] ?? bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+        // (a formatted one without its page number fields, as such a first page shows it here)
+        const own = hf.bodies?.[kind];
+        const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
         await put(`${kind}f`, bodyEmpty(b) ? null : b, true);
       }
     }
@@ -2212,7 +2261,8 @@ class RtfWriter {
       at(q);
       const [qs, qOwn] = withOwn(q);
       const named = this.namedMarks(qs, qOwn);
-      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+      // (each line's own index entries and marked citations too, as paragraph() writes the first's)
+      out += '\\line ' + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + this.markFields(qs) + await this.runs(runsOf[q] ?? []) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
     }
     return out;
   }

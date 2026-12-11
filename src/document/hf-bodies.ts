@@ -21,6 +21,14 @@ export function hfKeyFor(hf: HeaderFooter, kind: 'header' | 'footer', starts: bo
   return kind;
 }
 
+/**
+ * A header or footer body without its page number fields: the other pages' one on a first page
+ * that is only without its number (Number the First Page off), as such a page shows it here.
+ */
+export function withoutPageFields(body: HfBody, objects: Record<number, DocObject | undefined>): HfBody {
+  return { ...body, runs: body.runs.filter((r) => { const o = r.obj !== undefined ? objects[r.obj] : undefined; return !(o?.kind === 'field' && o.code === 'page'); }) };
+}
+
 /** Header or footer, whichever page it is for. */
 export const kindOf = (key: HfKey): 'header' | 'footer' => (/footer/i.test(key) ? 'footer' : 'header');
 
