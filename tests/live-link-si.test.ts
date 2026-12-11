@@ -693,3 +693,79 @@ describe('the MCP server\'s SI tools', () => {
     expect((tools.get('app_add_si_nmr') as unknown as { description: string }).description).toContain('1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn or 195Pt');
   });
 });
+
+describe('#1139 outside review: a change that fails while others wait behind it', () => {
+  // A change already waiting in the project's queue (a box left, a box ticked) ran before the read-back
+  // that follows a failed write, and saved the compound with the refused value still in memory.
+  async function failing(o: Opened, folder: string): Promise<{ entered: Promise<void>; release: () => void; restore: () => void }> {
+    const write = o.f.writeText.bind(o.f);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((r) => { enter = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    let once = true;
+    o.f.writeText = async (rel, text) => {
+      if (once && rel.startsWith(folder + '/')) { once = false; enter(); await gate; throw new Error('The disk is full.'); }
+      return write(rel, text);
+    };
+    return { entered, release, restore: () => { o.f.writeText = write; } };
+  }
+  it('refuses a change already waiting behind it, which would save the refused value', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await tick(700);
+    const f = await failing(o, b.folder);
+    const live = call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await f.entered;
+    // (a save of the same compound queued behind it, as leaving one of its boxes makes)
+    const box = (o.mode as unknown as { act: (f: () => Promise<unknown>, redraw?: boolean) => Promise<void> }).act(() => o.p.saveCompound(b), false);
+    f.release();
+    const got = await live;
+    await box;
+    f.restore();
+    expect(got.error).toMatch(/The disk is full/);
+    expect(JSON.stringify(fileOf(o, b))).not.toContain('"57"');
+    expect(JSON.stringify((o.p.compounds.find((c) => c.id === b.id)!.data.values as Json).yield ?? {})).not.toContain('"57"');
+  });
+  it('makes the project read-only when it cannot be read back either, so the refused value is never saved', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await tick(700);
+    const f = await failing(o, b.folder);
+    const read = o.f.readText.bind(o.f);
+    const live = call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await f.entered;
+    o.f.readText = async () => { throw new Error('The drive went away.'); };
+    f.release();
+    const got = await live;
+    o.f.readText = read;
+    f.restore();
+    expect(got.error).toMatch(/The disk is full/);
+    expect(o.p.readOnly).toBe(true);
+    await expect(o.p.saveCompound(b)).rejects.toThrow(/could not read the project again/);
+    expect(JSON.stringify(fileOf(o, b))).not.toContain('"57"');
+  });
+});
+
+describe('#1139 outside review: a change asked for while the project is read again', () => {
+  it('is refused once the new compounds are in, though it was asked for after the reading began', async () => {
+    const o = await open();
+    const read = o.f.readText.bind(o.f);
+    let during: number | null = null;
+    o.f.readText = async (rel) => { during ??= o.p.revision; return read(rel); };
+    await o.p.reload();
+    o.f.readText = read;
+    // (a change asked for while the folder was being read saw `during`: it no longer matches)
+    expect(during).not.toBeNull();
+    expect(o.p.revision).not.toBe(during);
+  });
+  it('checks in its turn that the compound is still in the project', () => {
+    const src = readFileSync('src/ui/si-mode.ts', 'utf8');
+    for (const name of ['private async pasteStructure(', 'private async structureFromName(', 'private editStructure(']) {
+      const a = src.indexOf(name);
+      const body = src.slice(a, src.indexOf('\n  }\n', a));
+      const act = body.slice(body.indexOf('this.act('));
+      expect(act.indexOf('this.stillIn(p, c)'), name).toBeGreaterThan(0);
+      expect(act.indexOf('this.stillIn(p, c)'), name).toBeLessThan(act.indexOf('p.setStructure('));
+    }
+  });
+});

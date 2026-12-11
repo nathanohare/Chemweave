@@ -410,6 +410,20 @@ export class SiProject {
     this.present = fresh.present;
     this.skipped = fresh.skipped;
     this.savedTree = fresh.savedTree;
+    // (and again once the new compounds are in: a change started while the folder was being read saw the
+    // first count with the old compounds still there, and is refused too, never saved over the new ones)
+    this.revision++;
+  }
+
+  /**
+   * What is in memory may no longer match the files, and couldn't be read again (`why` says so): nothing
+   * more is saved, as when the lock is lost, so a later save can't write it.
+   */
+  stopSaving(why: string): void {
+    if (this.readOnly) return;
+    this.readOnly = true;
+    this.lostWhy = why;
+    this.onReadOnly?.(why);
   }
 
   private async read(): Promise<void> {
@@ -2435,7 +2449,7 @@ export class SiProject {
     for (const t of await otherTexts(this)) {
       const name = t.kind === 'front' && t.owner === 'cover' ? 'the cover page'
         : (t.kind === 'front' || t.kind === 'table') && t.owner === 'general' ? textBlockName(this.settings)
-          : t.kind === 'section' || t.kind === 'table' ? this.sections.find((s) => s.id === t.owner)?.name ?? t.where
+          : t.kind === 'section' || t.kind === 'table' ? (this.sections.find((s) => s.id === t.owner) ?? [...this.anchored.values()].flat().find((s) => s.id === t.owner))?.name ?? t.where
             : t.kind === 'gp' || t.kind === 'gp_sentence' ? str(this.generalProcedure(t.owner)?.gp.name) || 'a general procedure'
               : t.where;
       for (const r of new Set(ids(t.text))) { const u = at(r); if (!u.texts.includes(name)) u.texts.push(name); }

@@ -11,6 +11,7 @@ const timesMatrix = (m: number[], n: number[]): number[] =>
  * measured from (`top`) and the page's height. A page with a /Rotate (often a landscape page) is
  * shown turned, and its text, upright as shown, is turned in the page's own coordinates; placed
  * as shown, it is read as upright text, and its places are those of the page as cut() draws it.
+ * Text written upright on such a page (shown on its side) is placed as written.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function shownPage<T extends { transform: number[] }>(page: any, items: T[]): { items: T[]; top: number; height: number } {
@@ -20,5 +21,11 @@ export function shownPage<T extends { transform: number[] }>(page: any, items: T
   const [a, b, c, d, e, f] = view.transform as number[];
   // (the view's places run down from its top; pdfSpans's run up from `top`)
   const turn = [a, -b, c, -d, e, view.height - f];
-  return { items: items.map((it) => ({ ...it, transform: timesMatrix(turn, it.transform) })), top: view.height, height: view.height };
+  const turned = items.map((it) => ({ ...it, transform: timesMatrix(turn, it.transform) }));
+  // (only when its text is written turned, to read upright as shown: text written upright on the page, which
+  // shows it on its side, is read as written, as before, where turning it would make its rows columns)
+  const level = (m: number[]) => Math.abs(m[0]) >= Math.abs(m[1]);
+  const asShown = turned.filter((it) => level(it.transform)).length, asWritten = items.filter((it) => level(it.transform)).length;
+  if (asShown <= asWritten) return { items, top: page.view[3], height: page.view[3] - page.view[1] };
+  return { items: turned, top: view.height, height: view.height };
 }

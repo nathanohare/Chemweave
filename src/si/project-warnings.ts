@@ -17,6 +17,7 @@ import { computeLabels, tablePath, textObjects, type SiLabels } from './labels';
 import { readCif } from '../chem/cif';
 import { CrystalError, grow, structureFromCif } from '../chem/crystal';
 import { crystalPartialNote } from '../design/xray';
+import { xrayBlock, xrayDrawing, xrayTableRows } from './xray';
 import { surname } from '../document/references';
 import type { Json, SiProject, SiScheme, SiSection } from './project';
 
@@ -122,11 +123,7 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       const caps = figureCaptions(t, isObj(s.data.figures) ? s.data.figures : {});
       if (caps) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps });
     }
-    // an X-ray section's own captions, of its picture and of its table when the table is shown (the ones written: not the automatic ones)
-    if (s.type === 'xray') {
-      const caps = [text(s.data.caption), s.data.table !== false ? text(s.data.table_caption) : ''].filter((c) => c.trim());
-      if (caps.length) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ caption`, text: caps.join('\n') });
-    }
+    if (s.type === 'xray') { const x = await xrayCaptions(p, s); if (x) out.push(x); }
     if (s.type !== 'data') continue;
     for (const gp of p.generalProcedures(s)) {
       const id = text(gp.id), name = text(gp.name);
@@ -135,7 +132,26 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     }
     for (const k of s.items) if (k.kind === 'scheme') out.push(...schemeTexts(k, `${s.name} ▸ ${text(k.data.name) || 'Scheme'}`));
   }
+  // (X-ray structures anchored under a compound, printed right after it: compile-doc.ts)
+  for (const s of [...p.anchored.values()].flat()) { const x = await xrayCaptions(p, s); if (x) out.push(x); }
   return out;
+}
+
+/**
+ * An X-ray section's own captions, of its picture and of its table when the table is shown (the ones
+ * written: not the automatic ones), as the compiled document prints them: none when the structure is
+ * left out (no CIF, or one that can't be read or drawn), and no table caption for a table with no values.
+ */
+async function xrayCaptions(p: SiProject, s: SiSection): Promise<TextPlace | null> {
+  const picture = text(s.data.caption), table = s.data.table !== false ? text(s.data.table_caption) : '';
+  if (!picture.trim() && !table.trim()) return null;
+  const file = text(s.data.file);
+  const cif = file ? await p.folder.readText(`${s.folder}/${file}`).catch(() => null) : null;
+  if (cif === null) return null;
+  const { block } = xrayBlock(cif, text(s.data.block));
+  if (!block || 'error' in xrayDrawing(block, isObj(s.data.view) ? s.data.view : {}, 500)) return null;
+  const caps = [picture, table && xrayTableRows(s.data, block).length ? table : ''].filter((c) => c.trim());
+  return caps.length ? { kind: 'section', owner: s.id, where: `${s.name} ▸ caption`, text: caps.join('\n') } : null;
 }
 
 function textPlace(p: SiProject, t: TextPlace): [string, string] {

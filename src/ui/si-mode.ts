@@ -6320,6 +6320,11 @@ export class SiMode {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
           if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+        } catch (e) {
+          // (what is in memory may now differ from the files until they are read again below: a change
+          // already waiting behind this one (a box left, a box ticked) is refused, not saved with it)
+          p.revision++;
+          throw e;
         } finally {
           wrote = !j || j.written !== before;
         }
@@ -6332,7 +6337,7 @@ export class SiMode {
       // (a write that failed may have changed the compound in memory before its file was refused: read back
       // from the files, so what shows, and what a later save writes, is what was saved)
       if (tried) {
-        try { await this.queued(p, () => p.reload()); } catch { /* shown as it was; the error below is said */ }
+        await this.readBack(p);
         this.afterLiveChange(p, null, true);
       }
       if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));
@@ -6347,7 +6352,7 @@ export class SiMode {
         back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
       } catch { back = false; }
       // (read back whether or not it was taken back: the part that failed may be in memory only)
-      try { await this.queued(p, () => p.reload()); } catch { /* shown as it was */ }
+      await this.readBack(p);
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
       throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
@@ -6378,6 +6383,16 @@ export class SiMode {
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */
+  /**
+   * The project read again from its files after a Live Link change failed. If that fails too, what is in
+   * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
+   */
+  private async readBack(p: SiProject): Promise<void> {
+    try { await this.queued(p, () => p.reload()); } catch (e) {
+      p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. Close it and open it again to go on editing.`);
+    }
+  }
+
   private queued<T>(p: SiProject, f: () => Promise<T>): Promise<T> {
     const k = this.kept(p);
     const run = k.queue.then(f);
@@ -7631,7 +7646,7 @@ export class SiMode {
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-        void this.act(async () => { await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
+        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
       });
     });
   }
@@ -7646,6 +7661,14 @@ export class SiMode {
     if (this.project === p && p.revision === rev && p.compounds.includes(c)) return true;
     if (this.project === p) this.host.flash(`The SI project changed meanwhile (Undo, or a change from outside). The ${what} was not put in: do it again.`, 7000);
     return false;
+  }
+
+  /**
+   * In its turn in the queue, a change to a compound checks it is still in the project: a reload that
+   * ended after the change was asked for put new compounds in, and the old one's change is refused.
+   */
+  private stillIn(p: SiProject, c: SiCompound): void {
+    if (!p.compounds.includes(c)) throw new SiProjectError(READ_AGAIN);
   }
 
   /** The clipboard read (or a paste event's), with a message when it can't be. */
@@ -7789,7 +7812,7 @@ export class SiMode {
     }
     if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = molblock;
-    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); });
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); });
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -7821,7 +7844,7 @@ export class SiMode {
     if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = m.molblock;
     let done = false;
-    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
     if (done) this.nameNotes(got.notes);
   }

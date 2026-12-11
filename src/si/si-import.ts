@@ -549,7 +549,12 @@ export function parseYield(text: string): [Values, string, boolean] {
   return [value, state, /[A-Za-z]{3}/.test(rest)];
 }
 
-export function parseMp(text: string): Values {
+export function parseMp(textIn: string): Values {
+  // (a hyphen or en dash touching the label, "mp-85 °C" or "mp–120–122 °C", is a separator, never a sign;
+  // a true minus sign, "mp−20 °C", is one)
+  // (only the dash before the first number, where the label ends)
+  const at = textIn.search(/\d/);
+  const text = at > 1 && '-–'.includes(textIn[at - 1]) && /[A-Za-z.]/.test(textIn[at - 2]) ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
   // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
   // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
   const m = search(rx('(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
@@ -805,7 +810,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)
     // (EI as a word anywhere: "EI", "EI+", "EI-TOF", "GC-EI", "EIMS", "70 eV, EI"; not ESI or negative-ion "EI−")
     const ion = value.ionization ?? '';
-    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion) && !/(?:^|[^A-Za-z])EI\s*[-−](?![A-Za-z])/.test(ion)) value.adduct = '[M]+•';
+    // (nor a negative ion said otherwise: "negative", "NI", or a formula printed with a minus, C6F6−; "EI-70 eV" is no sign)
+    const negative = /(?:^|[^A-Za-z])EI\s*[-−](?![A-Za-z\d])/.test(ion) || /\bnegative\b|(?:^|[^A-Za-z])NI(?![A-Za-z])/i.test(ion) || (!!formula && '-−'.includes(formula.slice(-1)));
+    if (!value.adduct && /(?:^|[^A-Za-z])EI(?![a-z])/.test(ion) && !negative) value.adduct = '[M]+•';
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

@@ -1099,10 +1099,25 @@ export function readTableText(text: string): ReportData {
   const numeric = rows.filter((r) => r.length && r.every((c) => cellNumber(c, comma) !== null)).length;
   if (delimited || (numeric >= 3 && numeric >= 0.5 * rows.length)) {
     const d = tableValues(rows, comma, 'peak list');
-    // (a table of calculated values only stays one, as readXlsx keeps it)
-    if (d && (d.mz.length || d.calculated.length)) return d;
+    if (d && d.mz.length) return d;
+    // (a table of calculated values only stays one, as readXlsx keeps it, unless the text gives a found m/z
+    // elsewhere, such as a "Found m/z: …" line under it)
+    if (d && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
   }
   return parseReportText(text, 'text report');
+}
+
+/**
+ * A report read as running text, beside a table of calculated values only (`calc`): as running text the
+ * table's lone header would not count as one, so its calculated values would be taken for found ones.
+ * They are left out, but never a value the text itself marks as found ("Found m/z: 137.0597", even when
+ * it is the calculated value); with no found value left, the table of calculated values.
+ */
+function withCalculated(prose: ReportData, calc: ReportData): ReportData {
+  const isCalc = (v: number) => !prose.measured.has(r6(v)) && calc.calculated.some((c) => Math.abs(c - v) < 5e-5);
+  const keep = prose.mz.map((v, i) => (isCalc(v) ? -1 : i)).filter((i) => i >= 0);
+  if (!keep.length) return calc;
+  return { ...prose, mz: keep.map((i) => prose.mz[i]), intensity: keep.map((i) => prose.intensity[i] ?? NaN), calculated: [...new Set([...prose.calculated, ...calc.calculated])] };
 }
 
 // ---------------------------------------------------------------- Excel .xlsx
@@ -1195,22 +1210,21 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
 export function readXlsx(content: Uint8Array): ReportData {
   let sheets: string[][][];
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
-  let best: ReportData | null = null, calcOnly: ReportData | null = null;
+  let best: ReportData | null = null;
+  const calcSheets: ReportData[] = [];
   for (const rows of sheets) {
     const d = tableValues(rows, false, 'Excel file');
     if (d && d.mz.length && (!best || d.mz.length > best.mz.length)) best = d;
-    else if (d && !d.mz.length && d.calculated.length) calcOnly ??= d;
+    // (every sheet's calculated values: a second sheet's would otherwise be read as found ones below)
+    else if (d && !d.mz.length && d.calculated.length) calcSheets.push(d);
   }
+  const calcOnly = calcSheets.length ? { ...calcSheets[0], calculated: [...new Set(calcSheets.flatMap((d) => d.calculated))] } : null;
   if (best) return best;
   const prose = parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
   // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
   // lone header would not count as one, so the calculated value would be taken for a found one: the table
   // is kept unless the text, a label beside a value or another sheet, gives a found m/z that is not calculated)
-  if (!calcOnly) return prose;
-  const isCalc = (v: number) => calcOnly.calculated.some((c) => Math.abs(c - v) < 5e-5);
-  const keep = prose.mz.map((v, i) => (isCalc(v) ? -1 : i)).filter((i) => i >= 0);
-  if (!keep.length) return calcOnly;
-  return { ...prose, mz: keep.map((i) => prose.mz[i]), intensity: keep.map((i) => prose.intensity[i] ?? NaN), calculated: [...new Set([...prose.calculated, ...calcOnly.calculated])] };
+  return calcOnly ? withCalculated(prose, calcOnly) : prose;
 }
 
 // ---------------------------------------------------------------- picking the found m/z

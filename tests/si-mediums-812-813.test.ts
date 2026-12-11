@@ -146,12 +146,14 @@ describe('SI Warnings: texts that cite references', () => {
       readFrontText: async (k: string) => (k === 'general' ? '!figure{f-1} \n' : ''),
       ownerFigures: async () => ({ 'f-1': { file: 'a.png', caption: 'See @cite{r-2}.' } }),
       sections: [
-        { id: 'x1', type: 'xray', name: 'X-ray', folder: 'x1', items: [], data: { caption: 'Data from @cite{r-1}.', table_caption: 'After @cite{r-3}.' } },
+        { id: 'x1', type: 'xray', name: 'X-ray', folder: 'x1', items: [], data: { file: 's.cif', caption: 'Data from @cite{r-1}.', table_caption: 'After @cite{r-3}.' } },
         // (a table that is not shown: its caption is not printed, so it cites nothing)
-        { id: 'x2', type: 'xray', name: 'X-ray 2', folder: 'x2', items: [], data: { table: false, table_caption: 'After @cite{r-4}.' } },
+        { id: 'x2', type: 'xray', name: 'X-ray 2', folder: 'x2', items: [], data: { file: 's.cif', table: false, table_caption: 'After @cite{r-4}.' } },
       ],
+      anchored: new Map(),
       generalProcedures: () => [],
-      folder: { readText: async () => null },
+      // (a made-up structure for the tests: tests/crystal/test-acid.cif)
+      folder: { readText: async (f: string) => (f.endsWith('.cif') ? readFileSync('tests/crystal/test-acid.cif', 'utf8') : null) },
     } as unknown as SiProject;
     const all = (await otherTexts(p)).map((t) => t.text).join('\n');
     expect(all).toContain('@cite{r-1}');
@@ -218,9 +220,11 @@ describe('Assistant changes to an SI project (live link)', () => {
   });
   it('reads the project back from its files after a write that failed, whether or not anything was written', () => {
     const notWrote = body.slice(body.indexOf('if (failed && !wrote) {'), body.indexOf('if (failed) {'));
-    expect(notWrote).toMatch(/p\.reload\(\)/);
+    expect(notWrote).toMatch(/this\.readBack\(p\)/);
     const part = body.slice(body.indexOf('if (failed) {'));
-    expect(part.indexOf('p.reload()')).toBeGreaterThan(part.indexOf('} catch { back = false; }'));
+    expect(part.indexOf('this.readBack(p)')).toBeGreaterThan(part.indexOf('} catch { back = false; }'));
+    const r = src.indexOf('  private async readBack(');
+    expect(src.slice(r, src.indexOf('\n  }\n', r))).toMatch(/p\.reload\(\)/);
   });
   it('a pasted spectrum is not saved into a compound read again meanwhile (Undo)', () => {
     const a = src.indexOf('private async pasteSpectrumNow(');
@@ -238,5 +242,96 @@ describe('Assistant changes to an SI project (live link)', () => {
     }
     const a = src.indexOf('private sameCompound(');
     expect(src.slice(a, src.indexOf('\n  }\n', a))).toMatch(/p\.revision === rev && p\.compounds\.includes\(c\)/);
+  });
+});
+
+// Findings from the outside review of PR #1139 (GPT 6.2 Sol High, GPT 6.2 Astra High, Gemini 4 Hydrogen High, GPT 6.1 Terra High)
+describe('#1139 outside review: Import SI', () => {
+  const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
+  it('reads a hyphen or en dash touching the mp label as a separator, not a minus sign', () => {
+    const mp = (t: string) => (I.parseCompound('1', 'aspirin', [para(t)]).values as Record<string, Record<string, string>>).mp?.value;
+    expect(mp('mp–120–122 °C.')).toBe('120–122');
+    expect(mp('mp-85 °C.')).toBe('85');
+    expect(I.parseMp('-85 °C').value).toBe('−85');
+    // (a true minus sign touching the label is a sign)
+    expect(mp('mp−20 °C.')).toBe('−20');
+  });
+  it('gives an EI result no radical cation when the ion is negative, and reads "EI-70 eV" as EI', () => {
+    const adduct = (ion: string, f = 'C8H8O2') => (I.parseCompound('1', 'methyl benzoate', [para(`HRMS (${ion}) calcd for ${f} 136.0524, found 136.0520.`)]).values as Record<string, Record<string, string>>).hrms.adduct;
+    expect(adduct('EI-70 eV')).toBe('[M]+•');
+    expect(adduct('EI, 70 eV')).toBe('[M]+•');
+    for (const ion of ['EI, negative ion', 'EI, NI']) expect(adduct(ion), ion).not.toBe('[M]+•');
+    // (C6F6−, the radical anion of hexafluorobenzene, printed with its charge)
+    const neg = (I.parseCompound('1', 'hexafluorobenzene', [para('HRMS (EI) calcd for C6F6− 185.9904, found 185.9901.')]).values as Record<string, Record<string, string>>).hrms;
+    expect(neg.adduct).not.toBe('[M]+•');
+  });
+});
+
+describe('#1139 outside review: HRMS report files', () => {
+  const text = (r: string, t: string) => `<c r="${r}" t="inlineStr"><is><t>${t}</t></is></c>`;
+  const calcSheet = (v: string) => `<worksheet><sheetData><row r="1">${text('A1', 'Calculated m/z')}</row><row r="2"><c r="A2"><v>${v}</v></c></row></sheetData></worksheet>`;
+  // 137.0597 = [M+H]+ of methyl benzoate (as above); 151.0754 = [M+H]+ of methyl phenylacetate, C9H11O2+, from the same
+  // AME2020 masses (9 × 12.000000 + 11 × 1.007825 + 2 × 15.994915 − 0.000549)
+  it('keeps the calculated values of every sheet that holds only calculated values', async () => {
+    const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': strToU8(calcSheet('137.0597')), 'xl/worksheets/sheet2.xml': strToU8(calcSheet('151.0754')) });
+    const d = await readReport(xlsx, 'calc.xlsx');
+    expect(d.mz).toEqual([]);
+    expect(d.calculated).toEqual(expect.arrayContaining([137.0597, 151.0754]));
+  });
+  it('keeps a found m/z the report marks as found even when it equals the calculated value', async () => {
+    const found = `<worksheet><sheetData><row r="1">${text('A1', 'Found m/z:')}<c r="B1"><v>137.0597</v></c></row></sheetData></worksheet>`;
+    const xlsx = zipSync({ 'xl/worksheets/sheet1.xml': strToU8(calcSheet('137.0597')), 'xl/worksheets/sheet2.xml': strToU8(found) });
+    expect((await readReport(xlsx, 'calc.xlsx')).mz).toContain(137.0597);
+  });
+  it('still reads a Found line under a CSV table of calculated values only', () => {
+    const d = readTableText('Ion,Calculated m/z\n[M+H]+,137.0597\n\nFound m/z: 137.0594\n');
+    expect(d.mz).toContain(137.0594);
+    expect(d.mz).not.toContain(137.0597);
+  });
+  it('reads text written upright on a page with a /Rotate as written, not turned into columns', () => {
+    const page = { rotate: 90, view: [0, 0, 612, 792], getViewport: () => ({ transform: [0, 1, 1, 0, 0, 0], height: 612 }) };
+    const items = [{ str: 'm/z', transform: [1, 0, 0, 1, 100, 200], width: 10 }, { str: '137.0594', transform: [1, 0, 0, 1, 140, 200], width: 30 }];
+    const shown = shownPage(page, items);
+    expect(shown.items.map((i) => i.transform)).toEqual(items.map((i) => i.transform));
+    expect(shown.top).toBe(792);
+  });
+  it('raises the reader version, so manuscripts checked before the turned-page reading are read again', async () => {
+    const { READER_VERSION } = await import('../src/si/ms-read');
+    expect(READER_VERSION).toBeGreaterThanOrEqual(5);
+  });
+});
+
+describe('#1139 outside review: SI Warnings', () => {
+  const cif = readFileSync('tests/crystal/test-acid.cif', 'utf8');
+  const project = (sections: unknown[], anchored: unknown[] = []) => ({
+    readFrontText: async () => '', ownerFigures: async () => ({}), sections, generalProcedures: () => [],
+    anchored: new Map([['c1', anchored]]),
+    folder: { readText: async (f: string) => (f.endsWith('.cif') ? cif : null) },
+  } as unknown as SiProject);
+  it("reads the captions of an X-ray structure anchored under a compound", async () => {
+    const p = project([], [{ id: 'x3', type: 'xray', name: 'X-ray 3', folder: 'x3', items: [], data: { file: 's.cif', anchored: true, caption: 'Data from @cite{r-5}.' } }]);
+    expect((await otherTexts(p)).map((t) => t.text).join('\n')).toContain('@cite{r-5}');
+  });
+  it('reads no X-ray caption the compiled document leaves out (no CIF, or one that can't be read)', async () => {
+    const p = project([
+      { id: 'x4', type: 'xray', name: 'X-ray 4', folder: 'x4', items: [], data: { file: '', caption: 'See @cite{r-6}.' } },
+      { id: 'x5', type: 'xray', name: 'X-ray 5', folder: 'x5', items: [], data: { file: 's.txt', caption: 'See @cite{r-7}.' } },
+    ]);
+    const all = (await otherTexts(p)).map((t) => t.text).join('\n');
+    expect(all).not.toContain('@cite{r-6}');
+    expect(all).not.toContain('@cite{r-7}');
+  });
+});
+
+describe('#1139 outside review: Live Preview editing', () => {
+  it('keeps the stereo asterisk of (1R*) an asterisk when the character after it is deleted', () => {
+    const out = applyToRaw('(1R*)-Sample', '(1R*)-Sample', 4, 5, '', 'name');
+    expect(out.replace(/\\\*/g, '*')).toBe('(1R*-Sample');
+    expect(out).not.toMatch(/(^|[^\\])\*/);
+  });
+  it('types into an emptied stretch of custom text, not into the field that ends where it is', async () => {
+    const { editKind } = await import('../src/si/preview-edit');
+    const spans = [{ src: 'c:a|name|text', start: 0, end: 5 }, { src: 'custom:1', start: 5, end: 5 }, { src: 'c:a|yield|percent', start: 5, end: 9 }];
+    expect(editKind(spans as never, 5, 5, 'x', 'Name 91%')).toEqual({ kind: 'field', src: 'custom:1' });
   });
 });

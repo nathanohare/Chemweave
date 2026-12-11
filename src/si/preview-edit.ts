@@ -73,6 +73,15 @@ function nameEdit(raw: string, ra: number, rb: number, typed: string): string {
       if (out[i] === '*' && out[i + 1] === '*' && out[i - 1] !== '\\') { out = out.slice(0, i) + out.slice(i + 2); i = Math.max(0, i - 1); } else i++;
     }
   }
+  // (a name with no italics typed: taking out the ")" or "," after the stereo asterisk of (1R*) would make
+  // that asterisk turn italics on; it stays an asterisk, escaped, as it was shown)
+  if (!toggles && typedItalics(out)) {
+    let esc = '';
+    for (let i = 0; i < out.length; i++) {
+      if (out[i] === '\\' && out[i + 1] === '*') { esc += '\\*'; i++; } else esc += out[i] === '*' ? '\\*' : out[i];
+    }
+    out = esc;
+  }
   return out;
 }
 
@@ -120,6 +129,10 @@ export function editKind(spans: readonly SourceSpan[], start: number, end: numbe
     if (!writable(within.src)) return { kind: 'locked', src: within.src };
     return lineOk(within.src) ? { kind: 'field', src: within.src } : { kind: 'locked', src: within.src };
   }
+  // (a stretch of custom text emptied by the person, still there until the preview is drawn again: typing
+  // there goes back into it, not into a field that ends or starts at the same place)
+  const emptied = spans.find((s) => s.start === at && s.end === at && isCustomSrc(s.src));
+  if (emptied) return { kind: 'field', src: emptied.src };
   const before = spans.find((s) => s.end === at);
   const after = spans.find((s) => s.start === at);
   if (before && writable(before.src) && lineOk(before.src)) return { kind: 'field', src: before.src };
