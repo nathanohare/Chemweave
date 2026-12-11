@@ -12274,7 +12274,8 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
     if (recoveredRenamed?.length) {
-      for (const r of recoveredRenamed) if (!folder.renamed.includes(r)) folder.renamed.push(r);
+      const had = new Set(folder.renamed);
+      for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
     }
     counter = new ChangeCounter(folder);
     project = create !== undefined ? await SiProject.create(siJournal(counter), create) : await SiProject.open(siJournal(counter));

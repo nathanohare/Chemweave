@@ -511,7 +511,7 @@ export class SiProject {
     }));
     for (const r of readTexts) {
       if (r.ok) this.texts.set(r.f, r.text);
-      else { this.unreadTexts.add(r.f); this.warnings.push(`${r.f} could not be read (${r.why}), so it is shown empty and will not be overwritten.`); }
+      else { this.unreadTexts.add(r.f.toLowerCase()); this.warnings.push(`${r.f} could not be read (${r.why}), so it is shown empty and will not be overwritten.`); }
     }
     this.settings = settings;
     this.top = top;
@@ -2038,7 +2038,8 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const path = this.textPath(c, key);
-    if (this.unreadTexts.has(path)) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then Refresh and try again.`);
+    // (kept in lower case: a disk that ignores case may list Procedure.txt for procedure.txt)
+    if (this.unreadTexts.has(path.toLowerCase())) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then reload the project (Project ▸ Reload Project) and try again.`);
     if (!text && !this.present.has(path)) return;
     await this.folder.writeText(path, text);
     this.texts.set(path, text);
@@ -2368,6 +2369,9 @@ export class SiProject {
     };
     re(this.texts);
     re(this.present);
+    // (an unreadable text file moved with its compound stays never written over; kept in lower case)
+    const lf = from.toLowerCase() + '/';
+    for (const k of [...this.unreadTexts]) if (k.startsWith(lf)) { this.unreadTexts.delete(k); this.unreadTexts.add((to + k.slice(from.length)).toLowerCase()); }
   }
 
   /**

@@ -103,6 +103,9 @@ fn name_key(name: &str) -> String {
     name.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/").to_lowercase()
 }
 
+/// The most folders and file a zipped name may have: an SI project nests only a few deep.
+const MAX_NAME_PARTS: usize = 64;
+
 /// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
 fn dir_is_case_insensitive(dir: &Path) -> bool {
     let probe = dir.join(".~case-check-A");
@@ -247,6 +250,11 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
             }
             parts
         };
+        // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
+        // would hold every one of its folder paths)
+        if parts.len() > MAX_NAME_PARTS {
+            return Err(format!("{} could not be opened: a file in it is inside more than {MAX_NAME_PARTS} folders, which an SI project never is.", file.display()));
+        }
         planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
     }
     // (resolve folders one level at a time against mapped paths so every unmodified folder or file
@@ -255,7 +263,6 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     let mut reserved: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut mapped_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut dir_map: std::collections::HashMap<(String, String), String> = std::collections::HashMap::new();
-    let mut skipped_dirs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     // (how many "_" a renamed name last needed: the next of the same name starts there, so many
     // spellings of one name, "x/aux.txt", "x//aux.txt" ..., don't each try every count again)
     let mut bumps: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -292,9 +299,6 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                     let map_key = (parent_key.clone(), raw);
                     if let Some(existing) = dir_map.get(&map_key) {
                         existing.clone()
-                    } else if skipped_dirs.contains(&map_key) {
-                        planned[idx].skipped = true;
-                        continue;
                     } else {
                         let base = fit_name(n);
                         let start_key = join_key(&parent_key, &base);
@@ -317,10 +321,8 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                             dir_map.insert(map_key, cand.clone());
                             cand
                         } else {
-                            bumps.insert(start_key, 1001);
-                            skipped_dirs.insert(map_key);
-                            planned[idx].skipped = true;
-                            continue;
+                            // (refused rather than left out, so a later save never loses the folder)
+                            return Err(format!("{} could not be opened: no name Windows can make was left for its folder \"{}\".", file.display(), map_key.1));
                         }
                     }
                 }
@@ -336,7 +338,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     // (the files made so far in this unpack, keyed by mapped path: none is made twice, so a
     // second entry for the same file is renamed rather than written over it)
     let mut written: std::collections::HashSet<String> = std::collections::HashSet::new();
-    'entries: for p in planned {
+    for p in planned {
         if p.skipped {
             continue;
         }
@@ -371,12 +373,10 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                         break;
                     }
                     n += 1;
-                    // (a zip made to use up every name: the file is left out rather than tried for ever;
-                    // the count is kept, so the next copy of the same name gives up at once, and a name
-                    // cut to 255 that no longer changes with more "_" gives up too)
+                    // (a zip made to use up every name, or a name cut to 255 that no longer changes with
+                    // more "_": refused rather than left out, so a later save never loses the file)
                     if n > 1000 || fit_name(format!("{}{safe_last}", "_".repeat(n))) == cand_last {
-                        bumps.insert(rel_key.clone(), 1001);
-                        continue 'entries;
+                        return Err(format!("{} could not be opened: no name was left for its file \"{}\".", file.display(), p.parts.join("/")));
                     }
                 }
                 bumps.insert(rel_key, n);
@@ -1099,6 +1099,40 @@ mod tests {
         assert_eq!(std::fs::read(root.join("sections/_plot_.cdxml")).unwrap(), b"sections/plot:.cdxml");
         assert_eq!(std::fs::read(root.join("sections/plot_.cdxml/data.txt")).unwrap(), b"sections/plot_.cdxml/data.txt");
         assert_eq!(renamed, vec!["sections/a.md → sections/_a.md".to_string(), "sections/plot:.cdxml → sections/_plot_.cdxml".to_string()]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_zip_nested_too_deep_or_with_no_name_left() {
+        let base = tmp("refuse-deep");
+        let deep = base.join("deep.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&deep).unwrap());
+            z.start_file("project.json", SimpleFileOptions::default()).unwrap();
+            z.write_all(b"{}").unwrap();
+            let name = format!("{}a.txt", "d/".repeat(MAX_NAME_PARTS));
+            z.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
+            z.write_all(b"x").unwrap();
+            z.finish().unwrap();
+        }
+        let err = unpack(&deep, &base.join("open-deep"), true).unwrap_err();
+        assert!(err.contains("more than 64 folders"), "{err}");
+        // (one name spelled 300 ways, a//x, a///x ...: past 251 "_" the name cut to 255 stops changing)
+        let many = base.join("many.chemsi");
+        {
+            let mut z = ZipWriter::new(std::fs::File::create(&many).unwrap());
+            z.start_file("project.json", SimpleFileOptions::default()).unwrap();
+            z.write_all(b"{}").unwrap();
+            let long = format!("{}.txt", "x".repeat(250));
+            for k in 1..=300 {
+                let name = format!("a{}{long}", "/".repeat(k));
+                z.start_file(name.as_str(), SimpleFileOptions::default()).unwrap();
+                z.write_all(b"x").unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let err = unpack(&many, &base.join("open-many"), true).unwrap_err();
+        assert!(err.contains("no name was left"), "{err}");
         std::fs::remove_dir_all(&base).unwrap();
     }
 

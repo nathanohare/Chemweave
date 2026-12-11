@@ -50,6 +50,23 @@ describe('SI folder listing and opening with unreadable device-named files', () 
     await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
   });
 
+  it('keeps an unreadable text file never written over after its compound is moved, whatever its letter case', async () => {
+    const brokenPath = 'sections/s-1_data/compounds/c-1_one/Procedure.txt';
+    const folder = new ThrowingTextFolder(new Set([brokenPath]));
+    folder.files.set('project.json', strToU8(JSON.stringify({ format_version: 1, title: 'Example SI', section_tree: [{ id: 's-1' }, { id: 's-2' }] })));
+    folder.files.set('sections/s-1_data/section.json', strToU8(JSON.stringify({ id: 's-1', type: 'data', name: 'Data', compound_order: ['c-1'] })));
+    folder.files.set('sections/s-2_more/section.json', strToU8(JSON.stringify({ id: 's-2', type: 'data', name: 'More', compound_order: [] })));
+    folder.files.set('sections/s-1_data/compounds/c-1_one/compound.json', strToU8(JSON.stringify({ id: 'c-1', fields: [{ key: 'procedure' }], values: {} })));
+    folder.files.set(brokenPath, strToU8('Stirred at room temperature.'));
+    const p = await SiProject.open(folder);
+    // (the disk lists Procedure.txt; the field's file is procedure.txt: one file where case is ignored)
+    await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
+    const was = p.compounds[0].folder;
+    (p as unknown as { renameKnown(from: string, to: string): void }).renameKnown(was, 'sections/s-2_more/compounds/c-1_one');
+    p.compounds[0].folder = 'sections/s-2_more/compounds/c-1_one';
+    await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
+  });
+
   it('desktop directory listers and packer skip Windows device names on Windows', () => {
     const foldersRs = readSrc('src-tauri/src/folders.rs');
     expect(foldersRs).toMatch(/fn si_list_dir_entries[\s\S]*?windows_device_path\(&name\)/);
@@ -72,6 +89,9 @@ describe('Windows device-name guards across TypeScript and desktop shell', () =>
     expect(safeFilename('CLOCK$.pdf')).toBe('CLOCK$_.pdf');
     expect(safeFilename('CON.pdf')).toBe('CON_.pdf');
     expect(safeFilename('..')).toBe('file');
+    // (names the project's files always avoided stay avoided, so earlier files are found: com0_.txt)
+    expect(avoidDeviceName('COM0.txt')).toBe('COM0_.txt');
+    expect(safeFilename('lpt0')).toBe('lpt0_');
   });
 
   it('guards OLE object copies and desktop write_bytes / pack_within against device names', () => {
@@ -185,19 +205,20 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     expect(folder.files.has('sections/a.txt')).toBe(true);
   });
 
-  it('leaves out further copies of a name once its "_" spellings are used up, without trying each again', () => {
+  it('refuses a project file rather than leave out a file whose "_" spellings are used up', () => {
     const long = 'x'.repeat(250) + '.txt';
     const entries: Record<string, Uint8Array> = { 'project.json': strToU8('{"format_version":1,"title":"Example SI","section_tree":[]}') };
     // ("a/x…", "a//x…", "a///x…": one file, spelled 400 ways; past 251 "_" the name cut to 255 units stops changing)
     for (let k = 1; k <= 400; k++) entries['a' + '/'.repeat(k) + long] = strToU8(String(k));
-    const started = performance.now();
-    const folder = unpackToMemory(zipSync(entries), 'Example SI.chemsi');
-    expect(performance.now() - started).toBeLessThan(5000);
-    const kept = [...folder.files.keys()].filter((f) => f.startsWith('a/'));
-    expect(new Set(kept).size).toBe(kept.length);
-    expect(kept.length).toBeGreaterThan(200);
-    expect(kept.length).toBeLessThan(400);
-    expect(kept.every((f) => f.length - 2 <= 255)).toBe(true);
+    expect(() => unpackToMemory(zipSync(entries), 'Example SI.chemsi')).toThrow(/no name was left for its file/);
+  });
+
+  it('refuses a project file nested more than 64 folders deep, and keeps the exact project.json first', () => {
+    const deep = Array.from({ length: 65 }, () => 'd').join('/') + '/a.txt';
+    expect(() => unpackToMemory(zipSync({ 'project.json': strToU8('{}'), [deep]: strToU8('x') }), 'Example SI.chemsi')).toThrow(/more than 64 folders/);
+    const manifest = '{"format_version":1,"title":"Example SI","section_tree":[]}';
+    const folder = unpackToMemory(zipSync({ 'PROJECT.JSON': strToU8('{"other":true}'), 'project.json': strToU8(manifest) }), 'Example SI.chemsi');
+    expect(strFromU8(folder.files.get('project.json')!)).toBe(manifest);
   });
 
   it('omits rename notes for entries outside the project root (such as __MACOSX)', () => {

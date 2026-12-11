@@ -17,10 +17,14 @@ export function isDeviceName(name: string): boolean {
   return DEVICE.test(name.split('.', 1)[0].replace(/[ :]+$/, ''));
 }
 
+/** The names the project's own file names have always avoided (COM0 and LPT0 too, CLOCK$ not): kept,
+ *  so a field's text file, com0_.txt, is found where earlier versions put it. */
+const KEPT_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9¹²³])$/i;
+
 /** "aux.png" becomes "aux_.png", "con" becomes "con_"; any other name is left as it is. */
 export function avoidDeviceName(name: string): string {
-  if (!isDeviceName(name)) return name;
   const base = name.split('.', 1)[0].replace(/[ :]+$/, '');
+  if (!KEPT_DEVICE.test(base) && !isDeviceName(name)) return name;
   return base + '_' + name.slice(base.length);
 }
 
