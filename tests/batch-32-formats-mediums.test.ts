@@ -116,6 +116,41 @@ describe('η-bonded rings the whole-system choice must not break', () => {
     });
     expect(formulas(d)).toEqual(['C10H10Fe', 'C10H10Fe']);
   });
+
+  it('gives ferrocene C10H10Fe when the ring carbon taken as the anion is labelled CH or C', () => {
+    // ferrocene, C10H10Fe (Elschenbroich, ch. 15): every ring carbon labelled, so the anion is one
+    for (const label of ['CH', 'C']) {
+      const d = new Doc();
+      d.edit('a', () => {
+        const fe = d.addAtom(0, 0, 26).id;
+        for (const dy of [-30, 30]) { const r = pentagon(d, dy); circled(d, r); for (const a of r) d.updateAtom(a, { label }); bondHapto(d, fe, r); }
+      });
+      expect(formulas(d)).toEqual(['C10H10Fe', 'C10H10Fe']);
+    }
+  });
+
+  it('gives an azolyl ring its own hydrogens: triazolyl C2H2N3, tetrazolyl CHN4', () => {
+    // 1,2,4-triazole is C2H3N3 (PubChem CID 9257), 1,2,3-triazole C2H3N3 (CID 67516) and 1H-tetrazole
+    // CH2N4 (CID 67519); each azolide anion has one hydrogen fewer (C2H2N3⁻, CHN4⁻), so with Cp⁻ on
+    // Fe²⁺ the complexes are C7H7FeN3 and C6H6FeN4
+    const cases: [number[], string][] = [[[0, 1, 3], 'C7H7FeN3'], [[0, 1, 2], 'C7H7FeN3'], [[0, 1, 2, 3], 'C6H6FeN4']];
+    // (every turn of the ring, so each ring place is listed first and each carbon is tried as the anion)
+    for (const [first, formula] of cases) for (let turn = 0; turn < 5; turn++) for (const drawn of ['circled', 'kekule']) {
+      const ns = first.map((i) => (i + turn) % 5);
+      const d = new Doc();
+      d.edit('a', () => {
+        const fe = d.addAtom(0, 0, 26).id;
+        const ring = pentagon(d, -30, (i) => (ns.includes(i) ? 7 : 6));
+        if (drawn === 'circled') circled(d, ring);
+        else [2, 1, 2, 1, 1].forEach((o, i) => d.addBond(ring[i], ring[(i + 1) % 5], o));
+        bondHapto(d, fe, ring);
+        const cp = pentagon(d, 30);
+        circled(d, cp);
+        bondHapto(d, fe, cp);
+      });
+      expect([ns.join(','), drawn, ...formulas(d)]).toEqual([ns.join(','), drawn, formula, formula]);
+    }
+  });
 });
 
 describe('Chem4Word CML of a hapto complex', () => {

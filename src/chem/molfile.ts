@@ -556,7 +556,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const most = h === null || x.charge ? 0 : (VALENCE[x.z] ?? 0) - h;
       room.set(m, !dbl && used + 1 <= most);
     }
-    const needs = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && !x.charge && !fixedDouble.has(m) && !!room.get(m); };
+    // (a carbon, Si or Ge, and a ring N, P, As or Sb with two bonds and no H, takes a double bond:
+    // left without one it would gain a hydrogen, as the N of a triazolyl or tetrazolyl would)
+    const needs = (m: number) => { const x = doc.atoms.get(m)!; return [6, 14, 32, 7, 15, 33, 51].includes(x.z) && !x.charge && !fixedDouble.has(m) && !!room.get(m); };
     const solve = (anion: number): Set<number> | null => {
       // (an atom with a double bond out of the system already, a fulvene's ring C=CH2, is no anion)
       if (fixedDouble.has(anion)) return null;
@@ -854,7 +856,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // the count as shown ([N] in SMILES). Check Structure warns when that valence is unusual.
     // (a charge typed in the label, N+ or NH+, is the atom's too: the label is its element and hydrogens
     // without the sign, as for the bare N)
-    const val = g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
+    // (a ring carbon labelled CH or C that a file writes as an η-bonded ligand's anion takes that
+    // anion's valence, as an unlabelled one does: its 1½ bonds give the label no valence of its own)
+    const val = g.atoms.length === 1 && hapticValence.has(id) ? hapticValence.get(id)! : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)
