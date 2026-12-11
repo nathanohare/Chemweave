@@ -359,6 +359,9 @@ export class VectorContext {
 
   drawImage(): void { throw new Error('The renderer records pictures with picture()'); }
 
+  /** Pictures left out because their effects hide part of them and couldn't be worked in (Renderer.drawPicture). */
+  missed = 0;
+
   /** A picture on the drawing (see Renderer.drawPicture). */
   picture(s: { src?: string; x1: number; y1: number; x2: number; y2: number; crop?: ImageItem['crop']; px?: ImageItem['px'] }, radius = 0): void {
     if (!s.src) return;

@@ -1550,9 +1550,12 @@ class Reader {
     const shapes = made(doc.shapes);
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
+    // (a ChemDraw object's parts, or a structure picture's, hide with their mark, OleMark.hidden, not
+    // by a Hide of their own as well: Show on the object would leave them hidden, and an object only
+    // of text would draw nothing and be left out of the file when saved)
     if (hidden) {
-      for (const x of shapes) doc.updateShape(x.id, { hidden: true });
-      for (const x of caps) doc.updateCaption(x.id, { hidden: true });
+      for (const x of shapes) if (!x.ole?.hidden) doc.updateShape(x.id, { hidden: true });
+      for (const x of caps) if (!x.ole?.hidden) doc.updateCaption(x.id, { hidden: true });
     }
     if (!name || el.localName === 'grpSp' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
@@ -1861,7 +1864,9 @@ class Reader {
     const chosen = sizedBox(ours ? freshBox(kept!) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
     if (ours) rethemed(chosen.chart, this.theme.colors, got.clrMap);
-    if (chosen === got.box && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
+    // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)
+    if (!ours && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
+    if (!ours && got.cut) this.warnings.add('Some charts have more data than can be kept here, so some of their numbers were left out.');
     const alt = kid(el, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
     doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: chartBoxPng(chosen, w, h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(alt ? { alt } : {}) });
   }

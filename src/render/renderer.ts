@@ -32,7 +32,7 @@ import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringSh
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrc, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
@@ -61,7 +61,7 @@ const PROMPTS = { title: 'Click to add title', subtitle: 'Click to add subtitle'
 const HOLDER_HINT: { runs: TextRun[] } = { runs: [{ text: 'Draw the structure here, or select the box and paste', color: '#8a909b' }] };
 
 /** Something that can record a picture instead of drawing it (the vector recorder). */
-interface PictureSink { picture(s: Shape, radius?: number): void }
+interface PictureSink { picture(s: Shape, radius?: number): void; missed?: number }
 
 export interface View {
   /** Screen pixels per point. */
@@ -1077,10 +1077,12 @@ export class Renderer {
     const warns: Rect[] = [];
     const checks = this.showWarnings ? this.checks : null;
     const runs = doc.onlyHighlights ? null : this.stackRuns(doc);
+    // (the structures drawn in a hidden figure go with it: figureHeld)
+    const heldAtoms = figureHeld(doc).hidden.atoms;
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
       this.drawShapeList(ctx, doc, shapes, vis);
-      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden), warns, checks)) return;
+      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks)) return;
       this.drawArrowList(ctx, doc, doc.arrows.values(), vis);
       this.drawCaptionList(ctx, doc, doc.captions.values(), vis, warns, checks);
     } else {
@@ -1089,7 +1091,7 @@ export class Renderer {
         if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
-        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks, run.atoms);
+        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks, run.atoms);
       }
     }
     if (warns.length) this.drawWarnMarks(ctx, warns);
@@ -2238,13 +2240,20 @@ export class Renderer {
       }
       if (live && s.chart) paintChartBox(ctx, s.chart, x, y, w, h);
       else if (live && s.math) paintShapeMath(ctx, s.math, x, y, w, h, measureText);
-      else (ctx as unknown as PictureSink).picture({ ...s, src: s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrc(s) }, r);
+      else {
+        // (a picture whose effects hide part of it and can't be worked in now is left out, and counted, never given whole)
+        const sink = ctx as unknown as PictureSink;
+        const src = s.chart && !s.fx ? (s.src ? chartPictureNow(s.chart, Math.abs(w), Math.abs(h), s.src) : undefined) : fxSrcToShare(s);
+        if (!src && s.src && !(s.chart && !s.fx)) sink.missed = (sink.missed ?? 0) + 1;
+        sink.picture({ ...s, src }, r);
+      }
       edge();
       return;
     }
     // (a picture with effects worked out at about the pixels it is drawn at here: screen, zoom, export)
     const tm = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-    const img = s.src && !s.chart && !s.math ? fxCanvas(s, tm ? fxSideFor(w, h, Math.hypot(tm.a, tm.b), s.crop) : undefined) ?? imageFor(s.src) : null;
+    // (one whose effects hide part of it is never drawn whole: a gray box while its copy with them can't be made, as the vector path leaves it out)
+    const img = s.src && !s.chart && !s.math ? fxCanvas(s, tm ? fxSideFor(w, h, Math.hypot(tm.a, tm.b), s.crop) : undefined) ?? (hidesPart(s.fx) ? null : imageFor(s.src)) : null;
     ctx.save();
     if (look?.shadow) {
       // canvas shadows ignore the zoom, so they are scaled by it here
@@ -2806,9 +2815,14 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
+    const held = figureHeld(doc).hidden.atoms;
     const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => doc.atoms.get(id) ?? []), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2)))
-      : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
+      : (() => {
+        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
+          : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+      })();
     const e = { doc, version: doc.version, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);

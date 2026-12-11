@@ -349,7 +349,8 @@ export function groupSeries(data: SeriesData[], kind: Chart['kind'], agg: Aggreg
       const v = aggregate(agg, groups.get(c)!.map((y) => (Number.isFinite(y) ? y : null)));
       return typeof v === 'number' ? v : NaN;
     });
-    const out: SeriesData = { ...d, cats: order, xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined };
+    // (the outer category levels were the rows' own: the groups have none)
+    const out: SeriesData = { ...d, cats: order, xs: order.map((_, j) => j + 1), ys, plus: undefined, minus: undefined, levels: undefined };
     if (d.plus && (agg === 'average' || agg === 'median')) {
       const sds = order.map((c) => {
         const sd = aggregate('stdev', groups.get(c)!.map((y) => (Number.isFinite(y) ? y : null)));

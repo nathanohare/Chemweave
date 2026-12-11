@@ -869,7 +869,7 @@ export function readSdfMols(text: string): FMol[] {
 /** An RXN file (V2000 or V3000) as a scene: the reactants, agents and products, to be laid out in a row. */
 export function readRxnFile(text: string): FScene | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const head = lines.findIndex((l) => l.startsWith('$RXN'));
+  const head = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
   if (head < 0) return null;
   // (an RXN file written here: its line 3 names this program after six initials columns)
   const ours = /^.{6}Chemweav/.test(lines[head + 2] ?? '');

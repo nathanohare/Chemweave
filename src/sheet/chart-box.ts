@@ -6,7 +6,7 @@
 
 import { Workbook, type Sheet } from './workbook';
 import { Chart, ChartKind, SeriesData, chartData, chartFromRange, newChartId, mapChartRefs, isXY, hasLevels } from './chart';
-import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range } from './refs';
+import { MAX_COLS, MAX_ROWS, keyOf, colName, colIndex, quoteSheet, rangesOverlap, type Range, type CellRef } from './refs';
 import { DEFAULT_COL_W, DEFAULT_ROW_H } from './layout';
 import { mapRefs } from './formula';
 import { cellHoldsContent } from './cell-holds';
@@ -146,13 +146,57 @@ export function freshBox(b: ChartBox): ChartBox {
   return { ...structuredClone(b), chart: { ...structuredClone(b.chart), id: newChartId() } };
 }
 
+/** The most values a box read from a file's caches keeps (as many as a chart part's caches hold: cachesOf). */
+export const MAX_BOX_SLOTS = 1_000_000;
+/** The most empty cells a box read from caches keeps besides its values (in rows before a value, and before it in its row). */
+export const MAX_BOX_PADDING = 1_000_000;
+
+/**
+ * Where a sheet's cells go in a box: each column and row to its new place (NaN: off the sheet, or
+ * nowhere). `start`: the number starts a range of them, so one before all the data goes to the data's first.
+ */
+interface Moves { col: (c: number, start?: boolean) => number; row: (r: number, start?: boolean) => number }
+
+/**
+ * Spans of columns or rows (`spans`, any order) closed up from `base`: each run of used ones keeps
+ * its order, with one empty one between runs. Numbers past the last run keep their distance from it;
+ * numbers in a gap go to the gap's one; numbers before the first run go nowhere (NaN), as they hold
+ * nothing and every place before the first run's is taken, but a range starting there (`start`)
+ * starts at the first run's first.
+ */
+function squeeze(spans: [number, number][], base: number): { at: (n: number, start?: boolean) => number; end: number } {
+  const merged: [number, number][] = [];
+  for (const [a, z] of [...spans].sort((x, y) => x[0] - y[0])) {
+    const last = merged[merged.length - 1];
+    if (last && a <= last[1] + 1) last[1] = Math.max(last[1], z);
+    else merged.push([a, z]);
+  }
+  const to: number[] = [];
+  let next = base;
+  for (const [a, z] of merged) { to.push(next); next += z - a + 2; }
+  const at = (n: number, start = false): number => {
+    if (!merged.length) return n;
+    if (n < merged[0][0]) return start ? to[0] : NaN;
+    // (the last run starting at or before n)
+    let lo = 0, hi = merged.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (merged[mid][0] <= n) lo = mid; else hi = mid - 1; }
+    const [a, z] = merged[lo];
+    if (n <= z) return to[lo] + n - a;
+    return lo + 1 < merged.length ? to[lo] + z - a + 1 : to[lo] + z - a + (n - z);
+  };
+  return { at, end: next - 2 };
+}
+
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
  * references: each cached value is put back in its cell, so the chart reads the same data. A
  * chart naming several sheets has them all put on one, each other sheet's cells to the right of
- * the ones before (a column apart), with the chart's references moved to match.
+ * the ones before (a column apart), with the chart's references moved to match. Data that would
+ * make a grid too big to keep (far to the right, far down, or columns far apart) is closed up to
+ * the top left, its columns and rows in order, one empty one between runs. Values that still do
+ * not fit are left out and counted in `cut` (so the reader can say so).
  */
-export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[]): ChartBox {
+export function boxFromCaches(chart: Chart, caches: { ref: string; values: string[] }[], cut?: { values: number }): ChartBox {
   const col = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
   // each cache's sheet and block (a block written bottom to top, or right to left, the right way round)
   const blocks: { sheet: string; r1: number; c1: number; r2: number; c2: number; values: string[] }[] = [];
@@ -166,61 +210,126 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     if (r1 < 0 || c1 < 0 || r2 >= MAX_ROWS || c2 >= MAX_COLS) continue;
     blocks.push({ sheet: (m[1] ?? m[2]).replace(/''/g, "'"), r1, c1, r2, c2, values });
   }
-  // where each sheet's cells go: the first sheet's where they are; each other's where they are when
-  // that is clear of the sheets before (a column apart), else in the first clear columns from the left,
-  // so the grid stays as small as the data; a sheet with no clear columns left is not shown
   const sheetName = blocks[0]?.sheet;
-  // (each sheet's leftmost and rightmost columns, in the order the sheets come)
-  const span = new Map<string, { left: number; right: number }>();
+  // (where a block's values go: down a column, across a row, or a block row by row, as far as the
+  // values go; a block's cache order is a best reading: Word and PowerPoint chart caches are one row or column)
+  const cellOf = (b: (typeof blocks)[number], k: number): [number, number] => {
+    const rows = b.r2 - b.r1 + 1, cols = b.c2 - b.c1 + 1;
+    return cols === 1 ? [b.r1 + k, b.c1] : rows === 1 ? [b.r1, b.c1 + k] : [b.r1 + Math.floor(k / cols), b.c1 + (k % cols)];
+  };
+  // (the cells a block's values fill: no further than its reference, nor than its values go)
+  const used = (b: (typeof blocks)[number]): [[number, number], [number, number]] | null => {
+    const n = Math.min(b.values.length, (b.r2 - b.r1 + 1) * (b.c2 - b.c1 + 1));
+    if (!n) return null;
+    const [rl] = cellOf(b, n - 1);
+    const cols = b.c2 - b.c1 + 1, rows = b.r2 - b.r1 + 1;
+    const cz = cols === 1 ? b.c1 : rows === 1 ? b.c1 + n - 1 : n >= cols ? b.c2 : b.c1 + n - 1;
+    return [[b.r1, Math.min(rl, b.r2)], [b.c1, cz]];
+  };
+  // (each sheet's blocks, in the order the sheets come)
+  const bySheet = new Map<string, (typeof blocks)[number][]>();
   for (const b of blocks) {
     const key = b.sheet.toLowerCase();
-    const was = span.get(key);
-    if (!was) span.set(key, { left: b.c1, right: b.c2 });
-    else { was.left = Math.min(was.left, b.c1); was.right = Math.max(was.right, b.c2); }
+    const list = bySheet.get(key);
+    if (list) list.push(b); else bySheet.set(key, [b]);
   }
-  const shift = new Map<string, number>();
-  const taken: [number, number][] = [];
-  const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
-  for (const [key, { left, right }] of span) {
-    const w = right - left;
-    const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
-    if (at === undefined) { shift.set(key, NaN); continue; }
-    shift.set(key, at - left);
-    taken.push([at, at + w]);
-  }
-  const cells: string[][] = [];
-  const put = (r: number, c: number, t: string) => {
-    while (cells.length <= r) cells.push([]);
-    const row = cells[r];
-    while (row.length <= c) row.push('');
-    if (!row[c]) row[c] = t;
+  // where each sheet's cells go, first as they are: the first sheet's where they are; each other's
+  // where they are when that is clear of the sheets before (a column apart), else in the first clear
+  // columns from the left, so the grid stays as small as the data; a sheet with no clear columns left
+  // is not shown
+  const asTheyAre = (): Map<string, Moves | null> => {
+    const out = new Map<string, Moves | null>();
+    const taken: [number, number][] = [];
+    const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
+    for (const [key, bs] of bySheet) {
+      const left = bs.reduce((m, b) => Math.min(m, b.c1), Infinity), right = bs.reduce((m, b) => Math.max(m, b.c2), -Infinity);
+      const w = right - left;
+      const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
+      if (at === undefined) { out.set(key, null); continue; }
+      taken.push([at, at + w]);
+      const by = at - left;
+      out.set(key, { col: (c) => c + by, row: (r) => r });
+    }
+    return out;
   };
-  for (const b of blocks) {
-    const by = shift.get(b.sheet.toLowerCase())!;
-    if (Number.isNaN(by)) continue;
-    const rows = b.r2 - b.r1 + 1, cols = b.c2 - b.c1 + 1;
-    b.values.forEach((v, k) => {
-      // down a column, across a row, or a block row by row, as far as the values go (a block's cache
-      // order is a best reading: Word and PowerPoint chart caches here are one row or column)
-      const r = cols === 1 ? b.r1 + k : rows === 1 ? b.r1 : b.r1 + Math.floor(k / cols);
-      const c = cols === 1 ? b.c1 : rows === 1 ? b.c1 + k : b.c1 + (k % cols);
-      if (r <= b.r2 && c <= b.c2) put(r, c + by, v);
-    });
+  // and closed up: each sheet's used columns and rows from the top left, sheets side by side a column apart
+  const closedUp = (): Map<string, Moves | null> => {
+    const out = new Map<string, Moves | null>();
+    let base = 0;
+    for (const [key, bs] of bySheet) {
+      const spans = bs.map(used).filter((u): u is [[number, number], [number, number]] => !!u);
+      const cols = squeeze(spans.map((u) => u[1]), base), rows = squeeze(spans.map((u) => u[0]), 0);
+      if (spans.length && cols.end >= MAX_COLS) { out.set(key, null); continue; }
+      out.set(key, { col: cols.at, row: rows.at });
+      if (spans.length) base = cols.end + 2;
+    }
+    return out;
+  };
+  // the cells, at most MAX_BOX_SLOTS values and MAX_BOX_PADDING empty cells and rows besides (a value
+  // that would pass either is left out and counted)
+  const fill = (moves: Map<string, Moves | null>, padding: number): { cells: string[][]; lost: number } => {
+    const cells: string[][] = [];
+    let slots = 0, values = 0, lost = 0;
+    const put = (r: number, c: number, t: string) => {
+      // (an empty value fills nothing: its cell stays empty)
+      if (!t) return;
+      if (!(r >= 0 && r < MAX_ROWS && c >= 0 && c < MAX_COLS)) { lost++; return; }
+      const row = cells[r];
+      // (a value counts when it fills an empty cell, one made as padding before it too; a cell
+      // already filled keeps its value: nothing more is kept)
+      if (row?.[c]) return;
+      // (the empty rows made before this one, and the cells this row grows by)
+      const need = Math.max(0, r - cells.length) + Math.max(0, c + 1 - (row?.length ?? 0));
+      if (values + 1 > MAX_BOX_SLOTS || slots + need - values - 1 > padding) { lost++; return; }
+      slots += need;
+      values++;
+      while (cells.length <= r) cells.push([]);
+      const at = cells[r];
+      while (at.length <= c) at.push('');
+      at[c] = t;
+    };
+    for (const b of blocks) {
+      const mv = moves.get(b.sheet.toLowerCase());
+      // (a sheet with no room: its values are left out, and counted)
+      if (!mv) { lost += b.values.filter((v, k) => { const [r, c] = cellOf(b, k); return v !== '' && r <= b.r2 && c <= b.c2; }).length; continue; }
+      b.values.forEach((v, k) => {
+        const [r, c] = cellOf(b, k);
+        if (r <= b.r2 && c <= b.c2) put(mv.row(r), mv.col(c), v);
+      });
+    }
+    for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
+    return { cells, lost };
+  };
+  // (kept where it is while that pads it with no more than a tenth of the most a box may have:
+  // else closed up, so any chart whose values fit opens whole, and small)
+  let moves = asTheyAre();
+  let got = fill(moves, MAX_BOX_PADDING / 10);
+  let moved = [...moves.values()].some((m, i) => i > 0 || !m || m.col(0) !== 0);
+  if (got.lost) {
+    moves = closedUp();
+    got = fill(moves, MAX_BOX_PADDING);
+    moved = true;
   }
-  for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
+  if (cut && got.lost) cut.values += got.lost;
   const name = sheetName ?? 'Sheet1';
   let c = chart;
-  if (shift.size > 1) {
+  if (moved) {
     c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
-      const by = r.sheet !== undefined ? shift.get(r.sheet.toLowerCase()) : undefined;
-      if (by === undefined || r.sheet!.toLowerCase() === name.toLowerCase()) return r;
-      // (a sheet with no room, or a reference with no cache that would go off the sheet, has no cells)
-      const off = (col: number) => Number.isNaN(by) || col + by < 0 || col + by >= MAX_COLS;
-      if (off(r.a.col) || (r.b && off(r.b.col))) return { ...r, broken: true };
-      return { ...r, sheet: name, a: { ...r.a, col: r.a.col + by }, ...(r.b ? { b: { ...r.b, col: r.b.col + by } } : {}) };
+      const key = (r.sheet ?? name).toLowerCase();
+      if (!moves.has(key)) return r;
+      // (a sheet with no room, or a reference with no cache that would go off the sheet or lies
+      // before all the data, where other data now is, has no cells)
+      const mv = moves.get(key);
+      const to = (x: CellRef, wholeCol: boolean, start: boolean): CellRef | null => {
+        const cc = mv ? mv.col(x.col, start) : NaN, rr = wholeCol || !mv ? x.row : mv.row(x.row, start);
+        return cc >= 0 && cc < MAX_COLS && rr >= 0 && rr < MAX_ROWS ? { ...x, col: cc, row: rr } : null;
+      };
+      const a = to(r.a, r.kind === 'cols', !!r.b), b = r.b ? to(r.b, r.kind === 'cols', false) : null;
+      if (!a || (r.b && !b)) return { ...r, broken: true };
+      return { ...r, ...(r.sheet !== undefined ? { sheet: name } : {}), a, ...(b ? { b } : {}) };
     }));
   }
-  return { chart: { ...c, at: { row: 0, col: 0, dx: 0, dy: 0 } }, cells, ...(name !== 'Sheet1' ? { sheet: name } : {}) };
+  return { chart: { ...c, at: { row: 0, col: 0, dx: 0, dy: 0 } }, cells: got.cells, ...(name !== 'Sheet1' ? { sheet: name } : {}) };
 }
 
 /** Do two boxes chart the same numbers (so our own copy can stand in for what Word or PowerPoint saved)? */
@@ -228,7 +337,9 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   const da = boxData(a), db = boxData(b);
   if (da.length !== db.length) return false;
   const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
-  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001'));
+  // (the outer category levels too: labels changed in Word or PowerPoint are theirs to show)
+  const levels = (l: string[][] | undefined) => (l ?? []).map((x) => x.join('\u0001')).join('\u0002');
+  return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001') && levels(s.levels) === levels(db[i].levels));
 }
 
 

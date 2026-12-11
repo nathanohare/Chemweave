@@ -309,6 +309,17 @@ export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
     ...block('REACTANT', parts.reactants), ...block('PRODUCT', parts.products), ...block('AGENT', parts.agents), 'M  END', ''].join('\n');
 }
 
+/**
+ * Whether an RXN file was written by Chemweave (its program line, the third, as rxnBlock and rxnBlockV3000 write
+ * it): only then are its species' and/or stereo groups numbered across the reaction, a group spanning two species
+ * one group. Another program's numbers each species' groups from 1 on their own, as a molfile does.
+ */
+export function rxnWrittenHere(text: string): boolean {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const at = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
+  return at >= 0 && lines[at + 2]?.trim() === 'Chemweave';
+}
+
 /** A V3000 line's text after "M  V30" (any spaces after it allowed), or null for a line that isn't one. */
 export const v30Line = (l: string): string | null => (l.startsWith('M  V30 ') ? l.slice(7).trimStart() : null);
 /**
@@ -348,6 +359,7 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
+  const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
   for (let i = at + 5; i < lines.length; i++) {
@@ -371,7 +383,9 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
         const t = v30Line(l);
         return t === null ? l : 'M  V30 ' + t;
       });
-      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
+      // (the program line Chemweave's own, as its reader takes its own molfiles, only for a file it wrote; left blank
+      // for another program's)
+      into.push(['', ours ? '  Chemweave' : '', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
       i = j;
     }
   }
@@ -391,7 +405,7 @@ export function rxnV2000Counts(counts: string): { nr: number; np: number; na: nu
 /** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  let i = lines.findIndex((l) => l.startsWith('$RXN'));
+  let i = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
   if (i < 0) return null;
   if (lines[i].includes('V3000')) return parseRxnV3000(lines, i);
   const counts = rxnV2000Counts(lines[i + 4] ?? '');

@@ -18,6 +18,8 @@ import { drawingInSvg } from '../src/io/ole-kept';
 import { Editor } from '../src/editor/editor';
 import { LayersPanel } from '../src/ui/layers-panel';
 import { splitSlide } from '../src/deck/split-slide';
+import { emptyTable } from '../src/table';
+import { bondTo } from '../src/chem/chemgeom';
 
 (globalThis as { Path2D?: unknown }).Path2D ??= class { addPath() {} moveTo() {} lineTo() {} closePath() {} rect() {} arc() {} };
 window.requestAnimationFrame = () => 0;
@@ -409,6 +411,57 @@ describe('hidden ChemDraw objects and the selection (coordinators #952)', () => 
     expect(sign(at)).toBe(a.id);
   });
 
+  it('Tab (Next Structure) passes over a hidden object\'s structure, so Delete after it leaves the object', () => {
+    const doc = hiddenParts();
+    // a shown structure beside the hidden object
+    doc.edit('Draw', () => { const a = doc.addAtom(400, 300), b = doc.addAtom(400 + doc.style.bondLength, 300); doc.addBond(a.id, b.id); });
+    const ed = setup(doc);
+    const hidden = new Set([...doc.atoms.values()].filter((a) => a.ole?.hidden).map((a) => a.id));
+    for (let i = 0; i < 3; i++) {
+      expect(ed.selectNextStructure(1)).toBe(true);
+      expect([...ed.sel.atoms].some((id) => hidden.has(id))).toBe(false);
+    }
+    ed.deleteSelection();
+    expect([...hidden].every((id) => doc.atoms.has(id))).toBe(true);
+  });
+
+  it.each(['Tab', 'Space'])('%s from a keyboard highlight on an atom hidden since selects none of the hidden object', (key) => {
+    const doc = hiddenParts();
+    const ed = setup(doc);
+    const hidden = [...doc.atoms.values()].filter((a) => a.ole?.hidden).map((a) => a.id);
+    // (the drawing has the keys: the pointer is over it)
+    Object.assign(ed as unknown as object, { keyHot: { kind: 'atom', id: hidden[0] }, pointerInside: true });
+    (ed as unknown as { onKey(e: KeyboardEvent): void }).onKey(new KeyboardEvent('keydown', { key: key === 'Space' ? ' ' : key, code: key, cancelable: true }));
+    expect([...ed.sel.atoms].filter((id) => hidden.includes(id))).toEqual([]);
+    ed.deleteSelection();
+    expect(hidden.every((id) => doc.atoms.has(id))).toBe(true);
+  });
+
+  it('a bond drawn to where a hidden object\'s atom is makes an atom of its own, not a bond to the hidden atom', () => {
+    const doc = hiddenParts();
+    const target = [...doc.atoms.values()].find((a) => a.ole?.hidden)!;
+    const bonds = (doc.adj.get(target.id) ?? []).length;
+    doc.edit('Draw', () => {
+      const from = doc.addAtom(target.x, target.y + doc.style.bondLength);
+      const to = bondTo(doc, from, { x: target.x + 1, y: target.y });
+      expect(to.id).not.toBe(target.id);
+    });
+    expect((doc.adj.get(target.id) ?? []).length).toBe(bonds);
+  });
+
+  it('an atom dragged onto where a hidden object\'s atom is doesn\'t become one with it', () => {
+    const doc = hiddenParts();
+    const target = [...doc.atoms.values()].find((a) => a.ole?.hidden)!;
+    let mine = 0;
+    doc.edit('Draw', () => { mine = doc.addAtom(target.x, target.y + 3 * doc.style.bondLength).id; });
+    const ed = setup(doc);
+    ed.sel.atoms.add(mine);
+    const join = (ed as unknown as { joinTarget(id: number, at: { x: number; y: number }): { id: number } | null }).joinTarget.bind(ed);
+    expect(join(mine, { x: target.x + 1, y: target.y })).toBeNull();
+    doc.edit('Show', () => { for (const x of [...doc.atoms.values()]) if (x.ole) doc.updateAtom(x.id, { ole: { id: 1, prog: PROG } }); });
+    expect(join(mine, { x: target.x + 1, y: target.y })?.id).toBe(target.id);
+  });
+
   it('hiding it from the Selection Pane takes it out of the selection, so Delete leaves it', () => {
     const doc = hiddenParts();
     doc.edit('Show', () => {
@@ -433,5 +486,75 @@ describe('hidden ChemDraw objects and the selection (coordinators #952)', () => 
     ed.deleteSelection();
     expect(doc.atoms.size).toBe(2);
     expect(doc.arrows.size).toBe(1);
+  });
+});
+
+describe('a hidden ChemDraw object made only of text (outside review of the Selection Pane)', () => {
+  /** A slide with a ChemDraw object that is only a text, and its marks as `mark` and the text's own Hide give them. */
+  const textOnly = (mark: OleMark, hidden?: boolean) => {
+    const doc = new Doc();
+    doc.edit('Draw', () => { doc.addCaption({ x: 200, y: 200, runs: [{ text: 'inside' }], ole: mark, ...(hidden ? { hidden } : {}) }); });
+    return doc;
+  };
+  const saved = async (doc: Doc) => frames(strFromU8(unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, real(true)))['ppt/slides/slide1.xml']));
+
+  it('is still in the saved file after Hide All, hidden', async () => {
+    const doc = textOnly({ id: 1, prog: PROG });
+    const section = document.createElement('section');
+    document.body.replaceChildren(section);
+    const panel = new LayersPanel(section, {
+      select: () => {}, selected: () => [], edit: (label, f) => doc.edit(label, f),
+      pick: () => {}, picked: () => ({ shapes: [], captions: [], atoms: [], arrows: [] }),
+    });
+    panel.show(doc, true);
+    panel.refresh();
+    [...section.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Hide All')!.click();
+    expect([...doc.captions.values()][0].ole?.hidden).toBe(true);
+    const got = await saved(doc);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toContain('hidden="1"');
+  });
+
+  it('hidden as a whole while its text also carries a Hide of its own, is still in the saved file, hidden', async () => {
+    const got = await saved(textOnly({ id: 1, prog: PROG, hidden: true }, true));
+    expect(got).toHaveLength(1);
+    expect(got[0]).toContain('hidden="1"');
+  });
+
+  it('opened hidden from PowerPoint, is still in the file when saved again', async () => {
+    const files = unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc: textOnly({ id: 1, prog: PROG }), notes: '' }] }, real(true)));
+    const xml = strFromU8(files['ppt/slides/slide1.xml']);
+    // hidden in PowerPoint's Selection Pane (ECMA-376 Part 1, 19.3.1.12 cNvPr hidden)
+    const next = xml.replace(/(<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="\d+")/, '$1 hidden="1"');
+    expect(next).not.toBe(xml);
+    files['ppt/slides/slide1.xml'] = strToU8(next);
+    const { doc } = reopen(zipSync(files));
+    const cap = [...doc.captions.values()].find((c) => c.ole)!;
+    expect(cap.ole?.hidden).toBe(true);
+    expect(cap.hidden).toBeFalsy();
+    const got = await saved(doc);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toContain('hidden="1"');
+  });
+});
+
+describe('a hidden ChemDraw object converted to pictures (outside review of the Selection Pane)', () => {
+  it('saves its pictures and tables hidden, as the rest of it', async () => {
+    const doc = new Doc();
+    const mark: OleMark = { id: 1, prog: PROG, plain: true, name: 'Reactant', hidden: true };
+    const png = 'data:image/png;base64,' + btoa(String.fromCharCode(...PNG));
+    doc.edit('Draw', () => {
+      const a = doc.addAtom(300, 300, 6, { ole: mark }), b = doc.addAtom(300 + doc.style.bondLength, 300, 6, { ole: mark });
+      doc.addBond(a.id, b.id);
+      doc.addShape({ kind: 'picture', x1: 500, y1: 100, x2: 560, y2: 160, src: png, ole: mark } as never);
+      doc.addShape({ kind: 'table', x1: 100, y1: 400, x2: 300, y2: 460, table: emptyTable(2, 2, 10), ole: mark } as never);
+    });
+    const parts = splitSlide(doc);
+    expect(parts.pictures.every((p) => p.hidden)).toBe(true);
+    expect(parts.tables.every((p) => p.hidden)).toBe(true);
+    const xml = strFromU8(unzipSync(await writePptx({ size: { w: 960, h: 540 }, master: defaultMaster(), slides: [{ layout: 'blank', doc, notes: '' }] }, { ...drawing, chemdrawObjects: false }))['ppt/slides/slide1.xml']);
+    const got = frames(xml);
+    expect(got).toHaveLength(3);
+    for (const f of got) expect(f).toContain('hidden="1"');
   });
 });

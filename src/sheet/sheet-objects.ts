@@ -6,6 +6,7 @@ import type { Chart } from './chart';
 import { safeColor } from '../render/css-string';
 import { cropFraction, cropKeeps } from '../render/crop';
 import { fromDataUrl } from '../render/images';
+import { shapeDef } from '../render/picture-fx';
 
 export type ShapeKind = 'rect' | 'roundRect' | 'ellipse' | 'triangle' | 'rightArrow' | 'leftArrow' | 'upArrow' | 'downArrow' | 'diamond' | 'pentagon' | 'hexagon' | 'star5' | 'line' | 'arrow';
 
@@ -39,6 +40,8 @@ export interface SheetObject {
    * negative: the picture is then inset from that side of the box (see pictureCrop).
    */
   crop?: { l: number; t: number; r: number; b: number };
+  /** Pictures: cut to an Office preset shape (Excel's Picture Format ▸ Crop to Shape, a:prstGeom). */
+  clip?: string;
   name?: string;
   /** Alt text. */
   descr?: string;
@@ -95,6 +98,11 @@ export function pictureCrop(o: SheetObject): { l: number; t: number; r: number; 
   const k = { l: across ? c.l : 0, t: down ? c.t : 0, r: across ? c.r : 0, b: down ? c.b : 0 };
   if (!(k.l || k.t || k.r || k.b) || !cropKeeps(k.l, k.r) || !cropKeeps(k.t, k.b)) return null;
   return k;
+}
+
+/** The Office preset shape a picture is cut to (Excel's Crop to Shape, a:prstGeom), or null for a rectangle. */
+export function pictureClip(o: SheetObject): string | null {
+  return o.kind === 'picture' && typeof o.clip === 'string' && shapeDef(o.clip) ? o.clip : null;
 }
 
 /**
@@ -171,6 +179,15 @@ export function lineEnds(o: SheetObject, w: number, h: number): [number, number,
   return [x1, y1, x2, y2];
 }
 
+let nextClipId = 1;
+
+/** The outline of a picture's clip shape (`prst`, an Office preset) at `w` × `h` as an SVG path; null for a rectangle. */
+export function pictureClipPath(prst: string | null | undefined, w: number, h: number): string | null {
+  const def = shapeDef(prst ?? undefined);
+  if (!def) return null;
+  return def.draw(w, h).body.map((s) => (s[0] === 'Z' ? 'Z' : s[0] === 'C' ? `C${n(s[1])} ${n(s[2])} ${n(s[3])} ${n(s[4])} ${n(s[5])} ${n(s[6])}` : `${s[0]}${n(s[1])} ${n(s[2])}`)).join('');
+}
+
 /** A shape (with its text) or picture as SVG, at its own size (for printing and pictures). */
 export function objectSvg(o: SheetObject): string {
   const look = objectLook(o);
@@ -179,25 +196,33 @@ export function objectSvg(o: SheetObject): string {
   // (a file's colors only when they are colors, so none ends the attribute)
   const fill = safeColor(look.fill) ?? 'none', line = safeColor(look.line) ?? 'none';
   const lw = (Number(look.lineW) * 4) / 3;
+  const clip = o.kind === 'picture' ? pictureClipPath(pictureClip(o), o.w, o.h) : null;
+  let defs = '';
   if (o.kind === 'picture' && o.src) {
     const c = pictureCrop(o);
-    if (!c) parts.push(`<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`);
+    let img: string;
+    if (!c) img = `<image href="${esc(o.src)}" x="0" y="0" width="${o.w}" height="${o.h}" preserveAspectRatio="none"/>`;
     else {
       // the whole picture drawn larger and moved, so only the part kept shows in the box
       const W = o.w / cropFraction(c.l, c.r), H = o.h / cropFraction(c.t, c.b);
-      parts.push(`<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(o.src)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`);
+      img = `<svg x="0" y="0" width="${o.w}" height="${o.h}" overflow="hidden"><image href="${esc(o.src)}" x="${n(-c.l * W)}" y="${n(-c.t * H)}" width="${n(W)}" height="${n(H)}" preserveAspectRatio="none"/></svg>`;
     }
+    if (clip) {
+      const cid = `sh-clip-${nextClipId++}`;
+      defs = `<defs><clipPath id="${cid}"><path d="${clip}"/></clipPath></defs>`;
+      parts.push(`<g clip-path="url(#${cid})">${img}</g>`);
+    } else parts.push(img);
   }
   const shape = o.kind === 'picture' ? 'rect' : o.shape ?? 'rect';
   if (o.kind !== 'picture' || look.line !== 'none') {
-    const d = shapePath(shape, o.w, o.h, o.flipV);
+    const d = clip ?? shapePath(shape, o.w, o.h, o.flipV);
     const lineish = isLine(o);
     parts.push(`<path d="${lineish ? lineD(o) : d}" fill="${lineish || o.kind === 'picture' ? 'none' : fill}" stroke="${line}" stroke-width="${n(lw)}"/>`);
     const head = arrowHead(o, o.w, o.h, lw);
     if (head) parts.push(`<path d="${head}" fill="${line}"/>`);
   }
   const rot = o.rot ? ` transform="rotate(${o.rot} ${o.w / 2} ${o.h / 2})"` : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible"><g${rot}>${parts.join('')}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${o.w}" height="${o.h}" viewBox="0 0 ${o.w} ${o.h}" overflow="visible">${defs}<g${rot}>${parts.join('')}</g></svg>`;
 }
 
 function lineD(o: SheetObject): string {

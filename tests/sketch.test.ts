@@ -144,4 +144,26 @@ describe('sketching chemistry', () => {
     sk.stroke(wobble(circle({ x: 0, y: 0 }, L * 0.5), L * 0.02));
     expect([...doc.bonds.values()].filter((b) => b.order === 2).length).toBe(3);
   });
+
+  it('never erases, labels or makes aromatic the atoms and bonds of a ChemDraw object hidden in the Selection Pane', () => {
+    const doc = new Doc(), L = doc.style.bondLength;
+    const sk = new Sketcher(host(doc).h);
+    sk.stroke(wobble(polygon({ x: 0, y: 0 }, L * 1.1, 6), L * 0.03));
+    doc.edit('Hide', () => { for (const a of [...doc.atoms.values()]) doc.updateAtom(a.id, { ole: { id: 1, prog: 'ChemDraw.Document.6.0', hidden: true } }); });
+    const atoms = [...doc.atoms.keys()], bonds = [...doc.bonds.keys()];
+    // a circle inside: not made aromatic
+    sk.stroke(wobble(circle({ x: 0, y: 0 }, L * 0.5), L * 0.02));
+    expect([...doc.bonds.values()].filter((b) => atoms.includes(b.a1) && b.order === 2)).toHaveLength(0);
+    // an O written on one of its atoms: a new atom of its own
+    const a = doc.atoms.get(atoms[0])!;
+    sk.stroke(at([arc(0.5, 0.5, 0.42, 0.5, -100, 260)], a.x - L * 0.2, a.y - L * 0.25, L * 0.45)[0]);
+    sk.flush();
+    expect(doc.atoms.get(a.id)!.z).toBe(6);
+    // a scribble over it: nothing of it goes
+    const zz: Vec[] = [];
+    for (let i = 0; i < 8; i++) zz.push({ x: -1.2 * L + (i % 2) * 2.4 * L, y: -L + i * 0.3 * L });
+    sk.stroke(segs(zz));
+    expect(atoms.every((id) => doc.atoms.has(id))).toBe(true);
+    expect(bonds.every((id) => doc.bonds.has(id))).toBe(true);
+  });
 });

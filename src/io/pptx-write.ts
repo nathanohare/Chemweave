@@ -1999,7 +1999,8 @@ class Writer {
     const sized = (runs: TextRun[], sz: number) => runs.map((r) => (r.size === undefined ? { ...r, size: sz } : r));
     const out: string[] = [];
     const part = (which: 'title' | 'notes', at: { x: number; y: number }, runs: TextRun[], sz: number) => {
-      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width };
+      // (hidden with the table: a hidden ChemDraw object's table, Selection Pane)
+      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width, ...(s.hidden ? { hidden: true } : {}) };
       out.push(this.text(path, c, next(), layout, styles, phCount, doc, { [TAG.tablePart]: JSON.stringify({ key, part: which }) }));
     };
     if (lay.title) part('title', lay.title, t.title!, size);
@@ -2323,14 +2324,22 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
 /**
  * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
  * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
- * out); the object's frame is what is hidden.
+ * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
+ * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
+ * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
  */
 function shownOle(d: Doc): Doc {
-  const show = (x: { ole?: OleMark }) => { if (x.ole?.hidden) { const { hidden: _h, ...rest } = x.ole; x.ole = rest; } };
-  for (const x of d.atoms.values()) show(x);
-  for (const x of d.captions.values()) show(x);
-  for (const x of d.arrows.values()) show(x);
-  for (const x of d.shapes.values()) show(x);
+  type Part = { ole?: OleMark; hidden?: boolean };
+  const parts: Part[] = [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()];
+  // (the hidden objects with something not hidden on its own: atoms and arrows have no Hide of their own)
+  const drawn = new Set<number>();
+  for (const x of parts) if (x.ole?.hidden && !x.hidden) drawn.add(x.ole.id);
+  for (const x of parts) {
+    if (!x.ole?.hidden) continue;
+    if (!drawn.has(x.ole.id)) delete x.hidden;
+    const { hidden: _h, ...rest } = x.ole;
+    x.ole = rest;
+  }
   return d;
 }
 

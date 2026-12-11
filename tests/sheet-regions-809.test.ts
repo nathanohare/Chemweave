@@ -59,6 +59,26 @@ describe('the regions other commands take with everything selected', () => {
     expect(flashes.pop()).toBe('The selected cells hold no text to split.');
   });
 
+  it('Text to Columns on cells down a column with text only in the first splits that cell alone, not the table above it', () => {
+    const { wb, host, view } = setup(false);
+    wb.edit('data', () => { wb.sheet.setInput(0, 0, 'x,y'); wb.sheet.setInput(1, 0, 'p,q'); wb.sheet.setInput(2, 0, 'r,s'); });
+    // (A3:A100 selected: only A3 holds text in it)
+    view.sel.range = { r1: 2, c1: 0, r2: 99, c2: 0 };
+    let done: ((s: unknown) => void) | undefined;
+    (host as unknown as { edit: (l: string, fn: (s: unknown) => void) => void }).edit = (_l, fn) => { done = fn; };
+    new SheetData(host as never).textToColumns();
+    const d = [...document.querySelectorAll('dialog')].pop()!;
+    const dest = [...d.querySelectorAll('label')].find((l) => l.textContent?.startsWith('Destination'))!.querySelector('input')!;
+    expect(dest.value.replace(/\$/g, '')).toBe('A3');
+    expect(d.querySelectorAll('.sd-preview-table tr').length).toBe(2);
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    wb.edit('Text to Columns', () => done!(wb.sheet));
+    expect([wb.sheet.value(0, 0), wb.sheet.value(0, 1)]).toEqual(['x,y', null]);
+    expect([wb.sheet.value(1, 0), wb.sheet.value(1, 1)]).toEqual(['p,q', null]);
+    expect([wb.sheet.value(2, 0), wb.sheet.value(2, 1)]).toEqual(['r', 's']);
+    d.remove();
+  });
+
   it('Go To Special row and column differences and precedents find nothing on a blank sheet, at once', () => {
     // (a sheet with nothing on it, not even formatting)
     const wb = new Workbook(['Sheet1']);

@@ -221,7 +221,7 @@ function drawArt(ctx: CanvasRenderingContext2D, p: SlidePage): void {
     if ('picture' in ctx) r.makePath = () => new VecPath() as unknown as Path2D;
     ctx.save();
     if (Math.abs(kx - 1) > 1e-6 || Math.abs(ky - 1) > 1e-6) ctx.scale(kx, ky);
-    r.drawDocument(ctx, doc);
+    r.drawDocument(ctx, layerDoc ? layerDoc(doc) : doc);
     ctx.restore();
   }
 }
@@ -251,7 +251,7 @@ function drawItems(ctx: CanvasRenderingContext2D, p: SlidePage): void {
       held.doc.version++;
       held.master = p.master;
     }
-    const doc = held.doc;
+    const doc = layerDoc ? layerDoc(held.doc) : held.doc;
     const r = new Renderer(noCanvas, noCanvas);
     r.showWarnings = false;
     if ('picture' in ctx) r.makePath = () => new VecPath() as unknown as Path2D;
@@ -302,19 +302,33 @@ export function drawDrawing(ctx: CanvasRenderingContext2D, doc: Doc): void {
 }
 
 /**
- * A whole slide recorded as shapes and text (for PDF pages), in slide points. Text is laid out
- * with the same widths as the pictures for PowerPoint (pictureMeasure).
+ * While a slide is recorded (recordSlide's `layers`): the drawing to record for each of the
+ * master's, layout's and template artwork's drawings behind it, in place of the drawing itself.
  */
-export function recordSlide(p: SlidePage, doc: Doc): Item[] {
+let layerDoc: ((doc: Doc) => Doc) | null = null;
+
+/**
+ * A whole slide recorded as shapes and text (for PDF pages), in slide points. Text is laid out
+ * with the same widths as the pictures for PowerPoint (pictureMeasure). `layers`, when given, is
+ * the drawing to record for each drawing behind the slide (the master's and layout's things and a
+ * template's artwork), such as a copy without some pictures for an SVG to give away.
+ */
+export function recordSlide(p: SlidePage, doc: Doc, layers?: (doc: Doc) => Doc): Item[] {
   const ctx = new VectorContext(pictureCharWidth);
   const r = new Renderer(noCanvas, noCanvas);
   r.showWarnings = false;
   r.makePath = () => new VecPath() as unknown as Path2D;
   const c = ctx as unknown as CanvasRenderingContext2D;
-  withMeasure(pictureMeasure, () => {
-    drawSlidePage(c, p);
-    r.drawDocument(c, doc);
-  });
+  const was = layerDoc;
+  layerDoc = layers ?? null;
+  try {
+    withMeasure(pictureMeasure, () => {
+      drawSlidePage(c, p);
+      r.drawDocument(c, doc);
+    });
+  } finally {
+    layerDoc = was;
+  }
   return ctx.items;
 }
 

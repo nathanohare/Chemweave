@@ -1084,10 +1084,12 @@ export class Editor {
     const atomR = Math.max(L * 0.28, this.tol(6));
     let best: Atom | null = null;
     let bd = Infinity;
+    // (and the structures of a hidden or locked figure: clicks pass through them, figureHeld)
+    const held = figureHeld(doc).locked.atoms;
     // structures locked (Slides): clicks go through them to the text and shapes
     if (!this.structuresLocked) for (const a of doc.atomsNear(p, Math.max(atomR, L * 2))) {
       // a ring's middle (where a metal's hapto bond ends) is picked through its bond
-      if (a.multi || oleHidden(a)) continue;
+      if (a.multi || oleHidden(a) || held.has(a.id)) continue;
       const d = dist(a, p);
       const k = a.s ?? 1;
       let hit = d <= atomR * k;
@@ -1101,7 +1103,7 @@ export class Editor {
     let bb: Bond | null = null;
     let bbd = bondTol;
     if (!this.structuresLocked) for (const b of doc.bondsNear(p, bondTol)) {
-      if (bondOleHidden(doc, b)) continue;
+      if (bondOleHidden(doc, b) || held.has(b.a1) || held.has(b.a2)) continue;
       const a1 = doc.atoms.get(b.a1)!, a2 = doc.atoms.get(b.a2)!;
       const d = distToSegment(p, a1, a2);
       if (d < bbd) { bbd = d; bb = b; }
@@ -3155,11 +3157,12 @@ export class Editor {
     const doc = this.doc;
     const r = Math.max(this.tol(10), doc.style.bondLength * 0.2);
     let best: Atom | null = null, bestD = r;
-    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to one)
+    // (a multicentre point or a point of attachment is not an atom to become one with, nor joined to
+    // one; nor is an atom of a hidden ChemDraw object, not shown)
     const self = doc.atoms.get(id);
     if (!self || self.multi || self.attach) return null;
     for (const a of doc.atoms.values()) {
-      if (a.id === id || a.multi || a.attach || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
+      if (a.id === id || a.multi || a.attach || oleHidden(a) || this.sel.atoms.has(a.id) || doc.bondBetween(id, a.id)) continue;
       const k = dist(a, at);
       if (k < bestD) { best = a; bestD = k; }
     }
@@ -4179,7 +4182,10 @@ export class Editor {
   private chargeSignAt(p: Vec): number | null {
     const doc = this.doc;
     const pad = this.tol(2);
+    // (not a hidden or locked figure's atom, an energy diagram's or a Newman projection's, which isn't moved: figureHeld)
+    const held = figureHeld(doc);
     for (const a of doc.atomsNear(p, doc.style.bondLength)) {
+      if (this.structuresLocked || held.locked.atoms.has(a.id)) continue;
       const b = a.charge && Math.abs(a.charge) === 1 && !a.hideCharge && !oleHidden(a) ? this.r.chargeBox(doc, a) : null;
       if (b && p.x >= b.x1 - pad && p.x <= b.x2 + pad && p.y >= b.y1 - pad && p.y <= b.y2 + pad) return a.id;
     }
@@ -5510,8 +5516,9 @@ export class Editor {
   selectAll(): void {
     const d = this.doc;
     // what can be picked, as a drag round everything picks it: no hidden text or hidden ChemDraw objects, and no structures while they are locked
-    const atoms = this.structuresLocked ? [] : [...d.atoms.values()].filter((a) => !oleHidden(a)).map((a) => a.id);
-    const bonds = this.structuresLocked ? [] : [...d.bonds.values()].filter((b) => !bondOleHidden(d, b)).map((b) => b.id);
+    const heldAtoms = figureHeld(d).locked.atoms;
+    const atoms = this.structuresLocked ? [] : [...d.atoms.values()].filter((a) => !oleHidden(a) && !heldAtoms.has(a.id)).map((a) => a.id);
+    const bonds = this.structuresLocked ? [] : [...d.bonds.values()].filter((b) => !bondOleHidden(d, b) && !heldAtoms.has(b.a1) && !heldAtoms.has(b.a2)).map((b) => b.id);
     this.sel = { atoms: new Set(atoms), bonds: new Set(bonds), captions: new Set(visibleCaptions(d)), arrows: new Set(pickableArrows(d)), shapes: new Set(pickableShapes(d)) };
     // (a curved arrow's join pressed before is no longer what Delete takes out)
     this.activeHandle = null;
@@ -5831,7 +5838,8 @@ export class Editor {
   private selectWithin(r: Rect, inside: (x: number, y: number) => boolean, add: boolean): void {
     if (!add) this.sel = emptySel();
     const doc = this.doc;
-    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (!oleHidden(at) && inside(at.x, at.y)) this.sel.atoms.add(at.id);
+    const heldAtoms = figureHeld(doc).locked.atoms;
+    if (!this.structuresLocked) for (const at of doc.atomsIn(r)) if (!oleHidden(at) && !heldAtoms.has(at.id) && inside(at.x, at.y)) this.sel.atoms.add(at.id);
     for (const id of this.sel.atoms) {
       for (const bid of doc.adj.get(id) ?? []) {
         const bb = doc.bonds.get(bid)!;
@@ -7883,7 +7891,11 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    const frags = this.doc.fragments();
+    // (not a hidden or locked figure's structures, which a click passes through: figureHeld; nor a structure of a
+    // ChemDraw object hidden in the Selection Pane: it can't be picked, so Delete or a move after Tab never reaches
+    // what isn't shown)
+    const held = figureHeld(this.doc).locked.atoms;
+    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { if (held.has(id)) return true; const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;
@@ -8017,7 +8029,14 @@ export class Editor {
     if ((chord === 'Space' || chord === 'Tab') && this.keyHot && hs && (hs.kind === 'atom' || hs.kind === 'bond')) {
       e.preventDefault();
       this.keyHot = null;
-      this.selectFragment(hs.kind === 'atom' ? hs.id : this.doc.bonds.get(hs.id)!.a1, false);
+      // (a highlight on what has since been hidden, Selection Pane, starts nothing; and what of the
+      // molecule is hidden isn't selected with it, so Delete can't take what isn't drawn)
+      const at = hs.kind === 'atom' ? this.doc.atoms.get(hs.id) : undefined;
+      const bond = hs.kind === 'bond' ? this.doc.bonds.get(hs.id) : undefined;
+      if (at ? !oleHidden(at) : bond && !bondOleHidden(this.doc, bond)) {
+        this.selectFragment(at ? at.id : bond!.a1, false);
+        this.dropHiddenFromSelection();
+      }
       if (chord === 'Tab') this.selectNextStructure(1);
       return;
     }
@@ -9373,8 +9392,8 @@ export class Editor {
     const gone = (ids: Set<number>, hidden: (id: number) => boolean) => { let n = 0; for (const id of [...ids]) if (hidden(id)) { ids.delete(id); n++; } return n; };
     // (and the text and arrows of a figure hidden with them, figureHeld)
     const held = figureHeld(d).hidden;
-    const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && oleHidden(a); })
-      + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && bondOleHidden(d, b); })
+    const dropped = gone(s.atoms, (id) => { const a = d.atoms.get(id); return !!a && (oleHidden(a) || held.atoms.has(id)); })
+      + gone(s.bonds, (id) => { const b = d.bonds.get(id); return !!b && (bondOleHidden(d, b) || held.atoms.has(b.a1) || held.atoms.has(b.a2)); })
       + gone(s.captions, (id) => { const c = d.captions.get(id); return !!c && (!!c.hidden || oleHidden(c) || held.captions.has(id)); })
       + gone(s.arrows, (id) => { const r = d.arrows.get(id); return !!r && (oleHidden(r) || held.arrows.has(id)); })
       + gone(s.shapes, (id) => { const x = d.shapes.get(id); return !!x && (!!x.hidden || oleHidden(x)); });
