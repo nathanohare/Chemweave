@@ -687,10 +687,12 @@ function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext:
   if (sameGroupAsLabel(g, mol, ids, ext, head, near)) return true;
   // (a chelate with a coordination bond from each donor atom, as written now, or from its first
   // only, as written before; review of PR #1083)
-  return [true, false].some((chelates) => sameWithCoordination(label, g, mol, ids, ext, head, near, chelates));
+  // (and dba, bonded side-on, with no coordination bond, as written now, or with one from
+  // the atom the label joins, as written before; review of PR #1146)
+  return [true, false].some((chelates) => [true, false].some((sideOn) => sameWithCoordination(label, g, mol, ids, ext, head, near, chelates, sideOn)));
 }
 
-function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[], chelates: boolean): boolean {
+function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[], chelates: boolean, sideOn: boolean): boolean {
   // (a lone label is read as the engine gets it, with no bonds to the metal: its file graph is
   // the label's own, with the coordination bonds; review of PR #1083)
   const inGroup = new Set(ids);
@@ -698,7 +700,7 @@ function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: numbe
   // label joined only by a dative bond is carbon monoxide, not an acyl)
   const outward = near.reduce((t, b) => t + (inGroup.has(b.a) !== inGroup.has(b.b) && !b.dative ? Math.round(b.order) : 0), 0);
   const lone = ext ? null : labelGraph(label, 0);
-  const given = givenPairs(g, label, { files: true, ext: outward, chelates }) ?? (lone && givenPairs(lone, label, { files: true, ext: 0, chelates }));
+  const given = givenPairs(g, label, { files: true, ext: outward, chelates, sideOn }) ?? (lone && givenPairs(lone, label, { files: true, ext: 0, chelates, sideOn }));
   if (!given) return false;
   const coord = given.bonds.filter((b) => b.order === 9);
   const fileDative = near.filter((b) => b.dative && inGroup.has(b.a) && inGroup.has(b.b));

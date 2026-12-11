@@ -10,7 +10,7 @@
 import type { Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
-import { graphSmiles } from './group-smiles';
+import { graphSmilesOf } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { givenPairs } from './given-pairs';
 import { ALKENE_LIGANDS, ligandBonding } from './ligand-bonding';
@@ -278,7 +278,6 @@ function readFormula(body: string, written: number): Species | null {
 /** Elements whose atom gives a metal a lone pair (groups 15 to 17), as given-pairs.ts counts them. */
 const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-
 /**
  * A metal formula as drawn (Species.drawn): each neutral ligand's lone pairs given to its metal kept
  * as coordination bonds, from the atoms its drawing bonds to a metal (givenPairs with files, as a
@@ -489,32 +488,6 @@ function ringClosures(g: MiniGraph): number {
   const rings = new Map<number, number>();
   for (const a of closing) rings.set(find(a), (rings.get(find(a)) ?? 0) + 1);
   return Math.max(0, ...rings.values());
-}
-
-/** A graph's SMILES, molecules joined by dots. */
-function graphSmilesOf(g: MiniGraph): string {
-  const comp = g.atoms.map(() => -1);
-  let n = 0;
-  for (let i = 0; i < g.atoms.length; i++) {
-    if (comp[i] >= 0) continue;
-    const stack = [i];
-    comp[i] = n;
-    while (stack.length) {
-      const x = stack.pop()!;
-      for (const b of g.bonds) {
-        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
-        if (y >= 0 && comp[y] < 0) { comp[y] = n; stack.push(y); }
-      }
-    }
-    n++;
-  }
-  const out: string[] = [];
-  for (let k = 0; k < n; k++) {
-    const ids = comp.map((c, i) => (c === k ? i : -1)).filter((i) => i >= 0);
-    const at = new Map(ids.map((old, i) => [old, i]));
-    out.push(graphSmiles({ atoms: ids.map((i) => g.atoms[i]), bonds: g.bonds.filter((b) => at.has(b.a)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) }));
-  }
-  return out.join('.');
 }
 
 /** "BF₄⁻ (tetrafluoroborate)": what the box is read as, for the panel. */

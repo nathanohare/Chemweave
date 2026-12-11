@@ -2240,8 +2240,13 @@ export function atomLabelGraph(a: { label?: string | null; group?: string }, ext
 function groupForm(g: MiniGraph): { kind: string[]; nb: { to: number; order: number; ring: boolean }[][] } {
   const n = g.atoms.length;
   // (made alternating with the joining atom's bond to the structure in place, as kekuleForms does,
-  // so a ring atom that joins the structure never takes a double bond it has no room for)
-  const bonds = n ? kekulize({ atoms: [...g.atoms, { z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [...g.bonds, { a: 0, b: n, order: 1 }] }).slice(0, g.bonds.length) : [];
+  // so a ring atom that joins the structure never takes a double bond it has no room for: the N of
+  // an N-pyrrolyl; where that leaves rings aromatic, as for a pyridine-type N that joins by its lone
+  // pair (bpy, phen), the group's own Kekulé structure, the one that leaves fewer)
+  const left = (bs: MiniBond[]) => bs.filter((b) => b.order === 1.5).length;
+  const joined = n ? kekulize({ atoms: [...g.atoms, { z: 0, charge: 0, aromatic: false, dummy: true }], bonds: [...g.bonds, { a: 0, b: n, order: 1 }] }).slice(0, g.bonds.length) : [];
+  let bonds = joined;
+  if (left(joined)) { const own = kekulize(g); if (left(own) < left(joined)) bonds = own; }
   const deg = g.atoms.map(() => 0), sum = g.atoms.map(() => 0);
   for (const b of bonds) { deg[b.a]++; deg[b.b]++; sum[b.a] += b.order; sum[b.b] += b.order; }
   const kind = g.atoms.map((a, i) => {
@@ -2313,7 +2318,7 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
     const i = order[k];
     // (an atom with a neighbour placed already goes to one of that neighbour's partner's neighbours)
     const by = P.nb[i].find((e) => to[e.to] >= 0);
-    const tries = by ? Q.nb[to[by.to]].map((e) => e.to) : [...Array(n).keys()];
+    const tries = by ? [...new Set(Q.nb[to[by.to]].map((e) => e.to))] : [...Array(n).keys()];
     for (const j of tries) {
       if (!fits(i, j)) continue;
       to[i] = j; used[j] = true;

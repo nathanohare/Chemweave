@@ -22,7 +22,7 @@ import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './liga
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -103,10 +103,13 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
     // PHOX, one N of pyrazine), so a text box, a label's file and Expand Label agree; for a listed
     // name with no drawing, as before, the other atoms of the giving atom's element (review of #1146)
     const byFormula = new Map(names.map((n) => [groupFormula(parseSmiles(NICKNAMES[n]), 0), n]));
-    // (an alkene ligand such as dba is bonded side-on by its C=C, not by the atom the label joins,
-    // its carbonyl O: the file gets no coordination bond from it, as a text box draws it free)
-    if (names.some((n) => ALKENE_LIGANDS.has(n))) {
-      const sideOn = new Set([...given].filter((i) => ALKENE_LIGANDS.has(byFormula.get(groupFormula(ligandGraph(i), 0)) ?? '')));
+    // (an alkene ligand with no drawing of its own, dba, is bonded side-on by its C=C, not by the
+    // atom the label joins, its carbonyl O: the file gets no coordination bond from it, as a text box
+    // draws it free beside the metal (species.ts); `sideOn: false`, as files were written before. A
+    // cod or nbd keeps the bond from one carbon a file has always had: review of PR #1083)
+    const isSideOn = (n: string) => ALKENE_LIGANDS.has(n);
+    if (opts.sideOn !== false && names.some(isSideOn)) {
+      const sideOn = new Set([...given].filter((i) => { const n = byFormula.get(groupFormula(ligandGraph(i), 0)); return !!n && isSideOn(n); }));
       if (sideOn.size) d.bonds = d.bonds.filter((b) => b.order !== 9 || !sideOn.has(b.a));
       for (const i of sideOn) given.delete(i);
     }
