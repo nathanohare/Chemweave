@@ -42,6 +42,23 @@ describe('Crystal Structure ▸ a disordered molecule partly there', () => {
     expect(formulaOf(one(0, 1))).toBe('H2O');
   });
 
+  it('counts a water disordered over two orientations whose O sites sit 1.0 to 1.7 Å apart once', () => {
+    // (each orientation half there; O–H 0.96 Å, H–O–H 104.5°, the textbook water geometry; the second turned over)
+    const one = (dx: number, flip: number) => [
+      { el: 'O', occ: 0.5, xyz: [dx, 0, 0] },
+      { el: 'H', occ: 0.5, xyz: [dx + 0.76, 0.59 * flip, 0] },
+      { el: 'H', occ: 0.5, xyz: [dx - 0.76, 0.59 * flip, 0] },
+    ];
+    for (const dx of [1.05, 1.2, 1.5, 1.7]) expect(formulaOf([...one(0, 1), ...one(dx, -1)]), `O sites ${dx} Å apart`).toBe('H2O');
+    // (ethanol, C2H6O, half there, with its own geometry: C–C 1.52, C–O 1.43 Å, is still scaled up whole)
+    const ethanol = [
+      { el: 'C', xyz: [0, 0, 0] }, { el: 'C', xyz: [1.52, 0, 0] }, { el: 'O', xyz: [2.0, 1.35, 0] },
+      { el: 'H', xyz: [-0.36, -1.03, 0] }, { el: 'H', xyz: [-0.36, 0.51, 0.89] }, { el: 'H', xyz: [-0.36, 0.51, -0.89] },
+      { el: 'H', xyz: [1.88, -0.51, 0.89] }, { el: 'H', xyz: [1.88, -0.51, -0.89] }, { el: 'H', xyz: [2.96, 1.35, 0] },
+    ].map((a) => ({ ...a, occ: 0.5 }));
+    expect(formulaOf(ethanol)).toBe('C2H6O');
+  });
+
   it('still counts a half-there molecule with a short bond between two like atoms whole', () => {
     // dinitrogen, N2, N≡N 1.098 Å (CRC Handbook, bond lengths), a half-there N2 is still N2
     expect(formulaOf([{ el: 'N', occ: 0.5, xyz: [0, 0, 0] }, { el: 'N', occ: 0.5, xyz: [1.098, 0, 0] }])).toBe('N2');

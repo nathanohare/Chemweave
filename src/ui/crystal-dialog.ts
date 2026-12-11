@@ -5,7 +5,7 @@
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
 import { readCif, type CifBlock } from '../chem/cif';
-import { CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
+import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
 
@@ -509,6 +509,31 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
  * second region's are then left out. A heavy hydrogen (D) is counted as H here, as it was before (left as it
  * was: whether to show D separately is for the maintainer to decide).
  */
+/** Most bonds an atom of these elements makes in a molecule (H and the halogens one, O two, B, C, N and Si four). */
+const MOST_BONDS: Record<string, number> = { H: 1, D: 1, F: 1, Cl: 1, Br: 1, I: 1, O: 2, B: 4, C: 4, N: 4, Si: 4 };
+
+/**
+ * Whether an atom has more neighbours, within the distance a bond is read at when a crystal's molecules are grown
+ * (covalent radii, Cordero et al., Dalton Trans. 2008, 2832, plus 0.45 Å; two H atoms never bonded), than its element
+ * makes bonds (MOST_BONDS): the mark of two orientations of one molecule drawn over each other.
+ */
+function overBonded(atoms: { el: string; xyz?: readonly number[] }[]): boolean {
+  const at = atoms.filter((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite)).sort((a, b) => a.xyz![0] - b.xyz![0]);
+  const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : el === 'D' ? COVALENT.H : 1.5);
+  const reach = 2 * Math.max(...at.map((a) => r(a.el)), 0) + 0.45;
+  const n = at.map(() => 0);
+  for (let i = 0; i < at.length; i++) {
+    const a = at[i].xyz!;
+    for (let j = i + 1; j < at.length && at[j].xyz![0] - a[0] <= reach; j++) {
+      const hi = at[i].el === 'H' || at[i].el === 'D', hj = at[j].el === 'H' || at[j].el === 'D';
+      if (hi && hj) continue;
+      const b = at[j].xyz!, d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      if (d >= 0.1 && d <= r(at[i].el) + r(at[j].el) + 0.45) { n[i]++; n[j]++; }
+    }
+  }
+  return at.some((a, i) => n[i] > (MOST_BONDS[a.el] ?? Infinity));
+}
+
 export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
@@ -527,8 +552,8 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   // all equally there, a disorder region weighed by its parts' shares added up, and no two of the atoms outside a
   // part that are alternatives of one another, two atoms of one element (not H) closer than any bond between
   // them can be, under 1.0 Å (N≡N, 1.10 Å, is the shortest such bond: CRC Handbook, bond lengths), as a molecule
-  // disordered over two orientations with no disorder-group column is, each orientation half there; orientations
-  // whose like atoms all sit further apart can't be told from one molecule partly there, and are counted as that.
+  // disordered over two orientations with no disorder-group column is, each orientation half there, or an atom with
+  // more bonds than its element makes, overBonded, as those orientations further apart show)
   // Parts are added up as one region: two disorder regions in one molecule, with no _atom_site_disorder_assembly to
   // tell them apart, are left unscaled)
   const special = atoms.some((a) => Number(a.part) < 0);
@@ -549,6 +574,9 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
       if (byX[j].el === byX[i].el && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1.0) { overlaps = true; break; }
     }
   }
+  // (orientations further apart: one atom then has more bonds, by the distances the molecule was grown by, covalent
+  // radii plus 0.45 Å, than its element can make, the O of one half water bonded to the other's O and its two H)
+  if (!overlaps && byX.length) overlaps = overBonded(plain);
   let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, Math.max(plain.length ? weight(plain[0]) : 0, region)) : 1;
   // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
   // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
