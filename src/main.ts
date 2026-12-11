@@ -44,7 +44,7 @@ import { readRibbons, applyRibbon, dropAnchorFor, mirrorPressed, runOrSay, type 
 import { cmdSel, htmlText } from './ui/escape';
 import { copiedFor, copyTextSaying } from './ui/copy-text';
 import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenus } from './ui/palette-ui';
-import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, isDataFrame, type PageSetup, type PageWalls } from './model';
+import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, enhancedGroupsFrom, usedStereoGroups, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
 import { withCompoundParts } from './editor/compound-parts';
@@ -131,6 +131,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
+import { drawnAtomIds } from './editor/frames';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -260,7 +261,7 @@ import { arrowKind, schemeItems, isStepArrow, reactionSteps, plainMeasure, type 
 import { canShowGuides, guidesOn as arrowGuidesOn, plainReactionArrow } from './chem/arrow-text';
 import { stoichiometryBook, type StoichRole } from './chem/stoichiometry';
 import { stoichRows } from './chem/stoich-rows';
-import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, splitReactionSmiles } from './chem/reaction-io';
+import { cxSmiles, cxSmilesLeftOut, cxLeftOutNote, isReactionSmiles, isRxn, parseRxn, reactionGroupNames, reactionSmiles, rxnBlock, rxnBlockV3000, rxnWrittenHere, splitReactionSmiles } from './chem/reaction-io';
 import { showBalance } from './ui/balance-dialog';
 import { hasWildcard, withoutCharge } from './chem/formula';
 import { ORBITAL_KINDS, ORBITAL_LOOKS, angleOfDir, openDirection, orbitalAtom, orbitalShapes, orbitalsAmong, PHASE_COLOURS, putOrbital, readAngle, readOrbital, redrawOrbital, takenDirections, type OrbitalKind, type OrbitalLook, type OrbitalSpec } from './chem/orbitals';
@@ -4095,6 +4096,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
+  const v3Of: [StepSpecies, () => string][] = [];
   for (const w of stepMembers(doc, step.roles, items, m)) {
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
@@ -4107,8 +4109,18 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const andOr = v3000 && w.atoms.some((id) => { const e = doc.atoms.get(id)?.enhStereo; return !!e && e.type !== 'abs'; });
     const because = andOr ? 'AND and OR stereo groups' : ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock,
-      ...(v3000 ? { ...(because ? { v3000Because: because } : {}), molblockV3000: () => toMolfile(doc, group, title, { species: w.species, maps, enhanced: true, v3000: true }).molblock } : {}) });
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, ...(v3000 && because ? { v3000Because: because } : {}) });
+    if (v3000) v3Of.push([rows[rows.length - 1], () => toMolfile(doc, group, title, { species: w.species, maps, enhanced: true, v3000: true }).molblock]);
+  }
+  // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
+  // molecules in a part), written now, before the engine is waited on: by then the drawing may have been edited, or
+  // another tab be the one in front; an error is kept for when one is asked for, as before)
+  const most = Math.max(...['Starting material', 'Reagent', 'Product'].map((r) => rows.filter((x) => x.role === r).length));
+  const needV3 = v3000 && (rows.some((r) => r.v3000Because) || most > 999);
+  for (const [row, make] of v3Of) {
+    let v3: string | Error = '';
+    if (needV3) try { v3 = make(); } catch (e) { v3 = e instanceof Error ? e : new Error(String(e)); }
+    row.molblockV3000 = () => { if (v3 instanceof Error) throw v3; return v3; };
   }
   const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
@@ -4595,9 +4607,20 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
   } else if (rxnFile && /^\s*\$RXN V3000/.test(text)) {
     // (an RXN V3000 file from one drawing, as Copy Reaction as RXN writes, numbers its and/or groups across the
     // reaction: a group spanning two species stays one group, numbered once for the whole paste)
+    // (one from another program numbers each species' groups from 1 on its own, as a molfile does: each species
+    // keeps its groups apart, &1 of a reactant and &1 of a product two groups, not one)
     const species = [...mols.reactants, ...mols.agents, ...mols.products];
-    const shared = enhancedGroupsFor(doc, species.flatMap((mb) => (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)));
-    for (const _ of species) byPlace.push(shared);
+    if (rxnWrittenHere(text)) {
+      const shared = enhancedGroupsFor(doc, species.flatMap((mb) => (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)));
+      for (const _ of species) byPlace.push(shared);
+    } else {
+      const used = usedStereoGroups(doc);
+      // (each made when its species is placed, so it sees the numbers the species before it took)
+      for (const mb of species) {
+        let f: ((type: 'and' | 'or', group: number) => number) | null = null;
+        byPlace.push((t, g) => (f ??= enhancedGroupsFrom(used, (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)))(t, g));
+      }
+    }
   }
   // (the species are placed in the order read: reactants, agents, products)
   let placing = 0;
@@ -5005,7 +5028,8 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
   const any = editor.sel.atoms.size > 0 || chosen.length > 0 || !!lone;
-  const atoms = [...(lone ?? (any ? editor.sel.atoms : doc.atoms.keys()))];
+  // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
+  const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
   const caps = new Set<Caption>(any ? [...chosen, ...groupedIons(doc, atoms, editor.measure())] : [...chemicalCaptions(doc, editor.measure()).keys()].map((id) => doc.captions.get(id)!));
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
@@ -5637,7 +5661,8 @@ function copiedText(text: string, done: string): Promise<boolean> {
 
 /** Copy the selected structures (or all of them) as molfile text. */
 function copyMolfile(): Promise<void> {
-  const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : doc.atoms.keys()))];
+  // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds, as chemistryInSelection)
+  const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : drawnAtomIds(doc)))];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)
