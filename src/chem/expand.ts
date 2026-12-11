@@ -62,7 +62,7 @@ export function freeLigandTemplate(t: Template): Template | null {
     // the ligand's own η-bonds (dppf's iron to its rings)
     ...(t.hapto?.length ? { hapto: t.hapto.map(([m, ring, d]) => (d ? [idx.get(m)!, ring.map((i) => idx.get(i)!), d] : [idx.get(m)!, ring.map((i) => idx.get(i)!)]) as TemplateHapto) } : {}),
     // and its variable attachments (a group on any atom of a ring), those not on the metal
-    ...(t.variable?.some(([g, on, ring]) => ![g, ...on, ...ring].includes(t.attach)) ? { variable: t.variable.filter(([g, on, ring]) => ![g, ...on, ...ring].includes(t.attach)).map(([g, on, ring, d, pt]): TemplateVariable => (pt !== undefined ? [idx.get(g)!, on.map((i) => idx.get(i)!), ring.map((i) => idx.get(i)!), d ?? 'solid', pt] : d ? [idx.get(g)!, on.map((i) => idx.get(i)!), ring.map((i) => idx.get(i)!), d] : [idx.get(g)!, on.map((i) => idx.get(i)!), ring.map((i) => idx.get(i)!)])) } : {}),
+    ...(t.variable?.some(([g, on, ring]) => ![g, ...on, ...ring].includes(t.attach)) ? { variable: t.variable.filter(([g, on, ring]) => ![g, ...on, ...ring].includes(t.attach)).map(([g, on, ring, ...rest]): TemplateVariable => [idx.get(g)!, on.map((i) => idx.get(i)!), ring.map((i) => idx.get(i)!), ...rest]) } : {}),
     ...(t.circle ? { circle: t.circle.filter((r) => !r.includes(t.attach)).map((r) => r.map((i) => idx.get(i)!)) } : {}),
     ...(t.shapes ? { shapes: t.shapes.map(([k, x1, y1, x2, y2]) => [k, x1 - cx, y1 - cy, x2 - cx, y2 - cy] as TemplateShape) } : {}),
     ...(t.upright ? { upright: true } : {}),

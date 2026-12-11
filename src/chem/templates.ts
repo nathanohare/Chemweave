@@ -65,7 +65,8 @@ export interface Template {
    * Variable attachments (a group on any atom of a ring): the group's atom, the ring atoms it may be
    * on, the ring its point sits in the middle of (or just those atoms), how the bond is drawn when not
    * plain, and, for groups that share one point (only one of them on any ring atom), that point's
-   * number, the same for each of them.
+   * number, the same for each of them (null for none, when an order follows), then the bond's order
+   * when it is not single (an =O on any ring atom).
    */
   variable?: TemplateVariable[];
   /** The attach atom is a stand-in for a metal (a ligand on M): put on a clicked atom, never joined to it by a bond. */
@@ -85,7 +86,7 @@ export interface Template {
 }
 
 export type TemplateHapto = [number, number[], BondDisplay?];
-export type TemplateVariable = [number, number[], number[], BondDisplay?, number?];
+export type TemplateVariable = [number, number[], number[], BondDisplay?, (number | null)?, number?];
 
 export type TemplateShape = ['line' | 'oval', number, number, number, number];
 
@@ -132,17 +133,17 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
       && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
-      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || (Number.isInteger(v[4]) && v[4] >= 0))) : [];
+      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || (Number.isFinite(v[5]) && v[5] > 0))) : [];
     // (groups that share a point, by its number, share its atoms and ring too: a later one that
     // doesn't keeps a point of its own)
     const firstOf = new Map<number, TemplateVariable>();
     const same = (x: number[], y: number[]) => x.length === y.length && x.every((i) => y.includes(i));
     for (let k = 0; k < variable.length; k++) {
       const v = variable[k] as TemplateVariable, n = v[4];
-      if (n === undefined) continue;
+      if (n === undefined || n === null) continue;
       const f = firstOf.get(n);
       if (!f) firstOf.set(n, v);
-      else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = [v[0], v[1], v[2], v[3]];
+      else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3]] : [v[0], v[1], v[2], v[3], null, v[5]];
     }
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
   }
@@ -198,7 +199,9 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
       if (groups > 1) {
         if (!shared.has(c.id)) shared.set(c.id, shared.size);
         v.push(b.display, shared.get(c.id)!);
-      } else if (b.display !== 'solid') v.push(b.display);
+      } else if (b.display !== 'solid' || b.order !== 1) v.push(b.display);
+      // (a double bond, an =O on any ring atom, stays double: #321 on #1145)
+      if (b.order !== 1) { if (v.length < 5) v.push(null); v.push(b.order); }
       variable.push(v);
       continue;
     }
@@ -393,19 +396,19 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
   // (a point numbered in the template is made once, for all its groups)
   const points = new Map<number, number>();
-  for (const [from, members, ring, display, point] of t.variable ?? []) {
+  for (const [from, members, ring, display, point, order] of t.variable ?? []) {
     const multi = members.map((i) => ids[i]);
     // (a "ring" of two atoms is just the atoms it may be on: a point with no ring of its own, as
     // from a file)
     const ringOf = ring.length < 3 ? undefined : ring.map((i) => ids[i]);
-    let pt = point === undefined ? undefined : points.get(point);
+    let pt = point === undefined || point === null ? undefined : points.get(point);
     if (pt === undefined) {
       const at = doc.centreOf({ multi, ringOf });
       if (!at) continue;
       pt = doc.addAtom(at.x, at.y, 0, { multi, ...(ringOf ? { ringOf } : {}), variable: true, ...extra }).id;
-      if (point !== undefined) points.set(point, pt);
+      if (point !== undefined && point !== null) points.set(point, pt);
     }
-    if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, 1, display ?? 'solid', extra);
+    if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, order ?? 1, display ?? 'solid', extra);
   }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   if (depth) layerByDepth(doc, ids);
