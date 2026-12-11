@@ -32,6 +32,23 @@ describe('chemweave info', () => {
     const got = (await structures(doc)).map((s) => s.formula).sort();
     expect(got).toEqual(['C4H12BF4N', 'CH4']);
   });
+
+  it('counts drawn ions grouped together as one salt: two Na⁺ with one SO₄²⁻ is Na₂SO₄', async () => {
+    // sodium sulfate, Na2O4S, neutral (PubChem CID 24436)
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      doc.addAtom(0, 100, 11, { charge: 1, grp: 1 });
+      doc.addAtom(30, 100, 11, { charge: 1, grp: 1 });
+      const s = doc.addAtom(100, 100, 16, { grp: 1 });
+      for (const [dx, dy, q] of [[14, 0, -1], [-14, 0, -1], [0, 14, 0], [0, -14, 0]]) {
+        const o = doc.addAtom(100 + dx, 100 + dy, 8, { grp: 1, ...(q ? { charge: q } : {}) });
+        doc.addBond(s.id, o.id, q ? 1 : 2);
+      }
+    });
+    const got = await structures(doc);
+    expect(got.map((x) => x.formula)).toEqual(['Na2O4S']);
+    expect(got[0].charge).toBe(0);
+  });
 });
 
 describe('chemweave convert to SVG', () => {

@@ -59,7 +59,7 @@ let queue: Promise<unknown> = Promise.resolve();
  * file of that name gets `browser:<id>:<name>`. Where the page can't keep handles, or the browser
  * can't tell two handles apart, the name alone, as before. `look`: only looked up, for Version
  * History (a file only looked at claims no key: the plain one stays for the file that saves first);
- * null then when another file of the name has the plain key.
+ * null then when the file has no key of its own yet.
  */
 export function browserVersionKey(handle: FileHandle, name: string, store: HandleStore | null = (shared ??= idbStore()), look = false): Promise<string | null> {
   const plain = `browser:${handle.name || name}`;
@@ -74,7 +74,8 @@ export function browserVersionKey(handle: FileHandle, name: string, store: Handl
       if (await h.isSameEntry!(e.handle).catch(() => false)) return e.key;
     }
     const taken = named.some((e) => e.key === plain);
-    if (look) return taken ? null : plain;
+    // (only looked up: a file with no key of its own has no versions listed, never another's kept by name)
+    if (look) return null;
     const key = taken ? `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}` : plain;
     await store.put(key, handle);
     return key;

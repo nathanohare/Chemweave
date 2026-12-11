@@ -15,7 +15,7 @@ import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneTo
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
-import { groupedIons, placeSpecies } from '../chem/species';
+import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
 import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
@@ -811,6 +811,23 @@ export const WILDCARD_NOTE = 'It has atoms that can\'t be weighed (a wildcard at
 const round = (x: number, places: number) => Number(x.toFixed(places));
 
 /**
+ * Drawn counterions grouped (Format ▸ Group) with a charged structure counted with it as one salt, as
+ * the Analysis panel counts them (groupedIonFragments): two Na⁺ grouped with one SO₄²⁻ are one sodium sulfate.
+ */
+function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
+  const seen = new Set<number>();
+  const out: Set<number>[] = [];
+  for (const ids of sets) {
+    if ([...ids].some((id) => seen.has(id))) continue;
+    const f = new Set(ids);
+    for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+    for (const x of f) seen.add(x);
+    out.push(f);
+  }
+  return out;
+}
+
+/**
  * The structures of a drawing, as the app's Analysis panel would describe them: each connected
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
@@ -818,7 +835,7 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : structureSets(doc);
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc));
   const out: StructureInfo[] = [];
   const groups = repeatGroups(doc);
   // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)

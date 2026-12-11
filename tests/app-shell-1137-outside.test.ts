@@ -93,8 +93,8 @@ describe('Version History in the web version: keys', () => {
     const { browserVersionKey } = await versionHandles();
     const kept: { key: string; handle: never }[] = [];
     const store = { all: async () => kept, put: async (key: string, h: never) => { kept.push({ key, handle: h }); } };
-    // (B's history looked at first: the versions kept by name show, nothing is claimed)
-    expect(await browserVersionKey(handle('B'), 'results.cdxml', store, true)).toBe('browser:results.cdxml');
+    // (B's history looked at first: nothing is claimed, and no versions kept by name (perhaps A's) are listed)
+    expect(await browserVersionKey(handle('B'), 'results.cdxml', store, true)).toBeNull();
     expect(kept).toEqual([]);
     // (A saves first and keeps the plain key; B's history then lists nothing of A's)
     expect(await browserVersionKey(handle('A'), 'results.cdxml', store)).toBe('browser:results.cdxml');
