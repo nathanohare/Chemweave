@@ -123,7 +123,8 @@ export function dataPart(text: string): string {
   const d = text.indexOf('δ');
   const m = /^[^()]*NMR\s*\([^)]*\)\s*:?/.exec(text);
   const data = d >= 0 ? text.slice(d + 1) : m ? text.slice(m[0].length) : text;
-  return unlabelled(data, d >= 0);
+  // (a frequency outside brackets, "13C NMR, 100.6 MHz, 170.5", is no shift, as in Check NMR Data)
+  return unlabelled(data.replace(/(^|[^\d.,])\d{2,4}(?:[.,]\d+)?\s*MHz\b/gi, '$1 '), d >= 0);
 }
 
 /**
@@ -133,9 +134,8 @@ export function dataPart(text: string): string {
  * with its shift in brackets ("C1 (170.5)", "C-2 (77.2)"), read as the shift; a hyphenated label
  * before a shift ("C-1 170.5", "H-2 7.26", "Cq-4 128.4"); and "ppm" between a shift and its brackets
  * ("7.26 ppm (s, 1H)"). Labels are taken only where a peak starts (at the start, after a comma or
- * semicolon, or after a δ) and outside any brackets, and only a C or H label with a shift of at most two
- * decimals, so "H-2 and H-6" in a peak's details, "T1 (2.50)" and "C12 (144.0000)" in an HRMS line
- * after the list stay as written.
+ * semicolon, or after a δ) and outside any brackets, so "H-2 and H-6" in a peak's details and "C12
+ * (144.0000)" in an HRMS line after the list stay as written, and "T1 (2.50)" is not read as a shift.
  */
 function unlabelled(data: string, afterDelta: boolean): string {
   const outside = (text: string, at: number) => { const b = text.slice(0, at); return b.split('(').length === b.split(')').length; };
@@ -145,10 +145,11 @@ function unlabelled(data: string, afterDelta: boolean): string {
     // decimal shift in its brackets, "δC1 (170.5)")
     .replace(/δ\s*[HC]?(?=\s*[−-]?\d+\.\d|\s*[−-]?\d+\s*\((?!\s*[−-]?\d+\.\d))/g, ' ')
     .replace(/δ\s*(?=[HC][−-]?\d)/g, ', ')
-    // (only a carbon's or hydrogen's label, "C1", "Cq-4", "Ha-2", with a shift of at most two
-    // decimals: "T1 (2.50)" and an HRMS "C12 (144.0000)" stay as written)
-    .replace(/(^\s*|[,;]\s*)[CH][a-z]?-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d{1,2})?)\s*\)/g, (w, pre: string, v: string, at: number, all: string) => (outside(all, at) ? pre + v : w))
-    .replace(/(^\s*|[,;]\s*)[CH][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
+    // (a carbon's or hydrogen's label, "C1", "Cq-4", "Ha-2", "Ar-2", gives its shift, of at most three
+    // decimals, so an HRMS "C12 (144.0000)" stays as written; any other label, "T1 (2.50)", "F-2
+    // (141.2)", is dropped with its brackets, neither it nor its number a shift)
+    .replace(/(^\s*|[,;]\s*)([A-Z][a-z]?)-?\d+[a-z']*\s*\(\s*([−-]?\d+(?:\.\d{1,3})?)\s*\)/g, (w, pre: string, label: string, v: string, at: number, all: string) => (!outside(all, at) ? w : /^(?:[CH][a-z]?|Ar|Ph)$/.test(label) ? pre + v : pre))
+    .replace(/(^\s*|[,;]\s*)[A-Z][a-z]?-\d+[a-z']*(?=\s+[−-]?\d)/g, (w, pre: string, at: number, all: string) => (outside(all, at) ? pre : w))
     .replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
 }
 

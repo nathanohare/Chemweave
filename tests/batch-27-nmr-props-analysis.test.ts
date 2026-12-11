@@ -278,3 +278,60 @@ describe('Check NMR Data glued carbon headings', () => {
     expect(parsePeakLists('δC1 (14.1), δC2 (18.2)').map((l) => [l.nuc, l.peaks.map((p) => p.value)])).toEqual([['13C', [14.1, 18.2]]]);
   });
 });
+
+describe('after the review of the outside-review fixes', () => {
+  const check = (text: string) => parsePeakLists(text).map((l) => [l.nuc, l.peaks.map((p) => p.value)]);
+  const si = (text: string) => peaks(text).map((p) => p.shift);
+
+  it('Check NMR Data: a δC inside a peak\'s brackets, or a stop word there, does not cut the list', () => {
+    expect(check('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H, δC128.4), 2.10 (s, 3H, δC21.0)')).toEqual([['1H', [7.26, 2.1]]]);
+    expect(check('δC 170.5, δC 128.4 (C-F, 19F NMR coupled), δC 77.2')).toEqual([['13C', [170.5, 128.4, 77.2]]]);
+  });
+
+  it('Check NMR Data: other ways of spacing "Elemental analysis" end the list too', () => {
+    for (const gap of [' ', ' ', '\n', '  ']) {
+      expect(check(`13C NMR (101 MHz, CDCl3) δ 170.5, 128.4. Elemental${gap}analysis: C, 54.53; H, 9.15`)).toEqual([['13C', [170.5, 128.4]]]);
+    }
+  });
+
+  it('Check NMR Data: only a whole frequency is taken out, and every one', () => {
+    expect(check('13C NMR 128.45,100 MHz')).toEqual([['13C', [128.45]]]);
+    expect(check('13C NMR, 100.6 MHz, δ 170.5, 128.4; 150.9 MHz δ 77.2')).toEqual([['13C', [170.5, 128.4, 77.2]]]);
+  });
+
+  it('Check NMR Data: a solvent written after δ is no heading', () => {
+    expect(check('1H NMR (400 MHz, CDCl3) δ 7.26 (s, 1H), 4.79 (s, δ H2O)')).toEqual([['1H', [7.26, 4.79]]]);
+  });
+
+  it('SI reader: labelled shifts with three decimals are read, and other labels are not shifts', () => {
+    expect(si('1H NMR δ 7.26 (s, 1H), H2 (7.263), H3 (6.901)')).toEqual([7.26, 7.263, 6.901]);
+    expect(si('13C NMR δ C-1 (170.123)')).toEqual([170.123]);
+    expect(si('13C NMR δ 170.5, Ar-2 (128.4), Ph-4 130.1, N-1 55.5')).toEqual([170.5, 128.4, 130.1, 55.5]);
+    expect(si('13C NMR δ 170.5, F-2 (141.2)')).toEqual([170.5]);
+  });
+
+  it('SI reader: a frequency written outside brackets is not a shift', () => {
+    expect(si('13C NMR (CDCl3), 100.6 MHz: 170.5, 128.4')).toEqual([170.5, 128.4]);
+    expect(si('1H NMR, 400 MHz, CDCl3, 7.26 (s, 1H)')).toEqual([7.26]);
+  });
+
+  it('Knowledge Base search: a true minus straight after a number is a range dash', async () => {
+    const t = await import('../src/kb/tables');
+    expect(t.cellShiftRanges('7.36−7.29')).toEqual([[7.29, 7.36]]);
+    expect(t.cellShiftRanges('−0.05')).toEqual([[-0.05, -0.05]]);
+  });
+
+  it('Knowledge Base vapor pressures: the temperature comes from the clause that gave the pressure', async () => {
+    const kb = await import('../src/kb/compounds');
+    const row = (text: string) => kb.constantsRow({ cid: 1, name: 'x', formula: 'C', mw: 16, smiles: 'C', vp: { text, source: 'test' } } as never);
+    expect(row('5 to 10 mmHg at 25 °C').vpAt).toBe(25);
+    expect(row('1013 hPa at 20 °C; 5e-3 Pa at 25 °C').vpAt).toBe(25);
+    // 1.2 × 10⁻³ Pa = 9.0 × 10⁻⁶ mmHg (1 Pa = 0.00750062 mmHg, BIPM SI Brochure, 9th ed., Table 8)
+    expect(kb.vpMmHg('1.2e−3 Pa at 25 °C')).toBeCloseTo(1.2e-3 * 0.00750062, 12);
+  });
+
+  it('Analysis panel: a plain pressure written in another clause before a vapor pressure is not taken for it', () => {
+    // 1.2 × 10⁻³ mm Hg = 1.6 × 10⁻⁴ kPa (1 mm Hg = 0.133322 kPa, BIPM SI Brochure, 9th ed., Table 8)
+    expect(readPressureAt(['1 atm boiling; vapor pressure 1.2e-3 mm Hg at 25 °C'])!.kPa).toBeCloseTo(1.2e-3 * 0.133322, 8);
+  });
+});

@@ -112,7 +112,7 @@ function inLabel(body: string, at: number): boolean {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental [Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
+const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
 
 const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
@@ -128,18 +128,22 @@ export const plainDigits = (t: string): string => t
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
   // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen)
-  // (and a non-breaking space, U+00A0, is a space: "Elemental\u00a0analysis" still ends the list)
-  const t = plainDigits(text.replace(/\u00a0/g, ' ').replace(/[\u2010\u2011]/g, '-'));
+  // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
+  const t = plainDigits(text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011]/g, '-'));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
-  // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too)
-  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])(?![A-Za-z])/g;
-  for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
+  // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
+  // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
+  const inside = pairedInside(t);
+  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
+  for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
   const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
-  const stops = ends.map((m) => m.index!);
+  // (but not a word inside a peak's brackets, "128.4 (C-F, 19F NMR coupled)")
+  const stops = ends.map((m) => m.index!).filter((x) => !inside(x));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
-  const blocks: { nuc: CheckNucleus; text: string }[] = [];
+  // (dec: whether the list holds a decimal number outside a frequency, kept as the list grows)
+  const blocks: { nuc: CheckNucleus; text: string; dec?: boolean }[] = [];
   // (with no 1H or 13C mark, a list is guessed from the numbers up to the next stop. Text that
   // starts with another nucleus's list, "31P NMR (162 MHz) δ 25.3", has none to guess from; text
   // that starts with other data, "Rf 0.35 (hexanes/EtOAc 4:1); δ 7.26 (s, 1H)" or "mp 120 °C. δ …",
@@ -162,10 +166,37 @@ export function parsePeakLists(text: string): MeasuredList[] {
     // (never across data that ended the earlier list, "δH 7.26 (s, 1H), HRMS m/z 123.45. δH 2.10 …")
     const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
       && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
-    if (last && last.nuc === m.nuc && (more || !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, '')))) last.text += t.slice(m.at, end);
-    else blocks.push({ nuc: m.nuc, text: t.slice(m.at, end) });
+    const part = t.slice(m.at, end);
+    const dec = (x: string) => /\d+\.\d+/.test(x.replace(/\([^)]*MHz[^)]*\)/g, ''));
+    if (last) last.dec ??= dec(last.text);
+    if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
+    else blocks.push({ nuc: m.nuc, text: part });
   });
   return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
+}
+
+/** Whether a place in the text lies inside a pair of round brackets (one never closed doesn't count). */
+function pairedInside(t: string): (at: number) => boolean {
+  const spans: [number, number][] = [];
+  const open: number[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '(') open.push(i);
+    else if (t[i] === ')' && open.length) {
+      const a = open.pop()!;
+      // (only the outermost pair is kept: an inner one lies within it)
+      if (!open.length) spans.push([a, i]);
+    }
+  }
+  return (at) => {
+    let lo = 0, hi = spans.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid][1] < at) lo = mid + 1;
+      else if (spans[mid][0] > at) hi = mid - 1;
+      else return true;
+    }
+    return false;
+  };
 }
 
 function guessNucleus(t: string): CheckNucleus {
@@ -186,9 +217,12 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
   }
   let body = head ? text.slice(head.index + head[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
+  // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
   if (!head) {
-    const f = /(\d{2,4}(?:[.,]\d+)?)\s*MHz\b/i.exec(body);
-    if (f) { out.sf = Number(f[1].replace(',', '.')); body = body.slice(0, f.index) + ' ' + body.slice(f.index + f[0].length); }
+    body = body.replace(/(^|[^\d.,])(\d{2,4}(?:[.,]\d+)?)\s*MHz\b/gi, (_w, pre: string, f: string) => {
+      out.sf ??= Number(f.replace(',', '.'));
+      return `${pre} `;
+    });
   }
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.

@@ -169,9 +169,10 @@ export function cellShiftRanges(c: Cell): [number, number][] {
   if (typeof c === 'number') return [[c, c]];
   const out: [number, number][] = [];
   // (a minus sign as a hyphen or the true minus, U+2212, as searchedShift reads it)
-  for (const m of c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+  // (and a true minus straight after a number is a range's dash, "7.36−7.29", as the SI reader reads it)
+  for (const m of c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?)|−(\d+(?:\.\d+)?))?/g)) {
     const a = Number(m[1].replace('−', '-'));
-    const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
+    const b = m[2] !== undefined ? Number(m[2].replace('−', '-')) : m[3] !== undefined ? Number(m[3]) : a;
     out.push([Math.min(a, b), Math.max(a, b)]);
   }
   return out;
