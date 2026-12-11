@@ -2371,7 +2371,7 @@ export class SiProject {
     re(this.present);
     // (an unreadable text file moved with its compound stays never written over; kept in lower case)
     const lf = from.toLowerCase() + '/';
-    for (const k of [...this.unreadTexts]) if (k.startsWith(lf)) { this.unreadTexts.delete(k); this.unreadTexts.add((to + k.slice(from.length)).toLowerCase()); }
+    for (const k of [...this.unreadTexts]) if (k.startsWith(lf)) { this.unreadTexts.delete(k); this.unreadTexts.add((to + k.slice(lf.length - 1)).toLowerCase()); }
   }
 
   /**

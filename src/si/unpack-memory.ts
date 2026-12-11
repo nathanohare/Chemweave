@@ -67,10 +67,14 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   let count = 0;
   let total = 0;
   let tooBig = false;
+  let badName = '';
   try {
     unzipSync(bytes, {
       filter: (f) => {
         count += 1;
+        // (a name the browser keeps as an object's own key only by accident, "__proto__", is refused:
+        // the web version would lose that file, and a later save with it)
+        if (f.name.split(/[\\/]/).some((p) => p === '__proto__')) badName = f.name;
         if (entryPath(f.name) === null) return false;
         total += zipEntryBytes(f);
         if (total > maxBytes) tooBig = true;
@@ -80,6 +84,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   } catch (e) {
     throw new SiUnpackError(`${name} is not an SI project file (it could not be read as a zip: ${e instanceof Error ? e.message : String(e)}).`);
   }
+  if (badName) throw new SiUnpackError(`${name} could not be opened in the web version: it holds a file named "${badName}". Open it in the desktop app.`);
   if (count > maxEntries) throw new SiUnpackError(`${name} holds too many files (${count}) to be an SI project.`);
   if (tooBig) throw new SiUnpackError(`${name} unpacks to more than ${Math.round(maxBytes / 1024 ** 3 * 10) / 10} GB, too much for the web version to hold. Open it in the desktop app.`);
   let files: Record<string, Uint8Array>;
@@ -104,7 +109,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     if (!parts) continue;
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
     // would hold every one of its folder paths, as the desktop app does)
-    if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${name} could not be opened: a file in it is inside more than ${MAX_NAME_PARTS} folders, which an SI project never is.`);
+    if (parts.length > MAX_NAME_PARTS) throw new SiUnpackError(`${name} could not be opened: a file in it is nested ${MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.`);
     planned.push({ parts, bytes: v, mappedDirs: [], mappedKey: '', skipped: false });
   }
   // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
@@ -284,7 +289,7 @@ export function packMemory(folder: MemoryFolder, skip: readonly string[] = [], l
   if (!folder.files.has(PROJECT_FILE)) throw new SiUnpackError(`${folder.where} is not an SI project (it has no ${PROJECT_FILE}).`);
   const maxEntries = limits.entries ?? MAX_ENTRIES;
   const maxBytes = limits.bytes ?? MAX_PACK_BYTES;
-  // (no prototype: a file named __proto__ is a file like any other)
+  // (no prototype; a file named __proto__ is refused when a project file is opened)
   const z: Zippable = Object.create(null) as Zippable;
   let count = 0, total = 0;
   for (const [path, bytes] of packable(folder, skip)) {

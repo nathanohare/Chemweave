@@ -215,10 +215,12 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
 
   it('refuses a project file nested more than 64 folders deep, and keeps the exact project.json first', () => {
     const deep = Array.from({ length: 65 }, () => 'd').join('/') + '/a.txt';
-    expect(() => unpackToMemory(zipSync({ 'project.json': strToU8('{}'), [deep]: strToU8('x') }), 'Example SI.chemsi')).toThrow(/more than 64 folders/);
+    expect(() => unpackToMemory(zipSync({ 'project.json': strToU8('{}'), [deep]: strToU8('x') }), 'Example SI.chemsi')).toThrow(/64 or more folders deep/);
     const manifest = '{"format_version":1,"title":"Example SI","section_tree":[]}';
     const folder = unpackToMemory(zipSync({ 'PROJECT.JSON': strToU8('{"other":true}'), 'project.json': strToU8(manifest) }), 'Example SI.chemsi');
     expect(strFromU8(folder.files.get('project.json')!)).toBe(manifest);
+    // (a file named __proto__ would be lost by the web version, and with it on the next save: refused)
+    expect(() => unpackToMemory(zipSync({ 'project.json': strToU8(manifest), 'sections/__proto__': strToU8('x') }), 'Example SI.chemsi')).toThrow(/__proto__/);
   });
 
   it('omits rename notes for entries outside the project root (such as __MACOSX)', () => {

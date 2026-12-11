@@ -253,10 +253,12 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
         // would hold every one of its folder paths)
         if parts.len() > MAX_NAME_PARTS {
-            return Err(format!("{} could not be opened: a file in it is inside more than {MAX_NAME_PARTS} folders, which an SI project never is.", file.display()));
+            return Err(format!("{} could not be opened: a file in it is nested {MAX_NAME_PARTS} or more folders deep; SI projects are never nested that deep.", file.display()));
         }
         planned.push(PlannedEntry { index: i, parts, is_dir, mapped_dirs: Vec::new(), mapped_key: String::new(), skipped: false });
     }
+    // (the project's own file by its exact name first, so a PROJECT.JSON beside it is the one renamed)
+    planned.sort_by_key(|p| p.parts.last().map(|n| n.as_str()) != Some(PROJECT_FILE));
     // (resolve folders one level at a time against mapped paths so every unmodified folder or file
     // under a mapped parent reserves its name before renamed folders at that level are allocated,
     // e.g. "NUL/AUX/1.txt" and "NUL/_AUX/2.txt" never merge into "_NUL/_AUX/")
@@ -1116,7 +1118,7 @@ mod tests {
             z.finish().unwrap();
         }
         let err = unpack(&deep, &base.join("open-deep"), true).unwrap_err();
-        assert!(err.contains("more than 64 folders"), "{err}");
+        assert!(err.contains("64 or more folders deep"), "{err}");
         // (one name spelled 300 ways, a//x, a///x ...: past 251 "_" the name cut to 255 stops changing)
         let many = base.join("many.chemsi");
         {
