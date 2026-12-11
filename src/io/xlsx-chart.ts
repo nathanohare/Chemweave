@@ -588,7 +588,7 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   // (labels in several levels: the innermost level's column or row, the labels the chart shows next to its axis)
   const multi = kid(xEl, 'multiLvlStrRef');
   const multiCache = kid(multi, 'multiLvlStrCache');
-  const lb = multi ? levelBlock(kid(multi, 'f')?.textContent ?? '', Math.max(1, kids(multiCache, 'lvl').length), Number(kid(multiCache, 'ptCount')?.getAttribute('val') ?? 0) || 0) : null;
+  const lb = multi ? levelBlock(kid(multi, 'f')?.textContent ?? '', Math.max(1, kids(multiCache, 'lvl').length), Number(kid(multiCache, 'ptCount')?.getAttribute('val') ?? 0) || 0, seriesAcross(multi)) : null;
   const inner = lb?.ref(0);
   s.x = withEq(kid(xEl, 'numRef', 'f')?.textContent ?? kid(xEl, 'strRef', 'f')?.textContent ?? inner);
   // (and the block of its levels, so the outer levels are shown and saved back too: as many as the
@@ -672,12 +672,27 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
 }
 
 /**
+ * Whether the values of the series that holds `el` (one of its elements, such as its categories'
+ * c:multiLvlStrRef) run across a row (true) or down a column (false); undefined when they are not
+ * one row or column of cells (a single cell, a block, a list written out, or no values).
+ */
+export function seriesAcross(el: Element): boolean | undefined {
+  let ser: Element | null = el;
+  while (ser && ser.localName !== 'ser') ser = ser.parentElement;
+  const f = (kid(ser, 'val', 'numRef', 'f') ?? kid(ser, 'yVal', 'numRef', 'f'))?.textContent?.trim().replace(/^=/, '') ?? '';
+  const m = /!\$?([A-Z]{1,3})\$?(\d{1,7}):\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(f);
+  if (!m) return undefined;
+  const sameCol = m[1].toUpperCase() === m[3].toUpperCase(), sameRow = m[2] === m[4];
+  return sameRow && !sameCol ? true : sameCol && !sameRow ? false : undefined;
+}
+
+/**
  * The block a several-level label reference (c:multiLvlStrRef, ECMA-376 part 1, 21.2.2.115) covers,
  * with the reference of each level's own column or row: the first level is the innermost, the last
  * column (points down the rows) or the last row (points across the columns). Null for a reference
  * that isn't one block on one sheet within the sheet's size.
  */
-export function levelBlock(f: string, levels: number, points: number): { levels: number; ref: (level: number) => string; block: string } | null {
+export function levelBlock(f: string, levels: number, points: number, /** The series' values run across a row (true) or down a column (false), when known: which way a square block runs. */ across?: boolean): { levels: number; ref: (level: number) => string; block: string } | null {
   const m = /^((?:'(?:[^']|'')+'|[^!]+)!)\$?([A-Z]{1,3})\$?(\d{1,7}):\$?([A-Z]{1,3})\$?(\d{1,7})$/i.exec(f.trim().replace(/^=/, ''));
   if (!m) return null;
   const colOf = (t: string) => [...t.toUpperCase()].reduce((a, ch) => a * 26 + ch.charCodeAt(0) - 64, 0) - 1;
@@ -687,7 +702,10 @@ export function levelBlock(f: string, levels: number, points: number): { levels:
   const rows = r2 - r1 + 1, cols = c2 - c1 + 1;
   // (the points run down the rows when the rows hold them and the columns the levels, or the block
   // can't tell; across the columns when only that way fits)
-  const down = !(cols === points && rows === levels && rows !== cols) && !(rows < points && cols >= points);
+  // (a square block can be either: it runs the way the series' values do, as Excel lays out the
+  // categories of a chart plotted by rows across the columns, when that is known)
+  // (and so does a block whose counts can't tell, its point count missing)
+  const down = (rows === cols || !points) && across !== undefined ? !across : !(cols === points && rows === levels && rows !== cols) && !(rows < points && cols >= points);
   const name = (c: number) => { let t = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t; return t; };
   const n = Math.max(1, Math.min(levels, down ? cols : rows));
   return {
@@ -836,18 +854,20 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   }
   // labels in several levels (c:multiLvlStrRef): each level's column or row read again, the
   // innermost first, an outer level's points only where a group starts (a label given)
+  // (one budget for the whole chart part, all its series together, as a chart here reads them: a crafted chart
+  // of many series sharing long labels doesn't get it again for each)
+  let labels = 0, chars = 0;
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
     const f = kid(el, 'f')?.textContent?.trim();
     const cache = kid(el, 'multiLvlStrCache');
     if (!f || !cache) continue;
     const lvls = kids(cache, 'lvl');
-    const block = levelBlock(f, Math.max(1, lvls.length), Number(kid(cache, 'ptCount')?.getAttribute('val') ?? 0) || 0);
+    const block = levelBlock(f, Math.max(1, lvls.length), Number(kid(cache, 'ptCount')?.getAttribute('val') ?? 0) || 0, seriesAcross(el));
     if (!block) continue;
     const now: (string | null)[][] = [];
     // (read a level at a time, and no more than MAX_LEVEL_LABELS labels in all, as a chart here shows: a crafted cache
     // with thousands of levels over a tall block is left as it was rather than read into memory whole; nor more than
     // MAX_LEVEL_CHARS characters: many cells of one long shared text would be written out in full for each)
-    let labels = 0, chars = 0;
     for (let li = 0; li < block.levels; li++) {
       const v = valuesOf(block.ref(li), true);
       if (!v || (labels += v.length) > MAX_LEVEL_LABELS) break;
