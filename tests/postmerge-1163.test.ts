@@ -73,6 +73,12 @@ describe('a text box of its own outline in a rotated Word group (#1163 outside r
 });
 
 describe('a preset shape that points a way in a flipped Word group (#1163 review)', () => {
+  it('says nothing of a shape that looks the same flipped', async () => {
+    const box = `<wps:wsp><wps:cNvPr id="7" name="Process 7"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 60, 30)}<a:prstGeom prst="flowChartProcess"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>`;
+    const { warnings } = await readDocx(wordFile(group(200, 100, ' flipH="1"', box)));
+    expect(warnings.join(' ')).not.toContain('unflipped');
+  });
+
   it('says it came in unflipped', async () => {
     const arrow = `<wps:wsp><wps:cNvPr id="6" name="Right Arrow 6"/><wps:cNvSpPr/><wps:spPr>${xf(0, 0, 60, 30)}<a:prstGeom prst="rightArrow"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp>`;
     const { warnings } = await readDocx(wordFile(group(200, 100, ' flipH="1"', arrow)));
@@ -117,6 +123,11 @@ describe('a curved arrow swept past a turn (#1163 outside review)', () => {
     // (540 degrees is what is left past a turn: 180; one that is no number is straight)
     expect((d.arrows.get(a)!.sweep * 180) / Math.PI).toBeCloseTo(180, 6);
     expect(d.arrows.get(b)!.sweep).toBe(0);
+    // (an arrow drawn here, its sweep in bounds, is kept exactly as it was, to the last digit)
+    let c = 0;
+    const own = 1.2345678901234567;
+    d.edit('own', () => { c = d.addArrow({ ...look, tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: own }).id; });
+    expect(d.arrows.get(c)!.sweep).toBe(own);
     const copy = new Doc();
     copy.loadFrom(d);
     expect((copy.arrows.get(a)!.sweep * 180) / Math.PI).toBeCloseTo(180, 6);

@@ -3131,7 +3131,7 @@ class DocxReader {
       // by a quarter or less, so the outline then stays upright in it, and that is said
       const sideways = upright(groupTurn);
       // (a preset shape that points a way, an arrow or a triangle, in a turned or flipped group: it can't turn here)
-      if (geo && turnsLook(groupTurn) && !SYMMETRIC_GEO.has(geo)) this.warn('upright');
+      if (geo && looksTurned(groupTurn, geo)) this.warn('upright');
       if (!geo && kid(spPr, 'custGeom')) {
         // (one turned on its own is read unturned, upright in its box, and said; as is one in a quarter-turned group)
         const own = !!Number(kid(spPr, 'xfrm')?.getAttribute('rot'));
@@ -3162,7 +3162,7 @@ class DocxReader {
     const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
     const float = place(look);
     // (a box in a group turned other than by half turns stays upright, and one that points a way stays as it was: said)
-    if (upright(groupTurn) || (turnsLook(groupTurn) && !SYMMETRIC_GEO.has(bareGeo))) this.warn('upright');
+    if (upright(groupTurn) || looksTurned(groupTurn, bareGeo)) this.warn('upright');
     this.emitObject(ctx, { kind: 'textbox', geo: bareGeo, runs: [], w: round(shown.w), h: round(shown.h), float, ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) }, r);
     return true;
   }
@@ -4639,12 +4639,20 @@ function vmlSize(style: string): { w: number; h: number } {
 /** How a picture or drawing is turned (degrees clockwise, 0 to 360) and flipped: as an object keeps it. */
 type Turn = { rot?: number; flipH?: boolean; flipV?: boolean };
 
-/** Preset shapes that look the same turned half way round or flipped: a group's half turn or flip leaves them as they are. */
-const SYMMETRIC_GEO = new Set(['rect', 'ellipse', 'roundRect', 'octagon', 'plus', 'frame', 'donut', 'diamond', 'hexagon']);
+/** Preset shapes that look the same flipped left to right. */
+const SAME_FLIPPED_H = new Set(['rect', 'roundRect', 'ellipse', 'triangle', 'diamond', 'trapezoid', 'pentagon', 'hexagon', 'octagon', 'star5', 'plus', 'can', 'cloud', 'heart',
+  'upArrow', 'downArrow', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcDatabase', 'fcConnector', 'fcMerge',
+  'labRbf', 'labRbf3', 'labErlenmeyer', 'labFilterFlask', 'labBeaker', 'labVial', 'labTestTube', 'labSepFunnel', 'labCondenser', 'labColumn', 'labTlc', 'labStirPlate', 'labBath', 'labFunnel', 'labBuchner']);
+/** Preset shapes that look the same flipped top to bottom. */
+const SAME_FLIPPED_V = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'hexagon', 'octagon', 'plus', 'leftArrow', 'rightArrow', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcPredefined', 'fcPreparation', 'fcConnector']);
+/** Preset shapes that look the same turned half way round. */
+const SAME_HALF_TURNED = new Set(['rect', 'roundRect', 'ellipse', 'diamond', 'parallelogram', 'hexagon', 'octagon', 'plus', 'leftRightArrow', 'fcProcess', 'fcAltProcess', 'fcDecision', 'fcTerminator', 'fcData', 'fcPredefined', 'fcPreparation', 'fcConnector']);
 
-/** A Word group's turn or flips, any of them (a preset shape that points a way would show it). */
-function turnsLook(t: Turn | undefined): boolean {
-  return !!t && (!!t.rot || !!t.flipH || !!t.flipV);
+/** Whether a preset shape `geo` in a group with turn and flips `t` would look different turned and flipped with it, which it can't be here. */
+function looksTurned(t: Turn | undefined, geo: string): boolean {
+  if (!t) return false;
+  const half = !!t.rot && Math.abs((((t.rot % 360) + 360) % 360) - 180) < 0.01;
+  return (!!t.flipH && !SAME_FLIPPED_H.has(geo)) || (!!t.flipV && !SAME_FLIPPED_V.has(geo)) || (half && !SAME_HALF_TURNED.has(geo));
 }
 
 /** A Word group's turn that a box in it can't take (anything but whole half turns): the box stays upright. */

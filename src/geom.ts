@@ -137,6 +137,8 @@ export function boundArcDegrees(deg: number): number {
 
 /** boundArcDegrees for a sweep in radians (an arrow's `sweep`). */
 export function boundSweep(sweep: number): number {
+  // (one in bounds comes back as it was, not through degrees and back, which could change its last digit)
+  if (Number.isFinite(sweep) && Math.abs(sweep) <= (359.9 * Math.PI) / 180) return sweep;
   return (boundArcDegrees((sweep * 180) / Math.PI) * Math.PI) / 180;
 }
 
