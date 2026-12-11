@@ -76,6 +76,8 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
+import { depthCentres } from '../chem/ring-views';
+import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -170,12 +172,44 @@ const isOn = (v: string | null): boolean => v === '1' || v === 'true';
 /** Points of spacing from hundredths of a point (a:spcPts, 0 to 1584 points, ECMA-376 part 1, 20.1.10.77); 0 for a damaged value. */
 const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
+/** No flip of its own: a ChemDraw object's frame flip is not applied to its drawing (chemdrawObject). */
+const UNFLIPPED = { flipH: false, flipV: false };
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
 
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
+const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
+
+/** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
+function chiralShown(doc: Doc, before: number): boolean {
+  for (const b of doc.bonds.values()) {
+    if (b.a1 < before || b.a2 < before) continue;
+    if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
+  }
+  // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
+  // Haworth ring's front edge, #321 on #1148)
+  let centres: Set<number> | null = null;
+  for (const b of doc.bonds.values()) {
+    if (b.a1 < before || b.a2 < before || (b.display !== 'bold' && b.display !== 'dash')) continue;
+    const at = stereoAnchor(doc, b);
+    if (at === null) continue;
+    centres ??= possibleStereocentres(doc, [...doc.atoms.keys()].filter((id) => id >= before));
+    if (centres.has(at)) return true;
+  }
+  for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
+  // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its
+  // bonds plain, #321 on #1148)
+  const seen = new Set<number>();
+  for (const a of doc.atoms.values()) {
+    if (a.id < before || seen.has(a.id)) continue;
+    const f = doc.fragmentOf(a.id);
+    for (const x of f) seen.add(x);
+    if (f.size >= 6 && depthCentres(doc, f).size) return true;
+  }
+  return false;
+}
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
@@ -1385,6 +1419,19 @@ class Reader {
     if (first && !this.spidTargets.has(spid)) this.spidTargets.set(spid, first);
   }
 
+  /** Whether the groups being read mirror what is in them (an odd number of them flipped one way). */
+  private mirrored = false;
+
+  /**
+   * A structure read from a picture, mirrored on the slide (its own flip and its groups' flips,
+   * taken together, one way: both ways is a half turn) and showing a configuration (a wedge, a hash
+   * or an H-Dot): it came in as the slide shows it, the mirror image, and is said so (coordinators
+   * #393, the maintainer's choice).
+   */
+  private noteMirror(doc: Doc, mark: number, box: { flipH: boolean; flipV: boolean }): void {
+    if (this.mirrored !== (box.flipH !== box.flipV) && !this.warnings.has(FLIP_CHIRAL_WARNING) && chiralShown(doc, mark)) this.warnings.add(FLIP_CHIRAL_WARNING);
+  }
+
   private elementOnly(s: Part, layout: Part | null, el: Element, t: Xf, doc: Doc): void {
     switch (el.localName) {
       case 'sp': if (!this.ourConnector(s, el, t, doc) && !this.equation(s, layout, el, t, doc)) this.shape(s, layout, el, t, doc); break;
@@ -1405,7 +1452,11 @@ class Reader {
         const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
         const pending = this.picPending.length, oles = this.oleCount;
-        this.tree(s, layout, el, inner, doc);
+        // (a group flipped one way mirrors what is in it; flipped again inside, it is put back: the
+        // pictures in it say whether their structure ends up mirrored, noteMirror)
+        const wasMirrored = this.mirrored;
+        if (gb && gb.flipH !== gb.flipV) this.mirrored = !this.mirrored;
+        try { this.tree(s, layout, el, inner, doc); } finally { this.mirrored = wasMirrored; }
         // structures' pictures in a turned or flipped group show them unturned: they are drawn again
         // on save, not kept (coordinators #713)
         // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
@@ -1686,6 +1737,7 @@ class Reader {
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
         if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
+        this.noteMirror(doc, from, UNFLIPPED);
         return true;
       }
     } else {
@@ -1705,6 +1757,9 @@ class Reader {
     }
     const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
+    // (a ChemDraw object in a flipped group comes in mirrored too: said so as for a picture, #321 on
+    // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
+    this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
       this.oleKept.set(mark.id, {
@@ -1875,6 +1930,7 @@ class Reader {
         const mark = doc.idMark;
         if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
           poseNew(doc, mark, box);
+          this.noteMirror(doc, mark, box);
           this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
           else this.keepPicture(s.path, el, doc, mark, box);
@@ -1888,6 +1944,7 @@ class Reader {
       const mark = doc.idMark;
       if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
         poseNew(doc, mark, box);
+        this.noteMirror(doc, mark, box);
         this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
         this.recovered++;
         if (!pictureStyled(el)) this.keepPicture(s.path, el, doc, mark, box);
@@ -1899,7 +1956,7 @@ class Reader {
     // turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
     const pasted = doc.idMark;
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); return; }
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
