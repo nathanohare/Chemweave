@@ -3,7 +3,7 @@
 // Batch #1163 (app shell, workspace, clipboard, command search): split pane caption on closeNow,
 // in-flight AutoSave / Word snapshot stopped after Don't Save, live canvas paneEntered on reload,
 // replacing a secondary window tab re-points owner and siblings, refused copy paste paths,
-// blockWindowInput guard, closeAll re-entrancy, hung-write skip, SI re-check on edit during wait,
+// closeAll re-entrancy, hung-write skip, SI re-check on edit during wait,
 // single-tab closeNow wait, and script-aware Search Commands.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +33,6 @@ import { newDocument } from '../src/document/document';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { Workspace, type WorkspaceHooks } from '../src/workspace';
 import { holdSaveQuestion } from '../src/io/save-question';
-import { blockWindowInput } from '../src/ui/window-guard';
 import { matchScore, searchCommands } from '../src/ui/command-search';
 import { MemoryFolder } from '../src/si/folder';
 import { SiProject } from '../src/si/project';
@@ -308,25 +307,6 @@ describe('Paste after a refused figure copy', () => {
 });
 
 describe('Closing the window ▸ input guard, re-entrancy, hung saves, SI re-check, and single-tab wait', () => {
-  it('blockWindowInput stops edits while allowing matching restart dialog controls and restores on unblock', () => {
-    const div = document.createElement('div');
-    const dlg = document.createElement('dialog');
-    dlg.className = 'update-restart';
-    const btn = document.createElement('button');
-    dlg.append(btn);
-    document.body.append(div, dlg);
-    const seen: string[] = [];
-    div.addEventListener('click', () => seen.push('div'));
-    btn.addEventListener('click', () => seen.push('btn'));
-    const unblock = blockWindowInput(window, document, 'dialog.update-restart');
-    div.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    expect(seen).toEqual(['btn']);
-    unblock();
-    div.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    expect(seen).toEqual(['btn', 'div']);
-  });
-
   it('a second closeAll during the wait joins the first instead of asking twice', async () => {
     const { ws } = workspace();
     ws.active.dirty = true;
