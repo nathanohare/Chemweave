@@ -108,15 +108,18 @@ export class Versions {
       const b = await getChecked(this.store, key);
       text = b ? new TextDecoder().decode(b) : null;
     } else text = await getText(this.store, key).catch(() => null);
-    let r: unknown = null;
-    try {
-      r = JSON.parse(text ?? 'null');
-    } catch (e) {
-      // (a damaged list is never written over with a new one: the copies it named would vanish from
-      // Version History; read only, it shows as empty)
-      if (toChange) throw new Error(`The list of versions kept for this file is damaged, so nothing is added to it (${e instanceof Error ? e.message : String(e)}).`);
+    let r: unknown = null, damaged = false;
+    try { r = JSON.parse(text ?? 'null'); } catch { damaged = text !== null; }
+    const idx = this.indexFrom(path, r);
+    // (a list that isn't one, or names versions without a file or time, is damaged too)
+    if (r !== null && !damaged) {
+      const vs = typeof r === 'object' ? (r as Index).versions : undefined;
+      damaged = !Array.isArray(vs) || vs.length !== idx.versions.length;
     }
-    return this.indexFrom(path, r);
+    // a damaged list about to be changed is kept beside it under a name of its own first, never written
+    // over: the copies it named stay in the folder (tidying keeps a folder with copies its list doesn't name)
+    if (damaged && toChange && text !== null) await this.store.put(`${this.folder(path)}/index-damaged-${this.now()}.json`, new TextEncoder().encode(text));
+    return idx;
   }
 
   /** A file's list from what its index.json held. */

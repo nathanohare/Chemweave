@@ -596,6 +596,12 @@ export class Keeper {
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
     // (refused because a structure was started while the file was read: said, and offered again, as above)
     if (!n && busy()) { this.told.delete(t.id); return false; }
+    // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
+    if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
+      if (!auto) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
+      this.told.delete(t.id);
+      return false;
+    }
     return !!n;
   }
 

@@ -249,10 +249,14 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
     if (!there || there.has(t.copy)) { const { unsecured: _, ...kept } = t; left.push(kept); }
   }
   // (a copy set aside at a later start joins those set aside before, in the same folder)
-  const before = parseRestart(await getText(store, `${to}/${LIST}`).catch(() => null));
+  // (a list there that can't be read, or is damaged, is never written over: the copies it names stay listed)
+  const beforeText = await getText(store, `${to}/${LIST}`).catch(() => undefined);
+  const before = parseRestart(beforeText ?? null);
+  // (one there that couldn't be read or is damaged stays as it is: this list goes beside it, under a name of its own)
+  const listKey = beforeText !== null && !before ? `${to}/list-${Date.now()}.json` : `${to}/${LIST}`;
   const aside: RestartList = { ...list, tabs: [...(before?.tabs ?? []), ...moved], active: -1 };
   delete aside.split;
-  if (moved.some((t) => t.copy) || !before) await putText(store, `${to}/${LIST}`, JSON.stringify(aside));
+  if (moved.some((t) => t.copy) || !before) await putText(store, listKey, JSON.stringify(aside));
   if (!left.length) { await clear(store); return { to, left: false }; }
   const stays: RestartList = { ...list, tabs: left, active: -1, asideTries: (list.asideTries ?? 0) + 1 };
   delete stays.split;
@@ -531,7 +535,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const unsecured = secured ? [] : list.tabs.flatMap((e, i) => (e.copy && !e.clean && opened[i] && !failed.includes(i) && !(hooks.kept?.(opened[i]!) ?? false) ? [i] : []));
   const keepIdx = [...failed, ...unsecured];
   if (keepIdx.length) {
-    const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, ...(unsecured.includes(i) ? { unsecured: true } : {}) })), active: -1, tries };
+    const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, unsecured: unsecured.includes(i) ? true : undefined })), active: -1, tries };
     await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
     await tidy(store, keep);
   } else {

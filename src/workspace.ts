@@ -1001,12 +1001,14 @@ export class Workspace {
     // another window of the document showing is left first, as on going to another tab: a cell or
     // caption being typed there is put into the document, so `still` sees it and the edit is not
     // put into the copy about to be dropped
+    // (a structure being drawn there is checked first: leaving would end it into the copy being dropped)
     const old0 = as.replace;
-    const shownWindow = !!old0 && this.tabs.includes(old0) && this.active !== t && this.active.windowOf === old0;
+    const busy = !!old0 && this.tabs.includes(old0) && this.drawnOver(old0);
+    const shownWindow = !busy && !!old0 && this.tabs.includes(old0) && this.active !== t && this.active.windowOf === old0;
     if (shownWindow) { this.hooks.leave(this.active); this.noteChange(this.active); this.noteChange(old0); }
     // (and a split screen canvas being replaced: a caption still being typed in it is finished there first)
-    if (old0 && old0 === this.pane) { this.hooks.paneLeave?.(old0); this.noteChange(old0); }
-    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()) || this.drawnOver(as.replace))) {
+    if (!busy && old0 && old0 === this.pane) { this.hooks.paneLeave?.(old0); this.noteChange(old0); }
+    if (as.replace && (busy || !this.tabs.includes(as.replace) || (as.still && !as.still()))) {
       const shown = this.active === t;
       this.drop(t);
       if (shown && this.tabs.includes(before)) this.activate(before);

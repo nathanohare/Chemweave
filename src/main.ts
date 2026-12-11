@@ -937,6 +937,9 @@ function pasteOptions(r: DOMRect, mode: 'drawing' | 'slides' | 'design' = 'drawi
 }
 /** Keep Text Only: the clipboard's words as a text box, never a structure or picture (PowerPoint's and Word's paste option). */
 async function pasteTextOnly(): Promise<void> {
+  // (after a drawing copied here that the browser would not put on the clipboard, that drawing is what Paste means:
+  // the older text still on the clipboard is not pasted in its place)
+  if (refusedCopyDrawing()) { flash('There is no text to paste: the drawing copied last has none.'); return; }
   let text = '';
   try { text = await readClipboardText(); } catch (err) { flash('Could not read the clipboard: ' + String(err)); return; }
   if (!text.trim()) { flash('There is no text on the clipboard to paste.'); return; }
@@ -10066,6 +10069,7 @@ async function batchConvert(): Promise<void> {
     failed += got.failed;
     flatFailed += got.flatFailed;
     leftOut += got.leftOut;
+    if (got.cxLeftOut) changed.set('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them', (changed.get('CXSMILES S-groups, link nodes or ligand orders left out, as a drawing cannot show them') ?? 0) + got.cxLeftOut);
     addQueryCounts(query, got.query);
     for (const it of got.items) {
       if (format === 'smi') {
@@ -11027,7 +11031,7 @@ window.addEventListener('keydown', (e) => {
   if (askingDiscard) return;
   askingDiscard = true;
   const e0 = cellEdit;
-  void ask('Discard Changes?', [], { ok: 'Discard', note: 'Esc cancels the structure: what was drawn since it opened will be lost. Done keeps it.' }).then((ok) => {
+  void ask('Discard Changes?', [], { ok: 'Discard', note: 'Esc cancels the structure: what was drawn since it opened will be lost. Apply keeps it.' }).then((ok) => {
     askingDiscard = false;
     if (cellEdit !== e0) return;
     if (ok) finishCellStructure(false);

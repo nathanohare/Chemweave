@@ -14,7 +14,7 @@
 // page's clipboard gets a PNG (and the drawing in a web format where the browser takes one),
 // and the drawing itself is kept in memory: pasting that same picture back here gives the drawing.
 
-import { pictureThumb } from './picture-thumb';
+import { copiedThumbs } from './picture-thumb';
 import { startsAsCdxml, startsAsSvg } from './cdxml-sniff';
 import { remapField, remapFrames, remapStep, type IdMaps } from './remap-refs';
 import { turnMorphFor } from '../morph/turn-pairing';
@@ -875,8 +875,8 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
   /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number },
   /**
    * Told the size in pixels of the picture put on the clipboard (made smaller past 16 megapixels, and
-   * rounded) and a thumbnail of it (pictureThumb), to know it again when it is pasted back.
-   */ sized?: (px: { w: number; h: number; thumb?: number[] | null }) => void): Promise<string> {
+   * rounded) and its thumbnails (copiedThumbs), to know it again when it is pasted back.
+   */ sized?: (px: { w: number; h: number; thumbs?: number[][] | null }) => void): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
@@ -900,7 +900,7 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       const g = c.getContext('2d')!;
       g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), c.width / 2, c.height / 2);
       g.drawImage(img, k.x, k.y, k.w, k.h, -dw / 2, -dh / 2, dw, dh);
-      sized?.({ w: c.width, h: c.height, thumb: pictureThumb(c) });
+      sized?.({ w: c.width, h: c.height, thumbs: copiedThumbs(c) });
       resolve(c);
     };
     img.onerror = () => reject(new Error('this picture can\'t be shown'));

@@ -17,8 +17,8 @@ const copyEvent = () => {
 };
 
 async function copyThenPaste(pastedLooks: number[]) {
-  const black = new Array(432).fill(0);
-  const copyPicture = vi.fn(async (_s: string, _c: unknown, _t: unknown, _w: unknown, sized?: (px: { w: number; h: number; thumb?: number[] | null }) => void) => { sized?.({ w: 1, h: 1, thumb: black }); return 'Copied the picture.'; });
+  const black = new Array(3072).fill(0);
+  const copyPicture = vi.fn(async (_s: string, _c: unknown, _t: unknown, _w: unknown, sized?: (px: { w: number; h: number; thumbs?: number[][] | null }) => void) => { sized?.({ w: 1, h: 1, thumbs: [black] }); return 'Copied the picture.'; });
   const readPaste = vi.fn(async () => ({ picture: { bytes, mime: 'image/png' } }));
   const pastedThumb = vi.fn(async () => pastedLooks);
   const { dm, f, ta } = await docMode({ runs: [{ text: 'See ' }, objectRun(5, {}), { text: ' here.' }], paras: [{}], objects: { 5: { kind: 'picture', src: PNG, w: 300, h: 300, px: { w: 1, h: 1 }, alt: 'Copied one' } } as never }, { copyPicture, readPaste, pastedThumb, flash: vi.fn() } as never);
@@ -33,12 +33,25 @@ async function copyThenPaste(pastedLooks: number[]) {
 
 describe('Paste in a document ▸ a picture the same size as the one copied', () => {
   it('is pasted as the new picture when it looks different', async () => {
-    const pics = await copyThenPaste(new Array(432).fill(255));
+    const pics = await copyThenPaste(new Array(3072).fill(255));
     expect(pics.length).toBe(2);
     expect(pics.filter((p) => p.alt === 'Copied one').length).toBe(1);
   }, 60000);
   it('is the copied picture, with its settings, when it looks the same', async () => {
-    const pics = await copyThenPaste(new Array(432).fill(2));
+    const pics = await copyThenPaste(new Array(3072).fill(2));
     expect(pics.filter((p) => p.alt === 'Copied one').length).toBe(2);
   }, 60000);
+});
+
+describe('Paste in a document ▸ telling two line drawings of the same size apart', () => {
+  it('needs every part of the thumbnail close, not the average', async () => {
+    const { sameThumb } = await import('../src/io/picture-thumb');
+    const white = new Array(3072).fill(255);
+    // one bond moved: a few places differ a lot, the rest not at all
+    const moved = white.slice();
+    for (const i of [100, 101, 102, 500, 501, 502]) moved[i] = 40;
+    expect(sameThumb(white, moved)).toBe(false);
+    // the same picture written again by the system clipboard: every value off by a little
+    expect(sameThumb(white, white.map((v) => v - 3))).toBe(true);
+  });
 });

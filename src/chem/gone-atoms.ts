@@ -128,22 +128,33 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     // (a ring fill goes when one of its corners does: Fill Rings, chem/ring-fill.ts)
     if (s.kind === 'ring' && s.ring && names(s.ring)) { doc.removeShape(s.id); continue; }
     const f = s.frame;
-    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)))) {
-      // (a Smart Scheme's frame names one atom of each structure in it, the lowest: a gone one is swapped for an atom of
-      // every piece left of its structure, so the rest of that species stays in the frame)
-      // (a frame that lists atoms of the structure still there, one over part of a structure, keeps only those)
+    // (a Smart Scheme's frame: an atom gone anywhere in one of its structures may leave a piece outside it)
+    if (f && (names(f.atoms) || f.captions.some((id) => goneLabels.has(id)) || (s.smart && gone.size))) {
+      // (a frame that lists atoms of the structure still there keeps them; a hand-drawn frame lets go of a
+      // structure when every atom it named is gone)
       const kept = f.atoms.filter((id) => !gone.has(id));
-      const inFrame = new Set(kept.map((id) => piece(id)));
       const atoms = [...kept], has = new Set<number>(kept);
-      // (only a Smart Scheme's frame: one drawn round atoms by hand lets go of a structure when every atom it named is gone)
-      if (s.smart) for (const id of f.atoms) {
-        if (!gone.has(id)) continue;
-        const hs = heirs(id);
-        if (hs.some((x) => inFrame.has(piece(x)))) continue;
-        for (const x of hs) if (!has.has(x)) { has.add(x); atoms.push(x); }
+      // a Smart Scheme's frame holds whole structures (each named by one or more of its atoms): every piece
+      // left of a structure it held stays in it, so the rest of that species is not dropped from the scheme
+      if (s.smart) {
+        const inFrame = new Set(kept.map((id) => piece(id)));
+        const named = new Set(f.atoms);
+        for (const g of gone) {
+          const hs = heirs(g);
+          // (a gone atom of a structure the frame held: named itself, or joined before to a piece still in the frame)
+          if (!named.has(g) && !hs.some((x) => inFrame.has(piece(x)))) continue;
+          for (const x of hs) {
+            const p = piece(x);
+            if (inFrame.has(p)) continue;
+            inFrame.add(p);
+            if (!has.has(x)) { has.add(x); atoms.push(x); }
+          }
+        }
       }
-      const frame: Frame = { ...f, atoms, captions: f.captions.filter((id) => !goneLabels.has(id)) };
-      doc.updateShape(s.id, { frame });
+      if (atoms.length !== f.atoms.length || atoms.some((id, i) => id !== f.atoms[i]) || f.captions.some((id) => goneLabels.has(id))) {
+        const frame: Frame = { ...f, atoms, captions: f.captions.filter((id) => !goneLabels.has(id)) };
+        doc.updateShape(s.id, { frame });
+      }
     }
   }
   const left = (id: number) => (gone.has(id) ? undefined : id);

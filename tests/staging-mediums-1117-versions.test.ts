@@ -10,16 +10,21 @@ const bytes = (s: string) => new TextEncoder().encode(s);
 const opts = { keep: 5, days: 0, ext: 'cdxml' };
 
 describe('Version History ▸ a damaged list of versions', () => {
-  it('is not written over with an empty one when a version is added', async () => {
-    const store = memoryStore(() => 1_000_000);
-    const v = new Versions(store, () => 1_000_000);
-    const path = '/files/report.cdxml';
-    await v.add(path, bytes('one'), 'saved', opts);
-    const key = `versions/${fileKey(path)}/index.json`;
-    await store.put(key, bytes('{"versions": [ damaged'));
-    await expect(v.add(path, bytes('two'), 'saved', opts)).rejects.toThrow(/damaged/);
-    // (the damaged list is left as it was, for the copies it names)
-    expect(new TextDecoder().decode((await store.get(key))!)).toBe('{"versions": [ damaged');
+  it('is kept beside the new one, not written over, when a version is added', async () => {
+    for (const bad of ['{"versions": [ damaged', '{"versions": {}}', '{"versions": [{"file": 5}]}']) {
+      let now = 1_000_000;
+      const store = memoryStore(() => now);
+      const v = new Versions(store, () => now);
+      const path = '/files/report.cdxml';
+      await v.add(path, bytes('one'), 'saved', opts);
+      const key = `versions/${fileKey(path)}/index.json`;
+      await store.put(key, bytes(bad));
+      now += 60_000;
+      await v.add(path, bytes('two'), 'saved', opts);
+      // (the damaged list kept under its own name, for the copies it names; versions are kept again)
+      expect(new TextDecoder().decode((await store.get(`versions/${fileKey(path)}/index-damaged-${now}.json`))!)).toBe(bad);
+      expect((await v.list(path)).length).toBe(1);
+    }
   });
 });
 
