@@ -890,14 +890,8 @@ export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
   return out;
 }
 
-/**
- * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
- * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
- * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
- * Empty for structures with no ring drawn in perspective.
- */
-export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
-  if (onHexGrid(doc, atoms)) return new Map();
+/** The six-membered rings of single bonds among these atoms drawn as a chair or boat. */
+function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
   const rings: number[][] = [];
   const done = new Set<string>();
   for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
@@ -911,6 +905,49 @@ export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { di
       if (f.view !== 'flat' && f.misfit < FITS) rings.push(r);
     }
   }
+  return rings;
+}
+
+/**
+ * A file's structure whose depths were dropped (changed in another program) and whose chair,
+ * read from the page alone, shows the mirror image of what the file's wedges show (a chair turned
+ * half round looks the same as its mirror image, fitView): each such ring is given the depths of
+ * the reading its wedges show, kept only where that makes more of the wedges agree. `want` holds
+ * the file's wedges as drawnDepthWedges gives them (#321 on #1148).
+ */
+export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number, { display: BondDisplay; a1: number }>): void {
+  if (onHexGrid(doc, atoms)) return;
+  const agreeing = () => {
+    const got = drawnDepthWedges(doc, atoms);
+    let n = 0;
+    for (const [id, w] of want) { const g = got.get(id); if (g && g.display === w.display && g.a1 === w.a1) n++; }
+    return n;
+  };
+  let best = agreeing();
+  for (const r of perspectiveRings(doc, atoms)) {
+    if (best === want.size) return;
+    const ats = r.map((id) => doc.atoms.get(id)!);
+    // (a ring with depths of its own already says which reading it is)
+    if (ats.some((a) => a.depth !== undefined)) continue;
+    const fit = fitView(doc, { ring: r, subs: [] });
+    const sh = fit.view === 'flat' ? null : shapeOf(fit.shape ?? fit.view);
+    if (!sh) continue;
+    ats.forEach((a, i) => { a.depth = -sh.z[fit.pos[i]] * fit.scale; });
+    const n = agreeing();
+    if (n > best) best = n;
+    else for (const a of ats) delete a.depth;
+  }
+}
+
+/**
+ * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
+ * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
+ * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
+ * Empty for structures with no ring drawn in perspective.
+ */
+export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
+  if (onHexGrid(doc, atoms)) return new Map();
+  const rings = perspectiveRings(doc, atoms);
   const out = rings.length ? depthWedges(doc, rings, null) : new Map<number, { display: BondDisplay; a1: number; a2: number }>();
   if (!rings.length) return out;
   // a configuration the engine reads from the shape alone (a chair with no depths, as a file or a
@@ -933,6 +970,8 @@ export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { di
     if (wedged.has(c)) continue;
     const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x));
     if (nbrs.length < 3 || nbrs.length > 4 || nbrs.some((x) => x.order !== 1)) continue;
+    // (a centre the drawing already shows by a stereo bond of its own keeps only that one)
+    if (nbrs.some((x) => stereoAnchor(doc, x) === c)) continue;
     const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
     nbrs.sort((u, v) => other(u) - other(v));
     // the handedness the stand-in shows: its wedge's neighbour out of the page, the rest in it

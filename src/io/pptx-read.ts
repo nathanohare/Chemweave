@@ -1416,7 +1416,7 @@ class Reader {
    * #393, the maintainer's choice).
    */
   private noteMirror(doc: Doc, mark: number, box: { flipH: boolean; flipV: boolean }): void {
-    if (this.mirrored !== (box.flipH !== box.flipV) && chiralShown(doc, mark)) this.warnings.add(FLIP_CHIRAL_WARNING);
+    if (this.mirrored !== (box.flipH !== box.flipV) && !this.warnings.has(FLIP_CHIRAL_WARNING) && chiralShown(doc, mark)) this.warnings.add(FLIP_CHIRAL_WARNING);
   }
 
   private elementOnly(s: Part, layout: Part | null, el: Element, t: Xf, doc: Doc): void {

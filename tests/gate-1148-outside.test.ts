@@ -90,6 +90,60 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     expect(smilesOf(back)).toBe(canonical(TRANS_HYDRINDANE));
   });
 
+  it('reads a chair turned half round with its depths dropped as its wedges show it and not as its mirror image', () => {
+    for (const turn of [1.6, 2.6, 3.4]) {
+      const doc = template('b-glc-chair');
+      const ids = [...doc.atoms.keys()];
+      const cx = ids.reduce((t, id) => t + doc.atoms.get(id)!.x, 0) / ids.length, cy = ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
+      const c = Math.cos(turn), s = Math.sin(turn);
+      doc.bulk(() => { for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * c - (a.y - cy) * s, y: cy + (a.x - cx) * s + (a.y - cy) * c }); } });
+      expect(smilesOf(doc)).toBe(canonical(BETA_GLUCOSE));
+      const xml = writeCdxml(doc);
+      expect(otherProgram(xml)).toBe(canonical(BETA_GLUCOSE));
+      const dropped = xml.split('<objecttag').map((part, i) => (i && part.includes(`Name="${MORE_TAG}"`) ? part.slice(part.indexOf('/>') + 2) : (i ? '<objecttag' : '') + part)).join('');
+      const back = readCdxml(dropped).doc;
+      expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
+      expect(otherProgram(writeCdxml(back))).toBe(canonical(BETA_GLUCOSE));
+    }
+  });
+
+  it('adds no second wedge to a centre of a chair whose bond the user wedged or hashed', () => {
+    for (const display of ['wedge', 'hashWedge'] as const) {
+      for (const k of [0, 1, 2, 3]) {
+        const doc = noDepths(template('b-glc-chair'));
+        const ring = [...possibleStereocentres(doc, new Set(doc.atoms.keys()))].sort((x, y) => x - y);
+        const c = ring[k];
+        const sub = (doc.adj.get(c) ?? []).map((b) => doc.bonds.get(b)!).find((b) => { const o = b.a1 === c ? b.a2 : b.a1; return doc.atoms.get(o)!.z === 8 && doc.degree(o) === 1; });
+        if (!sub) continue;
+        doc.bulk(() => doc.updateBond(sub.id, { display, ...(sub.a1 === c ? {} : { a1: sub.a2, a2: sub.a1 }) }));
+        const d = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml');
+        const ends = new Map<string, number>();
+        for (const b of d.querySelectorAll('b')) {
+          const w = b.getAttribute('Display') ?? '';
+          if (!/^(Wedge|WedgedHash)(Begin|End)$/.test(w)) continue;
+          const narrow = w.endsWith('Begin') ? b.getAttribute('B')! : b.getAttribute('E')!;
+          ends.set(narrow, (ends.get(narrow) ?? 0) + 1);
+        }
+        expect(Math.max(0, ...ends.values())).toBe(1);
+      }
+    }
+  });
+
+  it('saves a structure with a huge charge from a damaged file without failing', () => {
+    // (a nitrogen with three single bonds, as trimethylamine's)
+    const doc = new Doc();
+    let n = 0;
+    doc.bulk(() => {
+      n = doc.addAtom(200, 200, 7).id;
+      for (const [dx, dy] of [[20, 0], [-10, 17], [-10, -17]]) doc.addBond(n, doc.addAtom(200 + dx, 200 + dy, 6).id, 1);
+    });
+    for (const charge of [1e10, -5e9, Infinity]) {
+      doc.bulk(() => doc.updateAtom(n, { charge }));
+      expect(() => possibleStereocentres(doc, new Set(doc.atoms.keys()))).not.toThrow();
+      expect(() => writeCdxml(doc)).not.toThrow();
+    }
+  });
+
   it('finds the centres of an atom with a fractional charge from a damaged file without failing', () => {
     const doc = template('b-glc-chair');
     const c = [...doc.atoms.values()].find((a) => a.z === 6)!;

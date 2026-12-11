@@ -91,6 +91,8 @@ export interface WriteOptions {
 }
 
 const NEW_PROLOG = '<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n';
+/** The wedge words a chair's plain bond is written with for other programs (depthWedgeOn). */
+const WEDGE_WORDS = new Set<unknown>(['WedgeBegin', 'WedgeEnd', 'WedgedHashBegin', 'WedgedHashEnd']);
 const CAP = 0.716; // Arial cap height / font size
 
 /** ChemDraw writes coordinates with two decimals. */
@@ -1717,7 +1719,8 @@ class CdxmlWriter {
         const f = doc.fragmentOf(a.id);
         for (const id of f) seen.add(id);
         if (f.size < 6) continue;
-        for (const [k, v] of drawnDepthWedges(doc, f)) this.depthWedgeMap.set(k, v);
+        // (a structure the reading fails on is saved as drawn, not the save failing)
+        try { for (const [k, v] of drawnDepthWedges(doc, f)) this.depthWedgeMap.set(k, v); } catch { /* drawn as it is */ }
       }
     }
     return this.depthWedgeMap.get(bondId);
@@ -1735,7 +1738,7 @@ class CdxmlWriter {
     const want = dw ? `${dw.display === 'wedge' ? 'Wedge' : 'WedgedHash'}${dw.a1 === b.a1 ? 'Begin' : 'End'}` : null;
     const tag = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG);
     let had: string | null = null;
-    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); if (v?.display === 'solid' && typeof v.as === 'string') had = v.as; } catch { /* not ours */ }
+    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); if (v?.display === 'solid' && WEDGE_WORDS.has(v.as)) had = v.as; } catch { /* not ours */ }
     if (want === null && had === null) return false;
     if (want !== null && had === want && e.getAttribute('Display') === want) return false;
     if (tag && (want !== null || had !== null)) e.removeChild(tag);

@@ -46,7 +46,7 @@ import { freshBox, type ChartBox } from '../sheet/chart-box';
 import { relinkNewman } from '../design/newman';
 import { crystalSrc, type PlateData } from '../design/plates';
 import { cdObjectPicture } from './chemdraw-objects';
-import { drawnDepthWedges } from '../chem/ring-views';
+import { depthsFromWedges, drawnDepthWedges } from '../chem/ring-views';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
 
@@ -1878,18 +1878,39 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // another program, its depths dropped, keeps the file's wedge, so its stereo is not lost
     // (#321 on #1148)
     if (chairWedges.size) {
-      // (found once for each structure, by any of its atoms)
-      const shown = new Map<number, Map<number, { display: BondDisplay; a1: number; a2: number }>>();
+      // (each structure once, by any of its atoms)
+      const byFrag = new Map<number, { atoms: Set<number>; want: Map<number, { display: BondDisplay; a1: number }> }>();
+      const home = new Map<number, number>();
       for (const [id, w] of chairWedges) {
         const bd = doc.bonds.get(id);
         if (!bd) continue;
-        if (!shown.has(bd.a1)) {
-          const f = doc.fragmentOf(bd.a1), got = drawnDepthWedges(doc, f);
-          for (const x of f) shown.set(x, got);
+        let key = home.get(bd.a1);
+        if (key === undefined) {
+          const f = doc.fragmentOf(bd.a1);
+          key = bd.a1;
+          for (const x of f) home.set(x, key);
+          byFrag.set(key, { atoms: f, want: new Map() });
         }
-        const got = shown.get(bd.a1)!.get(id), narrow = w.narrowFirst ? bd.a1 : bd.a2;
-        if (got && got.display === w.display && got.a1 === narrow) continue;
-        doc.updateBond(id, { display: w.display, ...(narrow === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
+        byFrag.get(key)!.want.set(id, { display: w.display, a1: w.narrowFirst ? bd.a1 : bd.a2 });
+      }
+      for (const { atoms, want } of byFrag.values()) {
+        // (a chair whose depths were dropped and that reads as its mirror image on the page gets
+        // the depths its wedges show, so the engine reads what the file shows; where that can't
+        // be done, the file's wedge is drawn; a damaged structure the reading fails on keeps
+        // every wedge)
+        let got: Map<number, { display: BondDisplay; a1: number; a2: number }>;
+        try {
+          got = drawnDepthWedges(doc, atoms);
+          if ([...want].some(([id, w]) => got.get(id)?.display !== w.display || got.get(id)?.a1 !== w.a1)) {
+            depthsFromWedges(doc, atoms, want);
+            got = drawnDepthWedges(doc, atoms);
+          }
+        } catch { got = new Map(); }
+        for (const [id, w] of want) {
+          const g = got.get(id), bd = doc.bonds.get(id)!;
+          if (g && g.display === w.display && g.a1 === w.a1) continue;
+          doc.updateBond(id, { display: w.display, ...(w.a1 === bd.a1 ? {} : { a1: bd.a2, a2: bd.a1 }) });
+        }
       }
     }
     attachRingFills(doc);
