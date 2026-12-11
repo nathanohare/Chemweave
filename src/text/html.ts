@@ -5,7 +5,7 @@
 
 import type { Justify, ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
-import { cssFamily } from '../render/css-string';
+import { cssFamily, safeColor } from '../render/css-string';
 import { allowedLink, ownCopy } from './own-copy';
 import { fitParas, formatNumber, lineGroups, listInfo, listMarkers, paraCount, splitParagraphs, type NumFormat } from './paragraphs';
 
@@ -69,9 +69,11 @@ function runSpan(r: TextRun, t: string, pos: rt.Part['pos'], opts: RunHtmlOpts):
   if (lines.length && style !== 'solid') css.push(`text-decoration-style:${style}`);
   // (Word's own HTML names a double underline so)
   if (r.underline && uStyle === 'double') css.push('text-underline:double');
-  if (r.underline && r.ucolor) css.push(`text-decoration-color:${r.ucolor}`);
-  if (r.color) css.push(`color:${r.color}`);
-  if (r.highlight) css.push(`background:${r.highlight}`);
+  // (a file's colors only when they are colors: one with a quote or ';' would end the style or add a rule; coordinators #808, from #742)
+  const ucolor = r.underline ? safeColor(r.ucolor) : null, color = safeColor(r.color), highlight = safeColor(r.highlight);
+  if (ucolor) css.push(`text-decoration-color:${ucolor}`);
+  if (color) css.push(`color:${color}`);
+  if (highlight) css.push(`background:${highlight}`);
   if (r.smallCaps) css.push('font-variant:small-caps');
   if (r.allCaps) css.push('text-transform:uppercase');
   if (r.spacing) css.push(`letter-spacing:${fmt(r.spacing)}pt`);
@@ -150,7 +152,7 @@ export function richToHtml(text: ClipText, opts: { justify?: Justify; defaultSiz
     const p = paras[i];
     const runs = lines[i];
     const paraHtml = (first: TextRun[]): string => [first, ...group.slice(1).map((k) => lines[k])].map(lineHtml).join('<br>');
-    const align = p.align ?? opts.justify ?? 'left';
+    const align = [p.align, opts.justify].find((a) => a === 'left' || a === 'center' || a === 'right' || a === 'justify') ?? 'left';
     const style = [`margin:0`, ...(align !== 'left' ? [`text-align:${align}`] : []),
       ...(p.spaceBefore ? [`margin-top:${fmt(p.spaceBefore)}pt`] : []), ...(p.spaceAfter ? [`margin-bottom:${fmt(p.spaceAfter)}pt`] : []),
       ...(p.indent ? [`margin-left:${fmt(p.indent)}pt`] : [])].join(';');

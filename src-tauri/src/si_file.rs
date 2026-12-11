@@ -369,6 +369,15 @@ fn project_of_working(working: &Path) -> Option<PathBuf> {
 /// the project to share. A hidden folder with a listed file in it that can't be read stops the
 /// save, so the file isn't replaced by one without it.
 fn files_of(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>) -> Result<Vec<(String, PathBuf)>, String> {
+    // (a portable copy's own data folder, when the copy sits in the project: its settings, library
+    // and the keys kept there, a Zotero key among them, are the app's, never the project's;
+    // coordinators #808, from #686)
+    let app_data = crate::portable::get().and_then(|p| p.folder.canonicalize().ok());
+    files_of_but(root, skip, hidden, app_data.as_deref())
+}
+
+/// files_of, leaving out the folder `app_data` (canonical) wherever it is in the project.
+fn files_of_but(root: &Path, skip: &[String], hidden: Option<&std::collections::HashSet<String>>, app_data: Option<&Path>) -> Result<Vec<(String, PathBuf)>, String> {
     let every = hidden.is_some_and(|h| h.contains("*"));
     let listed = |path: &str| hidden.is_some_and(|h| every || h.contains(path));
     // (the folders the listed files are in, worked out once: a save looks each hidden folder up in it)
@@ -396,6 +405,9 @@ fn files_of(root: &Path, skip: &[String], hidden: Option<&std::collections::Hash
             let hid = in_hidden || name.starts_with('.');
             // (links are not followed: a project's own files only)
             if kind.is_dir() {
+                if crate::portable::looks_like_data_folder(&e.path()) || app_data.is_some_and(|d| e.path().canonicalize().is_ok_and(|p| p == d)) {
+                    continue;
+                }
                 if !hid || under(&path) {
                     stack.push((e.path(), path, hid));
                 }
@@ -1181,7 +1193,30 @@ mod tests {
         pack(&p, &file, &[]).unwrap();
         let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
         let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
-        assert_eq!(names, vec!["Chemweave Data/settings.json", "project.json"]);
+        // (nor the rest of the data folder: the app's settings, never the project's; coordinators #808)
+        assert_eq!(names, vec!["project.json"]);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn never_packs_a_portable_copys_own_data_folder() {
+        // (its library keeps a Zotero link, key and all: coordinators #808, from #686)
+        let base = tmp("appdata");
+        let p = base.join("Example SI");
+        std::fs::create_dir_all(p.join("Chemweave Data/Kept/library")).unwrap();
+        std::fs::create_dir_all(p.join("notes/Chemweave Data")).unwrap();
+        std::fs::write(p.join("project.json"), "{}").unwrap();
+        std::fs::write(p.join("Chemweave Data/Kept/library/zotero.json"), r#"{"key":"secret"}"#).unwrap();
+        std::fs::write(p.join("notes/Chemweave Data/mine.txt"), "x").unwrap();
+        let data = p.join("Chemweave Data").canonicalize().unwrap();
+        let names: Vec<String> = files_of_but(&p, &[], None, Some(&data)).unwrap().into_iter().map(|(rel, _)| rel).collect();
+        // (a folder of the person's own with the same name, elsewhere, is part of the project)
+        assert_eq!(names, vec!["notes/Chemweave Data/mine.txt", "project.json"]);
+        // another portable copy's data folder (any copy's, by its shape), with the old name too
+        std::fs::create_dir_all(p.join("tools/Chem Illustrator Data/Kept/library")).unwrap();
+        std::fs::write(p.join("tools/Chem Illustrator Data/Kept/library/zotero.json"), r#"{"key":"secret"}"#).unwrap();
+        let names: Vec<String> = files_of_but(&p, &[], None, None).unwrap().into_iter().map(|(rel, _)| rel).collect();
+        assert_eq!(names, vec!["notes/Chemweave Data/mine.txt", "project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
