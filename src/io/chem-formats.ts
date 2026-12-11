@@ -1802,11 +1802,14 @@ export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['
 
 /**
  * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
- * and its text boxes read as chemistry, so a counterion typed as text (BF4−) is kept with the cation
- * and counted in the formula and analysis worked out from it.
+ * and the ions typed as text beside them, so a counterion (BF4−) is kept with the cation and counted
+ * in the formula and analysis worked out from it. Only ions: other text that reads as chemistry (a
+ * compound number "IV", the compound's own name "EtOH", a solvent "CDCl3") is a note, not part of
+ * the compound.
  */
 export function drawingMolfileToKeep(doc: Doc): string {
-  return molfileToKeep(doc, [...doc.atoms.keys()], allSpecies(doc));
+  const ions = allSpecies(doc).filter((sp) => sp.graph.atoms.reduce((q, a) => q + a.charge, 0) !== 0);
+  return molfileToKeep(doc, [...doc.atoms.keys()], ions);
 }
 
 /** What sceneToDoc says about the file it drew. */

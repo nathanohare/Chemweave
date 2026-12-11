@@ -53,6 +53,21 @@ describe('an SI structure keeps a counterion typed as text', () => {
     const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
     try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(10); } finally { rd.delete(); }
   });
+
+  it('leaves out text that is not an ion: a compound number or the compound\'s own name', async () => {
+    const m = await formats();
+    // ethanol, C2H6O, three heavy atoms (CRC Handbook, 97th ed.), with "IV" and "EtOH" typed under it
+    const d = new Doc();
+    d.edit('EtOH', () => {
+      const a = d.addAtom(0, 0), b = d.addAtom(L, 0), o = d.addAtom(2 * L, 0, 8);
+      d.addBond(a.id, b.id); d.addBond(b.id, o.id);
+      d.addCaption({ x: 0, y: 40, runs: textRuns('IV'), justify: 'left' });
+      d.addCaption({ x: 0, y: 60, runs: textRuns('EtOH'), justify: 'left' });
+    });
+    const mol = (m.drawingMolfileToKeep as (d: Doc) => string)(d);
+    const rd = RDKit.get_mol((m.engineMolfileOf as (mol: string, style: typeof ACS_1996) => string)(mol, ACS_1996));
+    try { expect(JSON.parse(rd.get_descriptors()).NumHeavyAtoms).toBe(3); } finally { rd.delete(); }
+  });
 });
 
 describe('a figure whose new picture can\'t be saved keeps its edited copy', () => {
@@ -91,6 +106,15 @@ describe('AutoSave waits while the Save Changes question is open', () => {
       expect(await (files.askSaveChanges as (n: string) => Promise<string>)('Example SI')).toBe('cancel');
     } finally { window.confirm = was; }
     expect(during).toBe(true);
+    expect(open()).toBe(false);
+  });
+
+  it('holds AutoSave off while the window\'s close asks tab after tab', async () => {
+    const files = await import('../src/io/files') as Record<string, unknown>;
+    const open = files.saveQuestionOpen as () => boolean;
+    const release = (files.holdSaveQuestion as () => () => void)();
+    expect(open()).toBe(true);
+    release(); release();
     expect(open()).toBe(false);
   });
 });

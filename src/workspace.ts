@@ -30,7 +30,7 @@ import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -1095,15 +1095,20 @@ export class Workspace {
   async closeAll(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
-    for (const t of [...this.tabs]) {
-      if (!t.dirty || t.windowOf) continue;
-      this.activate(t);
-      const answer = await askSaveChanges(t.name);
-      if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') discard.push(t);
-    }
-    for (const t of discard) this.hooks.si?.discarded(t);
+    // (AutoSave waits until every tab is answered: a Don't Save already given isn't undone by an
+    // AutoSave while a later tab's question or Save As dialog is open)
+    const release = holdSaveQuestion();
+    try {
+      for (const t of [...this.tabs]) {
+        if (!t.dirty || t.windowOf) continue;
+        this.activate(t);
+        const answer = await askSaveChanges(t.name);
+        if (answer === 'cancel') return false;
+        if (answer === 'save' && !(await this.save(t))) return false;
+        if (answer === 'discard') discard.push(t);
+      }
+      for (const t of discard) this.hooks.si?.discarded(t);
+    } finally { release(); }
     // a save still being written (AutoSave's, or one started just before) is finished before the
     // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
     await this.finishWrites();

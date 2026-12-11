@@ -188,17 +188,24 @@ fn project_of_working(working: &Path) -> Option<PathBuf> {
 /// The project folder's files, as paths from it ("/" between folders), sorted, leaving out
 /// the app's own hidden files (the .lock, files being written: app_file), Office's owner files
 /// (~$…), and the top folders named in `skip` (build/, Chemweave's own working files, always).
-/// Other hidden files and folders, such as a hand-made project's or another program's, are kept:
-/// `unpack` opened them, and the save writes over the file it came from.
-fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
+/// Other hidden files and folders are kept only with `hidden`: a working copy that `unpack` made
+/// from a project file has them from that file (a hand-made project's or another program's), and
+/// the save writes over the file it came from. A folder of the person's own leaves them all out,
+/// as a .git, .env or .venv there is no part of the project to share; and a hidden folder that
+/// can't be read is left out rather than stopping the save.
+fn files_of(root: &Path, skip: &[String], hidden: bool) -> Result<Vec<(String, PathBuf)>, String> {
     let mut out = Vec::new();
-    let mut stack = vec![(root.to_path_buf(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
-        let entries = std::fs::read_dir(&dir).map_err(|e| format!("Could not read the folder {}: {e}", dir.display()))?;
+    let mut stack = vec![(root.to_path_buf(), String::new(), false)];
+    while let Some((dir, rel, in_hidden)) = stack.pop() {
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(_) if in_hidden => continue,
+            Err(e) => return Err(format!("Could not read the folder {}: {e}", dir.display())),
+        };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
-            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
+            if app_file(&name) || (!hidden && name.starts_with('.')) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
                 continue;
             }
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
@@ -208,7 +215,7 @@ fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, Stri
             let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             // (links are not followed: a project's own files only)
             if kind.is_dir() {
-                stack.push((e.path(), path));
+                stack.push((e.path(), path, in_hidden || name.starts_with('.')));
             } else if kind.is_file() {
                 out.push((path, e.path()));
             }
@@ -220,19 +227,26 @@ fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, Stri
 
 /// Pack the project folder `root` into a zip at `file`: written beside it under a hidden name,
 /// then put in its place. Gives the file's size in bytes.
+/// Hidden files and folders are left out (see files_of); `pack_working` keeps them.
 pub(crate) fn pack(root: &Path, file: &Path, skip: &[String]) -> Result<u64, String> {
-    pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED)
+    pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, false)
+}
+
+/// `pack` for a working copy unpacked from a project file: its hidden files and folders, other
+/// than the app's own, are kept, so a save gives back all the file had.
+pub(crate) fn pack_working(root: &Path, file: &Path, skip: &[String]) -> Result<u64, String> {
+    pack_within(root, file, skip, MAX_ENTRIES, MAX_UNPACKED, true)
 }
 
 /// `pack`, refusing (before anything is written, so the old file stays as it was) a project with
 /// more than `max_entries` files or more than `max_bytes` in them: the limits `unpack` opens with,
 /// so a save never replaces a project file that opens with one that won't.
-fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64) -> Result<u64, String> {
+fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, max_bytes: u64, hidden: bool) -> Result<u64, String> {
     if !root.join(PROJECT_FILE).is_file() {
         return Err(format!("{} is not an SI project folder (it has no {PROJECT_FILE}).", root.display()));
     }
     // (never the file being written itself, when it is saved inside the folder it packs)
-    let files = leave_out(files_of(root, skip)?, file);
+    let files = leave_out(files_of(root, skip, hidden)?, file);
     let too_large = || format!("{} holds more than {} GB, too much to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), (max_bytes as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0, file.display());
     if files.len() > max_entries {
         return Err(format!("{} holds too many files ({}, more than {max_entries}) to be saved as a project file that can be opened again, so {} was left as it was.", root.display(), files.len(), file.display()));
@@ -462,7 +476,10 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
     let skip = skip.unwrap_or_default();
     let shown = file.clone();
     // (off the main thread: a large project takes a moment)
-    tauri::async_runtime::spawn_blocking(move || pack(Path::new(&root), Path::new(&file), &skip))
+    // (a working copy, inside the app's working folder, keeps the hidden files its project file had)
+    let working = working_root(&app).ok().and_then(|w| w.canonicalize().ok());
+    let inside = working.is_some_and(|w| Path::new(&root).canonicalize().is_ok_and(|r| r.starts_with(&w)));
+    tauri::async_runtime::spawn_blocking(move || if inside { pack_working(Path::new(&root), Path::new(&file), &skip) } else { pack(Path::new(&root), Path::new(&file), &skip) })
         .await
         .map_err(|e| format!("Could not save {shown}: {e}"))?
 }
@@ -731,10 +748,15 @@ mod tests {
         std::fs::write(p.join(".DS_Store"), "finder").unwrap();
         std::fs::write(p.join("project.json.12-3.saving"), "half").unwrap();
         let file = base.join("Example SI.chemsi");
+        pack_working(&p, &file, &[]).unwrap();
+        let names_in = |file: &Path| -> Vec<String> {
+            let mut zip = ZipArchive::new(std::fs::File::open(file).unwrap()).unwrap();
+            (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect()
+        };
+        assert_eq!(names_in(&file), vec![".notes/a.txt", ".settings", "project.json"]);
+        // (a folder of the person's own, saved as a file: no hidden files at all, as before)
         pack(&p, &file, &[]).unwrap();
-        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
-        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
-        assert_eq!(names, vec![".notes/a.txt", ".settings", "project.json"]);
+        assert_eq!(names_in(&file), vec!["project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -750,15 +772,15 @@ mod tests {
         std::fs::write(p.join("sections/b.md"), vec![b'b'; 40]).unwrap();
         let file = base.join("SI.chemsi");
         // 3 files, 82 bytes: at the limits it saves
-        pack_within(&p, &file, &[], 3, 82).unwrap();
+        pack_within(&p, &file, &[], 3, 82, false).unwrap();
         let before = std::fs::read(&file).unwrap();
         std::fs::write(p.join("sections/c.md"), b"c").unwrap();
-        let err = pack_within(&p, &file, &[], 3, 1 << 20).unwrap_err();
+        let err = pack_within(&p, &file, &[], 3, 1 << 20, false).unwrap_err();
         assert!(err.contains("too many files"), "{err}");
         assert_eq!(std::fs::read(&file).unwrap(), before);
         std::fs::remove_file(p.join("sections/c.md")).unwrap();
         std::fs::write(p.join("sections/b.md"), vec![b'b'; 41]).unwrap();
-        let err = pack_within(&p, &file, &[], 3, 82).unwrap_err();
+        let err = pack_within(&p, &file, &[], 3, 82, false).unwrap_err();
         assert!(err.contains("too much"), "{err}");
         assert_eq!(std::fs::read(&file).unwrap(), before);
         let left: Vec<_> = std::fs::read_dir(&base).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();

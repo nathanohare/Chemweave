@@ -373,20 +373,12 @@ export function canSaveInPlace(ref: FileRef): boolean {
   return ref.kind !== 'none';
 }
 
-/** How many Save Changes questions are open (the system's own dialog, which no dialog element shows). */
-let saveQuestions = 0;
-
-/**
- * A Save Changes question is open: AutoSave waits, or it would save the changes the person may
- * answer Don't Save for.
- */
-export function saveQuestionOpen(): boolean {
-  return saveQuestions > 0;
-}
+import { holdSaveQuestion } from './save-question';
+export { saveQuestionOpen, holdSaveQuestion } from './save-question';
 
 /** Before closing or replacing a drawing with unsaved changes: save them, throw them away, or stop. */
 export async function askSaveChanges(name: string): Promise<'save' | 'discard' | 'cancel'> {
-  saveQuestions++;
+  const release = holdSaveQuestion();
   try {
     if (desktop) {
       const { message } = await import('@tauri-apps/plugin-dialog');
@@ -399,7 +391,7 @@ export async function askSaveChanges(name: string): Promise<'save' | 'discard' |
     }
     return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
   } finally {
-    saveQuestions--;
+    release();
   }
 }
 
