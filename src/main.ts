@@ -6103,9 +6103,10 @@ const ws: Workspace = new Workspace(doc, {
   // write that one structure over the file
   beforeWrite: async (tab, ref, name, how) => {
     if (!drawingLent(tab)) return keeper.beforeWrite(tab, ref, name, how);
-    if (how !== 'autosaved') flash(`${tab.name} was not saved: finish the structure being drawn first (Done or Cancel), then save.`, 7000);
+    if (how !== 'autosaved') flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
     return 'stop';
   },
+  drawingLent: (tab) => drawingLent(tab),
   beforeSaveAs: (tab, name) => offerChemdrawToPictures(tab, name),
   saved: (tab, data, how, was) => { keeper.saved(tab, data, how, was); if (how !== 'autosaved') void noteFileCompounds(tab).catch(() => {}); },
   autoSaveFailed: (tab, msg) => keeper.autoSaveFailed(tab, msg),
@@ -9218,8 +9219,9 @@ const importHost: ImportHost = {
 /** File > Import > Import Structures from Picture: the selected picture, or one chosen from a file. */
 async function importPicture(): Promise<void> {
   finishTyping();
-  // (the tab the command was given in, before the picture is read or chosen: another can come forward meanwhile)
-  const from = ws.active;
+  // (the tab the command was given in, before the picture is read or chosen: another can come forward meanwhile;
+  // in a split screen the canvas beside a document when it was clicked last, as Insert's structures go there)
+  const from = focusTab();
   const sel = [...editor.sel.shapes].map((id) => doc.shapes.get(id)).filter((s): s is Shape => s?.kind === 'picture' && !!s.src);
   // (a cropped picture is read as it is shown: the part its crop hides is never read or sent)
   const pics: PictureFile[] = sel.length ? await selectedPictures(sel) : await pickPicture().then((p) => (p ? [p] : []));
@@ -9229,7 +9231,7 @@ async function importPicture(): Promise<void> {
 /** File > Import > Paste Picture as Structure: a picture on the clipboard (a screenshot, or copied from a paper). */
 async function importPastedPicture(): Promise<void> {
   finishTyping();
-  const from = ws.active;
+  const from = focusTab();
   let got: { bytes: Uint8Array; mime: string } | null = null;
   try {
     const p = nativeClipboard ? await readNativeClipboard() : await readWebClipboard();
@@ -9242,7 +9244,7 @@ async function importPastedPicture(): Promise<void> {
 /** File > Import > Import Structures from PDF: every drawing on the pages, read and offered on the review screen. */
 async function importPdf(): Promise<void> {
   finishTyping();
-  const from = ws.active;
+  const from = focusTab();
   if (!await canReadStructures(importHost)) return;
   const f = await openBytesDialog('PDF files', [], ['pdf']).catch(async (e) => { await showError(String(e)); return null; });
   if (!f) return;
@@ -9303,7 +9305,8 @@ function placeReadIn(from: Tab, place: ImportHost['place']): ImportHost['place']
   return (chosen) => {
     const gone = !ws.tabs.includes(from);
     if (gone) ws.newDrawing();
-    else ws.activate(from);
+    // (a canvas still live beside the document showing is placed into where it is; activating it would end the split)
+    else if (ws.docOf(from) !== doc) ws.activate(from);
     place(chosen);
     if (gone) flash(`${from.name} was closed while the structures were read, so they were placed in a new canvas. Check them against the pictures.`, 8000);
   };
@@ -10287,10 +10290,20 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   watch?.show();
   // cropped pictures cut down to the part shown, as Export Picture's SVG and EPS have them: under a clip the
   // cropped-away part would still be in the file for anyone to take out (one that can't be read is left out)
-  // (each picture read once, however many slides it is on)
+  // (each picture read once, however many slides it is on, and let go after its last cropped copy: a
+  // deck of different large photos never holds all their pixels at once)
   let missed = 0;
+  const uses = new Map<string, number>();
+  for (const p of pages) for (const it of p.items) if (it.kind === 'image' && it.crop && (it.crop.l > 0 || it.crop.t > 0 || it.crop.r > 0 || it.crop.b > 0)) uses.set(it.src, (uses.get(it.src) ?? 0) + 1);
   const read = new Map<string, ReturnType<typeof imagePixels>>();
-  const pixelsOnce = (src: string) => { let got = read.get(src); if (!got) read.set(src, got = imagePixels(src)); return got; };
+  const pixelsOnce = (src: string) => {
+    let got = read.get(src);
+    if (!got) got = imagePixels(src);
+    const left = (uses.get(src) ?? 1) - 1;
+    uses.set(src, left);
+    if (left > 0) read.set(src, got); else read.delete(src);
+    return got;
+  };
   try {
     for (const p of pages) {
       if (!p.items.some((it) => it.kind === 'image' && it.crop)) continue;
@@ -13044,6 +13057,16 @@ const JOURNAL_STYLES: Record<string, string> = {
 
 /** File > Check Figure for Journal: the figure showing, as it draws (a drawing, a design page or a slide). */
 /** The pane, loaded the first time it is used. */
+/** A number for each object Check Figure for Journal was run on, to tell what a check was of. */
+const whoIds = new WeakMap<object, number>();
+let whoCount = 0;
+function whoId(o: object): number {
+  const had = whoIds.get(o);
+  if (had !== undefined) return had;
+  whoIds.set(o, ++whoCount);
+  return whoCount;
+}
+
 const preflightPane = madeLater(async (): Promise<PreflightPane> => {
   const [m, { preflight }, { enlargeText, thickenLines, useArial, fixUntilDone }] = await Promise.all([import('./ui/preflight-pane'), import('./preflight'), import('./preflight-fix')]);
   const pane: PreflightPane = new m.PreflightPane({
@@ -13099,8 +13122,14 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       else if (issue.fix !== 'fit') flash('This is in a picture, chart or table: change it there.');
       return done;
     },
-    // (a slide is its own figure; otherwise the tab whose drawing is showing: one Doc holds whichever tab is in front)
-    whose: () => (sheetActive() || docActive() ? null : deckNow()?.current ?? (cellEdit ? cellEdit : focusTab())),
+    // (a slide is its own figure, and a canvas slide's picked keyframe its own too; otherwise the tab whose drawing
+    // is showing: one Doc holds whichever tab is in front)
+    whose: () => {
+      if (sheetActive() || docActive()) return null;
+      const deck = deckNow();
+      if (deck?.current) return `${whoId(deck.current)}:${deck.current.canvas ? canvasKeys.picked(deck) : 0}`;
+      return whoId(cellEdit ? cellEdit : focusTab());
+    },
     styleFor: (id) => (JOURNAL_STYLES[id] && presetNamed(JOURNAL_STYLES[id]) ? JOURNAL_STYLES[id] : undefined),
     useStyle: (name) => {
       const next = presetNamed(name)?.style;
@@ -13112,6 +13141,8 @@ const preflightPane = madeLater(async (): Promise<PreflightPane> => {
       flash(`Structures are now drawn in ${next.name}.`, 4000);
     },
     exportFor: (r) => {
+      // (the structure being drawn for a cell or figure is what was checked: finishing it first would export the document instead)
+      if (cellEdit) { flash('Finish the structure being drawn first (Apply or Cancel), then export it with the document.', 6000); return; }
       finishTab();
       const name = r.journal.name.replace(/ \(.*/, '');
       // (the slide checked, hidden or not)
@@ -16703,8 +16734,10 @@ async function importSettingsFile(say: (text: string) => void = flash): Promise<
   storeSettings();
   // (a Settings page open, the General page's Import Settings among them, starts again from what was imported: its
   // Discard would otherwise put the old settings back. The page is new, so the message goes to the status bar)
-  const rebuilt = settingsWindow.reloadPage();
-  (rebuilt ? flash : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
+  // (a file of shortcuts only rebuilds only the Keyboard Shortcuts page, so what is typed on another page is kept;
+  // with the Settings window open the message goes in it, as the status bar is under the window)
+  const rebuilt = settingsWindow.reloadPage(read.only === 'hotkeys' ? ['hotkeys'] : undefined);
+  (rebuilt ? (m: string) => { if (modalWindowOpen()) sayInTopWindow(m); else flash(m); } : say)(read.only === 'hotkeys' ? `Using the keys from ${got.name}.` : `Now using the settings from ${got.name}: shortcuts, toolboxes, preferences, templates, abbreviations, styles and palettes. Recent files are unchanged.`);
 }
 
 /** The key for a menu command as things are now (in Slides mode PowerPoint's keys come first, in sheets Excel's). */
@@ -20970,10 +21003,13 @@ let welcomeWatch: (() => void) | null = null;
 let welcomeAside: (() => void) | null = null;
 // any window opening (a command's window, Settings, a tool window) puts the card away rather than
 // leaving it under the window; the desktop app shows it again at the next start, as it wasn't closed
-onWindowOpen(() => welcomeAside?.());
+/** The window opened last (a modal window, tool window or floating box): the welcome card or Start view isn't put up under it. */
+let lastWindow: HTMLElement | null = null;
+onWindowOpen((w) => { lastWindow = w; welcomeAside?.(); });
+const windowShowing = (): boolean => !!lastWindow && lastWindow.isConnected && !lastWindow.hidden && (!(lastWindow instanceof HTMLDialogElement) || lastWindow.open);
 /** Show the start view (after the welcome card has been seen): new tabs, recent files. It goes when anything is picked or drawn. */
 function showStartView(): void {
-  if (!startView || doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;
+  if (!startView || windowShowing() || doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;
   const card = $('#start-view');
   // the New buttons carry the tabs' mode icons
   for (const b of card.querySelectorAll<HTMLElement>('.sv-new [data-mode]')) {
@@ -21030,6 +21066,8 @@ function showWelcome(): void {
   if (web ? welcomeOff : welcomed) { showStartView(); return; }
   // the Periodic Table, opened before this ran, skips only the welcome card, not the Start view
   if (periodicTableInvoked) return;
+  // (a window opened in the moment before this ran: the card is not put up under it)
+  if (windowShowing()) return;
   if (doc.atoms.size || doc.captions.size || doc.shapes.size || doc.arrows.size || deckNow() || ws.active.mode !== 'drawing' || ws.tabs.length > 1) return;
   const never = welcomeCard.querySelector<HTMLInputElement>('.welcome-never input')!;
   welcomeCard.querySelector<HTMLElement>('.welcome-never')!.hidden = !web;

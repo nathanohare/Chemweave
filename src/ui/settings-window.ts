@@ -131,10 +131,12 @@ export class SettingsWindow {
   /**
    * Settings were changed from outside the page showing (Import Settings): the page is built again
    * from them, so they are what it starts from, and Discard or closing doesn't put the old ones back.
-   * True when a page was showing.
+   * True when a page was showing. `pages`: only these pages are built again (settings that touch no
+   * other page, as a file of shortcuts only), so what is typed on another page is kept.
    */
-  reloadPage(): boolean {
+  reloadPage(pages?: readonly string[]): boolean {
     if (!this.d?.open || !this.current) return false;
+    if (pages && !pages.includes(this.page)) return true;
     this.show(this.page);
     return true;
   }

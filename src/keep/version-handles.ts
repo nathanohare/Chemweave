@@ -49,7 +49,7 @@ function idbStore(): HandleStore | null {
 
 let shared: HandleStore | null | undefined;
 /** Keys found, or being found, for handles this session (the same handle object asks once, even when asked twice at once). */
-const known = new WeakMap<object, Promise<string>>();
+const known = new WeakMap<object, Promise<string | null>>();
 /** One lookup at a time: two files of the same name saved together would otherwise both take the plain key. */
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -57,29 +57,38 @@ let queue: Promise<unknown> = Promise.resolve();
  * The key a browser file's versions are filed under. The first file of a name keeps the plain
  * `browser:<name>` key the app used before (so the versions kept until now stay with it); another
  * file of that name gets `browser:<id>:<name>`. Where the page can't keep handles, or the browser
- * can't tell two handles apart, the name alone, as before.
+ * can't tell two handles apart, the name alone, as before. `look`: only looked up, for Version
+ * History (a file only looked at claims no key: the plain one stays for the file that saves first);
+ * null then when another file of the name has the plain key.
  */
-export function browserVersionKey(handle: FileHandle, name: string, store: HandleStore | null = (shared ??= idbStore())): Promise<string> {
+export function browserVersionKey(handle: FileHandle, name: string, store: HandleStore | null = (shared ??= idbStore()), look = false): Promise<string | null> {
   const plain = `browser:${handle.name || name}`;
   const h = handle as Handle;
   if (!store || !h.isSameEntry) return Promise.resolve(plain);
   const got = known.get(handle);
   if (got) return got;
-  const find = queue.then(async () => {
+  const run = async (): Promise<string | null> => {
     const all = await store.all();
     const named = all.filter((e) => e.handle?.name === h.name);
     for (const e of named) {
       if (await h.isSameEntry!(e.handle).catch(() => false)) return e.key;
     }
-    const key = named.some((e) => e.key === plain) ? `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}` : plain;
+    const taken = named.some((e) => e.key === plain);
+    if (look) return taken ? null : plain;
+    const key = taken ? `browser:${Math.random().toString(36).slice(2, 10)}:${h.name || name}` : plain;
     await store.put(key, handle);
     return key;
-  }).catch(() => {
+  };
+  // (one at a time in this page, and across the app's other windows where the browser has Web Locks: the
+  // lookup and the put are one step, so two windows saving files of one name never both take the plain key)
+  const locks = (globalThis.navigator as { locks?: { request<T>(name: string, f: () => Promise<T>): Promise<T> } } | undefined)?.locks;
+  const find = queue.then(() => (locks ? locks.request('chemweave-version-keys', run) : run())).catch(() => {
     // (storage refused: as before, by name, and asked again next time)
     known.delete(handle);
     return plain;
   });
   queue = find;
-  known.set(handle, find);
+  // (a key only looked up is not kept: the file's first save still claims one)
+  if (!look) known.set(handle, find as Promise<string>);
   return find;
 }

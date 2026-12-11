@@ -142,6 +142,11 @@ export interface WorkspaceHooks {
    * stop when the file has been changed elsewhere since it was opened ('save-as' asks for another place).
    */
   beforeWrite?(tab: Tab, ref: FileRef, name: string, how: SaveHow): Promise<'go' | 'stop' | 'save-as'>;
+  /**
+   * The app's drawing area holds a structure drawn for a cell, a figure or a window, not this tab's
+   * drawing: checked again just before the drawing is read for a save (beforeWrite may wait meanwhile).
+   */
+  drawingLent?(tab: Tab): boolean;
   /** The write that beforeWrite answered 'go' to has ended, written or not (after saved or autoSaveFailed). */
   written?(tab: Tab): void;
   /** Save As has a file name (`name`): anything to ask about saving under it, before it is written. */
@@ -1317,6 +1322,12 @@ export class Workspace {
         this.countChanges(tab);
         keepOnPage(this.docOf(tab));
         if (this.isLive(tab)) tab.seen = this.host.version;
+      }
+      // (a structure drawn in the drawing area while beforeWrite waited, as on a question about the file:
+      // the area holds that structure now, never written over the file)
+      if (drawing && this.hooks.drawingLent?.(tab)) {
+        if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
+        return false;
       }
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);

@@ -41,7 +41,7 @@ describe('Import Settings with the Settings window open', () => {
     const src = readFileSync('src/main.ts', 'utf8');
     const at = src.indexOf('async function importSettingsFile(');
     const body = src.slice(at, src.indexOf('\n}\n', at));
-    expect(body.indexOf('settingsWindow.reloadPage()')).toBeGreaterThan(body.indexOf('applySettings(read.settings)'));
+    expect(body.indexOf('settingsWindow.reloadPage(')).toBeGreaterThan(body.indexOf('applySettings(read.settings)'));
   });
 });
 
@@ -55,13 +55,16 @@ describe('Import Structures from Picture', () => {
     for (const head of ['async function importPicture(', 'async function importPastedPicture(', 'async function importPdf(']) {
       const at2 = src.indexOf(head);
       const b = src.slice(at2, src.indexOf('\n}\n', at2));
-      expect(b.indexOf('const from = ws.active;'), head).toBeGreaterThan(0);
-      expect(b.indexOf('const from = ws.active;'), head).toBeLessThan(b.indexOf('await '));
+      // (the focused tab: in a split screen, the canvas beside a document when it was clicked last)
+      expect(b.indexOf('const from = focusTab();'), head).toBeGreaterThan(0);
+      expect(b.indexOf('const from = focusTab();'), head).toBeLessThan(b.indexOf('await '));
     }
     expect(body).toMatch(/ws\.hold\(from\)/);
     expect(body).toMatch(/place: placeReadIn\(from, importHost\.place\)/);
     const helper = src.slice(src.indexOf('function placeReadIn('), src.indexOf('\n}\n', src.indexOf('function placeReadIn(')));
     expect(helper).toMatch(/ws\.activate\(from\)/);
+    // (a canvas still live beside the document is placed into as it is, the split kept)
+    expect(helper).toMatch(/else if \(ws\.docOf\(from\) !== doc\) ws\.activate\(from\)/);
   });
 });
 
@@ -85,7 +88,7 @@ describe('The welcome card and windows', () => {
 
   it('main.ts puts the card away on any window, and no window clicks its Close button (which counts it as seen)', () => {
     const src = readFileSync('src/main.ts', 'utf8');
-    expect(src).toMatch(/onWindowOpen\(\(\) => welcomeAside\?\.\(\)\)/);
+    expect(src).toMatch(/onWindowOpen\(\(w\) => \{ lastWindow = w; welcomeAside\?\.\(\); \}\)/);
     expect(src).not.toMatch(/\$\('#welcome-close'\)\.click\(\)/);
     for (const f of ['src/ui/arrange-dialog.ts', 'src/ui/periodic-table.ts']) expect(readFileSync(f, 'utf8')).not.toMatch(/welcome-close/);
     // the Start view, shown in the card's place once it has been seen, is put away too

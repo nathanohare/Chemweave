@@ -19,6 +19,19 @@ describe('chemweave info', () => {
     expect(s.charge).toBe(0);
     expect(s.mw).toBeCloseTo(160.95, 1);
   });
+
+  it('counts a grouped counterion once, with the charged structure only', async () => {
+    // the same salt, with a methane drawn in the same group: CH4 stays CH4 (PubChem CID 297)
+    const doc = new Doc();
+    doc.edit('draw', () => {
+      doc.addAtom(20, 100, 6, { grp: 1 });
+      const n = doc.addAtom(100, 100, 7, { charge: 1, grp: 1 });
+      for (const [dx, dy] of [[14, 0], [-14, 0], [0, 14], [0, -14]]) doc.addBond(n.id, doc.addAtom(100 + dx, 100 + dy, 6, { grp: 1 }).id);
+      doc.addCaption({ x: 140, y: 100, runs: textRuns('BF4−'), justify: 'left', grp: 1 });
+    });
+    const got = (await structures(doc)).map((s) => s.formula).sort();
+    expect(got).toEqual(['C4H12BF4N', 'CH4']);
+  });
 });
 
 describe('chemweave convert to SVG', () => {

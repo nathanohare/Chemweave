@@ -43,4 +43,15 @@ describe('Reload and Discard Mine', () => {
     expect(await keeper.reload(tab)).toBe(true);
     expect(opened).toHaveLength(1);
   });
+
+  it('a Reload and Discard Mine cut short offers the choices again at the next look at the file', async () => {
+    const { tab, state, keeper } = setUp();
+    const k = keeper as unknown as { changedOnDisk(t: Tab, d: { modified: number; size: number }): Promise<void>; told: Map<number, string> };
+    await k.changedOnDisk(tab, { modified: 5, size: 20 });
+    expect(k.told.get(1)).toBe('5:20');
+    disk.onRead = () => { state.token++; };
+    const button = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Reload and Discard Mine')!;
+    button.click();
+    await vi.waitFor(() => expect(k.told.has(1)).toBe(false));
+  });
 });

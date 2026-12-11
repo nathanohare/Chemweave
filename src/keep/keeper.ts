@@ -53,10 +53,11 @@ export function versionStamp(at: number): string {
   return `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}.${two(d.getMinutes())}`;
 }
 
-async function versionKey(ref: FileRef, name: string): Promise<string | null> {
+async function versionKey(ref: FileRef, name: string, look = false): Promise<string | null> {
   if (ref.kind === 'path') return ref.path;
-  // (a browser file by a key of its own, not its name alone: two files of one name in different folders have one each)
-  if (ref.kind === 'handle') return browserVersionKey(ref.handle, name);
+  // (a browser file by a key of its own, not its name alone: two files of one name in different folders have one each;
+  // `look`, for Version History, claims none)
+  if (ref.kind === 'handle') return browserVersionKey(ref.handle, name, undefined, look);
   return null;
 }
 
@@ -284,10 +285,11 @@ export class Keeper {
     const ws = this.ws, host = this.host;
     // (whether its drawing is lent out, and what it holds, are read when its turn comes to be
     // copied: the copies wait for others being made first, and a structure may be drawn meanwhile)
+    // (its name, file and how the file is written are read together, when its turn comes, as its token is:
+    // a Save As meanwhile changes them all, never the format alone beside the old name)
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
-      id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp,
+      id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
-      // (read when its turn comes, as its token is: Save As can change them meanwhile)
       get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
     }));
     return this.recovery.copy(tabs);
@@ -550,7 +552,9 @@ export class Keeper {
         void this.changedOnDisk(t, disk);
         return;
       }
-      void this.reload(t);
+      // (a reload cut short, the tab edited while the file was read: the notice comes back at the next
+      // look at the file, as AutoSave stays paused, so Reload, Keep My Version and Open Their Version are offered again)
+      void this.reload(t).then((ok) => { if (!ok && this.ws.tabs.includes(t) && this.told.get(t.id) === mark) this.told.delete(t.id); });
     };
     notice(`disk-${t.id}`, `${t.name} changed on disk`,
       `It was changed ${when(disk.modified)} outside Chemweave: by another program, someone else in a shared folder, or OneDrive bringing in changes.` +
@@ -846,13 +850,16 @@ export class Keeper {
 
   /** File > Versions and Recovery > Version History…: the kept versions of the tab's file. */
   async historyCommand(tab: Tab): Promise<void> {
-    const key = await versionKey(tab.ref, tab.name);
+    // (only looked up: a browser file just looked at claims no key, so the versions kept under its name before
+    // stay with the file that saves first; one with no key of its own yet has no versions listed)
+    const found = await versionKey(tab.ref, tab.name, true);
+    const key = found ?? (tab.ref.kind === 'handle' ? '' : null);
     const p = this.prefs;
-    if (!key) {
+    if (key === null) {
       await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
       return;
     }
-    const list = await this.versions.list(key).catch(() => [] as Version[]);
+    const list = key ? await this.versions.list(key).catch(() => [] as Version[]) : [];
     const place = tab.ref.kind === 'path' ? tab.ref.path : tab.name;
     const note = p.versionsKeep
       ? `Up to ${p.versionsKeep} versions are kept${p.versionsDays ? `, for ${p.versionsDays} days` : ''} (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).`

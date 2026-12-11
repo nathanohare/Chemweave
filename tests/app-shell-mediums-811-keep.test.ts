@@ -74,4 +74,20 @@ describe('Recover Unsaved Work ▸ Reopen', () => {
     expect(back.tabs[0].v3000).toBeUndefined();
     expect(parseSession(JSON.stringify({ session: 's', beat: 1, tabs: [{ id: 1, name: 'a', file: 'f', v3000: 'yes' }] }))!.tabs[0].v3000).toBeUndefined();
   });
+
+  it('a recovery copy records the name and file of a Save As made while it waited with the format flags of that Save As', async () => {
+    const tab = { id: 4, name: 'A.json', ref: { kind: 'path', path: '/w/A.json' }, stamp: null, dirty: true, mode: 'drawing', ketJson: true } as unknown as Tab;
+    const ws = {
+      tabs: [tab], fileTabs: [tab], token: () => 1,
+      // (Save As to a ChemDoodle JSON file while the copy is made)
+      copyOf: async () => { Object.assign(tab, { name: 'B.json', ref: { kind: 'path', path: '/w/B.json' }, ketJson: undefined }); return { name: 'B.cdxml', data: enc('<CDXML/>') }; },
+    } as unknown as Workspace;
+    const keeper = new Keeper({ ws, prefs: () => ({ ...DEFAULT_KEEP, recoveryMinutes: 0 }), setPrefs: () => {}, flash: () => {}, refresh: () => {} }, memoryStore());
+    await keeper.copyNow();
+    const rec = (keeper as unknown as { recovery: { tabs: Map<number, { name: string; path: string | null; ketJson?: boolean }> } }).recovery;
+    const got = rec.tabs.get(4)!;
+    expect(got.name).toBe('B.json');
+    expect(got.path).toBe('/w/B.json');
+    expect(got.ketJson).toBeUndefined();
+  });
 });

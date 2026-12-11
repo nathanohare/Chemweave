@@ -14,17 +14,16 @@ describe('SI recovery at start', () => {
     expect(recoveryAction({ working: '/w/1', modified: 0, mine: false, root: '/w/1/Example SI' }, { ...src!, unsaved: false }, new Set())).toBe('discard');
   });
 
-  it('one with no project folder and such a note is still deleted once it is old, as one with no note is', async () => {
+  it('one with no project folder and such a note is kept however old: the note may hold the only copy of changes', async () => {
     const files = new SiFiles(async <T,>(cmd: string): Promise<T> => {
       if (cmd === 'read_text_file') return '{"title": "Example SI"}' as T;
       throw new Error(cmd);
     });
     const src = await files.source('/w/2');
-    const now = Date.UTC(2026, 0, 31), old = Date.UTC(2026, 0, 1), recent = Date.UTC(2026, 0, 30);
-    expect(recoveryAction({ working: '/w/2', modified: old, mine: false, root: '' }, src, new Set(), now)).toBe('discard');
-    expect(recoveryAction({ working: '/w/2', modified: recent, mine: false, root: '' }, src, new Set(), now)).toBe('skip');
-    // (a note that says changes are unsaved keeps it, however old)
-    expect(recoveryAction({ working: '/w/2', modified: old, mine: false, root: '' }, { ...src!, unstated: undefined }, new Set(), now)).toBe('skip');
+    const now = Date.UTC(2026, 0, 31), old = Date.UTC(2026, 0, 1);
+    expect(recoveryAction({ working: '/w/2', modified: old, mine: false, root: '' }, src, new Set(), now)).toBe('skip');
+    // (one with no note at all is still deleted once it is old)
+    expect(recoveryAction({ working: '/w/2', modified: old, mine: false, root: '' }, null, new Set(), now)).toBe('discard');
   });
 });
 
@@ -45,6 +44,19 @@ describe('Cropped pictures in exported files', () => {
     expect(b.indexOf('cropPicturesForSvg(')).toBeLessThan(b.indexOf('writePdf('));
     // (inside the try: a picture too big to cut gives a message, not a progress window left open)
     expect(b.lastIndexOf('try {', b.indexOf('cropPicturesForSvg('))).toBeGreaterThan(b.indexOf('watch?.show()'));
+    // (a picture's pixels are let go after its last cropped copy, not all held until the file is written)
+    expect(b).toMatch(/if \(left > 0\) read\.set\(src, got\); else read\.delete\(src\);/);
+  });
+  it('keeps a cropped picture at its own resolution, above 300 dpi', async () => {
+    const { cropPicturesForSvg } = await import('../src/render/svg');
+    // a 1 x 1 inch picture (72 pt) of 600 x 600 pixels, its left half cropped: 300 pixels wide shown in 36 pt
+    const w = 600, rgba = new Uint8Array(w * w * 4).fill(255);
+    const it = { kind: 'image', x: 0, y: 0, w: 36, h: 72, src: 'data:x', crop: { l: 0.5, t: 0, r: 0, b: 0 } } as never;
+    const cut = await cropPicturesForSvg([it], async () => ({ w, h: w, rgba }));
+    const png = atob((cut.items[0] as { src: string }).src.split(',')[1]);
+    // (the PNG's width, bytes 16 to 19 of its header)
+    const width = (png.charCodeAt(16) << 24) | (png.charCodeAt(17) << 16) | (png.charCodeAt(18) << 8) | png.charCodeAt(19);
+    expect(width).toBe(300);
   });
 });
 

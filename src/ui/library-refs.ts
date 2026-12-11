@@ -274,7 +274,9 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
       const changes = await fetchZotero(link, host.get);
       // brought into the library as it is now: edits made while Zotero was being read stay
       let r!: ZoteroSync;
-      lib.change((now) => { r = applyZotero(now, changes, link); return r.lib; });
+      // (a library other than the one synced last, or the first: collections saved before libraries were recorded aren't taken for its)
+      const newLibrary = !had || had.library !== library;
+      lib.change((now) => { r = applyZotero(now, changes, link, Date.now(), newLibrary); return r.lib; });
       // the library is saved before Zotero's version is moved on: should saving fail (or the app stop
       // first), the next sync brings the same changes again rather than skipping them
       await lib.saveNow();
