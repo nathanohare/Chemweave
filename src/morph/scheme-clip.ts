@@ -9,7 +9,7 @@
 // gained one π bond, and only the new line is marked as forming. A whole bond is marked only when
 // the bond itself (its σ bond) goes or comes.
 
-import { Doc } from '../model';
+import { Doc, type Shape } from '../model';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
@@ -128,7 +128,11 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       // its label, so without the sign it would show none.)
       const pinned = (p: NonNullable<typeof s.pin>) => (p.on === 'atom' ? atoms.has(p.ref[0]) : p.ref.length >= 2 && atoms.has(p.ref[0]) && atoms.has(p.ref[1]));
       const sign = s.kind === 'symbol' && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
-      if (fill || line || sign) out.addShape(structuredClone(s));
+      // chemistry brackets and orbitals (their lobes and spheres) round or on the structures, as the
+      // slide's picture of the scheme keeps them (coordinators #796, from #902)
+      const box2 = (sh: Shape) => inside(sh.x1, sh.y1) && inside(sh.x2, sh.y2);
+      const chem = (s.kind === 'bracket' || !!s.orb) && (s.pin ? pinned(s.pin) : box2(s));
+      if (fill || line || sign || chem) out.addShape(structuredClone(s));
     }
   });
   return out;

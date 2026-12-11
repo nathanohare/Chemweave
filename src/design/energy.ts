@@ -1196,7 +1196,11 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       frags.push({ atoms, first: a, sig: drawnSig(placed), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
-    for (const q of [...(old.energy?.paths ?? []), ...d.paths].flatMap((p) => p.points)) {
+    // Each species drawn on the diagram took one structure: the old diagram's species (the new
+    // settings' for a diagram that kept none), each matched to one structure only, the first in the
+    // frame (the one drawn with the diagram; a copy put on by hand was added later), so a copy of a
+    // species put on the diagram by hand stays (coordinators #796, from #339).
+    for (const q of (old.energy?.paths ?? d.paths).flatMap((p) => p.points)) {
       if (!q.drawn?.atoms.length) continue;
       const pieces = drawnPieces(q.drawn).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
       const [lead, ...rest] = pieces;
@@ -1210,7 +1214,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           if (!hit) break;
           found.push(hit);
         }
-        if (found.length === pieces.length) for (const g of found) drawnFor.add(g.first);
+        if (found.length === pieces.length) {
+          for (const g of found) drawnFor.add(g.first);
+          break;
+        }
       }
     }
     for (const g of frags) {

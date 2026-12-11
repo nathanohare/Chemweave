@@ -281,7 +281,17 @@ export function rolesOf(r: Arrow, items: Item[], bond: number): StepRoles {
     const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])].map((ref) => find(ref) ?? ref));
     const added = (refs: string[]) => refs.filter((ref) => !known.has(find(ref) ?? ref));
     const up = added(now.above), down = added(now.below);
-    return up.length || down.length ? { ...out, above: [...out.above, ...up], below: [...out.below, ...down] } : out;
+    // and a starting material or product drawn in line since (a second reactant, "+ B", added to a
+    // step opened from a file; coordinators #796, from #424), with the + signs between them
+    const more = added(now.reactants), after = added(now.products);
+    if (!up.length && !down.length && !more.length && !after.length) return out;
+    const plus = more.length || after.length ? added(now.plusses ?? []) : [];
+    return {
+      ...out,
+      reactants: [...out.reactants, ...more], products: [...out.products, ...after],
+      above: [...out.above, ...up], below: [...out.below, ...down],
+      ...(plus.length ? { plusses: [...(out.plusses ?? []), ...plus] } : {}),
+    };
   }
   const known = new Set([...out.reactants, ...out.products, ...out.above, ...out.below, ...(out.plusses ?? []), ...(out.inside ?? [])]);
   const added = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));

@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+//
+// Canvas mediums, coordinators batch #796 (picked up from [B]). Element symbols are IUPAC's
+// (IUPAC Periodic Table of the Elements, 2022): Li 3, Ge 32, Al 13, Fe 26, Pd 46, Te 52.
+// Bromomethane is CH3Br (C–Br), as in the energy-diagram tests (IUPAC 2013, P-61.3).
+
+import { describe, expect, it } from 'vitest';
+import { Doc, type Arrow, type Contents, type Shape } from '../src/model';
+import { applyArrange, planArrange, type Scope } from '../src/chem/scheme-arrange';
+import { interpretArrow, itemFinder, plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
+import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
+import { elementSymbol } from '../src/chem/newman';
+import { orbitalParts, putOrbital, redrawOrbital } from '../src/chem/orbitals';
+import { Editor } from '../src/editor/editor';
+import { Renderer, withMeasure } from '../src/render/renderer';
+import { planOf } from '../src/morph/clip';
+import { schemeCopy } from '../src/morph/scheme-clip';
+import { arialWidth } from '../src/text-metrics';
+
+const arial = (fn: () => void) => () => withMeasure((t, s) => arialWidth(t, s), fn);
+
+const energy = (paths: EnergyData['paths']): EnergyData => ({ ...ENERGY_DEFAULTS, quantity: 'ΔG', unit: 'kcal/mol', w: 240, h: 160, paths });
+const bromomethane = (dx = 0): Contents => {
+  const t = new Doc();
+  t.edit('d', () => { const c = t.addAtom(dx, 0, 6), br = t.addAtom(dx + 26, 0, 35); t.addBond(c.id, br.id, 1); });
+  return t.contents();
+};
+
+describe('a Newman projection names every element (#796, from #523)', () => {
+  it('prints Li, Ge, Al, Fe, Pd and Te, not *', () => {
+    expect([3, 32, 13, 26, 46, 52].map(elementSymbol)).toEqual(['Li', 'Ge', 'Al', 'Fe', 'Pd', 'Te']);
+  });
+});
+
+describe('a copy of a species put on an energy diagram by hand stays through a redraw (#796, from #339)', () => {
+  it('keeps the hand-placed copy and draws the species once', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    const d = energy([{ name: '', color: '#000000', points: [{ label: 'SM', g: 0, drawn: bromomethane() }, { label: 'TS', g: 20 }, { label: 'P', g: -5 }] }]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    expect(doc.atoms.size).toBe(2);
+    // the same structure, the same shape, put on the diagram by hand
+    const copy = doc.edit('copy', () => { const c = doc.addAtom(400, 400, 6), br = doc.addAtom(426, 400, 35); doc.addBond(c.id, br.id, 1); return [c.id, br.id]; });
+    doc.edit('in', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [...f.atoms, copy[0]] } }); });
+    doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+    expect(copy.every((id) => doc.atoms.has(id))).toBe(true);
+    expect(doc.atoms.size).toBe(4);
+  });
+});
+
+describe('orbitals grouped together are changed one at a time (#796, from #523)', () => {
+  it('redraws only the p orbital changed, leaving the other in the group', () => {
+    const doc = new Doc();
+    const [a, b] = doc.edit('draw', () => [putOrbital(doc, { kind: 'p', look: 'shaded' } as never, { x: 0, y: 0 }), putOrbital(doc, { kind: 'p', look: 'shaded' } as never, { x: 60, y: 0 })]);
+    // Group puts both in one group
+    doc.edit('Group', () => { for (const id of [...a, ...b]) doc.updateShape(id, { grp: 99 }); });
+    const parts = orbitalParts(doc, a[0]);
+    expect(parts.map((s: Shape) => s.id).sort()).toEqual([...a].sort());
+    doc.edit('Change', () => redrawOrbital(doc, parts, { kind: 'p', look: 'shaded', flip: true } as never));
+    expect(b.every((id) => doc.shapes.has(id))).toBe(true);
+  });
+});
+
+function editorOn(doc: Doc): Editor {
+  document.body.innerHTML = '';
+  const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
+  host.append(scene, overlay);
+  document.body.append(host);
+  return new Editor(doc, new Renderer(scene, overlay), host);
+}
+const only = (id: number) => ({ atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set([id]) });
+
+describe('Delete takes a compound object whole (#796, from #350)', () => {
+  const build = (compound: boolean) => {
+    const doc = new Doc();
+    const ids = doc.edit('b', () => {
+      const cap = doc.addCaption({ x: 10, y: 10, runs: [{ text: 'TS' }] } as never).id;
+      const atom = doc.addAtom(30, 30, 6).id;
+      const frame = { atoms: [atom], captions: [cap], arrows: [], shapes: [], padX: 4, padY: 4, fit: true };
+      const id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, frame, ...(compound ? { energy: energy([]) } : {}) } as never).id;
+      return { cap, atom, id };
+    });
+    const ed = editorOn(doc);
+    ed.sel = only(ids.id);
+    ed.deleteSelection();
+    return { doc, ...ids };
+  };
+  it('an energy diagram selected by its frame goes with its captions and structures, in one undo step', () => {
+    const { doc, cap, atom, id } = build(true);
+    expect(doc.shapes.has(id) || doc.captions.has(cap) || doc.atoms.has(atom)).toBe(false);
+    doc.undo();
+    expect(doc.shapes.has(id) && doc.captions.has(cap) && doc.atoms.has(atom)).toBe(true);
+  });
+  it('a plain frame drawn with Frame goes alone, as before', () => {
+    const { doc, cap, atom, id } = build(false);
+    expect(doc.shapes.has(id)).toBe(false);
+    expect(doc.captions.has(cap) && doc.atoms.has(atom)).toBe(true);
+  });
+});
+
+describe('Whole Scheme copies chemistry brackets and orbitals (#796, from #902)', () => {
+  // SN2 of methyl iodide by hydroxide, the transition state in square brackets (Clayden, Greeves
+  // and Warren, Organic Chemistry, 2nd ed., 2012, ch. 15); a p orbital drawn on the carbon.
+  it('keeps the brackets round a structure and an orbital on one', arial(() => {
+    const doc = new Doc();
+    const B = doc.style.bondLength, lw = doc.style.lineWidth;
+    const { br, orb } = doc.edit('build', () => {
+      const c = doc.addAtom(0, 0, 6).id, i = doc.addAtom(B, 0, 53).id;
+      doc.addBond(c, i);
+      doc.addArrow({ tail: { x: 2.5 * B, y: 0 }, head: { x: 5 * B, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
+      const o = doc.addAtom(7 * B, 0, 8).id, c2 = doc.addAtom(8 * B, 0, 6).id;
+      doc.addBond(o, c2);
+      const br = doc.addShape({ kind: 'bracket', x1: 6.5 * B, y1: -B, x2: 8.5 * B, y2: B } as never).id;
+      const orb = putOrbital(doc, { kind: 'p', look: 'shaded' } as never, { x: 0, y: 0 }, c);
+      return { br, orb };
+    });
+    const copy = schemeCopy(doc, planOf(doc));
+    expect(copy.shapes.has(br)).toBe(true);
+    expect(orb.every((id) => copy.shapes.has(id))).toBe(true);
+  }));
+});
+
+describe('a stored step counts a starting material drawn in line since (#796, from #424)', () => {
+  // ethanol + acetic acid → ethyl acetate (Fischer esterification), drawn as short chains
+  it('adds the second reactant to the stored step', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const chain = (x: number) => doc.edit('c', () => { const a = doc.addAtom(x, 0, 6), b = doc.addAtom(x + 0.87 * L, -L / 2, 6); doc.addBond(a.id, b.id); return a.id; });
+    const acid = chain(0);
+    const arrow = doc.edit('a', () => doc.addArrow({ tail: { x: 2 * L, y: 0 }, head: { x: 6 * L, y: 0 }, sweep: 0, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }).id);
+    const ester = chain(7 * L);
+    const items0 = schemeItems(doc, plainMeasure(doc));
+    const stored = interpretArrow(doc.arrows.get(arrow)!, items0, L);
+    expect(stored.reactants.length).toBe(1);
+    doc.edit('store', () => doc.updateArrow(arrow, { step: stored }));
+    // ethanol drawn in front, with a + between
+    const ethanol = chain(-4 * L);
+    doc.edit('plus', () => { doc.addCaption({ x: -1.6 * L, y: 3, runs: [{ text: '+' }], justify: 'left' }); });
+    const items1 = schemeItems(doc, plainMeasure(doc));
+    const roles = rolesOf(doc.arrows.get(arrow)!, items1, L);
+    const find = itemFinder(items1);
+    const firsts = roles.reactants.map((ref) => Math.min(...(find(ref)?.atoms ?? [NaN])));
+    expect(firsts.sort()).toEqual([acid, ethanol].sort());
+    expect(roles.products.map((ref) => Math.min(...(find(ref)?.atoms ?? [NaN])))).toEqual([ester]);
+  });
+});
+
+describe('Arrange Scheme (#796, from #424)', () => {
+  const all = (): Scope => ({ atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() });
+  const build = (first: Partial<Arrow>) => {
+    const doc = new Doc();
+    const arrow = doc.edit('b', () => {
+      for (let i = 0; i < 3; i++) { const a = doc.addAtom(i * 80 - 6, 0), b = doc.addAtom(i * 80 + 6, 0); doc.addBond(a.id, b.id); }
+      return doc.addArrow({ tail: { x: 12, y: 0 }, head: { x: 68, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 2, ...first }).id;
+    });
+    return { doc, arrow };
+  };
+  it("gives a new arrow the first arrow's equilibrium look", () => {
+    const { doc } = build({ equilibrium: true });
+    const m = plainMeasure(doc);
+    const made = applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'line' } as never)!);
+    expect(made.length).toBe(1);
+    expect(doc.arrows.get(made[0])!.equilibrium).toBe(true);
+  });
+  it('points a new arrow forward when the first was drawn backwards (its head at its tail end)', () => {
+    const { doc } = build({ tail: { x: 68, y: 0 }, head: { x: 12, y: 0 }, headStyle: 'none', tailStyle: 'full' });
+    const m = plainMeasure(doc);
+    const made = applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'line' } as never)!);
+    const r = doc.arrows.get(made[0])!;
+    expect([r.headStyle, r.tailStyle]).toEqual(['full', 'none']);
+  });
+  it('moves text written over a stored step with its arrow', () => {
+    const { doc, arrow } = build({});
+    const m = plainMeasure(doc);
+    const items = schemeItems(doc, m);
+    doc.edit('store', () => doc.updateArrow(arrow, { step: interpretArrow(doc.arrows.get(arrow)!, items, doc.style.bondLength) }));
+    const cap = doc.edit('t', () => doc.addCaption({ x: 30, y: -6, runs: [{ text: 'H2SO4' }], justify: 'left' }).id);
+    applyArrange(doc, m, planArrange(doc, m, all(), { kind: 'down' } as never)!);
+    const r = doc.arrows.get(arrow)!, c = doc.captions.get(cap)!;
+    // the arrow now runs down the page; its text sits beside its shaft, between its ends
+    const lo = Math.min(r.tail.y, r.head.y), hi = Math.max(r.tail.y, r.head.y);
+    expect(c.y).toBeGreaterThan(lo - 10);
+    expect(c.y).toBeLessThan(hi + 10);
+  });
+});

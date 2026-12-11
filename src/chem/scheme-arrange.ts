@@ -8,7 +8,7 @@ import type { Arrow, Doc, StepRoles } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, cross, dot, mul, sub, fromAngle, dist } from '../geom';
 import type { Measure } from '../editor/arrange';
-import { moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
+import { moveItemShape, arrowFrame, inFrame, interpretArrow, isStep, rolesOf, isStepArrow, itemFinder, schemeItems, type Item } from './reaction';
 import { arrowTextRefs, labelsOf, spacing, fittedLength, prefsOf, withSchemePrefs, type SchemePrefs } from './scheme-layout';
 import { focalPoint } from './focal';
 import { arrowMid, sweepThrough } from '../objects';
@@ -110,6 +110,12 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
 
   // the steps of the selected arrows
   const steps: { arrow: Arrow; roles: StepRoles }[] = [];
+  // (everything a stored step names: text named by none is new; a Smart Scheme's arrows keep the
+  // text it gave them, its step names and conditions placed by the scheme itself)
+  const species = new Set<string>();
+  const smartArrows = new Set<number>();
+  for (const sh of doc.shapes.values()) if (sh.smart && sh.frame) for (const id of sh.frame.arrows) smartArrows.add(id);
+  for (const r of doc.arrows.values()) if (r.step) for (const ref of [...r.step.reactants, ...r.step.products, ...r.step.above, ...r.step.below, ...(r.step.plusses ?? []), ...(r.step.inside ?? [])]) species.add(ref);
   for (const r of doc.arrows.values()) {
     // (an arrow of a chart drawn in a frame, an energy or MO diagram's axis, is not a step)
     if (!(all || scope.arrows.has(r.id)) || !isStepArrow(doc, r)) continue;
@@ -117,7 +123,10 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     // as long as what they name is still there, so a scheme can be rearranged again and again
     // (roles that lost what they named, as a step saved in a picture of its own, are worked out again from where things are)
     const kept = isStep(r.step) && [...r.step!.reactants, ...r.step!.products].every((ref) => find(ref)) ? r.step! : null;
-    const roles = kept ?? interpretArrow(r, items, bond);
+    // (with text written over or under a straight arrow since, which goes with its step: coordinators
+    // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
+    const reread = !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
+    const roles = kept ? (reread && !kept.manual ? withNewText(kept, rolesOf(r, items, bond), species) : kept) : interpretArrow(r, items, bond);
     if (isStep(roles)) steps.push({ arrow: r, roles });
   }
 
@@ -837,6 +846,16 @@ const DEFAULT_ARROW: Omit<Arrow, 'id' | 'tail' | 'head'> = {
   headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 10, headWidth: 2.5,
 };
 
+/** Stored roles with the text over and under the arrow that the live reading adds to them. */
+function withNewText(kept: StepRoles, live: StepRoles, species: Set<string>): StepRoles {
+  const known = new Set([...species, ...kept.reactants, ...kept.products, ...kept.above, ...kept.below, ...(kept.plusses ?? []), ...(kept.inside ?? [])]);
+  // (text only, and none any step names: text over the shaft can be another step's species or
+  // condition, as in a catalytic cycle drawn as text)
+  const fresh = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
+  const up = fresh(live.above), down = fresh(live.below);
+  return up.length || down.length ? { ...kept, above: [...kept.above, ...up], below: [...kept.below, ...down] } : kept;
+}
+
 /** Carry out a layout (one undoable step). New arrows take the look of the scheme's first arrow. */
 export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'Arrange Scheme'): number[] {
   const made: number[] = [];
@@ -853,8 +872,15 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
     }
     const lw = doc.style.lineWidth;
     const first = plan.arrows.size ? doc.arrows.get([...plan.arrows.keys()][0]) : undefined;
+    // (an equilibrium's two shafts too, and pointing forward even when the first arrow was drawn
+    // backwards, its head at its tail end, as new arrows are drawn from tail to head; #796, from #424)
+    const backwards = first && first.headStyle === 'none' && first.tailStyle !== 'none';
     const look = first
-      ? { headStyle: first.headStyle, tailStyle: first.tailStyle, headType: first.headType, line: first.line, headLength: first.headLength, headWidth: first.headWidth, ...(first.lineWidth ? { lineWidth: first.lineWidth } : {}), ...(first.color ? { color: first.color } : {}) }
+      ? {
+        headStyle: backwards ? first.tailStyle : first.headStyle, tailStyle: backwards ? first.headStyle : first.tailStyle, headType: first.headType, line: first.line, headLength: first.headLength, headWidth: first.headWidth,
+        ...(first.lineWidth ? { lineWidth: first.lineWidth } : {}), ...(first.color ? { color: first.color } : {}),
+        ...(first.equilibrium ? { equilibrium: true } : {}), ...(first.shaftSpacing ? { shaftSpacing: first.shaftSpacing } : {}),
+      }
       : { headLength: lw * 10, headWidth: lw * 2.5 };
     for (const [id, a] of plan.arrows) {
       const r = doc.arrows.get(id)!;
@@ -873,6 +899,8 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
         ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),
+        // (a curved or small arrow is never an equilibrium's two shafts)
+        ...(a.small || a.sweep ? { equilibrium: false, shaftSpacing: undefined } : {}),
         tail: a.tail, head: a.head, sweep: a.sweep, ...(a.step ? { step: a.step } : {}), ...(owner !== undefined ? { reagentFor: owner } : {}),
       });
       ids.push(r.id);

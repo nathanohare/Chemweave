@@ -6039,7 +6039,7 @@ export class Editor {
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
-    const s = this.sel;
+    const s = withCompoundParts(doc, this.sel);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
     const kept = new Set<number>();
@@ -10896,6 +10896,30 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
  * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
  */
+/**
+ * The selection with every part of the compound objects in it: an energy diagram, TLC plate,
+ * Newman projection, torsion chart, diagram or Smart Scheme is picked by its frame, and goes as a
+ * whole (its parts left behind were loose pieces of a drawing no longer there; coordinators #796,
+ * from #350). A plain frame drawn round things with Frame goes alone, as before.
+ */
+export function withCompoundParts(doc: Doc, sel: Selection): Selection {
+  const compound = [...sel.shapes].map((id) => doc.shapes.get(id)).filter((sh) => sh?.frame && (sh.energy || sh.plate || sh.newman || sh.torsion || sh.diagram || sh.smart));
+  if (!compound.length) return sel;
+  const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
+  const todo = [...compound];
+  while (todo.length) {
+    const mem = frameMembers(doc, todo.pop()!.frame!);
+    for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
+      if (all[k].has(id)) continue;
+      all[k].add(id);
+      // (a compound object inside another goes whole too)
+      const sh = k === 'shapes' ? doc.shapes.get(id) : undefined;
+      if (sh?.frame && (sh.energy || sh.plate || sh.newman || sh.torsion || sh.diagram || sh.smart)) todo.push(sh);
+    }
+  }
+  return all;
+}
+
 export function removeShapeAndCharge(doc: Doc, id: number): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
