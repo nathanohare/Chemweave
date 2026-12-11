@@ -7,5 +7,5 @@ Fixed: Files: a chair with a wedge or hash drawn on one of its own atoms' bonds 
 Fixed: Files: a stereocenter on a side chain of a chair (a sec-butyl's), whose configuration the drawing doesn't give, no longer gets a wedge in CDXML and CDX.
 Fixed: Files: a chair turned more than a quarter turn on the page, in a file another program saved with plain wedges and none of Chemweave's settings, now opens as the configuration its wedges show.
 Fixed: Files: fused rings drawn puckered in 3-D with no six-membered ring among them (cis-bicyclo[3.3.0]octane, perhydroazulene) also get wedges for their ring fusion in CDXML and CDX.
-Fixed: Files: opening a CDXML file whose chair has a wedge changed in another program, which disagrees with the chair's shape, now says so, as Chemweave reads the shape.
+Fixed: Files: a CDXML file whose chair has a wedge changed in another program, which disagrees with the chair's shape, now opens and pastes with that wedge drawn plain and a note, so the drawing, the saved file and the structure's stereochemistry agree.
 Fixed: Files: saving a structure with a fractional or very large charge, from a damaged file, no longer fails.

@@ -50,7 +50,7 @@ import { depthsFromWedges, drawnDepthWedges, drawnHand, shapedRingIn } from '../
 import { stereoAnchor, stereoSense } from '../chem/stereo';
 
 /** Said on opening a file with a chair whose wedge disagrees with its shape (#321 on #1148). */
-export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair has a wedge or hash that disagrees with its shape (changed in another program?). Chemweave reads the configuration from the chair\'s shape: check it, or draw the ring flat to use the wedges.';
+export const CHAIR_WEDGE_NOTE = 'A ring drawn as a chair had a wedge or hash that disagreed with its shape (changed in another program?). It is drawn plain, as Chemweave reads the configuration from the chair\'s shape: check it.';
 import { MORE_TAG, atomMoreIn, bondMoreIn, captionMoreIn, labelSeen, captionAt, textSeen, fragMoreIn, zPrint, arrowMoreIn, shapeMoreIn, type RefKind, type RefIn } from './cdxml-more';
 import { minOf, maxOf } from './min-max';
 
@@ -1921,7 +1921,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     // throughout) and that reads as its mirror image on the page (turned half round): given the
     // depths its wedges show, the wedges kept as drawn, so the engine reads what the file shows; a
     // wedge that still disagrees with the shape (changed in another program, the chair's depths
-    // kept) is noted, as the engine reads the shape (#321 on #1148)
+    // kept) is drawn plain and noted, as the engine reads the shape (#321 on #1148)
     {
       const done = new Set<number>();
       const stereoOf = (x: Bond) => { const sense = stereoSense(x); const at = sense === 'up' || sense === 'down' ? stereoAnchor(doc, x) : null; return at === null ? null : { up: sense === 'up', at }; };
@@ -1939,16 +1939,20 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         const want = new Map([...wedges].map(([id, w]) => [id, { display: (w.up ? 'wedge' : 'hashWedge') as BondDisplay, a1: w.at }]));
         // (read with the wedges plain, as the chair's shape alone shows it; then drawn again)
         for (const id of wedges.keys()) doc.updateBond(id, { display: 'solid' });
+        // (a wedge still at odds with the shape is left plain, so the drawing, the file saved
+        // again and the engine all show the shape's configuration; the maintainer's choice)
+        const plain = new Set<number>();
         try {
           depthsFromWedges(doc, f, want);
           const got = drawnDepthWedges(doc, f);
           const byCentre = new Map([...got].map(([id, g]) => [g.a1, { id, up: g.display === 'wedge' }]));
           for (const [id, w] of want) {
             const h = byCentre.get(w.a1);
-            if (h && drawnHand(doc, w.a1, h.id, h.up) !== drawnHand(doc, w.a1, id, w.display === 'wedge')) disagrees = true;
+            if (h && drawnHand(doc, w.a1, h.id, h.up) !== drawnHand(doc, w.a1, id, w.display === 'wedge')) plain.add(id);
           }
         } catch { /* read as drawn */ }
-        for (const [id, w] of wedges) doc.updateBond(id, { display: w.display });
+        if (plain.size) disagrees = true;
+        for (const [id, w] of wedges) if (!plain.has(id)) doc.updateBond(id, { display: w.display });
       }
       if (disagrees) (stats.notes ??= []).push(CHAIR_WEDGE_NOTE);
     }

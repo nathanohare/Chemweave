@@ -202,14 +202,19 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     }
   });
 
-  it('notes a chair wedge changed in another program that disagrees with the chair kept with its depths', () => {
+  it('draws plain and notes a chair wedge changed in another program that disagrees with the chair kept with its depths', () => {
     const xml = writeCdxml(template('b-glc-chair'));
     // (one wedge word turned to its hash, as another program would save a changed wedge; its tag kept)
     const k = xml.search(/Display="Wedge(Begin|End)"/);
     expect(k).toBeGreaterThan(-1);
     const changed = xml.slice(0, k) + xml.slice(k).replace(/Display="Wedge(Begin|End)"/, 'Display="WedgedHash$1"');
-    expect(readCdxml(changed).stats.notes ?? []).toContain(CHAIR_WEDGE_NOTE);
+    const back = readCdxml(changed);
+    expect(back.stats.notes ?? []).toContain(CHAIR_WEDGE_NOTE);
     expect(readCdxml(xml).stats.notes ?? []).not.toContain(CHAIR_WEDGE_NOTE);
+    // (the conflicting wedge drawn plain: the drawing, the file saved again and the engine agree)
+    expect([...back.doc.bonds.values()].every((b) => b.display === 'solid')).toBe(true);
+    expect(smilesOf(back.doc)).toBe(canonical(BETA_GLUCOSE));
+    expect(otherProgram(writeCdxml(back.doc))).toBe(canonical(BETA_GLUCOSE));
   });
 
   it('reads a turned chair marked with hollow wedges and none of our tags as its wedges show it', () => {

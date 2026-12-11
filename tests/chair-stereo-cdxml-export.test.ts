@@ -8,7 +8,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { toMolfile } from '../src/chem/molfile';
-import { readCdxml } from '../src/io/cdxml';
+import { readCdxml, CHAIR_WEDGE_NOTE } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 
@@ -84,12 +84,14 @@ describe('a structure drawn as chairs, saved as CDXML (#388)', () => {
     expect(writeCdxml(again)).not.toMatch(/Display="(Wedge|WedgedHash)/);
   });
 
-  it('keeps a wedge another program changed in the file (review)', () => {
+  it('draws plain, with a note, a wedge another program changed in the file against the shape its depths keep (review; the maintainer\'s choice, #321 on #1148)', () => {
     const xml = writeCdxml(template('trans-hydrindane'));
     const m = xml.match(/Display="(Wedge|WedgedHash)(Begin|End)"/)!;
     const other = m[1] === 'Wedge' ? 'WedgedHash' : 'Wedge';
     const changed = xml.replace(m[0], `Display="${other}${m[2]}"`);
-    const back = readCdxml(changed).doc;
-    expect([...back.bonds.values()].some((b) => b.display === (other === 'Wedge' ? 'wedge' : 'hashWedge'))).toBe(true);
+    const back = readCdxml(changed);
+    // (so the drawing, the file saved again and the engine all show the configuration the depths give)
+    expect([...back.doc.bonds.values()].some((b) => b.display === (other === 'Wedge' ? 'wedge' : 'hashWedge'))).toBe(false);
+    expect(back.stats.notes ?? []).toContain(CHAIR_WEDGE_NOTE);
   });
 });
