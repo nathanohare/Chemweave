@@ -58,7 +58,7 @@ import { parseDesign } from '../document/themes';
 import { linkFromTarget } from '../links';
 import { MATH_STRUCTURES, mathText, ommlToTex, toOmml } from '../document/math';
 import { cleanOptions, knownStyle } from '../document/cite-styles';
-import { diagramShapePrints, listIndent, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
+import { diagramShapePrints, groupHasOtherShapes, listIndent, sameShapeLook, wspPrint, ownStyleXml, tableText, usedControlIds } from './docx-write';
 import { readChart, rethemed, themeColorsOf } from './office-chart';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { freshBox, sameBoxData, sizedBox } from '../sheet/chart-box';
@@ -1617,13 +1617,19 @@ class DocxReader {
     // (a stray section break inside doesn't change the page the body after it is measured on)
     // (and comments on a point waiting for text stay where they are: in the body, or in here)
     // (a text box or a note in a table cell is not measured by the cell: only the cell's own text is)
+    // (nor is a content control round the paragraph, text or table holding it the box's, note's or
+    // cell's own: its own controls are read in it, as a cell's are)
     const out = this.out, brk = this.breakNext, was = this.cellLook, page = this.page, textW = this.textW, next = this.cmtNext, room = this.cellRoom;
+    const cc = { block: this.ccBlock, run: this.ccRun, c4w: this.c4w };
     this.out = [];
     this.cmtNext = [];
     this.cellLook = look;
+    this.ccBlock = undefined;
+    this.ccRun = undefined;
+    this.c4w = null;
     if (!cell) this.cellRoom = null;
     let cmtLeft: number[] = [];
-    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; }
+    try { this.blocks(kids(content)); } finally { this.cellLook = was; cmtLeft = this.cmtNext; this.cmtNext = next; this.cellRoom = room; this.ccBlock = cc.block; this.ccRun = cc.run; this.c4w = cc.c4w; }
     const got = this.out;
     this.out = out;
     this.breakNext = brk;
@@ -3207,11 +3213,19 @@ class DocxReader {
     // group holds the shapes as they would be written now, in their order, by their names, places,
     // sizes and text, whatever its alt text (the person's to change, #757). Names alone are
     // generic (Rectangle 1): a shape added, taken out, moved or retyped in Word, or another
-    // document's diagram pasted in, leaves the alt text to tell
+    // document's diagram pasted in, leaves the alt text to tell. A shape's geometry, fill or outline
+    // changed in Word, or a picture or other shape put in the group, makes it Word's whatever the
+    // alt text says: the diagram here would draw it as it was
     if (!pic && group && m.contents) {
       const want = diagramShapePrints(m.contents, this.drawingStyle);
       const have = kids(group).filter((k) => k.localName === 'wsp').map(wspPrint);
-      if (want && want.length && want.length === have.length && want.every((n, i) => n === have[i])) return true;
+      if (want && want.length) {
+        if (groupHasOtherShapes(group)) return false;
+        if (want.length === have.length) {
+          if (want.some((n, i) => !sameShapeLook(n, have[i]))) return false;
+          if (want.every((n, i) => n === have[i])) return true;
+        }
+      }
     }
     const blip = kid(pic, 'blipFill', 'blip');
     const path = this.relTarget(rAttr(blip, 'embed'));
@@ -3234,9 +3248,12 @@ class DocxReader {
       const old = m.ahash.length === 16;
       const now = old ? pngAverageHash(bytes) : pngLookHash(bytes);
       if (now) return hashDistance(now, m.ahash) <= (old ? OLD_LOOK_BITS_CHANGED : LOOK_BITS_CHANGED);
+      // a picture whose look can't be worked out here (a JPEG, or one too big): another picture of
+      // the same shape keeps the name and alt text, so neither can tell; it is Word's picture
+      return false;
     }
-    // (a file saved before the look was kept, or a picture whose pixels can't be read here: Word
-    // compressing it keeps its shape, to a pixel each way, which another picture seldom has)
+    // (a file saved before the look was kept: Word compressing the picture keeps its shape, to a
+    // pixel each way, which another picture seldom has)
     const px = m.png !== undefined && bytes && path ? imageSize(bytes, pictureMime(path, bytes) ?? '') : null;
     if (px && px.w > 1 && px.h > 1 && m.w > 0 && m.h > 0) {
       const k = m.w / m.h;

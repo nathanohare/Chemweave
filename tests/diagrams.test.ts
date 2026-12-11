@@ -310,6 +310,55 @@ describe('Word', () => {
   });
 });
 
+describe('Word: a diagram changed in Word with its names, places and words kept', () => {
+  const deps: DocxDeps = {
+    async picture(c) {
+      const d = new Doc();
+      d.restoreContents(c);
+      const b = d.bounds()!;
+      return { png: PNG, w: b.x2 - b.x1, h: b.y2 - b.y1, x: b.x1, y: b.y1 };
+    },
+    async svgToPng() { return PNG; },
+  };
+  const written = async () => {
+    const x = new Doc();
+    x.edit('d', () => putDiagram(x, POINTS, newDiagram('process', 'Mix\nHeat'), { x: 0, y: 0 }));
+    const t = newDocument();
+    const n = runStyleOf(t.styles.Normal);
+    return writeDocx({ ...t, objects: { 1: { kind: 'drawing' as const, contents: x.contents() } }, runs: [objectRun(1, n)] }, deps);
+  };
+  /** Whether the file opens with the diagram as written (not as Word's shapes). */
+  const ours = async (f: (x: string) => string) => {
+    const file = edit(await written(), /word\/document\.xml$/, (x) => f(x.replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>')));
+    const { doc } = await readDocx(file);
+    return Object.values(doc.objects).some((x) => x.kind === 'drawing' && x.contents.shapes.some((s) => s.diagram));
+  };
+  // (the first shape's own properties, ECMA-376 Part 1, 20.1.2.2.35 spPr: its geometry, fill and outline)
+  const firstSpPr = (x: string, f: (sp: string) => string) => x.replace(/<wps:spPr>.*?<\/wps:spPr>/, (sp) => { const now = f(sp); expect(now).not.toBe(sp); return now; });
+
+  it('is the diagram while nothing in it was changed', async () => {
+    expect(await ours((x) => x)).toBe(true);
+  });
+
+  it('is Word\'s when a shape\'s fill was changed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/(<a:solidFill>.*?val=")[^"]*/, '$1FF0000')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s outline was changed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:ln w="\d+"/, '<a:ln w="50800"')))).toBe(false);
+  });
+
+  it('is Word\'s when a shape\'s geometry was changed there', async () => {
+    expect(await ours((x) => firstSpPr(x, (sp) => sp.replace(/<a:prstGeom prst="[^"]*"/, '<a:prstGeom prst="ellipse"')))).toBe(false);
+  });
+
+  it('is Word\'s when a picture was added to its group there', async () => {
+    // a picture in a group (ECMA-376 Part 1, 20.2.2.5 pic; [MS-ODRAWXML] 2.4 wgp holds pic:pic)
+    const pic = '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:nvPicPr><pic:cNvPr id="99" name="Picture 99"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip/></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="91440" cy="91440"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>';
+    expect(await ours((x) => x.replace('</wpg:wgp>', `${pic}</wpg:wgp>`))).toBe(false);
+  });
+});
+
 describe('text sized to fit where it is drawn', () => {
   it("every layout's words fit the text area the drawing lays them out in (a wrapped bullet is not hidden under the next bar)", () => {
     const bad: string[] = [];

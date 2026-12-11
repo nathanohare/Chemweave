@@ -153,12 +153,13 @@ describe('#223 a structure\'s picture replaced in Word', () => {
     expect(await kinds({ ...p, [path]: picture(96, 48, LEFT, 3) })).toEqual(['drawing']);
   });
 
-  it('without a picture it can read, tells a picture of a shape more than a pixel off from the structure\'s', async () => {
+  it('without a picture it can read, takes it as the picture put in its place, even of the structure\'s shape', async () => {
     const { p, path } = await saved();
-    // (only the header: a picture whose pixels can't be read here; 1000 x 505 is 1% off 2:1, 1000 x 500 the same shape)
+    // (only the header: a picture whose pixels can't be read here; 1000 x 505 is 1% off 2:1, 1000 x 500
+    // the same shape, which another picture can have, its name and alt text kept by Change Picture)
     const header = (w: number, h: number) => new Uint8Array([...PNG, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, w >> 8, w & 255, 0, 0, h >> 8, h & 255, 8, 6, 0, 0, 0]);
     expect(await kinds({ ...p, [path]: header(1000, 505) })).toEqual(['picture']);
-    expect(await kinds({ ...p, [path]: header(1000, 500) })).toEqual(['drawing']);
+    expect(await kinds({ ...p, [path]: header(1000, 500) })).toEqual(['picture']);
   });
 });
 

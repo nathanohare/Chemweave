@@ -22,7 +22,7 @@ import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type PictureFx, type TableData } from '../model';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -33,7 +33,7 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
-import { fxPicturesReady, hasFx } from '../render/picture-fx';
+import { fxCanvas, fxPicturesReady, hasFx, hidesPart } from '../render/picture-fx';
 import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
@@ -845,8 +845,38 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
   // (only pictures with effects are drawn from a decoded copy; a plain crop is cut from the data itself)
   const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   if (withFx.length) await fxPicturesReady(withFx);
+  // (one whose effects picture still isn't there, its image not decoded in time or not decodable,
+  // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
+  const unread = withFx.filter((s) => hidesPart(s.fx) && !fxCanvas(s));
+  if (unread.length) part.bulk(() => { for (const s of unread) part.removeShape(s.id); });
+  const unmade = unread.length;
+  if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
   const pic = recordPicture(part);
-  return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
+  if (!pic) return null;
+  const got = await pictureSvgToShare(pic);
+  return { ...got, missed: got.missed + unmade, cropped: true };
+}
+
+/**
+ * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
+ * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
+ * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
+ */
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+  const k = o.scale ?? 1, w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
+  if (hasFx(o.fx)) {
+    const d = new Doc();
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
+    const got = await drawingSvgToShare(d, null);
+    return got ? { svg: got.svg, missed: got.missed } : null;
+  }
+  if (/^data:image\/svg\+xml/.test(o.src)) {
+    try {
+      return { svg: new TextDecoder().decode(fromDataUrl(o.src).bytes), missed: 0 };
+    } catch { /* goes inside an SVG below */ }
+  }
+  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`, missed: 0 };
 }
 
 /**

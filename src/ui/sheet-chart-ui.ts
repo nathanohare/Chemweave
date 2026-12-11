@@ -294,10 +294,16 @@ export class SheetCharts {
     this.patch((x) => ({ ...x, series: [...x.series, s], legend: x.legend === 'none' ? 'right' : x.legend }), 'Add Series');
   }
 
-  /** A series name typed (Add Series, the panel's Name): a cell as a reference, anything else as text (a leading = that is no cell stays text). */
-  private seriesName(typed: string): Pick<Series, 'name' | 'nameText'> {
-    const isCell = seriesNameIsCell(typed, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase()));
+  /**
+   * A series name typed (Add Series, the panel's Name): a cell as a reference, anything else as text
+   * (a leading = that is no cell stays text). In the panel's Name (`written`) a cell is one written
+   * as a reference (=B2, $B$2, Sheet2!B2), so CO2 or H2 typed there stays the name even when that
+   * cell is filled; Add Series, whose box says "or a cell", also takes a filled cell typed bare.
+   */
+  private seriesName(typed: string, written = false): Pick<Series, 'name' | 'nameText'> {
     const t = typed.trim();
+    const asRef = !written || t.startsWith('=') || t.includes('$') || t.includes('!');
+    const isCell = asRef && seriesNameIsCell(typed, (r, col) => seriesCellFilled(this.sheet, r, col), (n) => this.view.wb!.sheets.some((sh) => sh.name.toLowerCase() === n.toLowerCase()));
     return { name: isCell ? this.asRef(typed) : t || undefined, nameText: !isCell && t.startsWith('=') ? true : undefined };
   }
 
@@ -524,7 +530,7 @@ export class SheetCharts {
     const fits = chartFits(c, data);
     c.series.forEach((s, i) => {
       out.push(head(`${levels ? 'Level' : 'Series'} ${i + 1}: ${data[i]?.name ?? ''}`));
-      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v), 'Series Name'), `Series ${i + 1}`)));
+      out.push(row('Name', text(s.name ?? '', (v) => this.patchSeries(i, this.seriesName(v, true), 'Series Name'), `Series ${i + 1}`)));
       out.push(row(levels ? 'Weights' : 'Values', text(s.y, (v) => v && this.patchSeries(i, { y: this.asRef(v)! }, 'Series Values'), '', true)));
       if ((c.kind !== 'pie' || i === 0) && c.kind !== 'histogram') out.push(row(isXY(c.kind) ? 'X values' : levels ? 'Categories' : 'Labels', text(s.x ?? '', (v) => this.patchSeries(i, { x: this.asRef(v) }, 'Series X Values'), c.kind === 'box' ? 'one box' : '1, 2, 3…', true)));
       if (levels) {

@@ -1476,9 +1476,12 @@ class Reader {
     const shapes = made(doc.shapes);
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
+    // (a ChemDraw object's parts, or a structure picture's, hide with their mark, OleMark.hidden, not
+    // by a Hide of their own as well: Show on the object would leave them hidden, and an object only
+    // of text would draw nothing and be left out of the file when saved)
     if (hidden) {
-      for (const x of shapes) doc.updateShape(x.id, { hidden: true });
-      for (const x of caps) doc.updateCaption(x.id, { hidden: true });
+      for (const x of shapes) if (!x.ole?.hidden) doc.updateShape(x.id, { hidden: true });
+      for (const x of caps) if (!x.ole?.hidden) doc.updateCaption(x.id, { hidden: true });
     }
     if (!name || el.localName === 'grpSp' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });

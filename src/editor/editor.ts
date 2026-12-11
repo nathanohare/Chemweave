@@ -7824,7 +7824,9 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    const frags = this.doc.fragments();
+    // (not a structure of a ChemDraw object hidden in the Selection Pane: it can't be picked, so
+    // Delete or a move after Tab never reaches what isn't shown)
+    const frags = this.doc.fragments().filter((f) => ![...f].some((id) => { const a = this.doc.atoms.get(id); return !!a && oleHidden(a); }));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;

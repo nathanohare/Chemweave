@@ -97,8 +97,9 @@ export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Ato
   let best: Atom | undefined;
   let bd = tol;
   for (const a of doc.atomsNear(p, tol)) {
-    // (a ring's middle, where a metal's hapto bond ends, is not an atom to join)
-    if (except?.has(a.id) || a.multi) continue;
+    // (a ring's middle, where a metal's hapto bond ends, is not an atom to join; nor is an atom of a
+    // ChemDraw object hidden in the Selection Pane, which isn't shown and can't be picked)
+    if (except?.has(a.id) || a.multi || a.ole?.hidden) continue;
     const d = dist(a, p);
     if (d <= bd) { bd = d; best = a; }
   }

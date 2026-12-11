@@ -145,8 +145,10 @@ export class LayersPanel {
   private showAll(hide: boolean): void {
     const doc = this.doc;
     if (!doc) return;
-    const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin);
-    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide);
+    // (a part of a ChemDraw object hides with its object, below, not by its own Hide as well: Show
+    // All still clears a Hide of its own)
+    const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin && !(hide && x.ole));
+    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
     // (and ChemDraw objects from PowerPoint, every part of each)
     const oles = new Set<number>();
     for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);

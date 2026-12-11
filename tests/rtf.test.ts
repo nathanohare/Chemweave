@@ -125,6 +125,15 @@ describe('Tracked changes in RTF (#763)', () => {
     expect(doc.runs.find((r) => r.text.startsWith('at room'))?.rev).toBeUndefined();
   });
 
+  it('keeps an ordinary paragraph mark after deleted text as a paragraph mark, not a deletion, so saving keeps the paragraphs apart', async () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Keep{\\deleted\\revauthdel1  old}\\par Next\\par}`;
+    const { doc } = readRtf(bytes(src));
+    expect(rt.plainText(doc.runs)).toBe('Keep old\nNext');
+    expect(doc.runs.find((r) => r.text.includes('\n'))?.rev).toBeUndefined();
+    const again = readRtf(await writeRtf(doc, {})).doc;
+    expect(rt.plainText(again.runs)).toBe('Keep old\nNext');
+  });
+
   it('reads a DTTM with a day its month doesn\'t have as no date', () => {
     const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}{\\*\\revtbl {Unknown;}{Researcher;}}\\pard Stir{\\deleted\\revauthdel1\\revdttmdel${dttm(2026, 2, 31, 10, 30)}  well}.\\par}`;
     expect(readRtf(bytes(src)).doc.runs.find((r) => r.text === ' well')?.rev).toBe('del|Researcher|');

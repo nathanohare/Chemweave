@@ -70,8 +70,9 @@ export class DocBuilder {
     const p = { ...ps };
     if (this.pendingBreak) { p.pageBreak = true; this.pendingBreak = false; }
     this.paras.push(p);
-    // (the line break takes the look of the text before it, not its link)
-    this.runs.push({ ...(this.runs.length ? rt.styleOf(this.runs[this.runs.length - 1]) : {}), obj: undefined, link: undefined, text: '\n' });
+    // (the line break takes the look of the text before it, not its link, tracked change, comment,
+    // content control or field: a paragraph mark after deleted text is not deleted with it)
+    this.runs.push({ ...(this.runs.length ? rt.lookOnly(rt.styleOf(this.runs[this.runs.length - 1])) : {}), text: '\n' });
     this.length++;
     this.open = false;
   }
