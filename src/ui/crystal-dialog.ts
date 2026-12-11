@@ -514,9 +514,18 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]):
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
   const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
   const n = new Map<string, number>();
+  const weight = (a: { part?: string; occ?: number }): number => {
+    const w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
+    if (old && grouped(a.part)) { const k = Number(a.part); return Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    return w;
+  };
+  // (a molecule's sites weighed against its own fullest one: a solvent molecule half there, or one
+  // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
+  // only some of its sites shared keeps their shares)
+  const top = Math.max(0, ...atoms.map(weight));
   for (const a of atoms) {
-    let w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
-    if (old && grouped(a.part)) { const k = Number(a.part); w = Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    let w = weight(a);
+    if (top > 0 && top < 1) w /= top;
     const e = a.el === 'D' ? 'H' : a.el;
     n.set(e, (n.get(e) ?? 0) + w);
   }
