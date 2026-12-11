@@ -95,13 +95,6 @@ fn safe_name(name: &str) -> String {
     if crate::windows_device_path(&s) { format!("_{s}") } else { s }
 }
 
-/// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
-/// project's own folder is in it: `into` itself, or the one folder inside that holds the
-/// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
-pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
-    unpack_renaming(file, into, cfg!(windows)).map(|(project, _)| project)
-}
-
 /// A zipped path with each folder or file name that is a Windows device name ("aux.cdxml", "NUL")
 /// given a "_" in front ("_aux.cdxml"), so the file can be made there; None when it has none.
 fn device_safe(rel: &Path) -> Option<PathBuf> {
@@ -114,11 +107,14 @@ fn device_safe(rel: &Path) -> Option<PathBuf> {
     }).collect())
 }
 
-/// `unpack`, also giving the zipped names that were renamed as they were unpacked ("sections/aux.cdxml
-/// → sections/_aux.cdxml"). With `rename_devices` (on Windows), a file or folder named like a
+/// Unpack the zip at `file` into `into` (which must not hold anything yet). Gives where the
+/// project's own folder is in it: `into` itself, or the one folder inside that holds the
+/// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
+/// Also gives the zipped names that were renamed as they were unpacked ("sections/aux.cdxml →
+/// sections/_aux.cdxml"). With `rename_devices` (on Windows), a file or folder named like a
 /// Windows device is unpacked with a "_" in front: writing it as it is would write to the device,
 /// or fail, and leaving it out would lose it at the next save, which packs the folder again.
-pub(crate) fn unpack_renaming(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
+pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
     let mut renamed: Vec<String> = Vec::new();
     // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
     if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
@@ -460,7 +456,7 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
         // (the project's folder is named as the file is, so a project with no title is called that)
         let stem = name.unwrap_or_else(|| Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let into = working.join(safe_name(&stem));
-        match unpack_renaming(Path::new(&file), &into, cfg!(windows)) {
+        match unpack(Path::new(&file), &into, cfg!(windows)) {
             // (with the files renamed as they were unpacked, for the person to be told)
             Ok((project, renamed)) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy(), "renamed": renamed })),
             Err(e) => {
@@ -664,9 +660,9 @@ mod tests {
         let pipe = base.join("x.chemsi");
         let c = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
-        let e = unpack(&pipe, &base.join("out")).unwrap_err();
+        let e = unpack(&pipe, &base.join("out"), cfg!(windows)).unwrap_err();
         assert!(e.contains("not an ordinary file"), "{e}");
-        let e = unpack(&base, &base.join("out2")).unwrap_err();
+        let e = unpack(&base, &base.join("out2"), cfg!(windows)).unwrap_err();
         assert!(e.contains("a folder"), "{e}");
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -696,7 +692,7 @@ mod tests {
             z.finish().unwrap();
         }
         let out = base.join("open");
-        let (root, renamed) = unpack_renaming(&file, &out, true).unwrap();
+        let (root, renamed) = unpack(&file, &out, true).unwrap();
         assert!(root.join("sections/text.md").is_file());
         // (the "_" name already taken by another entry: one more "_")
         assert_eq!(std::fs::read(root.join("sections/__aux.cdxml")).unwrap(), b"sections/aux.cdxml");
@@ -704,7 +700,7 @@ mod tests {
         assert_eq!(std::fs::read(root.join("_NUL")).unwrap(), b"NUL");
         assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "NUL → _NUL".to_string()]);
         if !cfg!(windows) {
-            let (root, renamed) = unpack_renaming(&file, &base.join("open2"), false).unwrap();
+            let (root, renamed) = unpack(&file, &base.join("open2"), false).unwrap();
             assert!(root.join("sections/aux.cdxml").is_file());
             assert!(renamed.is_empty());
         }
@@ -740,7 +736,7 @@ mod tests {
         assert_eq!(zip.by_name("sections/01_general/spectrum.pdf").unwrap().compression(), CompressionMethod::Stored);
         assert_eq!(zip.by_name("project.json").unwrap().compression(), CompressionMethod::Deflated);
         let out = base.join("open");
-        let root = unpack(&file, &out).unwrap();
+        let (root, _) = unpack(&file, &out, cfg!(windows)).unwrap();
         assert_eq!(root, out);
         assert_eq!(std::fs::read_to_string(root.join("sections/01_general/text.md")).unwrap(), "Reactions were run under N\u{2082}.");
         assert_eq!(std::fs::read(root.join("sections/01_general/spectrum.pdf")).unwrap().len(), 300_000);
@@ -748,7 +744,7 @@ mod tests {
         std::fs::write(p.join("project.json"), br#"{"title":"Changed"}"#).unwrap();
         pack(&p, &file, &[]).unwrap();
         let out2 = base.join("open2");
-        unpack(&file, &out2).unwrap();
+        unpack(&file, &out2, cfg!(windows)).unwrap();
         assert_eq!(std::fs::read_to_string(out2.join("project.json")).unwrap(), r#"{"title":"Changed"}"#);
         assert!(out2.join("snapshots/a.zip").is_file());
         std::fs::remove_dir_all(&base).unwrap();
@@ -781,7 +777,7 @@ mod tests {
         assert!(left.iter().all(|n| !n.contains("saving")), "{left:?}");
         // the real limits are the ones unpack opens with
         pack(&p, &file, &[]).unwrap();
-        unpack(&file, &base.join("open")).unwrap();
+        unpack(&file, &base.join("open"), cfg!(windows)).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -798,7 +794,7 @@ mod tests {
             z.write_all(b"x").unwrap();
             z.finish().unwrap();
         }
-        let root = unpack(&file, &base.join("w")).unwrap();
+        let (root, _) = unpack(&file, &base.join("w"), cfg!(windows)).unwrap();
         assert_eq!(root, base.join("w").join("My SI"));
         assert!(!base.join("escape.txt").exists());
         let other = base.join("other.zip");
@@ -808,8 +804,8 @@ mod tests {
             z.write_all(b"hi").unwrap();
             z.finish().unwrap();
         }
-        assert!(unpack(&other, &base.join("w2")).unwrap_err().contains("not an SI project file"));
-        assert!(unpack(&base.join("missing.chemsi"), &base.join("w3")).is_err());
+        assert!(unpack(&other, &base.join("w2"), cfg!(windows)).unwrap_err().contains("not an SI project file"));
+        assert!(unpack(&base.join("missing.chemsi"), &base.join("w3"), cfg!(windows)).is_err());
         // a folder that isn't a project is not packed
         assert!(pack(&base.join("w2"), &base.join("x.chemsi"), &[]).is_err());
         std::fs::remove_dir_all(&base).unwrap();
@@ -827,7 +823,7 @@ mod tests {
             z.finish().unwrap();
         }
         let wrapped = base.join("1-2-3");
-        let root = unpack(&file, &wrapped.join("snap")).unwrap();
+        let (root, _) = unpack(&file, &wrapped.join("snap"), cfg!(windows)).unwrap();
         assert_eq!(project_of_working(&wrapped), Some(root));
         // a project file of the folder's contents, and a new project's folder
         let flat = base.join("4-5-6");
