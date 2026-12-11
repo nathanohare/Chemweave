@@ -12,7 +12,7 @@ import type { Workspace, Tab } from '../workspace';
 import type { View } from '../render/renderer';
 import type { FileStamp } from './recovery';
 import type { KeepStore } from './store';
-import { getText, putText, keyPart } from './store';
+import { getText, getChecked, putText, keyPart } from './store';
 import { sameStamp } from './shared';
 import { readPath, pathExists, stampOf, baseName, extensionOf, type FileRef } from '../io/files';
 import { samePath } from '../io/same-path';
@@ -245,13 +245,18 @@ async function setAside(store: KeepStore, list: RestartList): Promise<{ to: stri
     if (b) { await store.put(`${to}/${t.copy}`, b); moved.push(t); continue; }
     // a copy that is there but couldn't be read this time: left as it is, with its entry
     if (there === undefined) there = await store.list(FOLDER).then((fs) => new Set(fs.filter((f) => !f.folder).map((f) => f.name)), () => null);
-    if (!there || there.has(t.copy)) left.push(t);
+    // (not marked unsecured there: settleRestart lets go of unsecured entries and their copies, and this copy has not been opened)
+    if (!there || there.has(t.copy)) { const { unsecured: _, ...kept } = t; left.push(kept); }
   }
   // (a copy set aside at a later start joins those set aside before, in the same folder)
-  const before = parseRestart(await getText(store, `${to}/${LIST}`).catch(() => null));
+  // (a list there that can't be read, or is damaged, is never written over: the copies it names stay listed)
+  const beforeText = await getChecked(store, `${to}/${LIST}`).then((b) => (b ? new TextDecoder().decode(b) : null), () => undefined);
+  const before = parseRestart(beforeText ?? null);
+  // (one there that couldn't be read or is damaged stays as it is: this list goes beside it, under a name of its own)
+  const listKey = beforeText !== null && !before ? `${to}/list-${Date.now()}.json` : `${to}/${LIST}`;
   const aside: RestartList = { ...list, tabs: [...(before?.tabs ?? []), ...moved], active: -1 };
   delete aside.split;
-  if (moved.some((t) => t.copy) || !before) await putText(store, `${to}/${LIST}`, JSON.stringify(aside));
+  if (moved.some((t) => t.copy) || !before) await putText(store, listKey, JSON.stringify(aside));
   if (!left.length) { await clear(store); return { to, left: false }; }
   const stays: RestartList = { ...list, tabs: left, active: -1, asideTries: (list.asideTries ?? 0) + 1 };
   delete stays.split;
@@ -530,7 +535,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
   const unsecured = secured ? [] : list.tabs.flatMap((e, i) => (e.copy && !e.clean && opened[i] && !failed.includes(i) && !(hooks.kept?.(opened[i]!) ?? false) ? [i] : []));
   const keepIdx = [...failed, ...unsecured];
   if (keepIdx.length) {
-    const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, ...(unsecured.includes(i) ? { unsecured: true } : {}) })), active: -1, tries };
+    const keep: RestartList = { kind: 'restart', made: list.made, tabs: keepIdx.map((i) => ({ ...list.tabs[i], windowOf: undefined, place: undefined, unsecured: unsecured.includes(i) ? true : undefined })), active: -1, tries };
     await putText(store, `${FOLDER}/${LIST}`, JSON.stringify(keep));
     await tidy(store, keep);
   } else {
