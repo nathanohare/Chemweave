@@ -4,13 +4,17 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { ArrangeDialog } from '../src/ui/arrange-dialog';
 import { installModalGuard } from '../src/ui/modal-guard';
-import { onWindowOpen } from '../src/ui/window-open';
+
+// (loaded by a path Vite doesn't follow, so this file still loads on a base without it, for the fix-tests check)
+const WINDOW_OPEN = '../src/ui/window-open';
+const windowOpen = () => import(/* @vite-ignore */ WINDOW_OPEN) as Promise<typeof import('../src/ui/window-open')>;
 
 (HTMLDialogElement.prototype as unknown as { showModal: () => void }).showModal = function (this: HTMLDialogElement) { this.open = true; };
 installModalGuard();
 afterEach(() => { document.body.replaceChildren(); });
 
-it('puts the welcome card away as Arrange Scheme opens, without counting it as closed', () => {
+it('puts the welcome card away as Arrange Scheme opens, without counting it as closed', async () => {
+  const { onWindowOpen } = await windowOpen();
   const welcome = document.createElement('section');
   welcome.id = 'welcome';
   const close = document.createElement('button');

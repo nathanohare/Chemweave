@@ -68,7 +68,9 @@ describe('Import Structures from Picture', () => {
 describe('The welcome card and windows', () => {
   it('every way a window opens says so: modal windows, tool windows and floating boxes', async () => {
     const { installModalGuard } = await import('../src/ui/modal-guard');
-    const { onWindowOpen } = await import('../src/ui/window-open');
+    // (by a path Vite doesn't follow, so this file still loads on a base without it, for the fix-tests check)
+    const WINDOW_OPEN = '../src/ui/window-open';
+    const { onWindowOpen } = await (import(/* @vite-ignore */ WINDOW_OPEN) as Promise<typeof import('../src/ui/window-open')>);
     const { ToolWindow } = await import('../src/ui/tool-window');
     const { FloatBox } = await import('../src/ui/float-box');
     installModalGuard();
