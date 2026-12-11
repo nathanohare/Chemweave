@@ -53,12 +53,36 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     }
   }
   // (bonds made and taken away again in the same change were never in `before`: nothing names them)
+  // bonds this change made: a structure is what was left of it, so one drawn in the same change between
+  // two structures (delete two atoms and bond the pieces in one step) does not join another molecule's
+  // atoms to it
+  const fresh = new Set<number>();
+  for (const [key, e] of before) if (key[0] === 'b' && !e) fresh.add(Number(key.slice(1)));
+  /** The structure atom `a` is in, through the bonds there were before the change (fragmentOf's walk). */
+  const fragmentBefore = (a: number): Set<number> => {
+    if (!fresh.size) return doc.fragmentOf(a);
+    const seen = new Set<number>([a]), stack = [a];
+    while (stack.length) {
+      const id = stack.pop()!;
+      for (const bid of doc.adj.get(id) ?? []) {
+        if (fresh.has(bid)) continue;
+        const b = doc.bonds.get(bid);
+        if (!b) continue;
+        const n = b.a1 === id ? b.a2 : b.a1;
+        if (!seen.has(n) && doc.atoms.has(n)) { seen.add(n); stack.push(n); }
+      }
+      for (const m of [...(doc.atoms.get(id)?.multi ?? []), ...(doc.centresOf.get(id) ?? [])]) {
+        if (!seen.has(m) && doc.atoms.has(m)) { seen.add(m); stack.push(m); }
+      }
+    }
+    return seen;
+  };
   /** Each atom left in a structure a gone atom was in: the piece it is in (worked out once a piece). */
   const pieceOf = new Map<number, Piece>();
   const piece = (a: number): Piece => {
     const known = pieceOf.get(a);
     if (known) return known;
-    const f = doc.fragmentOf(a);
+    const f = fragmentBefore(a);
     let lowest = Infinity;
     for (const x of f) if (x < lowest) lowest = x;
     const p: Piece = { size: f.size, lowest, atoms: f };

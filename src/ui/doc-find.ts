@@ -9,7 +9,7 @@ import { OBJECT_CHAR } from '../document/document';
 import { trackFormattingIn, trackingFormatting } from '../document/revisions';
 import type { TextRun } from '../model';
 import * as rt from '../richtext';
-import { findAll, lookPatch, replaceRanges, trackedReplaceRanges, withoutDeleted, matchingScripts, type FindOptions, type ReplaceLook } from '../document/find';
+import { findIn, lookPatch, replaceRanges, trackedReplaceRanges, type FindOptions, type ReplaceLook } from '../document/find';
 import { addInfo } from './info-tip';
 
 export interface DocFindHost {
@@ -165,7 +165,7 @@ export class DocFind {
   /** Look again (the words or the text changed). */
   refresh(): void {
     const f = this.host.file();
-    this.hits = f && this.open ? matchingScripts(f.t.runs, this.findBox.value, withoutDeleted(f.t.runs, findAll(f.ed.text, this.findBox.value, this.options()))) : [];
+    this.hits = f && this.open ? findIn(f.t.runs, f.ed.text, this.findBox.value, this.options()) : [];
     this.showCount();
     this.host.redraw();
   }

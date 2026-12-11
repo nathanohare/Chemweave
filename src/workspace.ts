@@ -91,7 +91,13 @@ export interface Tab {
 export type SaveHow = 'saved' | 'autosaved';
 
 /** Where a tab opened from a file goes: `behind` the tab showing, without coming to the front; `made` is the tab, once made. */
-interface OpenAt { behind?: boolean; made?: Tab }
+interface OpenAt {
+  behind?: boolean;
+  made?: Tab;
+  /** Asked as the tab opened would come to the front: true keeps it behind (and sets `kept`). */
+  keepBehind?: () => boolean;
+  kept?: boolean;
+}
 
 export interface WorkspaceHooks {
   /** A 3-D molfile laid out flat with its stereochemistry kept, by the chemistry engine (src/io/molfile-3d.ts); left out where there is no engine. */
@@ -835,7 +841,10 @@ export class Workspace {
   private place(t: Tab, at: OpenAt = {}): void {
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     at.made = t;
-    if (!at.behind) this.activate(t, true);
+    // (a structure began to be drawn into the tab this copy replaces while the file was read: coming
+    // to the front would end it into that tab, so the copy stays behind and is refused)
+    if (!at.behind && at.keepBehind?.()) at.kept = true;
+    else if (!at.behind) this.activate(t, true);
   }
 
   /** The tab showing (or `t`), when it is new and untouched (an opened file takes its place). */
@@ -991,10 +1000,13 @@ export class Workspace {
     // without coming to the front, so the tab showing is never left (its typing, Outline View or
     // notes kept as they are), and an untouched new tab showing stays open)
     const at: OpenAt = { behind: !!as.behind && !!as.replace && as.replace !== this.active };
+    const rep = as.replace;
+    if (rep) at.keepBehind = () => this.tabs.includes(rep) && this.drawnOver(rep);
     const before = this.active;
     if (!(await this.openBytesNow(bytes, as.name, { kind: 'none' }, file, undefined, at))) return null;
     const t = at.made;
     if (!t || !this.tabs.includes(t)) return null;
+    if (at.kept) { this.drop(t); return null; }
     // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
     // (nor while a structure for a figure or cell is drawn in the split screen's canvas being replaced:
     // the app's document holds that structure then, and the canvas waits aside until Done or Cancel)

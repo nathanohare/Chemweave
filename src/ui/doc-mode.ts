@@ -43,7 +43,7 @@ import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { DocFind } from './doc-find';
-import { findAll, withoutDeleted, matchingScripts } from '../document/find';
+import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -400,7 +400,7 @@ export class DocumentMode {
     const q = this.navFound.q;
     const k = this.navHits;
     if (k && k.t === f.t && k.q === q) return k.hits;
-    const hits = matchingScripts(f.t.runs, q, withoutDeleted(f.t.runs, findAll(f.ed.text, q)));
+    const hits = findIn(f.t.runs, f.ed.text, q);
     this.navHits = { t: f.t, q, hits };
     return hits;
   }

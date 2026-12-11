@@ -14,6 +14,8 @@ export interface FindOptions {
   matchCase?: boolean;
   /** Only whole words (or formulas): "Me" doesn't find the "me" in "method". */
   wholeWord?: boolean;
+  /** Keep places that overlap one found before (findIn drops them itself, after its own checks). */
+  overlapping?: boolean;
 }
 
 /** How replaced text looks. `plain` first takes off bold, italic, underline, subscript, superscript and formula. */
@@ -56,7 +58,7 @@ export function findAll(text: string, query: string, opts: FindOptions = {}): [n
     re.lastIndex = a + ((hay.codePointAt(a) ?? 0) > 0xffff ? 2 : 1);
     if (m[0].includes('\n') || m[0].includes(OBJECT_CHAR)) continue;
     if (opts.wholeWord && (wordChar(text[a - 1]) || wordChar(text[b]))) continue;
-    if (out.length && a < out[out.length - 1][1]) continue;
+    if (!opts.overlapping && out.length && a < out[out.length - 1][1]) continue;
     out.push([a, b]);
   }
   return out;
@@ -248,6 +250,18 @@ export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, n
 }
 
 /** Leave out places in text deleted while tracking changes (still there, struck through, but gone from what the text says). */
+/**
+ * Every place the words are found in these runs: by letters, then where the search's subscript and
+ * superscript characters say, then not in deleted text, and only then one place for each stretch of
+ * text, so a place the checks drop never hides the one that overlaps it (²² in 222).
+ */
+export function findIn(runs: TextRun[], text: string, query: string, opts: FindOptions = {}): [number, number][] {
+  const hits = withoutDeleted(runs, matchingScripts(runs, query, findAll(text, query, { ...opts, overlapping: true })));
+  const out: [number, number][] = [];
+  for (const h of hits) if (!out.length || h[0] >= out[out.length - 1][1]) out.push(h);
+  return out;
+}
+
 export function withoutDeleted(runs: TextRun[], hits: [number, number][]): [number, number][] {
   const del: [number, number][] = [];
   let at = 0;
