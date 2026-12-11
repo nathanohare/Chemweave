@@ -81,17 +81,18 @@ export async function knownPeaks(solvent: string, nuc: CheckNucleus, imported: s
 }
 
 /**
- * A table's column of solvents, which its rows are for (`headed`: its header says so): one whose
- * header names solvents or the medium ("Solvent", "NMR Solvent", "Solvent name", "Medium", not
- * "Solvent-free"); or else a column after the first that holds this solvent's name, under a
+ * A table's column of solvents, which its rows are for: one whose header is only solvent or
+ * medium ("Solvent", "NMR Solvent", "Solvent name", "Medium", not "Solvent class" or
+ * "Solvent-free"; `headed` when it is after the first column, so it filters rows also beside
+ * columns per solvent, while a first column so headed may be the compounds' names); or else a column after the first that holds this solvent's name, under a
  * header that doesn't say it holds compounds. The first column, where the compounds' names are,
  * counts only by its header: a table of acetone, THF and toluene as impurities is never one.
  */
 function solventColumn(t: KbTable, sameSolvent: (v: Cell | undefined) => boolean): { col: KbColumn; headed: boolean } | undefined {
   const label = (c: KbColumn) => (typeof c.label === 'string' ? c.label.normalize('NFKC') : '');
-  const headed = t.columns.find((c) => !c.shift && /\b(solvents?|medium|media)\b(?![-\u2010\u2011]|\s*free)/i.test(label(c)) && !/\bresidual\b/i.test(label(c)));
-  if (headed) return { col: headed, headed: true };
-  const other = t.columns.find((c, k) => k > 0 && !c.shift && !/compound|impurit|substance|\bname\b|analyte|species|chemical|reagent/i.test(label(c)) && t.rows.some((r) => sameSolvent(r[c.key])));
+  const headed = t.columns.findIndex((c) => !c.shift && /^\s*(nmr\s+|deuterated\s+)?(solvents?|medium|media)(\s+(names?|used))?\s*(\([^)]*\))?\s*$/i.test(label(c)));
+  if (headed >= 0) return { col: t.columns[headed], headed: headed > 0 };
+  const other = t.columns.find((c, k) => k > 0 && !c.shift && !/compound|impurit|substance|\bname\b|analyte|species|chemical|reagent|note|remark|comment|reference|source/i.test(label(c)) && t.rows.some((r) => sameSolvent(r[c.key])));
   return other ? { col: other, headed: false } : undefined;
 }
 

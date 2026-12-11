@@ -62,6 +62,14 @@ describe('Check NMR Data ▸ an imported impurity table with solvents among its 
     expect(importedPeaks(json, 'CDCl3', '1H').map((x) => x.shift)).toEqual([1.11]);
   });
 
+  it('keeps the rows of a first column headed Solvent beside columns per solvent, and ignores a Solvent class column', () => {
+    // (the numbers are parse inputs only, no chemistry claim)
+    const first = JSON.stringify([{ id: 'user-13', title: 'Example', columns: [{ key: 's', label: 'Solvent' }, { key: 'a', label: '1H CDCl3', shift: '1H' }, { key: 'b', label: '1H DMSO-d6', shift: '1H' }], rows: [{ s: 'Acetone', a: '2.17', b: '2.09' }, { s: 'Toluene', a: '2.36', b: '2.30' }] }]);
+    expect(importedPeaks(first, 'CDCl3', '1H').map((x) => x.shift)).toEqual([2.17, 2.36]);
+    const cls = JSON.stringify([{ id: 'user-14', title: 'Example', columns: [{ key: 'n', label: 'Name' }, { key: 'c', label: 'Solvent class' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ n: 'Example A', c: 'Class 2', h: '1.1' }, { n: 'Example B', c: 'Class 3', h: '2.2' }] }]);
+    expect(importedPeaks(cls, 'CDCl3', '1H').map((x) => x.shift)).toEqual([1.1, 2.2]);
+  });
+
   it('takes a Solvent column after the names over the first column', () => {
     // (the numbers are parse inputs only, no chemistry claim)
     const json = JSON.stringify([{ id: 'user-5', title: 'Example', columns: [{ key: 'name', label: '' }, { key: 'sol', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ name: 'Acetone', sol: 'CDCl3', h: '2.17' }, { name: 'Acetone', sol: 'DMSO-d6', h: '2.09' }] }]);
