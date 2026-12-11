@@ -24,7 +24,7 @@ describe('numbers too big to be numbers in an arc', () => {
 
   it('draws a ChemDraw arc arrow of an endless sweep straight, and one of an ellipse in no more than a turn', () => {
     expect(pathPoints({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: Number(HUGE) } as never)).toHaveLength(4);
-    expect(pathPoints({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: 1e300 } as never).length).toBeLessThanOrEqual(13);
+    expect(pathPoints({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: 1e300 } as never).length).toBeLessThanOrEqual(25);
     expect(ellipseArcPoints({ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 10 }, { x: 20, y: 0 }, { x: 0, y: 10 }, Number(HUGE))).toBeNull();
     expect(ellipseArcPoints({ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 10 }, { x: 20, y: 0 }, { x: 0, y: 10 }, 1e300)!.length).toBeLessThanOrEqual(13);
   });

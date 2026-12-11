@@ -23,9 +23,10 @@ function lineTo(pts: Vec[], to: Vec): void {
 function adjust(geom: Element | null, name: string, dflt: number): number {
   const gd = kids(kid(geom, 'avLst'), 'gd').find((g) => g.getAttribute('name') === name);
   const m = /^val\s+(-?\d+)$/.exec(gd?.getAttribute('fmla')?.trim() ?? '');
-  // (a number too big to be one, in a damaged or hostile file, is the default; a connector's bend stays near its box)
+  // (a number too big to be one, in a damaged or hostile file, is the default; a bend far off its box (Word writes
+  // them for a thin one) is kept, and a shape whose points land too far off is not read, in wordShapePaths)
   const v = m ? Number(m[1]) / 100000 : dflt;
-  return Number.isFinite(v) ? Math.max(-10, Math.min(10, v)) : dflt;
+  return Number.isFinite(v) ? v : dflt;
 }
 
 /**
@@ -74,7 +75,7 @@ const MAX_COORD = 27273042316900;
 export const MAX_PATH_POINTS = 100000;
 
 /** The most paths one shape is read to (each becomes a figure of its own). */
-export const MAX_PATHS = 500;
+export const MAX_PATHS = 5000;
 
 /** The farthest from its box, in points, a shape's point may be: past it the shape is not read. */
 const MAX_REACH = 1e6;
@@ -143,7 +144,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
     }
     done();
   }
-  return out.length ? out : null;
+  return out.length && out.length <= MAX_PATHS && total <= MAX_PATH_POINTS ? out : null;
 }
 
 /**
