@@ -138,7 +138,7 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
 describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', () => {
   function makeDocPasteSmiles(o: {
     clipboard: string;
-    docMode: { file: object | null; insertObject: (obj: unknown, kind: string) => void; undoMark: () => object };
+    docMode: { file: { t?: object } | null; insertObject: (obj: unknown, kind: string) => void };
     docActive: () => boolean;
     onLookup?: () => void;
     flashes: string[];
@@ -174,11 +174,9 @@ describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', (
   it('flashes what was left out after inserting the structure, and stops if the document changed while awaiting', async () => {
     const flashes: string[] = [];
     const inserted: unknown[] = [];
-    let mark = {};
-    const docMode: { file: object | null; insertObject: (obj: unknown, kind: string) => void; undoMark: () => object } = {
+    const docMode: { file: { t?: object } | null; insertObject: (obj: unknown, kind: string) => void } = {
       file: { id: 1 },
-      insertObject: (obj) => { inserted.push(obj); mark = {}; },
-      undoMark: () => mark,
+      insertObject: (obj) => { inserted.push(obj); if (docMode.file) docMode.file.t = {}; },
     };
     const paste = makeDocPasteSmiles({
       clipboard: '*CC* |Sg:n:1,2::ht|',

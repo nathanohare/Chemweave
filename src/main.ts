@@ -10756,12 +10756,12 @@ function sheetKey(e: KeyboardEvent): boolean {
   return false;
 }
 
-/** A SMILES string, molfile or name as a drawing, for a cell. */
 /** A note said where it can be seen: above an open window (its backdrop hides the status bar), else in the status bar. */
 function noteOnTop(m: string): void {
   if (modalWindowOpen()) sayInTopWindow(m, document, 9000); else flash(m, 9000);
 }
 
+/** A SMILES string, molfile or name as a drawing, for a cell. */
 async function textToStructure(text: string, style: DocStyle, smilesOnly = false): Promise<{ contents: Contents; notes: string[] } | { error: string }> {
   const t = text.trim();
   if (!t) return { error: 'Type a name or SMILES.' };
@@ -13062,10 +13062,11 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     const r = await textToStructure(text, docStyle());
     if (!file || docMode?.file !== file || !docActive()) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
-    const before = docMode.undoMark();
+    // (the document's text, not the undo step: typing in a table cell has its own undo list)
+    const before = docMode.file?.t;
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
     // (only when it was inserted: a protected document's refusal stays said)
-    if (r.notes.length && docMode.undoMark() !== before) flash('Note: ' + r.notes.join(' '), 9000);
+    if (r.notes.length && docMode.file?.t !== before) flash('Note: ' + r.notes.join(' '), 9000);
   },
   'name-to-structure': () => docMode.run('structure-from-name-doc'),
   // View > Document > New Window: the document in another tab too, with its own view and place

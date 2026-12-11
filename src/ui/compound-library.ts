@@ -54,8 +54,7 @@ export interface CompoundLibraryHost {
   selected(): Promise<StructureIn[] | string>;
   /** Every structure with a compound number in the file showing; a string says why there are none. */
   numbered(): Promise<StructureIn[] | string>;
-  /** A structure from a name or SMILES (with the name as its name, when it was one). */
-  /** `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
+  /** A structure from a name or SMILES (with the name as its name, when it was one). `notes`: what the drawing left out (CXSMILES extras) or the name reader said, told with the Added message. */
   fromText(text: string): Promise<(StructureIn & { notes?: string[] }) | { error: string }>;
   /** Structures from molfiles (an SD file's records); null for one that can't be read. What to say about the rest goes into `notes` when given (else it is flashed). */
   fromMolfiles(molfiles: string[], notes?: string[]): Promise<(StructureIn | null)[]>;
