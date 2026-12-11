@@ -366,8 +366,8 @@ export class ChemClient {
   }
 
   /** Pieces of a structure (a molfile) when bonds between molfile atoms are broken. */
-  async fragments(molblock: string, cuts: [number, number][]): Promise<MassFragment[] | { error: string }> {
-    const r = await this.request<Extract<ChemResponse, { type: 'fragments' }>>((id) => ({ type: 'fragments', id, molblock, cuts }));
+  async fragments(molblock: string, cuts: [number, number][], joins: [number, number][] = []): Promise<MassFragment[] | { error: string }> {
+    const r = await this.request<Extract<ChemResponse, { type: 'fragments' }>>((id) => ({ type: 'fragments', id, molblock, cuts, joins }));
     return r.results;
   }
 

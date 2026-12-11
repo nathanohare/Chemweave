@@ -29,18 +29,25 @@ export const COMPOUND_RECORDS = (data as unknown as { compounds: CompoundRecord[
 
 /**
  * Vapour pressure in mmHg from texts like "0.677 mm Hg at 25 °C", "65 Pa", "1.2 kPa", "1 atm" or
- * "4.5 mPa" (millipascals, told from megapascals, "MPa", by their case); a tolerance after the value
+ * "4.5 mPa" (millipascals, told from megapascals, "MPa", by their case) or "1.5 x 10^-3 mPa"; a tolerance after the value
  * ("20.8 +/- 1 mm Hg") is not read as it.
  */
 export function vpMmHg(text: string): number | null {
-  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*[-+−]?\d+|e[-+]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(text.replace(TOLERANCE, ''));
+  return vpRead(text)?.mmHg ?? null;
+}
+
+/** vpMmHg's reading and where in the text (with any tolerance taken out) it was written. */
+function vpRead(text: string): { mmHg: number; at: number; text: string } | null {
+  const t = text.replace(TOLERANCE, '');
+  // (an exponent's minus may be the true minus, "1.2e−3 mm Hg")
+  const m = /(\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*10\s*\^?\s*[-+−]?\d+|e[-+−]?\d+)?)\s*(mm ?Hg|mmHg|torr|kPa|MPa|Pa|atm|bar|psi)\b/i.exec(t);
   if (!m) return null;
-  const s = m[1].replace(/,/g, '').replace(/\s/g, '');
-  const sci = /^([\d.]+)[xX×]10([-+−]?\d+)$/.exec(s);
+  const s = m[1].replace(/,/g, '').replace(/\s/g, '').replace('−', '-');
+  const sci = /^([\d.]+)[xX×]10\^?([-+−]?\d+)$/.exec(s);
   const v = sci ? Number(sci[1]) * 10 ** Number(sci[2].replace('−', '-')) : Number(s);
   const u = m[2].toLowerCase().replace(/\s/g, '');
   const f = u === 'mmhg' || u === 'torr' ? 1 : u === 'kpa' ? 7.50062 : u === 'pa' ? 0.00750062 : u === 'mpa' ? (m[2] === 'mPa' ? 0.00000750062 : 7500.62) : u === 'atm' ? 760 : u === 'bar' ? 750.062 : 51.7149;
-  return Number.isFinite(v) ? v * f : null;
+  return Number.isFinite(v) ? { mmHg: v * f, at: m.index, text: t } : null;
 }
 
 /** A number with sensible significant figures: 0.0012, 0.68, 7.3, 162, 90,000; below 0.001 as 9.8 × 10⁻¹¹ (it was rounded to 0). */
@@ -371,9 +378,13 @@ const rowLinks = (row: Record<string, Cell>): KbSource[] => {
 
 /** A Physical Constants row. */
 export function constantsRow(r: CompoundRecord): Record<string, Cell> {
-  const vp = r.vp ? vpMmHg(r.vp.text) : null;
+  const vr = r.vp ? vpRead(r.vp.text) : null;
+  const vp = vr?.mmHg ?? null;
   // the temperature its source measured it at (null when it doesn't say)
-  const vpAt = r.vp && vp !== null && vp <= 760 ? readPressureAt([r.vp.text])?.at ?? null : null;
+  // (read from the clause, cut at ";", that gave the pressure: a text with several, "20 Pa at 25 °C;
+  // 1.2e-3 Pa at 80 °C", never pairs one with another's temperature)
+  const clause = vr ? vr.text.slice(vr.text.lastIndexOf(';', vr.at) + 1).split(';')[0] : '';
+  const vpAt = vp !== null && vp <= 760 ? readPressureAt([clause])?.at ?? null : null;
   const mp = tempCell(r.mp?.text), bp = tempCell(r.bp?.text, 'bp'), density = densityCell(r.density?.text), flash = tempCell(r.flash?.text, 'flash');
   const src = [['mp', r.mp], ['bp', r.bp], ['density', r.density], ['flash point', r.flash], ['VP', r.vp]].filter(([, v]) => v).map(([k, v]) => `${k} ${(v as { source: string }).source}`).join('; ');
   return {

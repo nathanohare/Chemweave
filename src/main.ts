@@ -95,7 +95,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
-import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
+import { smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
@@ -2825,13 +2825,15 @@ function conformerTools(molblock: string): ConformerTools {
       const zip: FileType = { description: `${what} files (zip)`, extension: 'zip', mime: 'application/zip' };
       const single = files.length === 1;
       const target = await saveFileDialog(single ? files[0].name : files[0].name.replace(/_conf\d+\.\w+$/, '') + `_${ext}.zip`, single ? one : zip).catch(async (e) => { await showError(String(e)); return null; });
-      if (!target) return;
+      if (!target) return null;
       try {
         if (single) await writeFile(target.ref, target.name, files[0].text, one);
         else await writeFile(target.ref, target.name, zipSync(Object.fromEntries(files.map((f) => [f.name, new TextEncoder().encode(f.text)]))), zip);
         flash(`Saved ${target.name}.`);
+        return target.name;
       } catch (e) {
         await showError(`Could not save ${target.name}: ${String(e)}`);
+        return null;
       }
     },
   };
@@ -3708,9 +3710,17 @@ const namer = new StructureNamer(new URL('pyodide/', document.baseURI).href, new
 const nameTools: NameTools = {
   graph: (molblock) => chem.namerGraph(molblock),
   propose: (graph) => namer.propose(graph),
-  read: async (name) => { const r = await names.read(name); return r.ok ? r.smiles : null; },
+  // (a reader that failed, rather than a name that didn't read back, is thrown, so nameOf doesn't keep
+  // "none" for the structure and the next try reads it afresh)
+  read: async (name) => {
+    const r = await names.read(name);
+    if (r.failed) throw new Error(r.message);
+    return r.ok ? r.smiles : null;
+  },
   canonical: (smiles) => chem.canonical(smiles),
 };
+/** Structures, by SMILES, whose automatic naming failed this session (see nameForPanel). */
+const autoNameFailed = new Set<string>();
 /** Each structure's systematic name this session, by SMILES, for the Analysis panel. */
 const nameStates = new Map<string, NameState>();
 /** The names being worked out now, by SMILES. */
@@ -3747,7 +3757,10 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
 async function nameForPanel(smiles: string, molblock: string): Promise<void> {
   const p = nameOf(smiles, molblock);
   scheduleAnalysis(true);
-  await p.catch((e) => flash((e as Error).message));
+  // (a structure whose naming failed, the name reader or namer having failed, isn't named
+  // automatically again this session, so a reader that fails every time doesn't start it over and
+  // over; Structure to Name still tries it)
+  await p.catch((e) => { autoNameFailed.add(smiles); flash((e as Error).message); });
   scheduleAnalysis(true);
 }
 
@@ -3833,6 +3846,8 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
   const r = await names.read(name);
   namesReady = true;
   if (!chem.ready) return { error: engineDownText() };
+  // (the name reader itself failed: the name wasn't read at all, so it isn't sent to PubChem, and the reason is shown)
+  if (r.failed) return { error: `${r.message.trim().replace(/([^.])$/, '$1.')} Try again.` };
   if (!r.ok) {
     const why = r.message.trim().replace(/([^.])$/, '$1.');
     const failed = (more: string): NameError => ({ ...unreadableName(name, why), details: `${why}${more ? ' ' + more : ''}` });
@@ -10112,7 +10127,8 @@ async function labCalculator(): Promise<void> {
   const last = lastAnalysis;
   const picked = editor.sel.atoms;
   const rIdx = last && last.shown === doc.contentsKey
-    ? last.results.findIndex((x, i) => !x.error && !x.partial && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
+    // (and not a polymer, (C2H4)n, whose mw is its end groups' only)
+    ? last.results.findIndex((x, i) => !x.error && !x.partial && !x.polymer && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
     : -1;
   const r = rIdx >= 0 && last ? last.results[rIdx] : undefined;
   const anchor = canvasRibbon.el.querySelector<HTMLElement>('button.cr-calc');
@@ -17132,17 +17148,21 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
     .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+  // (a line across only hapto bonds, to a ring's or allyl's middle, or a variable attachment's, which aren't broken here, draws nothing)
+  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
   const cutWas = cutPlaces();
-  const res = await chem.fragments(ex.molblock, cuts).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  // (a hapto complex stays whole: its rings with their metal)
+  const joins = haptoJoins(doc, ex);
+  const res = await chem.fragments(ex.molblock, cuts, joins).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
   // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too;
   // other atoms may have moved, but not a broken bond's, which the line was drawn across)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {
@@ -17250,7 +17270,7 @@ async function editLabCalc(id: string | null): Promise<void> {
   changeAnalysisPrefs((q) => placeCalc(q, got));
 }
 /** The structure last analysed, for previews of lab calculations and descriptors. */
-const analysisSample = () => lastAnalysis?.results.find((r) => !r.error && !r.partial && r.mw > 0) ?? null;
+const analysisSample = () => lastAnalysis?.results.find((r) => !r.error && !r.partial && !r.polymer && r.mw > 0) ?? null;
 /** Settings ▸ Analysis works on the same settings as the panel's Customize, so the two always agree. */
 const analysisHost: AnalysisSettingsHost = {
   prefs: analysisPrefs,
@@ -17267,7 +17287,9 @@ const analysisHost: AnalysisSettingsHost = {
 let namerTimer = 0;
 function startNamerSoon(): void {
   if (namerTimer || namer.ready) return;
-  namerTimer = window.setTimeout(() => { namer.start().then(() => scheduleAnalysis(true), () => { /* stays unnamed; tried again next session */ }); }, 3000);
+  // (the timer is cleared once the namer has started, so if it stops later, a later analysis starts
+  // it again; one that couldn't start stays unnamed and is tried again next session)
+  namerTimer = window.setTimeout(() => { namer.start().then(() => { namerTimer = 0; scheduleAnalysis(true); }, () => { /* stays unnamed; tried again next session */ }); }, 3000);
 }
 /** What PubChem had on each structure looked up this session, by SMILES. */
 const pubchemStates = new Map<string, PubChemState>();
@@ -17486,7 +17508,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
-type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[] };
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[]; joins: [number, number][] };
 
 /**
  * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
@@ -17498,14 +17520,16 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const species = { species: placeSpecies(doc, ions, editor.measure()) };
   const names = genericNames(f);
   const x = expandNumbered(doc, f, groups);
-  if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups };
+  // (with what holds each hapto complex together, from the drawing the molfile was written from, so
+  // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
+  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
   const ex = toMolfile(x.doc, x.ids, '', species);
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const at = new Map(ex.map.map((id, k) => [id, k]));
   const moved = new Map<number, [number, number]>();
   for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups };
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
 /**
@@ -17517,7 +17541,8 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
 async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
   if (ex.names.length) r = { ...r, partial: true };
   // (counted, and checked, as the command line counts: src/cli/ops.ts `structures`)
-  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts) => chem.fragments(mb, cuts), stale);
+  // (a hapto complex in a unit weighed whole, its rings with their metal, as Mass Fragmentation does)
+  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins), stale);
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */
@@ -17738,7 +17763,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
   const anyGroup = (i: number) => !!results[i].partial || !!exports[i].generic.length;
   if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
-  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
+  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles) && !autoNameFailed.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
   const firstAt = results.findIndex((r) => !r.error && r.formula);
@@ -17753,7 +17778,8 @@ async function runAnalysis(force: boolean): Promise<void> {
     simple: boxRow(prefs.ribbon.simple),
   } : null);
   if (labCalcPane) {
-    const usable = first && !first.partial && first.mw > 0;
+    // (not a polymer, whose mw is its end groups' only)
+    const usable = first && !polymers[firstAt] && !first.partial && first.mw > 0;
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }

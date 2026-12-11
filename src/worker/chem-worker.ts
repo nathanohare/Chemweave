@@ -35,7 +35,7 @@ export type ChemRequest =
   /** The Hammett groups at a core's marked (*) positions in each molecule (see src/chem/hammett-match.ts). */
   | { type: 'hammett'; id: number; core: string; mols: string[] }
   /** The pieces a molfile falls into when bonds (pairs of molfile atoms, 0-based) are broken. */
-  | { type: 'fragments'; id: number; molblock: string; cuts: [number, number][] }
+  | { type: 'fragments'; id: number; molblock: string; cuts: [number, number][]; joins?: [number, number][] }
   /** The largest part `mol` shares with `ref` (both molfiles): pairs of matching atoms, [ref atom, mol atom], 0-based. */
   | { type: 'common'; id: number; ref: string; mols: string[] }
   /** A molfile as the systematic namer reads it, with its SMILES to check the name against. */
@@ -63,6 +63,8 @@ export interface FragmentResult {
   tooDeep?: boolean;
   /** Properties, elemental analysis and estimates for the Analysis panel. */
   props?: PanelProps;
+  /** A polymer, (C2H4)n: its formula has the unit in brackets and its masses are the end groups' only. */
+  polymer?: boolean;
   error?: string;
 }
 

@@ -345,9 +345,9 @@ export interface WeighedUnit { text: string; count: number | null; counts: Recor
  */
 export async function weighLeftUnits(
   doc: Doc,
-  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]> },
+  ex: { molblock: string; map: number[]; moved?: Map<number, [number, number]>; joins?: [number, number][] },
   left: readonly RepeatGroup[],
-  fragments: (molblock: string, cuts: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
+  fragments: (molblock: string, cuts: [number, number][], joins: [number, number][]) => Promise<{ atoms: number[]; counts: Record<string, number>; exact: number; mw: number; partial?: boolean; charge?: number }[] | { error: string } | null>,
   stale: () => boolean = () => false,
 ): Promise<(WeighedUnit | null)[] | null> {
   const index = new Map<number, number>();
@@ -356,7 +356,14 @@ export async function weighLeftUnits(
   for (const g of left) {
     const cuts = g.crossing.map((c) => { const m = ex.moved?.get(c.bond); if (m) return m; const b = doc.bonds.get(c.bond); return b ? [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined] : [undefined, undefined] as [undefined, undefined]; })
       .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
-    const pieces = cuts.length ? await fragments(ex.molblock, cuts).catch(() => null) : null;
+    // (what holds a hapto complex together, molfile.ts haptoJoins: brackets across one, a ring in
+    // the unit and its metal outside it or the other way round, can't cut the unit out, as a hapto
+    // bond isn't broken; the unit would take the metal and all beyond it, or be the engine's ionic
+    // Cp⁻, so it isn't weighed)
+    const inside = new Set(g.inner.map((id) => index.get(id)).filter((k): k is number => k !== undefined));
+    const joins = ex.joins ?? [];
+    if (joins.some(([p, q]) => inside.has(p) !== inside.has(q))) { units.push(null); continue; }
+    const pieces = cuts.length ? await fragments(ex.molblock, cuts, joins).catch(() => null) : null;
     // (another run, or another drawing, came up while the engine worked: the next group's bonds mean nothing now)
     if (stale()) return null;
     const at = index.get(g.inner[0]);

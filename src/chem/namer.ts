@@ -13,7 +13,7 @@ export class StructureNamer {
   private worker: Worker | null = null;
   private started: Promise<void> | null = null;
   private nextId = 1;
-  private pending = new Map<number, (name: string) => void>();
+  private pending = new Map<number, { resolve: (name: string) => void; reject: (e: Error) => void }>();
   /** How long starting took (download and set-up of Python and the rules), once ready. */
   loadMs = 0;
   /** True once the namer has started this session, so names can come without being asked for. */
@@ -38,27 +38,39 @@ export class StructureNamer {
         else if (m.type === 'error') reject(new Error(m.message));
         else if (m.type === 'name') {
           const cb = this.pending.get(m.id);
-          if (cb) { this.pending.delete(m.id); cb(m.name); }
+          if (cb) { this.pending.delete(m.id); cb.resolve(m.name); }
         }
       };
-      this.worker.onerror = (e) => reject(new Error('The namer failed: ' + (e.message || 'unknown error')));
+      // (after it has started too: names waiting on it are refused with the reason, and the next one
+      // starts it afresh)
+      // (only this worker's: a late error from one already ended doesn't touch the one in its place)
+      const w = this.worker;
+      w.onerror = (e) => {
+        if (this.worker !== w) return;
+        const err = new Error('The namer failed: ' + (e.message || 'unknown error'));
+        reject(err);
+        for (const [, cb] of this.pending) cb.reject(err);
+        this.pending.clear();
+        if (this.started === started) { w.terminate(); this.worker = null; this.started = null; this.ready = false; }
+      };
       this.send({ type: 'init', pyodide: this.pyodideUrl, wheel: this.wheelUrl });
     });
+    const started = this.started;
     // let a later call try again after a failure
-    this.started.catch(() => { this.worker?.terminate(); this.worker = null; this.started = null; });
-    return this.started;
+    started.catch(() => { if (this.started !== started) return; this.worker?.terminate(); this.worker = null; this.started = null; });
+    return started;
   }
 
   private send(m: NamerRequest): void {
     this.worker?.postMessage(m);
   }
 
-  /** OpenClatura's name for a structure graph, unchecked; "" when it has none. Rejects only if the namer can't start. */
+  /** OpenClatura's name for a structure graph, unchecked; "" when it has none. Rejects only if the namer can't start or fails. */
   async propose(graph: NamerGraph): Promise<string> {
     await this.start();
     const id = this.nextId++;
-    return new Promise<string>((resolve) => {
-      this.pending.set(id, resolve);
+    return new Promise<string>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
       this.send({ type: 'name', id, graph });
     });
   }

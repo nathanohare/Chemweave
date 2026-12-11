@@ -1,0 +1,3 @@
+Fixed: 3-D models, structure names and Structure from Name or SMILES no longer wait forever when their background helper fails with an error after it has started: the request in hand says why it failed (a name is then not looked up on PubChem), and the next one, including the Analysis panel's automatic name, starts the helper again.
+Fixed: Gaussian and ORCA input files of a structure labeled with an isotope, such as ¹³C, D or ³⁶Cl, now name that isotope for each atom (one with no known mass is written plain, with a message), so a frequency job is run for the labeled molecule, also for a salt.
+Fixed: 3-D model window: Copy MOL and SD File, All Conformers now keep isotope labels, such as ¹³C or D.

@@ -5,7 +5,7 @@
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
 import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
-import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, type JobackResult } from './analysis';
+import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
 
@@ -44,7 +44,7 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
       formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
       clogp: one ? d.CrippenClogP : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
       logS: (one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null) ?? undefined,
-      bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
+      bp: jb ? jobackTb(jb) : null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
     };
   } finally {
     mol.delete();
@@ -208,7 +208,8 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   // is no real compound, nor for a lone ion such as Na+)
   const one = oneCompound(parsedJson);
   const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
-  const vp = jb.tb === null ? null : vapourPressure(jb.tb, fishtine(jb.groups), jb.tm);
+  const tb = jobackTb(jb);
+  const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];
   try {
     pka = estimatePka(json);
@@ -278,9 +279,10 @@ export interface MassFragment {
  * Mass fragmentation: the pieces a structure falls into when the given bonds (pairs of molfile
  * atoms) are broken, each with its formula and masses. Every atom keeps the hydrogens it has in the
  * whole molecule, so the pieces are the radicals a bond's breaking leaves, as in ChemDraw's tool.
- * Only pieces next to a broken bond are returned.
+ * Only pieces next to a broken bond are returned. `joins` are pairs held together though the
+ * molfile has no bond between them (a hapto ring and its metal: molfile.ts haptoJoins).
  */
-export function massFragments(RDKit: any, molblock: string, cuts: [number, number][]): MassFragment[] | { error: string } {
+export function massFragments(RDKit: any, molblock: string, cuts: [number, number][], joins: [number, number][] = []): MassFragment[] | { error: string } {
   const mol = RDKit.get_mol(molblock);
   if (!mol || !mol.is_valid()) { mol?.delete?.(); return { error: 'Could not read this structure (check valences).' }; }
   let j: any;
@@ -297,6 +299,12 @@ export function massFragments(RDKit: any, molblock: string, cuts: [number, numbe
   for (const b of j.molecules[0].bonds) {
     const [p, q] = b.atoms as [number, number];
     if (cut.has(p < q ? `${p},${q}` : `${q},${p}`)) continue;
+    adj[p].push(q);
+    adj[q].push(p);
+  }
+  // (what the molfile leaves out but holds the pieces together: a hapto ring and its metal)
+  for (const [p, q] of joins) {
+    if (p >= n || q >= n) continue;
     adj[p].push(q);
     adj[q].push(p);
   }

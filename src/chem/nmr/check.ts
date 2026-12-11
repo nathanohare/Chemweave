@@ -80,12 +80,15 @@ export interface CheckResult {
   /** Measured total (H or C, peaks of the structure only) and the structure's own. */
   measuredTotal: number | null;
   structureTotal: number;
+  /** What of the structure was matched to each measured peak: H for 1H, predicted rows (sets of equivalent carbons) for 13C. */
+  matched?: number[];
 }
 
 // ---------------------------------------------------------------------------------------------
 // Reading peak lists
 
 const NUM = String.raw`-?\d+(?:\.\d+)?`;
+const num = (s: string): number => Number(s.replace('−', '-'));
 const DASH = String.raw`\s*[-‒–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
@@ -110,7 +113,7 @@ function inLabel(body: string, at: number): boolean {
  */
 // (Anal. and Rƒ end in a character that is no word character, so no \b after them: "Anal. Calcd";
 // an elemental analysis also starts "anal. calcd", "Elemental analysis", "EA calcd" or a bare "Calcd for")
-const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental [Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
+const LIST_END = /\b(\d{1,3}[A-Z][a-z]?)(?:\s*\{[^}]*\})?\s*NMR\b|\b(?:HRMS|HR-?MS|LRMS|ESI-?MS|MS|FT-?IR|IR|UV|Rf|R_f)\b|\b(?:[Aa]nal\.|Rƒ)|\b[Ee]lemental\s+[Aa]nalysis\b|\bEA\s+[Cc]alc|\b[Cc]alcd\.?\s+for\b|\b[Mm]\.?[Pp]\.?\s*[:=]?\s*-?\d|\[α\]/g;
 
 const SUPER_DIGITS = '⁰¹²³⁴⁵⁶⁷⁸⁹';
 /** Superscript and subscript digits as plain ones: "¹³C NMR (101 MHz, CDCl₃)" → "13C NMR (101 MHz,
@@ -131,17 +134,23 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon, a colon,
   // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
   // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
-  const t = plainDigits(text.replace(/ /g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
+  // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
+  const t = plainDigits(text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
     .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'));
-  const marks: { at: number; nuc: CheckNucleus }[] = [];
-  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])\b/g;
-  for (let m: RegExpExecArray | null; (m = re.exec(t));) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C' });
+  const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
+  // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
+  // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")
+  const inside = pairedInside(t);
+  const re = /\b(1H|13C)(?:\s*\{1H\})?\s*NMR|δ\s*([HC])(?![A-Za-z]|\d+[A-Z])/g;
+  for (let m: RegExpExecArray | null; (m = re.exec(t));) if (m[1] || !inside(m.index)) marks.push({ at: m.index, nuc: m[1] ? (m[1] as CheckNucleus) : m[2] === 'H' ? '1H' : '13C', head: !m[1] });
   // where a list stops short of the next 1H or 13C mark: another nucleus's list (19F, 31P NMR) or
   // the rest of the paragraph (HRMS, IR, mp, [α]D, Rf), whose numbers aren't shifts
   const ends = [...t.matchAll(LIST_END)].filter((m) => !m[1] || (m[1] !== '1H' && m[1] !== '13C'));
-  const stops = ends.map((m) => m.index!);
+  // (but not a word inside a peak's brackets, "128.4 (C-F, 19F NMR coupled)")
+  const stops = ends.map((m) => m.index!).filter((x) => !inside(x));
   // merge marks that follow each other closely ("1H NMR ... δH" is one list)
-  const blocks: { nuc: CheckNucleus; text: string }[] = [];
+  // (dec: whether the list holds a decimal number outside a frequency, kept as the list grows)
+  const blocks: { nuc: CheckNucleus; text: string; dec?: boolean }[] = [];
   // (with no 1H or 13C mark, a list is guessed from the numbers up to the next stop. Text that
   // starts with another nucleus's list, "31P NMR (162 MHz) δ 25.3", has none to guess from; text
   // that starts with other data, "Rf 0.35 (hexanes/EtOAc 4:1); δ 7.26 (s, 1H)" or "mp 120 °C. δ …",
@@ -157,10 +166,44 @@ export function parsePeakLists(text: string): MeasuredList[] {
   marks.forEach((m, k) => {
     const end = Math.min(k + 1 < marks.length ? marks[k + 1].at : t.length, stops.find((x) => x > m.at) ?? t.length);
     const last = blocks[blocks.length - 1];
-    if (last && last.nuc === m.nuc && !/\d+\.\d+/.test(last.text.replace(/\([^)]*MHz[^)]*\)/g, ''))) last.text += t.slice(m.at, end);
-    else blocks.push({ nuc: m.nuc, text: t.slice(m.at, end) });
+    // (and a δH or δC written again before each shift of the same list, "δH 7.26 (…), δH 0.00 (…)",
+    // goes on the list rather than starting another, which would go unchecked; only straight after a
+    // comma, with no heading of its own in brackets, so a second compound's or solvent's list, "…
+    // 2.10 (s, 3H). Compound 2: δH 7.30 …", "δH (DMSO-d6) …", stays a list of its own)
+    // (never across data that ended the earlier list, "δH 7.26 (s, 1H), HRMS m/z 123.45. δH 2.10 …")
+    const more = m.head && /,\s*$/.test(last?.text ?? '') && /^δ\s*[HC]\s*[-−]?\d/.test(t.slice(m.at))
+      && !stops.some((x) => k > 0 && x > marks[k - 1].at && x < m.at);
+    const part = t.slice(m.at, end);
+    const dec = (x: string) => /\d+\.\d+/.test(x.replace(/\([^)]*MHz[^)]*\)/g, ''));
+    if (last) last.dec ??= dec(last.text);
+    if (last && last.nuc === m.nuc && (more || !last.dec)) { last.text += part; last.dec = last.dec || dec(part); }
+    else blocks.push({ nuc: m.nuc, text: part });
   });
   return blocks.map((b) => parseBlock(b.text, b.nuc)).filter((l) => l.peaks.length);
+}
+
+/** Whether a place in the text lies inside a pair of round brackets (one never closed doesn't count). */
+function pairedInside(t: string): (at: number) => boolean {
+  const spans: [number, number][] = [];
+  const open: number[] = [];
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '(') open.push(i);
+    else if (t[i] === ')' && open.length) {
+      const a = open.pop()!;
+      // (only the outermost pair is kept: an inner one lies within it)
+      if (!open.length) spans.push([a, i]);
+    }
+  }
+  return (at) => {
+    let lo = 0, hi = spans.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (spans[mid][1] < at) lo = mid + 1;
+      else if (spans[mid][0] > at) hi = mid - 1;
+      else return true;
+    }
+    return false;
+  };
 }
 
 function guessNucleus(t: string): CheckNucleus {
@@ -180,16 +223,33 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     if (sol) out.solvent = normalizeSolvent(sol[1]);
   }
   let body = head ? text.slice(head.index + head[0].length) : text;
+  // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
+  // (every one, and only a whole number: "128.45,100 MHz" is a shift and a 100 MHz)
+  if (!head) {
+    body = body.replace(/(^|[^\d.,])(\d{2,4}(?:[.,]\d+)?)\s*MHz\b/gi, (_w, pre: string, f: string) => {
+      out.sf ??= Number(f.replace(',', '.'));
+      return `${pre} `;
+    });
+  }
   const delta = body.search(/δ/);
   // Accept compact δH and δC headings while keeping leading atom labels intact.
-  if (delta >= 0) body = body.slice(delta + 1).replace(/^[HC](?=-?\d)/, '');
+  // (not the C or H of a label with its shift in brackets, as in "δC1 (170.5)")
+  // (the δ of the heading, not one written again after a comma before a later shift of the same
+  // list: "δH (400 MHz, CDCl3) 7.26 (s, 1H), δH 2.10 (s, 3H)")
+  if (delta >= 0 && !/,\s*$/.test(body.slice(0, delta))) body = body.slice(delta + 1).replace(/^[HC](?=[-−]?\d)(?![-−]?\d{1,3}[a-z']*\s*\(\s*[-−]?\d+\.\d)/, '');
+  // ("ppm" between a shift and its brackets, as in "7.26 ppm (s, 1H)")
+  body = body.replace(/(\d)\s*ppm\s*(?=\()/g, '$1 ');
+  // (a δC or δH written again later in the list before a label with its shift in brackets, "δC1
+  // (170.5), δC2 (141.2)": the label's number isn't a shift)
+  // ("δC128 (2C)" is a shift with its count, so its δ stays: only a decimal in the brackets is a shift)
+  body = body.replace(/δ\s*(?=[HC][-−]?\d+\s*\(\s*[-−]?\d+\.\d)/g, ' ');
   body = body.replace(/^\s*[HC](?=\s|[:=()]|$)/, '').replace(/^(?:[\s:=()]|ppm)+/, '');
   if (nuc === '1H') {
     const re = new RegExp(`(${NUM})(?:${DASH}(${NUM}))?\\s*${PAREN}`, 'g');
     for (let m: RegExpExecArray | null; (m = re.exec(body));) {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
-      const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
+      const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a > 20 || b > 20) continue;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...readParen(m[3], nuc) };
       out.peaks.push(p);
@@ -200,7 +260,7 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
       // (a label's number: a shift may still follow it in brackets, as in "C1 (170.5)")
       if (inLabel(body, m.index)) { re.lastIndex = m.index + m[1].length; continue; }
       if (!m[1].includes('.') && !m[3]) continue; // bare integers are not shifts (years, counts)
-      const a = Number(m[1]), b = m[2] !== undefined ? Number(m[2]) : a;
+      const a = num(m[1]), b = m[2] !== undefined ? num(m[2]) : a;
       if (a < -50 || a > 260) continue;
       const p: MeasuredPeak = { value: (a + b) / 2, lo: Math.min(a, b), hi: Math.max(a, b), text: m[0], ...(m[3] ? readParen(m[3], nuc) : {}) };
       out.peaks.push(p);
@@ -270,6 +330,9 @@ function pattern(m?: string): string | null {
   return !w || w === 'm' || w === 'br' ? null : w;
 }
 
+/** A cost no assignment takes: a row barred from a peak (checkData). */
+const BARRED = 1e6;
+
 /** Tolerances: below these a difference is never called off. */
 const TOL: Record<CheckNucleus, { shift: number; unmatched: number }> = { '1H': { shift: 0.1, unmatched: 4 }, '13C': { shift: 2, unmatched: 4 } };
 
@@ -279,10 +342,18 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
   const peaks = list.peaks;
   const hasN = nuc === '1H' ? peaks.some((p) => p.n !== undefined) : false;
   // capacity of each peak, in units (H for 1H; atom sets for 13C, one per listed peak unless "(2C)");
-  // a 1H peak listed without an integral, where others have one, takes what fits, as in a list with none
+  // a 1H peak listed without an integral takes what fits, as in a list with none; where other peaks
+  // have one, a single peak without one (not a range or an m, which may cover several sets of H)
+  // takes no more than one set (the most H of any row), so it, perhaps an impurity's, can't take the
+  // H of several rows and hide that the integrals fall short
   const counted = (p: MeasuredPeak) => hasN && p.n !== undefined;
-  const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : 1e6) : Math.max(1, p.n ?? 1)));
+  // (any point peak but an m or br, whatever else its brackets say: "2.05 (CH3)", "(J = 7.1 Hz)";
+  // though not one its brackets say covers several sets of H: "7.30 (Ph)", "(ArH)", "(complex)")
+  const single = (p: MeasuredPeak) => hasN && p.n === undefined && p.hi <= p.lo && !(p.mult && pattern(p.mult) === null)
+    && !/\b(?:Ph|Ar\w*|aryl|arom\w*|complex|overlap\w*|mult\w*|bm|br)\b/i.test(p.text);
   const units = rows.map((r) => (nuc === '1H' ? Math.max(1, Math.round(r.n)) : 1));
+  const oneSet = Math.max(1, ...units);
+  const cap = peaks.map((p) => (nuc === '1H' ? (counted(p) ? Math.round(p.n!) : single(p) ? oneSet : 1e6) : Math.max(1, p.n ?? 1)));
   const sig = (r: PredictedRow) => Math.max(r.spread, tol.shift / 2);
   // peaks on the solvent's own residual or water shift: a compound peak can hide there, but
   // only when nothing else fits
@@ -295,7 +366,26 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     if (solventPeak[pi]) c += 2;
     return c;
   };
-  const flow = minCostAssign(units, cap, rows.map((r) => peaks.map((p, pi) => cost(r, p, pi))), (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), nuc === '1H' ? (hasN ? 2.5 : 0) : 1.5);
+  // (beyond its capacity a peak with an integral takes more at a cost, the integral being rarely
+  // exact; a single peak without one, in a list with integrals, none: it has no integral to be off)
+  const overflow = nuc === '1H' ? (hasN ? (pi: number) => (single(peaks[pi]) ? Infinity : 2.5) : 0) : 1.5;
+  // (and such a single peak takes the H of one row only, the one given most of it: a 9H and two
+  // 3H rows can't all sit on one bare singlet; the others are matched again without it)
+  const costs = rows.map((r) => peaks.map((p, pi) => cost(r, p, pi)));
+  let flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
+  // (the row kept is the one given most H, then one that doesn't exchange, then the nearest; every
+  // shared peak is settled in one pass before matching again)
+  const better = (k: number, b: number, pi: number) => flow[k][pi] !== flow[b][pi] ? flow[k][pi] > flow[b][pi]
+    : !!rows[k].exchangeable !== !!rows[b].exchangeable ? !rows[k].exchangeable : costs[k][pi] < costs[b][pi];
+  for (let round = 0; round < peaks.length; round++) {
+    const shared = peaks.map((_p, pi) => pi).filter((pi) => nuc === '1H' && single(peaks[pi]) && rows.filter((_r, k) => flow[k][pi] > 0).length > 1);
+    if (!shared.length) break;
+    for (const pi of shared) {
+      const keep = rows.reduce((b, _r, k) => (flow[k][pi] > 0 && better(k, b, pi) ? k : b), rows.findIndex((_r, k) => flow[k][pi] > 0));
+      rows.forEach((_r, k) => { if (k !== keep) costs[k][pi] = BARRED; });
+    }
+    flow = minCostAssign(units, cap, costs, (k) => (rows[k].exchangeable ? 1.5 : tol.unmatched), overflow);
+  }
   const out: RowMatch[] = rows.map((r, k) => {
     // the peak holding most of the row's units
     let best: number | null = null, most = 0;
@@ -335,7 +425,7 @@ export function checkData(list: MeasuredList, rows: PredictedRow[], known: Known
     : peaks.reduce((t, p) => t + (p.n ?? 1), 0) - extraUnits;
   const visible = rows.map((_, k) => k).filter((k) => !rows[k].exchangeable);
   const found = visible.filter((k) => out[k].peak !== null).length;
-  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal), found, expected: visible.length, measuredTotal: listTotal, structureTotal };
+  return { nuc, rows: out, extras, findings: findings(list, rows, out, extras, found, visible.length, listTotal, structureTotal, used), found, expected: visible.length, measuredTotal: listTotal, structureTotal, matched: used };
 }
 
 // (with the minus sign, ui-style S27, and none on a value that rounds to zero: 0.00, not −0.00;
@@ -348,7 +438,7 @@ function peakName(p: MeasuredPeak, nuc: CheckNucleus): string {
   return bits.length ? `${where} (${bits.join(', ')})` : where;
 }
 
-function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number): Finding[] {
+function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extras: ExtraPeak[], found: number, expected: number, listTotal: number | null, structureTotal: number, matched: number[] = []): Finding[] {
   const nuc = list.nuc, unit = nuc === '1H' ? 'H' : 'C';
   const out: Finding[] = [];
   const sig = nuc === '1H' ? 'signals' : 'carbons';
@@ -367,6 +457,10 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     else if (x.status === 'missing' && r.exchangeable) out.push({ severity: 'info', row: k, text: `${r.label} not listed: it exchanges, so it is often broad or not seen.` });
   });
   m.forEach((x, k) => { if (x.pattern) out.push({ severity: 'info', row: k, peak: x.peak ?? undefined, text: `${peakName(list.peaks[x.peak!], nuc)}: ${x.pattern}.` }); });
+  // (peaks without an integral in a list with integrals: their H are counted as what was matched to them, so say so)
+  // (named by shift; one matched to nothing is an extra peak, said above)
+  const bare = nuc === '1H' && listTotal !== null ? list.peaks.filter((p, pi) => p.n === undefined && (matched[pi] ?? 0) > 0) : [];
+  if (bare.length) out.push({ severity: 'info', text: `${bare.map((p) => peakName(p, nuc)).join(', ')} ${bare.length === 1 ? 'has' : 'have'} no integral: the total counts the H matched to ${bare.length === 1 ? 'it' : 'them'}.` });
   if (listTotal !== null && Math.abs(listTotal - structureTotal) >= 1 && nuc === '1H') {
     const exch = rows.filter((r, k) => r.exchangeable && m[k].peak === null).reduce((t, r) => t + r.n, 0);
     if (Math.abs(listTotal + exch - structureTotal) >= 1) out.push({ severity: 'warn', text: `The integrals add up to ${+listTotal.toFixed(1)}H; the structure has ${structureTotal}H.` });
@@ -378,10 +472,12 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
 /**
  * Min-cost assignment of row units to peak capacity (successive shortest paths; the problem is
  * small). Each row's units can also go unmatched at unmatchedCost(row) per unit, and a peak can
- * take units beyond its capacity at overflow per unit (integrals are rarely exact).
+ * take units beyond its capacity at overflow per unit (integrals are rarely exact; a function gives
+ * each peak its own).
  * Returns flow[row][peak] in units.
  */
-function minCostAssign(units: number[], cap: number[], cost: number[][], unmatchedCost: (row: number) => number, overflow: number): number[][] {
+function minCostAssign(units: number[], cap: number[], cost: number[][], unmatchedCost: (row: number) => number, overflow: number | ((peak: number) => number)): number[][] {
+  const over = typeof overflow === 'number' ? () => overflow : overflow;
   const R = units.length, P = cap.length;
   const flow = units.map(() => new Array(P).fill(0));
   const load = new Array(P).fill(0);
@@ -404,7 +500,7 @@ function minCostAssign(units: number[], cap: number[], cost: number[][], unmatch
           if (flow[r][p] > 0) relax(1 + R + p, 1 + r, -cost[r][p], 2); // undo
         }
       }
-      for (let p = 0; p < P; p++) relax(1 + R + p, T, load[p] < cap[p] ? 0 : overflow, 3);
+      for (let p = 0; p < P; p++) relax(1 + R + p, T, load[p] < cap[p] ? 0 : over(p), 3);
       if (!changed) break;
     }
     if (dist[T] === Infinity) break;
@@ -434,10 +530,12 @@ const MAX_LINES = 1000;
 
 /** Line positions for a measured 1H list as written (first order: each letter of the multiplicity
  *  splits by its J), Hz from 0 ppm at sf MHz; ranges and m become an even spread of lines. */
-export function measuredLines(list: MeasuredList, sf: number, width = 0.9): { hz: Float64Array; intensity: Float64Array; width: Float64Array; sf: number } {
+export function measuredLines(list: MeasuredList, sf: number, width = 0.9, matched: number[] = []): { hz: Float64Array; intensity: Float64Array; width: Float64Array; sf: number } {
   const HZ: number[] = [], I: number[] = [], W: number[] = [];
-  for (const p of list.peaks) {
-    const n = p.n ?? 1;
+  for (const [pi, p] of list.peaks.entries()) {
+    // (a peak listed without an integral, in a list with integrals, is drawn as the H matched to it
+    // when `matched` is given; else as 1H)
+    const n = p.n ?? (matched[pi] || 1);
     const w = (p.mult ?? '').replace(/^(br|app)\s*/, '');
     const broad = /^br/.test(p.mult ?? '');
     if (p.hi > p.lo || w === 'm' || !w && p.mult) {
