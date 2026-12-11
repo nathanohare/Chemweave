@@ -185,8 +185,9 @@ function energySpec(): Spec {
   const s = specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)) as { [k: string]: Spec };
   const path = (s.paths as Spec[])[0] as { [k: string]: Spec };
   const point = (path.points as Spec[])[0] as { [k: string]: Spec };
-  // (a species' energy is a value, not a place: absolute energies in kJ/mol run past a million, so any finite one)
-  const value: Check = (v) => typeof v === 'number' && Number.isFinite(v);
+  // (a species' energy is a value, not a place: absolute energies in kJ/mol run past a million)
+  // (within 10^15 either way, so the difference of two is still a number the diagram can be scaled by)
+  const value: Check = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e15;
   return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(value), eh: value, ehs: { G: value, H: value, E: value } }] }] };
 }
 const shape = {

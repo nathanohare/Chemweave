@@ -523,8 +523,12 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]):
   // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
   // only some of its sites shared keeps their shares; one disordered about a special position, a
   // negative part, holds both its orientations already, each half there)
+  // (only where it can be told apart from a site shared within the molecule: one disorder part at most,
+  // and the atoms outside a part all equally there)
   const special = atoms.some((a) => Number(a.part) < 0);
-  const top = special ? 1 : Math.max(0, ...atoms.map(weight));
+  const parts = new Set(atoms.filter((a) => grouped(a.part)).map((a) => a.part));
+  const plain = new Set(atoms.filter((a) => !grouped(a.part)).map((a) => weight(a).toFixed(2)));
+  const top = !special && parts.size <= 1 && plain.size <= 1 ? atoms.reduce((m, a) => Math.max(m, weight(a)), 0) : 1;
   for (const a of atoms) {
     let w = weight(a);
     if (top > 0 && top < 1) w /= top;
