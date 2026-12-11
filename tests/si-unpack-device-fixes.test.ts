@@ -35,6 +35,21 @@ describe('SI folder listing and opening with unreadable device-named files', () 
     expect(p.warnings.some((w) => w.includes(brokenPath) && w.includes('could not be read'))).toBe(true);
   });
 
+  it('never writes over a compound text file that could not be read', async () => {
+    const brokenPath = 'sections/s-1_data/compounds/c-1_one/procedure.txt';
+    const folder = new ThrowingTextFolder(new Set([brokenPath]));
+    folder.files.set('project.json', strToU8(JSON.stringify({ format_version: 1, title: 'Example SI', section_tree: [{ id: 's-1' }] })));
+    folder.files.set('sections/s-1_data/section.json', strToU8(JSON.stringify({ id: 's-1', type: 'data', name: 'Data', compound_order: ['c-1'] })));
+    folder.files.set('sections/s-1_data/compounds/c-1_one/compound.json', strToU8(JSON.stringify({ id: 'c-1', fields: [{ key: 'procedure' }], values: {} })));
+    folder.files.set(brokenPath, strToU8('Stirred at room temperature.'));
+    const p = await SiProject.open(folder);
+    expect(p.compoundText(p.compounds[0], 'procedure')).toBe('');
+    await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
+    expect(strFromU8(folder.files.get(brokenPath)!)).toBe('Stirred at room temperature.');
+    await p.reload();
+    await expect(p.writeCompoundText(p.compounds[0], 'procedure', 'Typed over.')).rejects.toThrow(/not overwritten/);
+  });
+
   it('desktop directory listers and packer skip Windows device names on Windows', () => {
     const foldersRs = readSrc('src-tauri/src/folders.rs');
     expect(foldersRs).toMatch(/fn si_list_dir_entries[\s\S]*?windows_device_path\(&name\)/);
@@ -80,7 +95,7 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     expect(entryPath('AUX/C:notes.txt')).toBe('_AUX/C_notes.txt');
     expect(entryPath('/etc/passwd')).toBeNull();
     expect(entryPath('C:/x.txt')).toBeNull();
-    expect(entryPath('./x.txt')).toBeNull();
+    expect(entryPath('./x.txt')).toBe('x.txt');
     expect(entryPath('../evil.txt')).toBeNull();
     expect(entryPath('folder/')).toBeNull();
   });
@@ -161,6 +176,28 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     expect(strFromU8(folder.files.get('sections/Note.txt')!)).toBe('upper');
     expect(strFromU8(folder.files.get('sections/_note.txt')!)).toBe('lower');
     expect(folder.renamed).toEqual(['sections/a.txt → sections/_a.txt', 'sections/note.txt → sections/_note.txt']);
+  });
+
+  it('keeps entries written with a leading "./", as the desktop app does', () => {
+    const zip = zipSync({ './project.json': strToU8(JSON.stringify({ format_version: 1, title: 'Example SI', section_tree: [] })), './sections/a.txt': strToU8('a') });
+    const folder = unpackToMemory(zip, 'Example SI.chemsi');
+    expect(folder.files.has('project.json')).toBe(true);
+    expect(folder.files.has('sections/a.txt')).toBe(true);
+  });
+
+  it('leaves out further copies of a name once its "_" spellings are used up, without trying each again', () => {
+    const long = 'x'.repeat(250) + '.txt';
+    const entries: Record<string, Uint8Array> = { 'project.json': strToU8('{"format_version":1,"title":"Example SI","section_tree":[]}') };
+    // ("a/x…", "a//x…", "a///x…": one file, spelled 400 ways; past 251 "_" the name cut to 255 units stops changing)
+    for (let k = 1; k <= 400; k++) entries['a' + '/'.repeat(k) + long] = strToU8(String(k));
+    const started = performance.now();
+    const folder = unpackToMemory(zipSync(entries), 'Example SI.chemsi');
+    expect(performance.now() - started).toBeLessThan(5000);
+    const kept = [...folder.files.keys()].filter((f) => f.startsWith('a/'));
+    expect(new Set(kept).size).toBe(kept.length);
+    expect(kept.length).toBeGreaterThan(200);
+    expect(kept.length).toBeLessThan(400);
+    expect(kept.every((f) => f.length - 2 <= 255)).toBe(true);
   });
 
   it('omits rename notes for entries outside the project root (such as __MACOSX)', () => {

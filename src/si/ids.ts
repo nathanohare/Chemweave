@@ -10,7 +10,7 @@ export function newId(prefix: string): string {
   return `${prefix}-${[...b].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
 }
 
-/** Windows' device names (CON, aux.png, com1, clock$…): Windows may refuse a file or folder called that (kept in step with src-tauri/src/lib.rs windows_device_path). */
+/** Windows' device names (CON, aux.png, com1, clock$…): Windows may refuse a file or folder called that (kept in step with src-tauri/src/lib.rs windows_device_path). COM1 to COM9 and LPT1 to LPT9 only, as Microsoft lists them: https://learn.microsoft.com/windows/win32/fileio/naming-a-file */
 const DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|clock\$|(com|lpt)[1-9¹²³])$/i;
 
 export function isDeviceName(name: string): boolean {

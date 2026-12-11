@@ -266,6 +266,8 @@ export class SiProject {
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
   flagFileUnread = false;
+  /** Compound text files that are there but could not be read: shown empty and never written over. */
+  unreadTexts = new Set<string>();
   /**
    * Pages of PDFs that could not be drawn, found when they were last drawn (Compile or the Live
    * Preview, which print a box in their place): a compound's attached PDFs (spectra, other
@@ -419,6 +421,7 @@ export class SiProject {
     this.flagFile = fresh.flagFile;
     this.flagsChanged();
     this.flagFileUnread = fresh.flagFileUnread;
+    this.unreadTexts = fresh.unreadTexts;
     this.warnings = [...fresh.warnings, ...this.stickyWarnings.filter((w) => !fresh.warnings.includes(w))];
     this.savedFormat = fresh.savedFormat;
     this.savedBy = fresh.savedBy;
@@ -470,6 +473,7 @@ export class SiProject {
     this.warnings = [];
     this.skipped = new Map();
     this.texts = new Map();
+    this.unreadTexts = new Set();
     this.present = new Set();
     const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol']);
     for (const f of files) this.present.add(f);
@@ -507,7 +511,7 @@ export class SiProject {
     }));
     for (const r of readTexts) {
       if (r.ok) this.texts.set(r.f, r.text);
-      else this.warnings.push(`${r.f} could not be read (${r.why}).`);
+      else { this.unreadTexts.add(r.f); this.warnings.push(`${r.f} could not be read (${r.why}), so it is shown empty and will not be overwritten.`); }
     }
     this.settings = settings;
     this.top = top;
@@ -2034,6 +2038,7 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const path = this.textPath(c, key);
+    if (this.unreadTexts.has(path)) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close the program using it or repair it, then Refresh and try again.`);
     if (!text && !this.present.has(path)) return;
     await this.folder.writeText(path, text);
     this.texts.set(path, text);

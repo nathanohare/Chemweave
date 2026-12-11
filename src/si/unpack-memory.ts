@@ -36,13 +36,14 @@ function fitName(s: string): string {
   return stem.slice(0, cut) + ext;
 }
 
-/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x", "./x"). */
+/** The raw path parts of a zip file entry (empty segments from "//" dropped), or null when it is a folder or would leave the project ("..", "/x", "C:x"). */
 function rawEntryParts(name: string): string[] | null {
   const n = name.replace(/\\/g, '/');
   if (!n || n.endsWith('/') || n.startsWith('/') || /^[a-z]:/i.test(n)) return null;
   const raw = n.split('/');
-  if (raw.some((p) => p === '.' || p === '..')) return null;
-  const parts = raw.filter((p) => p !== '');
+  if (raw.some((p) => p === '..')) return null;
+  // (empty and "." parts dropped, as the desktop app does: "a//b" and "./project.json" are kept)
+  const parts = raw.filter((p) => p !== '' && p !== '.');
   return parts.length ? parts : null;
 }
 
@@ -144,7 +145,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
             if (!reserved.has(candKey)) { found = [cand, candKey]; break; }
             bump += 1;
           }
-          if (!found) { skippedDirs.add(mapKey); p.skipped = true; continue; }
+          if (!found) { bumps.set(startKey, 1001); skippedDirs.add(mapKey); p.skipped = true; continue; }
           bumps.set(startKey, bump);
           reserved.add(found[1]);
           mappedDirs.add(found[1]);
@@ -179,7 +180,9 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
         chosenKey = joinKey(p.mappedKey, chosenLast);
         if (!reserved.has(chosenKey) && !written.has(chosenKey) && !mappedDirs.has(chosenKey)) break;
         n += 1;
-        if (n > 1000) continue entries;
+        // (the count is kept, so the next copy of the same name gives up at once, and a name cut to
+        // 255 that no longer changes with more "_" gives up too)
+        if (n > 1000 || fitName('_'.repeat(n) + safeLast) === chosenLast) { bumps.set(relKey, 1001); continue entries; }
       }
       bumps.set(relKey, n);
     }

@@ -317,6 +317,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                             dir_map.insert(map_key, cand.clone());
                             cand
                         } else {
+                            bumps.insert(start_key, 1001);
                             skipped_dirs.insert(map_key);
                             planned[idx].skipped = true;
                             continue;
@@ -370,8 +371,11 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
                         break;
                     }
                     n += 1;
-                    // (a zip made to use up every name: the file is left out rather than tried for ever)
-                    if n > 1000 {
+                    // (a zip made to use up every name: the file is left out rather than tried for ever;
+                    // the count is kept, so the next copy of the same name gives up at once, and a name
+                    // cut to 255 that no longer changes with more "_" gives up too)
+                    if n > 1000 || fit_name(format!("{}{safe_last}", "_".repeat(n))) == cand_last {
+                        bumps.insert(rel_key.clone(), 1001);
                         continue 'entries;
                     }
                 }
