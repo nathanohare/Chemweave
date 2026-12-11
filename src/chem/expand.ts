@@ -454,10 +454,12 @@ function chelateDonors(label: string, raw: RawMol, f: number, ids: number[]): nu
   for (const [u, v] of raw.bonds) if (ids[u] >= 0 && ids[v] >= 0 && u !== v) { adj[u].push(v); adj[v].push(u); }
   const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (u === i || v === i ? (o === 4 ? 1.5 : o) : 0), 0);
   const z = (i: number) => elementNumber(raw.atoms[i].sym) ?? 0;
-  // (when the label joins the metal by its X site, a bond that takes the atom to its lowest valence,
-  // the NTs of TsDPEN, the other donors are L ones and may keep their H: the NH2 of TsDPEN)
+  // (when the label joins the metal by its X site, a shared bond (the * of the molblock) that takes
+  // the atom to its lowest valence, the NTs of TsDPEN, the other donors are L ones and may keep their
+  // H: the NH2 of TsDPEN; a dative arrow has no *, and its atom gives a lone pair, so stays L)
+  const joined = raw.bonds.some(([u, v]) => (u === f && isDummy(raw.atoms[v].sym)) || (v === f && isDummy(raw.atoms[u].sym)));
   const low = lowestValence(z(f), raw.atoms[f].chg);
-  const x = lib!.x && low !== undefined && hasImplicitH(z(f)) && Math.abs(sum(f) - low) < 1e-6 ? lib!.x - 1 : lib!.x;
+  const x = lib!.x && joined && !raw.atoms[f].chg && low !== undefined && hasImplicitH(z(f)) && Math.abs(sum(f) - low) < 1e-6 ? lib!.x - 1 : lib!.x;
   return moreDonors(how, adj, f, z, (i) => ids[i] >= 0 && givesLonePair(z(i), raw.atoms[i].chg, sum(i), x)) ?? [];
 }
 

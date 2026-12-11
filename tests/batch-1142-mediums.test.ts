@@ -102,6 +102,19 @@ describe('Expand Label of a contracted chelate over another group with the same 
   it('an LX chelate joined by its X site (a Ms variant of TsDPEN by its NMs) is bonded by its NH2 too, which keeps its H', () => {
     expect(expanded('TsDPEN', 'N(C(C(N)c1ccccc1)c1ccccc1)S(=O)(=O)C')).toEqual(['7', '7>']);
   });
+  it('an 8-hydroxyquinoline joined by a dative arrow from its N still leaves its OH unbonded', () => {
+    const doc = new Doc();
+    let pd!: ReturnType<Doc['addAtom']>, lab!: ReturnType<Doc['addAtom']>;
+    const group = 'n1cccc2cc(C)cc(O)c12';
+    doc.edit('e', () => {
+      pd = doc.addAtom(0, 0, 46);
+      lab = doc.addAtom(40, 0, 6, { label: '8-HQ', group });
+      doc.addBond(pd.id, lab.id, 1, 'dative');
+    });
+    doc.edit('Expand Label', () => { expandWithMolblock(doc, lab.id, smilesMolblock(RDKit, group)!); });
+    const toPd = [...doc.bonds.values()].filter((b) => b.a1 === pd.id || b.a2 === pd.id);
+    expect(toPd.map((b) => doc.atoms.get(b.a1 === pd.id ? b.a2 : b.a1)!.z)).toEqual([7]);
+  });
   it('never bonds a phosphine oxide P, which has no lone pair left', () => {
     // dppe monoxide under dppe: the P=O phosphorus is P(V)
     expect(expanded('dppe', 'P(C)(C)CCP(=O)(C)C')).toEqual(['15']);
@@ -273,7 +286,8 @@ describe('a contracted label over a group of many separate parts', () => {
     try {
       const start = performance.now();
       expect(nameStandsForGroup({ label: 'Zparts', group: `C.${'[Cl-].'.repeat(1000)}C1CC1.C1CC1` })).toBe(false);
-      expect(performance.now() - start).toBeLessThan(5000);
+      // (about 450 ms before, matching the lone ions first; a few ms now)
+      expect(performance.now() - start).toBeLessThan(200);
     } finally { removeNickname('Zparts'); }
   });
 });
