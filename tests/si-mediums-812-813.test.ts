@@ -256,6 +256,9 @@ describe('#1139 outside review: Import SI', () => {
     const mp = (t: string) => (I.parseCompound('1', 'aspirin', [para(t)]).values as Record<string, Record<string, string>>).mp?.value;
     expect(mp('mp–120–122 °C.')).toBe('120–122');
     expect(mp('mp-85 °C.')).toBe('85');
+    for (const t of ['MP-85 °C', 'M.P.-85 °C', 'm.p-85 °C']) expect(I.parseMp(t).value, t).toBe('85');
+    // (after a colon a dash is a sign)
+    expect(I.parseMp('mp:-85 °C').value).toBe('−85');
     expect(I.parseMp('-85 °C').value).toBe('−85');
     // (a true minus sign touching the label is a sign)
     expect(mp('mp−20 °C.')).toBe('−20');

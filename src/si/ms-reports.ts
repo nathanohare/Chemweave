@@ -1224,7 +1224,7 @@ export function readXlsx(content: Uint8Array): ReportData {
   const prose = parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
   // (a table of calculated values only, under its header, gives no found m/z, and read as running text its
   // lone header would not count as one, so the calculated value would be taken for a found one: the table
-  // is kept unless the text, a label beside a value or another sheet, gives a found m/z that is not calculated)
+  // is kept unless the text marks a value as found, by a label beside it: withCalculated)
   return calcOnly ? withCalculated(prose, calcOnly) : prose;
 }
 
