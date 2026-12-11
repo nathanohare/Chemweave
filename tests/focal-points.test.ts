@@ -107,18 +107,37 @@ describe('lining up on focal points', () => {
 
   it('Distribute by focal points spaces the rings evenly', () => {
     const { us } = row();
-    const off = distributeOffsets(us, 'x', 'focal');
+    const off = distributeOffsets(us, 'h', 'focal');
     const xs = us.map((u, i) => u.focus!.x + off[i].x).sort((a, b) => a - b);
     expect(xs[1] - xs[0]).toBeCloseTo(xs[2] - xs[1], 6);
   });
 
   it('Distribute on automatic spaces the focal points when the structures have one set', () => {
     const { us } = row();
-    const auto = distributeOffsets(us, 'x', 'auto');
-    const focal = distributeOffsets(us, 'x', 'focal');
+    const auto = distributeOffsets(us, 'h', 'auto');
+    const focal = distributeOffsets(us, 'h', 'focal');
     expect(auto).toEqual(focal);
     const xs = us.map((u, i) => u.focus!.x + auto[i].x).sort((a, b) => a - b);
     expect(xs[1] - xs[0]).toBeCloseTo(xs[2] - xs[1], 6);
+  });
+
+  it('Distribute on automatic with only some focal points set spaces by focal points, the rest by their box middles', () => {
+    const doc = new Doc();
+    const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 50, 10, 4), arene(doc, 140, -6, 2)]);
+    // only the middle structure gets a focal point, on one atom of its tail (off its box middle); the outer two keep none
+    doc.edit('focal', () => setFocal(doc, [parts[1].chain[0]]));
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
+    expect(us.filter((u) => u.focus).length).toBe(1);
+    const auto = distributeOffsets(us, 'h', 'auto');
+    expect(auto).toEqual(distributeOffsets(us, 'h', 'focal'));
+    expect(auto).not.toEqual(distributeOffsets(us, 'h', 'gaps'));
+    // the focal point of the marked one and the box middles of the others end up evenly spaced
+    const at = (i: number) => (us[i].focus ? us[i].focus!.x : (us[i].box.x1 + us[i].box.x2) / 2) + auto[i].x;
+    const xs = [0, 1, 2].map(at).sort((a, b) => a - b);
+    expect(xs[1] - xs[0]).toBeCloseTo(xs[2] - xs[1], 6);
+    // the outer two stay where they were
+    const ends = [0, 1, 2].filter((i) => !us[i].focus);
+    for (const i of ends) expect(auto[i].x).toBeCloseTo(0, 6);
   });
 
   it('Distribute on automatic keeps equal gaps for structures with no focal point', () => {
@@ -126,7 +145,7 @@ describe('lining up on focal points', () => {
     doc.edit('build', () => { arene(doc, 0, 0, 0); arene(doc, 50, 10, 4); arene(doc, 140, -6, 2); });
     const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
     expect(us.some((u) => u.focus)).toBe(false);
-    expect(distributeOffsets(us, 'x', 'auto')).toEqual(distributeOffsets(us, 'x', 'gaps'));
+    expect(distributeOffsets(us, 'h', 'auto')).toEqual(distributeOffsets(us, 'h', 'gaps'));
   });
 
   it('without focal points, Align Middle lines up the boxes as before', () => {
