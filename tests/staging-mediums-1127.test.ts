@@ -15,6 +15,9 @@ describe('Find in a document', () => {
     expect(findAll('Fe³⁺ (Fe3+)', 'fe³⁺')).toEqual([[0, 4], [6, 10]]);
     expect(findAll('a-b a₋b a⁻b', 'a-b')).toEqual([[0, 3], [4, 7]]);
     expect(findAll('x.y [z]', '.y [z]')).toEqual([[1, 7]]);
+    // a minus sign (−) reads as a hyphen; a search too long for a pattern finds nothing
+    expect(findAll('O²− O₂−', 'O²⁻')).toEqual([[0, 3]]);
+    expect(findAll('a', 'O²⁻'.repeat(30000))).toEqual([]);
   });
 });
 
@@ -50,5 +53,20 @@ describe('Knowledge Base search', () => {
     // typed without scripts, both are still found
     expect(names('no2-').some((s) => s.includes('NO₂⁻'))).toBe(true);
     expect(names('o2-').some((s) => s.includes('O²⁻'))).toBe(true);
+    // a word with some scripts and some plain characters still finds what it reads as
+    expect(names('SO₄2-').some((s) => s.includes('SO₄²⁻'))).toBe(true);
+    expect(names('SO4²⁻').some((s) => s.includes('SO₄²⁻'))).toBe(true);
+  });
+
+  it('looks at the cells as they are shown, with their subscripts', async () => {
+    const { findRows } = await import('../src/kb/tables');
+    const { HAMMETT_TABLE } = await import('../src/kb/hammett-table');
+    // the sulfonato substituent is kept as SO3⁻ and shown SO₃⁻ (Hansch, Leo, Taft, Chem. Rev. 1991, 91, 165)
+    const hits = (q: string) => findRows(HAMMETT_TABLE, q).filter((m) => Object.values(m.row).includes('SO3⁻')).length;
+    expect(hits('O³⁻')).toBe(0);
+    expect(hits('SO₃⁻')).toBe(1);
+    expect(hits('so3-')).toBe(1);
+    // a search too long for a pattern finds nothing rather than failing
+    expect(() => findRows(HAMMETT_TABLE, 'O²⁻'.repeat(30000))).not.toThrow();
   });
 });

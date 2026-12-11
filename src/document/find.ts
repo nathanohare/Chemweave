@@ -7,7 +7,7 @@ import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
 import { fitParas, paraCount } from '../text/paragraphs';
-import { scriptsPattern } from '../text/plain-scripts';
+import { scriptsRegExp } from '../text/plain-scripts';
 
 export interface FindOptions {
   /** Capitals and small letters must match. */
@@ -39,14 +39,14 @@ export function plainQuery(q: string): string {
   });
 }
 
-
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
 
 /** Every place the words are found, in order (never across a paragraph's end, a figure or a field). */
 export function findAll(text: string, query: string, opts: FindOptions = {}): [number, number][] {
   if (!query) return [];
   // (each character of the search becomes one pattern that finds one character of the text, so places stay)
-  const re = new RegExp(scriptsPattern(query), opts.matchCase ? 'gu' : 'giu');
+  const re = scriptsRegExp(query, opts.matchCase ? 'gu' : 'giu');
+  if (!re) return [];
   const out: [number, number][] = [];
   const hay = text;
   for (let m = re.exec(hay); m; m = re.exec(hay)) {
