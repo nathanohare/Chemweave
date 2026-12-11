@@ -781,3 +781,37 @@ describe('chiral ligands, Et, and the maintainer\'s layouts (2026-11-02, round 2
     expect(Math.max(...ps)).toBeLessThan(Math.max(...cs));
   });
 });
+
+describe('double-bond geometry of the library drawings (coordinators #795, from #393)', () => {
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); });
+  const canon = (s: string) => { const m = RDKit.get_mol(s); if (!m) return null; try { return m.get_smiles(); } finally { m.delete(); } };
+  // Every ligand whose SMILES fixes a double bond's geometry (/ and \ marks, OpenSMILES 3.5.1) is
+  // drawn with that geometry: cis-dppen was drawn trans, so before Clean Up it read as E and after
+  // it as Z. The metal is taken off; the drawing is read as the free ligand.
+  it('draws each cis or trans ligand the way its SMILES says', () => {
+    // (the library's own SMILES for a typed abbreviation has no stereo: the source list's has)
+    const source = new Map<string, string>();
+    for (const fam of SOURCE as { items: [string, string, string, string, object?][] }[]) for (const [id, , , smi] of fam.items) source.set(id, smi.replace(/:\d+\]/g, ']'));
+    const wrong: string[] = [];
+    let checked = 0;
+    // (and the same ligand drawn in full, Expand Label Fully, where the library has that drawing)
+    const full = new Map((FULL as unknown as { id: string }[]).map((t) => [t.id, t as unknown as NonNullable<ReturnType<typeof templateById>>]));
+    for (const l of LIGANDS) {
+      const smi = source.get(l.id);
+      if (!smi || !/[/\\]/.test(smi) || smi.includes('.')) continue;
+      for (const [tpl, what] of [[templateById(l.tpl), 'drawn'], [full.get(`${l.tpl}-full`), 'in full']] as const) {
+        if (!tpl) continue;
+        const doc = new Doc();
+        const ids = doc.edit('t', () => placeTemplate(doc, tpl, freePlacement({ x: 100, y: 100 }, doc.style.bondLength), { noMerge: true }));
+        const m = ids.map((id) => doc.atoms.get(id)!).find((a) => a.label === 'M');
+        if (m) doc.edit('m', () => doc.removeAtom(m.id));
+        const got = canon(toMolfile(doc, ids.filter((id) => doc.atoms.has(id))).molblock);
+        checked++;
+        if (got !== canon(smi)) wrong.push(`${l.abbr[0]} ${what}: ${got} for ${canon(smi)}`);
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
+  });
+});
