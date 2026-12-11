@@ -24,7 +24,7 @@ describe('Labels with a typed count no atom holds', () => {
     const t0 = performance.now();
     const counts = countElectrons(doc, pd);
     expect(performance.now() - t0).toBeLessThan(2000);
-    expect(counts.every((c) => c.ligands.length < 30)).toBe(true);
+    expect(counts.every((c) => c.ligands.every((g) => ((g as { count?: number }).count ?? 1) < 30))).toBe(true);
   });
 });
 
