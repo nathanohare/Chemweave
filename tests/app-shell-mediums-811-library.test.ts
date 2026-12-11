@@ -83,4 +83,21 @@ describe('Sync with Zotero', () => {
     const gone = applyZotero(old, { collections: [], items: [] }, { ...mine, version: 3 }).lib;
     expect(gone.collections).toEqual([]);
   });
+
+  it('a collection saved before the library was recorded is kept after Disconnect Zotero and linking another library', async () => {
+    const { applyZotero, UNKNOWN_LIBRARY } = await import('../src/library/online');
+    const { emptyLibrary } = await import('../src/library/library');
+    const mine = { library: 'users/1', key: 'k', version: 0 };
+    const first = applyZotero(emptyLibrary(), { collections: [col('AAA', 'Reading'), col('PPP', 'Parent')], items: [] }, mine).lib;
+    const old = { ...first, collections: first.collections.map(({ zotero: _, ...c }) => c) };
+    // (Disconnect Zotero, then another library linked: the library synced last is not known)
+    const group = { library: 'groups/2', key: 'k', version: 0 };
+    const other = applyZotero(old, { collections: [], items: [] }, group, Date.now(), null).lib;
+    expect(other.collections.map((c) => c.id).sort()).toEqual(['z-AAA', 'z-PPP']);
+    // (recorded as no library's, so the second library's next sync doesn't take them for its own)
+    expect(other.collections.every((c) => c.zotero === UNKNOWN_LIBRARY)).toBe(true);
+    const next = applyZotero(other, { collections: [], items: [] }, { ...group, version: 4 }, Date.now(), 'groups/2').lib;
+    expect(next.collections.map((c) => c.id).sort()).toEqual(['z-AAA', 'z-PPP']);
+    expect(next.deleted['z-AAA']).toBeUndefined();
+  });
 });

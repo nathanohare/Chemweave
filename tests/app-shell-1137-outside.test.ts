@@ -199,3 +199,85 @@ describe('Settings import and the welcome card (source)', () => {
     expect(helper.indexOf('if (cellEdit)')).toBeLessThan(helper.indexOf('place(chosen)'));
   });
 });
+
+describe('Saving slides while a structure is drawn in the drawing area', () => {
+  it('is refused for a slides tab when the structure was started while the file was written', async () => {
+    let calls = 0;
+    const flash = vi.fn();
+    const hooks: WorkspaceHooks = {
+      leave: () => {}, enter: () => {}, changed: () => {}, flash,
+      pptx: { async picture() { return null; }, async svgToPng() { return new Uint8Array(4); } },
+      measure: (t: string, s: number) => t.length * s * 0.5,
+      sheets: { read: async () => { throw new Error('no sheets here'); }, write: async () => '' },
+      documents: { read: async () => { throw new Error('no documents here'); }, write: async () => new Uint8Array() },
+      beforeWrite: async () => 'go',
+      // (free when the save starts; lent once the slides writer has been loaded)
+      drawingLent: () => ++calls > 1,
+    };
+    const ws = new Workspace(new Doc(), hooks);
+    const t = ws.newSlides();
+    t.ref = { kind: 'path', path: '/tmp/example.pptx' };
+    t.name = 'example.pptx';
+    t.dirty = true;
+    expect(await ws.save(t)).toBe(false);
+    expect(calls).toBeGreaterThan(1);
+    expect(flash.mock.calls.some(([m]) => /was not saved: finish the structure/.test(String(m)))).toBe(true);
+    expect(t.dirty).toBe(true);
+  });
+});
+
+describe('Library Location: a change made while the PDFs are copied', () => {
+  const setup = async () => {
+    const { cleanCompound } = await import('../src/library/library');
+    const { blankRef } = await import('../src/document/references');
+    const { Library } = await import('../src/library/library-store');
+    type Place = import('../src/library/library-store').LibraryPlace;
+    const cpd = (id: string, smiles: string) => cleanCompound({ id, smiles, molfile: '', label: '', modified: 1, added: 1 })!;
+    const mk = (files: Map<string, Uint8Array>, writeFile: (name: string, b: Uint8Array) => Promise<void>) => {
+      const p = {
+        text: null as string | null,
+        async read() { return p.text; },
+        async write(t: string) { p.text = t; },
+        async readFile(name: string) { return files.get(name) ?? null; },
+        writeFile, async removeFile() {},
+        async where() { return 'memory'; }, async filePath() { return null; },
+      };
+      return p as typeof p & Place;
+    };
+    const hereFiles = new Map([['r-1.pdf', new Uint8Array([37, 80, 68, 70])]]);
+    const here = mk(hereFiles, async (n, b) => { hereFiles.set(n, b); });
+    const lib = new Library(here, 0, 60_000);
+    await lib.load();
+    lib.change((d) => ({ ...d, compounds: [cpd('c1', 'CCO')], references: [{ ...blankRef('article', 'r-1'), title: 'A', pdf: 'r-1.pdf', added: 1, modified: 1 }] }));
+    await lib.saveNow();
+    return { lib, here, mk, cpd };
+  };
+
+  it('is kept at the new place when the move goes through', async () => {
+    const { lib, mk, cpd } = await setup();
+    const { parseLibrary } = await import('../src/library/library');
+    const thereFiles = new Map<string, Uint8Array>();
+    const there = mk(thereFiles, async (n, b) => {
+      lib.change((d) => ({ ...d, compounds: [...d.compounds, cpd('c2', 'CCN')] }));
+      thereFiles.set(n, b);
+    });
+    await lib.moveTo(there);
+    expect(lib.place).toBe(there);
+    expect(thereFiles.has('r-1.pdf')).toBe(true);
+    expect(parseLibrary(there.text!).compounds.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+  });
+
+  it('is kept where the library stays, and saved there, when a PDF can’t be copied', async () => {
+    const { lib, here, mk, cpd } = await setup();
+    const { parseLibrary } = await import('../src/library/library');
+    const there = mk(new Map(), async () => {
+      lib.change((d) => ({ ...d, compounds: [...d.compounds, cpd('c2', 'CCN')] }));
+      throw new Error('Access is denied');
+    });
+    await expect(lib.moveTo(there)).rejects.toThrow(/not moved/);
+    expect(lib.place).toBe(here);
+    expect(lib.data.compounds.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+    await lib.saveNow();
+    expect(parseLibrary(here.text!).compounds.map((c) => c.id).sort()).toEqual(['c1', 'c2']);
+  });
+});

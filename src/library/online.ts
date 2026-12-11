@@ -184,6 +184,9 @@ export async function fetchZotero(link: ZoteroLink, get: WebGet): Promise<Zotero
   return { collections, items };
 }
 
+/** The owner recorded for a collection brought in from Zotero before libraries were recorded, when its library can't be known. */
+export const UNKNOWN_LIBRARY = 'unknown';
+
 /**
  * Bring what was read from Zotero into the library as it is now (call it at the moment of the
  * change, so edits made while Zotero was being read stay): items (not notes or the attachments
@@ -223,10 +226,12 @@ export function applyZotero(lib: LibraryData, got: ZoteroChanges, link: ZoteroLi
   // A collection brought in before the library was recorded is the library synced last's (none of its references
   // another's): this one's when that is this one; else it is recorded as that library's now, so a later sync of
   // this one never takes it for its own (an empty or parent-only collection can't be told apart otherwise).
+  // With no library known to have been synced last (Zotero disconnected, then another linked), one that
+  // none of its references names is recorded as no library's, so no sync ever takes it for its own.
   const legacyOwner = (c: LibCollection): string | null => {
-    if (c.zotero || !c.id.startsWith('z-') || !lastLibrary) return null;
+    if (c.zotero || !c.id.startsWith('z-')) return null;
     const ref = lib.references.find((r) => r.zotero && r.collections?.includes(c.id));
-    return ref ? ref.zotero!.library : lastLibrary;
+    return ref ? ref.zotero!.library : lastLibrary ?? UNKNOWN_LIBRARY;
   };
   const mine = (c: LibCollection) => (c.zotero ? c.zotero === link.library : legacyOwner(c) === link.library);
   const gone = lib.collections.filter((c) => c.id.startsWith('z-') && mine(c) && !cols.some((x) => x.id === c.id));
