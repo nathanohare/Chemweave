@@ -2272,6 +2272,12 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
   if (n !== q.atoms.length || p.bonds.length !== q.bonds.length) return false;
   if (!n) return true;
   const P = groupForm(p), Q = groupForm(q);
+  // (a group larger than SAME_GROUP_ATOMS is compared by its make-up alone: its atoms and bonds as
+  // described, without refining, which over a long chain would take as many rounds as it has atoms)
+  if (n > SAME_GROUP_ATOMS) {
+    const bag = (f: typeof P) => [...f.kind].sort().join(',') + '|' + f.nb.flatMap((l, i) => l.map((e) => `${f.kind[i]}${e.ring && e.order !== 3 ? 'r' : e.order}${f.kind[e.to]}`)).sort().join(',');
+    return bag(P) === bag(Q);
+  }
   const bondKey = (e: { order: number; ring: boolean }) => (e.ring && e.order !== 3 ? 'r' : String(e.order));
   // each atom's class, refined by its neighbours' classes until it no longer splits (the same names in both groups)
   const ids = new Map<string, number>();
@@ -2287,7 +2293,6 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
   }
   const bag = (c: number[]) => [...c].sort((x, y) => x - y).join(',');
   if (bag(cp) !== bag(cq)) return false;
-  if (n > SAME_GROUP_ATOMS) return true;
   // then atom by atom, from the joining atom outward, each to one of the same class
   const order: number[] = [0];
   const placed = new Set([0]);

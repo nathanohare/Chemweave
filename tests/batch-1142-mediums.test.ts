@@ -106,6 +106,27 @@ describe('Expand Label on a text box with a metal salt and neutral ligands in br
     // (a π ligand left free does not take the carbonyls' bonds with it: Mo(CO)4(nbd))
     expect(speciesSmiles(readSpecies('Mo(CO)4(nbd)')!).match(/<-|->/g)).toHaveLength(4);
   });
+  // the dative bonds of a species as drawn: donor element, by metal-bonded atom
+  const donors = (text: string) => {
+    const smi = speciesSmiles(readSpecies(text)!);
+    const doc = new Doc();
+    doc.edit('e', () => { addMolfile(doc, smilesMolblock(RDKit, smi)!, 0, 0); });
+    return [...doc.bonds.values()].filter((b) => b.display === 'dative').map((b) => doc.atoms.get(b.a1)!.z).sort((x, y) => x - y);
+  };
+  it('bonds a one-site ligand by one atom, however many N or O it has (pyrazine, dioxane)', () => {
+    // each a monodentate L ligand here (one M–N or M–O bond in its drawing)
+    expect(donors('PdCl2(pyz)2')).toEqual([7, 7]);
+    expect(donors('PdCl2(dioxane)2')).toEqual([8, 8]);
+    // (bipyrimidine's four N can't be told apart by element: bonded by the one)
+    expect(donors('PdCl2(bpm)')).toEqual([7]);
+  });
+  it('leaves dba free rather than bonding its carbonyl O (it binds by its C=C)', () => {
+    expect(donors('Pd(dba)2')).toEqual([]);
+  });
+  it('bonds a PNP pincer by both P and its pyridine N, and PHOX by its P and its oxazoline N', () => {
+    expect(donors('PdCl2(iPr-PNP)')).toEqual([7, 15, 15]);
+    expect(donors('PdCl2(iPr-PHOX)')).toEqual([7, 15]);
+  });
   it('draws a complex with more rings than SMILES ring numbers reach as its parts, so it can still be expanded', () => {
     const smi = speciesSmiles(readSpecies('Pd(PPh3)34')!);
     expect(smi).not.toMatch(/%\d{3}/);
