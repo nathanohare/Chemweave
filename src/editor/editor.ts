@@ -3294,7 +3294,8 @@ export class Editor {
 
   /** Which way a curved arrow bends: towards the side the pointer swung out to, else to the left. */
   private bendSide(d: Drag, end: Vec): number {
-    return this.swing(d, d.start, end) ?? 1;
+    // (from where the arrow starts: a Shift-drag from an arrow branches from its nearest end or middle; #797 review)
+    return this.swing(d, this.branchStart(d), end) ?? 1;
   }
 
   /**
@@ -3306,6 +3307,14 @@ export class Editor {
     let most = 0;
     for (const q of d.path ?? []) { const o = dot(sub(q, a), n); if (Math.abs(o) > Math.abs(most)) most = o; }
     return Math.abs(most) > this.tol(4) ? (most > 0 ? -1 : 1) : undefined;
+  }
+
+  /** The point of the pointer's path farthest from the line from a to b (where it swung out to). */
+  private swingPoint(d: Drag, a: Vec, b: Vec): Vec | null {
+    const n = perp(norm(sub(b, a)));
+    let most = 0, at: Vec | null = null;
+    for (const q of d.path ?? []) { const o = Math.abs(dot(sub(q, a), n)); if (o > most) { most = o; at = q; } }
+    return at;
   }
 
   /**
@@ -3332,7 +3341,18 @@ export class Editor {
     const a = from.kind === 'point' ? from.p : d.start;
     // (swing gives the sign of the sweep that bulges towards the pointer; pushArrow's side is the
     // side the arrow bulges to, +1 being perp of the line from start to end: the other way round)
-    const swung = this.swing(d, a, p);
+    // (whether it swung is measured against the pointer's own line, so a straight drag never counts;
+    // which side, against the line the arrow will take, from its snapped tail to its snapped head, since
+    // the pointer stops anywhere on the target; coordinators #797, from #606, and its review)
+    let swung = this.swing(d, a, p);
+    if (swung !== undefined) {
+      const line = pushArrow(doc, m, from, to, { s: !!t.style.s });
+      const far = this.swingPoint(d, a, p);
+      if (line && far) {
+        const o = dot(sub(far, line.tail), perp(norm(sub(line.head, line.tail))));
+        if (Number.isFinite(o) && o !== 0) swung = o > 0 ? -1 : 1;
+      }
+    }
     return pushArrow(doc, m, from, to, { side: swung === undefined ? undefined : -swung, s: !!t.style.s });
   }
 
@@ -6076,7 +6096,7 @@ export class Editor {
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
-      for (const id of s.shapes) removeShapeAndCharge(doc, id);
+      for (const id of s.shapes) removeShapeAndCharge(doc, id, s.shapes);
       for (const id of s.bonds) this.removeBondAndOrphans(id);
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
@@ -6133,7 +6153,7 @@ export class Editor {
       // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
       const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
       if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
-      for (const id of whole.shapes) removeShapeAndCharge(doc, id);
+      for (const id of whole.shapes) removeShapeAndCharge(doc, id, whole.shapes);
       for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
       for (const id of whole.atoms) doc.removeAtom(id);
       for (const id of whole.captions) doc.removeCaption(id);
@@ -8427,6 +8447,12 @@ export class Editor {
     // cation's or anion's •+ or •− shows the charge too)
     const was = doc.atoms.get(id);
     if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
+    // (signs left that show only part of the charge, one ⊖ for a −2: the label shows the charge; #797 review)
+    else if (was?.hideCharge && was.charge && signsShown(doc, was) !== was.charge) {
+      doc.updateAtom(id, { hideCharge: undefined });
+      for (const x of ownSymbols(doc, was, CHARGE_SIGNS)) doc.removeShape(x.id);
+      radicalIonsToDots(doc, was);
+    }
     if (!t) { doc.updateAtom(id, { label: null, z: 6, fileLabel: false }); return; }
     const z = elementNumber(t);
     // (a group only where it is one of the program's own nicknames, and on an atom with one bond
@@ -10926,7 +10952,7 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
  * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
  */
-export function removeShapeAndCharge(doc: Doc, id: number): void {
+export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<number>): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
@@ -10953,18 +10979,55 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   // whatever charge it left (an anion made neutral, −2 made −1), and taking it away gives the
   // charge it took back
   const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
-  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign;
+  // (not an atom a sign deleted with this one has just taken to 0: that charge is gone already; #797 review)
+  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign && !(going && a.charge === 0);
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
   // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
   const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
-  if (!owner) return;
+  if (!owner) {
+    // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
+    if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });
+    return;
+  }
   const charge = owner.charge - sign;
+  // (other signs of this atom deleted with it, `going`: the charge keeps its look until the last
+  // of them goes, which settles it, so each takes its own one off; #797 review)
+  // (a radical ion's radical goes now when no dot or radical-ion symbol is left that is staying, and
+  // a charge taken to 0 is not left hidden, so the order the signs go in does not matter)
+  if (going && ownSymbols(doc, owner, [...CHARGE_SIGNS, ...RADICAL_IONS]).some((x) => going.has(x.id))) {
+    const lastDot = ion && !ownSymbols(doc, owner, RADICAL_IONS).length && ownSymbols(doc, owner, ['Electron']).every((x) => going.has(x.id));
+    doc.updateAtom(owner.id, { charge, hideCharge: charge ? owner.hideCharge : undefined, ...(lastDot ? { radical: undefined } : {}) });
+    return;
+  }
   // (the atom's own signs and dots: a neighbour's, nearer it, show the neighbour's)
-  const left = ownSymbols(doc, owner, CHARGE_SIGNS).length + ownSymbols(doc, owner, RADICAL_IONS).length;
+  // the charge stays hidden only while the signs left show all of it: one ⊖ left for a −2 would
+  // say −1, so the label shows the charge instead (coordinators #797, from #606)
+  const shown = signsShown(doc, owner);
   // the radical goes too, unless another dot or radical-ion symbol still shows one
   const dots = ion && !ownSymbols(doc, owner, [...RADICAL_IONS, 'Electron']).length;
-  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+  doc.updateAtom(owner.id, { charge, hideCharge: charge && shown === charge ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+  // (and the circled signs left go, so the charge is not shown twice, in the label and by a sign,
+  // and a radical-ion symbol left becomes a plain radical dot, as the + and − keys make it; #797 review)
+  if (shown !== charge) {
+    if (charge) for (const x of ownSymbols(doc, owner, CHARGE_SIGNS)) doc.removeShape(x.id);
+    radicalIonsToDots(doc, owner);
+  }
+}
+
+/** The atom's radical-ion symbols (•+, •−) made plain radical dots at one point, as the + and − keys make them. */
+function radicalIonsToDots(doc: Doc, a: Atom): void {
+  for (const s of ownSymbols(doc, a, RADICAL_IONS)) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [a.id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
+  }
+}
+
+/** The charge an atom's own circled signs and radical-ion symbols show, added up. */
+export function signsShown(doc: Doc, a: Atom): number {
+  return ownSymbols(doc, a, [...CHARGE_SIGNS, ...RADICAL_IONS]).reduce((t, x) => t + (/Plus|Cation/.test(x.symbol ?? '') ? 1 : -1), 0);
 }
 
 /**
