@@ -122,7 +122,8 @@ export function fromExcelTypedList(text: string): string {
   const parts = text.split(',');
   const plain = parts.map((p) => p.trim()).filter((p) => p !== '');
   const here = typedListItems(text);
-  if (here.length === plain.length && here.every((x, i) => x === plain[i])) return text;
+  // (an item starting with = must be quoted here, or the list would read back as a formula)
+  if (here.length === plain.length && here.every((x, i) => x === plain[i]) && !text.trimStart().startsWith('=')) return text;
   return typedListText(plain);
 }
 

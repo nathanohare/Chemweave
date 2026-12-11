@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
 import { Workbook } from '../src/sheet/workbook';
-import { newValidation, listItems, typedListItems, typedListText, describeValidation } from '../src/sheet/validation';
+import { newValidation, listItems, typedListItems, typedListText, describeValidation, fromExcelTypedList } from '../src/sheet/validation';
 import { readLimit } from '../src/io/xlsx-notes';
 import { writeXlsx, readXlsx, type XlsxPictures } from '../src/io/xlsx';
 
@@ -116,5 +116,13 @@ describe('a drop-down list item typed in quotes that starts with =', () => {
     const xml = strFromU8((await saved(wb))['xl/worksheets/sheet1.xml']);
     expect(xml).not.toContain('<formula1>A1');
     expect(xml).toContain('<formula1>Lists!$A$1:$A$2</formula1>');
+  });
+});
+
+describe('a list typed in Excel whose first item starts with =', () => {
+  it('is quoted here, so it reads back as the same items, not as a formula', () => {
+    const here = fromExcelTypedList('=A1,Run 3');
+    expect(here.startsWith('=')).toBe(false);
+    expect(typedListItems(here)).toEqual(['=A1', 'Run 3']);
   });
 });
