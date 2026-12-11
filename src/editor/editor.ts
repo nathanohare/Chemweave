@@ -6242,7 +6242,7 @@ export class Editor {
           : cmd.startsWith('distribute-') ? distributeOffsets(us, cmd[11] === 'h' ? 'h' : 'v', cmd.endsWith('-focal') ? 'focal' : cmd.endsWith('-auto') ? 'auto' : 'gaps')
           : cmd === 'arrange-row' || cmd === 'arrange-column' ? this.gridMoves(us, { kind: cmd === 'arrange-row' ? 'row' : 'column', gap })
           : us.map(() => ({ x: 0, y: 0 }));
-        const pv: LayoutPreview = { units: us, offsets };
+        const pv: LayoutPreview = { units: us, offsets, ...(aligning && alignBy === 'box' ? { centers: true } : {}) };
         if (aligning) {
           const u0 = us[0], f = alignBy === 'box' ? { x: (u0.box.x1 + u0.box.x2) / 2, y: (u0.box.y1 + u0.box.y2) / 2 } : focusOfUnit(u0), d = offsets[0];
           pv.line = cmd.startsWith('align-hcenter') ? { axis: 'x', at: f.x + d.x } : { axis: 'y', at: f.y + d.y };
@@ -6426,8 +6426,10 @@ export class Editor {
     ctx.restore();
   }
 
-  /** Line up the selected objects. Returns false when fewer than two are selected. */
-  /** Line up the selected objects; `by` says what Align Center and Middle line up (FocalPrefs.align). */
+  /**
+   * Line up the selected objects; `by` says what Align Center and Middle line up (FocalPrefs.align).
+   * Returns false when fewer than two are selected.
+   */
   align(how: Align, by: AlignBy = 'auto'): boolean {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 2) return false;

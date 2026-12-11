@@ -172,6 +172,19 @@ describe('lining up on focal points', () => {
     expect(off.filter((_o, i) => i !== iBox)).toEqual(distributeOffsets(inner, 'h', 'focal'));
   });
 
+  it('Distribute on automatic keeps a line drawn under the row where it is', () => {
+    const doc = new Doc();
+    const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 50, 10, 4), arene(doc, 140, -6, 2)]);
+    // a line under the whole row: it spans the row but doesn't contain the structures
+    const line = doc.edit('line', () => doc.addShape({ kind: 'line', x1: -20, y1: 90, x2: 165, y2: 90 }).id);
+    doc.edit('focal', () => setFocal(doc, [parts[1].chain[0]]));
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), shapes: new Set([line]) }), POINTS);
+    const off = distributeOffsets(us, 'h', 'auto');
+    const iLine = us.findIndex((u) => u.shapes.includes(line));
+    expect(off[iLine]).toEqual({ x: 0, y: 0 });
+    expect(off.filter((_o, i) => i !== iLine)).toEqual(distributeOffsets(us.filter((_u, i) => i !== iLine), 'h', 'focal'));
+  });
+
   it('Distribute on automatic spaces a framed structure by its marked focal point, not by its frame', () => {
     const doc = new Doc();
     const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 50, 10, 4), arene(doc, 140, -6, 2)]);

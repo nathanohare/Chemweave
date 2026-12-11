@@ -5870,7 +5870,7 @@ function showDevTools(on: boolean): void {
 
 function align(how: Align): void {
   // once ever: structures that share a ring could line up on it
-  const tip = (how === 'hcenter' || how === 'vcenter') && !focalPrefs.tipShown && editor.shareRingNoFocal();
+  const tip = (how === 'hcenter' || how === 'vcenter') && focalPrefs.align !== 'box' && !focalPrefs.tipShown && editor.shareRingNoFocal();
   if (!editor.align(how, focalPrefs.align)) { flash(WHY.align); return; }
   if (tip) {
     focalPrefs.tipShown = true;

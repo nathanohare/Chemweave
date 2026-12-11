@@ -77,7 +77,9 @@ function frameFocus(doc: Doc, atoms: number[], box: Rect): Pick<Unit, 'focus' | 
  */
 function ownFocus(a: Pick<Unit, 'focus' | 'own'>, b: Pick<Unit, 'focus' | 'own'>): Pick<Unit, 'focus' | 'own'> {
   const pick = a.own || !b.own ? (a.focus ? a : b) : b;
-  return { ...(pick.focus ? { focus: pick.focus } : {}), ...(a.own || b.own ? { own: true } : {}) };
+  // (a hand-set unit is never given another's ring-only point)
+  const focus = (a.own || b.own) && !pick.own ? undefined : pick.focus;
+  return { ...(focus ? { focus } : {}), ...(a.own || b.own ? { own: true } : {}) };
 }
 
 export type Align = 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom';
@@ -178,7 +180,7 @@ export function joinGroups(doc: Doc, us: Unit[]): Unit[] {
       into.atoms.push(...other.atoms); into.captions.push(...other.captions); into.arrows.push(...other.arrows); into.shapes.push(...other.shapes);
       into.box = unionRect(into.box, other.box)!;
       const f = ownFocus(into, other);
-      if (f.focus) into.focus = f.focus;
+      if (f.focus) into.focus = f.focus; else delete into.focus;
       if (f.own) into.own = true;
       if (other !== u) { out.splice(out.indexOf(other), 1); for (const [g, v] of byGrp) if (v === other) byGrp.set(g, into); }
     }
@@ -249,11 +251,11 @@ export function distributeOffsets(us: Unit[], axis: 'h' | 'v', how: 'gaps' | 'fo
   const put = (i: number, d: number) => { out[i] = axis === 'h' ? { x: d, y: 0 } : { x: 0, y: d }; };
   const by = how === 'auto' ? distributeBy(us) : how;
   if (how === 'auto' && by === 'focal') {
-    // a box or other shape drawn round the rest (no structure of its own, containing every other
-    // object) stays where it is, as with equal gaps, and the rest are spaced among themselves; a
-    // wide structure is still spaced like any other
-    const inside = (r: Rect, o: Rect) => o.x1 >= r.x1 && o.x2 <= r.x2 && o.y1 >= r.y1 && o.y2 <= r.y2;
-    const outer = us.findIndex((u, i) => !u.atoms.length && us.every((v, j) => j === i || inside(u.box, v.box)));
+    // a box, line or other shape reaching furthest out both ways along the axis (one with no
+    // structure of its own: drawn round or under the rest) stays where it is, as with equal gaps,
+    // and the rest are spaced among themselves; a wide structure is still spaced like any other
+    const spans = (r: Rect, o: Rect) => lo(o) >= lo(r) && hi(o) <= hi(r);
+    const outer = us.findIndex((u, i) => !u.atoms.length && us.every((v, j) => j === i || spans(u.box, v.box)));
     if (outer >= 0) {
       const rest = us.map((_u, i) => i).filter((i) => i !== outer);
       const inner = distributeOffsets(rest.map((i) => us[i]), axis, 'focal');
