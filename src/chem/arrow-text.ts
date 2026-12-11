@@ -28,7 +28,7 @@ type Align = 'left' | 'center' | 'right';
  * reaction step (and in ChemDraw) it is text below the arrow like the rest.
  */
 export function arrowTexts(doc: Doc, m: Measure, r: Arrow, items = schemeItems(doc, m)): Record<ArrowSide, Caption[]> {
-  const roles = rolesOf(r, items, doc.style.bondLength);
+  const roles = rolesOf(r, items, doc.style.bondLength, doc);
   const f = arrowFrame(r);
   const pick = (refs: string[], sign: 1 | -1) => refs
     .filter((ref) => ref[0] === 'c')
@@ -245,7 +245,7 @@ export function fitArrowToText(doc: Doc, m: Measure, r0: Arrow): void {
     // before the arrow grows, so a number the longer arrow would reach isn't read as its text)
     const items = schemeItems(doc, m);
     const find = itemFinder(items);
-    const roles = rolesOf(r, items, bond);
+    const roles = rolesOf(r, items, bond, doc);
     const products = new Set(roles.products.map(find).filter((x): x is Item => !!x));
     for (const ref of roles.plusses ?? []) {
       const p = find(ref);

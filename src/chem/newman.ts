@@ -5,7 +5,7 @@
 // difference), which ranks the groups on each atom largest, middle and smallest.
 // No OpenChemLib here, so the drawing code and the window can use it cheaply.
 
-import { elementNumber } from './elements';
+import { elementNumber, SYMBOLS } from './elements';
 
 export type V3 = [number, number, number];
 
@@ -41,11 +41,9 @@ export interface NewmanView {
   dihedral: number;
 }
 
-const ELEMENT: Record<number, string> = {
-  1: 'H', 5: 'B', 6: 'C', 7: 'N', 8: 'O', 9: 'F', 11: 'Na', 12: 'Mg', 14: 'Si', 15: 'P', 16: 'S', 17: 'Cl', 19: 'K', 29: 'Cu', 30: 'Zn',
-  33: 'As', 34: 'Se', 35: 'Br', 50: 'Sn', 53: 'I',
-};
-export const elementSymbol = (z: number): string => ELEMENT[z] ?? '*';
+// (every element by its symbol, from the shared table: a short list of its own printed * for Li, Al, Fe, Pd
+// and the like; coordinators #796, from #523)
+export const elementSymbol = (z: number): string => (Number.isInteger(z) && z > 0 && SYMBOLS[z]) || '*';
 
 const sub3 = (p: V3, q: V3): V3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
 const dot3 = (p: V3, q: V3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];

@@ -65,9 +65,11 @@ export function changedKeys(a: Record<string, unknown>, b: Record<string, unknow
 
 /** The values of a page's boxes and on/off format buttons (Bold, Italic), to tell whether anything was changed in it. */
 function formState(root: HTMLElement): string {
-  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>('input, select, textarea, button.md-toggle[aria-pressed]')]
+  // (a control that keeps its value outside any field, such as a color button, says it in data-state;
+  // coordinators #796, from #521)
+  return [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>('input, select, textarea, button.md-toggle[aria-pressed], [data-state]')]
     .filter((el) => !el.closest('.sw-foot, [data-no-dirty]') && el.type !== 'search')
-    .map((el) => (el instanceof HTMLButtonElement ? String(el.getAttribute('aria-pressed'))
+    .map((el) => (el.dataset.state !== undefined ? el.dataset.state : el instanceof HTMLButtonElement ? String(el.getAttribute('aria-pressed'))
       : el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio') ? String(el.checked) : el.value))
     .join('\u0001');
 }

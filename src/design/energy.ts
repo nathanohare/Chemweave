@@ -1196,9 +1196,23 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
       frags.push({ atoms, first: a, sig: drawnSig(placed), corner: cornerOf(placed) });
     }
     const drawnFor = new Set<number>();
-    for (const q of [...(old.energy?.paths ?? []), ...d.paths].flatMap((p) => p.points)) {
-      if (!q.drawn?.atoms.length) continue;
-      const pieces = drawnPieces(q.drawn).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
+    // Each species drawn on the diagram took one structure: the old diagram's species (the new
+    // settings' for a diagram that kept none), each matched to one structure only, the first in the
+    // frame (the one drawn with the diagram; a copy put on by hand was added later), so a copy of a
+    // species put on the diagram by hand stays (coordinators #796, from #339).
+    // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
+    // (the same column, energy and name), so a second pathway's point doesn't take the copy.
+    const drewOnce = new Set<string>();
+    const before = old.energy ?? d;
+    const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
+      const one = `${k}|${q.g}|${q.label}`;
+      const drawn = !!q.drawn?.atoms.length;
+      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || drewOnce.has(one)) return [];
+      drewOnce.add(one);
+      return drawn ? [q] : [];
+    }));
+    for (const q of drew) {
+      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
         if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;
@@ -1210,7 +1224,10 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
           if (!hit) break;
           found.push(hit);
         }
-        if (found.length === pieces.length) for (const g of found) drawnFor.add(g.first);
+        if (found.length === pieces.length) {
+          for (const g of found) drawnFor.add(g.first);
+          break;
+        }
       }
     }
     for (const g of frags) {
@@ -1223,7 +1240,9 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
   keepHideLock(doc, old, parts.shapes);
   // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
   const pad = 0.5 * doc.style.bondLength;
-  const frame: Frame = { atoms: [...kept.atoms, ...(parts.atoms ?? [])], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
+  // (the drawn structures first: the next redraw takes the first match of a species as its own,
+  // so a copy put on by hand, kept after them, stays through any number of redraws)
+  const frame: Frame = { atoms: [...(parts.atoms ?? []), ...kept.atoms], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };
   const b = frameBox(doc, frame, m) ?? { x1: at.x, y1: at.y, x2: at.x + d.w, y2: at.y + d.h };
   const r = (v: number) => Math.round(v * 100) / 100;
   const energy: EnergyData = { ...d, margins: { l: r(at.x - b.x1), t: r(at.y - b.y1), r: r(b.x2 - at.x - d.w), b: r(b.y2 - at.y - d.h) } };

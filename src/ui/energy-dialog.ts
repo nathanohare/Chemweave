@@ -1966,10 +1966,11 @@ export function askEnergy(editing: EnergyData | null, size: { w: number; h: numb
     };
     for (const type of ['focusin', 'pointerdown', 'click']) table.addEventListener(type, workedIn);
 
-    // ‡ Transition State button: toggles ‡ on the selected species (or lastName)
+    // ‡ Transition State button: toggles ‡ on the species the inspector shows (the one picked last,
+    // by name, energy or the arrow keys; coordinators #796, from #855)
     ddaggerBtn.addEventListener('click', () => {
       read();
-      const targetPos = lastName ?? { i: activeCol, j: lastJ };
+      const targetPos = { i: activeCol, j: lastJ };
       const i = Math.max(0, Math.min(targetPos.i, rows.length - 1));
       const j = Math.max(0, Math.min(targetPos.j, paths.length - 1));
       activeCol = i;
