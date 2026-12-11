@@ -654,6 +654,9 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
                 zip.write_all(&buf[..n]).map_err(|e| format!("Could not write {}: {e}", file.display()))?;
             }
             sizes.push(written);
+            if pack_cancelled() {
+                return Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display()));
+            }
         }
         let w = zip.finish().map_err(|e| format!("Could not write {}: {e}", file.display()))?;
         let out = w.into_inner().map_err(|e| format!("Could not write {}: {e}", file.display()))?;
@@ -675,6 +678,8 @@ fn pack_within(root: &Path, file: &Path, skip: &[String], max_entries: usize, ma
         }
         Ok(size)
     })();
+    // (stopped while it was written or checked: never put in place of the file)
+    let result = result.and_then(|size| if pack_cancelled() { Err(format!("{PACK_STOPPED}, so {} was left as it was.", file.display())) } else { Ok(size) });
     match result {
         Ok(size) => match rename_retrying(&temp, file) {
             Ok(()) => Ok(size),
@@ -846,7 +851,7 @@ fn pack_for_roots(root: &Path, file: &Path, skip: &[String], roots: &[PathBuf]) 
 /// Save an SI project folder (a working folder, or a folder project for Save As) as one file.
 /// `skip`: more top folders of the project to leave out. Gives the file's size in bytes.
 #[tauri::command]
-pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>) -> Result<u64, String> {
+pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Option<Vec<String>>, token: Option<String>) -> Result<u64, String> {
     crate::ai::guard_key_file(&app, &file)?;
     let skip = skip.unwrap_or_default();
     let shown = file.clone();
@@ -854,10 +859,43 @@ pub async fn si_pack(app: tauri::AppHandle, root: String, file: String, skip: Op
     // (a working copy, inside the app's working folder, keeps the hidden files its project file had)
     // (any place working copies may be, an earlier version's folder of a portable copy too)
     let roots = working_roots(&app).unwrap_or_default();
-    tauri::async_runtime::spawn_blocking(move || pack_for_roots(Path::new(&root), Path::new(&file), &skip, &roots))
-        .await
-        .map_err(|e| format!("Could not save {shown}: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        PACK_TOKEN.with(|t| *t.borrow_mut() = token.clone());
+        let got = pack_for_roots(Path::new(&root), Path::new(&file), &skip, &roots);
+        PACK_TOKEN.with(|t| *t.borrow_mut() = None);
+        if let Some(t) = token {
+            cancelled_packs().remove(&t);
+        }
+        got
+    })
+    .await
+    .map_err(|e| format!("Could not save {shown}: {e}"))?
 }
+
+/// Stop the save `si_pack` is making under `token` before it replaces the file (Don't Save chosen
+/// while an AutoSave was packing): what it wrote so far is deleted and the file is left as it was.
+#[tauri::command]
+pub fn si_pack_cancel(token: String) {
+    cancelled_packs().insert(token);
+}
+
+thread_local! {
+    /// The token of the save this thread is making (see `si_pack_cancel`).
+    static PACK_TOKEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn cancelled_packs() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static CANCELLED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    CANCELLED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the save this thread is making was stopped (`si_pack_cancel`).
+fn pack_cancelled() -> bool {
+    PACK_TOKEN.with(|t| t.borrow().as_ref().is_some_and(|t| cancelled_packs().contains(t)))
+}
+
+/// The message of a save stopped by `si_pack_cancel` (the app knows it by this start).
+pub(crate) const PACK_STOPPED: &str = "The save was stopped";
 
 /// Delete a working folder (the project closed, or its recovered changes were saved or
 /// discarded). Only a folder directly inside Chemweave's own si-working folder is deleted here.
@@ -1420,6 +1458,30 @@ mod tests {
         let s = safe_name(&long);
         assert_eq!(s, "a".repeat(118));
         assert!(!s.ends_with('.') && !s.ends_with(' '));
+    }
+
+    #[test]
+    fn a_stopped_pack_leaves_the_file_as_it_was() {
+        let base = tmp("pack-stopped");
+        let seed = base.join("seed");
+        std::fs::create_dir_all(&seed).unwrap();
+        std::fs::write(seed.join("project.json"), "{}").unwrap();
+        let file = base.join("p.chemsi");
+        std::fs::write(&file, b"before").unwrap();
+        PACK_TOKEN.with(|t| *t.borrow_mut() = Some("stop-me".into()));
+        cancelled_packs().insert("stop-me".into());
+        let got = pack_within(&seed, &file, &[], MAX_ENTRIES, MAX_UNPACKED, None);
+        PACK_TOKEN.with(|t| *t.borrow_mut() = None);
+        cancelled_packs().remove("stop-me");
+        assert!(got.unwrap_err().starts_with(PACK_STOPPED));
+        assert_eq!(std::fs::read(&file).unwrap(), b"before");
+        // (nothing half written is left beside it)
+        let left: Vec<_> = std::fs::read_dir(&base).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".saving")).collect();
+        assert!(left.is_empty(), "{left:?}");
+        // (a pack under no stopped token goes on as before)
+        pack_within(&seed, &file, &[], MAX_ENTRIES, MAX_UNPACKED, None).unwrap();
+        assert_ne!(std::fs::read(&file).unwrap(), b"before");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

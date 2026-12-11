@@ -124,7 +124,7 @@ export class JournalFolder implements SiFolder {
     const last = this.undos.length && !this.redos.length ? this.undos[this.undos.length - 1] : null;
     const touches = (c: Change): boolean => (c.kind === 'write' ? under(c.path, dir) : under(c.from, dir) || under(c.to, dir));
     if (!last || !last.changes.some(touches)) return this.step(label, f);
-    const before = last.changes.length;
+    const before = last.changes.length, wrote = this.written;
     this.open = last;
     this.depth = 1;
     try {
@@ -132,7 +132,8 @@ export class JournalFolder implements SiFolder {
     } finally {
       this.depth = 0;
       this.open = null;
-      if (last.changes.length !== before) {
+      // (a write to a file the step had written already changes it in place: counted too, so the Word snapshot is out of date)
+      if (last.changes.length !== before || this.written !== wrote) {
         this.forget(this.trim());
         this.onChange?.();
       }

@@ -952,6 +952,8 @@ export class Keeper {
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
+    // (what the tab had when it was kept: changed after that, the restore would throw the change away unkept)
+    let mark: ReturnType<Workspace['token']> | undefined;
     try {
       // a tab with no changes since it was saved, whose file is kept as a version already, has
       // nothing more to keep (a copy of it in the tab's own kind, below, would never match that
@@ -966,10 +968,12 @@ export class Keeper {
       // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
       if (disk) { this.ws.flushTab?.(tab); if (tab.dirty) disk = null; }
       const hash = disk ? contentHash(disk) : null;
+      mark = this.ws.token(tab);
       if (!hash || !kept.some((k) => k.hash === hash)) {
         // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
         // only pictures of structures, so the tab's own file kind would lose part of what it has now)
         const now = await this.ws.copyOf(tab);
+        mark = this.ws.token(tab);
         // Version History switched off: keep this one too, but leave every version kept before as it is
         const limits = p.versionsKeep > 0
           ? { keep: p.versionsKeep, days: p.versionsDays }
@@ -985,8 +989,9 @@ export class Keeper {
     }
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
-    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true });
+    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => this.ws.token(tab) === mark });
     if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+    else if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
     if (t) this.host.flash(`Restored ${t === this.ws.active || (this.ws.active && this.ws.mainOf?.(this.ws.active) === t) ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }

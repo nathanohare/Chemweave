@@ -977,6 +977,7 @@ pub fn run() {
             si_file::si_unpack,
             si_file::si_new_working,
             si_file::si_pack,
+            si_file::si_pack_cancel,
             si_file::si_discard_working,
             si_file::si_list_working,
             folders::si_remove_trash,

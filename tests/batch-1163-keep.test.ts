@@ -211,6 +211,27 @@ describe('Version History ▸ restoreVersion flushes another window before takin
     const kept = (await keeper.versions.list(path)).find((x) => x.how === 'restored')!;
     expect(dec((await keeper.versions.read(path, kept))!)).toContain('uncommitted edit');
   });
+
+  it('is not restored over typing made while the current state was being kept', async () => {
+    const ws = workspace({ documents: { read: async () => ({ doc: newDocument(), warnings: [] }), write: async (d) => enc(d.runs.map((r) => r.text).join('')) } });
+    const main = ws.newDocument();
+    const path = '/files/report.docx';
+    Object.assign(main, { ref: { kind: 'path', path }, name: 'report.docx', stamp: { modified: 100, size: 10 } });
+    const flashes: string[] = [];
+    const prefs = { ...DEFAULT_KEEP, versionsKeep: 10, versionsDays: 0, recoveryMinutes: 0, lockFiles: false };
+    const keeper = new Keeper({ ws, prefs: () => prefs, setPrefs: () => {}, flash: (m: string) => flashes.push(m), refresh: () => {} }, memoryStore());
+    await keeper.versions.add(path, enc('earlier'), 'saved', { keep: 10, days: 0, ext: 'docx' });
+    const [v] = await keeper.versions.list(path);
+    // (typed while the backup version is written)
+    const add = keeper.versions.add.bind(keeper.versions);
+    keeper.versions.add = async (...args: Parameters<typeof add>) => { const r = await add(...args); main.document!.ed.type('typed meanwhile'); ws.noteChange(main); return r; };
+    state.answer = 1;
+    const restore = (keeper as unknown as { restoreVersion(t: Tab, k: string, ver: unknown): Promise<boolean> }).restoreVersion.bind(keeper);
+    expect(await restore(main, path, v)).toBe(false);
+    expect(ws.tabs.includes(main)).toBe(true);
+    expect(dec((await ws.copyOf(main)).data as Uint8Array)).toContain('typed meanwhile');
+    expect(flashes.some((m) => m.includes('was changed while its current state was being kept'))).toBe(true);
+  });
 });
 
 describe('Unreadable paths ▸ treated as present via fileMissing', () => {

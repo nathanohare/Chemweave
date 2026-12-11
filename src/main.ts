@@ -6102,7 +6102,14 @@ const ws: Workspace = new Workspace(doc, {
       openBytes: async (bytes: Uint8Array, name: string, ref: FileRef, stamp?: FileStamp | null) => !!(await openSiWeb(bytes, name, ref, undefined, false, undefined, stamp)),
       isProjectZip: async (bytes: Uint8Array) => (await import('./si/unpack-memory')).isProjectZip(bytes),
     }),
-    discarded: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.discarded = true; },
+    discarded: (t) => {
+      const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined;
+      if (!st) return;
+      st.discarded = true;
+      // (an AutoSave packing now is stopped before it replaces the file)
+      const packing = 'autoPack' in st ? st.autoPack : undefined;
+      if (packing) void siFiles().then((f) => f.cancelPack(packing)).catch(() => {});
+    },
     flush: async (t) => { if (t.si && siMode) await siMode.saved(t.si).catch(() => {}); },
   },
   rememberHandle: (handle) => { if (canKeepHandles()) void keepHandle(handle, recentFiles).then(rememberFile, () => {}); },
@@ -11690,6 +11697,8 @@ interface SiFileState {
   notedDirty: boolean;
   /** The person chose not to save the changes as it closed: the copy goes without being offered back. */
   discarded: boolean;
+  /** The AutoSave pack under way (its token), stopped before it replaces the file if Don't Save is chosen meanwhile. */
+  autoPack?: string;
   /** AutoSave stopped for it (the file was changed elsewhere, or could not be written) until a Save works. */
   autoPaused: boolean;
   /**
@@ -11803,7 +11812,9 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
     await (await siFiles()).discard(w).catch(() => {});
     return null;
   }
-  const st: SiFileState = { working: w, counter, stamp: opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(opts.recovered && file && !opts.stamp) };
+  const stamp = opts.stamp !== undefined ? opts.stamp : file ? await stampOf({ kind: 'path', path: file }) : null;
+  // (a file it saves to whose stamp couldn't be read, as it was opened or recovered: the first save asks)
+  const st: SiFileState = { working: w, counter, stamp, saving: null, notedDirty: false, discarded: false, autoPaused: false, stampUnknown: !!(file && !stamp && opts.create === undefined) };
   // what opening changed (the Spectra section added) is part of what the file holds, unless it has unsaved changes already
   counter.saved = opts.unsaved || opts.create !== undefined ? -1 : counter.changes;
   siFileStates.set(project, st);
@@ -12038,8 +12049,13 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
     try {
       const skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
       if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
-      await (await siFiles()).pack(st.working.root, file, skip);
+      // (an AutoSave's pack can be stopped until it replaces the file: Don't Save chosen meanwhile stops it)
+      const token = how === 'autosaved' ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` : undefined;
+      st.autoPack = token;
+      try { await (await siFiles()).pack(st.working.root, file, skip, token); } finally { if (st.autoPack === token) st.autoPack = undefined; }
     } catch (e) {
+      // (stopped because Don't Save was chosen: nothing to say, the file is as it was)
+      if (how === 'autosaved' && st.discarded) return false;
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
       else await showError(`${msg}. Your changes are kept: try again, or File ▸ Save As to save them elsewhere.`);

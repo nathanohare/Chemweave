@@ -7,6 +7,8 @@
 // single-tab closeNow wait, and script-aware Search Commands.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const mocks = vi.hoisted(() => ({
   asked: [] as string[],
@@ -138,6 +140,20 @@ describe('In-flight AutoSave and Word snapshot ▸ stopped after Don’t Save', 
     expect(await run).toBe('skipped');
     await closing;
     expect(await folder.exists(snapshotDocxName(p.title))).toBe(false);
+  });
+
+  it('stops a desktop SI AutoSave pack already running when Don\u2019t Save is chosen, before it replaces the file', async () => {
+    const { SiFiles } = await import('../src/si/packed');
+    const calls: [string, unknown][] = [];
+    const files = new SiFiles((async (cmd: string, args: unknown) => { calls.push([cmd, args]); return 0; }) as never);
+    await files.pack('/w/p', '/docs/p.chemsi', [], 'tok-1');
+    await files.cancelPack('tok-1');
+    expect(calls).toEqual([['si_pack', { root: '/w/p', file: '/docs/p.chemsi', skip: [], token: 'tok-1' }], ['si_pack_cancel', { token: 'tok-1' }]]);
+    // (the app packs an AutoSave under a token, and Don't Save stops that token)
+    const main = readFileSync(join(__dirname, '..', 'src', 'main.ts'), 'utf8');
+    const save = main.slice(main.indexOf('async function saveSiFile('), main.indexOf('async function saveSiFileAs('));
+    expect(save).toMatch(/\.pack\(st\.working\.root, file, skip, token\)/);
+    expect(main).toMatch(/discarded: \(t\) => \{[\s\S]{0,400}cancelPack\(packing\)/);
   });
 
   it('completes a timer Word snapshot in flight when closing() joins it while saveQuestionOpen is held', async () => {

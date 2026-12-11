@@ -137,7 +137,9 @@ export class SiFiles {
   /** A new, empty working folder for a project not saved as a file yet, its folder named `name`. */
   fresh(name: string): Promise<SiWorking> { return this.invoke<SiWorking>('si_new_working', { name }); }
   /** Pack a project folder into `file` (written beside it, then put in its place). Its size in bytes. */
-  pack(root: string, file: string, skip: string[] = []): Promise<number> { return this.invoke<number>('si_pack', { root, file, skip }); }
+  pack(root: string, file: string, skip: string[] = [], token?: string): Promise<number> { return this.invoke<number>('si_pack', { root, file, skip, token }); }
+  /** Stop the pack made under `token` before it replaces its file (Don't Save chosen while an AutoSave packed). */
+  cancelPack(token: string): Promise<void> { return this.invoke<void>('si_pack_cancel', { token }); }
   /** Delete a working copy (only ever one inside Chemweave's own working folder). */
   discard(w: SiWorking): Promise<void> { return this.invoke<void>('si_discard_working', { working: w.working }); }
   /** Working copies left from before (a crash): for recovery. */

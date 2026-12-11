@@ -69,6 +69,8 @@ describe('Desktop SI save: a project file gone or unreadable', () => {
     expect(body).toContain('const missing = now ? undefined : await fileMissing(file);');
     expect(body).toMatch(/savedOverCheck\(st\.stamp, !!st\.stampUnknown, now, missing\)/);
     expect(body).toMatch(/seen === 'missing'[\s\S]{0,120}if \(how === 'autosaved'\)/);
+    // (and a stamp that couldn't be read as it was opened makes the first save ask too)
+    expect(main).toContain("stampUnknown: !!(file && !stamp && opts.create === undefined)");
   });
 });
 
@@ -452,5 +454,21 @@ describe('Live Preview shiftSpans with empty custom-text spans at the same place
       { start: 5, end: 7, src: a },
       { start: 7, end: 7, src: a },
     ]);
+  });
+});
+
+describe('HRMS auto-fill fold ▸ a write to a file the step already wrote', () => {
+  it('still says the project changed, so the Word snapshot is made again', async () => {
+    const f = new MemoryFolder('Example');
+    await f.writeText('project.json', '{}');
+    const j = new JournalFolder(f);
+    let told = 0;
+    j.onChange = () => { told++; };
+    await j.step('Edit', () => j.writeText('compounds/c1/compound.json', '{"a":1}'));
+    const before = told;
+    // (the fill writes the same file the edit wrote: no new change in the step, but the file changed)
+    await j.foldStep('Edit', 'compounds/c1', () => j.writeText('compounds/c1/compound.json', '{"a":2}'));
+    expect(told).toBeGreaterThan(before);
+    expect(await f.readText('compounds/c1/compound.json')).toBe('{"a":2}');
   });
 });
