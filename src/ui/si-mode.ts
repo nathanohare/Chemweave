@@ -2528,9 +2528,8 @@ export class SiMode {
     if (!p) return null;
     try {
       await this.saved(p);
-      const j = journalOf(p.folder);
-      const make = async (): Promise<SiCompound> => { const made = await p.addCompound(sectionId); await p.setStructure(made, molfile); return made; };
-      const c = await (j ? j.step('Add from Canvas', make) : make());
+      // (in the project's queue with every other change, as one step of Undo: never while Undo reads the project again)
+      const c = await this.change(p, 'Add from Canvas', async (): Promise<SiCompound> => { const made = await p.addCompound(sectionId); await p.setStructure(made, molfile); return made; });
       this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return { id: c.id, label: displayId(p.idReport(), c.id) };
@@ -2548,13 +2547,13 @@ export class SiMode {
       await this.saved(p);
       // (in the project's queue, as every change is, with the compound found again in its turn: one held from
       // before the wait may be about to be read again, after a failed change or Undo)
-      let c: SiCompound | undefined;
-      await this.change(p, 'Replace Structure', async () => {
-        c = p.compounds.find((x) => x.id === compoundId);
-        if (!c) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
-        await p.setStructure(c, molfile);
+      const c = await this.change(p, 'Replace Structure', async (): Promise<SiCompound> => {
+        const now = p.compounds.find((x) => x.id === compoundId);
+        if (!now) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
+        await p.setStructure(now, molfile);
+        return now;
       });
-      if (c) this.forgetStructure(c, p);
+      this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return true;
     } catch (e) {
@@ -6298,7 +6297,7 @@ export class SiMode {
     const label = changeLabel(op, args, who);
     const j = journalOf(p.folder);
     let plan: Planned | null = null;
-    let wrote = false, tried = false;
+    let wrote = false, tried = false, readAlready = false;
     let step: UndoStep | null = null;
     let failed: unknown = null;
     try {
@@ -6331,7 +6330,7 @@ export class SiMode {
           p.revision++;
           // (and when nothing was written, read back now, in this same turn: a change asked for meanwhile, which
           // finds the compound again in its turn (a structure from the Canvas), never meets the refused value)
-          if (j && j.written === before) { try { await p.reload(); } catch (r) { this.readBackFailed(p, r); } }
+          if (j && j.written === before) { readAlready = true; try { await p.reload(); } catch (r) { this.readBackFailed(p, r); } }
           throw e;
         } finally {
           wrote = !j || j.written !== before;
@@ -6345,7 +6344,8 @@ export class SiMode {
       // (a write that failed may have changed the compound in memory before its file was refused: read back
       // from the files, so what shows, and what a later save writes, is what was saved)
       if (tried) {
-        await this.readBack(p);
+        // (read back already, in the failing write's own turn of the queue, when nothing was written)
+        if (!(readAlready as boolean)) await this.readBack(p);
         this.afterLiveChange(p, null, true);
       }
       if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));

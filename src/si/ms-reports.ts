@@ -1103,10 +1103,15 @@ export function readTableText(text: string): ReportData {
     // (a table of calculated values only stays one, as readXlsx keeps it, unless the text gives a found m/z
     // elsewhere, such as a "Found m/z: …" line under it)
     if (d && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
-  } else if (rows.length >= 2) {
-    // (and one too short to be taken for a table, a "Calculated m/z" heading over one value)
-    const d = tableValues(rows, comma, 'peak list');
-    if (d && !d.mz.length && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
+  } else {
+    // (and one too short to be taken for a table: a line that is only a calculated heading, "Calculated m/z",
+    // over lines that are each one number; never a labeled line of running text, "calcd for C8H9O2 137.0597")
+    const lines = text.split(/\r\n?|\n/).map((l) => l.trim()).filter(Boolean);
+    const heading = lines.length >= 2 && /^calc(?:ulated|d)?\.?(?:\s*(?:m\/z|mass|exact\s+mass))?\s*:?$/i.test(lines[0]);
+    if (heading && lines.slice(1).every((l) => cellNumber(l, comma) !== null)) {
+      const d = tableValues(rows, comma, 'peak list');
+      if (d && !d.mz.length && d.calculated.length) return withCalculated(parseReportText(text, 'text report'), d);
+    }
   }
   return parseReportText(text, 'text report');
 }
@@ -1120,7 +1125,7 @@ function mergedText(reports: ReportData[], kind: string): ReportData {
       (r.measured.has(r6(v)) ? measured : plain).push(v);
       if (Number.isFinite(r.intensity[i]) && !intensity.has(v)) intensity.set(v, r.intensity[i]);
     }
-    calculated.push(...r.calculated);
+    for (const v of r.calculated) calculated.push(v);
   }
   return textResult(kind, measured, calculated, plain, intensity);
 }

@@ -12,7 +12,8 @@ const timesMatrix = (m: number[], n: number[]): number[] =>
  * shown turned, and its text, upright as shown, is turned in the page's own coordinates; placed
  * as shown, it is read as upright text, and its places are those of the page as cut() draws it.
  * Text written upright on such a page (shown on its side) is placed as written (`turned` false): a
- * reader that draws or measures the page uses the page as written too, so places and pictures agree.
+ * reader that cuts pictures from the page by its text's places (Import SI's spectra, si-import-pdf.ts)
+ * draws and measures it as written too.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function shownPage<T extends { transform: number[] }>(page: any, items: T[]): { items: T[]; top: number; height: number; turned: boolean } {
@@ -28,6 +29,7 @@ export function shownPage<T extends { transform: number[] }>(page: any, items: T
   // (upright: running left to right, not upside down, as a page turned 180° shows text written upright)
   const level = (m: number[]) => m[0] > 0 && Math.abs(m[0]) >= Math.abs(m[1]);
   const asShown = turned.filter((it) => level(it.transform)).length, asWritten = items.filter((it) => level(it.transform)).length;
-  if (asShown <= asWritten) return { items, top: page.view[3], height: page.view[3] - page.view[1], turned: false };
+  // (a page with no text read level either way, a scanned spectrum, is shown turned, as before)
+  if (asWritten > 0 && asShown <= asWritten) return { items, top: page.view[3], height: page.view[3] - page.view[1], turned: false };
   return { items: turned, top: view.height, height: view.height, turned: true };
 }

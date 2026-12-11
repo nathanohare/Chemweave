@@ -328,10 +328,10 @@ export function parseHrms(text: string): [Values, string, string] {
   let calcd = '', formula = '';
   // "calcd for C10H11BrNaO2", "calculated for [C12H12N]+:", "calcd for (C9H12NO)+", and with
   // isotope labels as in "calcd for C[13C]H5O2+" (the labels' brackets kept, the ion's taken off)
-  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[+\\-−⁺⁻]?)?', 'i'), text);
+  const c = search(rx('\\bcalc(?:ulate)?d\\.?\\s*(?:mass\\s*)?(?:for\\s*)?(?P<f>[\\[(]?(?:\\[\\d+[A-Z][a-z]?\\]|[⁰¹²³⁴⁵⁶⁷⁸⁹]{0,3}[A-Z])(?:\\[\\d+[A-Z][a-z]?\\]|[A-Za-z0-9⁰¹²³⁴⁵⁶⁷⁸⁹])*[\\])]?\\s*[•·]?[+\\-−⁺⁻]?[•·]?)?', 'i'), text);
   if (c) {
     // (a charge written as a superscript, C6F6⁻, is read as one written on the line)
-    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
+    let f = (c.group('f') ?? '').replace(/\s/g, '').replace(/[•·]+$/, '').replace(/[•·]([+\-−⁺⁻])$/, '$1').replace(/⁻$/, '−').replace(/⁺$/, '+').replace(/\[(\d+[A-Z][a-z]?)\]/g, '{$1}').replace(/[[\]()]/g, '').replace(/\{(\d+[A-Z][a-z]?)\}/g, '[$1]');
     // (a formula written with bracketed labels and no counts, "[13C]O", is a formula; labels made from
     // superscripts are not enough on their own: "[¹³C]glucose", "³HPLC")
     const bracketed = /\[\d+[A-Z]/.test(f);
@@ -558,7 +558,10 @@ export function parseMp(textIn: string): Values {
   const at = textIn.search(/\d/);
   const label = /(?:^|[^A-Za-z])(?:m\.?\s?p\.?|melting\s+point)$/i.test(textIn.slice(0, Math.max(0, at - 1)).trim());
   const signedRange = /^\d+(?:\.\d+)?\s*(?:[-–—]|to)\s*[-−–]\d/.test(textIn.slice(at));
-  const text = at > 1 && '-–'.includes(textIn[at - 1]) && label && !signedRange ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
+  // (after a space, "mp –120–122 °C", only before a range: "mp –20 °C" alone is below zero)
+  const spaced = /\s/.test(textIn[at - 2] ?? '');
+  const range = /^\d+(?:\.\d+)?\s*(?:[-–—]|to)\s*\d/.test(textIn.slice(at));
+  const text = at > 1 && '-–'.includes(textIn[at - 1]) && label && !signedRange && (!spaced || range) ? `${textIn.slice(0, at - 1)} ${textIn.slice(at)}` : textIn;
   // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
   // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
   const m = search(rx('(?P<s1>[-−–])?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–](?=\\d))?(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);

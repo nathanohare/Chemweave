@@ -12332,7 +12332,8 @@ async function heldRecoveries(): Promise<Set<string>> {
 const siWebCopyClock = new AutoSaveClock();
 if (!isTauri()) setInterval(() => {
   if (keepPrefs.recoveryMinutes <= 0) return;
-  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && !t.si.readOnly);
+  // (and one made read-only while open, stopSaving: its recovery copy kept up to date, to be offered back)
+  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && (!t.si.readOnly || t.si.stoppedSaving));
   if (!tabs.length) return;
   const due = siWebCopyClock.due(tabs.map((t) => {
     const st = siWebStates.get(t.si!)!;

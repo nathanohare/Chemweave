@@ -365,7 +365,8 @@ describe('#1139 outside review round 2: Import SI', () => {
     expect(mp('mp –120–122 °C.')).toBe('120–122');
   });
   it('reads a negative EI charge written as a superscript minus', () => {
-    // (C6F6⁻•, m/z 185.9910, as worked out above from the AME2020 masses)
+    // (C6F6⁻•, m/z 185.9910 = 6 × 12.000000 + 6 × 18.998403 + 0.000549, from the AME2020 masses (Wang et al.,
+    // Chin. Phys. C 2021, 45, 030003) and the electron's)
     const hrms = (t: string) => (I.parseCompound('1', 'hexafluorobenzene', [para(t)]).values as Record<string, Record<string, string>>).hrms;
     const neg = hrms('HRMS (EI) calcd for C6F6⁻ 185.9910, found 185.9907.');
     expect(neg.adduct).toBe('[M]−•');
@@ -413,5 +414,30 @@ describe('#1139 outside review round 2: SI Warnings and Live Preview', () => {
   it('puts Bold and the other looks on part of a compound name in the side formatting, never as markup in the name', () => {
     const src = readFileSync('src/ui/si-preview.ts', 'utf8');
     expect(src).toMatch(/const inField = look !== 'unlink' && markupOf\(src\) === true && editableSrc\(src\)/);
+  });
+});
+
+describe('#1139 Claude review of the round-2 fixes', () => {
+  const para = (t: string) => Rd.newPara([{ text: t }] as never, {} as never);
+  it('keeps a lone value after "mp –" below zero, and reads the separator only before a range', () => {
+    const mp = (t: string) => (I.parseCompound('1', 'aspirin', [para(t)]).values as Record<string, Record<string, string>>).mp?.value;
+    expect(mp('mp –20 °C.')).toBe('−20');
+    expect(mp('mp –120–122 °C.')).toBe('120–122');
+  });
+  it('reads a superscript charge after a radical dot, C6F6•⁻', () => {
+    // (m/z 185.9910 as above: Wang et al., Chin. Phys. C 2021, 45, 030003)
+    const hrms = (I.parseCompound('1', 'hexafluorobenzene', [para('HRMS (EI) calcd for C6F6•⁻ 185.9910, found 185.9907.')]).values as Record<string, Record<string, string>>).hrms;
+    expect(hrms.adduct).toBe('[M]−•');
+  });
+  it('names the nucleus of "400 MHz 19F 1D NOESY", not the M of MHz', () => {
+    expect(typeFromText('400 MHz 19F 1D NOESY')).toBe('19F');
+  });
+  it('still offers the values of two lines of running text that name a calculated value', () => {
+    // (137.0597 = [M+H]+ of methyl benzoate, as above; 137.0595 a found value)
+    expect(readTableText('HRMS calcd for C8H9O2 137.0597\n[M+H]+ 137.0595\n').mz).toContain(137.0595);
+  });
+  it('draws a page with a /Rotate and no text read as it is shown, as before', () => {
+    const page = { rotate: 90, view: [0, 0, 612, 792], getViewport: () => ({ transform: [0, 1, 1, 0, 0, 0], height: 612 }) };
+    expect(shownPage(page, []).turned).toBe(true);
   });
 });

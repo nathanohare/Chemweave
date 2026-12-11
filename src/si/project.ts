@@ -1075,6 +1075,8 @@ export class SiProject {
   }
   async writeSectionText(s: SiSection, text: string): Promise<void> {
     this.checkWritable();
+    // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
+    this.checkThere(s, s.name);
     await this.folder.writeText(join(s.folder, TEXT_CONTENT_FILE), text);
   }
 
@@ -1275,6 +1277,7 @@ export class SiProject {
    */
   async removeEditedCopy(owner: SiSection | 'general', id: string, copy: string, original: string): Promise<void> {
     this.checkWritable();
+    if (owner !== 'general') this.checkThere(owner, owner.name);
     if (!copy || copy === original || !copy.startsWith('images/') || copy.includes('..')) return;
     // (General Information's figures unread: another figure may show the copy, so it stays)
     if (owner === 'general' && !(await this.frontFiguresReadable())) return;
@@ -1484,6 +1487,8 @@ export class SiProject {
    */
   async deleteTextObject(s: SiSection, kind: 'figure' | 'table', id: string): Promise<void> {
     this.checkWritable();
+    // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
+    this.checkThere(s, s.name);
     const text = await this.readSectionText(s);
     const lines = text.split('\n');
     const mark = `!${kind}{${id}}`;
@@ -1535,6 +1540,8 @@ export class SiProject {
    */
   async attachSectionFile(s: SiSection, name: string, bytes: Uint8Array): Promise<string> {
     this.checkWritable();
+    // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
+    this.checkThere(s, s.name);
     const old = str(s.data.file);
     const passing = join(s.folder, `.incoming-${newId('t').slice(2)}`);
     await this.folder.writeBytes(passing, bytes);

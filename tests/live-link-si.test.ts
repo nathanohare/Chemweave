@@ -840,3 +840,18 @@ describe('#1139 outside review round 2', () => {
     expect(src).toMatch(/\(!si\.readOnly \|\| si\.stoppedSaving\) && si\.lock/);
   });
 });
+
+describe('#1139 Claude review of the round-2 fixes', () => {
+  it('a section from before the project was read again has no text written or file put on it', async () => {
+    const o = await open();
+    const s = await o.p.addSection('text', 'Notes');
+    await o.p.reload();
+    await expect(o.p.writeSectionText(s, 'Old text.')).rejects.toThrow(/read again from its files/);
+    await expect(o.p.attachSectionFile(s, 'a.pdf', new Uint8Array([37, 80, 68, 70]))).rejects.toThrow(/read again from its files/);
+  });
+  it('a structure added from the Canvas waits its turn in the project queue', () => {
+    const src = readFileSync('src/ui/si-mode.ts', 'utf8');
+    const a = src.indexOf('  async addFromCanvas(');
+    expect(src.slice(a, src.indexOf('\n  }\n', a))).toMatch(/await this\.change\(p, 'Add from Canvas'/);
+  });
+});

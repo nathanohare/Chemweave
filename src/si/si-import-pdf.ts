@@ -87,8 +87,11 @@ export class PdfPages {
 
   /** Whether page `n`'s text is placed as the page is shown, turned (shownPage): its size and pictures are then too. */
   private async turned(n: number): Promise<boolean> {
-    if (!this.turnedCache.has(n)) await this.spans(n);
-    return this.turnedCache.get(n) ?? false;
+    const page = await this.doc.getPage(n);
+    if (!(Number(page.rotate) % 360)) return false;
+    // (a page whose text can't be read is drawn as shown, as before)
+    if (!this.turnedCache.has(n)) await this.spans(n).catch(() => this.turnedCache.set(n, true));
+    return this.turnedCache.get(n) ?? true;
   }
 
   /** [width, height] of page `n` (pt). */
