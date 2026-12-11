@@ -116,5 +116,10 @@ export function labelTipBonds(doc: Doc, a: Atom): number[] {
   const others = bonds.filter((b) => !toMetal(b)).length;
   const donor = !!a.label && bonds.some(toMetal) && labelDonates(a.label, others, a.group ? atomLabelGraph(a, 0) : undefined);
   const ext = bonds.map((b) => (donor && toMetal(b) ? 0 : b.order === 4 ? 1 : b.order));
-  return ext.length ? ext : [1];
+  if (ext.length) return ext;
+  // (only a dative bond or another outside valence, PPh3 → Pd drawn as a dative bond: a label that gives
+  // a lone pair is the whole molecule, with no bond of its own, as the valence check counts it)
+  const outside = (doc.adj.get(a.id) ?? []).some((bid) => { const b = doc.bonds.get(bid); return !!b && outsideValence(b); });
+  if (outside && a.label && labelDonates(a.label, 0, a.group ? atomLabelGraph(a, 0) : undefined)) return [0];
+  return [1];
 }
