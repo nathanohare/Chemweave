@@ -443,8 +443,12 @@ export function molfileProblems(text: string): string[] {
   // an atom list ([C,N], NOT [C,N]) is a query, not a compound: the reader would take its first element
   // (V2000 writes one as an M  ALS line, or in the old atom list block its counts line counts: lll, the
   // third field, BIOVIA CTfile Formats 2020, the V2000 counts line)
-  const listed2000 = !v3000 && (lines.some((l) => /^M {2}ALS /.test(l)) || Number(counts.slice(6, 9).trim() || 0) > 0);
-  if (listed2000 || (v3000 && lines.some((l) => /^M {2}V30 +\d+ +(?:NOT +)?\[/.test(l)))) return ['Structure: the molfile has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).'];
+  // (only the connection table counts: an SD file's data after M  END may hold any text)
+  const end = lines.findIndex((l) => l.startsWith('M  END'));
+  const table = lines.slice(4, end < 0 ? lines.length : end);
+  const listed2000 = !v3000 && (table.some((l) => l.startsWith('M  ALS')) || Number(counts.slice(6, 9).trim() || 0) > 0);
+  // (a V3000 list may be quoted, "[C,N]", as the reader takes it)
+  if (listed2000 || (v3000 && table.some((l) => /^M {2}V30 +\d+ +"?(?:NOT +)?\[/.test(l)))) return ['Structure: the molfile has an atom list (such as [C,N]), which is a query and has no formula: give each atom as an element or a generic atom (R, X…).'];
   // (read as the page reads a pasted or stored structure, with its abbreviations' atoms kept: a
   // label such as OMe is a superatom group of the atoms the counts line counts)
   let mol: ReturnType<typeof readMolfile> = null;

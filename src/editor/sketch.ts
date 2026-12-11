@@ -326,6 +326,19 @@ export class Sketcher {
 
   private get L(): number { return this.h.doc.style.bondLength; }
 
+  /** Lock Structures is on and the points come near a structure (an atom within half a bond, a bond within a third). */
+  private touchesLocked(pts: Vec[]): boolean {
+    if (!this.h.locked?.()) return false;
+    const doc = this.h.doc, L = this.L;
+    return pts.some((p) => doc.atomsNear(p, 0.5 * L).length > 0 || doc.bondsNear(p, 0.3 * L).length > 0);
+  }
+
+  /** Said when ink passes through a locked structure instead of changing it. */
+  private passLocked(): void {
+    this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.');
+    this.h.done();
+  }
+
   /** A stroke has been drawn (in drawing units). */
   stroke(pts: Vec[]): void {
     if (pts.length < 2) { this.flush(); return; }
@@ -350,6 +363,8 @@ export class Sketcher {
     }
     this.flush();
     if (k.kind === 'tap') return;
+    // (Lock Structures: ink passes through the structures, so a scribble or a chain over one changes nothing)
+    if (k.kind !== 'loop' && this.touchesLocked(resample(pts, 0.1 * L))) { this.passLocked(); return; }
     if (k.kind === 'scribble') this.erase(pts);
     else if (k.kind === 'loop') this.ring(pts, k);
     else this.chain(k.vertices);
@@ -398,6 +413,8 @@ export class Sketcher {
     const sym = readSymbol(strokes);
     if (!sym) { this.h.say('That letter wasn’t clear: write C, N, O, S, P, F, Cl, Br, I, H, B, + or − a little larger.'); return; }
     const b = boxOf(strokes.flat()), c = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+    // (Lock Structures: a letter or charge written at a structure's atom doesn't change it)
+    if (this.h.locked?.() && nearestAtom(doc, c, 1.2 * L)) { this.h.say('Structures are locked: unlock them (Lock Structures) to change them by hand.'); return; }
     if (sym === '+' || sym === '-') {
       const a = nearestAtom(doc, c, 1.2 * L);
       if (!a) { this.h.say('Write + or − beside an atom to charge it.'); return; }
@@ -445,7 +462,7 @@ export class Sketcher {
     const inside = k.corners < 3 ? ringAround(doc, k.centre, k.radius) : null;
     // (Lock Structures: a circle in a ring passes through it, and a ring drawn near a structure is not
     // fused to it or merged into its atoms: only a ring clear of every structure is drawn)
-    if (inside && locked) { this.h.done(); return; }
+    if (inside && locked) { this.passLocked(); return; }
     if (inside) {
       doc.edit('Aromatic Ring', () => placeRing(doc, inside.map((id) => doc.atoms.get(id)!), { existing: inside, aromatic: true }));
       this.h.done();
@@ -467,8 +484,10 @@ export class Sketcher {
     let verts: Vec[];
     if (locked) {
       verts = freeRing(k.centre, n, L);
-      const near = (p: Vec) => [...doc.atoms.values()].some((a) => dist(p, a) < 0.5 * L);
-      if (nearby.size || verts.some(near) || r.some(near)) { this.h.done(); return; }
+      // (clear of every structure: nothing within the ring, on its edges or under the stroke)
+      const R = Math.max(...verts.map((v) => dist(v, k.centre)));
+      const edges = verts.flatMap((v, i) => resample([v, verts[(i + 1) % n]], 0.1 * L));
+      if (nearby.size || doc.atomsNear(k.centre, R + 0.5 * L).length || this.touchesLocked([...edges, ...r])) { this.passLocked(); return; }
     } else if (best) {
       const side = (best.b.x - best.a.x) * (k.centre.y - best.a.y) - (best.b.y - best.a.y) * (k.centre.x - best.a.x) >= 0 ? 1 : -1;
       verts = fusedRing(best.a, best.b, n, side);

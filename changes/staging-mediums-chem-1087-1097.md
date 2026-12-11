@@ -1,4 +1,4 @@
-Fixed: Lock Structures: a ring sketched by hand over or beside a locked structure, a circle inside a locked ring included, no longer reuses, changes or fuses onto the locked atoms and bonds.
+Fixed: Lock Structures: Sketch ink passes through locked structures. A ring sketched over or beside one, a circle inside a locked ring included, a chain or scribble drawn over one, and a letter or charge written at its atoms no longer reuse, change, erase or fuse onto its atoms and bonds.
 Fixed: A metal label typed with a ligand count of millions (PdCl1000000) is no longer read for that many ligands, which froze the electron count; it is counted from its drawn bonds with a note.
 Fixed: A label with a typed hydrogen count no atom can hold (CH4294967296) no longer makes the check for stereocenters fail.
 Fixed: A CML file holding plain CML molecules beside Chem4Word ones turns over only the Chem4Word ones, so a plain molecule's wedges no longer show its other enantiomer.

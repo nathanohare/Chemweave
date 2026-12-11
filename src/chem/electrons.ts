@@ -174,13 +174,13 @@ export function roman(n: number): string {
   return sign + out;
 }
 
+/** The most ligands a metal's label is read for (coordination numbers above 12 are rare; 24 leaves room for bridging counts). */
+const MAX_LABEL_LIGANDS = 24;
+
 /**
  * Formula-style metal labels with their ligands written in (PdCl2, Pd(PPh3)4, RhCl(PPh3)3): the
  * metal and its ligands, or null when the label isn't one metal followed by ligands.
  */
-/** The most ligands a metal's label is read for (coordination numbers above 12 are rare; 24 leaves room for bridging counts). */
-const MAX_LABEL_LIGANDS = 24;
-
 function metalLabelParts(label: string): { z: number; ligands: string[]; orders: number[] } | null {
   // L and Ln written before the metal ("LnPd", "L2Pd", "(L)nPd") aren't counted
   const m = /^([A-Z][a-z]?)(.*)$/.exec(label.trim().replace(/^(?:\(L\)|L)[nₙ\d₀-₉_]*\s*(?=[A-Z])/, ''));

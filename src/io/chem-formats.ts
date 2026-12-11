@@ -1225,7 +1225,8 @@ export function readCmlFile(text: string): FScene | null {
   const declares = (e: Element) => Array.from(e.attributes).some((x) => (x.name === 'xmlns' || x.name.startsWith('xmlns:')) && x.value.trim() === C4W_NS);
   // (decided for each molecule, from the nearest element declaring it, itself or one round it: a file
   // holding plain CML molecules beside Chem4Word ones turns only the Chem4Word ones over)
-  const c4wAt = (e: Element | null): boolean => { for (let x = e; x; x = x.parentElement) if (declares(x)) return true; return false; };
+  // (a molecule's parts are read into it: one of them declaring it counts for the whole molecule)
+  const c4wAt = (e: Element): boolean => { for (let x: Element | null = e; x; x = x.parentElement) if (declares(x)) return true; return below(e, 'molecule').some(declares); };
   const yDownOf = new Map<FMol, boolean>();
   const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1.54 };
   const inReaction = new Set<Element>();
@@ -1277,7 +1278,7 @@ export function readCmlFile(text: string): FScene | null {
   const drawn = scene.mols.filter((m) => m.atoms.length);
   // every molecule Chem4Word's (or the file's root declares it): the whole scene is y downwards, its
   // arrows and text too; only some: those are turned over here, into the file's usual y upwards
-  if (c4wAt(doc.documentElement) || (drawn.length && drawn.every((m) => yDownOf.get(m)))) scene.yDown = true;
+  if (declares(doc.documentElement) || (drawn.length && drawn.every((m) => yDownOf.get(m)))) scene.yDown = true;
   else for (const m of drawn) if (yDownOf.get(m)) for (const a of m.atoms) a.y = -a.y;
   return scene;
 }

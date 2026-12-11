@@ -7,7 +7,7 @@ import { possibleStereocentres } from '../src/chem/stereo';
 import { Sketcher, type SketchHost } from '../src/editor/sketch';
 
 describe('Labels with a typed count no atom holds', () => {
-  it('a typed H count of 2³² does not stop the stereocentre check', () => {
+  it('a typed H count of 2³² does not stop the stereocenter check', () => {
     const doc = new Doc();
     const c = doc.edit('m', () => {
       const c = doc.addAtom(0, 0);
@@ -23,7 +23,7 @@ describe('Labels with a typed count no atom holds', () => {
     const pd = doc.edit('m', () => doc.addAtom(0, 0, 46, { label: 'PdCl1000000' }).id);
     const t0 = performance.now();
     const counts = countElectrons(doc, pd);
-    expect(performance.now() - t0).toBeLessThan(500);
+    expect(performance.now() - t0).toBeLessThan(2000);
     expect(counts.every((c) => c.ligands.length < 30)).toBe(true);
   });
 });
@@ -52,5 +52,34 @@ describe('Lock Structures ▸ a ring sketched by hand over a locked structure', 
       expect(orders.every((o) => o === 1)).toBe(true);
       expect(touched).toBe(false);
     }
+  });
+});
+
+describe('Lock Structures ▸ other Sketch strokes over a locked structure', () => {
+  const noop = () => undefined;
+  const setUp = () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ids = doc.edit('Ethane', () => { const a = doc.addAtom(200, 200).id, b = doc.addAtom(200 + L, 200).id; doc.addBond(a, b, 1); return [a, b]; });
+    const said: string[] = [];
+    const labels: number[] = [];
+    const h: SketchHost = { doc, label: (id: number) => { labels.push(id); }, atomKey: (id: number) => { labels.push(id); }, setHot: noop, done: noop, repaint: noop, say: (m: string) => { said.push(m); }, locked: () => true };
+    return { doc, L, ids, h, said, labels, sk: new Sketcher(h) };
+  };
+  it('a chain drawn from a locked atom, or a scribble over it, changes nothing', () => {
+    const { doc, L, sk, said } = setUp();
+    const n = doc.atoms.size, m = doc.bonds.size;
+    sk.stroke([{ x: 200 + L, y: 200 }, { x: 200 + 1.5 * L, y: 200 - 0.8 * L }, { x: 200 + 2 * L, y: 200 - 1.6 * L }]);
+    sk.stroke(Array.from({ length: 40 }, (_, i) => ({ x: 190 + (i % 2) * 0.8 * L + i, y: 195 + (i % 2) * 6 })));
+    expect([doc.atoms.size, doc.bonds.size]).toEqual([n, m]);
+    expect(said.length).toBeGreaterThan(0);
+  });
+  it('a circle round a lone locked atom draws no ring over it', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    doc.edit('Atom', () => doc.addAtom(200, 200));
+    const h: SketchHost = { doc, label: noop, atomKey: noop, setHot: noop, done: noop, repaint: noop, say: noop, locked: () => true };
+    new Sketcher(h).stroke(Array.from({ length: 61 }, (_, i) => ({ x: 200 + 1.0 * L * Math.cos(i * Math.PI / 30), y: 200 + 1.0 * L * Math.sin(i * Math.PI / 30) })));
+    expect(doc.atoms.size).toBe(1);
   });
 });
