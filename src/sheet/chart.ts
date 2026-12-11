@@ -471,6 +471,14 @@ function levelLabels(wb: Workbook, f: string, home: Sheet, showHidden = false, l
   return out;
 }
 
+/** How many cells reading an outer level takes (levelLabels reads every row, hidden or not): its rows down to the sheet's last, by its columns. */
+function levelCells(wb: Workbook, f: string, home: Sheet): number {
+  const got = readRef(wb, f, home);
+  if (!got) return 0;
+  const { sheet: s, range: r } = got;
+  return (Math.min(r.r2, Math.max(s.lastRow, r.r1)) - r.r1 + 1) * (Math.min(r.c2, Math.max(s.lastCol, r.c1)) - r.c1 + 1);
+}
+
 /** For each value of a reference, read as refValues reads it with every cell shown, whether refValues keeps it (null: it doesn't read). */
 function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): boolean[] | null {
   const parts = unionParts(text);
@@ -499,6 +507,8 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
 /** The series of a chart with their numbers read from the sheets. */
 export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
   const palette = chartPalette(chart);
+  // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
+  let budget = MAX_LEVEL_LABELS;
   return chart.series.map((s, i) => {
     const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut) ?? [];
     const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut) ?? [] : null;
@@ -509,8 +519,12 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     if (nameIsRef(s)) name = (refValues(wb, name, home, true) ?? []).map(cellLabel).join(' ');
     const d: SeriesData = { name: name || `Series ${i + 1}`, xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
     // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
-    // many categories would take up all memory)
-    const outer = xv && cats.length && !isXY(chart.kind) ? outerLevelRefs(wb, s, home)?.slice(0, Math.floor(MAX_LEVEL_LABELS / cats.length)) : null;
+    // many categories would take up all memory; counted by the cells each level reads, every row,
+    // hidden and filtered ones too, not only the categories shown)
+    const refs = xv && cats.length && !isXY(chart.kind) ? outerLevelRefs(wb, s, home) : null;
+    const per = refs?.length ? Math.max(1, cats.length, levelCells(wb, refs[0], home)) : 1;
+    const outer = refs?.slice(0, Math.floor(budget / per));
+    if (outer?.length) budget -= outer.length * per;
     if (outer?.length) d.levels = outer.map((f) => { const v = levelLabels(wb, f, home, chart.showHidden, leaveOut); return cats.map((_, j) => v[j] ?? ''); });
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];

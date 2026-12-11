@@ -27,7 +27,7 @@ import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
-import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
+import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import { seqShowsOther, type FieldObj } from '../document/fields';
 
@@ -1190,7 +1190,8 @@ class RtfReader {
     }
     if (this.titlePg && hf.numbers !== 'none' && !numberedFirst) hf.onFirst = false;
     // a first page of its own, unless it is the others' without the number
-    const sameAsOthers = !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
+    // (only where the other pages have a number to leave off: with none, it is a first page of its own, as docx-read reads it)
+    const sameAsOthers = hf.numbers !== 'none' && !bodies.firstHeader && !bodies.firstFooter && !bodies.header && !bodies.footer && first.header.join('\u0000') === hf.header.join('\u0000') && first.footer.join('\u0000') === hf.footer.join('\u0000');
     if (this.titlePg && firstUsed && !sameAsOthers) { hf.firstPage = true; hf.first = first; hf.onFirst = numberedFirst; }
     if (evenUsed) { hf.oddEven = true; hf.even = even; }
     if (Object.keys(bodies).length) hf.bodies = bodies;
@@ -2052,7 +2053,9 @@ class RtfWriter {
       // the first page as the others, without its number
       titlepg = true;
       for (const kind of ['header', 'footer'] as const) {
-        const b = hf.bodies?.[kind] ?? bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
+        // (a formatted one without its page number fields, as such a first page shows it here)
+        const own = hf.bodies?.[kind];
+        const b = own ? withoutPageFields(own, t.objects) : bodyFromZones(zonesFor(hf, kind), -1, hf.prefix ?? '', plainLook(t), textW, newField);
         await put(`${kind}f`, bodyEmpty(b) ? null : b, true);
       }
     }

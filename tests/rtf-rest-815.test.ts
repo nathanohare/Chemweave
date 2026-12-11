@@ -480,3 +480,28 @@ describe('ODT: what it leaves out, said', () => {
     expect(none).toEqual([]);
   });
 });
+
+describe('a formatted footer on a first page only without its number, saved as RTF (#1147 outside review)', () => {
+  it('leaves the page number field out of the first page footer (\\footerf), and keeps it in the others\' (\\footer)', async () => {
+    // (RTF 1.9.1, Headers and Footers: \titlepg gives the first page \headerf and \footerf; Fields: a PAGE field gives the page number)
+    const d = newDocument();
+    d.objects = { 7: { kind: 'field', code: 'page' } };
+    d.hf = { ...d.hf, header: ['', '', ''], footer: ['Page', '', ''], numbers: 'footer-center', onFirst: false, firstPage: false, first: undefined,
+      bodies: { footer: { runs: [{ text: 'Page ' }, { obj: 7, text: '￼' }], paras: [{}] } } } as typeof d.hf;
+    const out = text(await writeRtf(d));
+    const group = (word: string) => { const at = out.indexOf(`{\\${word} `); return at < 0 ? '' : out.slice(at, out.indexOf('\\par}', at)); };
+    expect(group('footer')).toContain('PAGE');
+    expect(group('footerf')).toContain('Page');
+    expect(group('footerf')).not.toContain('PAGE');
+  });
+});
+
+describe('RTF Different First Page with the same header text and no page numbers (#1147 outside review)', () => {
+  it('keeps the first page as one of its own, so editing the others\' header leaves page 1 alone', () => {
+    // (RTF 1.9.1, Headers and Footers: \titlepg gives the first page \headerf; with no page number there is no number to leave off)
+    const src = '{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\sectd\\titlepg{\\header \\pard\\qc Example Lab\\par}{\\headerf \\pard\\qc Example Lab\\par}\\pard Body.\\par}';
+    const hf = readRtf(bytes(src)).doc.hf;
+    expect(hf.numbers).toBe('none');
+    expect(hf.firstPage).toBe(true);
+  });
+});

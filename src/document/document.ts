@@ -1317,8 +1317,24 @@ export function seqStep(o: { switches?: string; text?: string }, n: number): num
   const r = /\\r\s*(\d+)/i.exec(sw);
   if (r) return Number(r[1]);
   const t = o.text?.trim() ?? '';
-  if (/\\s\b/i.test(sw) && /^\d+$/.test(t)) return Number(t);
+  if (/\\s\b/i.test(sw)) {
+    // (the number it showed, in arabic numbers, roman numerals (\* ROMAN, \* roman) or letters (\* ALPHABETIC: A to Z, then AA, BB…))
+    if (/^\d+$/.test(t)) return Number(t);
+    const roman = /\\\*\s*roman\b/i.test(sw) ? romanValue(t) : null;
+    if (roman) return roman;
+    if (/\\\*\s*alphabetic\b/i.test(sw) && /^([a-z])\1*$/i.test(t)) return (t.length - 1) * 26 + t.toLowerCase().charCodeAt(0) - 96;
+  }
   return n + 1;
+}
+
+/** A roman numeral's value (either case), or null when it isn't one written the usual way. */
+function romanValue(text: string): number | null {
+  const t = text.toLowerCase();
+  if (!/^m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/.test(t) || !t) return null;
+  const val: Record<string, number> = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  let n = 0;
+  for (let i = 0; i < t.length; i++) n += val[t[i]] < (val[t[i + 1]] ?? 0) ? -val[t[i]] : val[t[i]];
+  return n;
 }
 
 /**

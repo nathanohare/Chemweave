@@ -201,3 +201,49 @@ describe('a blank first page in a Word file (#1119 review)', () => {
     expect(strFromU8(f[`word/${target}`])).toContain('Chapter 2');
   });
 });
+
+describe('a first page only without its number, saved to Word (#1147 outside review)', () => {
+  // ECMA-376 Part 1, §17.10.5 headerReference: a section without a reference of a type takes the section before's of
+  // that type; §17.10.6 titlePg: with it, the first page shows the "first" header and footer
+  const zones = (a: string, b = '', c = ''): [string, string, string] => [a, b, c];
+  /** Each section's references of `type` (header and footer), as the parts' text they point to. */
+  function partsOf(f: Record<string, Uint8Array>, type: string): string[][] {
+    const doc = strFromU8(f['word/document.xml']);
+    const rels = strFromU8(f['word/_rels/document.xml.rels']);
+    const target = (id: string) => { const rel = [...rels.matchAll(/<Relationship [^>]*>/g)].map((m) => m[0]).find((r) => r.includes(`Id="${id}"`)); return /Target="([^"]+)"/.exec(rel ?? '')?.[1] ?? ''; };
+    return [...doc.matchAll(/<w:sectPr>[\s\S]*?<\/w:sectPr>/g)].map((m) => [...m[0].matchAll(/<w:(?:header|footer)Reference w:type="([a-z]+)" r:id="([^"]+)"\/>/g)].filter((r) => r[1] === type).map((r) => strFromU8(f[`word/${target(r[2])}`])));
+  }
+
+  it('gives a later linked section with its own Different First Page a blank first page, not the owner\'s running header', async () => {
+    const { newDocument } = await import('../src/document/document');
+    const d = newDocument();
+    d.hf = { ...d.hf, header: zones('', 'Chapter 2'), footer: zones('Example Lab'), numbers: 'footer-center', onFirst: false, firstPage: false, first: undefined };
+    d.runs = [{ text: 'one\ntwo' }];
+    d.paras = [d.paras[0], { ...d.paras[0], section: { kind: 'nextPage', titlePg: true } }];
+    // (as shown here: the linked section's first page blank)
+    expect(sectionsOf(d)[1].hf.first).toEqual({ header: zones(''), footer: zones('') });
+    const f = unzipSync(await writeDocx(d, deps));
+    const firsts = partsOf(f, 'first');
+    // the owner's first page keeps the running header and footer (without the number)
+    expect(firsts[0].join('')).toContain('Chapter 2');
+    // the linked section has first page parts of its own, blank
+    expect(firsts[1]).toHaveLength(2);
+    expect(firsts[1].join('')).not.toContain('Chapter 2');
+    expect(firsts[1].join('')).not.toContain('Example Lab');
+  });
+
+  it('leaves the page number field out of a formatted footer copied onto a first page without its number', async () => {
+    const { newDocument } = await import('../src/document/document');
+    const d = newDocument();
+    d.objects = { ...d.objects, 7: { kind: 'field', code: 'page' } };
+    d.hf = { ...d.hf, header: zones(''), footer: zones('Page'), numbers: 'footer-center', onFirst: false, firstPage: false, first: undefined,
+      bodies: { footer: { runs: [{ text: 'Page ' }, { obj: 7, text: '￼' }], paras: [{}] } } } as typeof d.hf;
+    const f = unzipSync(await writeDocx(d, deps));
+    const [defaults] = partsOf(f, 'default'), [firsts] = partsOf(f, 'first');
+    const footer = (parts: string[]) => parts.find((x) => x.includes('<w:ftr')) ?? '';
+    expect(footer(defaults)).toContain('PAGE');
+    // (the first page footer still says "Page", as shown here, but no number)
+    expect(footer(firsts)).toContain('Page');
+    expect(footer(firsts)).not.toMatch(/instrText[^>]*>\s*PAGE\b|w:instr="\s*PAGE\b/);
+  });
+});
