@@ -469,13 +469,22 @@ export class KnowledgeBaseWindow {
     return [...found];
   }
 
+  /** findRows, with the NMR solvent picked matching every spelling of it (CDCl3, CDCl₃; MeOD, CD3OD). */
+  private findIn(t: KbTable, query: string, filters: Record<string, string>): RowMatch[] {
+    const col = solventColumn(t);
+    const v = col ? filters[col.key] : undefined;
+    if (!col || !v || v === PRESENT) return findRows(t, query, filters);
+    const { [col.key]: _picked, ...rest } = filters;
+    return findRows(t, query, rest).filter((m) => { const c = m.row[col.key]; return typeof c === 'string' && (c === v || matchSolvent([c], v) !== null); });
+  }
+
   private findMatches(t: KbTable, filters: Record<string, string>): RowMatch[] {
     // a table read whole: every row, whatever is typed
-    if (t.noSearch) return findRows(t, '', filters);
+    if (t.noSearch) return this.findIn(t, '', filters);
     // a structure: the same compound first, then the ones containing it
     if (this.queryCanon) {
       const same: RowMatch[] = [], inside: RowMatch[] = [];
-      for (const m of findRows(t, '', filters)) {
+      for (const m of this.findIn(t, '', filters)) {
         const s = m.row.smiles;
         if (typeof s !== 'string') continue;
         if (this.canon.get(s) === this.queryCanon) same.push({ ...m, same: true });
@@ -483,17 +492,17 @@ export class KnowledgeBaseWindow {
       }
       return [...same, ...inside];
     }
-    let found = findRows(t, this.search.value, filters);
+    let found = this.findIn(t, this.search.value, filters);
     // a CAS number typed also finds rows without CAS numbers, by the compound PubChem gives it
     if (this.casCid !== null) {
       const seen = new Set(found.map((m) => m.row));
-      found = [...found, ...findRows(t, '', filters).filter((m) => m.row.cid === this.casCid && !seen.has(m.row))];
+      found = [...found, ...this.findIn(t, '', filters).filter((m) => m.row.cid === this.casCid && !seen.has(m.row))];
     }
     // an abbreviation typed (THF, DCM, DMAP) also finds the rows that spell it out
     const full = !this.queryCanon && t.id !== 'glossary' ? glossaryEntry(this.search.value)?.full.replace(/\s*\(.*?\)/g, '').trim() : '';
     if (!full) return found;
     const seen = new Set(found.map((m) => m.row));
-    return [...found, ...findRows(t, full, filters).filter((m) => !seen.has(m.row))];
+    return [...found, ...this.findIn(t, full, filters).filter((m) => !seen.has(m.row))];
   }
 
   private searchChanged(): void {

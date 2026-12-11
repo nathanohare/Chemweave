@@ -212,6 +212,31 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     expect(importedPeaks(mixture, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2]);
   });
 
+  it('outside round 2 recheck: plain per-solvent labels, plain impurities in a first Solvent column, "Chemical shift" labels', () => {
+    // (acetone 1H: 2.17 in CDCl3, 2.09 in DMSO-d6: Gottlieb, Kotlyar, Nudelman, J. Org. Chem. 1997, 62, 7512)
+    const plainPerSolvent = JSON.stringify([{
+      id: 'user-plain-per-solvent', title: 'Example plain per solvent',
+      columns: [{ key: 'n', label: 'Compound' }, { key: 's', label: 'Solvent' }, { key: 'c', label: '1H Chloroform', shift: '1H' }, { key: 'd', label: '1H DMSO', shift: '1H' }],
+      rows: [{ n: 'Acetone', s: 'CDCl3', c: '2.17', d: '2.09' }],
+    }]);
+    expect(importedPeaks(plainPerSolvent, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2.17]);
+    expect(importedPeaks(plainPerSolvent, 'C6D6', '1H')).toEqual([]);
+    // (a first column headed Solvent naming acetone and toluene lists impurities, not acetone-d6)
+    const plainFirst = JSON.stringify([{
+      id: 'user-plain-first', title: 'Example plain first',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'a', label: '1H solvent A', shift: '1H' }],
+      rows: [{ s: 'Acetone', a: '2.17' }, { s: 'Toluene', a: '2.36' }, { s: 'Acetone-d6', a: '2.05' }],
+    }]);
+    expect(importedPeaks(plainFirst, 'acetone-d6', '1H').map((p) => p.shift)).toEqual([2.05]);
+    // (a label naming only the nucleus and unit names the peak by the row's name column, else the title)
+    const chemicalShift = JSON.stringify([{
+      id: 'user-chemical-shift', title: 'Example chemical shift',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'n', label: 'Impurity' }, { key: 'h', label: 'Chemical shift, 1H (ppm)', shift: '1H' }],
+      rows: [{ s: 'CDCl3', n: 'Acetone', h: '2.17' }],
+    }]);
+    expect(importedPeaks(chemicalShift, 'CDCl3', '1H')).toEqual([{ name: 'Acetone', shift: 2.17 }]);
+  });
+
   it('matches solvent names in any script, and keeps names that differ only by a sign apart', () => {
     expect(matchSolvent(['重水', 'D2O'], '重水')).toBe('重水');
     expect(matchSolvent(['(+)-A', '(-)-A'], '(-)-A')).toBe('(-)-A');
@@ -230,6 +255,7 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
         rows: [
           { name: 'Acetone', sol: 'CDCl₃', h: '2.17' },
           { name: 'Acetone', sol: 'DMSO-d₆', h: '2.09' },
+          { name: 'Toluene', sol: 'CDCl3', h: '2.36' },
         ],
       },
       {
@@ -323,7 +349,8 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     expect(sel1).not.toBeNull();
     sel1!.value = 'CDCl₃';
     sel1!.dispatchEvent(new Event('change'));
-    expect(rowCount()).toBe(1);
+    // (outside round 2: the picked CDCl₃ also shows the row written CDCl3)
+    expect(rowCount()).toBe(2);
 
     openTab('Medium Table');
     expect(nmrSelect()?.value).toBe('Chloroform-d');
