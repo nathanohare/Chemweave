@@ -398,4 +398,27 @@ describe('Get Data: File Origin', () => {
     const sheet = wb.sheets.find((s) => s.tables.length)!;
     expect(sheet.value(0, 0)).toBe('Kořen');
   });
+
+  it('keeps a File Origin chosen by hand when the Delimiter is changed next, and the reverse', async () => {
+    const { wb, ui } = queryBook();
+    // "Kořen;1" in Central European Windows (1250), 0xF8 = ř (WHATWG index-windows-1250)
+    files.next.push({ name: 'a.csv', bytes: new Uint8Array([0x4b, 0x6f, 0xf8, 0x65, 0x6e, 0x3b, 0x31, 0x0a, 0x61, 0x3b, 0x32, 0x0a]) });
+    await ui.fromText();
+    const d = ToolWindow.open!.d;
+    const pick = (label: string, v: string) => {
+      const s = d.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      s.value = v;
+      s.dispatchEvent(new Event('change'));
+    };
+    // File Origin, then Delimiter, then File Origin again: each choice keeps the other
+    pick('File Origin', 'windows-1250');
+    pick('Delimiter', ';');
+    pick('File Origin', 'windows-1250');
+    await wait(10);
+    await submit(ToolWindow.open!.d);
+    expect(wb.queries[0].source).toMatchObject({ kind: 'text', encoding: 'windows-1250', delimiter: ';' });
+    const sheet = wb.sheets.find((s) => s.tables.length)!;
+    // (read as two columns, the first in its own code page)
+    expect([sheet.value(1, 0), sheet.value(1, 1)]).toEqual(['Kořen', 1]);
+  });
 });
