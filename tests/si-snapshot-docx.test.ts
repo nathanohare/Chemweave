@@ -276,3 +276,35 @@ describe('the Word snapshot of an SI project', () => {
     expect(names.some((n) => n.endsWith('.docx'))).toBe(false);
   });
 });
+
+describe('outside review of #1026', () => {
+  it('says what a snapshot could not hold with its own message, and a timer snapshot says each note once per project', async () => {
+    const NOTE = 'A ChemDraw object was placed past what ChemDraw can hold.';
+    const noting = (flashes: string[]): SnapshotHost => { const h = host(flashes); return { ...h, docx: async (doc, p, notes) => { notes!.push(NOTE); return h.docx(doc, p); } }; };
+    const { p } = await setup();
+    const flashes: string[] = [];
+    const keeper = new SnapshotKeeper(noting(flashes), 1000);
+    expect(await keeper.saveNow(p)).toBe('written');
+    // (the success message is not put over the note: they are one message)
+    expect(flashes[flashes.length - 1]).toMatch(/^Saved “.*\(Snapshot\)\.docx”.*This Word copy is a backup\. A ChemDraw object was placed/);
+    vi.useFakeTimers();
+    const before = flashes.length;
+    let written = 0;
+    for (let i = 0; i < 2; i++) {
+      keeper.changed(p);
+      await vi.advanceTimersByTimeAsync(1000);
+      await vi.waitFor(() => expect(keeper.isChanged(p)).toBe(false));
+      written++;
+    }
+    expect(written).toBe(2);
+    expect(flashes.slice(before).filter((m) => m.includes(NOTE))).toEqual([]);
+    // (another project's snapshot says it too: the notes said are kept for each project)
+    const other = await setup();
+    const keeper2flashes: string[] = [];
+    const k2 = new SnapshotKeeper(noting(keeper2flashes), 1000);
+    k2.changed(other.p);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(k2.isChanged(other.p)).toBe(false));
+    expect(keeper2flashes.filter((m) => m.includes(NOTE))).toEqual([`${snapshotDocxName(TITLE)}: ${NOTE}`]);
+  });
+});

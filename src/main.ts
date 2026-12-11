@@ -6079,18 +6079,14 @@ const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraph
 /**
  * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
  * project's Word snapshot), with what it couldn't hold as drawn (a ChemDraw object's place past
- * ±32,767 points) said in a message, as Save says it; with `said`, each note only the first time.
+ * ±32,767 points) said in a message, as Save says it; with `into`, the notes put there for the caller to say instead.
  */
-async function notedDocx(t: DocText, name: string, said?: Set<string>): Promise<Uint8Array> {
-  const notes: string[] = [];
+async function notedDocx(t: DocText, name: string, into?: string[]): Promise<Uint8Array> {
+  const notes = into ?? [];
   const bytes = await (await import('./io/docx-write')).writeDocx(t, { ...docFiles, warn: (n) => { if (!notes.includes(n)) notes.push(n); } }, name);
-  const fresh = said ? notes.filter((n) => !said.has(n)) : notes;
-  for (const n of fresh) said?.add(n);
-  if (fresh.length) flash(`${name}: ${fresh.join(' ')}`, 9000);
+  if (!into && notes.length) flash(`${name}: ${notes.join(' ')}`, 9000);
   return bytes;
 }
-/** Notes the SI Word snapshots have said already (notedDocx). */
-const siSnapshotNotes = new Set<string>();
 
 /** How structures are saved in Word and PowerPoint files (Settings ▸ General): pictures, or ChemDraw objects. */
 let officeStructures: Settings['officeStructures'] = { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' };
@@ -11585,8 +11581,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
       editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
     }),
-    // (what a snapshot's ChemDraw objects couldn't hold is said once, not again at each snapshot)
-    docx: (doc, p) => notedDocx({ ...doc, drawingStyle: { ...siStyleOf(p) } }, `${p.title} SI`, siSnapshotNotes),
+    // (what a snapshot's ChemDraw objects couldn't hold is said with the snapshot's own message (SnapshotKeeper))
+    docx: (doc, p, notes) => notedDocx({ ...doc, drawingStyle: { ...siStyleOf(p) } }, `${p.title} SI`, notes ?? []),
     // (a timer's snapshot leaves what is being typed alone: it is in the next one)
     saved: (p, all) => (!siMode ? Promise.resolve() : all ? siMode.saved(p) : siMode.pendingOf(p)),
     flash,
