@@ -22,6 +22,8 @@ vi.mock('../src/io/files', async (orig) => ({
   readRef: async () => disk.bytes,
   readPath: async (p: string) => { throw new Error(`no ${p}`); },
   pathExists: async (p: string) => disk.there.has(p),
+  fileMissing: async (p: string) => !disk.there.has(p),
+  pathFound: async (p: string) => disk.there.has(p),
 }));
 
 import { Keeper } from '../src/keep/keeper';

@@ -304,11 +304,13 @@ fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result
         })
 }
 
-/// The temporary file a save writes first: next to the target, named for this run of the app and save.
+/// The temporary file a save writes first: next to the target, under a hidden name of this app's
+/// own (".~saving.<name>.<process>-<n>.saving"), so it never looks like a file of the person's.
 fn temp_beside(target: &std::path::Path, n: u32) -> PathBuf {
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(format!(".{}-{n}.saving", std::process::id()));
-    PathBuf::from(tmp)
+    let mut name = std::ffi::OsString::from(".~saving.");
+    name.push(target.file_name().unwrap_or_default());
+    name.push(format!(".{}-{n}.saving", std::process::id()));
+    target.with_file_name(name)
 }
 
 /// The person's settings file (key map and preferences): settings.json in the app's
@@ -705,6 +707,7 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.parent(), target.parent());
         assert!(a.to_string_lossy().ends_with(".saving"));
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with(".~saving."));
         // two saves at once to one file both land, whole, and leave nothing behind
         let dir = std::env::temp_dir().join(format!("ci-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -983,11 +986,13 @@ pub fn run() {
             folders::list_folder,
             folders::make_folder,
             folders::si_move,
+            folders::si_copy_kept_hidden,
             folders::si_remove_lock,
             folders::si_list_dir,
             si_file::si_unpack,
             si_file::si_new_working,
             si_file::si_pack,
+            si_file::si_pack_cancel,
             si_file::si_discard_working,
             si_file::si_list_working,
             folders::si_remove_trash,

@@ -127,6 +127,8 @@ import { dragPress } from './drag-press';
 
 /** Said when a change was made on a page of before the project was read again (Undo, Reload): its objects are no longer the project's. */
 const READ_AGAIN = 'The project was reloading when this change was made, so the change was not saved. Apply it again.';
+/** Said when pasting text after a drawing copied here could not be put on the clipboard. */
+const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
 
 export interface SiModeHost {
   flash(msg: string, ms?: number): void;
@@ -156,6 +158,8 @@ export interface SiModeHost {
   readClipboard(e?: ClipboardEvent): Promise<Pasted>;
   /** Whether a paste event's text is only the SMILES of a drawing on the clipboard (a copy from here or ChemDraw). */
   pasteHoldsDrawing?(e: ClipboardEvent): boolean;
+  /** Whether Paste gives a drawing copied here that the browser would not put on the clipboard (copyWasRefused). */
+  copyRefused?(): boolean;
   /** The library (loaded): what it holds now, and a change to it. */
   library(): Promise<{ now: LibraryData; change(f: (lib: LibraryData) => LibraryData): void }>;
   /** Files chosen to add (spectra, other files). */
@@ -2062,6 +2066,7 @@ export class SiMode {
 
   /** Paste ▸ Keep Text Only (Ctrl+Shift+V): the copied words without their formatting. */
   private async pasteTextOnly(): Promise<void> {
+    if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     const pv = this.previewTyped;
     const t = await this.clipboardText();
     if (t === null) return;
@@ -3312,14 +3317,14 @@ export class SiMode {
       })());
       top.append(name, title, up, down, rm);
       const textLab = el('div', 'si-gp-label', 'Procedure');
-      const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
+      const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
       // (text that couldn't be read stays locked: typing into the empty box would save over the file)
       textBox.load(p.readGpText(s, id));
       const sentLab = el('div', 'si-gp-label', 'Compound sentence');
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
-      const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
+      const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
       this.boxes.push(sentence);
       // (who uses it: one line at the bottom, cut short with "…" when long; View Compounds lists them all)
       const foot = el('div', 'si-gp-foot');
@@ -5010,6 +5015,7 @@ export class SiMode {
     const asProject = (owner: unknown): SiProject => owner as SiProject;
     this.preview = new SiPreview(this.live.host, {
       flash: (m, ms) => this.host.flash(m, ms),
+      copyRefused: () => !!this.host.copyRefused?.(),
       // (the page of text clicked in the preview: the preview stays where it is)
       pick: (node) => this.pickFromPreview(node),
       hoverSource: (src) => this.lightOnPage(src),
@@ -5465,7 +5471,7 @@ export class SiMode {
       const undone = !!j && this.kept(p).undone.get(c.id) === j.written;
       if (!p.readOnly && !undone && updateFound(structuredClone(value), m)) {
         // (in place: the page's fields, perhaps being typed in, are not made again)
-        await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c);
+        await this.act(async () => { if (await this.syncFound(c)) await p.saveCompound(c); }, false, c, undefined, 'Edit', c.folder);
         return;
       }
       if ((before?.file ?? null) !== (m?.file ?? null) || before?.mz !== m?.mz || before === undefined) { this.check(); this.paintWarnings(); return; }
@@ -6059,7 +6065,7 @@ export class SiMode {
 
   private textBox(body: HTMLElement, c: SiCompound, key: string, placeholder = ''): void {
     const p = this.project!;
-    const box = new SiRichBox(p.compoundText(c, key), { label: this.label, mentionable: this.mentionable, changed: (t) => void this.act(() => p.writeCompoundText(c, key, t), false, c, () => box) }, true, placeholder);
+    const box = new SiRichBox(p.compoundText(c, key), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => p.writeCompoundText(c, key, t), false, c, () => box) }, true, placeholder);
     this.boxes.push(box);
     body.append(box.el);
   }
@@ -6102,7 +6108,7 @@ export class SiMode {
       const cell = el('label', 'si-part si-gp-part');
       cell.append(el('span', 'si-plabel', name));
       const box = new SiRichBox(partText(vals[stored]), {
-        label: this.label, mentionable: this.mentionable,
+        label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m),
         // (from the compound as it is when saved: the other boxes' values typed since the page was drawn are kept)
         changed: (t) => void this.act(() => {
           const now = valuesOf(c).procedure;
@@ -6151,7 +6157,7 @@ export class SiMode {
       sel.value = nuc;
       sel.setAttribute('aria-label', 'Nucleus');
       sel.addEventListener('change', () => void this.act(() => { r.nucleus = sel.value; return save(); }, false, c));
-      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
+      const box = new SiRichBox(partText(r.text), { label: this.label, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
       this.boxes.push(box);
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
@@ -6169,7 +6175,7 @@ export class SiMode {
     const value = (v && typeof v === 'object' && !Array.isArray(v) ? v : { text: '', refs: [] }) as Json;
     const refs = Array.isArray(value.refs) ? (value.refs as string[]) : [];
     const live = (): Json => { const now = valuesOf(c).references; return (now && typeof now === 'object' && !Array.isArray(now) ? now : value) as Json; };
-    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
+    const box = new SiRichBox(partText(value.text), { label: this.label, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
     this.boxes.push(box);
     body.append(box.el);
     const chips = el('div', 'si-chips');
@@ -6200,7 +6206,7 @@ export class SiMode {
    * after another, each written before the next starts, so two saves of one file can't cross.
    * `only`: the change is to this compound's values alone (the other compounds aren't checked again).
    */
-  private act(f: () => Promise<unknown>, redraw = true, only?: SiCompound, typed?: () => SiRichBox, label = 'Edit'): Promise<void> {
+  private act(f: () => Promise<unknown>, redraw = true, only?: SiCompound, typed?: () => SiRichBox, label = 'Edit', foldOnto?: string): Promise<void> {
     const p = this.project;
     if (!p) return Promise.resolve();
     const k = this.kept(p);
@@ -6212,7 +6218,7 @@ export class SiMode {
       let failed = false;
       try {
         if (p.revision !== rev) throw new SiProjectError(READ_AGAIN);
-        await (j ? j.step(label, f) : f());
+        await (j ? (foldOnto ? j.foldStep(label, foldOnto, f) : j.step(label, f)) : f());
       } catch (e) {
         failed = true;
         this.host.flash(e instanceof SiProjectError ? e.message : `Could not save the change: ${e instanceof Error ? e.message : String(e)}`, 8000);
@@ -6358,12 +6364,14 @@ export class SiMode {
       const mine = step as UndoStep | null;
       // (read back whether or not it was taken back, in the same turn of the queue, so nothing waiting
       // behind runs between the two with the part that failed in memory)
-      await this.readBack(p, async () => {
+      const read = await this.readBack(p, async () => {
         try { back = !!j && !!mine && await p.whileSure(() => j.takeBack(mine)); } catch { back = false; }
       });
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
-      throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
+      // (the project not read back: the caller is told too, as the page may not match the files and it is read-only now)
+      const stale = read ? '' : ' The project could not be read back from its files, so the page may not match the files; it is read-only in Chemweave until it is closed and opened again.';
+      throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back.${stale} ${why}` : `The change failed partway through, and part of it was saved.${read ? ' Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it.' : ''}${stale} ${why}`));
     }
     if (!done?.write) return { done: inTab(done?.said ?? 'Nothing was changed.'), changed: false };
     this.afterLiveChange(p, done, false);
@@ -6394,8 +6402,9 @@ export class SiMode {
    * The project read again from its files after a Live Link change failed. If that fails too, what is in
    * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
    */
-  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<void> {
-    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) { this.readBackFailed(p, e); }
+  /** False when the project couldn't be read again (it is read-only now, said by readBackFailed). */
+  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<boolean> {
+    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); return true; } catch (e) { this.readBackFailed(p, e); return false; }
   }
 
   private readBackFailed(p: SiProject, e: unknown): void {
@@ -7549,6 +7558,7 @@ export class SiMode {
 
   /** The copied text, with its HTML when there is some; null (said why) when the clipboard can't be read from a button. */
   private async clipboardRich(): Promise<{ plain: string; html: string } | null> {
+    if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return null; }
     try {
       const items = await navigator.clipboard.read();
       let plain = '', html = '';
@@ -7565,6 +7575,7 @@ export class SiMode {
 
   /** The copied text, or null (said why) when the clipboard can't be read from a button. */
   private async clipboardText(): Promise<string | null> {
+    if (this.host.copyRefused?.()) { this.host.flash(NO_TEXT_IN_DRAWING); return null; }
     try {
       return await navigator.clipboard.readText();
     } catch {

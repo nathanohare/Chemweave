@@ -20,7 +20,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       if (!b) throw new Error('not found');
       return b.data.slice().buffer;
     }
-    if (cmd === 'path_exists') return disk.has(a.path);
+    if (cmd === 'path_exists' || cmd === 'path_found') return disk.has(a.path);
     if (cmd === 'file_stamp') { const f = disk.get(a.path); return f ? { modified: f.modified, size: f.data.length } : null; }
     throw new Error('unexpected ' + cmd);
   },

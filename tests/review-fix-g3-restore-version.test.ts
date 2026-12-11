@@ -24,7 +24,7 @@ describe('Restore Version with Version History switched off', () => {
     const ws = {
       tabs: [tab], fileTabs: [tab],
       encode: async () => ({ data: 'now' }),
-      copyOf: async () => ({ name: 'a.cdxml', data: bytes('now') }),
+      copyOf: async () => ({ name: 'a.cdxml', data: bytes('now') }), token: () => 0,
       openAs: async () => tab,
     } as unknown as Workspace;
     let prefs = { ...DEFAULT_KEEP, versionsKeep: 30, versionsDays: 0, autoSave: false, recoveryMinutes: 0 };
