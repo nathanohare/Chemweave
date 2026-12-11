@@ -70,28 +70,55 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     expect(importedPeaks(solventRows, 'DMSO-d6', '1H').map((p) => p.shift)).toEqual([2.5]);
     expect(importedPeaks(solventRows, 'pyridine-d5', '1H').map((p) => p.shift)).toEqual([8.74]);
 
-    // plain chloroform column label and unlisted subscripted solvent names are recognized in importedPeaks
+    // a chloroform-d column label and unlisted subscripted solvent names are recognized in importedPeaks
     // (acetone CH3 in CDCl3 2.17, in DMSO-d6 2.09: J. Org. Chem. 1997, 62, 7512-7515, Table 1;
-    // the third column's number is a parse input only)
+    // the third column's 1.00 is a placeholder, not a shift)
     const perSol = JSON.stringify([{
       id: 'user-cols',
       title: 'Example columns',
       columns: [
         { key: 'c', label: 'Compound' },
-        { key: 'a', label: '1H chloroform', shift: '1H' },
+        { key: 'a', label: '1H chloroform-d', shift: '1H' },
         { key: 'b', label: '1H DMSO-d₆', shift: '1H' },
         { key: 'd', label: '1H CD3NO2', shift: '1H' },
       ],
-      rows: [{ c: 'Acetone', a: '2.17', b: '2.09', d: '2.11' }],
+      rows: [{ c: 'Acetone', a: '2.17', b: '2.09', d: '1.00' }],
     }]);
     expect(importedPeaks(perSol, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2.17]);
     expect(importedPeaks(perSol, 'CDCl₃', '1H').map((p) => p.shift)).toEqual([2.17]);
-    expect(importedPeaks(perSol, 'CD₃NO₂', '1H').map((p) => p.shift)).toEqual([2.11]);
+    expect(importedPeaks(perSol, 'CD₃NO₂', '1H').map((p) => p.shift)).toEqual([1]);
 
     // knownPeaks and residualPeaks accept subscripted and alias solvent names (CHCl3 7.26, H2O 1.56: J. Org. Chem. 1997, Table 1)
     expect(await knownPeaks('CDCl₃', '1H')).toContainEqual({ name: 'Residual CDCl₃', shift: 7.26 });
     expect(await knownPeaks('Chloroform-d', '1H')).toContainEqual({ name: 'Water', shift: 1.56 });
     expect(residualPeaks('CDCl₃', '1H')).toEqual([7.26]);
+  });
+
+  it('never takes a column of impurities, or a shift column named for one, as the solvent\'s', () => {
+    // (residual CHCl3 7.26, C6H6 7.36, ethyl acetate CH3CO 2.05, acetone 2.17 in CDCl3; in DMSO-d6:
+    // CHCl3 8.32, C6H6 7.37, ethyl acetate 1.99: J. Org. Chem. 1997, 62, 7512-7515, Table 1)
+    const impurities = JSON.stringify([{
+      id: 'user-contaminants', title: 'Example impurities',
+      columns: [{ key: 'e', label: 'Entry' }, { key: 'c', label: 'Contaminant' }, { key: 'h', label: '1H', shift: '1H' }],
+      rows: [{ e: '1', c: 'Chloroform', h: '7.26' }, { e: '2', c: 'Benzene', h: '7.36' }, { e: '3', c: 'Ethyl acetate', h: '2.05' }, { e: '4', c: 'Acetone', h: '2.17' }],
+    }]);
+    // every impurity, as before: the plain names are impurities here, not solvents
+    expect(importedPeaks(impurities, 'CDCl3', '1H').map((p) => p.shift)).toEqual([7.26, 7.36, 2.05, 2.17]);
+    expect(importedPeaks(impurities, 'C6D6', '1H').map((p) => p.shift)).toEqual([7.26, 7.36, 2.05, 2.17]);
+    const transposed = JSON.stringify([{
+      id: 'user-transposed', title: 'Example by solvent',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'a', label: '1H Chloroform', shift: '1H' }, { key: 'b', label: '1H Benzene', shift: '1H' }, { key: 'c', label: '1H Ethyl acetate', shift: '1H' }],
+      rows: [{ s: 'CDCl3', a: '7.26', b: '7.36', c: '2.05' }, { s: 'DMSO-d6', a: '8.32', b: '7.37', c: '1.99' }],
+    }]);
+    // the CDCl3 row, not the chloroform column of every row
+    expect(importedPeaks(transposed, 'CDCl3', '1H').map((p) => p.shift)).toEqual([7.26, 7.36, 2.05]);
+    expect(importedPeaks(transposed, 'DMSO-d6', '1H').map((p) => p.shift)).toEqual([8.32, 7.37, 1.99]);
+    expect(importedPeaks(transposed, 'C6D6', '1H')).toEqual([]);
+  });
+
+  it('matches solvent names in any script, and keeps names that differ only by a sign apart', () => {
+    expect(matchSolvent(['重水', 'D2O'], '重水')).toBe('重水');
+    expect(matchSolvent(['(+)-A', '(-)-A'], '(-)-A')).toBe('(-)-A');
   });
 
   it('recognizes normalized solvent columns in Knowledge Base and carries remembered subscripted solvents across tables', async () => {

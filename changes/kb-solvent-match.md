@@ -1,1 +1,1 @@
-Fixed: Knowledge Base: the NMR solvent filter matches solvent names written with subscripts (CDCl₃, DMSO-d₆), recognizes columns headed Medium or Solvent (NMR), and shares the same solvent aliases with Check NMR Data (such as MeOD, chloroform, and C₅D₅N).
+Fixed: Knowledge Base: the NMR taken in filter matches solvent names written with subscripts (CDCl₃, DMSO-d₆), recognizes columns headed Medium or Solvent (NMR), and knows the same solvent names as Check NMR Data, which now also reads MeOD, C₅D₅N or a plain "Chloroform" in a Solvent column of an imported table.
