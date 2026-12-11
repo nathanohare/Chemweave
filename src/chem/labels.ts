@@ -2250,7 +2250,7 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1): 
       const inner = runs.pop()!;
       const innerToks = runToks.pop()!;
       if (!inner.length) return null;
-      runToks[runToks.length - 1].push(...innerToks);
+      for (const it of innerToks) runToks[runToks.length - 1].push(it);
       if (t.count > 1) for (const it of innerToks) atomOf.set(it, AMBIGUOUS);
       const outer = runs[runs.length - 1];
       if (outer.length + inner.length * Math.max(1, t.count) > cap) return null;

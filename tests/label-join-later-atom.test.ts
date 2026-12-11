@@ -32,6 +32,30 @@ describe('labelAtomAt reads bracketed and repeated labels as written', () => {
   });
 });
 
+function ptPartners(doc: Doc): string[] {
+  const mb = writeMolFile(doc).text;
+  expect(mb).toBeTruthy();
+  const lines = mb.split('\n');
+  const counts = lines.findIndex((x) => /V2000|V3000/.test(x));
+  const v3 = /V3000/.test(lines[counts]);
+  const syms: string[] = [];
+  const pairs: [number, number][] = [];
+  if (v3) {
+    for (const x of lines) {
+      const am = /^M {2}V30 (\d+) (\S+) /.exec(x);
+      if (am && lines.indexOf(x) < lines.findIndex((y) => /BEGIN BOND/.test(y))) syms[+am[1] - 1] = am[2];
+      const bm = /^M {2}V30 \d+ \d+ (\d+) (\d+)/.exec(x);
+      if (bm && lines.indexOf(x) > lines.findIndex((y) => /BEGIN BOND/.test(y))) pairs.push([+bm[1] - 1, +bm[2] - 1]);
+    }
+  } else {
+    const na = +lines[counts].slice(0, 3), nb = +lines[counts].slice(3, 6);
+    for (let i = 0; i < na; i++) syms.push(lines[counts + 1 + i].slice(31, 34).trim());
+    for (let i = 0; i < nb; i++) { const l = lines[counts + 1 + na + i]; pairs.push([+l.slice(0, 3) - 1, +l.slice(3, 6) - 1]); }
+  }
+  const ptAt = syms.indexOf('Pt');
+  return pairs.filter(([p, q]) => p === ptAt || q === ptAt).map(([p, q]) => syms[p === ptAt ? q : p]);
+}
+
 describe('the molfile writer joins a dative bond at the N of a bracketed label', () => {
   // 2-chloroethylamine, Cl(CH2)2NH2, on Pt through its N (an amine is a σ-donor through N)
   it('bonds Pt to the N of (CH2)2NH2', () => {
@@ -41,28 +65,21 @@ describe('the molfile writer joins a dative bond at the N of a bracketed label',
       doc.addBond(cl.id, l.id);
       doc.addBond(l.id, pt.id, 1, 'dative', { beginAttach: 6 });
     });
-    const mb = writeMolFile(doc).text;
-    expect(mb).toBeTruthy();
-    const lines = mb.split('\n');
-    const counts = lines.findIndex((x) => /V2000|V3000/.test(x));
-    const v3 = /V3000/.test(lines[counts]);
-    const syms: string[] = [];
-    const pairs: [number, number][] = [];
-    if (v3) {
-      for (const x of lines) {
-        const am = /^M {2}V30 (\d+) (\S+) /.exec(x);
-        if (am && lines.indexOf(x) < lines.findIndex((y) => /BEGIN BOND/.test(y))) syms[+am[1] - 1] = am[2];
-        const bm = /^M {2}V30 \d+ \d+ (\d+) (\d+)/.exec(x);
-        if (bm && lines.indexOf(x) > lines.findIndex((y) => /BEGIN BOND/.test(y))) pairs.push([+bm[1] - 1, +bm[2] - 1]);
-      }
-    } else {
-      const na = +lines[counts].slice(0, 3), nb = +lines[counts].slice(3, 6);
-      for (let i = 0; i < na; i++) syms.push(lines[counts + 1 + i].slice(31, 34).trim());
-      for (let i = 0; i < nb; i++) { const l = lines[counts + 1 + na + i]; pairs.push([+l.slice(0, 3) - 1, +l.slice(3, 6) - 1]); }
+    expect(ptPartners(doc)).toEqual(['N']);
+  });
+
+  // 2-chloroethylamine again, drawn with a plain line from Pt to the N: a line to a metal takes
+  // none of the N's valence (the N keeps its lone pair to give), so it still joins the N
+  it('bonds Pt to the N of (CH2)2NH2 drawn with a plain line, and of CH2NH2', () => {
+    for (const [label, at] of [['(CH2)2NH2', 6], ['CH2NH2', 3]] as const) {
+      const doc = new Doc();
+      doc.edit('d', () => {
+        const cl = doc.addAtom(-14, 0, 17), l = doc.addAtom(14, 0, 6, { label }), pt = doc.addAtom(50, 0, 78);
+        doc.addBond(cl.id, l.id);
+        doc.addBond(l.id, pt.id, 1, 'solid', { beginAttach: at });
+      });
+      expect(ptPartners(doc)).toEqual(['N']);
     }
-    const ptAt = syms.indexOf('Pt');
-    const partner = pairs.filter(([p, q]) => p === ptAt || q === ptAt).map(([p, q]) => syms[p === ptAt ? q : p]);
-    expect(partner).toEqual(['N']);
   });
 });
 
@@ -115,6 +132,61 @@ describe('Expand Label on a label with one bond joins the atom its bond meets', 
     doc.edit('d', () => {
       const oa = doc.addAtom(0, 0, 8), l = doc.addAtom(20, 0, 6, { label: 'CH3CH2', group: '[CH3][CH2]' });
       doc.addBond(oa.id, l.id, 1, 'solid', { endAttach: 3 });
+      lab = l.id;
+    });
+    expect(oneBondSmiles(doc, doc.atoms.get(lab)!)).toBeNull();
+  });
+
+  // ethylamine, CH3CH2NH2, here as an ethylamine ligand CH2CH2NH2 on Pt through its N: a line to a
+  // metal takes none of the N's valence (an amine is a σ-donor), so Expand Label keeps the bond on
+  // that N, as the writer does
+  it('joins a plain line from Pt at the later N it meets', () => {
+    const doc = new Doc();
+    let lab = 0;
+    doc.edit('d', () => {
+      const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH2CH2NH2' });
+      doc.addBond(pt.id, l.id, 1, 'solid', { endAttach: 6 });
+      lab = l.id;
+    });
+    const smiles = oneBondSmiles(doc, doc.atoms.get(lab)!);
+    expect(smiles).not.toBeNull();
+    // the first atom (the one the bond joins) is an N
+    const mol = RDKit.get_mol(smiles);
+    const mb: string = mol.get_molblock();
+    mol.delete();
+    const first = mb.split('\n')[4].slice(31, 34).trim();
+    expect(first).toBe('N');
+    expect(ptPartners(doc)).toEqual(['N']);
+  });
+
+  // formaldehyde, CH2O, on a metal through its O (a carbonyl O is a σ-donor): written CH2=O,
+  // never as a methoxy group
+  it('draws formaldehyde, not methoxy, for CH2O on a dative bond at its O', () => {
+    const doc = new Doc();
+    let lab = 0;
+    doc.edit('d', () => {
+      const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH2O' });
+      doc.addBond(pt.id, l.id, 1, 'dative', { endAttach: 3 });
+      lab = l.id;
+    });
+    const smiles = oneBondSmiles(doc, doc.atoms.get(lab)!);
+    expect(smiles).not.toBeNull();
+    const mol = RDKit.get_mol(smiles);
+    const donors = JSON.parse(mol.get_descriptors()).NumHBD;
+    const canon: string = mol.get_smiles();
+    mol.delete();
+    expect(donors).toBe(0);
+    expect(canon).toBe('C=O');
+  });
+
+  // a label with its own charge, joined by a dative bond at its later N, isn't drawn out from the
+  // N: the writer keeps the charge on the label's first atom, so drawn from the N it would move
+  it('leaves a charged label joined at a later atom unexpanded', () => {
+    const doc = new Doc();
+    let lab = 0;
+    doc.edit('d', () => {
+      const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH2NH2', charge: 1 });
+      doc.addBond(pt.id, l.id, 1, 'dative', { endAttach: 3 });
       lab = l.id;
     });
     expect(oneBondSmiles(doc, doc.atoms.get(lab)!)).toBeNull();

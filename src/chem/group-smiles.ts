@@ -1,7 +1,7 @@
 // A drawn group written as SMILES, starting at the atom where it joins the rest of the
 // structure, for nicknames of the person's own and contracted labels.
 
-import { outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
 import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
@@ -24,7 +24,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   const endOf = (id: number, b: Bond): number => {
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, outsideValence(b) ? 0 : b.order === 1.5 ? 1 : b.order) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(doc, b)) : null;
     return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
   };
   for (const id of order) {
@@ -52,7 +52,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
           const b = doc.bonds.get(bid)!;
           if (ids.has(b.a1 === id ? b.a2 : b.a1)) continue;
           const at = b.a1 === id ? b.beginAttach : b.endAttach;
-          const k = at ? labelAtomAt(a.label, inner, at, outsideValence(b) ? 0 : b.order === 1.5 ? 1 : b.order) : null;
+          const k = at ? labelAtomAt(a.label, inner, at, joinValence(doc, b)) : null;
           if (k !== null && k !== 0) return null;
         }
       }

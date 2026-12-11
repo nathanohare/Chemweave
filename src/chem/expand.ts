@@ -4,7 +4,7 @@
 // chemistry engine from SMILES and turned to lie along the bond the label hung from.
 
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
-import { isMetalAtom, outsideValence } from '../model';
+import { isMetalAtom, joinValence, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
 import { NICKNAMES, atomLabelGraph, isGenericLabel, labelAtomAt, labelGraph, nameStandsForGroup, readAsWritten, sameDonorAtoms, type MiniGraph } from './labels';
@@ -118,19 +118,19 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   if (!smi || deg !== 1 || !a.label) return smi;
   const b = doc.bonds.get((doc.adj.get(a.id) ?? [])[0]);
   const at = !b ? undefined : b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
-  if (!at) return smi;
-  const own = valenceOfBonds([b!].filter((x) => !outsideValence(x)).map((x) => x.order));
+  if (!b || !at) return smi;
+  // (the label read for the valence the bond really gives it, as the writer reads it: none for a
+  // dative bond, so CH2O on a metal at its O is formaldehyde's C=O)
+  const own = valenceOfBonds([b].filter((x) => !outsideValence(x)).map((x) => x.order));
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return smi;
-  const takes = outsideValence(b!) ? 0 : b!.order === 1.5 ? 1 : b!.order;
-  const k = labelAtomAt(a.label, own, at, takes);
-  // (as before, from the first atom: a label whose own charge the writer keeps on its first atom,
-  // and one read in another order for the bond's valence than for drawing out, H2NCH2 on a dative
-  // bond, where which atom k is can't be told the same way)
-  if (k === null || k === 0 || a.charge || labelAtomAt(a.label, deg, at, takes) !== k) return smi;
-  if (a.group) return null;
-  const lg = labelGraph(a.label, deg);
+  const k = labelAtomAt(a.label, own, at, joinValence(doc, b));
+  if (k === null || k === 0) return smi;
+  // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
+  // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly
+  if (a.group || a.charge) return null;
+  const lg = labelGraph(a.label, own);
   if (!lg || k >= lg.atoms.length || lg.atoms.some((x) => x.dummy)) return null;
   // (the label's graph with atom k first, so its SMILES starts there)
   const swap = (i: number) => (i === 0 ? k : i === k ? 0 : i);
@@ -539,7 +539,7 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
   if (!a.group || readAsWritten(labelGraph(a.label, own), g)) for (const bid of doc.adj.get(a.id) ?? []) {
     const b = doc.bonds.get(bid)!;
     const at = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
-    const k = at ? labelAtomAt(a.label, own, at, outsideValence(b) ? 0 : b.order === 1.5 ? 1 : b.order) : null;
+    const k = at ? labelAtomAt(a.label, own, at, joinValence(doc, b)) : null;
     if (k !== null && k !== 0) return null;
   }
   // a bond to a metal is a dative one, not counted against the atom's valence, nor is a dative,
