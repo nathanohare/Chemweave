@@ -909,6 +909,27 @@ function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
 }
 
 /**
+ * The handedness a wedge (`up`) or hash on bond `bid` gives atom `c` as drawn: +1 or −1 (its
+ * neighbours' page directions in id order, the bond's end out of or into the page), 0 when the
+ * drawing can't say.
+ */
+export function drawnHand(doc: Doc, c: number, bid: number, up: boolean): number {
+  const here = doc.atoms.get(c);
+  const nbrs = (doc.adj.get(c) ?? []).map((x) => doc.bonds.get(x)!).filter((x) => !outsideValence(x));
+  if (!here || nbrs.length < 3 || nbrs.length > 4) return 0;
+  const other = (x: Bond) => (x.a1 === c ? x.a2 : x.a1);
+  nbrs.sort((u, w) => other(u) - other(w));
+  const v = nbrs.map((x) => {
+    const q = doc.atoms.get(other(x))!, dx = q.x - here.x, dy = q.y - here.y, l = Math.hypot(dx, dy) || 1;
+    return [dx / l, dy / l, x.id === bid ? (up ? 1 : -1) : 0];
+  });
+  const det = (u: number[], w: number[], e: number[]) => u[0] * (w[1] * e[2] - w[2] * e[1]) - u[1] * (w[0] * e[2] - w[2] * e[0]) + u[2] * (w[0] * e[1] - w[1] * e[0]);
+  const minus = (u: number[], w: number[]) => u.map((t, k) => t - w[k]);
+  const d = v.length === 3 ? det(v[0], v[1], v[2]) : det(minus(v[1], v[0]), minus(v[2], v[0]), minus(v[3], v[0]));
+  return Math.abs(d) < 0.05 ? 0 : Math.sign(d);
+}
+
+/**
  * A file's structure whose depths were dropped (changed in another program) and whose chair,
  * read from the page alone, shows the mirror image of what the file's wedges show (a chair turned
  * half round looks the same as its mirror image, fitView): each such ring is given the depths of
@@ -917,10 +938,16 @@ function perspectiveRings(doc: Doc, atoms: Set<number>): number[][] {
  */
 export function depthsFromWedges(doc: Doc, atoms: Set<number>, want: Map<number, { display: BondDisplay; a1: number }>): void {
   if (onHexGrid(doc, atoms)) return;
+  // (by the handedness each wedge gives its centre as drawn: the reading may wedge another bond
+  // of the same centre for the same configuration)
   const agreeing = () => {
     const got = drawnDepthWedges(doc, atoms);
+    const byCentre = new Map([...got].map(([id, g]) => [g.a1, { id, g }]));
     let n = 0;
-    for (const [id, w] of want) { const g = got.get(id); if (g && g.display === w.display && g.a1 === w.a1) n++; }
+    for (const [id, w] of want) {
+      const h = byCentre.get(w.a1);
+      if (h && drawnHand(doc, w.a1, h.id, h.g.display === 'wedge') === drawnHand(doc, w.a1, id, w.display === 'wedge')) n++;
+    }
     return n;
   };
   let best = agreeing();
@@ -1044,6 +1071,12 @@ function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<n
     nbrs.sort((u, w) => other(u) - other(w));
     const p = at(c);
     if (p.depth === undefined || nbrs.some((x) => at(other(x)).depth === undefined)) continue;
+    // (only an atom placed in 3-D, two or more of its neighbours in front of or behind it: a
+    // branch moved with a ring atom shares its first atom's depth, so a side chain's centre (a
+    // sec-butyl's, a cyclohexyl's on a chair) sees depth only towards the ring, and would read a
+    // handedness its drawing never gave it, #321 on #1148)
+    const tiny = 0.05 * doc.style.bondLength;
+    if (nbrs.filter((x) => Math.abs(at(other(x)).depth! - p.depth!) > tiny).length < 2) continue;
     const want = hand(nbrs.map((x) => {
       const q = at(other(x));
       const d = [q.x - p.x, q.y - p.y, q.depth! - p.depth!];

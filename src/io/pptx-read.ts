@@ -171,6 +171,8 @@ const isOn = (v: string | null): boolean => v === '1' || v === 'true';
 /** Points of spacing from hundredths of a point (a:spcPts, 0 to 1584 points, ECMA-376 part 1, 20.1.10.77); 0 for a damaged value. */
 const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
+/** No flip of its own: a ChemDraw object's frame flip is not applied to its drawing (chemdrawObject). */
+const UNFLIPPED = { flipH: false, flipV: false };
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
 
@@ -1734,7 +1736,7 @@ class Reader {
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
         if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
-        this.noteMirror(doc, from, box);
+        this.noteMirror(doc, from, UNFLIPPED);
         return true;
       }
     } else {
@@ -1754,8 +1756,9 @@ class Reader {
     }
     const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
-    // (a ChemDraw object in a flipped group comes in mirrored too: said so as for a picture, #321 on #1148)
-    this.noteMirror(doc, from, box);
+    // (a ChemDraw object in a flipped group comes in mirrored too: said so as for a picture, #321 on
+    // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
+    this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
       this.oleKept.set(mark.id, {

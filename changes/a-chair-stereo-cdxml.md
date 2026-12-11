@@ -4,4 +4,6 @@ Fixed: Files: a wedge saved for a chair is taken off cleanly when that bond was 
 Fixed: Files: a CDXML file whose chair wedges another program kept, but whose depths it dropped, opens with those wedges, so the configuration is not lost.
 Fixed: Files: a chair turned more than a quarter turn on the page, whose file another program saved without its depths, now opens as the configuration its wedges show, not as its mirror image.
 Fixed: Files: a chair with a wedge or hash drawn on one of its own atoms' bonds no longer gets a second, generated wedge at that atom in CDXML and CDX.
+Fixed: Files: a stereocentre on a side chain of a chair (a sec-butyl's), whose configuration the drawing doesn't give, no longer gets a wedge in CDXML and CDX.
+Fixed: Files: a chair turned more than a quarter turn on the page, in a file another program saved with plain wedges and none of Chemweave's settings, now opens as the configuration its wedges show.
 Fixed: Files: saving a structure with a fractional or very large charge, from a damaged file, no longer fails.

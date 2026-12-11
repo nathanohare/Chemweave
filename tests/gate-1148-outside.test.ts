@@ -12,6 +12,7 @@ import { readCdxml } from '../src/io/cdxml';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { MORE_TAG } from '../src/io/cdxml-more';
 import { possibleStereocentres } from '../src/chem/stereo';
+import { stepRing, viewRingOf } from '../src/chem/ring-views';
 import { templateById, placeTemplate, freePlacement } from '../src/chem/templates';
 import { Deck } from '../src/deck/deck';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
@@ -144,6 +145,52 @@ describe('chair stereo in CDXML (#321 on #1148)', () => {
     }
   });
 
+  it('wedges no side-chain centre whose configuration the drawing does not give (sec-butyl on a chair)', () => {
+    // trans-1-methyl-4-sec-butylcyclohexane drawn flat, its methyl wedged, then drawn as a chair;
+    // the sec-butyl CH has no configuration given
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const ring: number[] = [];
+    let ch = 0;
+    doc.bulk(() => {
+      for (let i = 0; i < 6; i++) ring.push(doc.addAtom(200 + L * Math.cos(i * Math.PI / 3 + Math.PI / 6), 200 + L * Math.sin(i * Math.PI / 3 + Math.PI / 6)).id);
+      for (let i = 0; i < 6; i++) doc.addBond(ring[i], ring[(i + 1) % 6], 1);
+      const out = (i: number, k: number) => { const a = doc.atoms.get(ring[i])!; return { x: a.x + (a.x - 200) / L * L * k, y: a.y + (a.y - 200) / L * L * k }; };
+      const me = out(0, 1);
+      doc.addBond(ring[0], doc.addAtom(me.x, me.y).id, 1, 'wedge');
+      const p = out(3, 1);
+      ch = doc.addAtom(p.x, p.y).id;
+      doc.addBond(ring[3], ch, 1);
+      const m = doc.addAtom(p.x - 0.5 * L, p.y + 0.87 * L).id, e1 = doc.addAtom(p.x - L, p.y).id, e2 = doc.addAtom(p.x - 1.5 * L, p.y + 0.87 * L).id;
+      doc.addBond(ch, m, 1); doc.addBond(ch, e1, 1); doc.addBond(e1, e2, 1);
+    });
+    const got = viewRingOf(doc, ring);
+    if (!('ring' in got)) throw new Error(got.why);
+    doc.edit('view', () => stepRing(doc, got.ring, 'chair'));
+    expect(possibleStereocentres(doc, new Set(doc.atoms.keys())).has(ch)).toBe(true);
+    const d = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml');
+    const fileId = [...d.querySelectorAll('n')].find((n) => { const [x, y] = n.getAttribute('p')!.split(' ').map(Number); const a = doc.atoms.get(ch)!; return Math.hypot(x - a.x, y - a.y) < 0.5; })?.getAttribute('id');
+    expect(fileId).toBeTruthy();
+    const narrowAtCh = [...d.querySelectorAll('b')].filter((b) => { const w = b.getAttribute('Display') ?? ''; return /^(Wedge|WedgedHash)(Begin|End)$/.test(w) && (w.endsWith('Begin') ? b.getAttribute('B') : b.getAttribute('E')) === fileId; });
+    expect(narrowAtCh).toHaveLength(0);
+  });
+
+  it('reads a turned chair from a file with none of our tags as its wedges show it', () => {
+    for (const turn of [1.6, 2.6, 3.4]) {
+      const doc = template('b-glc-chair');
+      const ids = [...doc.atoms.keys()];
+      const cx = ids.reduce((t, id) => t + doc.atoms.get(id)!.x, 0) / ids.length, cy = ids.reduce((t, id) => t + doc.atoms.get(id)!.y, 0) / ids.length;
+      const c = Math.cos(turn), s = Math.sin(turn);
+      doc.bulk(() => { for (const id of ids) { const a = doc.atoms.get(id)!; doc.updateAtom(id, { x: cx + (a.x - cx) * c - (a.y - cy) * s, y: cy + (a.x - cx) * s + (a.y - cy) * c }); } });
+      // (every objecttag taken out, as a program that keeps none would save it)
+      const bare = writeCdxml(doc).split('<objecttag').map((part, i) => (i ? part.slice(part.indexOf('/>') + 2) : part)).join('');
+      expect(bare).not.toContain('objecttag');
+      expect(otherProgram(bare)).toBe(canonical(BETA_GLUCOSE));
+      const back = readCdxml(bare).doc;
+      expect(smilesOf(back)).toBe(canonical(BETA_GLUCOSE));
+    }
+  });
+
   it('finds the centres of an atom with a fractional charge from a damaged file without failing', () => {
     const doc = template('b-glc-chair');
     const c = [...doc.atoms.values()].find((a) => a.z === 6)!;
@@ -196,6 +243,19 @@ describe('a mirrored structure in a flipped PowerPoint group is noted (#321 on #
   });
   it('when its configuration is shown by a Haworth ring\'s plain bold edge', async () => {
     for (const id of ['b-glc', 'b-rib']) expect(said(await flipped((doc) => placeTemplate(doc, templateById(id)!, freePlacement({ x: 200, y: 200 }, doc.style.bondLength)), false))).toBe(true);
+  });
+  it('but not for a ChemDraw object whose own frame is flipped (the flip is not applied to its drawing)', async () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    const doc = d.docOf(0);
+    doc.edit('Draw', () => wedged(doc));
+    const bytes = await writePptx({ size: d.size, master: d.master, slides: d.slides.map((sl, i) => ({ layout: sl.layout, doc: d.docOf(i), notes: sl.notes })) }, { ...opts, chemdrawObjects: true });
+    const files = unzipSync(bytes);
+    const xml = strFromU8(files['ppt/slides/slide1.xml']);
+    const flippedXml = xml.replace(/<p:graphicFrame>([^]*?)<p:xfrm>/, '<p:graphicFrame>$1<p:xfrm flipH="1">');
+    expect(flippedXml).not.toBe(xml);
+    files['ppt/slides/slide1.xml'] = strToU8(flippedXml);
+    expect(said(readPptx(zipSync(files)).warnings)).toBe(false);
   });
   it('but not for a bold bond that is only a line weight', async () => {
     expect(said(await flipped((doc) => {

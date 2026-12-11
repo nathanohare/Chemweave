@@ -1913,6 +1913,25 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         }
       }
     }
+    // a chair whose file carries plain wedges with none of our tags (saved by another program
+    // throughout) and that reads as its mirror image on the page (turned half round): given the
+    // depths its wedges show, the wedges kept as drawn, so the engine reads what the file shows
+    // (#321 on #1148)
+    {
+      const done = new Set<number>();
+      for (const b of doc.bonds.values()) {
+        if ((b.display !== 'wedge' && b.display !== 'hashWedge') || done.has(b.a1) || chairWedges.has(b.id)) continue;
+        const f = doc.fragmentOf(b.a1);
+        for (const x of f) done.add(x);
+        if (f.size < 6 || [...f].some((x) => doc.atoms.get(x)!.depth !== undefined)) continue;
+        const wedges = [...doc.bonds.values()].filter((x) => f.has(x.a1) && (x.display === 'wedge' || x.display === 'hashWedge'));
+        const want = new Map(wedges.map((x) => [x.id, { display: x.display, a1: x.a1 }]));
+        // (read with the wedges plain, as the chair's shape alone shows it; then drawn again)
+        for (const x of wedges) doc.updateBond(x.id, { display: 'solid' });
+        try { depthsFromWedges(doc, f, want); } catch { /* read as drawn */ }
+        for (const x of wedges) doc.updateBond(x.id, { display: want.get(x.id)!.display });
+      }
+    }
     attachRingFills(doc);
     // a chiral flag goes with the structure whose fragment it was in (review F1b-R01)
     for (const [id, frag] of flagHomes) {
