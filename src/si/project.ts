@@ -2038,7 +2038,7 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const path = this.textPath(c, key);
-    if (this.unreadTexts.has(path)) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close the program using it or repair it, then Refresh and try again.`);
+    if (this.unreadTexts.has(path)) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then Refresh and try again.`);
     if (!text && !this.present.has(path)) return;
     await this.folder.writeText(path, text);
     this.texts.set(path, text);
