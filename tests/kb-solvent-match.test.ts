@@ -116,6 +116,37 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     expect(importedPeaks(transposed, 'C6D6', '1H')).toEqual([]);
   });
 
+  it('outside round 1: a first column headed Solvent listing impurities, Medium after Solvent, impurity columns named by formula', () => {
+    // (placeholder shifts: these check which rows and columns are taken, not the values)
+    const firstSolventImpurities = JSON.stringify([{
+      id: 'user-first-solvent', title: 'Example impurities by solvent column',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'a', label: '1H CD3NO2', shift: '1H' }, { key: 'b', label: '1H C2D2Cl4', shift: '1H' }],
+      rows: [{ s: 'Chloroform', a: '1.00', b: '2.00' }],
+    }]);
+    // (a Chloroform row of a first column is an impurity, never the CDCl3 report's solvent)
+    expect(importedPeaks(firstSolventImpurities, 'CDCl3', '1H')).toEqual([]);
+    const solventThenMedium = JSON.stringify([{
+      id: 'user-solvent-medium', title: 'Example solvent and medium',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'm', label: 'Medium' }, { key: 'h', label: '1H', shift: '1H' }],
+      rows: [{ s: 'CDCl3', m: 'solution', h: '1.00' }, { s: 'DMSO-d6', m: 'solution', h: '2.00' }],
+    }]);
+    // (the Solvent column of NMR solvents, not the later Medium one)
+    expect(importedPeaks(solventThenMedium, 'CDCl3', '1H').map((p) => p.shift)).toEqual([1]);
+    const byFormula = JSON.stringify([{
+      id: 'user-by-formula', title: 'Example impurities named by formula',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'p', label: '13C C5D5N', shift: '13C' }, { key: 'b', label: '13C Benzene', shift: '13C' }],
+      rows: [{ s: 'CDCl3', p: '1.00', b: '2.00' }, { s: 'DMSO-d6', p: '3.00', b: '4.00' }],
+    }]);
+    // (rows by NMR solvent: the shift columns are impurities, so the CDCl3 row is read)
+    expect(importedPeaks(byFormula, 'CDCl3', '13C').map((p) => p.shift)).toEqual([1, 2]);
+  });
+
+  it('outside round 1: keeps the spelling asked for, and never squashes a mixture into one solvent', () => {
+    expect(matchSolvent(['CDCl3', 'CDCl₃'], 'CDCl₃')).toBe('CDCl₃');
+    expect(matchSolvent(['CDCl3/水', 'CDCl3'], 'CDCl3')).toBe('CDCl3');
+    expect(matchSolvent(['CDCl3/水'], 'CDCl3')).toBe(null);
+  });
+
   it('matches solvent names in any script, and keeps names that differ only by a sign apart', () => {
     expect(matchSolvent(['重水', 'D2O'], '重水')).toBe('重水');
     expect(matchSolvent(['(+)-A', '(-)-A'], '(-)-A')).toBe('(-)-A');
@@ -170,6 +201,29 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
         ],
       },
       {
+        // (placeholder shifts: these check which rows are shown)
+        id: 'user-solvent-medium',
+        title: 'Solvent Medium Table',
+        about: '',
+        sources: [],
+        columns: [{ key: 's', label: 'Solvent' }, { key: 'm', label: 'Medium' }, { key: 'h', label: '1H', shift: '1H' }],
+        rows: [
+          { s: 'CDCl3', m: 'solution', h: '1.00' },
+          { s: 'DMSO-d6', m: 'solution', h: '2.00' },
+        ],
+      },
+      {
+        id: 'user-observed',
+        title: 'Observed Table',
+        about: '',
+        sources: [],
+        columns: [{ key: 's', label: 'Solvent' }, { key: 'o', label: '1H observed', shift: '1H' }, { key: 'l', label: '1H literature', shift: '1H' }],
+        rows: [
+          { s: 'CDCl3', o: '1.00', l: '1.01' },
+          { s: 'DMSO-d6', o: '2.00', l: '2.01' },
+        ],
+      },
+      {
         id: 'user-matrix-unknown',
         title: 'Unknown Matrix Table',
         about: '',
@@ -217,6 +271,16 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     openTab('Matrix Table');
     expect(nmrSelect()).toBeNull();
     expect(rowCount()).toBe(2);
+
+    // (outside round 1: a later Medium column never takes the filter from the Solvent column, and two
+    // shift columns of one nucleus beside a column of NMR solvents still filter by it)
+    openTab('Solvent Medium Table');
+    expect(nmrSelect()?.value).toBe('CDCl3');
+    expect(rowCount()).toBe(1);
+
+    openTab('Observed Table');
+    expect(nmrSelect()?.value).toBe('CDCl3');
+    expect(rowCount()).toBe(1);
 
     openTab('Unknown Matrix Table');
     expect(nmrSelect()).toBeNull();

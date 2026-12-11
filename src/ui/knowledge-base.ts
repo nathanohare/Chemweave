@@ -13,7 +13,7 @@ import { addCloseX } from './window-x';
 import { BUILT_IN_TABLES, LATER_ROWS, LATER_TABLES } from '../kb/data';
 import { explainPieces, glossaryEntry } from '../kb/glossary';
 import { CANONICAL_ROWS, COL_MAX, COL_MIN, LINKS_COL, PRESENT, filterValues, findRows, groupRows, inlineGroups, isCas, layoutId, looksLikeSmiles, moveColumn, orderColumns, parseUserTable, sortRows, tableTsv, type KbColumn, type KbLayout, type KbTable, type RowMatch } from '../kb/tables';
-import { isSolventHeading, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
+import { bestSolventHeading, isNmrSolventName, isSolventHeading, matchSolvent, namesSolvent } from '../chem/nmr/known-peaks';
 import { showContextMenu } from './context-menu';
 import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
@@ -110,10 +110,13 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   const shiftCols = t.columns.filter((c) => c.shift);
   if (!shiftCols.length) return undefined;
   const multiPerNucleus = shiftCols.filter((c) => c.shift === '1H').length > 1 || shiftCols.filter((c) => c.shift === '13C').length > 1;
-  const perSolvent = multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label));
+  // (two shift columns of one nucleus are one per solvent only when the first column doesn't list
+  // NMR solvents: "Solvent, 1H observed, 1H literature" is a row per solvent)
+  const firstNamesSolvents = !!t.columns[0] && t.rows.some((r) => isNmrSolventName(r?.[t.columns[0].key]));
+  const perSolvent = (multiPerNucleus && !firstNamesSolvents) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
-  const after = t.columns.find((c, i) => i > 0 && isSolCol(c));
-  return after ?? (!perSolvent && t.columns[0] && isSolCol(t.columns[0]) ? t.columns[0] : undefined);
+  // (the best such column, so a later Medium column never overrides an earlier Solvent one)
+  return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || !perSolvent))?.col;
 }
 
 export { matchSolvent };
