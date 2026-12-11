@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+// Coordinators batch #1039 (chemistry file formats, medium): CML names, hapto molfiles, kept ChemDraw objects.
+// Chemistry: decalin, bicyclo[4.4.0]decane, and bicyclopentyl, 1,1'-bi(cyclopentane), are both C10H18
+// with two CH and eight CH2 (IUPAC, Nomenclature of Organic Chemistry, 2013: P-31.1.4 von Baeyer
+// names and P-28 ring assemblies). Indenyl is C9H7, the anion of indene C9H8, so (η⁵-indenyl)(η⁵-Cp)Fe
+// is C14H12Fe and (η³-indenyl)PdCl C9H7ClPd; azaferrocene, (η⁵-pyrrolyl)(η⁵-Cp)Fe, is C9H9FeN
+// (Elschenbroich, Organometallics, 3rd ed., Wiley-VCH 2006, ch. 15). Files and structures are made up here in code.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
+import * as cml from '../src/io/cml';
+import { Doc } from '../src/model';
+import { toMolfile } from '../src/chem/molfile';
+import { writeMolFile } from '../src/io/chem-formats';
+import { bondHapto } from '../src/chem/hapto';
+import { formulaFromJson } from '../src/chem/formula';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let RDKit: any;
+beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+const formulaOf = (molblock: string) => {
+  const m = RDKit.get_mol(molblock);
+  try { return m && m.is_valid() ? formulaFromJson(m.get_json()).formula : null; } finally { m?.delete(); }
+};
+/** The formula the engine's molfile and a saved molfile each read back as. */
+const formulas = (d: Doc) => [formulaOf(toMolfile(d, d.atoms.keys()).molblock), formulaOf(writeMolFile(d).text)];
+/** Five atoms in a ring's places, `z(i)` the element of each. */
+const pentagon = (doc: Doc, dy: number, z: (i: number) => number = () => 6) => {
+  const L = doc.style.bondLength;
+  return Array.from({ length: 5 }, (_, i) => { const t = (-90 + i * 72) * Math.PI / 180; return doc.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.34 + dy, z(i)).id; });
+};
+const circled = (doc: Doc, ring: number[]) => ring.forEach((a, i) => doc.addBond(a, ring[(i + 1) % ring.length], 1.5, 'solid', { circle: true }));
+/**
+ * An indenyl: its five-ring (five[1] and five[2] the fusion carbons C3a and C7a; five[0] is C1, then
+ * five[4] C2 and five[3] C3), circled; the benzo ring circled or Kekulé.
+ */
+function indenyl(doc: Doc, benzoKekule: boolean): number[] {
+  const L = doc.style.bondLength;
+  const five = pentagon(doc, -30);
+  const benzo = [five[1], ...Array.from({ length: 4 }, (_, i) => doc.addAtom(L * (1.6 + 0.4 * i), -30 - L * (i < 2 ? 0.5 : -0.5)).id), five[2]];
+  circled(doc, five);
+  if (benzoKekule) [2, 1, 2, 1, 2].forEach((o, i) => doc.addBond(benzo[i], benzo[i + 1], o));
+  else for (let i = 0; i < 5; i++) doc.addBond(benzo[i], benzo[i + 1], 1.5, 'solid', { circle: true });
+  return five;
+}
+
+const HEAD = '<?xml version="1.0"?><cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml"><c4w:customXmlPartGuid>g</c4w:customXmlPartGuid>';
+/** Ten carbons at the same places, CH at a1 and a6, joined by the bonds given, named `name`. */
+const tenCarbons = (name: string, pairs: [number, number][]) => {
+  const atoms = Array.from({ length: 10 }, (_, i) => `<cml:atom id="a${i + 1}" elementType="C" x2="${(i % 5) * 20}" y2="${i < 5 ? 0 : 20}" hydrogenCount="${i === 0 || i === 5 ? 1 : 2}"/>`).join('');
+  const bonds = pairs.map(([p, q], i) => `<cml:bond id="b${i + 1}" atomRefs2="a${p} a${q}" order="S"/>`).join('');
+  return `${HEAD}<cml:molecule id="m1">${name ? `<cml:name>${name}</cml:name>` : ''}<cml:atomArray>${atoms}</cml:atomArray><cml:bondArray>${bonds}</cml:bondArray></cml:molecule></cml:cml>`;
+};
+const DECALIN: [number, number][] = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 1], [6, 7], [7, 8], [8, 9], [9, 10], [10, 1]];
+const BICYCLOPENTYL: [number, number][] = [[1, 2], [2, 3], [3, 4], [4, 5], [5, 1], [6, 7], [7, 8], [8, 9], [9, 10], [10, 6], [1, 6]];
+
+describe('CML: a kept Chem4Word name stays only on the same ring system', () => {
+  it('writes decalin\'s name back on decalin and not on bicyclopentyl drawn in its place', () => {
+    const old = tenCarbons('decalin', DECALIN);
+    expect(cml.writeCml(cml.readCml(old)!, 'g', old)).toMatch(/decalin/);
+    const other = cml.readCml(tenCarbons('', BICYCLOPENTYL))!;
+    expect(cml.writeCml(other, 'g', old)).not.toMatch(/decalin/);
+  });
+});
+
+describe('η-bonded ligands in molfiles: the anion chosen over the whole π-system', () => {
+  it('gives η³-indenyl on PdCl, listed C1, C2, C3 or C2, C1, C7a, the formula C9H7ClPd', () => {
+    for (const pick of [[0, 4, 3], [4, 0, 1]]) {
+      const d = new Doc();
+      d.edit('a', () => {
+        const pd = d.addAtom(0, 20, 46).id;
+        d.addBond(pd, d.addAtom(-30, 20, 17).id, 1);
+        const five = indenyl(d, false);
+        bondHapto(d, pd, pick.map((k) => five[k]));
+      });
+      expect(formulas(d)).toEqual(['C9H7ClPd', 'C9H7ClPd']);
+    }
+  });
+
+  it('gives an indenyl whose five-ring is circled and whose benzo ring is Kekulé C14H12Fe', () => {
+    for (const fusionFirst of [false, true]) {
+      const d = new Doc();
+      d.edit('a', () => {
+        const fe = d.addAtom(0, 0, 26).id;
+        const five = indenyl(d, true);
+        bondHapto(d, fe, fusionFirst ? [...five.slice(1), five[0]] : five);
+        const cp = pentagon(d, 30);
+        circled(d, cp);
+        bondHapto(d, fe, cp);
+      });
+      expect(formulas(d)).toEqual(['C14H12Fe', 'C14H12Fe']);
+    }
+  });
+
+  it('gives azaferrocene drawn with a Kekulé pyrrolyl (N single, C=C–C=C) C9H9FeN', () => {
+    const d = new Doc();
+    d.edit('a', () => {
+      const fe = d.addAtom(0, 0, 26).id;
+      const ring = pentagon(d, -30, (i) => (i === 0 ? 7 : 6));
+      [1, 2, 1, 2, 1].forEach((o, i) => d.addBond(ring[i], ring[(i + 1) % 5], o));
+      bondHapto(d, fe, ring);
+      const cp = pentagon(d, 30);
+      circled(d, cp);
+      bondHapto(d, fe, cp);
+    });
+    expect(formulas(d)).toEqual(['C9H9FeN', 'C9H9FeN']);
+  });
+});

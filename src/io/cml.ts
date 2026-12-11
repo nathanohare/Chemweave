@@ -420,13 +420,17 @@ const hasWay = (stereo: string): boolean => stereo === 'W' || stereo === 'H';
 function refinedTypes(atoms: SigAtom[], bonds: { a: string; b: string; order: string; stereo: string }[]): Map<string, string> {
   let type = new Map(atoms.map((a) => [a.key, `${a.type}${a.charge || ''}${a.iso ? `@${a.iso}` : ''}${a.spin ? `^${a.spin}` : ''}${a.h ? `H${a.h}` : ''}`]));
   const near = new Map<string, { to: string; mark: string }[]>(atoms.map((a) => [a.key, []]));
+  // (with the smallest ring through each bond: rounds of neighbors alone can't tell some ring
+  // systems apart, decalin from bicyclopentyl, whose atoms all have alike neighbors)
+  const ringOf = smallestRings(bonds.filter((b) => type.has(b.a) && type.has(b.b)));
   for (const b of bonds) {
     if (!type.has(b.a) || !type.has(b.b)) continue;
     // (a direction only for a bond that has one, a wedge or hash: a plain bond drawn the other way
     // round is the same bond; review of PR #1074)
     const way = hasWay(b.stereo) ? ['>', '<'] : ['', ''];
-    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}${way[0]}` });
-    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}${way[1]}` });
+    const r = ringOf.get(b) ? `r${ringOf.get(b)}` : '';
+    near.get(b.a)!.push({ to: b.b, mark: `${b.order}${b.stereo}${r}${way[0]}` });
+    near.get(b.b)!.push({ to: b.a, mark: `${b.order}${b.stereo}${r}${way[1]}` });
   }
   const classes = (m: Map<string, string>) => new Set(m.values()).size;
   let count = classes(type);
@@ -442,6 +446,42 @@ function refinedTypes(atoms: SigAtom[], bonds: { a: string; b: string; order: st
     count = c;
   }
   return type;
+}
+
+/** Rings looked for up to this size: a larger ring is told as no ring (a macrocycle's atoms are still told apart by their neighbors). */
+const RING_MAX = 12;
+
+/**
+ * The size of the smallest ring through each bond (0 for a bond in no ring of up to RING_MAX atoms):
+ * a breadth-first search from one end to the other without the bond itself.
+ */
+function smallestRings<B extends { a: string; b: string }>(bonds: B[]): Map<B, number> {
+  const adj = new Map<string, { to: string; bond: B }[]>();
+  for (const b of bonds) {
+    if (b.a === b.b) continue;
+    for (const [p, q] of [[b.a, b.b], [b.b, b.a]]) { const l = adj.get(p); if (l) l.push({ to: q, bond: b }); else adj.set(p, [{ to: q, bond: b }]); }
+  }
+  const out = new Map<B, number>();
+  for (const b of bonds) {
+    // (an end with no other bond is in no ring)
+    if (b.a === b.b || (adj.get(b.a)?.length ?? 0) < 2 || (adj.get(b.b)?.length ?? 0) < 2) { out.set(b, 0); continue; }
+    const seen = new Set([b.a]);
+    let layer = [b.a], size = 0;
+    for (let d = 1; d < RING_MAX && layer.length && !size; d++) {
+      const next: string[] = [];
+      for (const k of layer) for (const n of adj.get(k)!) {
+        if (n.bond === b || seen.has(n.to)) continue;
+        if (n.to === b.b) { size = d + 1; break; }
+        // (an atom with one bond leads nowhere)
+        if (adj.get(n.to)!.length < 2) continue;
+        seen.add(n.to);
+        next.push(n.to);
+      }
+      layer = next;
+    }
+    out.set(b, size);
+  }
+  return out;
 }
 
 /** A copy of a CML element in document `d`: CML elements with the cml prefix, others in their own namespace. */
