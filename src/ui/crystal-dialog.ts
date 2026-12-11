@@ -577,6 +577,17 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
   // (orientations further apart: one atom then has more bonds, by the distances the molecule was grown by, covalent
   // radii plus 0.45 Å, than its element can make, the O of one half water bonded to the other's O and its two H)
   if (!overlaps && byX.length) overlaps = overBonded(plain);
+  // (and a molecule of nothing but k equally shared atoms of one element, no H placed, each 1/k there: the k places
+  // of one disordered atom (a water's O with its H not found), not one molecule partly there, but for the halogens'
+  // own molecules, Cl2, Br2, I2, as long as theirs (1.99, 2.28, 2.67 Å: CRC Handbook, bond lengths); a half-there
+  // O2 can't be told from a water's O over two places and is read as that)
+  if (!overlaps && byX.length && shared.length === plain.length && plain.every((a) => a.el === plain[0].el)) {
+    const k = Math.round(1 / weight(plain[0]));
+    const own: Record<string, number> = { Cl: 1.99, Br: 2.28, I: 2.67 };
+    const far = (own[plain[0].el] ?? Infinity) * 0.95;
+    const apart = byX.some((a, i) => byX.some((b, j) => j > i && Math.hypot(a.xyz![0] - b.xyz![0], a.xyz![1] - b.xyz![1], a.xyz![2] - b.xyz![2]) >= far));
+    if (k >= 2 && Math.abs(k * weight(plain[0]) - 1) < 0.02 && plain.length === k && !apart) overlaps = true;
+  }
   let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, Math.max(plain.length ? weight(plain[0]) : 0, region)) : 1;
   // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
   // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
