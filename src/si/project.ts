@@ -22,7 +22,7 @@
 
 import { textBlockName } from './front-layout';
 import { cloneJson, copyFloats, dumpPyJson, markFloat, parsePyJson } from './pyjson';
-import { UNDO_HOLDING, type SiFolder } from './folder';
+import { UNDO_HOLDING, isAppFile, type SiFolder } from './folder';
 import { newId, safeFilename, slugify } from './ids';
 import { parseMarkup } from './markup';
 import { CAPTION_KEY, captionFromLine, isCaptionTableId, liftCaptions, storedCaption } from './object-captions';
@@ -254,10 +254,20 @@ export class SiProject {
   references: Json[] = [];
   /** Problems found reading the project, said once when it opens. */
   warnings: string[] = [];
+  /** Warnings attached when the project was opened (such as files renamed on unpack) that stay across reload(). */
+  private stickyWarnings: string[] = [];
+
+  /** Record a warning that stays across reload() (such as files renamed when a project file was unpacked). */
+  addOpenWarning(warning: string): void {
+    if (!this.stickyWarnings.includes(warning)) this.stickyWarnings.push(warning);
+    if (!this.warnings.includes(warning)) this.warnings.push(warning);
+  }
   /** Chemweave's additions to the flags (flag-threads.ts): replies, resolved flags, flags on section headings. */
   flagFile: FlagFile = emptyFlagFile();
   /** chemweave-flags.json is there but can't be read: shown empty and never written over. */
   flagFileUnread = false;
+  /** Compound text files that are there but could not be read: shown empty and never written over. */
+  unreadTexts = new Set<string>();
   /**
    * Pages of PDFs that could not be drawn, found when they were last drawn (Compile or the Live
    * Preview, which print a box in their place): a compound's attached PDFs (spectra, other
@@ -284,6 +294,10 @@ export class SiProject {
   private programVersion: string;
   /** Pages and sections sent to the Trash: a late save of one (a lookup that finishes afterwards) must not make its folder again. */
   private gone = new WeakSet<object>();
+  /** Made read-only by stopSaving while open: its changes so far are still its own, to be saved or kept (not one opened read-only). */
+  stoppedSaving = false;
+  /** Pages, sections and scheme pages from before the project was read again (reloadNow): never saved. */
+  private replaced = new WeakSet<object>();
   /** Goes up each time the project is read again: its sections, pages and compounds are new objects from then on (the ones from before must not be saved). */
   revision = 0;
   /** Why the project became read-only while open (the lock was taken over, or the folder moved); '' otherwise. */
@@ -393,6 +407,12 @@ export class SiProject {
     const fresh = new SiProject(this.folder, this.programVersion);
     fresh.readOnly = this.readOnly;
     await fresh.read();
+    // (what was in memory is replaced: a change still holding one of its old pages, sections or scheme pages
+    // is refused, never saved over what was read, checkThere)
+    for (const x of [...this.sections, ...[...this.anchored.values()].flat()]) {
+      this.replaced.add(x);
+      for (const i of x.items) { this.replaced.add(i); if (i.kind === 'scheme') for (const c of i.children) this.replaced.add(c); }
+    }
     this.settings = fresh.settings;
     this.top = fresh.top;
     this.anchored = fresh.anchored;
@@ -401,7 +421,8 @@ export class SiProject {
     this.flagFile = fresh.flagFile;
     this.flagsChanged();
     this.flagFileUnread = fresh.flagFileUnread;
-    this.warnings = fresh.warnings;
+    this.unreadTexts = fresh.unreadTexts;
+    this.warnings = [...fresh.warnings, ...this.stickyWarnings.filter((w) => !fresh.warnings.includes(w))];
     this.savedFormat = fresh.savedFormat;
     this.savedBy = fresh.savedBy;
     // (never writable again here: the lock may have been found lost while the folder was read)
@@ -410,6 +431,21 @@ export class SiProject {
     this.present = fresh.present;
     this.skipped = fresh.skipped;
     this.savedTree = fresh.savedTree;
+    // (and again once the new compounds are in: a change started while the folder was being read saw the
+    // first count with the old compounds still there, and is refused too, never saved over the new ones)
+    this.revision++;
+  }
+
+  /**
+   * What is in memory may no longer match the files, and couldn't be read again (`why` says so): nothing
+   * more is saved, as when the lock is lost, so a later save can't write it.
+   */
+  stopSaving(why: string): void {
+    if (this.readOnly) return;
+    this.readOnly = true;
+    this.stoppedSaving = true;
+    this.lostWhy = why;
+    this.onReadOnly?.(why);
   }
 
   private async read(): Promise<void> {
@@ -437,6 +473,7 @@ export class SiProject {
     this.warnings = [];
     this.skipped = new Map();
     this.texts = new Map();
+    this.unreadTexts = new Set();
     this.present = new Set();
     const files = await this.folder.list(SECTIONS_DIR, ['json', 'txt', 'mol']);
     for (const f of files) this.present.add(f);
@@ -467,8 +504,16 @@ export class SiProject {
       const at = f.lastIndexOf(`/${COMPOUNDS_DIR}/`);
       return at >= 0 && f.slice(at + COMPOUNDS_DIR.length + 2).split('/').length === 2;
     };
-    const textFiles = files.filter((f) => f.endsWith('.txt') && inCompound(f));
-    await Promise.all(textFiles.map(async (f) => this.texts.set(f, (await this.folder.readText(f)) ?? '')));
+    // (any case: an unreadable procedure.TXT is guarded as procedure.txt is, on a disk that doesn't tell them apart)
+    const textFiles = files.filter((f) => f.toLowerCase().endsWith('.txt') && inCompound(f));
+    const readTexts = await Promise.all(textFiles.map(async (f): Promise<{ ok: true; f: string; text: string } | { ok: false; f: string; why: string }> => {
+      try { return { ok: true, f, text: (await this.folder.readText(f)) ?? '' }; }
+      catch (e) { return { ok: false, f, why: e instanceof Error ? e.message : String(e) }; }
+    }));
+    for (const r of readTexts) {
+      if (r.ok) this.texts.set(r.f, r.text);
+      else { this.unreadTexts.add(r.f.toLowerCase()); this.warnings.push(`${r.f} could not be read (${r.why}), so it is shown empty and will not be overwritten.`); }
+    }
     this.settings = settings;
     this.top = top;
     this.savedTree = cloneJson(tree as unknown[]);
@@ -635,6 +680,7 @@ export class SiProject {
   /** A page or section in the Trash is not saved again (its folder would be made again, with only that file in it). */
   private checkThere(x: object, name: string): void {
     if (this.gone.has(x)) throw new SiProjectError(`“${name}” is in the project’s Trash, so the change to it was not saved. Restore it from the Trash (Project ▸ Trash) to change it.`);
+    if (this.replaced.has(x)) throw new SiProjectError(`The project was read again from its files (Undo, or a change from outside) after this change to “${name}” was started, so it was not saved. Make the change again.`);
   }
 
   /**
@@ -1049,6 +1095,8 @@ export class SiProject {
   }
   async writeSectionText(s: SiSection, text: string): Promise<void> {
     this.checkWritable();
+    // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
+    this.checkThere(s, s.name);
     await this.folder.writeText(join(s.folder, TEXT_CONTENT_FILE), text);
   }
 
@@ -1249,6 +1297,7 @@ export class SiProject {
    */
   async removeEditedCopy(owner: SiSection | 'general', id: string, copy: string, original: string): Promise<void> {
     this.checkWritable();
+    if (owner !== 'general') this.checkThere(owner, owner.name);
     if (!copy || copy === original || !copy.startsWith('images/') || copy.includes('..')) return;
     // (General Information's figures unread: another figure may show the copy, so it stays)
     if (owner === 'general' && !(await this.frontFiguresReadable())) return;
@@ -1458,6 +1507,8 @@ export class SiProject {
    */
   async deleteTextObject(s: SiSection, kind: 'figure' | 'table', id: string): Promise<void> {
     this.checkWritable();
+    // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
+    this.checkThere(s, s.name);
     const text = await this.readSectionText(s);
     const lines = text.split('\n');
     const mark = `!${kind}{${id}}`;
@@ -1509,6 +1560,8 @@ export class SiProject {
    */
   async attachSectionFile(s: SiSection, name: string, bytes: Uint8Array): Promise<string> {
     this.checkWritable();
+    // (before a file is written or moved: a section in the Trash, or from before the project was read again, is left)
+    this.checkThere(s, s.name);
     const old = str(s.data.file);
     const passing = join(s.folder, `.incoming-${newId('t').slice(2)}`);
     await this.folder.writeBytes(passing, bytes);
@@ -1530,7 +1583,7 @@ export class SiProject {
       // (the old file comes back from the Trash, so the section still has the file it names)
       if (entry) {
         const back = await this.folder.move(join(entry, nameOf(old)), join(s.folder, old)).then(() => true, () => false);
-        if (back) await this.folder.removeTrash(entry).catch(() => {});
+        if (back) await this.dropEntry(entry);
       }
       await this.setAside(passing).catch(() => {});
       throw e;
@@ -1571,8 +1624,8 @@ export class SiProject {
   /** A Trash entry that was begun and holds nothing but its description (the deletion failed) goes again. */
   private async dropEntry(entry: string): Promise<void> {
     try {
-      const inside = await this.folder.entries(entry);
-      if (inside.every((e) => e.name === 'entry.json')) await this.folder.removeTrash(entry);
+      const inside = await this.folder.entries(entry, { hidden: true });
+      if (inside.every((e) => e.name === 'entry.json' || isAppFile(e.name))) await this.folder.removeTrash(entry);
     } catch { /* (it shows in the Trash as a deletion that did not finish) */ }
   }
 
@@ -1986,6 +2039,8 @@ export class SiProject {
     this.checkWritable();
     this.checkThere(c, compoundName(c) || 'This compound');
     const path = this.textPath(c, key);
+    // (kept in lower case: a disk that ignores case may list Procedure.txt for procedure.txt)
+    if (this.unreadTexts.has(path.toLowerCase())) throw new SiProjectError(`${path} in the project folder cannot be read (it may be locked or partially synced), so it was not overwritten. Close whatever has it open or repair it, then reload the project (Project ▸ Reload Project) and try again.`);
     if (!text && !this.present.has(path)) return;
     await this.folder.writeText(path, text);
     this.texts.set(path, text);
@@ -2035,6 +2090,8 @@ export class SiProject {
    */
   async removeAttachment(c: SiCompound, def: FieldDef, file: string): Promise<void> {
     this.checkWritable();
+    // (before the file is moved: a compound in the Trash, or from before the project was read again, keeps it)
+    this.checkThere(c, compoundName(c) || 'This compound');
     const items = valuesOf(c)[def.key];
     if (!Array.isArray(items)) return;
     const item = (items as Json[]).find((i) => isObj(i) && i.file === file);
@@ -2086,6 +2143,7 @@ export class SiProject {
   /** Move a stored file or folder to the Trash and take it off the list. */
   async removePrivateItem(c: SiCompound, name: string): Promise<void> {
     this.checkWritable();
+    this.checkThere(c, compoundName(c) || 'This compound');
     const items = valuesOf(c).private_files;
     if (!Array.isArray(items)) return;
     // (a plain name only: a hand-edited "../structure.mol" never leaves private/)
@@ -2120,6 +2178,7 @@ export class SiProject {
   /** Move a report file (or folder) to the Trash and take it off the list; `then` may fill or clear Found, in the same save. */
   async removeHrmsReport(c: SiCompound, name: string, then?: () => Promise<void>): Promise<void> {
     this.checkWritable();
+    this.checkThere(c, compoundName(c) || 'This compound');
     const value = this.hrmsValue(c);
     const items = Array.isArray(value.reports) ? (value.reports as Json[]) : [];
     const item = items.find((i) => isObj(i) && i.file === name && /^[^/\\]+$/.test(name) && !/^\.\.?$/.test(name));
@@ -2311,6 +2370,9 @@ export class SiProject {
     };
     re(this.texts);
     re(this.present);
+    // (an unreadable text file moved with its compound stays never written over; kept in lower case)
+    const lf = from.toLowerCase() + '/';
+    for (const k of [...this.unreadTexts]) if (k.startsWith(lf)) { this.unreadTexts.delete(k); this.unreadTexts.add((to + k.slice(lf.length - 1)).toLowerCase()); }
   }
 
   /**
@@ -2435,7 +2497,7 @@ export class SiProject {
     for (const t of await otherTexts(this)) {
       const name = t.kind === 'front' && t.owner === 'cover' ? 'the cover page'
         : (t.kind === 'front' || t.kind === 'table') && t.owner === 'general' ? textBlockName(this.settings)
-          : t.kind === 'section' || t.kind === 'table' ? this.sections.find((s) => s.id === t.owner)?.name ?? t.where
+          : t.kind === 'section' || t.kind === 'table' ? (this.sections.find((s) => s.id === t.owner) ?? [...this.anchored.values()].flat().find((s) => s.id === t.owner))?.name ?? t.where
             : t.kind === 'gp' || t.kind === 'gp_sentence' ? str(this.generalProcedure(t.owner)?.gp.name) || 'a general procedure'
               : t.where;
       for (const r of new Set(ids(t.text))) { const u = at(r); if (!u.texts.includes(name)) u.texts.push(name); }

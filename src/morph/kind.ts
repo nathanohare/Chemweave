@@ -3,8 +3,8 @@
 // group it stands for. Such a label is stored as one atom (often a carbon), so by element alone a
 // phenyl would pair with a Boc group or with any carbon of the skeleton, and an ¹⁸O with a plain O.
 
-import { ELEMENT_WITH_H, type Atom } from '../model';
-import { tokenize, atomLabelGraph, labelGraphWithMass, isGenericLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
+import { ELEMENT_WITH_H, isMetalAtom, type Atom, type Doc } from '../model';
+import { tokenize, atomLabelGraph, labelGraphWithMass, isGenericLabel, isCarbonylLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 
 /** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
@@ -39,6 +39,13 @@ export interface AtomKind {
   skeleton?: string;
   /** For a group label: what the atom its bonds meet is bonded to inside the group ("8", "8" for CO2Me's carbon), to tell which drawn atom it is. */
   around?: string[];
+  /**
+   * For a group label: the group as far as its first atoms other than carbon, without what is bonded
+   * to them beyond (the same for CO2H, CO2Me and CO2Et, and for CH2OH and CH2OAc), and whether that
+   * is the whole group (bare: CO2H, CH2OH), for pairing an acid or alcohol with its ester or ether.
+   */
+  core?: string;
+  bare?: boolean;
 }
 
 /**
@@ -62,19 +69,30 @@ const KINDS = new Map<string, AtomKind>();
  * label is read for that many bonds, as Expand Label reads it (CO with two bonds is a C=O, with
  * three a C–OH).
  */
-export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1): AtomKind {
+export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1, toMetal = false): AtomKind {
+  // (a carbonyl ligand on a metal, written OC when it sits left of the metal, is bonded through its
+  // carbon, as CO is: M–C≡O, never a methoxy)
+  // (with a mass written before it, 13CO on its carbon, 18OC on its oxygen)
+  const text = a.label?.trim() ?? '';
+  const pre = MASS.exec(text);
+  const carbonyl = toMetal && !a.group && !!text && isCarbonylLabel(pre ? text.slice(pre[1].length) : text);
+  const oMass = carbonyl && pre && text.slice(pre[1].length) === 'OC' ? massOf(pre[1]) : 0;
   // (with the nicknames' version: a label read by a nickname is read again once the nicknames change)
-  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}|${degree}`;
+  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}|${degree}|${carbonyl ? 'M' : ''}`;
   let k = KINDS.get(id);
   if (!k) {
-    k = kindNow(a, degree);
+    k = kindNow(carbonyl ? { ...a, label: pre && !oMass ? text : 'CO' } : a, degree, oMass);
     if (KINDS.size > 2000) KINDS.clear();
     KINDS.set(id, k);
   }
   return k;
 }
 
-function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree: number): AtomKind {
+/** A mass written before a label (13 or ¹³) as a number. */
+const massOf = (m: string) => Number([...m].map((c) => (SUPERSCRIPT.includes(c) ? String(SUPERSCRIPT.indexOf(c)) : c)).join(''));
+
+/** `oMass`: a CO label's oxygen is of this mass (a carbonyl ligand written 18OC on a metal). */
+function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree: number, oMass = 0): AtomKind {
   let iso = a.isotope || 0;
   // (counts written as subscripts, SiMe₃, read as SiMe3)
   const orig = a.label?.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
@@ -90,7 +108,8 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, 
     label = label.slice(mass[1].length);
   }
   // (a contracted label stands for the group it keeps, not for what its name means now)
-  const g = atomLabelGraph({ label, group: a.group }, degree);
+  const read = atomLabelGraph({ label, group: a.group }, degree);
+  const g = oMass && read ? { ...read, atoms: read.atoms.map((x) => (x.z === 8 ? { ...x, iso: oMass } : x)) } : read;
   const at = g?.atoms[0];
   // (the mass goes with the element written right after it: in ¹⁸O2N the bonds meet the nitrogen, and the ¹⁸O are its oxygens)
   const massZ = mass ? elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') : undefined;
@@ -141,7 +160,21 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, 
     const edges = g.bonds.filter((b) => keep[b.a] && keep[b.b]).map((b) => [b.a, b.b, b.order] as [number, number, number]);
     const skeleton = rootedKey(nodes, edges, keep, false);
     const around = nbs[0].map((i) => nodes[i]).sort();
-    return { key: `group:${rootedKey(nodes, edges, keep, true)}`, attach, written, ring, inner, skeleton, around, ...(written && hetero ? { main: attach } : {}) };
+    // (the group up to its first atoms other than carbon, reached through carbon from the atom its
+    // bonds meet, without what hangs on them: CO2H, CO2Me and CO2Et all C(=O)O, CH2OH and CH2OAc C–O)
+    const near = new Set([0]);
+    const todo = [0];
+    while (todo.length) {
+      const u = todo.pop()!;
+      if (u !== 0 && (g.atoms[u].dummy || g.atoms[u].z !== 6)) continue;
+      for (const v of nbs[u]) if (!near.has(v)) { near.add(v); todo.push(v); }
+    }
+    // (with a deuterium on one of those atoms: CO2D is as bare as CO2H)
+    const onNear = (i: number) => g.bonds.some((b) => (b.a === i && near.has(b.b)) || (b.b === i && near.has(b.a)));
+    const nearKeep = keep.map((k, i) => k && (near.has(i) || (!heavy(i) && onNear(i))));
+    const core = rootedKey(nodes, edges, nearKeep, true);
+    const bare = keep.every((k, i) => !k || nearKeep[i]);
+    return { key: `group:${rootedKey(nodes, edges, keep, true)}`, attach, written, ring, inner, skeleton, around, core, bare, ...(written && hetero ? { main: attach } : {}) };
   }
   if (!g) {
     // a label that can't be read as a formula: an element only when it is that element with its
@@ -151,6 +184,15 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, 
     if (z !== undefined) return { key: elKey(z, iso || (el === 'D' ? 2 : el === 'T' ? 3 : 0)) };
   }
   return unread();
+}
+
+/** What an atom of a drawing is, for pairing (see kindOf): read for its bonds there, and a CO or OC label on a metal as carbon monoxide. */
+export function kindIn(doc: Doc, a: Atom): AtomKind {
+  const toMetal = !!a.label && (doc.adj.get(a.id) ?? []).some((bid) => {
+    const b = doc.bonds.get(bid);
+    return !!b && isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
+  });
+  return kindOf(a, doc.degree(a.id), toMetal);
 }
 
 /** The pairing key alone (see AtomKind.key). */

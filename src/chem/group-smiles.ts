@@ -4,7 +4,7 @@
 import { outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
-import { atomLabelGraph, kekulize, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
 
@@ -17,6 +17,16 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   const index = new Map<number, number>();
   const orderOf = (b: Bond) => b.order === 4 || (b.order === 1.5 && !aromaticBondInRing(doc, b.id)) ? 1 : b.order;
   const order = [start, ...[...ids].filter((id) => id !== start)];
+  // Labels inside the group read from their text: a bond that meets another of a label's
+  // characters (ChemDraw's BeginAttach and EndAttach) joins that atom, as the molfile writer joins
+  // it (F–CH2CH2–Cl has F and Cl on different carbons); otherwise the label's first atom.
+  const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
+  const endOf = (id: number, b: Bond): number => {
+    const L = labelAt.get(id);
+    const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i) : null;
+    return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
+  };
   for (const id of order) {
     const a = doc.atoms.get(id);
     if (!a || a.attach) return null;
@@ -30,6 +40,22 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       const lg = atomLabelGraph(a, inner);
       if (!lg) return null;
       const base = g.atoms.length;
+      // (also one with its group kept from the file, where that group is the label read as written)
+      // (the same test the molfile writer makes, hydrogens included, so both join a bond at one atom)
+      const asWritten = readAsWritten(labelGraph(a.label, inner), lg);
+      if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
+      // (the group joins the rest at its first atom: a start label whose bond to the rest meets
+      // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
+      // dative join too, the N of CH2NH2 on a metal, which would move the donor to the carbon)
+      if (id === start && labelAt.has(id)) {
+        for (const bid of doc.adj.get(id) ?? []) {
+          const b = doc.bonds.get(bid)!;
+          if (ids.has(b.a1 === id ? b.a2 : b.a1)) continue;
+          const at = b.a1 === id ? b.beginAttach : b.endAttach;
+          const k = at ? labelAtomAt(a.label, inner, at) : null;
+          if (k !== null && k !== 0) return null;
+        }
+      }
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
@@ -60,7 +86,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   }
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2) || outsideValence(b)) continue;
-    g.bonds.push({ a: index.get(b.a1)!, b: index.get(b.a2)!, order: orderOf(b) });
+    g.bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: orderOf(b) });
   }
   return g;
 }
@@ -342,4 +368,30 @@ export function groupStereoLoss(doc: Doc, ids: Iterable<number>): string | null 
     }
   }
   return null;
+}
+
+/** A graph's SMILES, molecules joined by dots (graphSmiles writes only the molecule of atom 0), atom 0's first. */
+export function graphSmilesOf(g: MiniGraph): string {
+  const comp = g.atoms.map(() => -1);
+  let n = 0;
+  for (let i = 0; i < g.atoms.length; i++) {
+    if (comp[i] >= 0) continue;
+    const stack = [i];
+    comp[i] = n;
+    while (stack.length) {
+      const x = stack.pop()!;
+      for (const b of g.bonds) {
+        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
+        if (y >= 0 && comp[y] < 0) { comp[y] = n; stack.push(y); }
+      }
+    }
+    n++;
+  }
+  const out: string[] = [];
+  for (let k = 0; k < n; k++) {
+    const ids = comp.map((c, i) => (c === k ? i : -1)).filter((i) => i >= 0);
+    const at = new Map(ids.map((old, i) => [old, i]));
+    out.push(graphSmiles({ atoms: ids.map((i) => g.atoms[i]), bonds: g.bonds.filter((b) => at.has(b.a)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) }));
+  }
+  return out.join('.');
 }

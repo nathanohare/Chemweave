@@ -37,11 +37,12 @@ struct Walk<'a> {
     out: Vec<serde_json::Value>,
     /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
     complete: bool,
+    skip_devices: bool,
 }
 
 impl<'a> Walk<'a> {
     fn new(extensions: &'a [String], sub: bool) -> Self {
-        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), complete: true }
+        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), complete: true, skip_devices: cfg!(windows) }
     }
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
@@ -64,7 +65,7 @@ impl<'a> Walk<'a> {
                 return false;
             }
             let name = e.file_name().to_string_lossy().into_owned();
-            if skipped(&name) {
+            if skipped(&name) || (self.skip_devices && crate::windows_device_path(&name)) {
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
@@ -125,7 +126,68 @@ pub fn list_folder(path: String, extensions: Vec<String>, sub: bool) -> Result<s
 /// Make a folder (and those it sits in) if it isn't there.
 #[tauri::command]
 pub fn make_folder(path: String) -> Result<(), String> {
+    not_through_project_link(Path::new(&path))?;
     std::fs::create_dir_all(&path).map_err(|e| format!("Could not make the folder {path}: {e}"))
+}
+
+/// Whether `path`, below an SI project's folder `root`, goes through a link anywhere below the root,
+/// its last part included (a Windows junction counts: the standard library reads one as a link). A
+/// ".." below the root counts too. A path not under the root is not looked at. (coordinators #808)
+pub(crate) fn through_link(root: &Path, path: &Path) -> bool {
+    let Ok(rest) = path.strip_prefix(root) else { return false };
+    let mut at = root.to_path_buf();
+    for c in rest.components() {
+        match c {
+            std::path::Component::Normal(n) => at.push(n),
+            std::path::Component::ParentDir => return true,
+            _ => continue,
+        }
+        if std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
+/// An error when `path` goes through an SI project's trash or build folder and, once links (and
+/// junctions) are followed, leaves the project: what the app writes there (a trash entry, a built
+/// document) would land outside it. A link anywhere on the way counts (the trash folder itself, or
+/// an entry in it), as for si_move. Other paths are fine. (coordinators #808, from #585)
+pub(crate) fn not_through_project_link(path: &Path) -> Result<(), String> {
+    // (read with "." taken out, and ".." stepping back, as the system will, except after a trash or
+    // build folder: the system follows a linked one before it steps back, so trash/../x through a
+    // link lands beside the link's target, not in the project. The app's own paths never hold one.)
+    // (only a project's: a trash or build folder beside a project.json)
+    let projects = |p: &Path| p.ancestors().any(|d| d.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(['.', ' '])).is_some_and(|n| n.eq_ignore_ascii_case("trash") || n.eq_ignore_ascii_case("build")) && d.parent().is_some_and(|r| r.join("project.json").is_file()));
+    let mut norm = PathBuf::new();
+    for c in path.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if projects(&norm) {
+                    return Err(format!("The path {} steps back (\"..\") out of a trash or build folder, which the app doesn't write through.", path.display()));
+                }
+                norm.pop();
+            }
+            c => norm.push(c),
+        }
+    }
+    for dir in norm.ancestors().skip(1) {
+        // (Windows reads "trash." and "trash " as trash)
+        let Some(name) = dir.file_name().and_then(|n| n.to_str()).map(|n| n.trim_end_matches(['.', ' '])) else { continue };
+        if !name.eq_ignore_ascii_case("trash") && !name.eq_ignore_ascii_case("build") {
+            continue;
+        }
+        let Some(root) = dir.parent() else { continue };
+        if !root.join("project.json").is_file() {
+            continue;
+        }
+        if !really_inside(root, &norm) {
+            return Err(format!("The project's {name} folder ({}) leads through a link to a place outside the project, so nothing is written there.", dir.display()));
+        }
+        return Ok(());
+    }
+    Ok(())
 }
 
 /// Another program (OneDrive, an antivirus, an indexer) may hold a file for a moment; on Windows
@@ -243,7 +305,41 @@ fn move_in_project(from: String, to: String, root: Option<String>) -> Result<(),
     if let Some(parent) = t.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("Could not make the folder {}: {e}", parent.display()))?;
     }
-    rename_retrying(&f, &t).map_err(|e| format!("Could not move {from}: {e}"))
+    rename_retrying(&f, &t).map_err(|e| format!("Could not move {from}: {e}"))?;
+    // (the move is done: a list that can't be updated must not make it look failed, as the page and
+    // its Undo would then take a moved file as still where it was)
+    if let Err(e) = crate::si_file::move_kept_hidden(project, &f, &t) {
+        eprintln!("SI project: the kept hidden files list was not updated after moving {from}: {e}");
+    }
+    Ok(())
+}
+
+/// SI projects: record a copied kept hidden file in the working copy's `.~hidden-kept` list
+/// (mirroring `si_move`'s update) when `from` and `to` are both inside one SI project folder.
+#[tauri::command]
+pub fn si_copy_kept_hidden(app: tauri::AppHandle, from: String, to: String, root: Option<String>) -> Result<(), String> {
+    crate::ai::guard_key_file(&app, &from)?;
+    crate::ai::guard_key_file(&app, &to)?;
+    copy_kept_hidden_in_project(from, to, root)
+}
+
+/// `si_copy_kept_hidden` once the keys file is ruled out.
+fn copy_kept_hidden_in_project(from: String, to: String, root: Option<String>) -> Result<(), String> {
+    if crate::ai::is_key_file_name(&from) || crate::ai::is_key_file_name(&to) {
+        return Err("That file holds the AI keys and is kept by the app itself.".to_string());
+    }
+    if ends_in_separator(&from) || ends_in_separator(&to) {
+        return Ok(());
+    }
+    let (f, t) = (PathBuf::from(&from), PathBuf::from(&to));
+    let Some(project) = project_of_move(&f, &t, root.as_deref().map(Path::new)) else {
+        return Err(format!("{from} and {to} are not both inside one SI project's folder."));
+    };
+    let inside = |x: &Path| x.parent().is_some_and(|d| really_inside(project, d));
+    if !inside(&f) || !inside(&t) {
+        return Err(format!("{from} or {to} is outside the SI project's folder."));
+    }
+    crate::si_file::copy_kept_hidden(project, &f, &t)
 }
 
 /// SI projects: take away the project's ".lock" (who has it open) when it is closed. Only a
@@ -268,13 +364,22 @@ pub fn si_remove_lock(path: String) -> Result<(), String> {
 /// read to know whether it changed or is too large.
 #[tauri::command]
 pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
-    let dir = PathBuf::from(&path);
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("Could not read the folder {path}: {e}"))?;
+    si_list_dir_entries(Path::new(&path), cfg!(windows))
+}
+
+fn si_list_dir_entries(dir: &Path, skip_devices: bool) -> Result<serde_json::Value, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("Could not read the folder {}: {e}", dir.display()))?;
     let mut out = Vec::new();
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        let folder = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        if skip_devices && crate::windows_device_path(&name) {
+            continue;
+        }
+        // (a link to a folder is a folder, said to be a link: the project's own copies don't follow it;
+        // coordinators #808, from #585)
+        let link = e.file_type().map(|t| t.is_symlink()).unwrap_or(false);
         let meta = std::fs::metadata(e.path()).ok();
+        let folder = e.file_type().map(|t| t.is_dir()).unwrap_or(false) || (link && meta.as_ref().is_some_and(|m| m.is_dir()));
         let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
         let modified = meta
             .as_ref()
@@ -282,7 +387,15 @@ pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
-        out.push(serde_json::json!({ "name": name, "folder": folder, "size": size, "modified": modified }));
+        let mut entry = serde_json::json!({ "name": name, "folder": folder, "size": size, "modified": modified });
+        if link {
+            entry["link"] = serde_json::Value::Bool(true);
+        }
+        // (a portable copy's data folder, which a snapshot leaves out as packing does; coordinators #808)
+        if folder && (crate::portable::looks_like_data_folder(&e.path()) || crate::portable::get().is_some_and(|p| p.folder.canonicalize().is_ok_and(|d| e.path().canonicalize().is_ok_and(|x| x == d)))) {
+            entry["appData"] = serde_json::Value::Bool(true);
+        }
+        out.push(entry);
     }
     Ok(serde_json::Value::Array(out))
 }
@@ -347,7 +460,12 @@ pub fn si_remove_trash(path: String) -> Result<(), String> {
         return Err(format!("not an SI project's Trash: {path}"));
     }
     match std::fs::remove_dir_all(&p) {
-        Ok(()) => Ok(()),
+        Ok(()) => {
+            if let Some(project) = p.ancestors().skip(1).find(|d| d.join("project.json").is_file()) {
+                crate::si_file::remove_kept_hidden(project, &p);
+            }
+            Ok(())
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("Could not delete {path}: {e}")),
     }
@@ -479,6 +597,53 @@ mod tests {
         std::fs::remove_dir_all(&outside).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn nothing_is_written_through_a_project_trash_linked_outside() {
+        // (coordinators #808, from #585)
+        let base = std::env::temp_dir().join(format!("ci-si-link-{}", std::process::id()));
+        let root = base.join("project");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(root.join("project.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("trash")).unwrap();
+        std::fs::create_dir_all(root.join("sections")).unwrap();
+        std::os::unix::fs::symlink(root.join("sections"), root.join("build")).unwrap();
+        assert!(not_through_project_link(&root.join("trash").join("e1").join("entry.json")).is_err());
+        assert!(make_folder(root.join("trash").join("e1").to_string_lossy().into_owned()).is_err());
+        assert!(!outside.join("e1").exists());
+        assert!(not_through_project_link(&root.join("build").join("..").join("trash").join("x")).is_err());
+        // ".." after a linked trash or build folder: the system follows the link first (coordinators #808)
+        assert!(not_through_project_link(&root.join("trash").join("..").join("x")).is_err());
+        assert!(not_through_project_link(&root.join("sections").join("..").join("x")).is_ok());
+        // (a folder named trash outside any project is no project's)
+        assert!(not_through_project_link(&outside.join("trash").join("..").join("x")).is_ok());
+        // an entry inside a real trash folder linked outside
+        std::fs::remove_file(root.join("trash")).unwrap();
+        std::fs::create_dir_all(root.join("trash")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("trash").join("e2")).unwrap();
+        assert!(not_through_project_link(&root.join("trash").join("e2").join("entry.json")).is_err());
+        assert!(make_folder(root.join("trash").join("e2").join("sub").to_string_lossy().into_owned()).is_err());
+        assert!(not_through_project_link(&root.join("trash").join("e3").join("entry.json")).is_ok());
+        // a link that stays inside the project, a plain folder, and a folder of that name elsewhere are fine
+        assert!(not_through_project_link(&root.join("build").join("x.docx")).is_ok());
+        assert!(not_through_project_link(&outside.join("trash").join("x")).is_ok());
+        assert!(not_through_project_link(&root.join("sections").join("a.txt")).is_ok());
+        // reads: through a linked folder, a linked file, or "..", below the project folder only
+        std::fs::write(outside.join("notes.txt"), "x").unwrap();
+        std::fs::create_dir_all(root.join("editor")).unwrap();
+        std::fs::write(root.join("editor").join("own.cdxml"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("away")).unwrap();
+        std::os::unix::fs::symlink(outside.join("notes.txt"), root.join("editor").join("leaf.txt")).unwrap();
+        assert!(through_link(&root, &root.join("away").join("notes.txt")));
+        assert!(through_link(&root, &root.join("editor").join("leaf.txt")));
+        assert!(through_link(&root, &root.join("editor").join("..").join("away")));
+        assert!(!through_link(&root, &root.join("editor").join("own.cdxml")));
+        assert!(!through_link(&root, &outside.join("notes.txt")));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
     #[test]
     fn only_a_projects_trash_is_removed() {
         let root = std::env::temp_dir().join(format!("ci-si-trash-{}", std::process::id()));
@@ -567,5 +732,29 @@ mod tests {
         si_remove_trash(s(&root.join("trash").join("t2"))).unwrap();
         assert!(outside.join("keep").join("data.txt").exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_windows_device_names_when_listing() {
+        let root = std::env::temp_dir().join(format!("ci-list-dev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("NUL")).unwrap();
+        std::fs::write(root.join("a.txt"), "ok").unwrap();
+        std::fs::write(root.join("aux.txt"), "dev").unwrap();
+        std::fs::write(root.join("CON"), "dev").unwrap();
+        std::fs::write(root.join("NUL").join("b.txt"), "in-dev").unwrap();
+        let filtered = si_list_dir_entries(&root, true).unwrap();
+        let names: Vec<&str> = filtered.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["a.txt"]);
+        let all = si_list_dir_entries(&root, false).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 4);
+        let exts = vec!["txt".to_string()];
+        let mut w = Walk::new(&exts, true);
+        w.skip_devices = true;
+        w.run(&root, 0);
+        let walked: Vec<String> = w.out.iter().map(|f| Path::new(f["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(walked, vec!["a.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

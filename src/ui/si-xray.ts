@@ -158,7 +158,7 @@ export class SiXrayPage {
       auto.checked = !typed;
       capBox.replaceChildren();
       if (!typed) { capBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(autoText()))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The figure caption');
       this.boxes.push(box);
       capBox.append(box.el);
     };
@@ -215,7 +215,7 @@ export class SiXrayPage {
       tcapAuto.checked = !typed;
       tcapBox.replaceChildren();
       if (!typed) { tcapBox.append(el('p', 'si-xray-caption muted', this.mentionsShown(tAutoText))); return; }
-      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, changed: (v) => void this.save({ table_caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
+      const box = new SiRichBox(typed, { label: this.host.label, mentionable: this.host.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.save({ table_caption: v.trim() || undefined }).then((ok) => { if (!ok) box.unsaved(); }) }, false, 'The table caption');
       this.boxes.push(box);
       tcapBox.append(box.el);
     };

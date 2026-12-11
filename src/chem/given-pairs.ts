@@ -5,6 +5,7 @@
 import { hasImplicitH, implicitHydrogens, isMetal, lowestValence } from './elements';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { ALKENE_LIGANDS, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
@@ -13,6 +14,8 @@ import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGr
  * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
  * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
  * P(OMe)3 or dppf, the S of SMe2).
+ * `chelates: 'element'`: in a file, each other atom of the giving atom's element in a listed ligand
+ * gets one (as files were written before PR #1146: every N of pyrazine, both P but not the N of a PNP).
  * `chelates: false`: in a file, a chelating ligand's other donor atoms get no coordination bond (as
  * files written before they did).
  * `ext`: the bond orders the label makes to the structure, all at its first atom (a C(O)Fe
@@ -21,7 +24,7 @@ import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGr
 /** Elements whose atom at its lowest valence keeps a lone pair (groups 15 to 17). */
 const LONE_PAIR = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean } = {}): MiniGraph | null {
+export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; ext?: number; chelates?: boolean | 'element'; sideOn?: boolean } = {}): MiniGraph | null {
   // (most labels have no metal: nothing to give, and no Kekulé pass to pay for)
   if (!g.atoms.some((a) => isMetal(a.z) && !a.dummy)) return null;
   const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
@@ -96,29 +99,57 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   if (opts.files) {
     d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
-    // label joins it once: the file gets a coordination bond from its other donor atom too (no
-    // hydrogens change: a lone pair given takes none); review of PR #1083
-    // (any listed ligand with two or more atoms of the giving atom's element: en, dppe, bpy, dme,
-    // Xantphos's two P, dtbbpy; the element as in the free molecule, from the ligand's SMILES)
-    const chelates = new Set(names.filter((n) => { const z = new Map<number, number>(); for (const a of parseSmiles(NICKNAMES[n]).atoms) if (LONE_PAIR.has(a.z)) z.set(a.z, (z.get(a.z) ?? 0) + 1); return [...z.values()].some((k) => k > 1); }).map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
-    if (chelates.size && opts.chelates !== false) {
+    // label joins it once: the file gets a coordination bond from its other donor atoms too (no
+    // hydrogens change: a lone pair given takes none); review of PR #1083. Which atoms, as the
+    // ligand's own drawing on a metal bonds it (ligand-bonding.ts: both P of dppe, the P and N of
+    // PHOX, one N of pyrazine), so a text box, a label's file and Expand Label agree; for a listed
+    // name with no drawing, as before, the other atoms of the giving atom's element (review of #1146)
+    const byFormula = new Map(names.map((n) => [groupFormula(parseSmiles(NICKNAMES[n]), 0), n]));
+    // (an alkene ligand with no drawing of its own, dba, is bonded side-on by its C=C, not by the
+    // atom the label joins, its carbonyl O: the file gets no coordination bond from it, as a text box
+    // draws it free beside the metal (species.ts); `sideOn: false`, as files were written before. A
+    // cod or nbd keeps the bond from one carbon a file has always had: review of PR #1083)
+    const isSideOn = (n: string) => ALKENE_LIGANDS.has(n);
+    if (opts.sideOn !== false && names.some(isSideOn)) {
+      const sideOn = new Set([...given].filter((i) => { const n = byFormula.get(groupFormula(ligandGraph(i), 0)); return !!n && isSideOn(n); }));
+      if (sideOn.size) d.bonds = d.bonds.filter((b) => b.order !== 9 || !sideOn.has(b.a));
+      for (const i of sideOn) given.delete(i);
+    }
+    if (byFormula.size && opts.chelates !== false) {
+      const sum = (j: number) => bonds.reduce((t, b) => t + (b.a === j || b.b === j ? (metal(other(b, j)) ? 0 : b.order) : 0), d.atoms[j].hCount ?? 0);
       for (const i of [...given]) {
         const m = bonds.map((b) => (b.a === i || b.b === i ? other(b, i) : -1)).find((n) => n >= 0 && metal(n));
         if (m === undefined) continue;
         const part = ligandPart(i);
         const at = new Map(part.map((x, k) => [x, k]));
-        const sub: MiniGraph = { atoms: part.map((x) => ({ ...d.atoms[x] })), bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
-        if (!chelates.has(groupFormula(sub, 0))) continue;
-        // (the other atoms of its element that keep a lone pair: the en's second N, the dppe's second P)
-        for (const j of part) {
-          if (j === i || given.has(j) || g.atoms[j].z !== g.atoms[i].z || bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)))) continue;
-          d.bonds.push({ a: j, b: m, order: 9 });
-          given.add(j);
+        const name = byFormula.get(groupFormula(ligandGraph(i), 0));
+        if (!name) continue;
+        const how = ligandBonding(name);
+        const free = (j: number) => !given.has(j) && !bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)));
+        let more: number[];
+        if (how && opts.chelates !== 'element') {
+          const adj = part.map((): number[] => []);
+          for (const b of bonds) if (at.has(b.a) && at.has(b.b)) { adj[at.get(b.a)!].push(at.get(b.b)!); adj[at.get(b.b)!].push(at.get(b.a)!); }
+          const got = moreDonors(how, adj, at.get(i)!, (k) => g.atoms[part[k]].z, (k) => free(part[k]) && givesLonePair(g.atoms[part[k]].z, g.atoms[part[k]].charge, sum(part[k]), how.x));
+          more = (got ?? []).map((k) => part[k]);
+        } else {
+          const z = new Map<number, number>();
+          for (const a of parseSmiles(NICKNAMES[name]).atoms) if (LONE_PAIR.has(a.z)) z.set(a.z, (z.get(a.z) ?? 0) + 1);
+          // (the other atoms of its element that keep a lone pair: the en's second N, the dme's second O)
+          more = (z.get(g.atoms[i].z) ?? 0) > 1 ? part.filter((j) => j !== i && g.atoms[j].z === g.atoms[i].z && free(j)) : [];
         }
+        for (const j of more) { d.bonds.push({ a: j, b: m, order: 9 }); given.add(j); }
       }
     }
   } else d.bonds = d.bonds.filter((b) => !dative(b));
   return changed ? d : null;
+
+  /** A ligand off the metal, from atom `i`, as its own molecule (the lone pair given). */
+  function ligandGraph(i: number): MiniGraph {
+    const part = ligandPart(i);
+    const at = new Map(part.map((x, k) => [x, k]));
+    return { atoms: part.map((x) => ({ ...d.atoms[x] })), bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
+  }
 
   /** A ligand's atoms off the metal, from atom `i`. */
   function ligandPart(i: number): number[] {

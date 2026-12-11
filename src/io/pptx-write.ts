@@ -54,7 +54,7 @@ import { viewPropsXml, slideGuidesExt } from '../deck/guides';
 import { handoutMasterXml, notesMasterXml } from '../deck/notes-pages';
 import { showPrXml, custShowsXml } from '../deck/show-setup';
 import {
-  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
+  Master, SlideSize, LayoutId, type KeptRel, type NotesKept, layoutFrames, deckLayouts, layoutDef, titleLook, isBuiltinLayout, type LayoutDef, type SectionCount, decorFrames, showsNumber, showsFooter, footerText, showsDate, dateText, slideDate, safeDateFormat, type SlideHF, type DeckSettings, textStyles, isEmptyText, masterFmt, type PlaceholderFmt, slideColours, slideBackground, decorShapes, type DecorShape, placeRefs, type PlacedRefs,
 } from '../deck/deck';
 import { lineGap, slideRefBlock, slideRefsTag, type RefListSpec, type RefLook, type SlideZotero } from '../deck/slide-refs';
 import { sameBackground, type Background } from '../deck/background';
@@ -168,6 +168,8 @@ export const TAG = {
   slideFooter: 'CHEMILLUSTRATOR_SLIDE_FOOTER',
   /** A slide's own footer text when it isn't showing (its footer turned off on that slide), to come back when turned on. */
   slideFooterText: 'CHEMILLUSTRATOR_SLIDE_FOOTER_TEXT',
+  /** A slide's own date (its form and fixed text, Header & Footer > Apply) when it isn't showing, to come back when turned on: JSON. */
+  slideDate: 'CHEMILLUSTRATOR_SLIDE_DATE',
 };
 
 /** The names PowerPoint (and this program) give shapes on their own: "Picture 3", "TextBox 12" (not read as names given by hand). */
@@ -404,6 +406,8 @@ const CT = {
 export const MIME_EXT: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp',
   'image/tiff': 'tiff', 'image/x-emf': 'emf', 'image/x-wmf': 'wmf', 'video/mp4': 'mp4',
+  // (PowerPoint 365 inserts WebP pictures as .webp parts; a deck that held one keeps it, #795)
+  'image/webp': 'webp',
 });
 
 // ---------------------------------------------------------------- what goes where
@@ -1280,7 +1284,9 @@ class Writer {
     const d = decorFrames(this.deck.size, m);
     if (showsNumber(m, s.layout, s.hf)) out.push(footerShape(id++, 'Slide Number', '<p:ph type="sldNum" sz="quarter" idx="12"/>', d.number, m, String(index + 1), true));
     if (showsFooter(m, s.layout, s.hf)) out.push(footerShape(id++, 'Footer', '<p:ph type="ftr" sz="quarter" idx="11"/>', d.footer, m, footerText(m, s.hf), true));
-    if (showsDate(m, s.layout, s.hf)) out.push(footerShape(id++, 'Date', '<p:ph type="dt" sz="half" idx="10"/>', d.date, m, dateText(m), true));
+    // (the slide's own form of date or fixed text, from Header & Footer > Apply, else the master's;
+    // its own form is also kept in a tag, for a fixed date showing: Update Automatically gets it back)
+    if (showsDate(m, s.layout, s.hf)) out.push(footerShape(id++, 'Date', '<p:ph type="dt" sz="half" idx="10"/>', d.date, { ...m, ...slideDate(m, s.hf) }, dateText(slideDate(m, s.hf)), true));
     // its reference lines (or the References slide's list), as a text box made from the references
     const refs = slideRefBlock(this.deck.settings?.refs, this.deck.slides, index);
     const placed = refs && placeRefs({ size: this.deck.size, master: m, layout: s.layout, hf: s.hf, refs }, (t, size, italic, bold) => this.measure(t, size, m.bodyFont, `${italic ? 'italic ' : ''}${bold ? 'bold' : ''}`.trim()));
@@ -1304,7 +1310,7 @@ class Writer {
     const refTag = slideRefsTag(s);
     const stepTag = stepsTag(doc, drawings.map((d) => d.sel));
     const linksTag = slideLinks(doc);
-    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...part });
+    const tags = this.addTags(path, { [TAG.layout]: s.layout, ...(s.ownItems ? { [TAG.ownItems]: '1' } : {}), ...(s.id !== undefined ? { [TAG.slideId]: String(s.id) } : {}), ...(refTag ? { [TAG.slideRefs]: refTag } : {}), ...(s.canvas ? { [TAG.canvas]: canvasTag(s.canvas, s.anims, saved) } : {}), ...turnTag(s.anims, saved), ...(stepTag ? { [TAG.steps]: stepTag } : {}), ...(linksTag ? { [TAG.links]: linksTag } : {}), ...(s.hf?.footer !== undefined && !m.footer.trim() ? { [TAG.slideFooter]: s.hf.footer ? '1' : '0' } : {}), ...(s.hf?.footerText !== undefined && !showsFooter(m, s.layout, s.hf) ? { [TAG.slideFooterText]: s.hf.footerText } : {}), ...(s.hf && (s.hf.dateFormat !== undefined || (s.hf.dateFixed !== undefined && !showsDate(m, s.layout, s.hf))) ? { [TAG.slideDate]: JSON.stringify({ ...(s.hf.dateFormat !== undefined ? { dateFormat: s.hf.dateFormat } : {}), ...(s.hf.dateFixed !== undefined ? { dateFixed: s.hf.dateFixed } : {}) }) } : {}), ...part });
     const bg = s.background ? await this.background(path, s.background) : '';
     return `${HEAD}<p:sld ${XMLNS}${s.hideGraphics ? ' showMasterSp="0"' : ''}${s.hidden ? ' show="0"' : ''}><p:cSld>${bg}<p:spTree>${GROUP}${out.join('')}</p:spTree><p:custDataLst><p:tags r:id="${tags}"/></p:custDataLst></p:cSld>` +
       `<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>${transitionXml(s.transition)}${timingXml(expandParas(s.anims ?? [], (cid) => { const c = doc.captions.get(cid); return c ? plainText(c.runs).split('\n') : null; }), (a) => spids.get(targetKey(a.target)) ?? [], videos, (t) => spids.get(targetKey(t))?.[0])}` +
@@ -1991,7 +1997,8 @@ class Writer {
     const sized = (runs: TextRun[], sz: number) => runs.map((r) => (r.size === undefined ? { ...r, size: sz } : r));
     const out: string[] = [];
     const part = (which: 'title' | 'notes', at: { x: number; y: number }, runs: TextRun[], sz: number) => {
-      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width };
+      // (hidden with the table: a hidden ChemDraw object's table, Selection Pane)
+      const c: Caption = { id: 0, x: s.x1 + at.x, y: s.y1 + at.y, runs: sized(runs, sz), justify: 'left', wrap: lay.width, ...(s.hidden ? { hidden: true } : {}) };
       out.push(this.text(path, c, next(), layout, styles, phCount, doc, { [TAG.tablePart]: JSON.stringify({ key, part: which }) }));
     };
     if (lay.title) part('title', lay.title, t.title!, size);
@@ -2315,14 +2322,22 @@ function picXml(id: number, name: string, blipId: string, svgId: string | null, 
 /**
  * A drawing's own copy (extractDrawing's) with its ChemDraw objects' hidden marks taken off, so the
  * picture of an object hidden in PowerPoint's Selection Pane is drawn whole (the slide view leaves it
- * out); the object's frame is what is hidden.
+ * out); the object's frame is what is hidden. An object every part of which has a Hide of its own as
+ * well (a text-only object hidden part by part before it was hidden as a whole) is drawn with them
+ * shown, so it still has a picture and is saved; in one with anything else, a part's own Hide stays.
  */
 function shownOle(d: Doc): Doc {
-  const show = (x: { ole?: OleMark }) => { if (x.ole?.hidden) { const { hidden: _h, ...rest } = x.ole; x.ole = rest; } };
-  for (const x of d.atoms.values()) show(x);
-  for (const x of d.captions.values()) show(x);
-  for (const x of d.arrows.values()) show(x);
-  for (const x of d.shapes.values()) show(x);
+  type Part = { ole?: OleMark; hidden?: boolean };
+  const parts: Part[] = [...d.atoms.values(), ...d.captions.values(), ...d.arrows.values(), ...d.shapes.values()];
+  // (the hidden objects with something not hidden on its own: atoms and arrows have no Hide of their own)
+  const drawn = new Set<number>();
+  for (const x of parts) if (x.ole?.hidden && !x.hidden) drawn.add(x.ole.id);
+  for (const x of parts) {
+    if (!x.ole?.hidden) continue;
+    if (!drawn.has(x.ole.id)) delete x.hidden;
+    const { hidden: _h, ...rest } = x.ole;
+    x.ole = rest;
+  }
   return d;
 }
 

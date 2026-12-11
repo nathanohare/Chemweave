@@ -272,13 +272,21 @@ export function savedPath(path: string, types: { extension: string }[]): string 
 export async function saveFileDialog(suggestedName: string, type: FileType | FileType[]): Promise<{ name: string; ref: FileRef } | null> {
   const types = Array.isArray(type) ? type : [type];
   if (desktop) {
-    const { save } = await import('@tauri-apps/plugin-dialog');
-    const path = await save({ defaultPath: suggestedName, filters: types.map((t) => ({ name: t.description, extensions: [t.extension] })) });
-    if (!path) return null;
-    // some systems leave off the extension when the user types a bare name (a dot inside the
-    // name, "Compound 1.5", is not an extension: only the offered types' are; review F575)
-    const full = savedPath(path, types);
-    return { name: baseName(full), ref: { kind: 'path', path: full } };
+    const { save, ask } = await import('@tauri-apps/plugin-dialog');
+    let start = suggestedName;
+    for (;;) {
+      const path = await save({ defaultPath: start, filters: types.map((t) => ({ name: t.description, extensions: [t.extension] })) });
+      if (!path) return null;
+      // some systems leave off the extension when the user types a bare name (a dot inside the
+      // name, "Compound 1.5", is not an extension: only the offered types' are; review F575)
+      const full = savedPath(path, types);
+      // the window asked about the name typed, not the one with the extension added: a file of
+      // that name is asked about here, as the window would have (No asks for a name again). The
+      // system's own question: window.confirm does not wait for an answer in the desktop app
+      if (full !== path && await stampOf({ kind: 'path', path: full })
+        && !(await ask(`${baseName(full)} already exists. Do you want to replace it?`, { title: 'Confirm Save As', kind: 'warning', okLabel: 'Yes', cancelLabel: 'No' }))) { start = full; continue; }
+      return { name: baseName(full), ref: { kind: 'path', path: full } };
+    }
   }
   if (pw.showSaveFilePicker) {
     try {
@@ -363,9 +371,18 @@ export async function readRef(ref: FileRef): Promise<Uint8Array | null> {
   return null;
 }
 
-/** Whether a file is there already (desktop app only). */
+/**
+ * Whether a file is there already (desktop app only). A place that can't be looked at (a network
+ * share gone, a folder it may not read) rejects rather than answering "not there", so a name is
+ * never taken as free to write over when it couldn't be checked.
+ */
 export async function pathExists(path: string): Promise<boolean> {
-  return invoke<boolean>('path_exists', { path });
+  return invoke<boolean>('path_found', { path });
+}
+
+/** Whether a file is there: true or false when it could be looked at, null when it couldn't (desktop app only). */
+export async function pathFound(path: string): Promise<boolean | null> {
+  try { return await invoke<boolean>('path_found', { path }); } catch { return null; }
 }
 
 /** Can Save write back to this file without asking? */
@@ -373,18 +390,26 @@ export function canSaveInPlace(ref: FileRef): boolean {
   return ref.kind !== 'none';
 }
 
+import { holdSaveQuestion } from './save-question';
+export { saveQuestionOpen, holdSaveQuestion } from './save-question';
+
 /** Before closing or replacing a drawing with unsaved changes: save them, throw them away, or stop. */
 export async function askSaveChanges(name: string): Promise<'save' | 'discard' | 'cancel'> {
-  if (desktop) {
-    const { message } = await import('@tauri-apps/plugin-dialog');
-    const r = await message(`Save changes to ${name} before closing it?`, {
-      title: 'Chemweave',
-      kind: 'warning',
-      buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
-    });
-    return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+  const release = holdSaveQuestion();
+  try {
+    if (desktop) {
+      const { message } = await import('@tauri-apps/plugin-dialog');
+      const r = await message(`Save changes to ${name} before closing it?`, {
+        title: 'Chemweave',
+        kind: 'warning',
+        buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
+      });
+      return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+    }
+    return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
+  } finally {
+    release();
   }
-  return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
 }
 
 /** Show an error in the system's style. */

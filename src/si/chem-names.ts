@@ -48,6 +48,11 @@ export function italicSpans(name: string): [number, number][] {
   return spans;
 }
 
+/** Whether the `*` at `i` is a relative configuration's stereo asterisk, as in (1R*) or (R*,S*). */
+export function isStereoStar(name: string, i: number): boolean {
+  return name[i] === '*' && i > 0 && /[RSrs]/.test(name[i - 1]) && /[,)]/.test(name[i + 1] ?? '');
+}
+
 /** Whether a name chooses its italics by hand: an asterisk that isn't escaped or a relative configuration's (R*). */
 export function typedItalics(name: string): boolean {
   const plain = name.replace(/\\\*/g, '').replace(after(/\*(?=[,)])/g, /[RSrs]/), '');
@@ -67,7 +72,10 @@ export function nameRuns(name: string, look: { bold?: boolean } = {}): Run[] {
     let italic = false, buf = '';
     for (let i = 0; i < name.length; i++) {
       if (name[i] === '\\' && name[i + 1] === '*') { buf += '*'; i++; continue; }
-      if (name[i] === '*') { push(buf, italic); buf = ''; italic = !italic; continue; }
+      if (name[i] === '*') {
+        if (!italic && isStereoStar(name, i)) { buf += '*'; continue; }
+        push(buf, italic); buf = ''; italic = !italic; continue;
+      }
       buf += name[i];
     }
     push(buf, italic);
@@ -83,6 +91,45 @@ export function nameRuns(name: string, look: { bold?: boolean } = {}): Run[] {
     at = b;
   }
   push(text.slice(at), false);
+  return out;
+}
+
+/**
+ * The text a compound's name prints, and where each printed character sits in `name` (in step with
+ * `nameRuns`): typed `*…*` italic markers are skipped, while escaped `\*` and relative stereo
+ * asterisks like `(1R*)` stay printed at their places.
+ */
+export function namePlainWithPlaces(name: string): { plain: string; at: number[] } {
+  const at: number[] = [];
+  let plain = '';
+  const typed = typedItalics(name);
+  let italic = false;
+  for (let i = 0; i < name.length; i++) {
+    if (name[i] === '\\' && name[i + 1] === '*') { plain += '*'; at.push(i + 1); i++; continue; }
+    if (typed && name[i] === '*') {
+      if (!italic && isStereoStar(name, i)) { plain += '*'; at.push(i); continue; }
+      italic = !italic;
+      continue;
+    }
+    plain += name[i];
+    at.push(i);
+  }
+  return { plain, at };
+}
+
+/** The indices in `name` of its typed italic-toggle `*` markers (empty when `name` uses automatic italics). */
+export function nameItalicStars(name: string): Set<number> {
+  const out = new Set<number>();
+  if (!typedItalics(name)) return out;
+  let italic = false;
+  for (let i = 0; i < name.length; i++) {
+    if (name[i] === '\\' && name[i + 1] === '*') { i++; continue; }
+    if (name[i] === '*') {
+      if (!italic && isStereoStar(name, i)) continue;
+      out.add(i);
+      italic = !italic;
+    }
+  }
   return out;
 }
 

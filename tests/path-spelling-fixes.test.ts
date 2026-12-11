@@ -20,7 +20,7 @@ vi.mock('@tauri-apps/api/core', () => ({
     }
     if (cmd === 'write_lock_file') { disk.set(a.path, new TextEncoder().encode(a.contents)); return; }
     if (cmd === 'remove_lock_file') { removed.push(a.path); disk.delete(a.path); return; }
-    if (cmd === 'path_exists') return disk.has(a.path);
+    if (cmd === 'path_exists' || cmd === 'path_found') return disk.has(a.path);
     if (cmd === 'file_held') return false;
     if (cmd === 'file_stamp') return null;
     if (cmd === 'who_am_i') return { user: 'jdoe', host: 'EXAMPLE-PC' };

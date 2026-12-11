@@ -108,9 +108,18 @@ export class Versions {
       const b = await getChecked(this.store, key);
       text = b ? new TextDecoder().decode(b) : null;
     } else text = await getText(this.store, key).catch(() => null);
-    let r: unknown = null;
-    try { r = JSON.parse(text ?? 'null'); } catch { /* a damaged list starts again */ }
-    return this.indexFrom(path, r);
+    let r: unknown = null, damaged = false;
+    try { r = JSON.parse(text ?? 'null'); } catch { damaged = text !== null; }
+    const idx = this.indexFrom(path, r);
+    // (a list that isn't one, or names versions without a file or time, is damaged too)
+    if (r !== null && !damaged) {
+      const vs = typeof r === 'object' ? (r as Index).versions : undefined;
+      damaged = !Array.isArray(vs) || vs.length !== idx.versions.length;
+    }
+    // a damaged list about to be changed is kept beside it under a name of its own first, never written
+    // over: the copies it named stay in the folder (tidying keeps a folder with copies its list doesn't name)
+    if (damaged && toChange && text !== null) await this.store.put(`${this.folder(path)}/index-damaged-${this.now()}.json`, new TextEncoder().encode(text));
+    return idx;
   }
 
   /** A file's list from what its index.json held. */
@@ -181,6 +190,7 @@ export class Versions {
   async tidy(opts: { keep: number; days: number }): Promise<void> {
     // switched off: what was kept stays until it is switched on again
     if (opts.keep <= 0) return;
+    const now = this.now();
     for (const e of await this.store.list(FOLDER)) {
       if (!e.folder) continue;
       await this.serial(e.name, async () => {
@@ -189,16 +199,23 @@ export class Versions {
         if (!r || typeof r.path !== 'string' || fileKey(r.path) !== e.name) return;
         // (the list just read, not read again: a second read that failed would look like an empty list, and the folder would go)
         const idx = this.indexFrom(r.path, r);
-        if (!idx.versions.length) {
-          // a list that names nothing goes, unless the folder still holds copies it doesn't name
-          // (and when the folder can't be listed, it stays)
-          const there = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
-          if (there?.every((f) => f.name === INDEX)) await this.store.remove(`${FOLDER}/${e.name}`);
-          return;
+        if (idx.versions.length) await this.prune(idx, opts);
+        // unlisted copies (a copy kept before a failed list write, or a damaged list set aside)
+        // stay until they are `days` old (when the folder can't be listed, it stays)
+        const there = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
+        if (!there) return;
+        const listed = new Set(idx.versions.map((v) => v.file));
+        const kept: typeof there = [];
+        for (const f of there) {
+          if (f.name === INDEX || listed.has(f.name)) { kept.push(f); continue; }
+          if (f.modified > 0 && opts.days > 0 && now - f.modified > opts.days * 86_400_000) {
+            const gone = await this.store.remove(`${FOLDER}/${e.name}/${f.name}`).then(() => true, () => false);
+            if (!gone) kept.push(f);
+          } else {
+            kept.push(f);
+          }
         }
-        const before = idx.versions.length;
-        await this.prune(idx, opts);
-        if (!idx.versions.length && before) await this.store.remove(`${FOLDER}/${e.name}`);
+        if (!idx.versions.length && kept.every((f) => f.name === INDEX)) await this.store.remove(`${FOLDER}/${e.name}`);
       });
     }
   }

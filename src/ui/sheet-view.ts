@@ -29,7 +29,8 @@ import { Validation, passes, invalidCells } from '../sheet/validation';
 import { followLink, linkTip } from './links-ui';
 import { linkOfFormula } from '../links';
 import { typingPrefs } from '../text/typing';
-import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, cropDrawRect } from '../sheet/sheet-objects';
+import { SheetObject, objectLook, shapePath, arrowHead, lineEnds, isLine, pictureCrop, pictureClip, cropDrawRect } from '../sheet/sheet-objects';
+import { traceShape } from '../render/picture-fx';
 import { sheetPages, sheetSizes } from '../sheet/print-range';
 import { breakLines, withSetup, toggleBreak, type PrintPage } from '../sheet/page-setup';
 import { defaultPaper } from '../print-layout';
@@ -1186,13 +1187,26 @@ export class SheetView {
     if (o.kind === 'picture') {
       const img = o.src ? this.objectImage(o.src) : null;
       const c = pictureCrop(o);
+      const clip = pictureClip(o);
+      if (clip) {
+        ctx.save();
+        ctx.beginPath();
+        traceShape(ctx, clip, 0, 0, w, h);
+        ctx.clip();
+      }
       if (img && c && img.naturalWidth && img.naturalHeight) {
         // only the part the crop keeps, stretched over the box (or, for an inset side, short of it)
         const r = cropDrawRect(c, img.naturalWidth, img.naturalHeight, w, h);
         ctx.drawImage(img, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
       } else if (img) ctx.drawImage(img, 0, 0, w, h);
       else { ctx.fillStyle = '#f0f1f4'; ctx.fillRect(0, 0, w, h); }
-      if (look.line !== 'none') { ctx.strokeStyle = look.line; ctx.lineWidth = lw; ctx.strokeRect(0, 0, w, h); }
+      if (clip) ctx.restore();
+      if (look.line !== 'none') {
+        ctx.strokeStyle = look.line;
+        ctx.lineWidth = lw;
+        if (clip) { ctx.beginPath(); traceShape(ctx, clip, 0, 0, w, h); ctx.stroke(); }
+        else ctx.strokeRect(0, 0, w, h);
+      }
       return;
     }
     if (isLine(o)) {
@@ -2870,6 +2884,11 @@ export class SheetView {
     inp.style.width = `${Math.min(w + 8, this.scroller.clientWidth * 0.8)}px`;
     inp.style.height = 'auto';
     inp.style.height = `${inp.scrollHeight}px`;
+  }
+
+  /** Typing a data validation alert holds out of the cell while it asks (not put in yet). */
+  get typingHeld(): boolean {
+    return this.alerting && !!this.editing;
   }
 
   /**

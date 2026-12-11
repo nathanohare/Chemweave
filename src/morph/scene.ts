@@ -10,7 +10,7 @@
 
 import type { Atom, Bond, BondDisplay, DoublePos, Doc } from '../model';
 import { labelSpec, type GlyphRun } from '../chem/labels';
-import { kindOf } from './kind';
+import { kindIn } from './kind';
 import { atomMargin, bondWidths, doubleBondGap, wedgeWidth } from '../style';
 import { bondLayer } from '../chem/crossing';
 import { circledRingsThroughBond } from '../chem/aromatic';
@@ -341,7 +341,7 @@ function nodeOf(doc: Doc, a: Atom, r: Renderer, frag: string, num?: string): MNo
     const g = charge.glyph;
     charge.glyph = { ...g, text: DOT + g.text, dx: g.dx - r.measure(DOT, g.size) };
   }
-  const kind = kindOf(a, doc.degree(a.id));
+  const kind = kindIn(doc, a);
   const out: MNode = { key: String(a.id), atom: a.id, p: { x: a.x, y: a.y }, label, charge, color, frag, num, el: kind.key };
   // a radical's dots where the still drawing puts them (a dot drawn by hand is a symbol, which the
   // animation doesn't draw, so the dots go in anyway; a radical-ion sign's dot is on its charge)

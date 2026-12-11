@@ -62,10 +62,10 @@ describe('Compile to PDF and Print before Document mode has loaded', () => {
   it('Export PDF and Print load the mode of a document or sheet tab first', () => {
     const e = fn('async function exportPdf(');
     expect(e.indexOf("ws.active.mode === 'document') await loadDocMode()")).toBeGreaterThan(-1);
-    expect(e.indexOf('await loadDocMode()')).toBeLessThan(e.indexOf('const tab = ws.active'));
+    expect(e.indexOf('await loadDocMode()')).toBeLessThan(e.indexOf('const tab = focusTab()'));
     const p = fn('async function printNow(');
-    expect(p.indexOf('await loadDocMode()')).toBeLessThan(p.indexOf('const tab = ws.active'));
-    expect(p.indexOf('await loadSheetMode()')).toBeLessThan(p.indexOf('const tab = ws.active'));
+    expect(p.indexOf('await loadDocMode()')).toBeLessThan(p.indexOf('const tab = focusTab()'));
+    expect(p.indexOf('await loadSheetMode()')).toBeLessThan(p.indexOf('const tab = focusTab()'));
   });
 });
 

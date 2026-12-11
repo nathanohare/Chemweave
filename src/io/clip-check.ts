@@ -185,7 +185,10 @@ function energySpec(): Spec {
   const s = specimenOf({ ...ENERGY_DEFAULTS, ...ENERGY_PRESETS[0].data }, ...ENERGY_PRESETS.map((p) => p.data)) as { [k: string]: Spec };
   const path = (s.paths as Spec[])[0] as { [k: string]: Spec };
   const point = (path.points as Spec[])[0] as { [k: string]: Spec };
-  return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(num) }] }] };
+  // (a species' energy is a value, not a place: absolute energies in kJ/mol run past a million)
+  // (within 10^15 either way, so the difference of two is still a number the diagram can be scaled by)
+  const value: Check = (v) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e15;
+  return { ...s, barrierX: 0, overallX: 0, yLabel: true, xLabel: true, paths: [{ ...path, points: [{ ...point, g: orNull(value), eh: value, ehs: { G: value, H: value, E: value } }] }] };
 }
 const shape = {
   ...common, ppt: true, kind: oneOf('line', 'rect', 'oval', 'symbol', 'bracket', 'picture', 'table', 'geo', 'ring'), ring: ids, poly: [pt], pin,
@@ -198,7 +201,7 @@ const shape = {
   picFill, bold: true, symbol: '', bracket: oneOf('square', 'round', 'curly'), pair: true, bracketPair: 0, repeat: '',
   repeatLook: { color: '', face: 0, size: 0 }, picture: true, src: '', px: { w: 0, h: 0 }, video: media, link: '',
   zoom: { back: true, to: '', summary: true }, crop: { l: 0, t: 0, r: 0, b: 0 }, phPic: 0, look, fx, color: '', z: 0, alt: '', name: '',
-  hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie')), math, frame,
+  hidden: true, locked: true, table, chart: specimenOf(newChartBox('bar'), newChartBox('line'), newChartBox('pie'), { chart: { series: [{ xLevels: '' }] } }), math, frame,
   editedOutside: true, madeLabels: null, cdObject: { kind: '', xml: '', box: [0] },
   embed: { prog: '', part: oneOf('ole', 'package'), ext: (v) => typeof v === 'string' && /^[A-Za-z0-9]{0,10}$/.test(v), data: '', name: '', icon: true },
   energy: energySpec(),

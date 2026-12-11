@@ -12,7 +12,7 @@ export const isHidden = (x: { hidden?: boolean; ole?: { hidden?: boolean } }): b
  * The drawing without its hidden text boxes, shapes and ChemDraw objects: `d` itself when nothing is
  * hidden, else a copy (the drawing in the window is not touched) with its stereo labels and
  * highlights-only setting. An arrow glued to a hidden shape is
- * let go of it. The text and arrows of a hidden figure (an energy diagram, a Newman projection, a
+ * let go of it. The text, arrows and drawn structures of a hidden figure (an energy diagram, a Newman projection, a
  * torsional energy chart: figureHeld) go with it.
  */
 export function withoutHidden(d: Doc): Doc {
@@ -20,7 +20,7 @@ export function withoutHidden(d: Doc): Doc {
   if (!c.captions.some(isHidden) && !c.shapes.some(isHidden) && !c.atoms.some(isHidden) && !c.arrows.some(isHidden)) return d;
   const held = figureHeld(d).hidden;
   const gone = new Set(c.shapes.filter(isHidden).map((s) => s.id));
-  const atoms = c.atoms.filter((a) => !isHidden(a));
+  const atoms = c.atoms.filter((a) => !isHidden(a) && !held.atoms.has(a.id));
   const kept = new Set(atoms.map((a) => a.id));
   const out = new Doc();
   out.loadFrom(d);

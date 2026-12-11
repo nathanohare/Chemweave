@@ -115,7 +115,14 @@ describe('a label that writes a charge counts as that charge when grouping a cou
     expect(atomCharge({ charge: 0, label: null })).toBe(0);
   });
   it('groupCounterion adds the atoms\' charges that way', () => {
-    expect(body('groupCounterion')).toContain('q += atomCharge(at)');
+    // (through ionCharge, which is atomCharge for an atom without a contracted group, and adds the charges a group holds)
+    expect(body('groupCounterion')).toContain('q += ionCharge(at)');
+  });
+  it('ionCharge is atomCharge for an atom without a contracted group', async () => {
+    const { ionCharge } = await import('../src/chem/species');
+    expect(ionCharge({ charge: 0, label: 'CO2-' } as never)).toBe(-1);
+    expect(ionCharge({ charge: 1, label: 'N' } as never)).toBe(1);
+    expect(ionCharge({ charge: 0, label: 'BF4', group: '[B-](F)(F)(F)F' } as never)).toBe(-1);
   });
 });
 
@@ -236,7 +243,9 @@ describe('a file saved with pages before the first stays saved', () => {
 
 describe('AutoSave leaves a drawing alone while a structure is drawn in its place', () => {
   it('the workspace hook stops an automatic write while the drawing area holds a lent structure', () => {
-    expect(main).toContain("how === 'autosaved' && drawingLent(tab) ? 'stop' : keeper.beforeWrite(tab, ref, name, how)");
+    // (and a manual save stops too, with a note: app shell batch fix)
+    expect(main).toContain("if (!drawingLent(tab)) return keeper.beforeWrite(tab, ref, name, how);");
+    expect(main).toMatch(/if \(how !== 'autosaved'\) flash\([^;]*finish the structure being drawn first[^;]*\);\s*return 'stop';/);
     const b = body('drawingLent', 'function drawingLent(');
     expect(b).toContain('!!cellEdit');
     expect(b).toContain('ws.docOf(tab) === doc');

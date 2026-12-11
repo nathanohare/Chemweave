@@ -12,7 +12,7 @@ import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
-import { isFigureFrame } from '../editor/frames';
+import { figureHeld, isFigureFrame } from '../editor/frames';
 import { energyDrawn } from '../design/energy';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
@@ -145,8 +145,10 @@ export class LayersPanel {
   private showAll(hide: boolean): void {
     const doc = this.doc;
     if (!doc) return;
-    const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin);
-    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide);
+    // (a part of a ChemDraw object hides with its object, below, not by its own Hide as well: Show
+    // All still clears a Hide of its own)
+    const shapes = [...doc.shapes.values()].filter((x) => !!x.hidden !== hide && x.kind !== 'ring' && !x.pin && !(hide && x.ole));
+    const caps = [...doc.captions.values()].filter((x) => !!x.hidden !== hide && !(hide && x.ole));
     // (and ChemDraw objects from PowerPoint, every part of each)
     const oles = new Set<number>();
     for (const x of [...doc.atoms.values(), ...doc.captions.values(), ...doc.arrows.values(), ...doc.shapes.values()]) if (x.ole && !!x.ole.hidden !== hide) oles.add(x.ole.id);
@@ -193,7 +195,10 @@ export class LayersPanel {
   private topRows(doc: Doc, now: Picked | undefined): HTMLElement[] {
     const picked = (k: keyof Picked, ids: number[]) => !!now && ids.length > 0 && ids.every((id) => now[k].includes(id));
     const rows: HTMLElement[] = [];
+    // (a hidden figure's text, arrows and structures go with the figure's own row, not rows of their own: figureHeld)
+    const fig = figureHeld(doc).hidden;
     for (const c of doc.captions.values()) {
+      if (fig.captions.has(c.id)) continue;
       const gone = !!c.hidden || !!c.ole?.hidden;
       const row = this.plainRow(textBoxName(c), picked('captions', [c.id]), gone, (add) => this.pick({ captions: [c.id] }, add));
       if (!gone) row.dataset.caption = String(c.id);
@@ -204,7 +209,9 @@ export class LayersPanel {
       rows.push(row);
     }
     // structures, top to bottom as they sit on the slide
-    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length)
+    // (not a hidden figure's, an energy diagram's or a Newman projection's, which isn't drawn: figureHeld)
+    const held = fig.atoms;
+    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id)))
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
     frags.forEach((f, i) => {
       // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)
@@ -218,6 +225,7 @@ export class LayersPanel {
     // (by its name, where it has one: a PowerPoint line's or connector's)
     // (an arrow that is part of a ChemDraw object from PowerPoint shows and hides with it)
     for (const r of doc.arrows.values()) {
+      if (fig.arrows.has(r.id)) continue;
       ++n;
       const row = this.plainRow(r.name?.trim() || `Arrow ${n}`, picked('arrows', [r.id]), !!r.ole?.hidden, (add) => this.pick({ arrows: [r.id] }, add));
       if (r.ole) row.append(this.eye(doc, false, r.ole, () => {}));

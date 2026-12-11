@@ -5,9 +5,10 @@
 // it. Place on Page draws it as ovals, lines and text in a frame; double-click it to come back here.
 
 import { readCif, type CifBlock } from '../chem/cif';
-import { CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
+import { COVALENT, CrystalError, crystalTable, grow, MAX_ATOMS, marksHtml, marksPlain, structureFromCif, type M3 } from '../chem/crystal';
 import { atomPoints, axisRotation, bestRotation, crystalPartialNote, crystalShapes, elementColour, labelled, defaultView, fittingZoom, moveLabelOffset, own, paintShapes, putOwn, shapesBounds, specAtoms, turnView, type CrystalSpec, type LabelPlace, type XShape, type XView } from '../design/xray';
 import { newPlate, type PlateData } from '../design/plates';
+import { infoIcon } from './info-tip';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), props);
 
@@ -180,17 +181,20 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
       const s = spec;
       const mols = [...new Set(s.atoms.map((a) => a.mol))].sort((a, b) => a - b);
       const parts = [...new Set(s.atoms.map((a) => a.part).filter((p): p is string => !!p))].sort();
-      const row = (text: string, on: boolean, set: (v: boolean) => void) => {
+      const row = (text: string, on: boolean, set: (v: boolean) => void, note?: string) => {
         const l = el('label', { className: 'ask-check' });
         const c = el('input', { type: 'checkbox', checked: on });
         c.addEventListener('change', () => { set(c.checked); draw(); });
         l.append(c, el('span', { textContent: text }));
+        // (how the formula was read, where it is a guess: behind an "i")
+        if (note) l.append(infoIcon(note));
         box.append(l);
       };
       if (mols.length > 1) for (const m of mols) {
-        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m))}`, !s.view.hiddenMolecules.includes(m), (on) => {
+        const notes: string[] = [];
+        row(`Molecule ${m + 1}: ${formulaOf(s.atoms.filter((a) => a.mol === m), notes)}`, !s.view.hiddenMolecules.includes(m), (on) => {
           s.view.hiddenMolecules = on ? s.view.hiddenMolecules.filter((x) => x !== m) : [...s.view.hiddenMolecules, m];
-        });
+        }, notes.join(' ') || undefined);
       }
       for (const p of parts) {
         row(`Disorder part ${p}`, !s.view.hiddenParts.includes(p), (on) => {
@@ -509,14 +513,102 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
  * second region's are then left out. A heavy hydrogen (D) is counted as H here, as it was before (left as it
  * was: whether to show D separately is for the maintainer to decide).
  */
-export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]): string {
+/** Most bonds an atom of these elements makes in a molecule (H and the halogens one, O two, B, C, N and Si four). */
+const MOST_BONDS: Record<string, number> = { H: 1, D: 1, F: 1, Cl: 1, Br: 1, I: 1, O: 2, B: 4, C: 4, N: 4, Si: 4 };
+
+/**
+ * Whether an atom has more neighbours, within the distance a bond is read at when a crystal's molecules are grown
+ * (covalent radii, Cordero et al., Dalton Trans. 2008, 2832, plus 0.45 Å; two H atoms never bonded), than its element
+ * makes bonds (MOST_BONDS): the mark of two orientations of one molecule drawn over each other.
+ */
+function overBonded(atoms: { el: string; xyz?: readonly number[] }[]): boolean {
+  const at = atoms.filter((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite)).sort((a, b) => a.xyz![0] - b.xyz![0]);
+  const r = (el: string) => (Object.hasOwn(COVALENT, el) ? COVALENT[el] : el === 'D' ? COVALENT.H : 1.5);
+  const reach = 2 * Math.max(...at.map((a) => r(a.el)), 0) + 0.45;
+  const n = at.map(() => 0);
+  for (let i = 0; i < at.length; i++) {
+    const a = at[i].xyz!;
+    for (let j = i + 1; j < at.length && at[j].xyz![0] - a[0] <= reach; j++) {
+      const hi = at[i].el === 'H' || at[i].el === 'D', hj = at[j].el === 'H' || at[j].el === 'D';
+      if (hi && hj) continue;
+      const b = at[j].xyz!, d = Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      if (d >= 0.1 && d <= r(at[i].el) + r(at[j].el) + 0.45) { n[i]++; n[j]++; }
+    }
+  }
+  return at.some((a, i) => n[i] > (MOST_BONDS[a.el] ?? Infinity));
+}
+
+export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[], notes?: string[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
   const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
   const n = new Map<string, number>();
+  const weight = (a: { part?: string; occ?: number }): number => {
+    const w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
+    if (old && grouped(a.part)) { const k = Number(a.part); return Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    return w;
+  };
+  // (a molecule's sites weighed against its own fullest one: a solvent molecule half there, or one
+  // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
+  // only some of its sites shared keeps their shares; one disordered about a special position, a
+  // negative part, holds both its orientations already, each half there)
+  // (only where it can be told apart from a site shared within the molecule: the atoms outside a disorder part
+  // all equally there, a disorder region weighed by its parts' shares added up, and no two of the atoms outside a
+  // part that are alternatives of one another, two atoms of one element (not H) closer than any bond between
+  // them can be, under 1.0 Å (N≡N, 1.10 Å, is the shortest such bond: CRC Handbook, bond lengths), as a molecule
+  // disordered over two orientations with no disorder-group column is, each orientation half there, or an atom with
+  // more bonds than its element makes, overBonded, as those orientations further apart show)
+  // Parts are added up as one region: two disorder regions in one molecule, with no _atom_site_disorder_assembly to
+  // tell them apart, are left unscaled)
+  const special = atoms.some((a) => Number(a.part) < 0);
+  const plain = atoms.filter((a) => !grouped(a.part));
+  const looks = new Set(plain.map((a) => weight(a).toFixed(2)));
+  const partTop = new Map<string, number>();
+  for (const a of atoms) if (grouped(a.part)) partTop.set(a.part, Math.max(partTop.get(a.part) ?? 0, weight(a)));
+  const region = [...partTop.values()].reduce((m, w) => m + w, 0);
+  const shared = plain.filter((a) => weight(a) < 1 && a.el !== 'H' && a.el !== 'D');
+  const placed = shared.every((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite));
+  // (sorted along x, so only atoms within 1 Å along x are compared: a large cluster stays quick)
+  const byX = placed && !special && looks.size <= 1 ? [...shared].sort((a, b) => a.xyz![0] - b.xyz![0]) : [];
+  let overlaps = false;
+  for (let i = 0; i < byX.length && !overlaps; i++) {
+    const a = byX[i].xyz!;
+    for (let j = i + 1; j < byX.length && byX[j].xyz![0] - a[0] < 1.0; j++) {
+      const b = byX[j].xyz!;
+      if (byX[j].el === byX[i].el && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < 1.0) { overlaps = true; break; }
+    }
+  }
+  // (orientations further apart: one atom then has more bonds, by the distances the molecule was grown by, covalent
+  // radii plus 0.45 Å, than its element can make, the O of one half water bonded to the other's O and its two H)
+  if (!overlaps && byX.length) overlaps = overBonded(plain);
+  // (and a molecule of nothing but k equally shared atoms of one element, no H placed, each 1/k there: the k places
+  // of one disordered atom (a water's O with its H not found), not one molecule partly there, but for the halogens'
+  // own molecules, F2, Cl2, Br2, I2, as long as theirs (1.42, 1.99, 2.28, 2.67 Å: CRC Handbook, bond lengths); a
+  // half-there O2 can't be told from a water's O over two places: read as that, with a note saying so)
+  if (!overlaps && byX.length && shared.length === plain.length && plain.every((a) => a.el === plain[0].el)) {
+    const k = Math.round(1 / weight(plain[0]));
+    const own: Record<string, number> = { F: 1.42, Cl: 1.99, Br: 2.28, I: 2.67 };
+    const far = (own[plain[0].el] ?? Infinity) * 0.95;
+    const apart = byX.some((a, i) => byX.some((b, j) => j > i && Math.hypot(a.xyz![0] - b.xyz![0], a.xyz![1] - b.xyz![1], a.xyz![2] - b.xyz![2]) >= far));
+    if (k >= 2 && Math.abs(k * weight(plain[0]) - 1) < 0.02 && plain.length === k && !apart) {
+      overlaps = true;
+      notes?.push(`Read as one ${plain[0].el} atom over ${k} places, each ${Math.round(100 / k)}% there, with no H found: a molecule of ${k} ${plain[0].el} atoms only partly there would look the same.`);
+    }
+  }
+  // (the atoms outside a part say how much of the molecule is there, however many disorder regions it has, each
+  // adding up to that; with none, its one region's parts added up)
+  let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, plain.length ? weight(plain[0]) : region) : 1;
+  // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
+  // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
+  if (!placed && top > 0 && top < 1 && !partTop.size && plain.length) {
+    const c = new Map<string, number>();
+    for (const a of plain) { const e = a.el === 'D' ? 'H' : a.el; c.set(e, (c.get(e) ?? 0) + 1); }
+    const copies = Math.round(1 / top);
+    if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
+  }
   for (const a of atoms) {
-    let w = a.occ !== undefined && Number.isFinite(a.occ) && a.occ >= 0 ? Math.min(a.occ, 1) : 1;
-    if (old && grouped(a.part)) { const k = Number(a.part); w = Number.isFinite(k) && k > 0 && k !== firstPart ? 0 : 1; }
+    let w = weight(a);
+    if (top > 0 && top < 1) w /= top;
     const e = a.el === 'D' ? 'H' : a.el;
     n.set(e, (n.get(e) ?? 0) + w);
   }

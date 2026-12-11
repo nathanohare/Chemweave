@@ -15,7 +15,7 @@
 // Before a step is undone, the files it wrote are checked: if one was changed since (in Chem SI
 // Assistant, or by hand), Undo says so and changes nothing, rather than lose that change.
 
-import { UNDO_HOLDING, isTrashPath, type SiFolder } from './folder';
+import { UNDO_HOLDING, isAppFile, isTrashPath, type FolderEntry, type SiFolder } from './folder';
 
 type Change =
   | { kind: 'write'; path: string; before: Uint8Array | null; after: string }
@@ -108,6 +108,36 @@ export class JournalFolder implements SiFolder {
     while (this.busy) await this.busy;
     this.begin(label);
     try { return await f(); } finally { this.end(); }
+  }
+
+  /**
+   * Run `f`, folding its changes into the last Undo step when that step touched a file under
+   * `onto` (and nothing is waiting to be redone): an automatic follow-up (HRMS Found filled from
+   * a report once the structure's masses are ready) then undoes in one step with the change that
+   * triggered it. Otherwise runs as a step of its own named `label`.
+   */
+  async foldStep<T>(label: string, onto: string, f: () => Promise<T>): Promise<T> {
+    while (this.busy) await this.busy;
+    if (this.depth > 0) return this.step(label, f);
+    this.settle();
+    const dir = norm(onto);
+    const last = this.undos.length && !this.redos.length ? this.undos[this.undos.length - 1] : null;
+    const touches = (c: Change): boolean => (c.kind === 'write' ? under(c.path, dir) : under(c.from, dir) || under(c.to, dir));
+    if (!last || !last.changes.some(touches)) return this.step(label, f);
+    const before = last.changes.length, wrote = this.written;
+    this.open = last;
+    this.depth = 1;
+    try {
+      return await f();
+    } finally {
+      this.depth = 0;
+      this.open = null;
+      // (a write to a file the step had written already changes it in place: counted too, so the Word snapshot is out of date)
+      if (last.changes.length !== before || this.written !== wrote) {
+        this.forget(this.trim());
+        this.onChange?.();
+      }
+    }
   }
 
   /** A change made outside any step (a drawing saved from a scheme page, say) is its own step, ended once changes stop coming. */
@@ -316,7 +346,7 @@ export class JournalFolder implements SiFolder {
   /** Folders left empty (below the project's top folders) go to the holding folder too. */
   private async prune(dir: string, into?: UndoStep): Promise<void> {
     while (dir.includes('/') && !UNRECORDED.test(dir)) {
-      if (!(await this.inner.exists(dir)) || (await this.inner.entries(dir)).length) return;
+      if (!(await this.inner.exists(dir)) || (await this.inner.entries(dir, { hidden: true })).some((e) => !isAppFile(e.name))) return;
       await this.moved(dir, this.holding(dir), into);
       dir = parentOf(dir);
     }
@@ -328,7 +358,8 @@ export class JournalFolder implements SiFolder {
   readBytes(rel: string): Promise<Uint8Array | null> { return this.inner.readBytes(rel); }
   exists(rel: string): Promise<boolean> { return this.inner.exists(rel); }
   list(rel: string, extensions: readonly string[]): Promise<string[]> { return this.inner.list(rel, extensions); }
-  entries(rel: string): Promise<{ name: string; folder: boolean }[]> { return this.inner.entries(rel); }
+  entries(rel: string, opts?: { hidden?: boolean }): Promise<FolderEntry[]> { return this.inner.entries(rel, opts); }
+  keepHiddenCopy(from: string, to: string): Promise<void> { return this.inner.keepHiddenCopy?.(from, to) ?? Promise.resolve(); }
   /**
    * The lock is deleted. Any other file (one Chemweave made a moment ago and no longer needs) is
    * never deleted: it goes to the holding folder, so Undo puts it back.

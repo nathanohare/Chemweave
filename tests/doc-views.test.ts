@@ -11,6 +11,8 @@ vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => false, invoke: async () 
 import { newDocument, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { DocLayouter, PAGE_GAP } from '../src/document/doc-layout';
 import { DocFile } from '../src/document/doc-file';
+import { sectionsOf } from '../src/document/sections';
+import { moveHeading } from '../src/document/navigation';
 import {
   ENDLESS, OUTLINE_STEP, breaksIn, changeLevel, foldHeadings, hiddenParas, moveParas, newOutline, outlineMarks, screenText, shiftFolds, toggleFold, outlineLevel,
 } from '../src/document/doc-views';
@@ -169,6 +171,26 @@ describe('Outline: promote, demote and move', () => {
     // the folds go with their headings
     expect(o.collapsed.map(r.moved).sort()).toEqual([0, 4]);
     expect(paraCount(rt.plainText(r.t.runs))).toBe(8);
+  });
+});
+
+describe('#872: moving paragraphs to or from the top keeps the section breaks', () => {
+  const SECTIONED = docOf([
+    ['Heading1', 'Introduction'],
+    ['Normal', 'Some text about it.'],
+    ['Heading1', 'Results', { section: { kind: 'nextPage' } }],
+    ['Normal', 'What we found.'],
+  ]);
+  const breaks = (t: DocText) => sectionsOf(t).map((s) => s.first);
+  it('Outline Move Up of a section\'s first heading to the top', () => {
+    const r = moveParas(SECTIONED, { ...newOutline(), collapsed: [0, 2] }, 2, 2, -1)!;
+    expect(texts(r.t)[0]).toBe('Results');
+    expect(breaks(r.t)).toEqual([0, 2]);
+  });
+  it('Navigation pane: dragging a section\'s first heading to the top', () => {
+    const r = moveHeading(SECTIONED, 2, 0)!;
+    expect(texts(r.t)[0]).toBe('Results');
+    expect(breaks(r.t)).toEqual([0, 2]);
   });
 });
 

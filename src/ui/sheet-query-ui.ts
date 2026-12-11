@@ -543,8 +543,11 @@ export class SheetQueries {
           render();
         };
         // (Excel's File Origin shows the code page it takes the file to be in until one is chosen)
-        select('File Origin', FILE_ORIGINS, src.encoding ?? (fetched ? detectFileOrigin(fetched.bytes) : 'utf-8'), (v) => reread({ ...src, encoding: v }));
-        select('Delimiter', opts, src.delimiter, (v) => reread({ ...src, delimiter: v }));
+        // (each from the source as it is now, not as it was when these lists were drawn: reread does
+        // not draw them again, so the other list's choice since then is kept)
+        const now = () => (q.source.kind === 'text' ? q.source : src);
+        select('File Origin', FILE_ORIGINS, src.encoding ?? (fetched ? detectFileOrigin(fetched.bytes) : 'utf-8'), (v) => reread({ ...now(), encoding: v }));
+        select('Delimiter', opts, src.delimiter, (v) => reread({ ...now(), delimiter: v }));
       } else if (src.kind === 'json' && fetched) {
         let paths: string[] = [];
         try { paths = jsonPaths(JSON.parse(decodeText(fetched.bytes))); } catch { /* shown as the problem */ }

@@ -693,3 +693,165 @@ describe('the MCP server\'s SI tools', () => {
     expect((tools.get('app_add_si_nmr') as unknown as { description: string }).description).toContain('1H, 13C, 19F, 31P, 11B, 15N, 29Si, 2H, 77Se, 119Sn or 195Pt');
   });
 });
+
+describe('#1139 outside review: a change that fails while others wait behind it', () => {
+  // A change already waiting in the project's queue (a box left, a box ticked) ran before the read-back
+  // that follows a failed write, and saved the compound with the refused value still in memory.
+  async function failing(o: Opened, folder: string): Promise<{ entered: Promise<void>; release: () => void; restore: () => void }> {
+    const write = o.f.writeText.bind(o.f);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((r) => { enter = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    let once = true;
+    o.f.writeText = async (rel, text) => {
+      if (once && rel.startsWith(folder + '/')) { once = false; enter(); await gate; throw new Error('The disk is full.'); }
+      return write(rel, text);
+    };
+    return { entered, release, restore: () => { o.f.writeText = write; } };
+  }
+  it('refuses a change already waiting behind it, which would save the refused value', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await tick(700);
+    const f = await failing(o, b.folder);
+    const live = call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await f.entered;
+    // (a save of the same compound queued behind it, as leaving one of its boxes makes)
+    const box = (o.mode as unknown as { act: (f: () => Promise<unknown>, redraw?: boolean) => Promise<void> }).act(() => o.p.saveCompound(b), false);
+    f.release();
+    const got = await live;
+    await box;
+    f.restore();
+    expect(got.error).toMatch(/The disk is full/);
+    expect(JSON.stringify(fileOf(o, b))).not.toContain('"57"');
+    expect(JSON.stringify((o.p.compounds.find((c) => c.id === b.id)!.data.values as Json).yield ?? {})).not.toContain('"57"');
+  });
+  it('makes the project read-only when it cannot be read back either, so the refused value is never saved', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await tick(700);
+    const f = await failing(o, b.folder);
+    const read = o.f.readText.bind(o.f);
+    const live = call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await f.entered;
+    o.f.readText = async () => { throw new Error('The drive went away.'); };
+    f.release();
+    const got = await live;
+    o.f.readText = read;
+    f.restore();
+    expect(got.error).toMatch(/The disk is full/);
+    expect(o.p.readOnly).toBe(true);
+    await expect(o.p.saveCompound(b)).rejects.toThrow(/could not read the project again/);
+    expect(JSON.stringify(fileOf(o, b))).not.toContain('"57"');
+  });
+});
+
+describe('#1139 outside review: a change asked for while the project is read again', () => {
+  it('is refused once the new compounds are in, though it was asked for after the reading began', async () => {
+    const o = await open();
+    const read = o.f.readText.bind(o.f);
+    let during: number | null = null;
+    o.f.readText = async (rel) => { during ??= o.p.revision; return read(rel); };
+    await o.p.reload();
+    o.f.readText = read;
+    // (a change asked for while the folder was being read saw `during`: it no longer matches)
+    expect(during).not.toBeNull();
+    expect(o.p.revision).not.toBe(during);
+  });
+  it('checks in its turn that the compound is still in the project', () => {
+    const src = readFileSync('src/ui/si-mode.ts', 'utf8');
+    for (const name of ['private async pasteStructure(', 'private async structureFromName(', 'private editStructure(']) {
+      const a = src.indexOf(name);
+      const body = src.slice(a, src.indexOf('\n  }\n', a));
+      const act = body.slice(body.indexOf('this.act('));
+      expect(act.indexOf('this.stillIn(p, c)'), name).toBeGreaterThan(0);
+      expect(act.indexOf('this.stillIn(p, c)'), name).toBeLessThan(act.indexOf('p.setStructure('));
+    }
+  });
+});
+
+describe('#1139 review: compounds from before the project was read again', () => {
+  it('are never saved over what was read', async () => {
+    const o = await open();
+    const old = byPrinted(o, '2b');
+    await o.p.reload();
+    (old.data.values as Json).yield = { percent: '57' };
+    await expect(o.p.saveCompound(old)).rejects.toThrow(/read again from its files/);
+    expect(JSON.stringify(fileOf(o, old))).not.toContain('"57"');
+    // (the compound as read now is saved as before)
+    await o.p.saveCompound(byPrinted(o, '2b'));
+  });
+  it('Undo that cannot read the project again makes it read-only', async () => {
+    const o = await open();
+    await call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await tick(700);
+    const read = o.f.readText.bind(o.f);
+    o.f.readText = async (rel) => { if (rel === 'project.json') throw new Error('The drive went away.'); return read(rel); };
+    await o.mode.undo();
+    o.f.readText = read;
+    expect(o.p.readOnly).toBe(true);
+  });
+});
+
+describe('#1139 outside review round 2', () => {
+  const METHANE = '\n  Example\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\nM  END\n';
+  it('a Canvas structure put on a compound while a Live Link write fails never saves the refused value', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await tick(700);
+    const write = o.f.writeText.bind(o.f);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((r) => { enter = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    let once = true;
+    o.f.writeText = async (rel, text) => {
+      if (once && rel.startsWith(b.folder + '/')) { once = false; enter(); await gate; throw new Error('The disk is full.'); }
+      return write(rel, text);
+    };
+    const live = call(o, { op: 'si-set-field', compound: '2b', field: 'yield', value: { percent: '57' } });
+    await entered;
+    const put = o.mode.replaceFromCanvas(o.tab as never, b.id, METHANE);
+    release();
+    await live; await put;
+    o.f.writeText = write;
+    expect(JSON.stringify(fileOf(o, byPrinted(o, '2b')))).not.toContain('"57"');
+  });
+  it('a report or file is not taken off a compound from before the project was read again', async () => {
+    const o = await open();
+    const b = byPrinted(o, '2b');
+    await o.p.addHrmsReport(b, 'report.txt', new TextEncoder().encode('m/z 137.0597'));
+    const there = () => [...o.f.files.keys()].some((k) => k.startsWith(b.folder + '/') && k.endsWith('/report.txt'));
+    expect(there()).toBe(true);
+    await o.p.reload();
+    await expect(o.p.removeHrmsReport(b, 'report.txt')).rejects.toThrow(/read again from its files/);
+    expect(there()).toBe(true);
+    const src = readFileSync('src/si/project.ts', 'utf8');
+    const rm = src.slice(src.indexOf('  async removeAttachment('));
+    expect(rm.indexOf('this.checkThere(c')).toBeLessThan(rm.indexOf('moveToTrash('));
+  });
+  it('a project made read-only because it could not be read again keeps its changes on close (web)', () => {
+    const p = new SiProject(new MemoryFolder('x'), '0');
+    p.stopSaving('test');
+    expect(p.readOnly).toBe(true);
+    expect(p.stoppedSaving).toBe(true);
+    const src = readFileSync('src/main.ts', 'utf8');
+    expect(src).toMatch(/t\.si!\.readOnly && !t\.si!\.stoppedSaving/);
+    expect(src).toMatch(/web\.discarded \|\| \(si\.readOnly && !si\.stoppedSaving\)/);
+    expect(src).toMatch(/\(!si\.readOnly \|\| si\.stoppedSaving\) && si\.lock/);
+  });
+});
+
+describe('#1139 Claude review of the round-2 fixes', () => {
+  it('a section from before the project was read again has no text written or file put on it', async () => {
+    const o = await open();
+    const s = await o.p.addSection('text', 'Notes');
+    await o.p.reload();
+    await expect(o.p.writeSectionText(s, 'Old text.')).rejects.toThrow(/read again from its files/);
+    await expect(o.p.attachSectionFile(s, 'a.pdf', new Uint8Array([37, 80, 68, 70]))).rejects.toThrow(/read again from its files/);
+  });
+  it('a structure added from the Canvas waits its turn in the project queue', () => {
+    const src = readFileSync('src/ui/si-mode.ts', 'utf8');
+    const a = src.indexOf('  async addFromCanvas(');
+    expect(src.slice(a, src.indexOf('\n  }\n', a))).toMatch(/await this\.change\(p, 'Add from Canvas'/);
+  });
+});

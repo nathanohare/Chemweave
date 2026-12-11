@@ -31,7 +31,7 @@ import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion, saveQuestionOpen,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -76,6 +76,8 @@ export interface Tab {
   windowOf: Tab | null;
   /** When its file on disk last changed and its size, as last opened or saved here (to notice changes made elsewhere). */
   stamp: FileStamp | null;
+  /** Recovered or restored with a file path but no stamp: the first save checks before writing over it. */
+  stampUnknown?: boolean;
   /** AutoSave switched on or off for this tab (File > AutoSave), or null to follow AutoSave and Recovery Options. */
   autoSave: boolean | null;
   /** Drawings: counts changes, so AutoSave and recovery copies know when there is something new. */
@@ -91,7 +93,13 @@ export interface Tab {
 export type SaveHow = 'saved' | 'autosaved';
 
 /** Where a tab opened from a file goes: `behind` the tab showing, without coming to the front; `made` is the tab, once made. */
-interface OpenAt { behind?: boolean; made?: Tab }
+interface OpenAt {
+  behind?: boolean;
+  made?: Tab;
+  /** Asked as the tab opened would come to the front: true keeps it behind (and sets `kept`). */
+  keepBehind?: () => boolean;
+  kept?: boolean;
+}
 
 export interface WorkspaceHooks {
   /** A 3-D molfile laid out flat with its stereochemistry kept, by the chemistry engine (src/io/molfile-3d.ts); left out where there is no engine. */
@@ -106,6 +114,10 @@ export interface WorkspaceHooks {
    * there, as on leaving a tab.
    */
   paneLeave?(tab: Tab): void;
+  /** Another tab came into the split screen's canvas beside the document or sheet showing (its file reloaded): draw it there. */
+  paneEntered?(tab: Tab): void;
+  /** A structure for a figure or cell is being drawn now (Done or Cancel still to come). */
+  drawingStructure?(): boolean;
   /** After a tab shows. `opened` is true for a file just opened or a new tab. */
   enter(tab: Tab, opened: boolean): void;
   /** Tabs were added, closed, renamed, or their unsaved marks changed. */
@@ -142,6 +154,11 @@ export interface WorkspaceHooks {
    * stop when the file has been changed elsewhere since it was opened ('save-as' asks for another place).
    */
   beforeWrite?(tab: Tab, ref: FileRef, name: string, how: SaveHow): Promise<'go' | 'stop' | 'save-as'>;
+  /**
+   * The app's drawing area holds a structure drawn for a cell, a figure or a window, not this tab's
+   * drawing: checked again just before the drawing is read for a save (beforeWrite may wait meanwhile).
+   */
+  drawingLent?(tab: Tab): boolean;
   /** The write that beforeWrite answered 'go' to has ended, written or not (after saved or autoSaveFailed). */
   written?(tab: Tab): void;
   /** Save As has a file name (`name`): anything to ask about saving under it, before it is written. */
@@ -172,6 +189,8 @@ export interface WorkspaceHooks {
   styleSheet?(tab: Tab, style: DocStyle): void;
   /** A tab is about to close (before asking to save it): finish any typing or structure being drawn. */
   closing?(tab: Tab): void;
+  /** Typing in the tab showing is held out of its cell while a data validation alert asks: the window waits for the answer. */
+  typingHeld?(tab: Tab): boolean;
   /** A tab was closed. */
   dropped?(tab: Tab): void;
   /**
@@ -193,6 +212,10 @@ export interface WorkspaceHooks {
     flush(tab: Tab): Promise<void>;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
+    /** Don't Save was chosen for it as the window closes (the other tabs still to be asked about): an AutoSave under way stops before it replaces the file. */
+    stopAutoSave?(tab: Tab): void;
+    /** How many changes the project has had (it goes up with each one), to tell a change made since a question was answered. */
+    changes?(tab: Tab): number;
   };
 }
 
@@ -264,6 +287,9 @@ export const counted = (n: number, noun: string, grouped = false): string => `${
 /** What an opened drawing holds, as the message after Open says it. */
 export const drawingCounts = (s: { atoms: number; bonds: number; captions: number; arrows: number }): string =>
   [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
+
+/** A save stopped because the drawing area holds a structure being drawn, not the tab's drawing (said by writeOnce). */
+class LentNow extends Error {}
 
 export class Workspace {
   tabs: Tab[] = [];
@@ -366,8 +392,24 @@ export class Workspace {
     const p = this.pane;
     if (!p) return;
     this.hooks.paneLeave?.(p);
+    this.noteChange(p);
     this.pane = null;
     this.host.swap(p.stash);
+  }
+
+  /**
+   * A structure for a figure or cell is being drawn in the app's document while this tab is the
+   * split screen's canvas beside the document or sheet showing (its drawing waits aside until Done
+   * or Cancel), or is the tab the structure goes into: it can't be replaced (reloaded from disk, or
+   * an AutoSave version restored) meanwhile.
+   */
+  drawnOver(t: Tab): boolean {
+    if (this.aside && this.pane === t) return true;
+    // (or for the tab showing, the document it is a window of, or a window of it: Done puts the
+    // structure into that document, which a reload would drop)
+    if (!this.hooks.drawingStructure?.()) return false;
+    const a = this.active;
+    return t === a || this.mainOf(a) === this.mainOf(t);
   }
 
   /** The tab beside this one in the split screen (null when it is in none). */
@@ -427,7 +469,7 @@ export class Workspace {
     else if (t.deck) dirty = t.deck.edits !== t.savedEdits;
     else if (t.mode === 'sheet') dirty = t.book!.edits !== this.mainOf(t).savedEdits;
     else if (t.mode === 'document') dirty = t.document!.edits !== this.mainOf(t).savedEdits;
-    else if (this.host.version !== t.seen) {
+    else if (this.isLive(t) && this.host.version !== t.seen) {
       t.seen = this.host.version;
       t.changes++;
       dirty = true;
@@ -448,6 +490,22 @@ export class Workspace {
       p.seen = this.host.version;
       p.changes++;
       if (!p.dirty) { p.dirty = true; this.hooks.changed(); }
+    }
+  }
+
+  /** Put uncommitted typing in `tab` (or another window of it, or a split-screen canvas) into its document, so a snapshot or check sees it. */
+  flushTab(tab: Tab): void {
+    if (!this.tabs.includes(tab) || this.drawnOver(tab)) return;
+    const main = this.mainOf(tab);
+    if (this.mainOf(this.active) === main) {
+      this.hooks.leave(this.active);
+      this.noteChange(this.active);
+      if (this.active !== main) this.noteChange(main);
+      this.hooks.enter(this.active, false);
+    }
+    if (main === this.pane && main !== this.active) {
+      this.hooks.paneLeave?.(main);
+      this.noteChange(main);
     }
   }
 
@@ -535,7 +593,7 @@ export class Workspace {
     const next = this.tabs.find((w) => w.windowOf === main);
     if (!next) return null;
     next.windowOf = null;
-    Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
+    Object.assign(next, { ref: main.ref, name: main.name, stamp: main.stamp, stampUnknown: main.stampUnknown, autoSave: main.autoSave, savedAt: main.savedAt, savedHow: main.savedHow, savedEdits: main.savedEdits, dirty: main.dirty });
     for (const w of this.tabs) if (w.windowOf === main) w.windowOf = next;
     return next;
   }
@@ -814,7 +872,10 @@ export class Workspace {
   private place(t: Tab, at: OpenAt = {}): void {
     this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
     at.made = t;
-    if (!at.behind) this.activate(t, true);
+    // (a structure began to be drawn into the tab this copy replaces while the file was read: coming
+    // to the front would end it into that tab, so the copy stays behind and is refused)
+    if (!at.behind && at.keepBehind?.()) at.kept = true;
+    else if (!at.behind) this.activate(t, true);
   }
 
   /** The tab showing (or `t`), when it is new and untouched (an opened file takes its place). */
@@ -841,7 +902,7 @@ export class Workspace {
     const t = this.makeTab('drawing', name, ref);
     t.stash = doc;
     // a V3000 file is saved back as V3000
-    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
+    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^[ \t]*\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
     // a Ketcher file named .json is saved back as Ketcher, not as ChemDoodle JSON
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.place(t, o.at);
@@ -961,36 +1022,57 @@ export class Workspace {
    * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
    * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean; behind?: boolean }): Promise<Tab | null> {
-    if (as.replace && !this.tabs.includes(as.replace)) return null;
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; stampUnknown?: boolean; replace?: Tab; still?: () => boolean; behind?: boolean }): Promise<Tab | null> {
+    const rep = as.replace ? this.mainOf(as.replace) : undefined;
+    if (as.replace && (!this.tabs.includes(as.replace) || !this.tabs.includes(rep!))) return null;
+    // (a structure for a figure or cell is being drawn into it: refused before opening anything, since opening
+    // the copy brings a tab to the front, which would end that drawing into the tab being replaced)
+    if (rep && this.drawnOver(rep)) return null;
     // (`behind`: a tab replaced behind the one showing, as a file reloaded from disk, is opened
     // without coming to the front, so the tab showing is never left (its typing, Outline View or
     // notes kept as they are), and an untouched new tab showing stays open)
-    const at: OpenAt = { behind: !!as.behind && !!as.replace && as.replace !== this.active };
+    const at: OpenAt = { behind: !!as.behind && !!rep && rep !== this.active };
+    if (rep) at.keepBehind = () => this.tabs.includes(rep) && this.drawnOver(rep);
     const before = this.active;
     if (!(await this.openBytesNow(bytes, as.name, { kind: 'none' }, file, undefined, at))) return null;
     const t = at.made;
     if (!t || !this.tabs.includes(t)) return null;
+    if (at.kept) { this.drop(t); return null; }
     // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
-    if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()))) {
+    // (nor while a structure for a figure or cell is drawn in the split screen's canvas being replaced:
+    // the app's document holds that structure then, and the canvas waits aside until Done or Cancel)
+    // another window of the document showing is left first, as on going to another tab: a cell or
+    // caption being typed there is put into the document, so `still` sees it and the edit is not
+    // put into the copy about to be dropped
+    // (a structure being drawn there is checked first: leaving would end it into the copy being dropped)
+    const old0 = rep;
+    const busy = !!old0 && this.tabs.includes(old0) && this.drawnOver(old0);
+    const shownWindow = !busy && !!old0 && this.tabs.includes(old0) && this.active !== t && this.active.windowOf === old0;
+    if (shownWindow) { this.hooks.leave(this.active); this.noteChange(this.active); this.noteChange(old0); }
+    else if (!busy && old0 && this.tabs.includes(old0) && before.windowOf === old0 && this.active === t) this.noteChange(old0);
+    // (and a split screen canvas being replaced: a caption still being typed in it is finished there first)
+    if (!busy && old0 && old0 === this.pane) { this.hooks.paneLeave?.(old0); this.noteChange(old0); }
+    if (rep && (busy || !this.tabs.includes(rep) || (as.still && !as.still()))) {
       const shown = this.active === t;
       this.drop(t);
       if (shown && this.tabs.includes(before)) this.activate(before);
+      if (shownWindow && this.tabs.includes(this.active)) this.hooks.enter(this.active, false);
       return null;
     }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
     // (reloading a file that has been damaged since, say)
     const own = !this.notTheFile;
+    const old = rep;
     if (own) {
       t.ref = as.ref;
       t.stamp = as.stamp;
+      t.stampUnknown = as.stamp ? false : (as.stampUnknown ?? (old ? old.stampUnknown : undefined));
     }
     if (as.dirty) {
       t.dirty = true;
       // decks, sheets and documents work out their unsaved mark from their change counts
       t.savedEdits = -1;
     }
-    const old = as.replace;
     if (old && this.tabs.includes(old)) {
       t.autoSave = old.autoSave;
       // in the split screen in the old tab's place (a canvas beside a document or sheet comes back in beside it)
@@ -999,11 +1081,15 @@ export class Workspace {
         this.paneOut();
         this.split = { left: sp.left === old ? t : sp.left, right: sp.right === old ? t : sp.right };
         this.paneIn();
+        // (a live canvas came in beside the document or sheet showing: drawn there, with its zoom and scroll restored)
+        if (this.pane) this.hooks.paneEntered?.(this.pane);
         // a drawing that took a live canvas's place came to the front on opening: the document or sheet beside it shows, with the drawing beside it again
         const b = this.active === t && t.mode === 'drawing' ? this.besideOf(t) : null;
         if (b && bothLive(t.mode, b.mode)) this.activate(b);
       }
       // the other windows of the document show the new copy (and save to its file)
+      // (one of them showing is left first, as on going to another tab: Read Mode, Find and a cell
+      // being typed in end on the old copy, so the new one shows afresh)
       for (const w of this.tabs) {
         if (w.windowOf !== old) continue;
         Object.assign(w, { windowOf: t, document: t.document, book: t.book, stamp: t.stamp, sheetState: null });
@@ -1014,6 +1100,8 @@ export class Workspace {
       // (the tab replaced was showing, as when it came to the front while the copy was read: the copy shows)
       if (old === this.active) this.activate(t, true);
       this.drop(old);
+      // (another window of the document is the tab showing: it shows the new copy, so what is typed there goes into the file)
+      if (shownWindow && this.tabs.includes(this.active)) this.hooks.enter(this.active, false);
     }
     if (t.ref.kind !== 'none') this.hooks.opened?.(t);
     this.hooks.changed();
@@ -1026,6 +1114,12 @@ export class Workspace {
   closeWait = 10_000;
   /** Tabs being closed now: closing one again meanwhile (Ctrl+W twice) waits for the same answer. */
   private closingNow = new Map<Tab, Promise<boolean>>();
+  /** A window close (closeAll) in progress: a second close request waits for the same answer. */
+  private closingAll: Promise<boolean> | null = null;
+  /** Tabs whose changes were answered Don't Save while closing: an AutoSave in flight does not write over their files. */
+  private discardedTabs = new Set<Tab>();
+  /** Don't Save was chosen for the tab as it (or the window) closes, and not taken back: AutoSave leaves it alone. */
+  discardChosen(tab: Tab): boolean { return this.discardedTabs.has(tab); }
 
   /** Close a tab, offering to save changes first. False when the user chose to keep it open. */
   close(tab: Tab = this.active): Promise<boolean> {
@@ -1036,31 +1130,54 @@ export class Workspace {
     return p;
   }
 
+  /** A split screen canvas beside `tab` (or `tab` itself in the pane): a caption still being typed in it is finished there, so it is counted. */
+  private leavePaneOf(tab: Tab): void {
+    if (this.pane && (tab === this.pane || tab === this.active) && this.pane !== this.active) {
+      this.hooks.paneLeave?.(this.pane);
+      this.noteChange(this.pane);
+    }
+  }
+
   private async closeNow(tab: Tab): Promise<boolean> {
     this.hooks.closing?.(tab);
+    // (a cell whose typing a data validation alert holds is answered first: leaving the sheet would drop it)
+    if (this.heldTyping()) return false;
+    // (a split screen canvas: a caption still being typed in it is finished there first, so it is counted)
+    this.leavePaneOf(tab);
+    if (tab === this.active) this.noteChange(tab);
     // another window of a document: closing it closes nothing else (the document stays open in its other tabs)
     if (tab.windowOf) { this.drop(tab); return true; }
-    // (a save of it being written first: the next window then takes over the file as that save left
-    // it, saved and with its new stamp, rather than as it was before)
+    // (a save of it being written first: finishes before the tab is dropped or handed over, so
+    // nothing is lost mid-write and the next window takes over the file as that save left it)
     const writing = this.writing.get(tab);
-    if (writing && this.tabs.some((w) => w.windowOf === tab)) {
+    if (writing) {
       // (a save that never ends, such as a network drive that stopped answering, doesn't keep the tab open)
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([writing.catch(() => {}), new Promise<void>((r) => { timer = setTimeout(r, this.closeWait); })]);
       clearTimeout(timer);
       if (!this.tabs.includes(tab)) return true;
       if (tab.windowOf) { this.drop(tab); return true; }
+      this.leavePaneOf(tab);
+      if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
     if (this.handOver(tab)) { this.drop(tab); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
-    if (tab.dirty) {
+    // (asked again when changed while it was saved: the save keeps the tab marked unsaved then)
+    while (tab.dirty && this.tabs.includes(tab)) {
       if (tab !== this.active && tab !== this.pane) this.activate(tab);
       const answer = await askSaveChanges(tab.name);
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(tab))) return false;
-      if (answer === 'discard') this.hooks.si?.discarded(tab);
+      if (answer === 'discard') { this.discardedTabs.add(tab); this.hooks.si?.discarded(tab); break; }
+      // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
+      if (tab === this.active) this.hooks.closing?.(tab);
+      // (a split screen canvas: a caption typed there while it saved is finished there, so it is counted)
+      this.leavePaneOf(tab);
+      if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
+      if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
+    if (!this.tabs.includes(tab)) return true;
     this.drop(tab);
     return true;
   }
@@ -1069,6 +1186,7 @@ export class Workspace {
   private drop(tab: Tab): void {
     const i = this.tabs.indexOf(tab);
     if (i < 0) return;
+    this.discardedTabs.delete(tab);
     // a tab in the split screen: the split closes
     if (tab === this.pane) this.paneOut();
     if (this.besideOf(tab)) this.split = null;
@@ -1092,32 +1210,107 @@ export class Workspace {
     this.hooks.changed();
   }
 
+  /** Whether the tab showing has typing a data validation alert holds (said, and the close waits). */
+  private heldTyping(): boolean {
+    if (!this.hooks.typingHeld?.(this.active)) return false;
+    this.hooks.flash('Answer the data validation alert for the cell being typed in first.');
+    return true;
+  }
+
   /** Before the window closes: offer to save each tab with changes. False to keep the window open. */
-  async closeAll(): Promise<boolean> {
+  closeAll(): Promise<boolean> {
+    if (this.closingAll) return this.closingAll;
+    const p = this.closeAllNow().finally(() => { if (this.closingAll === p) this.closingAll = null; });
+    this.closingAll = p;
+    return p;
+  }
+
+  private async closeAllNow(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
-    for (const t of [...this.tabs]) {
-      if (!t.dirty || t.windowOf) continue;
-      this.activate(t);
-      const answer = await askSaveChanges(t.name);
-      if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') discard.push(t);
+    // (AutoSave waits until every tab is answered: a Don't Save already given isn't undone by an
+    // AutoSave while a later tab's question or Save As dialog is open)
+    // (and, once every tab is answered, it stays held while the window closes: a Don't Save
+    // isn't undone by an AutoSave while saves being written are finished and the app cleans up)
+    // (a close asked again, after one that didn't go through, holds it once)
+    this.cancelClose();
+    const release = holdSaveQuestion();
+    let closing = false;
+    try {
+      // (what each tab answered Don't Save had then: changed again while the window waits, it is asked about again)
+      const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}|${t.mode === 'si' ? this.hooks.si?.changes?.(t) ?? '' : ''}`;
+      const marks = new Map<Tab, string>();
+      // (writes that already timed out in an earlier round are not waited on for another full closeWait)
+      const timedOut = new Set<Promise<unknown>>();
+      // (a cell whose typing a data validation alert holds is answered first: going to another tab to ask
+      // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
+      if (this.heldTyping()) return false;
+      const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
+      paneLeave();
+      for (;;) {
+        for (const t of [...this.tabs]) {
+          if (!t.dirty || t.windowOf || discard.includes(t)) continue;
+          this.activate(t);
+          const answer = await askSaveChanges(t.name);
+          if (answer === 'cancel') return false;
+          if (answer === 'save' && !(await this.save(t))) return false;
+          if (answer === 'discard') { discard.push(t); this.discardedTabs.add(t); marks.set(t, mark(t)); if (t.mode === 'si') this.hooks.si?.stopAutoSave?.(t); }
+        }
+        // a save still being written (AutoSave's, or one started just before) is finished before the
+        // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
+        await this.finishWrites(timedOut);
+        // (the window can still be worked in meanwhile: a change made then is asked about too, not
+        // closed unsaved with its recovery copy deleted)
+        // (what is half done in the tab showing, a freeform or SI text still being typed, counted first)
+        this.hooks.closing?.(this.active);
+        // (and the split screen canvas beside it: a caption still being typed there)
+        paneLeave();
+        if (this.hooks.si) {
+          for (const t of [...this.tabs]) if (t.mode === 'si') { await this.hooks.si.flush(t); this.noteChange(t); }
+        }
+        this.noteChange(this.active);
+        for (let i = discard.length - 1; i >= 0; i--) {
+          const t = discard[i];
+          if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) {
+            discard.splice(i, 1);
+            this.discardedTabs.delete(t);
+          }
+        }
+        // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
+        if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
+        if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
+      }
+      for (const t of discard) this.hooks.si?.discarded(t);
+      closing = true;
+      this.closingHold = release;
+    } finally {
+      if (!closing) {
+        for (const t of discard) this.discardedTabs.delete(t);
+        release();
+      }
     }
-    for (const t of discard) this.hooks.si?.discarded(t);
-    // a save still being written (AutoSave's, or one started just before) is finished before the
-    // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
-    await this.finishWrites();
     return true;
+  }
+
+  /** The hold on AutoSave a `closeAll` answered for every tab keeps while the window closes. */
+  private closingHold: (() => void) | null = null;
+
+  /** The window did not close after all (closing it failed): AutoSave goes on. */
+  cancelClose(): void {
+    const release = this.closingHold;
+    this.closingHold = null;
+    this.discardedTabs.clear();
+    release?.();
   }
 
   /**
    * Wait for the saves being written to finish, those started meanwhile too, but no longer than
    * `closeWait` in all. (A save waiting on a question, as File Changed on Disk, waits as long.)
+   * Writes in `skip` already timed out in an earlier round and are not waited on again.
    */
-  async finishWrites(): Promise<void> {
+  async finishWrites(skip?: Set<Promise<unknown>>): Promise<void> {
     const until = Date.now() + this.closeWait;
-    const waited = new Set<Promise<unknown>>();
+    const waited = new Set<Promise<unknown>>(skip);
     for (;;) {
       const pending = [...this.writing.values()].filter((w) => !waited.has(w));
       const left = until - Date.now();
@@ -1126,7 +1319,10 @@ export class Workspace {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const out = await Promise.race([Promise.allSettled(pending).then(() => false), new Promise<boolean>((r) => { timer = setTimeout(() => r(true), left); })]);
       clearTimeout(timer);
-      if (out) return;
+      if (out) {
+        if (skip) for (const w of pending) skip.add(w);
+        return;
+      }
     }
   }
 
@@ -1181,11 +1377,17 @@ export class Workspace {
   }
 
   /** The tab's contents as the file `name` says (by its extension), without changing anything. */
-  async encode(tab: Tab, name: string): Promise<{ data: string | Uint8Array; type: FileType; note: string }> {
+  /** Throws LentNow when the app's drawing area holds a structure drawn for a cell, figure or window in place of this tab's drawing or slide. */
+  private notLent(tab: Tab): void {
+    if (!tab.book && !tab.document && this.hooks.drawingLent?.(tab)) throw new LentNow();
+  }
+
+  async encode(tab: Tab, name: string, saving = false): Promise<{ data: string | Uint8Array; type: FileType; note: string }> {
     const ext = extensionOf(name);
     if (tab.deck) {
       const deck = tab.deck;
       const { writePptx } = await import('./io/pptx-write');
+      if (saving) this.notLent(tab);
       // (each slide's drawing copied as it is now: writing takes a while, and meanwhile the person may go to
       // another slide or tab, which swaps drawings in and out of the app's document)
       // (in Slide Master view, the deck's own slides with the master and layouts as the view has them now)
@@ -1215,6 +1417,7 @@ export class Workspace {
     if (exchange) return exchangeFile(this.docOf(tab), exchange, name, tab.v3000);
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
+    if (saving) this.notLent(tab);
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
     if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
     const told: string[] = [];
@@ -1302,10 +1505,12 @@ export class Workspace {
     const was = tab.ref;
     let enc;
     try {
+      if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       const go = (await this.hooks.beforeWrite?.(tab, ref, name, how)) ?? 'go';
       if (go === 'stop') return false;
       if (go === 'save-as') return 'save-as';
       going.on = true;
+      if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       // a drawing on a fixed page is moved back onto it first: that move is saved, so it leaves nothing unsaved
       // (changes made before it are counted first, so only the move itself goes uncounted)
       if (drawing && tab.mode === 'drawing') {
@@ -1313,14 +1518,25 @@ export class Workspace {
         keepOnPage(this.docOf(tab));
         if (this.isLive(tab)) tab.seen = this.host.version;
       }
+      // (a structure drawn in the drawing area while beforeWrite waited, as on a question about the file:
+      // the area holds that structure now, never written over the file; a slide's drawing too. Checked
+      // again by encode after each wait of its own, as for pictures to decode)
+      this.notLent(tab);
       // (the drawing is read now, at once: changes from here on stay unsaved)
       if (drawing) changes = this.countChanges(tab);
-      enc = await this.encode(tab, name);
+      enc = await this.encode(tab, name, true);
+      // (an AutoSave already encoding when the Save Changes question opened or Don't Save was chosen
+      // stops before writing over the file)
+      if (auto && (!this.tabs.includes(tab) || this.discardedTabs.has(tab) || saveQuestionOpen())) return false;
       await writeFile(ref, name, enc.data, enc.type);
       if (!auto) enc.note += this.officeNoteFor(tab, name);
       // later saves of a ChemDraw file rewrite only what changed since this one (unless it changed while being written)
       if (enc.type === CDXML && this.countChanges(tab) === changes) adoptSaved(this.docOf(tab), enc.data as string);
     } catch (e) {
+      if (e instanceof LentNow) {
+        if (!auto) this.hooks.flash(`${tab.name} was not saved: finish the structure being drawn first (Apply or Cancel), then save.`, 7000);
+        return false;
+      }
       const msg = `Could not save ${name}: ${e instanceof Error ? e.message : String(e)}`;
       if (auto) this.hooks.autoSaveFailed?.(tab, msg);
       else await showError(msg);
@@ -1340,6 +1556,7 @@ export class Workspace {
     tab.savedAt = Date.now();
     tab.savedHow = how;
     tab.stamp = await stampOf(ref);
+    tab.stampUnknown = false;
     this.syncWindows(tab);
     this.hooks.saved?.(tab, typeof enc.data === 'string' ? new TextEncoder().encode(enc.data) : enc.data, how, was);
     if (ref.kind === 'path' && !this.quiet) this.hooks.remember?.(ref.path);

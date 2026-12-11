@@ -15,6 +15,7 @@
 import { parsePyJson, dumpPyJson } from './pyjson';
 import { newId, safeFilename } from './ids';
 import { COMPOUND_FILE, COMPOUNDS_DIR, GP_DIR, PRIVATE_DIR, SCHEME_FILE, SECTION_FILE, SECTIONS_DIR, SiProjectError, TRASH_DIR, compoundsOf, fieldKeys, fieldsOf, removedFieldsOf, valuesOf, type Json, type SiProject } from './project';
+import { isAppFile } from './folder';
 import { editorData, findStep, START, syncChildren } from './scheme-edit';
 import { fieldDef } from './fields';
 import { CAPTION_KEY, storedCaption } from './object-captions';
@@ -42,6 +43,19 @@ const indexOf = (info: Json, key = 'original_index'): number | null => {
   const n = Number(info[key]);
   return info[key] !== null && info[key] !== '' && Number.isInteger(n) ? n : null;
 };
+/** Files in a Trash entry that belong to Chemweave or the system, not leftovers to keep. */
+const trashIgnored = (name: string): boolean => name === 'entry.json' || name.startsWith('.restored-') || isAppFile(name);
+
+/** Remove a Trash entry after its files were restored by copying, or set only the copied files aside when anything else is left. */
+async function dropRestoredTrash(p: SiProject, folder: string, restored: Iterable<string>): Promise<void> {
+  const done = new Set(restored);
+  const left = (await p.folder.entries(folder, { hidden: true })).filter((e) => !trashIgnored(e.name) && !done.has(e.name));
+  if (!left.length) {
+    await p.folder.removeTrash(folder).catch(() => {});
+    return;
+  }
+  for (const name of done) await p.setAside(join(folder, name)).catch(() => {});
+}
 
 /** What each kind is called in the Trash window. */
 export const KIND_NAMES: Record<string, string> = {
@@ -56,8 +70,11 @@ export const RESTORABLE = new Set(['section', 'compound', 'scheme', 'gp', 'figur
 /** Everything in the Trash, newest first. */
 export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   const out: TrashEntry[] = [];
+  // (a trash folder that is itself a link, to a folder elsewhere, holds no entry of the project's; coordinators #808)
+  if ((await p.folder.entries('')).some((e) => e.name === TRASH_DIR && e.link)) return out;
   for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
-    if (!e.folder) continue;
+    // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
+    if (!e.folder || e.link) continue;
     let info: unknown = null;
     const text = await p.folder.readText(join(TRASH_DIR, e.name, 'entry.json')).catch(() => null);
     if (text !== null) { try { info = parsePyJson(text); } catch { info = null; } }
@@ -66,7 +83,7 @@ export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
       const name = info.name === undefined || info.name === null || info.name === '' ? e.name : String(info.name);
       out.push({ id: e.name, kind: typeof info.kind === 'string' ? info.kind : '?', name: pending ? `${name} (deletion did not finish)` : name, deletedAt: str(info.deleted_at), deletedBy: str(info.deleted_by), pending, info });
     } else {
-      const inside = (await p.folder.entries(join(TRASH_DIR, e.name))).map((x) => x.name);
+      const inside = (await p.folder.entries(join(TRASH_DIR, e.name), { hidden: true })).map((x) => x.name).filter((n) => !trashIgnored(n));
       if (inside.length) out.push({ id: e.name, kind: 'incomplete', name: `Unfinished deletion: ${inside.join(', ')}`, deletedAt: '', deletedBy: '', pending: false, info: { item: '' } });
     }
   }
@@ -103,7 +120,7 @@ export async function restoreFromTrash(p: SiProject, id: string): Promise<string
   if (!safeName(item)) throw damaged(folder);
   const message = await RESTORE[entry.kind](p, entry, folder, item);
   // what was put back has left the entry; the entry goes unless files it didn't describe are left
-  const left = (await p.folder.entries(folder)).filter((e) => e.name !== 'entry.json');
+  const left = (await p.folder.entries(folder, { hidden: true })).filter((e) => !trashIgnored(e.name));
   if (!left.length) await p.folder.removeTrash(folder);
   else if (entry.kind === 'section' || entry.kind === 'scheme') {
     // (its description is set aside, so the Trash shows the rest as an unfinished deletion)
@@ -232,7 +249,7 @@ const RESTORE: Record<string, Restore> = {
     if (!bytes) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
     // (the section's current file goes to the Trash, as a newly chosen one does)
     await p.attachSectionFile(s, item, bytes);
-    await p.folder.removeTrash(folder).catch(() => {});
+    await dropRestoredTrash(p, folder, [item]);
     return `Restored ${item} to “${s.name}”.`;
   },
 
@@ -246,7 +263,7 @@ const RESTORE: Record<string, Restore> = {
       const mol = await p.folder.readText(join(folder, item));
       if (!mol) throw new SiProjectError('This Trash item is empty: there is nothing to restore.');
       await p.setStructure(c, mol);
-      await p.folder.removeTrash(folder).catch(() => {});
+      await dropRestoredTrash(p, folder, [item]);
       return `Restored the structure of “${e.name}”.`;
     }
     if (key === 'hrms_reports') {
@@ -386,22 +403,24 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
   const hasFile = kind === 'figure' ? isObj(s.data.figures) && Object.hasOwn(s.data.figures, id) : !!id && (await p.folder.exists(join(s.folder, 'tables', `${safeFilename(id)}.json`)));
   const refill = inText && !hasFile;
   if (!refill && (!id || used.has(id))) id = newId(kind === 'figure' ? 'f' : 't');
+  const restored = [item];
   if (kind === 'figure') {
     const ext = item.slice(item.lastIndexOf('.'));
     const stem = item.slice(0, item.length - ext.length);
     const others: Record<string, Uint8Array> = {};
     // (a cropped or rotated picture: shown so again; an older project's edited copy has its original put back beside it)
     const edited = new Set(names(e.info, 'edited_files'));
-    for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) others[o.slice(o.lastIndexOf('.') + 1)] = b; }
+    for (const o of names(e.info, 'companions')) { if (edited.has(o)) continue; const b = await p.folder.readBytes(join(folder, o)); if (b) { others[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
     const path = await p.addSectionPicture(s, stem + ext, (await p.folder.readBytes(join(folder, item)))!, others);
     let editRec: Record<string, unknown> | null = null;
     const orig = str(e.info.edited_original);
     if (orig && edited.has(orig) && isObj(e.info.edited)) {
       const bytes = await p.folder.readBytes(join(folder, orig));
       if (bytes) {
+        restored.push(orig);
         const ost = orig.replace(/\.[^.]+$/, '');
         const oothers: Record<string, Uint8Array> = {};
-        for (const o of edited) if (o !== orig && o.startsWith(ost + '.')) { const b = await p.folder.readBytes(join(folder, o)); if (b) oothers[o.slice(o.lastIndexOf('.') + 1)] = b; }
+        for (const o of edited) if (o !== orig && o.startsWith(ost + '.')) { const b = await p.folder.readBytes(join(folder, o)); if (b) { oothers[o.slice(o.lastIndexOf('.') + 1)] = b; restored.push(o); } }
         const opath = await p.addSectionPicture(s, orig, bytes, oothers);
         editRec = { ...e.info.edited, original: opath, copy: path };
       }
@@ -414,7 +433,7 @@ async function restoreObject(p: SiProject, e: TrashEntry, folder: string, item: 
     if (storedCaption(table) === null && str(e.info.caption)) table[CAPTION_KEY] = str(e.info.caption);
     await p.writeTable(s, table);
   }
-  await p.folder.removeTrash(folder).catch(() => {});
+  await dropRestoredTrash(p, folder, restored);
   if (refill) return `Restored the ${kind} in “${s.name}”.`;
   const align = str(e.info.align);
   const line = `${align === 'left' || align === 'right' ? `!align{${align}} ` : ''}${mark(id)}`;

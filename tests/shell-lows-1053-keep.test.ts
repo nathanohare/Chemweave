@@ -23,7 +23,7 @@ describe('Version History ▸ Restore Version while another tab comes to the fro
     const asked: { behind?: boolean; replace?: Tab }[] = [];
     const ws = {
       tabs: [tab], fileTabs: [tab],
-      copyOf: async () => ({ name: 'a.cdxml', data: bytes('now') }),
+      copyOf: async () => ({ name: 'a.cdxml', data: bytes('now') }), token: () => 0,
       openAs: async (_b: Uint8Array, _f: string, as: { behind?: boolean; replace?: Tab }) => { asked.push(as); return tab; },
     } as unknown as Workspace;
     const prefs = { ...DEFAULT_KEEP, versionsKeep: 30, versionsDays: 0, autoSave: false, recoveryMinutes: 0 };

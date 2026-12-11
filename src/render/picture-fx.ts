@@ -543,6 +543,17 @@ export function fxSrc(p: FxPicture): string | undefined {
   return m.url;
 }
 
+/**
+ * fxSrc for a picture given to someone (a file, a copy, a printout): nothing, rather than the whole
+ * original, when its settings hide part of it (cut to a shape, background removed, a color made
+ * see-through) and they can't be worked in now (its image timed out or failed to decode, or there is
+ * no browser, as on the command line). The part hidden must never reach the file.
+ */
+export function fxSrcToShare(p: FxPicture): string | undefined {
+  const src = fxSrc(p);
+  return src === p.src && hidesPart(p.fx) ? undefined : src;
+}
+
 /** The picture with only the settings `only` says worked in, as PNG bytes, once its image has loaded (null with nothing to do). */
 export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint8Array | null> {
   const fx = only === 'baked' ? bakedPart(p.fx) : tidyFx(p.fx);
@@ -553,9 +564,15 @@ export async function fxPng(p: FxPicture, only?: 'baked' | 'live'): Promise<Uint
   return blob ? new Uint8Array(await blob.arrayBuffer()) : null;
 }
 
-/** The picture as shown, as a data URL, once loaded (for exports, which can wait). */
-export async function fxSrcAsync(p: FxPicture): Promise<string | undefined> {
+/**
+ * The picture as shown, as a data URL, once loaded (for exports, which can wait). When its settings
+ * can't be worked in it is its own image, unless `strict`: then it refuses, for a copy that must
+ * never hold what a shape cut or a removed background hides (a picture copied on its own).
+ */
+export async function fxSrcAsync(p: FxPicture, strict = false): Promise<string | undefined> {
   if (!hasFx(p.fx) || !p.src) return p.src;
   const png = await fxPng(p).catch(() => null);
-  return png ? dataUrl(png, 'image/png') : p.src;
+  if (png) return dataUrl(png, 'image/png');
+  if (strict) throw new Error('its Picture Format settings could not be worked in, so it was not copied');
+  return p.src;
 }

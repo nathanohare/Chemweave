@@ -5,14 +5,15 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensionOf, withExtension } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, fileMissing, pathFound, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
+import { browserVersionKey } from './version-handles';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
 import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
-import { sameStamp, lockPath, lockText, lockSession, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
+import { sameStamp, savedOverCheck, lockPath, lockText, lockSession, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
 import { notice, closeNotice, choose, recoverDialog, versionDialog, optionsDialog, when } from '../ui/keep-ui';
 
 export interface KeeperHost {
@@ -52,14 +53,20 @@ export function versionStamp(at: number): string {
   return `${d.toLocaleDateString('en-US', { month: 'short' })} ${d.getDate()}, ${two(d.getHours())}.${two(d.getMinutes())}`;
 }
 
-function versionKey(ref: FileRef, name: string): string | null {
+async function versionKey(ref: FileRef, name: string, look = false): Promise<string | null> {
   if (ref.kind === 'path') return ref.path;
-  if (ref.kind === 'handle') return `browser:${ref.handle.name || name}`;
+  // (a browser file by a key of its own, not its name alone: two files of one name in different folders have one each;
+  // `look`, for Version History, claims none)
+  if (ref.kind === 'handle') return browserVersionKey(ref.handle, name, undefined, look);
   return null;
 }
 
-/** A modal window is open (one opened with showModal(); tool windows opened with show() stay open beside the work). */
+/**
+ * A modal window is open (one opened with showModal(); tool windows opened with show() stay open
+ * beside the work), or the system's Save Changes question, which no dialog element shows.
+ */
 function modalOpen(): boolean {
+  if (saveQuestionOpen()) return true;
   for (const d of document.querySelectorAll('dialog[open]')) {
     // (src/ui/modal-guard.ts marks every modal window; :modal where the browser knows it)
     if (d.classList.contains('is-modal')) return true;
@@ -274,7 +281,7 @@ export class Keeper {
   adopt(t: Tab, file: string, data: Uint8Array, token = this.ws.token(t)): void {
     if (this.ended || !t.dirty) return;
     // (`token`: its edit count when it was opened from the copy, so a change since is copied again)
-    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token }, file, data).catch(() => {});
+    void this.recovery.adopt({ id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp, token, v3000: !!t.v3000, ketJson: !!t.ketJson }, file, data).catch(() => {});
   }
 
   /** Copy every tab with unsaved changes now (and delete copies no longer needed). */
@@ -282,9 +289,12 @@ export class Keeper {
     const ws = this.ws, host = this.host;
     // (whether its drawing is lent out, and what it holds, are read when its turn comes to be
     // copied: the copies wait for others being made first, and a structure may be drawn meanwhile)
+    // (its name, file and how the file is written are read together, when its turn comes, as its token is:
+    // a Save As meanwhile changes them all, never the format alone beside the old name)
     const tabs: Copyable[] = ws.fileTabs.map((t) => ({
-      id: t.id, name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.stamp,
+      id: t.id, get name() { return t.name; }, mode: t.mode, get path() { return t.ref.kind === 'path' ? t.ref.path : null; }, get stamp() { return t.stamp; },
       dirty: t.dirty, get token() { return ws.token(t); }, copy: () => ws.copyOf(t), get held() { return !!host.lent?.(t); },
+      get v3000() { return !!t.v3000; }, get ketJson() { return !!t.ketJson; },
     }));
     return this.recovery.copy(tabs);
   }
@@ -343,31 +353,58 @@ export class Keeper {
     if (ref.kind === 'none') return 'go';
     const p = this.prefs;
     // saving over a file someone or something else has changed since it was opened or saved here
-    if (sameRef(tab.ref, ref) && tab.stamp && p.changedOnDisk !== 'ignore' && !this.isWriting(tab)) {
+    if (sameRef(tab.ref, ref) && (tab.stamp || tab.stampUnknown) && p.changedOnDisk !== 'ignore' && !this.isWriting(tab)) {
       const writes = this.writes.get(tab.id) ?? 0;
       const disk = await stampOf(ref);
+      // (a path the browser can't look at is taken as gone, as before: AutoSave waits rather than writing a new file)
+      const missing = disk ? undefined : ref.kind === 'path' ? (desktop ? await fileMissing(ref.path) : true) : undefined;
       // (another save of this tab started meanwhile: the stamp may be its half-written file)
       const ours = this.isWriting(tab) || (this.writes.get(tab.id) ?? 0) !== writes;
+      const seen = ours ? null : savedOverCheck(tab.stamp, !!tab.stampUnknown, disk, missing);
       // the file has gone missing (moved, or a sync or drive away for a moment): AutoSave waits
       // rather than making a new file in its place; saving by hand recreates it
-      if (!disk && !ours && how === 'autosaved' && ref.kind === 'path') {
-        this.missing(tab);
-        return 'stop';
-      }
-      if (disk && !ours && !sameStamp(disk, tab.stamp)) {
-        if (how === 'autosaved') {
-          this.paused.add(tab.id);
-          await this.changedOnDisk(tab, disk);
+      if (seen === 'missing') {
+        if (how === 'autosaved' && ref.kind === 'path') {
+          this.missing(tab);
           return 'stop';
         }
-        const i = await choose('File Changed on Disk', `${name} was changed by another program or person since you opened or saved it (${when(disk.modified)}). Saving now overwrites those changes.`,
+      } else if (seen) {
+        const unknown = seen === 'unknown';
+        if (how === 'autosaved') {
+          if (disk) {
+            this.paused.add(tab.id);
+            await this.changedOnDisk(tab, disk, unknown);
+          } else if (tab.stamp) {
+            // (a file kept a stamp of that can't be looked at for now, as a network drive away a moment:
+            // AutoSave waits, and goes on by itself once the file is seen again as it was, as for a missing one)
+            if (this.told.get(tab.id) !== MISSING) {
+              this.told.set(tab.id, MISSING);
+              if (!this.paused.has(tab.id)) { this.paused.add(tab.id); this.missingPaused.add(tab.id); }
+              notice(`disk-${tab.id}`, `AutoSave paused for ${tab.name}`, `${name} can’t be read just now, so it couldn’t be checked for changes made outside Chemweave. AutoSave goes on once it can be read again; Save saves it now.`, [
+                { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+                { label: 'Dismiss', run: () => {} },
+              ]);
+            }
+          } else {
+            this.paused.add(tab.id);
+            this.missingPaused.delete(tab.id);
+            notice(`disk-${tab.id}`, `AutoSave stopped for ${tab.name}`, `${name} couldn’t be checked for changes made outside Chemweave. AutoSave waits until you save it yourself (Ctrl+S).`, [
+              { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+              { label: 'Dismiss', run: () => {} },
+            ]);
+          }
+          return 'stop';
+        }
+        const i = await choose('File Changed on Disk', unknown
+          ? `${name} may have been changed by another program or person since it was opened or recovered here${disk ? ` (${when(disk.modified)})` : ''}. Saving now overwrites anything saved there.`
+          : `${name} was changed by another program or person since you opened or saved it (${when(disk!.modified)}). Saving now overwrites those changes.`,
           ['Cancel', 'Save As…', 'Save Anyway'], 1);
         if (i === 1) return 'save-as';
         if (i !== 2) return 'stop';
       }
     }
     // the file as it was, before this session first writes over it
-    const key = versionKey(ref, name);
+    const key = await versionKey(ref, name);
     if (key && this.versions.firstSave(key)) {
       const was = p.versionsKeep > 0 ? await readRef(ref) : null;
       // the file is there with something in it, but couldn't be read: no copy of it can be kept
@@ -395,7 +432,8 @@ export class Keeper {
   /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
   private async mayBeThere(ref: FileRef): Promise<boolean> {
     if (ref.kind !== 'path') return ref.kind === 'handle';
-    return pathExists(ref.path).catch(() => true);
+    // (path_found, as fileMissing: a path whose details can't be read counts as there, never as missing)
+    return fileMissing(ref.path).then((missing) => !missing, () => true);
   }
 
   /**
@@ -430,6 +468,7 @@ export class Keeper {
 
   saved(tab: Tab, data: Uint8Array, how: SaveHow, was: FileRef): void {
     const p = this.prefs;
+    tab.stampUnknown = false;
     // (an AutoSave let go just before the file went missing settles nothing: AutoSave stays paused
     // until the file is seen back, or the tab is saved by hand)
     if (how === 'saved' || this.told.get(tab.id) !== MISSING) {
@@ -440,8 +479,7 @@ export class Keeper {
       this.missingPaused.delete(tab.id);
       closeNotice(`disk-${tab.id}`);
     }
-    const key = versionKey(tab.ref, tab.name);
-    if (key) void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => {});
+    void versionKey(tab.ref, tab.name).then((key) => { if (key) void this.versions.add(key, data, how, { keep: p.versionsKeep, days: p.versionsDays, every: how === 'autosaved' ? p.versionMinutes : 0, ext: extensionOf(tab.name) }).catch(() => {}); });
     // Save As somewhere else: the lock moves with it
     // (and who had the old file open says nothing about the new one: no "no longer open" notice for it)
     if (!sameRef(was, tab.ref)) {
@@ -530,14 +568,14 @@ export class Keeper {
   }
 
   /** Ask what to do about a file changed elsewhere (once for each change). */
-  private async changedOnDisk(t: Tab, disk: { modified: number; size: number }): Promise<void> {
+  private async changedOnDisk(t: Tab, disk: { modified: number; size: number }, unknown = false): Promise<void> {
     const mark = `${disk.modified}:${disk.size}`;
     if (this.told.get(t.id) === mark) return;
     this.told.set(t.id, mark);
     this.paused.add(t.id);
     this.missingPaused.delete(t.id);
     const wasDirty = t.dirty;
-    const keepMine = () => { t.stamp = disk; this.paused.delete(t.id); this.told.delete(t.id); };
+    const keepMine = () => { t.stamp = disk; t.stampUnknown = false; this.paused.delete(t.id); this.told.delete(t.id); };
     // Reload on a notice given while the tab had no unsaved changes, clicked after some were made:
     // asked again, with the words for throwing them away
     const reload = () => {
@@ -547,10 +585,14 @@ export class Keeper {
         void this.changedOnDisk(t, disk);
         return;
       }
-      void this.reload(t);
+      // (a reload cut short, the tab edited while the file was read: the notice comes back at the next
+      // look at the file, as AutoSave stays paused, so Reload, Keep My Version and Open Their Version are offered again)
+      void this.reload(t).then((ok) => { if (!ok && this.ws.tabs.includes(t) && this.told.get(t.id) === mark) this.told.delete(t.id); });
     };
     notice(`disk-${t.id}`, `${t.name} changed on disk`,
-      `It was changed ${when(disk.modified)} outside Chemweave: by another program, someone else in a shared folder, or OneDrive bringing in changes.` +
+      (unknown
+        ? `It may have been changed outside Chemweave (last changed ${when(disk.modified)}): by another program, someone else in a shared folder, or OneDrive bringing in changes.`
+        : `It was changed ${when(disk.modified)} outside Chemweave: by another program, someone else in a shared folder, or OneDrive bringing in changes.`) +
       (t.dirty ? ' You also have unsaved changes. Reload discards them, Keep My Version overwrites theirs on the next save, and Open Their Version opens theirs in a new tab to compare.' : ' Reload shows their version; Keep My Version leaves the tab as it is.'), [
         { label: t.dirty ? 'Reload and Discard Mine' : 'Reload', run: reload, main: !t.dirty },
         { label: 'Keep My Version', run: keepMine, main: t.dirty },
@@ -566,20 +608,43 @@ export class Keeper {
    * changed meanwhile: those changes were never agreed to be thrown away.
    */
   async reload(t: Tab, auto = false): Promise<boolean> {
+    // (a structure for a figure or cell drawn while this canvas waits aside, beside the document or
+    // sheet: reloaded when it is next checked after Apply or Cancel; asked for, it says why not)
+    const busy = () => {
+      if (!this.ws.drawnOver?.(t)) return false;
+      if (!auto) {
+        this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Apply or Cancel) first. The change on disk is offered again then.`, 6000);
+        // (the notice that offered it is closed: offered again at the next check)
+        this.told.delete(t.id);
+      }
+      return true;
+    };
+    if (busy()) return false;
     const ref = t.ref;
     const wasDirty = t.dirty && !auto;
+    // what the tab held when the reload was asked for: only those changes were agreed to be thrown away
+    const asked = wasDirty ? this.ws.token(t) : 0;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
-    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty || !t.dirty);
+    const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty ? this.ws.token(t) === asked : !t.dirty);
     // (the stamp is taken before the bytes are read: a change made between the two then shows as a
     // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
     const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
+    if (busy()) return false;
     if (!still()) {
       if (!auto && this.ws.tabs.includes(t) && t.dirty) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
       return false;
     }
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
+    // (refused because a structure was started while the file was read: said, and offered again, as above)
+    if (!n && busy()) { this.told.delete(t.id); return false; }
+    // (refused because something was typed while the file was read, in another window of it say: said, and offered again)
+    if (!n && this.ws.tabs.includes(t) && t.dirty && !wasDirty) {
+      if (!auto) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
+      this.told.delete(t.id);
+      return false;
+    }
     return !!n;
   }
 
@@ -602,7 +667,7 @@ export class Keeper {
       // another program, is someone's, as the desktop shell takes it too: someone unknown. This
       // app's own lock is known without reading it)
       // (a file that can't be opened can still be seen to be there, as the shell's own check does)
-      if (!this.hasLock(lock) && (await pathExists(lock).catch(() => false))) return { user: '', host: '', since: '', by: 'unknown' };
+      if (!this.hasLock(lock) && !(await fileMissing(lock))) return { user: '', host: '', since: '', by: 'unknown' };
     }
     if (read) {
       const h = parseLock(new TextDecoder().decode(read));
@@ -675,10 +740,11 @@ export class Keeper {
     // OneDrive's copy with this computer's name, when a change here and one elsewhere collided
     const copy = p.warnOpenElsewhere && inOneDrive(path) ? oneDriveConflictPath(path, this.me.host) : null;
     if (copy) {
-      const there = await pathExists(copy).catch(() => false);
+      // (only a copy seen to be there counts: one that can't be looked at just now leaves what was known)
+      const found = await pathFound(copy);
       const before = this.conflicts.get(t.id);
-      this.conflicts.set(t.id, there);
-      if (there && before === false) {
+      if (found !== null) this.conflicts.set(t.id, found);
+      if (found === true && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
           // (opened by its path, as File ▸ Open does: stamped before it is read, so a change OneDrive writes meanwhile is seen at a save)
           { label: 'Open a Copy', run: () => void this.ws.openPath(copy).catch((e: unknown) => this.host.flash(`Could not open ${baseName(copy)}: ${e instanceof Error ? e.message : String(e)}`)), main: true },
@@ -720,6 +786,7 @@ export class Keeper {
     t.ref = { kind: 'none' };
     t.name = `${stem} (copy)${ext}`;
     t.stamp = null;
+    t.stampUnknown = false;
     t.dirty = true;
     if (t.deck || t.book || t.document) t.savedEdits = -1;
     this.holders.delete(t.id);
@@ -804,7 +871,7 @@ export class Keeper {
     for (const s of left) {
       const mine = r.picked.filter((x) => x.session === s).map((x) => x.tab);
       // only the copies that are open in a tab now go: one that couldn't be read or opened stays to be tried again
-      let done = mine;
+      let done = mine, held = 0;
       if (r.action === 'reopen') {
         done = [];
         for (const t of mine) {
@@ -813,10 +880,21 @@ export class Keeper {
           const taken = t.path && this.ws.fileTabs.some((o) => o.ref.kind === 'path' && samePath(o.ref.path, t.path!));
           const ref: FileRef = t.path && desktop && !taken ? { kind: 'path', path: t.path } : { kind: 'none' };
           const stem = t.name.replace(/\.[^.]*$/, ''), ext = t.name.slice(stem.length);
-          const tab = await this.ws.openAs(bytes, t.file, { name: taken ? `${stem} (recovered)${ext}` : t.name, ref, dirty: true, stamp: ref.kind === 'path' ? t.stamp : null });
-          if (tab) { opened++; done.push(t); }
+          const tab = await this.ws.openAs(bytes, t.file, { name: taken ? `${stem} (recovered)${ext}` : t.name, ref, dirty: true, stamp: ref.kind === 'path' ? t.stamp : null, stampUnknown: ref.kind === 'path' && !t.stamp });
+          if (tab) {
+            // written as its file was: a V3000 molfile, a Ketcher .json (the copy is a .cdxml, which can't say)
+            if (t.v3000) tab.v3000 = true;
+            if (t.ketJson) tab.ketJson = true;
+            opened++;
+            // the copy it opened from is its recovery copy until the next one is made, as a tab reopened
+            // after an update has it (adopt): its old copy is deleted below, and the app may stop again first
+            // (when the new copy couldn't be written, or the app is closing, the old one is kept: it is the only copy)
+            const adopted = !tab.dirty || (!this.ended && await this.recovery.adopt({ id: tab.id, name: tab.name, mode: tab.mode, path: tab.ref.kind === 'path' ? tab.ref.path : null, stamp: tab.stamp, token: this.ws.token(tab), v3000: !!tab.v3000, ketJson: !!tab.ketJson }, t.file, bytes).then(() => true, () => false));
+            if (adopted) done.push(t);
+            else held++;
+          }
         }
-        unread += mine.length - done.length;
+        unread += mine.length - done.length - held;
       }
       if (done.length) await this.recovery.forget(s, done.map((t) => t.file)).catch(() => {});
       if (atStart && s.tabs.length && done.length < s.tabs.length) await this.recovery.markOffered(s).catch(() => {});
@@ -830,13 +908,17 @@ export class Keeper {
 
   /** File > Versions and Recovery > Version History…: the kept versions of the tab's file. */
   async historyCommand(tab: Tab): Promise<void> {
-    const key = versionKey(tab.ref, tab.name);
+    tab = this.ws.mainOf?.(tab) ?? tab;
+    // (only looked up: a browser file just looked at claims no key, so the versions kept under its name before
+    // stay with the file that saves first; one with no key of its own yet has no versions listed)
+    const found = await versionKey(tab.ref, tab.name, true);
+    const key = found ?? (tab.ref.kind === 'handle' ? '' : null);
     const p = this.prefs;
-    if (!key) {
+    if (key === null) {
       await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
       return;
     }
-    const list = await this.versions.list(key).catch(() => [] as Version[]);
+    const list = key ? await this.versions.list(key).catch(() => [] as Version[]) : [];
     const place = tab.ref.kind === 'path' ? tab.ref.path : tab.name;
     const note = p.versionsKeep
       ? `Up to ${p.versionsKeep} versions are kept${p.versionsDays ? `, for ${p.versionsDays} days` : ''} (File ▸ Versions and Recovery ▸ AutoSave and Recovery Options).`
@@ -861,27 +943,43 @@ export class Keeper {
   }
 
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
+    tab = this.ws.mainOf?.(tab) ?? tab;
     if (!this.ws.tabs.includes(tab)) return false;
+    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
     const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
+    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
+    // (what the tab had when it was kept: changed after that, the restore would throw the change away unkept)
+    let mark: ReturnType<Workspace['token']> | undefined;
     try {
       // a tab with no changes since it was saved, whose file is kept as a version already, has
       // nothing more to keep (a copy of it in the tab's own kind, below, would never match that
       // version, and each restore would add one, pushing out the oldest real version)
       const kept = await this.versions.list(key);
-      const disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      if (!this.ws.tabs.includes(tab)) return false;
+      if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
+      // (another window of the document, or a split screen canvas, may have uncommitted typing: put it
+      // into the document before checking dirty or taking the snapshot, so nothing misses the snapshot)
+      this.ws.flushTab?.(tab);
+      let disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      // (typing put in while the file was read: the tab no longer matches it, so it is kept below)
+      if (disk) { this.ws.flushTab?.(tab); if (tab.dirty) disk = null; }
       const hash = disk ? contentHash(disk) : null;
+      mark = this.ws.token(tab);
       if (!hash || !kept.some((k) => k.hash === hash)) {
         // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
         // only pictures of structures, so the tab's own file kind would lose part of what it has now)
+        // (the mark taken before the copy: a change made while it was encoded refuses the restore, as it isn't in the copy)
         const now = await this.ws.copyOf(tab);
         // Version History switched off: keep this one too, but leave every version kept before as it is
         const limits = p.versionsKeep > 0
           ? { keep: p.versionsKeep, days: p.versionsDays }
-          : { keep: kept.length + 1, days: 0 };
+          : { keep: Number.POSITIVE_INFINITY, days: 0 };
+        // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
+        if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
         await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
       }
     } catch (e) {
@@ -891,8 +989,10 @@ export class Keeper {
     }
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
-    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab, behind: true });
-    if (t) this.host.flash(`Restored ${t === this.ws.active ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
+    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, stampUnknown: tab.ref.kind !== 'none' && !tab.stamp, replace: tab, behind: true, still: () => this.ws.token(tab) === mark });
+    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
+    else if (!t && this.ws.tabs.includes(tab) && this.ws.token(tab) !== mark) this.host.flash(`The version wasn’t restored: ${tab.name} was changed while its current state was being kept. Restore it again to keep that change first.`, 6000);
+    if (t) this.host.flash(`Restored ${t === this.ws.active || (this.ws.active && this.ws.mainOf?.(this.ws.active) === t) ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }
 
