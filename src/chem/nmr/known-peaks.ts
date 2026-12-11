@@ -98,7 +98,8 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // solvents, or when it has two or more of this nucleus (one per solvent, by names not known here)
     // and no column of solvents for its rows
     const perSolvent = shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
-    const solventCol = t.columns.find((c) => t.rows.some((r) => sameSolvent(r[c.key])));
+    // (not the name column: a row for acetone, THF or toluene as an impurity names no solvent)
+    const solventCol = t.columns.find((c, k) => k > 0 && t.rows.some((r) => sameSolvent(r[c.key])));
     if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;

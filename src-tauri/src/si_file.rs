@@ -99,6 +99,27 @@ fn safe_name(name: &str) -> String {
 /// project's own folder is in it: `into` itself, or the one folder inside that holds the
 /// project.json (a zip of the folder, as Chem SI Assistant's snapshots are).
 pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
+    unpack_renaming(file, into, cfg!(windows)).map(|(project, _)| project)
+}
+
+/// A zipped path with each folder or file name that is a Windows device name ("aux.cdxml", "NUL")
+/// given a "_" in front ("_aux.cdxml"), so the file can be made there; None when it has none.
+fn device_safe(rel: &Path) -> Option<PathBuf> {
+    if !has_device_name(rel) {
+        return None;
+    }
+    Some(rel.components().map(|c| match c {
+        Component::Normal(n) if crate::windows_device_path(&n.to_string_lossy()) => std::ffi::OsString::from(format!("_{}", n.to_string_lossy())),
+        other => other.as_os_str().to_os_string(),
+    }).collect())
+}
+
+/// `unpack`, also giving the zipped names that were renamed as they were unpacked ("sections/aux.cdxml
+/// → sections/_aux.cdxml"). With `rename_devices` (on Windows), a file or folder named like a
+/// Windows device is unpacked with a "_" in front: writing it as it is would write to the device,
+/// or fail, and leaving it out would lose it at the next save, which packs the folder again.
+pub(crate) fn unpack_renaming(file: &Path, into: &Path, rename_devices: bool) -> Result<(PathBuf, Vec<String>), String> {
+    let mut renamed: Vec<String> = Vec::new();
     // (only an ordinary file, links followed: a pipe or a device dropped or opened in its place is refused, not waited on)
     if cfg!(windows) && crate::windows_device_path(&file.to_string_lossy()) {
         return Err(format!("{} is not an SI project file (it is not an ordinary file).", file.display()));
@@ -118,6 +139,8 @@ pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(into).map_err(|e| format!("Could not make the folder {}: {e}", into.display()))?;
     let mut total: u64 = 0;
     let mut buf = vec![0u8; 1 << 20];
+    // (the zip's own names, so a renamed file never takes the name of another in it)
+    let names: std::collections::HashSet<String> = zip.file_names().map(|n| n.trim_end_matches('/').to_string()).collect();
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
         // (a name that would leave the folder, "../x" or "/etc/x", is left out)
@@ -125,11 +148,22 @@ pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
         if !plain(&rel) || rel.as_os_str().is_empty() {
             continue;
         }
-        // (a file or folder named like a Windows device, "NUL" or "aux.cdxml", is left out there:
-        // writing it would write to the device, or fail, and the project would not open)
-        if cfg!(windows) && has_device_name(&rel) {
-            continue;
-        }
+        // (a file or folder named like a Windows device, "NUL" or "aux.cdxml", gets a "_" in front
+        // there, and another while that name is taken, so it is kept, under a name that can be made)
+        let rel = match device_safe(&rel).filter(|_| rename_devices) {
+            Some(mut safe) => {
+                while into.join(&safe).exists() || names.contains(&safe.to_string_lossy().replace('\\', "/")) {
+                    let name = safe.file_name().map(|n| format!("_{}", n.to_string_lossy())).unwrap_or_default();
+                    safe.set_file_name(name);
+                }
+                let note = format!("{} → {}", rel.to_string_lossy().replace('\\', "/"), safe.to_string_lossy().replace('\\', "/"));
+                if !entry.is_dir() && !renamed.contains(&note) {
+                    renamed.push(note);
+                }
+                safe
+            }
+            None => rel,
+        };
         let out = into.join(&rel);
         if entry.is_dir() {
             std::fs::create_dir_all(&out).map_err(|e| format!("Could not make the folder {}: {e}", out.display()))?;
@@ -158,7 +192,8 @@ pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
             let _ = w.set_modified(t);
         }
     }
-    project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))
+    let project = project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))?;
+    Ok((project, renamed))
 }
 
 /// Where the project's own folder is in a folder a project file was unpacked into: the folder
@@ -423,8 +458,9 @@ pub async fn si_unpack(app: tauri::AppHandle, file: String, name: Option<String>
         // (the project's folder is named as the file is, so a project with no title is called that)
         let stem = name.unwrap_or_else(|| Path::new(&file).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
         let into = working.join(safe_name(&stem));
-        match unpack(Path::new(&file), &into) {
-            Ok(project) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy() })),
+        match unpack_renaming(Path::new(&file), &into, cfg!(windows)) {
+            // (with the files renamed as they were unpacked, for the person to be told)
+            Ok((project, renamed)) => Ok(serde_json::json!({ "working": working.to_string_lossy(), "root": project.to_string_lossy(), "renamed": renamed })),
             Err(e) => {
                 let _ = std::fs::remove_dir_all(&working);
                 Err(e)
@@ -643,25 +679,33 @@ mod tests {
         }
     }
 
-    /// On Windows a zip entry named like a device is left out, and the rest opens.
-    #[cfg(windows)]
+    /// A zip entry named like a Windows device is unpacked there with a "_" in front, and named,
+    /// so the next save keeps it (coordinators #1088); elsewhere it is unpacked as it is.
     #[test]
-    fn unpacks_a_project_leaving_out_device_names() {
+    fn unpacks_a_project_renaming_device_names() {
         let base = tmp("devices");
         let file = base.join("SI.chemsi");
         {
             let mut z = ZipWriter::new(std::fs::File::create(&file).unwrap());
-            for name in ["project.json", "sections/aux.cdxml", "NUL", "sections/text.md"] {
+            for name in ["project.json", "sections/aux.cdxml", "sections/_aux.cdxml", "NUL", "sections/text.md"] {
                 z.start_file(name, SimpleFileOptions::default()).unwrap();
-                z.write_all(b"{}").unwrap();
+                z.write_all(name.as_bytes()).unwrap();
             }
             z.finish().unwrap();
         }
         let out = base.join("open");
-        let root = unpack(&file, &out).unwrap();
+        let (root, renamed) = unpack_renaming(&file, &out, true).unwrap();
         assert!(root.join("sections/text.md").is_file());
-        let names: Vec<String> = std::fs::read_dir(root.join("sections")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!(names, vec!["text.md".to_string()]);
+        // (the "_" name already taken by another entry: one more "_")
+        assert_eq!(std::fs::read(root.join("sections/__aux.cdxml")).unwrap(), b"sections/aux.cdxml");
+        assert_eq!(std::fs::read(root.join("sections/_aux.cdxml")).unwrap(), b"sections/_aux.cdxml");
+        assert_eq!(std::fs::read(root.join("_NUL")).unwrap(), b"NUL");
+        assert_eq!(renamed, vec!["sections/aux.cdxml → sections/__aux.cdxml".to_string(), "NUL → _NUL".to_string()]);
+        if !cfg!(windows) {
+            let (root, renamed) = unpack_renaming(&file, &base.join("open2"), false).unwrap();
+            assert!(root.join("sections/aux.cdxml").is_file());
+            assert!(renamed.is_empty());
+        }
         std::fs::remove_dir_all(&base).unwrap();
     }
 
