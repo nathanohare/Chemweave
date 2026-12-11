@@ -327,6 +327,8 @@ export function showTemplateWindow(o: TemplateWindowOptions): TemplateWindow {
   const tabs = new Map<string, HTMLButtonElement>();
   let showing = '';
   const show = async (id: string, focus = false, opening = false) => {
+    // (a card's larger picture goes with its category: a card taken away hears no pointerleave)
+    hideZoom();
     showing = id;
     for (const [k, b] of tabs) { b.setAttribute('aria-selected', String(k === id)); b.tabIndex = k === id ? 0 : -1; }
     if (focus) tabs.get(id)?.focus();

@@ -99,7 +99,7 @@ export function readPressure(texts: string[]): number | null {
 export function readPressureAt(texts: string[]): { kPa: number; at: number | null } | null {
   for (const t of texts) {
     // ("deg. C" written "deg C", so its point doesn't end the clause)
-    const text = t.replace(/(\d)\s*[xX×]\s*10\^?([−-]?\d+)/, (_, a, e) => `${a}e${e.replace('−', '-')}`).replace(/\b(deg(?:rees?)?)\.\s*(?=[CFK]\b)/gi, '$1 ');
+    const text = t.replace(/(\d)\s*[xX×]\s*10\^?([−+-]?\d+)/, (_, a, e) => `${a}e${e.replace('−', '-')}`).replace(/\b(deg(?:rees?)?)\.\s*(?=[CFK]\b)/gi, '$1 ');
     // the temperature the pressure was measured at: in its own clause (cut at ";", ",", or "." and a
     // space), written straight after it ("at 25 °C", "(20 °C)", "@ 20 °C") or straight before it with
     // a colon ("At 20 °C: 2.3 kPa"); never another property's temperature further along ("mp 5 °C")
@@ -109,12 +109,12 @@ export function readPressureAt(texts: string[]): { kPa: number; at: number | nul
       const m = PRESSURE_AT_AFTER.exec(after) ?? PRESSURE_AT_BEFORE.exec(before);
       return m ? saneCelsius(Number(m[1].replace('−', '-')), m[2]) : null;
     };
-    // scientific notation first ("1.2e-3 mm Hg"), so its exponent isn't read as the number
-    const e = /(\d+(?:\.\d+)?e[−-]?\d+)\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i.exec(text);
-    if (e) return { kPa: toKpa(Number(e[1].replace('−', '-')), e[2]), at: at(e.index, e.index + e[0].length) };
+    // scientific notation first ("1.2e-3 mm Hg", "1.2e+3 Pa"), so its exponent isn't read as the number
+    const e = /(\d+(?:\.\d+)?e[−+-]?\d+)\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i.exec(text);
+    if (e) return { kPa: kPaOf(Number(e[1].replace('−', '-')), e[2]), at: at(e.index, e.index + e[0].length) };
     const m = PRESSURE.exec(text);
     // (millipascals, "48,000 mPa", read apart from megapascals, "MPa", only by their case)
-    if (m) return { kPa: m[2] === 'mPa' ? toNum(m[1]) / 1e6 : toKpa(toNum(m[1]), m[2]), at: at(m.index, m.index + m[0].length) };
+    if (m) return { kPa: kPaOf(toNum(m[1]), m[2]), at: at(m.index, m.index + m[0].length) };
   }
   return null;
 }
@@ -128,6 +128,11 @@ function saneCelsius(v: number, unit: string): number | null {
   const u = unit.toUpperCase();
   const c = u === 'C' ? v : u === 'F' ? ((v - 32) * 5) / 9 : v - 273.15;
   return isFinite(c) && c >= -150 && c <= 500 ? Math.round(c * 100) / 100 : null;
+}
+
+/** A pressure in kPa, millipascals ("mPa") told apart from megapascals ("MPa") by their case. */
+function kPaOf(v: number, unit: string): number {
+  return unit === 'mPa' ? v / 1e6 : toKpa(v, unit);
 }
 
 function toKpa(v: number, unit: string): number {
@@ -244,6 +249,26 @@ export function labCalc(c: LabCalc, x: CalcInput): string[] {
   if (c.volume && d && x.liquid !== false && given !== 'uL' && given !== 'mL') out.push(volumeText(mg / d, c.sig));
   if (c.solution && c.solution > 0) out.push(`${volumeText((mmol / c.solution) * 1000, c.sig)} of ${c.solution} M`);
   return out;
+}
+
+/**
+ * Why a calculation shows nothing for a compound (labCalc gave no parts), in a few words for its
+ * preview: no molecular weight, no amount, a volume with no density, a solid's neat volume, or
+ * nothing ticked beyond the amount it is given in.
+ */
+export function labCalcEmptyWhy(c: LabCalc, x: CalcInput): string {
+  // (nothing ticked to show is said first: no weight, amount or density would make it show anything)
+  if (!c.mass && !c.volume && !c.mmol && !(c.solution && c.solution > 0)) return 'nothing is checked to show: check the mass, the volume, the amount in mmol or a solution';
+  if (!(x.mw > 0)) return 'needs a molecular weight';
+  if (!(c.amount > 0)) return 'needs an amount above 0';
+  const d = x.density && x.density > 0 ? x.density : null;
+  const byVolume = c.unit === 'uL' || c.unit === 'mL';
+  if (byVolume && !d) return 'needs a density for an amount by volume';
+  if (c.volume && !byVolume) {
+    if (x.liquid === false) return 'a solid has no neat volume';
+    if (!d) return 'needs a density for a volume';
+  }
+  return 'nothing to show: check a part other than the unit of the amount';
 }
 
 /** A new calculation: 0.5 mmol, its mass and neat volume. */

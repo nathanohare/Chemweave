@@ -167,6 +167,15 @@ describe('F170: renaming a palette sticks when the next edit is made to that row
   });
 });
 
+describe('Color Palettes with no custom palettes', () => {
+  it('says so in one short line, not an empty list', () => {
+    setPalettes([]);
+    editPalettes();
+    const d = document.querySelector<HTMLDialogElement>('dialog.palette-dialog')!;
+    expect(d.querySelector('.palette-list')!.textContent).toBe('No custom palettes.');
+  });
+});
+
 describe('F171: after a pop-up menu item is chosen, the next Escape is not swallowed', () => {
   it('lets Escape reach the page once the menu has gone', async () => {
     const chosen = vi.fn();

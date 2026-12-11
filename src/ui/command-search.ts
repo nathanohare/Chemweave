@@ -11,6 +11,8 @@ export interface CommandItem {
   label: string;
   /** Where it lives: "File menu", "Home tab", "Drawing tools". */
   place: string;
+  /** The tip on the place, when it is shortened (a recent file's full path). */
+  placeTip?: string;
   /** More words that find it (its tool tip). */
   more?: string;
   key?: string;
@@ -30,9 +32,11 @@ const COMMON = new Set(['cmd:new', 'cmd:open', 'cmd:save', 'cmd:save-as', 'cmd:p
 const words = (s: string) => plainScripts(s.toLowerCase())
   // (counter-clockwise or counter clockwise, also while it is being typed: counter-cl, counter cl)
   .replace(/\bcounter[\s\-‐‑–—]*(?=c)/g, 'counter')
+  // (anti-clockwise or anti clockwise, the British way, read as anticlockwise)
+  .replace(/\banti[\s\-‐‑–—]*(?=cl)/g, 'anti')
   .replace(/[…'’]/g, '').split(/[^a-z0-9α-ω+#]+/).filter(Boolean);
 /** British spellings typed into the search find the commands, which are spelt the American way. */
-const US: [RegExp, string][] = [[/colour/g, 'color'], [/centre/g, 'center'], [/^grey/, 'gray'], [/^anticlockwise$/, 'counterclockwise'], [/(behavi|favo|neighb)our/, '$1or'],
+const US: [RegExp, string][] = [[/colour/g, 'color'], [/centre/g, 'center'], [/^grey/, 'gray'], [/^anticlockwise$/, 'counterclockwise'], [/^cw$/, 'clockwise'], [/^ccw$/, 'counterclockwise'], [/(behavi|favo|neighb)our/, '$1or'],
   [/^(analy|recogni|organi|customi|optimi|normali|minimi|maximi|summari|visuali|categori|randomi)s(e|ed|es|ing|ation)$/, '$1z$2'], [/^(label|cancel|model)led$/, '$1ed'], [/^maths$/, 'math']];
 const american = (w: string) => US.reduce((x, [re, to]) => x.replace(re, to), w);
 
@@ -230,6 +234,7 @@ export class CommandSearch {
       const place = document.createElement('span');
       place.className = 'cs-place muted';
       place.textContent = c.place;
+      if (c.place) place.title = c.placeTip ?? c.place;
       li.append(icon, name, place);
       if (c.key) {
         const k = document.createElement('kbd');

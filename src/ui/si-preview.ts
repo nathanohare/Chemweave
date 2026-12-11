@@ -34,6 +34,7 @@ import { pastedLooks } from './si-paste-html';
 import { wordAt, type Place } from '../text/layout';
 import { rulerGeometryOf, type RulerGeometry } from './ruler';
 import { addFormat, blockSrc, clearFormats, linkPieceOn, removeLinks, reanchorFormats, LOOK_KEYS, markupFormat, markupOnly, printedFor, type FormatLook, type ParaLook, type PreviewFormat, type RunFormatLook } from '../si/preview-format';
+import { dragPress } from './drag-press';
 
 /** The SI accent (the bar beside the page chosen, a field's text): the SI color the person chose (View > Mode Colors). */
 function siAccent(): string {
@@ -920,7 +921,7 @@ export class SiPreview {
     scroller.addEventListener('touchstart', () => this.userScrolled(), { passive: true });
     scroller.addEventListener('touchmove', () => this.userScrolled(), { passive: true });
     scroller.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       this.pressed = true;
       this.movedWhilePressed = false;
       this.userScrolled();
@@ -1179,7 +1180,8 @@ export class SiPreview {
   }
 
   private down(e: PointerEvent): void {
-    if (e.button !== 0 || !this.file) return;
+    // (not Control-click on a Mac, that system's right-click: its menu, not a caret or a drag)
+    if (!dragPress(e) || !this.file) return;
     // on a table's column border: dragged to a new width, as in Word
     const border = this.editable && !this.brush ? this.colBorderAt(e) : null;
     if (border) { e.preventDefault(); this.startColDrag(border, e); return; }

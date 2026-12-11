@@ -1,0 +1,1 @@
+Fixed: Descriptors attached to a structure (formula, mass, name) are now worked out again after an edit that changes how a ring system is joined, such as decalin redrawn as bicyclopentyl, or that moves a group along a long chain. Before, they could keep their old text.

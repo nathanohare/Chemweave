@@ -11,13 +11,14 @@ import { parseGuides } from '../editor/guides';
 import { fillFrameMembers, frameFromTag } from '../editor/frames';
 import { sanitizeEcount } from '../chem/ecount-settings';
 import { soundPlateDSplit } from '../design/dsplit';
+import { soundShapeField } from './clip-check';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachFromTag, attachedNode, fillAttachments } from '../editor/attached';
 import { chemText, readSpecies } from '../chem/species';
 import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, PARTIAL, PAPER, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -30,13 +31,13 @@ import { DEG } from '../geom';
 import { chordLocal, ellipseArcPoints, headBend, swapHalf } from '../objects';
 import { pinSymbols } from '../chem/pins';
 import { flagOwners, stickFlag } from '../chem/chiral-flag';
-import { kids, descendants, withoutDoctype } from './xml';
+import { kids, descendants, withoutDoctype, nestingDepth, MAX_NESTING, MAX_OBJECT_ID } from './xml';
 import { styleFromFace, isSymbolFont, fromSymbolFont, symbolOnlyByChoice, plainByChoice } from '../richtext';
 import { dataUrl, fromDataUrl, imageSize } from '../render/images';
 import { emfToSvg } from '../render/emf-read';
 import { emfInWmf } from '../render/wmf-read';
 import { tidyFx } from '../render/picture-fx';
-import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
+import { TABLE_TAG, tableGroupOf, isTableGroup, type TableParts, applyTableTag, cellPageBox, gridOf, linesFromBorders, parseTableTag, sharedBorders, tableBorders, tableShapeKey, type ReadCell } from './cdxml-table';
 import { layoutTable, NOTE_SCALE } from '../table';
 import { arialWidth } from '../text-metrics';
 import { cleanScheme } from '../drawing-styles';
@@ -156,6 +157,11 @@ export class DamagedCdxml extends Error {
   }
 }
 
+/** The most an object's id in a CDXML file may be: ids are 32-bit whole numbers (CDX gives each object a UINT32), as MAX_OBJECT_ID. */
+const MAX_FILE_ID = MAX_OBJECT_ID;
+/** Whether a file's id is one that can be kept as it is: a whole number from 1 to MAX_FILE_ID. A larger or non-finite one would stall the numbers new objects take (nextId past 2^53 stops counting). */
+const isFileId = (v: number): boolean => Number.isInteger(v) && v > 0 && v <= MAX_FILE_ID;
+
 /**
  * A damaged file's start that can be read: the text up to a whole tag (the first thing that is not
  * XML, or a closing tag that doesn't match, ends it), with the elements still open closed. It is
@@ -250,6 +256,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const t1 = performance.now();
   const root = xml.documentElement;
   if (!root || root.nodeName !== 'CDXML') throw new Error('This does not look like a CDXML file.');
+  // (the drawing is read by walks that call themselves once per level: a file nested thousands deep is refused, not read until the stack overflows)
+  if (nestingDepth(root) > MAX_NESTING) throw new Error('This ChemDraw file cannot be read: it has objects nested too deeply.');
   decodeTags(root);
   hoistOwnTags(root);
   const doc = new Doc();
@@ -261,7 +269,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const el = all[i];
     ordOf.set(el, i);
     const v = Number(el.getAttribute('id'));
-    if (v > maxId) maxId = v;
+    if (isFileId(v) && v > maxId) maxId = v;
   }
   const ord = new Map<string, number>();
   /** A structure in a table cell is read from a copy: each copied element's original, and what each read from one became. */
@@ -305,6 +313,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
   };
   const stats: ReadStats = { atoms: 0, bonds: 0, captions: 0, arrows: 0, shapes: 0, skipped: {}, parseMs: t1 - t0, buildMs: 0, ...(damaged ? { damaged: true } : {}) };
+  // (bonds of an order this program has none for, 2.5 to 6: shown as the nearest, said once)
+  let highOrders = 0;
   const skip = (what: string) => { stats.skipped[what] = (stats.skipped[what] ?? 0) + 1; };
   /** Variable attachments the file has somewhere else than the middle of their atoms: shown, at the middle (said in the notes, not as not shown). */
   let movedVariable = 0;
@@ -312,6 +322,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const pictureBudget = unpackBudget();
   /** Frames' drawings with the texts they drew as written (see takeFrameTexts). */
   const frameTexts = new Map<number, string[]>();
+  /** Torsional energy charts whose name is as saved (TORSION_NAMED): not renamed from the old name. */
+  const namedCharts = new Set<number>();
   /** Chiral flags kept inside a structure's fragment, as ChemDraw keeps them: the flag and the fragment. */
   const flagHomes: [number, Element][] = [];
 
@@ -445,7 +457,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const usedIds = new Set<number>();
   const idFor = (el: Element): number => {
     const v = Number(el.getAttribute('id'));
-    if (Number.isInteger(v) && v > 0 && !usedIds.has(v)) { usedIds.add(v); return v; }
+    if (isFileId(v) && !usedIds.has(v)) { usedIds.add(v); return v; }
     const n = doc.newId();
     usedIds.add(n);
     return n;
@@ -697,6 +709,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (a1 === undefined || a2 === undefined || a1 === a2) continue;
       const ord = b.getAttribute('Order') ?? '1';
       let order = ord === '2' ? 2 : ord === '3' ? 3 : ord === '4' ? 4 : ord === '1.5' ? 1.5 : ord === '0.5' ? PARTIAL : 1;
+      // (ChemDraw's 2.5 to 6, which this program has no bond for: drawn as the nearest it has, not as
+      // single, said once on opening, and written back as the file had it)
+      const shownAs = fileOrderShown(ord);
+      if (shownAs !== null) { order = shownAs; highOrders++; }
       let display: BondDisplay = 'solid';
       const disp = b.getAttribute('Display');
       let swap = false;
@@ -738,7 +754,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         [a1, a2] = [a2, a1];
         if (dpos === 'left') dpos = 'right'; else if (dpos === 'right') dpos = 'left';
       }
-      const extra: Partial<Bond> = { id: idFor(b), dpos };
+      const extra: Partial<Bond> = { id: idFor(b), dpos, ...(shownAs !== null ? { fileOrder: ord } : {}) };
       // ChemDraw's aromatic bond (Order="1.5") on its own is drawn as one line; with Display2 Dash it is its
       // dashed aromatic bond (as ChemDraw saves one, though it reads Order 2 with Display2 Dash the same way)
       if (ord === '1.5' && d2 !== 'Dash') extra.plain = true;
@@ -784,6 +800,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const lookB = highlightStyleFromTag(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HIGHLIGHT_LOOK_TAG)?.getAttribute('Value'));
       if (lookB && extra.highlight) extra.hl = lookB;
       if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === SPOKES_TAG)) extra.spokes = true;
+      if (kids(b).some((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === FACE_GUESSED_TAG)) extra.faceGuessed = true;
       const bond = doc.addBond(a1, a2, order, display, extra);
       from('b', bond.id, b);
       bondIds.set(b.getAttribute('id') ?? '', bond.id);
@@ -845,14 +862,29 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const justify = j === 'Center' ? 'center' : j === 'Right' ? 'right' : j === 'Full' ? 'justify' : 'left';
     const ww = Number(t.getAttribute('WordWrapWidth'));
     const wrap = ww > 0 ? ww : undefined;
-    let x = px, width: number | undefined;
+    let x = px, width: number | undefined, measureTurned = false;
     if (wrap !== undefined) {
       // a text box: its lines wrap to its width, and p is on the side the lines are lined up on
       if (justify === 'center') x = px - wrap / 2;
       else if (justify === 'right') x = px - wrap;
     } else if (justify !== 'left' && bb.length === 4) {
-      x = Math.min(bb[0], bb[2]);
-      width = Math.abs(bb[2] - bb[0]);
+      const turned = ((Number(t.getAttribute('RotationAngle') ?? 0) / 65536) % 360) || 0;
+      if (!turned) {
+        x = Math.min(bb[0], bb[2]);
+        width = Math.abs(bb[2] - bb[0]);
+      } else {
+        // A turned text's box is the turned text's bounds: its width W and height H, turned by θ,
+        // span W|cos θ| + H|sin θ| across and W|sin θ| + H|cos θ| down, which give W back (not
+        // near 45°, where the two say the same: there the lines are measured, below); the text then
+        // runs from p as its justification says.
+        const a = (turned * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
+        const bw = Math.abs(bb[2] - bb[0]), bh = Math.abs(bb[3] - bb[1]), det = c * c - s * s;
+        const w = Math.abs(det) > 0.2 ? (c * bw - s * bh) / det : NaN;
+        if (Number.isFinite(w) && w > 0) {
+          width = w;
+          x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px;
+        } else measureTurned = true;
+      }
     }
     for (const r of runs) if (r.size === undefined) r.size = st.captionSize;
     // ChemDraw stores where each line starts (as UTF-8 byte offsets). Without a wrap width those
@@ -864,6 +896,13 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const r of runs) {
       if (isSymbolFont(r.font)) { r.text = fromSymbolFont(r.text); delete r.font; if (symbolOnlyByChoice(r.text)) r.symbolFont = true; }
       else if (plainByChoice(r.text)) r.symbolFont = false;
+    }
+    // (a turned text near 45°: its width is its longest line's, measured in Arial)
+    if (measureTurned) {
+      const lines = [0];
+      for (const r of runs) r.text.split('\n').forEach((part, i) => { if (i) lines.push(0); lines[lines.length - 1] += arialWidth(part, r.size ?? st.captionSize, !!r.bold); });
+      const w = maxOf(lines);
+      if (w > 0) { width = w; x = justify === 'center' ? px - w / 2 : justify === 'right' ? px - w : px; }
     }
     const lh = t.getAttribute('LineHeight') ?? t.getAttribute('CaptionLineHeight');
     let lineHeight = lh && /^[\d.]+$/.test(lh) ? Number(lh) : undefined;
@@ -919,10 +958,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       if (pg.nodeName !== 'page') continue;
       // (a damaged cell box, with a number that isn't one, gives way to the cell's other box, and a
       // cell with neither is skipped rather than failing the file)
-      const box = (name: string) => { const b = pts(pg.getAttribute(name) ?? ''); return b.length >= 4 && b.slice(0, 4).every(Number.isFinite) ? b : null; };
-      const bb = box('BoundingBox') ?? box('BoundsInParent');
+      const bb = cellPageBox(pg);
       if (!bb) { skip('table cell'); continue; }
-      const [x1, y1, x2, y2] = [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])];
+      const [x1, y1, x2, y2] = bb;
       // ChemDraw leaves out a border as wide as the drawing's lines (and keeps the ones it hides, at 0)
       const borders = { left: st.lineWidth, top: st.lineWidth, bottom: st.lineWidth, right: st.lineWidth };
       const cell: ReadCell['cell'] = { runs: [] };
@@ -1100,7 +1138,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's
     if (arrow.line === 'bold') arrow.boldWidth = num(a, 'BoldWidth', st.boldWidth);
-    if (arrow.line === 'dashed') arrow.hashSpacing = num(a, 'HashSpacing', st.hashSpacing);
+    // (no finer than 0.1 pt, as the drawing's own: a damaged 1e-13 would dash a line into 1e13 pieces)
+    if (arrow.line === 'dashed') arrow.hashSpacing = Math.max(0.1, num(a, 'HashSpacing', st.hashSpacing));
     // two shafts with a full head: a retrosynthetic arrow (spacing in hundredths of the line width)
     const spacing = a.getAttribute('ArrowShaftSpacing');
     if (spacing !== null && !arrow.equilibrium && Number(spacing) > 0) arrow.shaftSpacing = (Number(spacing) / 100) * lw;
@@ -1298,7 +1337,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       const ownW = g.getAttribute(s.bold ? 'BoldWidth' : 'LineWidth');
       if (s.kind !== 'picture' && ownW !== null && Number(ownW) > 0 && Math.abs(Number(ownW) - (s.bold ? st.boldWidth : st.lineWidth)) > 0.005) s.lineWidth = Number(ownW);
       // ChemDraw dashes an outline at the HashSpacing, the graphic's or the drawing's
-      if (s.dashed) s.hashSpacing = num(g, 'HashSpacing', st.hashSpacing);
+      if (s.dashed) s.hashSpacing = Math.max(0.1, num(g, 'HashSpacing', st.hashSpacing));
       doc.addShape(s); from('s', s.id, g); stats.shapes++;
     };
     switch (type) {
@@ -1531,6 +1570,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
             // the group's box as saved: in the tag, or (older files) an attribute of ours
             const savedBox = typeof saved?.savedBox === 'string' ? saved.savedBox : null;
             if (saved) delete saved.savedBox;
+            // (a torsional energy chart saved since charts had that name: its name is as it was saved)
+            const named = (saved as Record<string, unknown> | null)?.[TORSION_NAMED] === true;
+            if (saved) delete (saved as Record<string, unknown>)[TORSION_NAMED];
             if (saved) saved = geoFromTag(saved);
             const bb = pts(ch.getAttribute('BoundingBox'));
             // what we wrote natively beside it: moved in ChemDraw (every point by the same offset) moves
@@ -1570,6 +1612,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
                 const { dx, dy } = move;
                 doc.updateShape(sh.id, { x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy, ...(sh.poly ? { poly: sh.poly.map((p) => ({ x: p.x + dx, y: p.y + dy })) } : {}) });
               }
+              if (named) namedCharts.add(sh.id);
               from('s', sh.id, ch);
               stats.shapes++;
               break;
@@ -1748,7 +1791,8 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         // told to run left, ChemDraw draws the text as written (MeO, the O on the atom); this program
         // keeps a label from the atom out (OMe) and turns it to draw it
         if (atom.fixedDir && atom.just === 'left' && !atom.labelMarks) {
-          const drawn = (label: string) => layoutLabel(labelSpec(atom.z, label, 0, 0, 1, 1, false, false)!, labelBonds(doc, atom), 10, (t, z) => t.length * z, 'left').runs.map((r) => r.text).join('');
+          // (an empty or charge-only text has no label to lay out: kept as it is, not a failed file)
+          const drawn = (label: string) => { const spec = label.trim() ? labelSpec(atom.z, label, 0, 0, 1, 1, false, false) : null; return spec ? layoutLabel(spec, labelBonds(doc, atom), 10, (t, z) => t.length * z, 'left').runs.map((r) => r.text).join('') : label; };
           const turned = drawn(text);
           if (turned !== text && drawn(turned) === text) atom.label = turned;
         }
@@ -1782,6 +1826,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     }
     if (movedVariable) (stats.notes ??= []).push(`${movedVariable === 1 ? 'A variable attachment is' : `${movedVariable} variable attachments are`} shown at the middle of ${movedVariable === 1 ? 'its atoms' : 'their atoms'}, which is where this program keeps ${movedVariable === 1 ? 'it' : 'them'}; the file has ${movedVariable === 1 ? 'it' : 'them'} somewhere else.`);
     if (pictureBudget.over) (stats.notes ??= []).push(`${pictureBudget.over === 1 ? 'A picture' : `${pictureBudget.over} pictures`} in this file ${pictureBudget.over === 1 ? 'was' : 'were'} not unpacked: the file's pictures together unpack to more than ${MOST_UNPACKED_IN_ALL / 1024 / 1024} MB. A smaller copy is shown where the file has one.`);
+    if (highOrders) (stats.notes ??= []).push(`${highOrders === 1 ? 'A bond' : `${highOrders} bonds`} in this file ${highOrders === 1 ? 'has an order' : 'have orders'} Chemweave has no bond for (2.5 to 6): ${highOrders === 1 ? 'it is' : 'they are'} shown as the nearest order it has, and saved back as the file had ${highOrders === 1 ? 'it' : 'them'} while unchanged.`);
     for (const k of stereoNicknames) (stats.notes ??= []).push(`The abbreviation “${k}” in this file has stereochemistry in its group, which isn't kept: it is read without its R/S or E/Z. Draw the group out to show its stereochemistry.`);
     for (const k of keptNicknames) (stats.notes ??= []).push(`This file uses “${k}” for a different group from your abbreviation “${k}”. The file's labels keep the file's group; “${k}” typed as a label is still yours.`);
     for (const { atom, nh } of pendingStatedH) {
@@ -1849,12 +1894,16 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const things: Partial<Record<Kind, Map<number, { piece?: number }>>> = { a: doc.atoms, c: doc.captions, r: doc.arrows, s: doc.shapes };
   for (const [kind, id, piece] of pieces) { const e = things[kind]?.get(id); if (e) e.piece = piece; }
   for (const [id, pair] of bracketPairs) { const s = doc.shapes.get(id); if (s?.kind === 'bracket') s.bracketPair = pair; }
+  // (a torsional energy chart from a file saved before charts had that name gets it, once, as the file is read)
+  renameOldTorsionCharts([...doc.shapes.values()].filter((s) => !namedCharts.has(s.id)));
   const orig = new Map<string, Entity>();
-  // (a shallow copy, as an undo step keeps: edits replace an entity's parts rather than change them)
+  // (an entity holding something that can't be copied whole is kept as a shallow copy, rather than the file not opening)
+  const copyOf = (e: Entity): Entity => { try { return structuredClone(e); } catch { return { ...e }; } };
+  // (a deep copy, as document-file.ts keeps: an edit that changes an entity's nested parts in place still shows)
   const loaded = new WeakSet<Entity>();
-  const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, { ...e }); loaded.add(e); } } };
+  const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, copyOf(e)); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
-  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]) };
+  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.map(keptKey) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
   return { doc, stats, fileIds: byFileId };
@@ -2334,7 +2383,7 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
   const patterns = ['hatch', 'backhatch', 'crosshatch', 'horizontal', 'vertical', 'grid', 'dots', 'dense-dots'];
   if (typeof v.pattern === 'string' && patterns.includes(v.pattern)) out.pattern = v.pattern;
   if (hex(v.patternColor)) out.patternColor = hex(v.patternColor);
-  if (typeof v.patternSize === 'number' && v.patternSize > 0 && v.patternSize < 100) out.patternSize = v.patternSize;
+  if (typeof v.patternSize === 'number' && v.patternSize >= 0.1 && v.patternSize < 100) out.patternSize = v.patternSize;
   if (v.patternClear === true) out.patternClear = true;
   if (typeof v.patternTransparency === 'number' && v.patternTransparency > 0 && v.patternTransparency <= 1) out.patternTransparency = v.patternTransparency;
   return out;
@@ -2344,6 +2393,8 @@ export function fillExtras(v: Partial<Shape>): Partial<Shape> {
 export const HIGHLIGHT_TAG = 'Chem Illustrator highlight';
 /** A hapto bond drawn as a line to each of its atoms rather than to their middle. */
 export const SPOKES_TAG = 'Chem Illustrator spokes';
+/** A ring S=O's =O that a chair or boat placed with no face given (Bond.faceGuessed). */
+export const FACE_GUESSED_TAG = 'Chem Illustrator face guessed';
 /** How a highlight is drawn (its shape, size, shadow…), when not the usual look. */
 export const HIGHLIGHT_LOOK_TAG = 'Chem Illustrator highlight look';
 /** The tag that keeps a contracted label's group (SMILES), so its chemistry comes back with the file. */
@@ -2368,6 +2419,11 @@ export const BOND_LOOK_TAG = 'Chem Illustrator bond look';
 export const TURN_TAG = 'Chem Illustrator turn';
 /** The tag on the group that draws a design shape in ChemDraw: the shape as it is here. */
 export const GEO_TAG = 'Chem Illustrator shape';
+/**
+ * Written in a torsional energy chart's GEO_TAG by versions that call it a chart: such a file's name
+ * is the one chosen (an older file's "Torsional energy diagram" is renamed as it is read).
+ */
+export const TORSION_NAMED = 'torsionNamed';
 
 /** Two colours further apart than ChemDraw's rounding of a colour table can make them. */
 function colorsFar(a: string, b: string): boolean {
@@ -2403,6 +2459,7 @@ function geoFromTag(saved: Partial<Shape> & Record<string, unknown>): (Partial<S
     }
     const want = GEO_KINDS[k];
     if (want && (typeof v !== want || (want === 'number' && !Number.isFinite(v as number)))) continue;
+    if (!soundShapeField(k, v)) continue;
     if (k === 'poly' && !(Array.isArray(v) && v.every((p) => p && typeof p.x === 'number' && typeof p.y === 'number'))) continue;
     out[k] = v;
   }
@@ -2615,7 +2672,7 @@ export function lowerOwnTags(root: Element): void {
     const tags = STEP_TAGS.map((name) => ownTagOf(st, name)).filter((t): t is Element => !!t);
     if (!tags.length) continue;
     byId ??= idMap(root);
-    const arrow = stepArrows(st, byId).find((a) => a.nodeName === 'arrow' || (a.nodeName === 'graphic' && ok(a)));
+    const arrow = stepArrows(st, byId).find((a) => a.nodeName === 'arrow' || ((a.nodeName === 'graphic' || a.nodeName === 'curve') && ok(a)));
     if (arrow) for (const tag of tags) arrow.appendChild(tag);
   }
 }

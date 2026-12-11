@@ -9,10 +9,10 @@ import { type FileRef, stampOf, readRef, readPath, pathExists, baseName, extensi
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
-import { Versions, type Version } from './versions';
+import { Versions, contentHash, type Version } from './versions';
 import { AutoSaveClock } from './autosave';
 import { parseKeepPrefs, type KeepPrefs } from './prefs';
-import { sameStamp, lockPath, lockText, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
+import { sameStamp, lockPath, lockText, lockSession, parseLock, officeOwnerPaths, parseOfficeOwner, holderText, oneDriveConflictPath, inOneDrive, lockAlreadyHeld, type Holder } from './shared';
 import { notice, closeNotice, choose, recoverDialog, versionDialog, optionsDialog, when } from '../ui/keep-ui';
 
 export interface KeeperHost {
@@ -211,7 +211,7 @@ export class Keeper {
     if (this.ended) return;
     this.ended = true;
     clearInterval(this.timer);
-    await Promise.all([...new Set(this.locks.values())].map((p) => invoke('remove_lock_file', { path: p }).catch(() => {})));
+    await Promise.all([...new Set(this.locks.values())].map((p) => this.removeLock(p, this.recovery.session)));
     this.locks.clear();
     await this.recovery.end().catch(() => {});
   }
@@ -370,13 +370,51 @@ export class Keeper {
     const key = versionKey(ref, name);
     if (key && this.versions.firstSave(key)) {
       const was = p.versionsKeep > 0 ? await readRef(ref) : null;
-      if (was && was.length) await this.versions.add(key, was, 'before', { keep: p.versionsKeep, days: p.versionsDays, ext: extensionOf(name) }).catch(() => {});
-      else this.versions.saw(key);
+      // the file is there with something in it, but couldn't be read: no copy of it can be kept
+      let failed: string | null = null;
+      if (was && was.length) {
+        failed = await this.versions.add(key, was, 'before', { keep: p.versionsKeep, days: p.versionsDays, ext: extensionOf(name) })
+          .then(() => null, (e: unknown) => (e instanceof Error ? e.message : String(e)) || 'it couldn’t be written');
+      } else if (p.versionsKeep > 0 && !was) {
+        // (and when even its size can't be looked at, it may be there with something in it: asked too,
+        // unless it is plainly not there)
+        const st = await stampOf(ref);
+        if (st ? st.size > 0 : await this.mayBeThere(ref)) failed = 'the file couldn’t be read';
+      }
+      if (failed !== null && !(await this.overwriteUnkept(tab, name, how, failed))) return 'stop';
+      // (Save Anyway is the answer for this session: later saves, AutoSave's too, don't ask again,
+      // and a file too big to read for a copy is AutoSaved once it has been saved by hand)
+      if (failed !== null || !(was && was.length)) this.versions.saw(key);
     }
     // the file is being written from here until written(): not "changed on disk"
     this.writing.set(tab.id, (this.writing.get(tab.id) ?? 0) + 1);
     this.writes.set(tab.id, (this.writes.get(tab.id) ?? 0) + 1);
     return 'go';
+  }
+
+  /** Whether a file that couldn't be looked at may be there all the same (true when that can't be told either). */
+  private async mayBeThere(ref: FileRef): Promise<boolean> {
+    if (ref.kind !== 'path') return ref.kind === 'handle';
+    return pathExists(ref.path).catch(() => true);
+  }
+
+  /**
+   * The file as it was before this session's first save couldn't be kept in Version History
+   * (`why`). AutoSave doesn't write over it: it waits, and says so. Saving by hand asks first.
+   * True: write over it anyway.
+   */
+  private async overwriteUnkept(tab: Tab, name: string, how: SaveHow, why: string): Promise<boolean> {
+    const text = `${name} as it is on disk couldn’t be kept in Version History before saving over it (${why}).`;
+    if (how === 'autosaved') {
+      this.paused.add(tab.id);
+      this.missingPaused.delete(tab.id);
+      notice(`autosave-${tab.id}`, `AutoSave didn’t save ${tab.name}`, `${text}\nAutoSave waits until you save it yourself (Ctrl+S). Your changes are still here, and in the recovery copies.`, [
+        { label: 'Save As…', run: () => void this.ws.saveAs(tab), main: true },
+        { label: 'Dismiss', run: () => {} },
+      ]);
+      return false;
+    }
+    return (await choose('Save Without a Copy?', `${text} Saving now writes over it with no earlier version kept.`, ['Cancel', 'Save Anyway'], 0)) === 1;
   }
 
   /** The write beforeWrite let go has ended, saved or not. */
@@ -532,15 +570,16 @@ export class Keeper {
     const wasDirty = t.dirty && !auto;
     // (closed, saved somewhere else, or edited while the file was read: nothing is reopened or thrown away)
     const still = () => this.ws.tabs.includes(t) && (t.ref === ref || sameRef(t.ref, ref)) && (wasDirty || !t.dirty);
+    // (the stamp is taken before the bytes are read: a change made between the two then shows as a
+    // change on disk at the next save, which asks, rather than new bytes passing for the ones read)
+    const stamp = await stampOf(ref);
     const bytes = await readRef(ref);
     if (!still()) {
       if (!auto && this.ws.tabs.includes(t) && t.dirty) this.host.flash(`${t.name} was not reloaded: you changed it while it was being read.`, 6000);
       return false;
     }
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
-    const stamp = await stampOf(ref);
-    if (!still()) return false;
-    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still });
+    const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
     return !!n;
   }
 
@@ -571,7 +610,7 @@ export class Keeper {
         const mine = h.by === 'app' && h.session === this.recovery.session;
         // left behind by a copy of this app on this computer that has stopped: it goes
         const stale = h.by === 'app' && h.user === this.me.user && h.host === this.me.host && !!h.session && !(await this.recovery.running(h.session));
-        if (stale && !this.hasLock(lock)) await invoke('remove_lock_file', { path: lock }).catch(() => {});
+        if (stale && h.session && !this.hasLock(lock)) await this.removeLock(lock, h.session);
         if (!mine && !stale) return h;
       }
     }
@@ -641,7 +680,8 @@ export class Keeper {
       this.conflicts.set(t.id, there);
       if (there && before === false) {
         notice(`onedrive-${t.id}`, 'OneDrive kept a second copy', `OneDrive created ${baseName(copy)} beside ${t.name} because the file was changed in two places at once. Open it to compare and copy over what you need.`, [
-          { label: 'Open a Copy', run: () => void readPath(copy).then((b) => this.ws.openBytes(b, baseName(copy), { kind: 'path', path: copy })), main: true },
+          // (opened by its path, as File ▸ Open does: stamped before it is read, so a change OneDrive writes meanwhile is seen at a save)
+          { label: 'Open a Copy', run: () => void this.ws.openPath(copy).catch((e: unknown) => this.host.flash(`Could not open ${baseName(copy)}: ${e instanceof Error ? e.message : String(e)}`)), main: true },
           { label: 'Dismiss', run: () => {} },
         ]);
       }
@@ -696,8 +736,21 @@ export class Keeper {
     const other = this.ended ? undefined : this.ws.fileTabs.find((o) => o !== t && o.ref.kind === 'path' && samePath(o.ref.path, ref.path));
     // the other tab takes the lock under its own spelling, as it will ask for it when it closes
     if (other && other.ref.kind === 'path') { this.locks.set(other.id, lockPath(other.ref.path)); return; }
-    if (!this.hasLock(lock)) await invoke('remove_lock_file', { path: lock }).catch(() => {});
+    if (!this.hasLock(lock)) await this.removeLock(lock, this.recovery.session);
     this.noteLocks();
+  }
+
+  /**
+   * Take a lock file away, only when it is still the one `session` wrote: a sync tool may have put a
+   * colleague's lock in its place meanwhile, which says the file is open on their computer. One that
+   * can't be read here is left to the desktop shell, which reads it again and removes it only when
+   * it is that session's.
+   */
+  private async removeLock(path: string, session: string): Promise<void> {
+    let owner: string | null | undefined;
+    try { owner = lockSession(new TextDecoder().decode(await readPath(path))); } catch { owner = undefined; }
+    if (owner !== undefined && owner !== session) return;
+    await invoke('remove_lock_file', { path, session }).catch(() => {});
   }
 
   private hasLock(path: string): boolean {
@@ -714,8 +767,7 @@ export class Keeper {
     for (const s of await this.recovery.strayLocks()) {
       for (const path of s.paths) {
         try {
-          const h = parseLock(new TextDecoder().decode(await readPath(path)));
-          if (h?.by === 'app' && h.session === s.session) await invoke('remove_lock_file', { path });
+          if (lockSession(new TextDecoder().decode(await readPath(path))) === s.session) await invoke('remove_lock_file', { path, session: s.session });
         } catch { /* gone already */ }
       }
     }
@@ -781,7 +833,7 @@ export class Keeper {
     const key = versionKey(tab.ref, tab.name);
     const p = this.prefs;
     if (!key) {
-      await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close']);
+      await choose('Version History', `${tab.name} hasn’t been saved as a file yet. Once it is, a version is kept each time it’s saved${p.versionsKeep ? '' : ' (when Version History is switched on in File ▸ Versions and Recovery ▸ AutoSave and Recovery Options)'}.`, ['Close'], 0, undefined, 'keep-choose-narrow');
       return;
     }
     const list = await this.versions.list(key).catch(() => [] as Version[]);
@@ -792,7 +844,11 @@ export class Keeper {
     versionDialog(tab.name, place, list, note, {
       open: (v) => void this.openVersion(tab, key, v),
       restore: (v) => this.restoreVersion(tab, key, v),
-      remove: (v) => this.versions.remove(key, v),
+      // (a list that couldn't be read is left as it is: said, and the version stays listed)
+      remove: (v) => this.versions.remove(key, v).catch((e: unknown) => {
+        this.host.flash(`That version couldn’t be deleted: ${e instanceof Error ? e.message : String(e)}`, 8000);
+        throw e;
+      }),
     });
   }
 
@@ -812,20 +868,31 @@ export class Keeper {
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
     try {
-      const now = await this.ws.encode(tab, tab.name);
-      const data = typeof now.data === 'string' ? new TextEncoder().encode(now.data) : now.data;
-      // Version History switched off: keep this one too, but leave every version kept before as it is
-      const limits = p.versionsKeep > 0
-        ? { keep: p.versionsKeep, days: p.versionsDays }
-        : { keep: (await this.versions.list(key)).length + 1, days: 0 };
-      await this.versions.add(key, data, 'restored', { ...limits, ext: extensionOf(tab.name) });
+      // a tab with no changes since it was saved, whose file is kept as a version already, has
+      // nothing more to keep (a copy of it in the tab's own kind, below, would never match that
+      // version, and each restore would add one, pushing out the oldest real version)
+      const kept = await this.versions.list(key);
+      const disk = !tab.dirty && kept.length ? await readRef(tab.ref) : null;
+      const hash = disk ? contentHash(disk) : null;
+      if (!hash || !kept.some((k) => k.hash === hash)) {
+        // (in the tab's own full kind, as a recovery copy is: a .csv or .sdf file keeps only values, an .rtf or .odt one
+        // only pictures of structures, so the tab's own file kind would lose part of what it has now)
+        const now = await this.ws.copyOf(tab);
+        // Version History switched off: keep this one too, but leave every version kept before as it is
+        const limits = p.versionsKeep > 0
+          ? { keep: p.versionsKeep, days: p.versionsDays }
+          : { keep: kept.length + 1, days: 0 };
+        await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
+      }
     } catch (e) {
       // what the tab has now couldn't be kept, so restoring would lose it: the tab stays as it is
       this.host.flash(`The version wasn’t restored: what ${tab.name} has now couldn’t be kept as a version first (${e instanceof Error ? e.message : String(e)}). Save it, or save a copy with Save As, and try again.`, 10000);
       return false;
     }
-    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab });
-    if (t) this.host.flash(`Restored the version from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
+    // (`behind`: another tab brought to the front while the version was read and the tab's contents
+    // kept stays in front; the restored tab takes its place behind it, and the message names it)
+    const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab, behind: true });
+    if (t) this.host.flash(`Restored ${t === this.ws.active ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }
 

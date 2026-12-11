@@ -26,7 +26,9 @@ describe('the Smart Scheme gallery', () => {
     expect([...el.querySelectorAll('.sg-tile .sg-tile-name')].map((b) => b.textContent)).toEqual(
       SMART_LAYOUTS.map((l) => (l.id === 'cycle' ? 'Catalytic Cycle' : l.name)),
     );
-    expect(el.querySelectorAll('.sg-tile .sg-tile-desc')).toHaveLength(SMART_LAYOUTS.length);
+    expect(el.querySelectorAll('.sg-tile .sg-tile-desc')).toHaveLength(0);
+    const tip = el.querySelector<HTMLElement>('.sg-info')!.dataset.tip!;
+    for (const l of SMART_LAYOUTS) expect(tip).toContain(`${l.id === 'cycle' ? 'Catalytic Cycle' : l.name}:`);
     const ready = CYCLE_PRESETS.filter((p) => p.group !== 'blank');
     expect(ready).toHaveLength(11);
     expect([...el.querySelectorAll('.sg-card .sg-name')].map((b) => b.textContent)).toEqual(ready.map((p) => p.name));

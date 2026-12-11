@@ -61,12 +61,14 @@ export function fromPubmed(uid: string, d: Json): LibReference {
 
 /** Look PubMed ids up (several at once). Throws with a message to show. */
 export async function fetchPubmed(pmids: string[], get: WebGet): Promise<LibReference[]> {
-  if (!pmids.length) throw new Error('Type a PubMed id (PMID), such as 31234567.');
+  if (!pmids.length) throw new Error('Type a PubMed ID (PMID), such as 31234567.');
   let data: Json;
   try {
     data = JSON.parse(await get(PUBMED_SUMMARY + pmids.join(','))) as Json;
   } catch (e) {
-    throw new Error(`Could not reach PubMed: ${e instanceof Error ? e.message : String(e)} Are you online?`);
+    // (the reason as a sentence of its own: "Failed to fetch." then the question)
+    const why = (e instanceof Error ? e.message : String(e)).trim();
+    throw new Error(`Could not reach PubMed${why ? `: ${why}${/[.!?]$/.test(why) ? '' : '.'}` : '.'} Are you online?`);
   }
   const result = (data.result ?? {}) as Json;
   const out: LibReference[] = [];
@@ -74,7 +76,7 @@ export async function fetchPubmed(pmids: string[], get: WebGet): Promise<LibRefe
     const d = result[uid] as Json | undefined;
     if (d && !d.error) out.push(fromPubmed(uid, d));
   }
-  if (!out.length) throw new Error(`PubMed has no article with ${pmids.length === 1 ? 'that id' : 'those ids'} (${pmids.join(', ')}).`);
+  if (!out.length) throw new Error(`PubMed has no article with ${pmids.length === 1 ? 'that ID' : 'those IDs'} (${pmids.join(', ')}).`);
   return out;
 }
 

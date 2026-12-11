@@ -130,7 +130,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/cli/ops.ts#readDrawings', 'src/cli/office.ts#readOffice', 'src/io/batch-convert.ts#readBatchFile', 'src/io/ole-object.ts#readEmbedded',
   ],
   'reads a path from disk, not what is in the file': [
-    'src/cli/tool-args.ts#readInput', 'src/cli/figure-tools.ts#readOne', 'src/io/files.ts#readOpenedPath', 'src/io/files.ts#readPath', 'src/fonts.ts#readFontFile',
+    'src/cli/tool-args.ts#readInput', 'src/cli/figure-tools.ts#readOne', 'src/io/files.ts#readOpenedPath', 'src/io/files.ts#readPath', 'src/io/files.ts#readStamped', 'src/fonts.ts#readFontFile',
   ],
   "Chemweave's own JSON file or setting, read with JSON.parse (not registered yet: needs a sample of each)": [
     'src/settings.ts#parseSettings', 'src/si/pyjson.ts#parsePyJson', 'src/si/custom-text.ts#parseCustomText', 'src/si/preview-format.ts#parsePreviewFormats',
@@ -138,7 +138,7 @@ const NOT_FILE_READERS: Record<string, string[]> = {
     'src/io/workspace-file.ts#parseWorkspace', 'src/keep/shared.ts#parseLock', 'src/keep/restart.ts#parseRestart', 'src/keep/recovery.ts#parseSession',
   ],
   'a reply from a web service or an AI model': ['src/chem/names.ts#parseReply', 'src/ai/assistant.ts#parseAnswer', 'src/recognise/reader.ts#parseAiAnswer'],
-  'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml'],
+  'wraps another registered reader or the browser parser': ['src/document/references.ts#parseReferenceText', 'src/si/ms-read.ts#parseXml', 'src/io/xml.ts#parseNoDoctype'],
   'one piece of an SI paragraph, already cut from the file': [
     'src/si/si-import.ts#parseHrms', 'src/si/si-import.ts#parseIr', 'src/si/si-import.ts#parseRf', 'src/si/si-import.ts#parseYield', 'src/si/si-import.ts#parseMp',
     'src/si/si-import.ts#parseRotation', 'src/si/si-import.ts#parseEa', 'src/si/si-import.ts#parseDr', 'src/si/si-import.ts#parseEe', 'src/si/si-import.ts#parseCcdc',
@@ -170,9 +170,6 @@ const NOT_FILE_READERS: Record<string, string[]> = {
 
 /** What the harness found the day it began (problems there before); it only shrinks. */
 const KNOWN_PROBLEMS: Record<string, string[]> = {
-  // walk() recurses once per nested group, and each step goes through the DOM: about 1,500 deep
-  // fills a 1 MB stack
-  readCdxml: ['nested 1,500 deep: crashed (RangeError)'],
   // 400,000 digits in a row: still searching after 5 s
   parsePeakLists: ['long run of digits: still running'],
   // the formula parser recurses once per bracket: 4,000 deep fills a 1 MB stack

@@ -493,7 +493,7 @@ function panelFor(doc: Doc, atoms: Iterable<number>) {
   return { p, body };
 }
 
-describe('Settings ▸ Preferences ▸ Electron Counting Method', () => {
+describe('Settings ▸ Analysis ▸ Electron counting', () => {
   // (plumbing: which columns show; the numbers are those of the Wilkinson's catalyst test above, MFT Figure 13.10)
   const sel = (atoms: Iterable<number>): Selection => ({ atoms: new Set(atoms), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set() }) as Selection;
   const heads = (doc: Doc, m: number) => {

@@ -26,9 +26,22 @@ export interface SmartFormat {
   structGap?: number;
   /** Between an arrow and its conditions. */
   textGap?: number;
+  // Spacing the format window doesn't show, written when the scheme is resized so the next
+  // layout keeps it at the new size (the drawing style's own, scaled):
+  /** Between an arrow and the text below it, when the drawing style has its own (else as textGap). */
+  textGapBelow?: number;
+  /** Either side of a + sign. */
+  plusGap?: number;
+  /** Between the text below an arrow and its Results line. */
+  resultsGap?: number;
+  /** Arrow before its text starts, and between the text's end and the head. */
+  lead?: number;
+  headGap?: number;
 }
 
-const NUMS = ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap'] as const;
+const NUMS = ['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
+/** The spacing a resized scheme writes out (scaled), so the next layout doesn't snap it back. */
+export const SPACING_FORMAT = ['arrowLength', 'structGap', 'textGap', 'textGapBelow', 'plusGap', 'resultsGap', 'lead', 'headGap'] as const;
 /** Sizes that can't be nothing (text of size 0, a line no width, an arrow or its head no length), unlike a gap. */
 export const NONZERO_FORMAT = new Set<keyof SmartFormat>(['speciesSize', 'textSize', 'arrowWidth', 'headLength', 'arrowLength']);
 const HEADS = new Set(['solid', 'hollow', 'angle']);
@@ -49,14 +62,19 @@ export function cleanFormat(raw: unknown): SmartFormat | undefined {
 
 /** The scheme settings this format changes (its spacing), over the drawing's own. */
 export function formatPrefs(doc: Doc, f: SmartFormat | undefined): SchemePrefs | null {
-  if (!f || f.structGap === undefined && f.textGap === undefined && f.arrowLength === undefined) return null;
+  if (!f || SPACING_FORMAT.every((k) => f[k] === undefined)) return null;
   return {
     ...prefsOf(doc),
     ...(f.structGap !== undefined ? { structGap: f.structGap } : {}),
     // (the format's one arrow-to-text gap is for the text above and below: a drawing style's own
-    // gap below would otherwise stay under the arrows)
+    // gap below would otherwise stay under the arrows; a resize keeps that own gap, scaled)
     ...(f.textGap !== undefined ? { textGap: f.textGap, textGapBelow: f.textGap } : {}),
+    ...(f.textGapBelow !== undefined ? { textGapBelow: f.textGapBelow } : {}),
     ...(f.arrowLength !== undefined ? { arrowLength: f.arrowLength } : {}),
+    ...(f.plusGap !== undefined ? { plusGap: f.plusGap } : {}),
+    ...(f.resultsGap !== undefined ? { resultsGap: f.resultsGap } : {}),
+    ...(f.lead !== undefined ? { lead: f.lead } : {}),
+    ...(f.headGap !== undefined ? { headGap: f.headGap } : {}),
   };
 }
 
@@ -115,9 +133,14 @@ export function formatDefaults(doc: Doc): Required<SmartFormat> {
     textSize: st.arrowTextSize ?? p.textSize ?? st.captionSize,
     arrowWidth: st.arrowWidth ?? st.lineWidth,
     headType: 'solid',
-    headLength: Math.round(st.lineWidth * 10 * 10) / 10,
+    headLength: Math.round((st.arrowHeadLength ?? st.lineWidth * 10) * 10) / 10,
     arrowLength: Math.round((p.arrowLength ?? SPACING.minArrow * L) * 10) / 10,
     structGap: Math.round((p.structGap ?? SPACING.gap * L) * 10) / 10,
     textGap: Math.round((p.textGap ?? SPACING.conditions * L) * 10) / 10,
+    textGapBelow: Math.round((p.textGapBelow ?? p.textGap ?? SPACING.conditions * L) * 10) / 10,
+    plusGap: Math.round((p.plusGap ?? SPACING.plus * L) * 10) / 10,
+    resultsGap: Math.round((p.resultsGap ?? SPACING.results * L) * 10) / 10,
+    lead: Math.round((p.lead ?? SPACING.overhang * L) * 10) / 10,
+    headGap: Math.round((p.headGap ?? SPACING.overhang * L) * 10) / 10,
   };
 }

@@ -289,7 +289,7 @@ pub async fn xtb_run(app: tauri::AppHandle, job: XtbJob) -> Result<XtbResult, St
             let out = run_to_end(c, LIMIT)?;
             let energy = parse_energy(&out).ok_or_else(|| "xtb finished without an energy.".to_string())?;
             let xyz = if job.opt {
-                std::fs::read_to_string(dir.join("xtbopt.xyz")).map_err(|_| "xtb finished without an optimised geometry.".to_string())?
+                std::fs::read_to_string(dir.join("xtbopt.xyz")).map_err(|_| "xtb finished without an optimized geometry.".to_string())?
             } else {
                 job.xyz.clone()
             };

@@ -16,7 +16,7 @@
 
 import { unzipSync } from 'fflate';
 import { zipEntryBytes } from '../io/ooxml';
-import { withoutFirstDoctype } from '../io/cdxml-sniff';
+import { parseNoDoctype, withoutDoctype } from '../io/xml';
 import * as P from './ms-parse';
 import type { Rec } from './ms-parse';
 
@@ -447,7 +447,7 @@ export function partName(targetIn: string): string {
 type WBlock = { kind: 'p'; text: string; bold: string[]; images: string[] } | { kind: 'tbl'; el: Element };
 
 export function parseXml(text: string): Document {
-  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  const doc = parseNoDoctype(text);
   if (doc.getElementsByTagName('parsererror').length) { const e = new Error('not well-formed'); e.name = 'ParseError'; throw e; }
   return doc;
 }
@@ -665,7 +665,8 @@ export async function readCdxml(name: string, bytes: Uint8Array, toSmiles?: (mol
   let root: Element;
   const text = new TextDecoder().decode(bytes);
   try {
-    root = parseXml(withoutFirstDoctype(text)).documentElement;
+    // (its DOCTYPE cut out, and one declaring entities refused, as the app's CDXML reader does)
+    root = parseXml(withoutDoctype(text)).documentElement;
   } catch (e) {
     src.error = `“${name}” could not be read as a ChemDraw .cdxml file (${errName(e)}). Save it again from ChemDraw (File ▸ Save As ▸ CDXML).`;
     return src;

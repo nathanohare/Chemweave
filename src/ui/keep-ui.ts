@@ -93,11 +93,11 @@ function para(text: string): HTMLParagraphElement {
   return p;
 }
 
-/** A question with buttons of its own; resolves with the button's index, or -1 when closed. */
-export function choose(title: string, text: string, labels: string[], main = 0, stop?: AbortSignal): Promise<number> {
+/** A question with buttons of its own; resolves with the button's index, or -1 when closed. `cls` adds a class to the window (keep-choose-narrow: a narrower window for a short message). */
+export function choose(title: string, text: string, labels: string[], main = 0, stop?: AbortSignal, cls?: string): Promise<number> {
   return new Promise((resolve) => {
     if (stop?.aborted) return resolve(-1);
-    const { d, form, buttons } = dialog('keep-choose', title);
+    const { d, form, buttons } = dialog(cls ? `keep-choose ${cls}` : 'keep-choose', title);
     form.append(para(text));
     let answer = -1;
     labels.forEach((label, i) => {
@@ -268,7 +268,7 @@ export function versionDialog(fileName: string, place: string, versions: Version
   button('Delete', 'Delete this kept version (the file itself is not changed)', () => {
     const v = picked;
     if (!v) return;
-    void act.remove(v).then(() => { versions = versions.filter((x) => x !== v); render(); });
+    void act.remove(v).then(() => { versions = versions.filter((x) => x !== v); render(); }, () => { /* said already; it stays listed */ });
   });
   const spacer = document.createElement('span');
   spacer.className = 'spacer';
@@ -293,7 +293,7 @@ const MINUTE_CHOICES = [0, 1, 2, 5, 10, 15, 30];
 /** File > Versions and Recovery > AutoSave and Recovery Options. */
 export async function optionsDialog(p: KeepPrefs, where: string, desktop: boolean): Promise<KeepPrefs | null> {
   const pending = ask('AutoSave and Recovery Options', [
-    { name: 'autoSave', label: 'AutoSave: automatically save files that have already been saved (File ▸ AutoSave turns it on or off per file)', type: 'checkbox', value: String(p.autoSave) },
+    { name: 'autoSave', label: 'AutoSave files that have already been saved', type: 'checkbox', value: String(p.autoSave) },
     { name: 'autoSaveSeconds', label: 'AutoSave after the last change', type: 'number', value: String(p.autoSaveSeconds), unit: 'seconds' },
     { name: 'recoveryMinutes', label: 'Copy unsaved work for recovery', value: String(MINUTE_CHOICES.includes(p.recoveryMinutes) ? p.recoveryMinutes : 2),
       options: MINUTE_CHOICES.map((m) => ({ value: String(m), label: m === 0 ? 'Never' : m === 1 ? 'Every minute' : `Every ${m} minutes` })) },
@@ -310,7 +310,7 @@ export async function optionsDialog(p: KeepPrefs, where: string, desktop: boolea
       { name: 'lockFiles', label: 'Create a hidden lock file for open files, like Word, so others can see they\'re in use', type: 'checkbox' as const, value: String(p.lockFiles) },
       { name: 'warnOpenElsewhere', label: 'Warn me when an open file is also open elsewhere, or OneDrive creates a conflict copy', type: 'checkbox' as const, value: String(p.warnOpenElsewhere) },
     ] : []),
-  ], { ok: 'Save', note: `A Save always adds a version. Recovery copies and versions are kept in ${where}.` });
+  ], { ok: 'Save', note: `File ▸ AutoSave turns AutoSave on or off per file. A Save always adds a version. Recovery copies and versions are kept in ${where}.` });
   // room for the longer labels (the window is in the page as soon as ask() is called)
   [...document.querySelectorAll('dialog.ask')].pop()?.classList.add('keep-options');
   const r = await pending;

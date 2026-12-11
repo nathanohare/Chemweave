@@ -166,3 +166,23 @@ describe('axial chirality', () => {
     expect(label(at, bs.filter((b, i, all) => !(b[0] === 7 && b[1] === 8 && !b[3] && all.some((c) => c[0] === 7 && c[1] === 8 && c[3]))))).toEqual([]);
   });
 });
+
+// (4-chlorocyclohexylidene)ethane: a double bond out of a six-membered ring, read to the ring
+// atom across from it, whose Cl is wedged (IUPAC 2013, P-93.5.1.1: alkylidenecycloalkanes)
+describe('alkylidenecycloalkanes (#730)', () => {
+  const ringAtoms = (): A[] => Array.from({ length: 6 }, (_, k): A => ['C', Math.cos(Math.PI + (k * Math.PI) / 3), Math.sin(Math.PI + (k * Math.PI) / 3)]);
+  const base = (): { atoms: A[]; bonds: B[] } => ({
+    atoms: [...ringAtoms(), ['C', -2, 0], ['C', -2.5, 0.87], ['Cl', 1.5, 0.87]],
+    bonds: [[1, 2, 1], [2, 3, 1], [3, 4, 1], [4, 5, 1], [5, 6, 1], [6, 1, 1], [1, 7, 2], [7, 8, 1], [4, 9, 1, 1]],
+  });
+  it('labels the axis when the ring\'s two halves are the same', () => {
+    const { atoms, bonds } = base();
+    expect(label(atoms, bonds).length).toBe(1);
+  });
+  it('gives no Ra or Sa when a group on one side of the ring (2-methyl) makes the double bond E or Z', () => {
+    const { atoms, bonds } = base();
+    atoms.push(['C', -1, -1.73]);
+    bonds.push([2, 10, 1]);
+    expect(label(atoms, bonds)).toEqual([]);
+  });
+});

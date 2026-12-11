@@ -35,6 +35,7 @@ export class SymbolWindow {
   readonly d: HTMLDialogElement;
   private search: HTMLInputElement;
   private group: HTMLSelectElement;
+  private recentHead: HTMLDivElement;
   private recentRow: HTMLDivElement;
   private grid: HTMLDivElement;
   private info: HTMLParagraphElement;
@@ -60,7 +61,7 @@ export class SymbolWindow {
     this.group.add(new Option('Recently used', 'recent'));
     for (const g of SYMBOL_GROUPS) this.group.add(new Option(g.title, g.id));
     top.append(this.search, this.group);
-    const recentHead = el('div', 'sym-head', 'Recently used');
+    const recentHead = this.recentHead = el('div', 'sym-head', 'Recently used');
     this.recentRow = el('div', 'sym-row');
     this.recentRow.setAttribute('role', 'group');
     this.recentRow.setAttribute('aria-label', 'Recently used symbols');
@@ -147,7 +148,8 @@ export class SymbolWindow {
   fill(): void {
     const recent = this.target.recent().map(symbolInfo);
     this.recentRow.replaceChildren(...recent.map((s) => this.tile(s)));
-    if (!recent.length) this.recentRow.append(el('span', 'muted small', 'Symbols you use show here.'));
+    // no recent symbols: the heading and its empty row are hidden (CSS cannot: a :has() inside :has() is invalid)
+    this.recentHead.hidden = this.recentRow.hidden = !recent.length;
     const q = this.search.value.trim();
     this.shown = q ? searchSymbols(q) : this.group.value === 'recent' ? recent : groupSymbols(this.group.value);
     this.grid.replaceChildren(...this.shown.map((s) => this.tile(s)));

@@ -9,6 +9,7 @@
 import { aiAsk, aiName, aiBase, isLocalAddress, localOnlyBlock, type AiPrefs, type AssistantLook } from '../ai/link';
 import { buildQuestion, clearRequestLog, logRequest, parseAnswer, requestLog, requestLogPlace, sendSummary, type AssistantAction, type AssistantMode, type SendItem } from '../ai/assistant';
 import { showDialog } from './dialog-host';
+import { dragPress } from './drag-press';
 
 export interface AssistantHost {
   prefs(): AiPrefs;
@@ -26,7 +27,7 @@ export interface AssistantHost {
    * has been done since (a card's Undo takes back its own proposal, never a later change).
    */
   position?(): readonly unknown[];
-  /** Edit > Settings > AI Model. */
+  /** Edit ▸ Settings ▸ AI and Online. */
   openSettings(): Promise<void>;
   /** The work area, to sit over. */
   area(): DOMRect | null;
@@ -121,7 +122,7 @@ export class AssistantBar {
     links.append(
       button('Request Log', () => this.showLog(), 'ai-link', `Every question sent, kept ${requestLogPlace()}`),
       this.looks,
-      button('Settings', () => void this.host.openSettings().then(() => { this.applyLook(); return this.refresh(); }), 'ai-link', 'Edit ▸ Settings ▸ AI Model'),
+      button('Settings', () => void this.host.openSettings().then(() => { this.applyLook(); return this.refresh(); }), 'ai-link', 'Edit ▸ Settings ▸ AI and Online'),
     );
     foot.append(this.chips, links);
     box.append(row, foot);
@@ -218,7 +219,7 @@ export class AssistantBar {
   /** The floating window moves by its title bar. */
   private wireDrag(head: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+      if (!dragPress(e) || (e.target as HTMLElement).closest('button')) return;
       const r = this.el.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       head.setPointerCapture(e.pointerId);

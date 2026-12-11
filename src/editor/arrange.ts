@@ -92,13 +92,26 @@ export function units(doc: Doc, sel: Selection, m: Measure): Unit[] {
     const atoms: number[] = [];
     const stack = [id];
     seen.add(id);
+    // the point at a hapto ligand's middle, left out of the selection, still joins the ligand to
+    // its metal when its ring's atoms and the metal are selected (the point itself stays put)
+    const bridge = (c: number) => {
+      const pt = doc.atoms.get(c);
+      if (!pt?.multi?.length || !pt.multi.every((x) => sel.atoms.has(x))) return;
+      const metals = doc.neighbors(c).filter((n) => !pt.multi!.includes(n.id));
+      if (!metals.length || !metals.every((n) => sel.atoms.has(n.id))) return;
+      for (const x of [...pt.multi, ...metals.map((n) => n.id)]) if (!seen.has(x) && doc.atoms.has(x)) { seen.add(x); stack.push(x); }
+    };
     while (stack.length) {
       const a = stack.pop()!;
       atoms.push(a);
-      for (const n of doc.neighbors(a)) if (sel.atoms.has(n.id) && !seen.has(n.id)) { seen.add(n.id); stack.push(n.id); }
+      for (const n of doc.neighbors(a)) {
+        if (sel.atoms.has(n.id)) { if (!seen.has(n.id)) { seen.add(n.id); stack.push(n.id); } } else if (n.multi?.length) bridge(n.id);
+      }
       // a hapto (η) ligand is joined to its metal through the point at its middle, which holds its
       // atoms only by name, not by a bond: the point and its ring's atoms stay one structure
-      for (const n of [...(doc.atoms.get(a)?.multi ?? []), ...(doc.centresOf.get(a) ?? [])]) if (sel.atoms.has(n) && !seen.has(n) && doc.atoms.has(n)) { seen.add(n); stack.push(n); }
+      for (const n of [...(doc.atoms.get(a)?.multi ?? []), ...(doc.centresOf.get(a) ?? [])]) {
+        if (sel.atoms.has(n)) { if (!seen.has(n) && doc.atoms.has(n)) { seen.add(n); stack.push(n); } } else bridge(n);
+      }
     }
     out.push(atomUnit(doc, atoms, atomsBox(doc, atoms, m)));
   }
@@ -264,7 +277,7 @@ export function moveUnit(doc: Doc, u: Unit, d: Vec): void {
   const moved = new Set(u.atoms);
   for (const id of u.captions) { const c = doc.captions.get(id)!; doc.updateCaption(id, { x: c.x + d.x, y: c.y + d.y }); }
   for (const id of u.arrows) { const r = doc.arrows.get(id)!; doc.updateArrow(id, { tail: add(r.tail, d), head: add(r.head, d), ...(r.pin ? { pin: shiftArrowPins(r.pin, d, moved) } : {}) }); }
-  for (const id of u.shapes) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) }); }
+  for (const id of u.shapes) { const s = doc.shapes.get(id)!; doc.updateShape(id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y, ...(s.poly ? { poly: s.poly.map((p) => add(p, d)) } : {}), ...(s.pin ? { pin: shiftPin(s.pin, d, moved) } : {}) }); }
 }
 
 // ------------------------------------------------------------------ flip and rotate
@@ -391,6 +404,12 @@ export function transform(doc: Doc, snap: Snapshot, f: (p: Vec) => Vec, mirror: 
       // a bracket's lips are on the right of its direction, so a mirror image runs the other way
       if (mirror && s.kind === 'bracket') [p, q] = [q, p];
       doc.updateShape(s.id, { x1: p.x, y1: p.y, x2: q.x, y2: q.y, ...pinned(s) });
+    } else if (s.poly?.length) {
+      // a ring fill keeps its own outline (one left off its ring): the outline is turned or
+      // mirrored with the drawing, and its box is round it again
+      const poly = s.poly.map(f);
+      const xs = poly.map((p) => p.x), ys = poly.map((p) => p.y);
+      doc.updateShape(s.id, { poly, x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys), ...pinned(s) });
     } else {
       const mid = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
       const d = sub(f(mid), mid);

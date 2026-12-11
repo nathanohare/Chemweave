@@ -6,6 +6,7 @@
  */
 import { onFirst, ownRoot, toolButton } from './dev-capture';
 import { classify, closeTips, describe, keepOnTop, shownName, snapToPart, swallowAppKey, toolInfo } from './ui-inspector';
+import { dragPress } from './drag-press';
 
 export interface WindowNote {
   /** The part the box names. */
@@ -173,7 +174,7 @@ export class AnnotateWindow {
     if (inside) return;
     // a right or middle press would open the app's menus or pan the drawing: it goes nowhere
     this.swallow(e);
-    if (e.button === 0) this.drag = { x: e.clientX, y: e.clientY, box: null };
+    if (dragPress(e)) this.drag = { x: e.clientX, y: e.clientY, box: null };
   };
 
   private move = (e: PointerEvent): void => {

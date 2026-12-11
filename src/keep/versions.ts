@@ -4,7 +4,7 @@
 // are kept, and for how long, is set in File > Versions and Recovery > AutoSave and Recovery Options.
 
 import type { KeepStore } from './store';
-import { getText, putText, keyPart } from './store';
+import { getChecked, getText, putText, keyPart } from './store';
 
 export type VersionKind = 'saved' | 'autosaved' | 'before' | 'restored';
 
@@ -58,19 +58,63 @@ export function fileKey(path: string): string {
   return fnv64(new TextEncoder().encode(norm));
 }
 
+/**
+ * Each file's list being read and written again (by its folder): one change at a time, so a save's
+ * version and a removal or tidy that overlap it (each reads the list, then writes it whole) can't
+ * write over each other's change. Shared by every Versions in this window (two Keepers of the same
+ * files wait for each other too); another window of the app has its own, and isn't waited for.
+ */
+const chains = new Map<string, Promise<unknown>>();
+
+/** Run `f` after the changes to the same list started before it, waiting `ms` at most for each one. */
+function serial<T>(id: string, f: () => Promise<T>, ms: number): Promise<T> {
+  // (one that never ends, a store call that hangs, fails after `ms`, so it doesn't hold every later save)
+  const run = (): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('Version History took too long to answer')), ms); });
+    return Promise.race([f(), late]).finally(() => clearTimeout(timer));
+  };
+  const p = (chains.get(id) ?? Promise.resolve()).then(run, run);
+  const tail = p.catch(() => {});
+  chains.set(id, tail);
+  void tail.then(() => { if (chains.get(id) === tail) chains.delete(id); });
+  return p;
+}
+
 export class Versions {
+  /** How long one change to a list may take before the next one goes ahead (milliseconds). */
+  static waitMs = 30_000;
   /** Files already saved once in this session (their "before" version is kept). */
   private seen = new Set<string>();
-
   constructor(private store: KeepStore, private now: () => number = Date.now) {}
 
   private folder(path: string): string {
     return `${FOLDER}/${fileKey(path)}`;
   }
 
-  private async index(path: string): Promise<Index> {
+  /** Run `f` after the changes to the same file's list started before it (`id`: the file's folder name). */
+  private serial<T>(id: string, f: () => Promise<T>): Promise<T> {
+    return serial(`${FOLDER}/${id}`, f, Versions.waitMs);
+  }
+
+  /**
+   * A file's list. With `toChange`, a list that is there but couldn't be read throws, so it is never
+   * written again as empty (which would drop every version); otherwise it reads as empty.
+   */
+  private async index(path: string, toChange = false): Promise<Index> {
+    const key = `${this.folder(path)}/${INDEX}`;
+    let text: string | null;
+    if (toChange) {
+      const b = await getChecked(this.store, key);
+      text = b ? new TextDecoder().decode(b) : null;
+    } else text = await getText(this.store, key).catch(() => null);
     let r: unknown = null;
-    try { r = JSON.parse((await getText(this.store, `${this.folder(path)}/${INDEX}`)) ?? 'null'); } catch { /* a damaged list starts again */ }
+    try { r = JSON.parse(text ?? 'null'); } catch { /* a damaged list starts again */ }
+    return this.indexFrom(path, r);
+  }
+
+  /** A file's list from what its index.json held. */
+  private indexFrom(path: string, r: unknown): Index {
     const versions = r && typeof r === 'object' && Array.isArray((r as Index).versions) ? (r as Index).versions.filter((v) => v && typeof v.file === 'string' && typeof v.at === 'number') : [];
     return { path, versions: versions.map((v) => ({ ...v, file: keyPart(v.file) })) };
   }
@@ -98,7 +142,11 @@ export class Versions {
   async add(path: string, data: Uint8Array, how: VersionKind, opts: { keep: number; days: number; every?: number; ext: string }): Promise<boolean> {
     if (how === 'saved' || how === 'autosaved') this.seen.add(fileKey(path));
     if (opts.keep <= 0) return false;
-    const idx = await this.index(path);
+    return this.serial(fileKey(path), () => this.addNow(path, data, how, opts));
+  }
+
+  private async addNow(path: string, data: Uint8Array, how: VersionKind, opts: { keep: number; days: number; every?: number; ext: string }): Promise<boolean> {
+    const idx = await this.index(path, true);
     const now = this.now();
     const newest = idx.versions.reduce<Version | null>((a, v) => (!a || v.at > a.at ? v : a), null);
     const hash = contentHash(data);
@@ -120,11 +168,13 @@ export class Versions {
     this.seen.add(fileKey(path));
   }
 
-  async remove(path: string, v: Version): Promise<void> {
-    const idx = await this.index(path);
-    idx.versions = idx.versions.filter((x) => x.file !== v.file);
-    await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`);
-    await this.writeIndex(idx);
+  remove(path: string, v: Version): Promise<void> {
+    return this.serial(fileKey(path), async () => {
+      const idx = await this.index(path, true);
+      idx.versions = idx.versions.filter((x) => x.file !== v.file);
+      await this.store.remove(`${this.folder(path)}/${keyPart(v.file)}`);
+      await this.writeIndex(idx);
+    });
   }
 
   /** Delete versions past the limits for every file, not only those saved lately (when the app starts). */
@@ -133,14 +183,23 @@ export class Versions {
     if (opts.keep <= 0) return;
     for (const e of await this.store.list(FOLDER)) {
       if (!e.folder) continue;
-      let r: Index | null = null;
-      try { r = JSON.parse((await getText(this.store, `${FOLDER}/${e.name}/${INDEX}`)) ?? 'null'); } catch { /* left as it is */ }
-      if (!r || typeof r.path !== 'string' || fileKey(r.path) !== e.name) continue;
-      const idx = await this.index(r.path);
-      if (!idx.versions.length) { await this.store.remove(`${FOLDER}/${e.name}`); continue; }
-      const before = idx.versions.length;
-      await this.prune(idx, opts);
-      if (!idx.versions.length && before) await this.store.remove(`${FOLDER}/${e.name}`);
+      await this.serial(e.name, async () => {
+        let r: Index | null = null;
+        try { r = JSON.parse((await getText(this.store, `${FOLDER}/${e.name}/${INDEX}`)) ?? 'null'); } catch { /* left as it is */ }
+        if (!r || typeof r.path !== 'string' || fileKey(r.path) !== e.name) return;
+        // (the list just read, not read again: a second read that failed would look like an empty list, and the folder would go)
+        const idx = this.indexFrom(r.path, r);
+        if (!idx.versions.length) {
+          // a list that names nothing goes, unless the folder still holds copies it doesn't name
+          // (and when the folder can't be listed, it stays)
+          const there = await this.store.list(`${FOLDER}/${e.name}`).catch(() => null);
+          if (there?.every((f) => f.name === INDEX)) await this.store.remove(`${FOLDER}/${e.name}`);
+          return;
+        }
+        const before = idx.versions.length;
+        await this.prune(idx, opts);
+        if (!idx.versions.length && before) await this.store.remove(`${FOLDER}/${e.name}`);
+      });
     }
   }
 

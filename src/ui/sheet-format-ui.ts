@@ -425,6 +425,14 @@ export class SheetFormatting {
     const render = () => {
       list.replaceChildren();
       const rs = rules();
+      const selectedIndex = rs.findIndex((cf) => cf.id === picked);
+      if (selectedIndex < 0) picked = null;
+      editButton.disabled = deleteButton.disabled = selectedIndex < 0;
+      upButton.disabled = selectedIndex <= 0;
+      downButton.disabled = selectedIndex < 0 || selectedIndex === rs.length - 1;
+      editButton.title = deleteButton.title = selectedIndex < 0 ? 'Select a rule first.' : '';
+      upButton.title = selectedIndex < 0 ? 'Select a rule first.' : selectedIndex === 0 ? 'This rule is already first.' : '';
+      downButton.title = selectedIndex < 0 ? 'Select a rule first.' : selectedIndex === rs.length - 1 ? 'This rule is already last.' : '';
       if (!rs.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No rules here yet.'; list.append(p); }
       for (const cf of rs) {
         const row = document.createElement('button');
@@ -474,12 +482,16 @@ export class SheetFormatting {
     show.addEventListener('change', render);
     const spacer = document.createElement('span');
     spacer.style.flex = '1';
+    const editButton = btn('Edit Rule…', () => void change());
+    const deleteButton = btn('Delete', remove);
+    const upButton = btn('▲', () => move(-1));
+    const downButton = btn('▼', () => move(1));
     buttons.append(
       btn('New Rule…', () => { d.close(); void this.ruleDialog(null).then(() => this.manage()); }),
-      btn('Edit Rule…', () => void change()),
-      btn('Delete', remove),
-      btn('▲', () => move(-1)),
-      btn('▼', () => move(1)),
+      editButton,
+      deleteButton,
+      upButton,
+      downButton,
       spacer,
       btn('Close', () => d.close()),
     );
@@ -531,6 +543,9 @@ export class SheetFormatting {
       m.remove();
       document.removeEventListener('pointerdown', close, true);
       document.removeEventListener('keydown', close, true);
+      // (Esc closes the gallery only: it doesn't go on to the cells, where it would also clear the
+      // copied cells' moving border or let go of a picked chart)
+      if (e instanceof KeyboardEvent) { e.preventDefault(); e.stopPropagation(); }
     };
     setTimeout(() => { document.addEventListener('pointerdown', close, true); document.addEventListener('keydown', close, true); });
   }

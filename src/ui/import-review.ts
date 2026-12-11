@@ -47,8 +47,15 @@ interface Row {
   aiButton?: HTMLButtonElement;
   /** Counts each new reading or typed correction, so a late answer to an older one is ignored. */
   gen: number;
+  /** The newest reading or typed correction that has finished (or failed): when it is below `gen`, one is still running and the row's result is the older one. */
+  settled?: number;
   /** A SMILES was typed for it: the background reading leaves it alone. */
   typed?: boolean;
+  /** The check of a typed correction still running (Place waits for it), and the text it checks. */
+  pending?: Promise<void>;
+  typedText?: string;
+  /** The last correction typed couldn't be read: Place leaves the window open for it. */
+  failed?: boolean;
 }
 
 export function pixelsCanvas(p: Pixels): HTMLCanvasElement {
@@ -77,7 +84,7 @@ export function openReview(o: ReviewOptions): void {
   const list = el('div', { className: 'import-list' });
   const place = el('button', { type: 'button', className: 'primary', textContent: 'Place' });
   const cancel = el('button', { type: 'button', textContent: 'Cancel' });
-  const sends = o.alt?.sends ? 'Sends the pictures to the AI model you linked (Edit ▸ Settings ▸ AI Model)' : 'Reads them on this computer';
+  const sends = o.alt?.sends ? 'Sends the pictures to the AI model you linked (Edit ▸ Settings ▸ AI and Online)' : 'Reads them on this computer';
   const aiAll = o.alt ? el('button', { type: 'button', textContent: `Read Doubtful Ones with ${o.alt.name}`, title: sends }) : null;
   const all = el('button', { type: 'button', textContent: 'Select All' });
   const none = el('button', { type: 'button', textContent: 'Deselect All' });
@@ -104,7 +111,7 @@ export function openReview(o: ReviewOptions): void {
     const tick = el('input', { type: 'checkbox', title: 'Place this structure' });
     tick.disabled = true;
     const out = el('div', { className: 'import-result', textContent: 'Waiting…' });
-    const smiles = el('input', { type: 'text', className: 'import-smiles', placeholder: 'SMILES', spellcheck: false, title: 'Type a correction as SMILES and press Enter' });
+    const smiles = el('input', { type: 'text', className: 'import-smiles', placeholder: 'SMILES', spellcheck: false, title: 'Type a correction as SMILES' });
     smiles.setAttribute('aria-label', 'SMILES');
     const notes = el('div', { className: 'import-notes' });
     const row: Row = { found, el: el('div', { className: 'import-row' }), tick, out, smiles, notes, gen: 0 };
@@ -119,25 +126,93 @@ export function openReview(o: ReviewOptions): void {
     smiles.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
       e.preventDefault();
-      const t = smiles.value.trim();
-      if (t && t !== row.checked?.smiles) { row.typed = true; void show(row, o.typed(t), true, ++row.gen); }
+      commit(row);
     });
+    // (a correction typed and left, without Enter, counts too: on leaving the box, and before Place)
+    smiles.addEventListener('change', () => commit(row));
     list.append(row.el);
     return row;
   });
 
+  /** Check a SMILES typed in a row's box, if it is new. */
+  function commit(row: Row): void {
+    const t = row.smiles.value.trim();
+    if (!t) return;
+    if (t === row.checked?.smiles) {
+      // (the reading shown put back while a correction is still being checked: that check is
+      // dropped, and the reading shown again, so Place never takes the correction given up)
+      if (row.pending && row.typedText !== undefined && row.typedText !== t && row.result) {
+        row.typedText = undefined;
+        row.failed = false;
+        const back = ++row.gen;
+        const p = show(row, row.result, row.tick.checked, back).catch(() => undefined);
+        row.pending = p;
+        void p.finally(() => { if (row.pending === p) row.pending = undefined; });
+      }
+      return;
+    }
+    if (t === row.typedText) return;
+    row.typed = true;
+    row.typedText = t;
+    row.failed = false;
+    const gen = ++row.gen;
+    const p = show(row, o.typed(t), true, gen).then(() => {
+      // (read as nothing: a failed correction too)
+      if (!closed && row.gen === gen && (!row.checked || row.checked.smiles === null)) {
+        row.failed = true;
+      }
+    }, (e) => {
+      if (!closed && row.gen === gen) {
+        row.out.textContent = 'Not read';
+        row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
+        // (the reading before it is no longer what the box says: it isn't placed)
+        row.failed = true;
+        row.tick.checked = false;
+        count();
+      }
+    });
+    row.pending = p;
+    void p.finally(() => { if (row.pending === p) row.pending = undefined; });
+  }
+
   /** The ticked pictures the person can see (a hidden one isn't placed). */
   const ticked = () => rows.filter((r) => r.tick.checked && !r.el.hidden);
+
+  /** A re-check or re-read is running for the row: what it holds is the previous structure (Place waits for it). */
+  const busy = (r: Row) => (r.settled ?? 0) < r.gen;
 
   function count(): void {
     const n = ticked().length;
     place.textContent = n === 1 ? 'Place 1 Structure' : `Place ${n} Structures`;
-    place.disabled = n === 0;
+    const waiting = ticked().some(busy);
+    place.disabled = n === 0 || waiting;
+    // (why it can't be pressed, in its tooltip: S15)
+    place.title = waiting ? 'Waiting for a structure to finish being read or checked' : '';
   }
 
-  async function show(row: Row, result: ReadResult, tickIt: boolean, gen: number): Promise<void> {
+  /**
+   * A reading or check that failed: the row no longer holds a structure, so Place never places the one it showed
+   * before the new reading or correction (which the person meant to replace), and it is unticked.
+   */
+  function failed(row: Row, e: unknown): void {
+    row.result = undefined;
+    row.checked = undefined;
+    row.tick.checked = false;
+    row.tick.disabled = true;
+    row.out.textContent = 'Not read';
+    row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e));
+    row.el.classList.remove('doubtful');
+  }
+
+  /** `boxThen`: what the box said when the reading or check began (typing more since is kept, not overwritten). */
+  async function show(row: Row, result: ReadResult, tickIt: boolean, gen: number, boxThen = row.smiles.value): Promise<void> {
     row.out.textContent = 'Checking…';
-    const checked = await o.check(result);
+    count();
+    let checked: Awaited<ReturnType<typeof o.check>>;
+    try { checked = await o.check(result); } catch (e) {
+      if (!closed && row.gen === gen) failed(row, e);
+      return;
+    } finally { if (row.gen === gen) { row.settled = gen; if (!closed) count(); } }
     if (closed || row.gen !== gen) return;
     row.result = result;
     row.checked = checked;
@@ -145,7 +220,8 @@ export function openReview(o: ReviewOptions): void {
     const pic = checked.doc.atoms.size ? recordPicture(checked.doc, 4) : null;
     if (pic) row.out.append(el('img', { className: 'import-structure', alt: checked.smiles ?? 'Structure read', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(pictureSvg(pic)) }));
     else row.out.textContent = 'Nothing read';
-    row.smiles.value = checked.smiles ?? '';
+    // (and a reading of nothing leaves the box as it is: a correction that couldn't be read stays, to correct)
+    if (row.smiles.value === boxThen && checked.smiles !== null) row.smiles.value = checked.smiles;
     row.notes.textContent = '';
     for (const p of checked.problems) row.notes.append(el('div', { className: 'import-problem', textContent: '⚠ ' + p }));
     row.el.classList.toggle('doubtful', checked.problems.length > 0);
@@ -164,19 +240,47 @@ export function openReview(o: ReviewOptions): void {
   async function readRow(row: Row, read: (p: Pixels) => Promise<ReadResult>): Promise<void> {
     row.out.textContent = 'Reading…';
     if (row.aiButton) row.aiButton.disabled = true;
+    // (a new reading: the same SMILES typed again afterwards is a new correction)
+    row.typedText = undefined;
+    row.failed = false;
     const gen = ++row.gen;
+    count();
+    // (the box as the reading begins: typing in it while the picture is read is kept)
+    const boxThen = row.smiles.value;
     try {
       const r = await read(row.found.pixels);
-      if (!closed && row.gen === gen) await show(row, r, read === o.alt?.read, gen);
+      if (!closed && row.gen === gen) {
+        await show(row, r, read === o.alt?.read, gen, boxThen);
+        // (a reading asked for after a SMILES was typed replaces it: the row is no longer the person's own)
+        if (row.gen === gen && row.result === r) row.typed = false;
+      }
     } catch (e) {
-      if (!closed && row.gen === gen) { row.out.textContent = 'Not read'; row.notes.textContent = '⚠ ' + (e instanceof Error ? e.message : String(e)); }
+      if (!closed && row.gen === gen) failed(row, e);
     } finally {
+      if (row.gen === gen) { row.settled = gen; if (!closed) count(); }
       if (row.aiButton) row.aiButton.disabled = false;
     }
   }
 
-  place.addEventListener('click', () => {
-    const chosen = ticked().filter((r) => r.result && r.checked).map((r) => ({ result: r.result!, checked: r.checked! }));
+  place.addEventListener('click', async () => {
+    // corrections still being typed or checked are placed as typed, not the reading before them
+    const typing = rows.filter((r) => !r.el.hidden);
+    // (again after each wait, for typing done while the checks ran: what the boxes say at the end is placed)
+    for (let round = 0; round < 10; round++) {
+      for (const r of typing) commit(r);
+      const waiting = typing.map((r) => r.pending).filter((p): p is Promise<void> => !!p);
+      if (!waiting.length) break;
+      place.disabled = true;
+      await Promise.all(waiting);
+      if (closed) return;
+    }
+    // a correction that couldn't be read stays in front of the person instead of the old reading
+    // going in, whether it was checked on leaving the box or here (the row keeps the failure, so a
+    // check the box's change event started before this click counts too)
+    // (once: a second Place goes ahead with the rows still ticked, the failed one left out)
+    const failedRows = typing.filter((r) => r.failed);
+    if (failedRows.length) { for (const r of failedRows) r.failed = false; count(); return; }
+    const chosen = ticked().filter((r) => r.result && r.checked && !busy(r)).map((r) => ({ result: r.result!, checked: r.checked! }));
     close();
     if (chosen.length) o.place(chosen);
   });
@@ -186,7 +290,7 @@ export function openReview(o: ReviewOptions): void {
   none.addEventListener('click', () => { for (const r of rows) r.tick.checked = false; count(); });
   aiAll?.addEventListener('click', async () => {
     aiAll.disabled = true;
-    for (const r of rows) if (!closed && r.checked && r.checked.problems.length) await readRow(r, o.alt!.read);
+    for (const r of rows) if (!closed && r.checked && r.checked.problems.length && !r.typed) await readRow(r, o.alt!.read);
     aiAll.disabled = false;
   });
   count();

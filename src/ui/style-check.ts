@@ -133,7 +133,8 @@ export function findProblems(doc: Document = document): StyleProblem[] {
 
   // essential controls (S100): never squeezed, covered or off the window. With a window or the File
   // page open, only its own are looked at: everything under it is covered by design
-  const top = doc.querySelector('#backstage:not([hidden])') ?? Array.from(doc.querySelectorAll('dialog[open]')).filter((d) => d.matches(':modal')).pop() ?? null;
+  // (a window opened over the File page is on top of it)
+  const top = Array.from(doc.querySelectorAll('dialog[open]')).filter((d) => d.matches(':modal')).pop() ?? doc.querySelector('#backstage:not([hidden])') ?? null;
   for (const sel of ESSENTIAL) {
     for (const el of Array.from(doc.querySelectorAll(sel))) {
       if (el.closest('[hidden], dialog:not([open]), .menu, .flyout, .popup-menu')) continue;

@@ -172,7 +172,7 @@ export class SheetData {
     for (const t of [findTab, replTab]) t.setAttribute('role', 'tab');
     tabs.append(findTab, replTab);
     const x = button('×', 'sd-close', 'Close (Esc)');
-    head.append(tabs, x);
+    head.append(el('h2', undefined, 'Find and Replace'), x);
     const what = el('input');
     what.value = o.text;
     what.spellcheck = false;
@@ -204,7 +204,7 @@ export class SheetData {
     const replAll = button('Replace All'), replOne = button('Replace'), findAll = button('Find All'), next = el('button', 'primary', 'Find Next');
     next.type = 'submit';
     buttons.append(replAll, replOne, findAll, next);
-    form.append(head, row('Find what', what), withRow, opts, status, list, buttons);
+    form.append(head, tabs, row('Find what', what), withRow, opts, status, list, buttons);
     d.append(form);
 
     const setMode = (r: boolean) => {
@@ -366,12 +366,14 @@ export class SheetData {
     v.commitEdit();
     const w = windowOf('Go To', 'sd-goto', 'Go To');
     const ref = el('input');
-    ref.placeholder = 'B5, A1:C9, Sheet2!A1 or Sheet2';
+    ref.placeholder = 'B5 or A1:C9';
     ref.spellcheck = false;
     const special = button('Special…', '', 'Go to cells of a kind: blanks, constants, formulas, notes, differences, precedents…');
     special.addEventListener('click', () => { w.close(); this.goToSpecial(); });
     w.buttons.prepend(special);
-    w.form.append(row('Reference', ref));
+    const reference = row('Reference', ref);
+    addInfo(reference.firstElementChild, 'Enter a cell, a range, a sheet name, or a sheet and cell, such as Sheet2!A1.');
+    w.form.append(reference);
     w.onOk(() => {
       if (!ref.value.trim()) return 'Type a cell or block to go to.';
       this.host.goTo(ref.value.trim());
@@ -454,7 +456,8 @@ export class SheetData {
     const by = radios('sd-by', 'Series in', [['rows', 'Rows'], ['cols', 'Columns']], tall ? 'cols' : 'rows');
     const type = radios<SeriesOptions['type']>('sd-type', 'Type', [['linear', 'Linear'], ['growth', 'Growth'], ['date', 'Date'], ['auto', 'AutoFill']], 'linear');
     const unit = radios<NonNullable<SeriesOptions['unit']>>('sd-unit', 'Date unit', [['day', 'Day'], ['weekday', 'Weekday'], ['month', 'Month'], ['year', 'Year']], 'day');
-    const trend = check('Trend (a best fit through the values already there; the step is calculated)');
+    const trend = check('Trend');
+    addInfo(trend.row.querySelector('span'), 'Fits a trend through the existing values and calculates the step.');
     const step = el('input');
     step.value = '1';
     const stop = el('input');
@@ -861,6 +864,7 @@ export class SheetData {
     const action = radios('sd-adv-action', 'Action', [['place', 'Filter the list, in place'], ['copy', 'Copy to another location']], 'place');
     const list = el('input');
     list.value = listRange ? absName(listRange) : '';
+    list.placeholder = 'e.g. $A$1:$D$40';
     const crit = el('input');
     crit.placeholder = 'e.g. $H$1:$I$3';
     const to = el('input');
@@ -869,7 +873,10 @@ export class SheetData {
     const unique = check('Unique records only');
     w.form.append(action.box, row('List range', list), row('Criteria range', crit), toRow, unique.row);
     addInfo(w.form.querySelector('h2'), 'Criteria: column headers from the list with tests below (>50, <>THF, Pd* for “begins with”, = for blank). Tests in one row must all pass (AND); separate rows are alternatives (OR). A formula under a new header (=B2>AVERAGE($B$2:$B$40)) tests each row.');
-    const sync = () => { toRow.hidden = action.value() !== 'copy'; };
+    const sync = () => {
+      to.disabled = action.value() !== 'copy';
+      toRow.classList.toggle('ask-off', to.disabled);
+    };
     for (const r of action.inputs.values()) r.addEventListener('change', sync);
     sync();
     w.onOk(() => {

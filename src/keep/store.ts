@@ -14,8 +14,13 @@ export interface KeptEntry {
 
 export interface KeepStore {
   put(key: string, data: Uint8Array): Promise<void>;
-  /** Null when there is nothing under the key. */
+  /** Null when there is nothing under the key (the desktop app's: also when it couldn't be read). */
   get(key: string): Promise<Uint8Array | null>;
+  /**
+   * Null only when there is nothing under the key; throws when it is there but couldn't be read
+   * (left out: `get`, which then says the same). Read through `getChecked`.
+   */
+  getChecked?(key: string): Promise<Uint8Array | null>;
   /** What a folder holds, one level down (nothing when it isn't there). */
   list(folder: string): Promise<KeptEntry[]>;
   /** Delete a copy, or a folder with everything in it. */
@@ -34,6 +39,14 @@ export async function getText(store: KeepStore, key: string): Promise<string | n
   return b ? new TextDecoder().decode(b) : null;
 }
 
+/** What is under `key`: null only when nothing is, and a throw when it is there but couldn't be read. */
+export function getChecked(store: KeepStore, key: string): Promise<Uint8Array | null> {
+  return store.getChecked ? store.getChecked(key) : store.get(key);
+}
+
+/** The desktop app's word for a kept copy that isn't there (keep.rs, keep_get). */
+const NOT_KEPT = 'not kept: ';
+
 export function putText(store: KeepStore, key: string, text: string): Promise<void> {
   return store.put(key, new TextEncoder().encode(text));
 }
@@ -43,6 +56,12 @@ export const desktopStore: KeepStore = {
   put: (key, data) => invoke('keep_put', data, { headers: { key } }),
   async get(key) {
     try { return new Uint8Array(await invoke<ArrayBuffer>('keep_get', { key })); } catch { return null; }
+  },
+  async getChecked(key) {
+    try { return new Uint8Array(await invoke<ArrayBuffer>('keep_get', { key })); } catch (e) {
+      if (String(e).startsWith(NOT_KEPT)) return null;
+      throw e instanceof Error ? e : new Error(String(e));
+    }
   },
   list: (folder) => invoke<KeptEntry[]>('keep_list', { key: folder }),
   remove: (key) => invoke('keep_remove', { key }),

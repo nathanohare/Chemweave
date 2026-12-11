@@ -89,6 +89,9 @@ export interface Tab {
 /** A save the person asked for, or one AutoSave made. */
 export type SaveHow = 'saved' | 'autosaved';
 
+/** Where a tab opened from a file goes: `behind` the tab showing, without coming to the front; `made` is the tab, once made. */
+interface OpenAt { behind?: boolean; made?: Tab }
+
 export interface WorkspaceHooks {
   /** A 3-D molfile laid out flat with its stereochemistry kept, by the chemistry engine (src/io/molfile-3d.ts); left out where there is no engine. */
   flattenMolfile?(molblock: string): Promise<Flattened>;
@@ -114,7 +117,8 @@ export interface WorkspaceHooks {
   /** Reading and writing sheet files (.xlsx, .csv, .sdf). */
   sheets: {
     read(bytes: Uint8Array, name: string): Promise<{ book: Workbook; warnings: string[] }>;
-    write(book: Workbook, name: string): Promise<Uint8Array | string>;
+    /** `notes`, when given, is told in sentences what the file couldn't keep (an SD file's structures). */
+    write(book: Workbook, name: string, notes?: string[]): Promise<Uint8Array | string>;
   };
   /** Reading and writing Word files. */
   documents: {
@@ -181,7 +185,7 @@ export interface WorkspaceHooks {
     /** Open the SI project file at `path` (File ▸ Open, a file dropped or double-clicked). */
     open(path: string): Promise<void>;
     /** Open an SI project file from its bytes (the web version, which keeps it in memory; `ref` is what Save writes back to). Whether it opened. */
-    openBytes?(bytes: Uint8Array, name: string, ref: FileRef): Promise<boolean>;
+    openBytes?(bytes: Uint8Array, name: string, ref: FileRef, stamp?: FileStamp | null): Promise<boolean>;
     /** Whether a zip holds an SI project's folder (the web version: a .zip opened or dropped opens as one). */
     isProjectZip?(bytes: Uint8Array): Promise<boolean>;
     /** Write what is being typed in the project to its working copy (before asking whether to save it). */
@@ -253,6 +257,12 @@ export const MODE_NAMES: Record<Mode, string> = { drawing: 'Canvas', slides: 'Pr
 
 /** Is this the name a new tab was given (not a file's own)? */
 export const isNewName = (name: string): boolean => /^(Canvas|Presentation|Spreadsheet|Document|Design|Drawing|Slides|Sheet) \d+\.[a-z]+$/.test(name) || /^Untitled/.test(name);
+
+/** "1 atom", "2 atoms": a count and its noun, singular or plural (`grouped`: "1,234 atoms", in the computer's way of writing numbers). */
+export const counted = (n: number, noun: string, grouped = false): string => `${grouped ? n.toLocaleString() : n} ${noun}${n === 1 ? '' : 's'}`;
+/** What an opened drawing holds, as the message after Open says it. */
+export const drawingCounts = (s: { atoms: number; bonds: number; captions: number; arrows: number }): string =>
+  [counted(s.atoms, 'atom'), counted(s.bonds, 'bond'), counted(s.captions, 'caption'), counted(s.arrows, 'arrow')].join(', ');
 
 export class Workspace {
   tabs: Tab[] = [];
@@ -664,7 +674,7 @@ export class Workspace {
       await showError('Could not open the file: ' + String(e));
       return;
     }
-    if (f) await this.openBytes(f.bytes, f.name, f.ref);
+    if (f) await this.openBytes(f.bytes, f.name, f.ref, f.name, f.stamp);
   }
 
   /** Files opened by where they are and never read whole first: SI project files, when SI projects open here. */
@@ -686,7 +696,7 @@ export class Workspace {
     const name = baseName(path);
     if (this.tabs.some((t) => t.ref.kind === 'path' && samePath(t.ref.path, path))) return this.openBytes(new Uint8Array(0), name, { kind: 'path', path });
     const f = await readOpenedPath(path, this.pathOnly());
-    return this.openBytes(f.bytes, f.name, f.ref);
+    return this.openBytes(f.bytes, f.name, f.ref, f.name, f.stamp);
   }
 
   /** Files on disk being opened now (their tabs come once the file is read), by path. */
@@ -697,24 +707,24 @@ export class Workspace {
    * again while it is still being read (a sheet, a document, a 3-D molfile the engine lays out)
    * waits for that and goes to its tab, so one file never gets two tabs.
    */
-  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name): Promise<boolean> {
+  async openBytes(bytes: Uint8Array, name: string, ref: FileRef = { kind: 'none' }, file = name, stamp?: FileStamp | null): Promise<boolean> {
     // (a workspace or an SI project opens others, and makes no tab of its own: not held)
     const ext = extensionOf(file);
-    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file);
+    if (ref.kind !== 'path' || ext === WORKSPACE.extension || ext === CHEMSI.extension) return this.openBytesNow(bytes, name, ref, file, stamp);
     for (const [path, run] of this.opening) {
       if (!samePath(path, ref.path)) continue;
       // (waited for at most OPEN_WAIT_MS: an open that never ends doesn't hold every later one)
       let timer: ReturnType<typeof setTimeout> | undefined;
       const settled = await Promise.race([run.then(() => true, () => true), new Promise<boolean>((r) => { timer = setTimeout(() => r(false), OPEN_WAIT_MS); })]);
       clearTimeout(timer);
-      return settled ? this.openBytes(bytes, name, ref, file) : this.openBytesNow(bytes, name, ref, file);
+      return settled ? this.openBytes(bytes, name, ref, file, stamp) : this.openBytesNow(bytes, name, ref, file, stamp);
     }
-    const run = this.openBytesNow(bytes, name, ref, file);
+    const run = this.openBytesNow(bytes, name, ref, file, stamp);
     this.opening.set(ref.path, run);
     try { return await run; } finally { if (this.opening.get(ref.path) === run) this.opening.delete(ref.path); }
   }
 
-  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
+  private async openBytesNow(bytes: Uint8Array, name: string, ref: FileRef, file: string, stamp?: FileStamp | null, at: OpenAt = {}): Promise<boolean> {
     // the same file again: go to its tab
     // (as the computer compares paths: on Windows, another spelling of the path in capitals is the same file)
     const alreadyOpen = (): boolean => {
@@ -730,33 +740,34 @@ export class Workspace {
     // an SI project file opens by where it is (it is unpacked into a working copy, not read here)
     if (ext === CHEMSI.extension && this.hooks.si) {
       if (ref.kind === 'path') { await this.hooks.si.open(ref.path); return true; }
-      if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name, ref);
+      if (this.hooks.si.openBytes) return this.hooks.si.openBytes(bytes, name, ref, stamp);
       // (a file dropped on the window comes without its place, so it couldn't be saved back)
       this.hooks.flash('Open SI project files with File ▸ Open SI Project…, or by double-clicking them.', 6000);
       return false;
     }
     // (the web version: a .zip of an SI project's folder opens as a new project, saved as a .chemsi)
-    if (ext === 'zip' && this.hooks.si?.openBytes && await this.hooks.si.isProjectZip?.(bytes)) return this.hooks.si.openBytes(bytes, name, ref);
+    if (ext === 'zip' && this.hooks.si?.openBytes && await this.hooks.si.isProjectZip?.(bytes)) return this.hooks.si.openBytes(bytes, name, ref, stamp);
     if (ext === WORKSPACE.extension) {
       // a workspace lists files by where they are, so it needs its own place on disk
       if (ref.kind === 'path') await this.openWorkspace(new TextDecoder().decode(bytes), ref.path);
       else await showError(`${name} is a workspace: open it with File ▸ Workspace ▸ Open Workspace in the desktop app.`);
       return ref.kind === 'path';
     }
-    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b;
+    // (a ZIP's whole signature, PK\x03\x04 or an empty one's PK\x05\x06: a molfile titled PK11195 is text)
+    const zip = bytes[0] === 0x50 && bytes[1] === 0x4b && ((bytes[2] === 3 && bytes[3] === 4) || (bytes[2] === 5 && bytes[3] === 6));
     try {
       let ok: boolean;
       let recovered: boolean | undefined;
-      if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file);
-      else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file);
-      else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file);
-      else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref);
+      if (isOtherDocument(bytes, file) && !TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openDocument(bytes, name, ref, file, at);
+      else if (ext === 'xlsx' || ext === 'xlsm' || SHEET_OPEN_ONLY.includes(ext) || (zip && (zipHas(bytes, 'xl/workbook.xml') || isOds(bytes))) || isXls(bytes) || ext === 'sdf' || ext === 'sd' || TABLE_TEXT_EXTENSIONS.includes(ext)) ok = await this.openSheet(bytes, name, ref, file, at);
+      else if (ext === 'docx' || (zip && zipHas(bytes, 'word/document.xml'))) ok = await this.openDocument(bytes, name, ref, file, at);
+      else if (ext === 'pptx' || zip) ok = await this.openSlides(bytes, name, ref, at);
       else if (isPictureFile(bytes, ext)) {
         // (opened as a new drawing: the picture's place isn't its file, so not in Recent and no stamp)
-        ok = (await this.openPicture(bytes, name)).ok;
+        ok = (await this.openPicture(bytes, name, at)).ok;
         recovered = true;
       }
-      else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref));
+      else if (isCdx(bytes)) ({ ok, recovered } = await this.openDrawing(cdxToCdxml(bytes), name, ref, at));
       else {
         const text = new TextDecoder().decode(bytes);
         const fmt = FOREIGN_EXTENSIONS.includes(ext) || !startsAsCdxml(text) ? chemFormatOf(file, text) : null;
@@ -766,20 +777,23 @@ export class Workspace {
           // (an SD file opens as a sheet, which does the same for each record: src/io/sheet-files.ts)
           const hook = this.hooks.flattenMolfile;
           const flat = hook ? await flattenFile(text, 'mol', hook) : { text, failed: 0 };
-          ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text });
+          ok = this.openForeign(fmt, flat.text, name, ref, { v3000From: text, at });
           if (flat.failed) this.hooks.flash(flattenNote(flat.failed), 8000);
-        } else if (fmt) ok = this.openForeign(fmt, text, name, ref);
-        else ({ ok, recovered } = await this.openDrawing(text, name, ref));
+        } else if (fmt) ok = this.openForeign(fmt, text, name, ref, { at });
+        else ({ ok, recovered } = await this.openDrawing(text, name, ref, at));
       }
       // a damaged file opened anyway is a new drawing: it isn't the file (not in Recent, nothing to write back to)
       const kept: FileRef = recovered ? { kind: 'none' } : ref;
       this.notTheFile = !!recovered;
       if (ok && kept.kind === 'path' && !this.quiet) this.hooks.remember?.(kept.path);
       else if (ok && kept.kind === 'handle' && !this.quiet) this.hooks.rememberHandle?.(kept.handle);
-      if (ok && ext === CDS.extension && this.active.mode === 'drawing' && !this.quiet) this.hooks.styleSheet?.(this.active, { ...this.docOf(this.active).style });
+      const made = at.made ?? this.active;
+      if (ok && ext === CDS.extension && made.mode === 'drawing' && !this.quiet) this.hooks.styleSheet?.(made, { ...this.docOf(made).style });
       if (ok && kept.kind !== 'none') {
-        const t = this.active;
-        t.stamp = await stampOf(kept);
+        const t = made;
+        // the stamp taken before the bytes were read, when the reader gave one: one taken now could
+        // be of a file another program wrote since, and the next save wouldn't see that change
+        t.stamp = stamp !== undefined ? stamp : await stampOf(kept);
         this.hooks.opened?.(t);
       }
       return ok;
@@ -793,6 +807,13 @@ export class Workspace {
   hold(tab: Tab): () => void {
     this.held.push(tab);
     return () => { const i = this.held.indexOf(tab); if (i >= 0) this.held.splice(i, 1); };
+  }
+
+  /** A tab just opened from a file: after the tab showing, and shown, or with `at.behind` left behind it (`at.made` says which it is). */
+  private place(t: Tab, at: OpenAt = {}): void {
+    this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
+    at.made = t;
+    if (!at.behind) this.activate(t, true);
   }
 
   /** The tab showing (or `t`), when it is new and untouched (an opened file takes its place). */
@@ -809,24 +830,23 @@ export class Workspace {
   }
 
   /** Another program's chemistry file (molfile, RXN, MRV, KET, CML, ChemDoodle JSON) as a drawing in the style new drawings start with. `v3000From`: the file as it came, when `text` is a flattened copy of it. */
-  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string } = {}): boolean {
+  private openForeign(fmt: ChemFormat, text: string, name: string, ref: FileRef, o: { v3000From?: string; at?: OpenAt } = {}): boolean {
     const scene = readScene(fmt, text);
     if (!scene) throw new Error(`it isn't a ${FORMAT_NAMES[fmt]} Chemweave can read`);
     const style = this.hooks.newStyle?.('drawing') ?? new Doc().style;
     // (a structure the engine laid out from 3-D keeps the file's own "either" bonds and has its chiral flag set)
     const { doc, stats } = sceneToDoc(scene, style, this.hooks.newPage?.() ?? null, { fromFile: true });
-    const spare = this.spare();
+    const spare = o.at?.behind ? null : this.spare();
     const t = this.makeTab('drawing', name, ref);
     t.stash = doc;
     // a V3000 file is saved back as V3000
     if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
     // a Ketcher file named .json is saved back as Ketcher, not as ChemDoodle JSON
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
-    this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
-    this.activate(t, true);
+    this.place(t, o.at);
     t.seen = this.host.version;
     if (spare) this.drop(spare);
-    const parts = [`${stats.atoms} atoms`, `${stats.bonds} bonds`, ...(stats.arrows ? [`${stats.arrows} arrow${stats.arrows === 1 ? '' : 's'}`] : []), ...(stats.texts ? [`${stats.texts} text${stats.texts === 1 ? '' : 's'}`] : [])];
+    const parts = [counted(stats.atoms, 'atom'), counted(stats.bonds, 'bond'), ...(stats.arrows ? [counted(stats.arrows, 'arrow')] : []), ...(stats.texts ? [counted(stats.texts, 'text')] : [])];
     // (atoms the file gives no place are said, not drawn in a heap; review F554)
     const lost = scene.leftOut ? ` ${scene.leftOut} atom${scene.leftOut === 1 ? '' : 's'} with no place in the file ${scene.leftOut === 1 ? 'was' : 'were'} left out.` : '';
     // (atom lists and query bonds, which a drawing can't hold, are said too)
@@ -836,7 +856,7 @@ export class Workspace {
   }
 
   /** Open a ChemDraw drawing; `recovered`: it was a damaged file, opened anyway as a new drawing that isn't the file. */
-  private async openDrawing(text: string, name: string, ref: FileRef): Promise<{ ok: boolean; recovered?: boolean }> {
+  private async openDrawing(text: string, name: string, ref: FileRef, at: OpenAt = {}): Promise<{ ok: boolean; recovered?: boolean }> {
     let read: ReturnType<typeof readCdxml>;
     try {
       read = readCdxml(text);
@@ -853,22 +873,21 @@ export class Workspace {
       ref = { kind: 'none' };
       name = `${name.replace(/\.[^.\\/]*$/, '')} (Recovered).cdxml`;
     }
-    const spare = this.spare();
+    const spare = at.behind ? null : this.spare();
     const t = this.makeTab('drawing', name, ref);
     if (damaged) t.dirty = true;
     t.stash = doc;
-    this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
-    this.activate(t, true);
+    this.place(t, at);
     t.seen = this.host.version;
     if (spare) this.drop(spare);
     const sk = skippedText(stats.skipped);
     // (and what was kept as ChemDraw drew it, G1-13)
     const notes = (stats.notes ?? []).map((n) => ` ${n}`).join('');
     if (damaged) {
-      this.hooks.flash(`The file was damaged, so ${name} has only what could be read: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows. It is incomplete.${sk ? ` Not shown yet: ${sk}.` : ''}${notes} The original file is untouched: Save asks for a new name, so choose one that doesn't replace it.`, 15000);
+      this.hooks.flash(`The file was damaged, so ${name} has only what could be read: ${drawingCounts(stats)}. It is incomplete.${sk ? ` Not shown yet: ${sk}.` : ''}${notes} The original file is untouched: Save asks for a new name, so choose one that doesn't replace it.`, 15000);
       return { ok: true, recovered: true };
     }
-    this.hooks.flash(`Opened ${name}: ${stats.atoms} atoms, ${stats.bonds} bonds, ${stats.captions} captions, ${stats.arrows} arrows${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`);
+    this.hooks.flash(`Opened ${name}: ${drawingCounts(stats)}${sk ? `. Not shown yet: ${sk}` : ''}.${notes}`);
     return { ok: true };
   }
 
@@ -877,7 +896,7 @@ export class Workspace {
    * drawing, as a new drawing named after the picture. It is not the picture file, so Save asks
    * where to put it (as CDXML) rather than writing a drawing over the picture.
    */
-  private async openPicture(bytes: Uint8Array, name: string): Promise<{ ok: boolean }> {
+  private async openPicture(bytes: Uint8Array, name: string, at: OpenAt = {}): Promise<{ ok: boolean }> {
     const cdxml = drawingInPicture(bytes);
     const pdf = isPdf(bytes);
     if (!cdxml) {
@@ -885,16 +904,16 @@ export class Workspace {
         ? 'this PDF holds no Chemweave drawing (only PDFs exported from the Canvas do). To read the structures in it, use File ▸ Import ▸ Import Structures from PDF'
         : 'this picture holds no Chemweave drawing (only pictures exported from the Canvas do). To read the structures in it, use File ▸ Import ▸ Import Structures from Picture, or Insert ▸ Picture to place it as a picture');
     }
-    return this.openDrawing(cdxml, `${name.replace(/\.[^.\\/]*$/, '')}.cdxml`, { kind: 'none' });
+    return this.openDrawing(cdxml, `${name.replace(/\.[^.\\/]*$/, '')}.cdxml`, { kind: 'none' }, at);
   }
 
-  private async openSlides(bytes: Uint8Array, name: string, ref: FileRef): Promise<boolean> {
+  private async openSlides(bytes: Uint8Array, name: string, ref: FileRef, at: OpenAt = {}): Promise<boolean> {
     // the PowerPoint reader loads the first time one is opened
     const { readPptx } = await import('./io/pptx-read');
     let got = readPptx(bytes);
     // canvas slides changed in PowerPoint: the canvas, or PowerPoint's slides?
     if (got.canvasEdited && (await this.hooks.canvasEdited?.(name, got.canvasEdited)) === 'slides') got = readPptx(bytes, { edited: 'slides' });
-    const spare = this.spare();
+    const spare = at.behind ? null : this.spare();
     const t = this.makeTab(got.design ? 'design' : 'slides', name, ref);
     const deck = new Deck(this.host);
     deck.master = got.master;
@@ -904,8 +923,7 @@ export class Workspace {
     deck.oleKept = got.oleKept;
     deck.picKept = got.picKept;
     t.deck = deck;
-    this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
-    this.activate(t, true);
+    this.place(t, at);
     if (spare) this.drop(spare);
     const n = got.slides.length;
     if (got.design) this.hooks.flash(`Opened ${name}.${got.warnings.length ? ' ' + got.warnings.join(' ') : ''}`, got.warnings.length ? 12000 : 3500);
@@ -913,26 +931,24 @@ export class Workspace {
     return true;
   }
 
-  private async openSheet(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
+  private async openSheet(bytes: Uint8Array, name: string, ref: FileRef, file: string, at: OpenAt = {}): Promise<boolean> {
     const { book, warnings } = await this.hooks.sheets.read(bytes, file);
-    const spare = this.spare();
+    const spare = at.behind ? null : this.spare();
     const t = this.makeTab('sheet', name, ref);
     t.book = book;
-    this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
-    this.activate(t, true);
+    this.place(t, at);
     if (spare) this.drop(spare);
     const n = book.sheets.length;
     this.hooks.flash(`Opened ${name}${n > 1 ? `: ${n} sheets` : ''}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
     return true;
   }
 
-  private async openDocument(bytes: Uint8Array, name: string, ref: FileRef, file: string): Promise<boolean> {
+  private async openDocument(bytes: Uint8Array, name: string, ref: FileRef, file: string, at: OpenAt = {}): Promise<boolean> {
     const { doc, warnings } = await this.hooks.documents.read(bytes, file);
-    const spare = this.spare();
+    const spare = at.behind ? null : this.spare();
     const t = this.makeTab('document', name, ref);
     t.document = new DocFile(doc);
-    this.tabs.splice(this.tabs.indexOf(this.active) + 1, 0, t);
-    this.activate(t, true);
+    this.place(t, at);
     if (spare) this.drop(spare);
     this.hooks.flash(`Opened ${name}.${warnings.length ? ' ' + warnings.join(' ') : ''}`, warnings.length ? 12000 : 3500);
     return true;
@@ -944,16 +960,21 @@ export class Workspace {
    * how to read it. With `replace`, the new tab takes that tab's place, which closes without asking;
    * when that tab was closed while the copy was read, or `still` says no, the copy is not kept.
    */
-  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean }): Promise<Tab | null> {
-    const before = this.active;
+  async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean; behind?: boolean }): Promise<Tab | null> {
     if (as.replace && !this.tabs.includes(as.replace)) return null;
-    if (!(await this.openBytes(bytes, as.name, { kind: 'none' }, file))) return null;
-    const t = this.active;
-    if (t === before) return null;
+    // (`behind`: a tab replaced behind the one showing, as a file reloaded from disk, is opened
+    // without coming to the front, so the tab showing is never left (its typing, Outline View or
+    // notes kept as they are), and an untouched new tab showing stays open)
+    const at: OpenAt = { behind: !!as.behind && !!as.replace && as.replace !== this.active };
+    const before = this.active;
+    if (!(await this.openBytesNow(bytes, as.name, { kind: 'none' }, file, undefined, at))) return null;
+    const t = at.made;
+    if (!t || !this.tabs.includes(t)) return null;
     // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
     if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()))) {
+      const shown = this.active === t;
       this.drop(t);
-      if (this.tabs.includes(before)) this.activate(before);
+      if (shown && this.tabs.includes(before)) this.activate(before);
       return null;
     }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
@@ -989,6 +1010,8 @@ export class Workspace {
       this.syncWindows(t);
       this.tabs.splice(this.tabs.indexOf(t), 1);
       this.tabs.splice(this.tabs.indexOf(old), 0, t);
+      // (the tab replaced was showing, as when it came to the front while the copy was read: the copy shows)
+      if (old === this.active) this.activate(t, true);
       this.drop(old);
     }
     if (t.ref.kind !== 'none') this.hooks.opened?.(t);
@@ -998,11 +1021,35 @@ export class Workspace {
 
   // ---------------------------------------------------------------- closing
 
+  /** How long closing a tab waits for a save of it still being written (ms), before closing anyway. */
+  closeWait = 10_000;
+  /** Tabs being closed now: closing one again meanwhile (Ctrl+W twice) waits for the same answer. */
+  private closingNow = new Map<Tab, Promise<boolean>>();
+
   /** Close a tab, offering to save changes first. False when the user chose to keep it open. */
-  async close(tab: Tab = this.active): Promise<boolean> {
+  close(tab: Tab = this.active): Promise<boolean> {
+    const now = this.closingNow.get(tab);
+    if (now) return now;
+    const p = this.closeNow(tab).finally(() => { if (this.closingNow.get(tab) === p) this.closingNow.delete(tab); });
+    this.closingNow.set(tab, p);
+    return p;
+  }
+
+  private async closeNow(tab: Tab): Promise<boolean> {
     this.hooks.closing?.(tab);
     // another window of a document: closing it closes nothing else (the document stays open in its other tabs)
     if (tab.windowOf) { this.drop(tab); return true; }
+    // (a save of it being written first: the next window then takes over the file as that save left
+    // it, saved and with its new stamp, rather than as it was before)
+    const writing = this.writing.get(tab);
+    if (writing && this.tabs.some((w) => w.windowOf === tab)) {
+      // (a save that never ends, such as a network drive that stopped answering, doesn't keep the tab open)
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([writing.catch(() => {}), new Promise<void>((r) => { timer = setTimeout(r, this.closeWait); })]);
+      clearTimeout(timer);
+      if (!this.tabs.includes(tab)) return true;
+      if (tab.windowOf) { this.drop(tab); return true; }
+    }
     if (this.handOver(tab)) { this.drop(tab); return true; }
     // (what is being typed in an SI project is written first, so its unsaved mark is right)
     if (tab.mode === 'si' && this.hooks.si) { await this.hooks.si.flush(tab); this.noteChange(tab); }
@@ -1057,7 +1104,29 @@ export class Workspace {
       if (answer === 'discard') discard.push(t);
     }
     for (const t of discard) this.hooks.si?.discarded(t);
+    // a save still being written (AutoSave's, or one started just before) is finished before the
+    // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
+    await this.finishWrites();
     return true;
+  }
+
+  /**
+   * Wait for the saves being written to finish, those started meanwhile too, but no longer than
+   * `closeWait` in all. (A save waiting on a question, as File Changed on Disk, waits as long.)
+   */
+  async finishWrites(): Promise<void> {
+    const until = Date.now() + this.closeWait;
+    const waited = new Set<Promise<unknown>>();
+    for (;;) {
+      const pending = [...this.writing.values()].filter((w) => !waited.has(w));
+      const left = until - Date.now();
+      if (!pending.length || left <= 0) return;
+      for (const w of pending) waited.add(w);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const out = await Promise.race([Promise.allSettled(pending).then(() => false), new Promise<boolean>((r) => { timer = setTimeout(() => r(true), left); })]);
+      clearTimeout(timer);
+      if (out) return;
+    }
   }
 
   get anyDirty(): boolean {
@@ -1127,11 +1196,12 @@ export class Workspace {
     }
     if (tab.mode === 'sheet') {
       const book = tab.book!;
-      const data = await this.hooks.sheets.write(book, name);
+      const told: string[] = [];
+      const data = await this.hooks.sheets.write(book, name, told);
       // CSV and SD files keep only the values of the sheet showing: said, not stopped (as Excel does)
       const note = ext === 'csv' || ext === 'sdf' || ext === 'sd' ? ` (${book.sheets.length > 1 ? `only the sheet "${book.sheet.name}", ` : ''}values only: save as .xlsx to keep formulas and formatting)`
         : (ext === 'xlsx' && book.macros ? ' (its macros are left out: save as .xlsm to keep them)' : '') + excelLimitNote(book);
-      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note };
+      return { data, type: ext === 'csv' ? CSV : ext === 'sdf' || ext === 'sd' ? SDF : ext === 'xlsm' ? XLSM : XLSX, note: note + (told.length ? `. ${told.join(' ')}` : '') };
     }
     if (tab.mode === 'document') {
       // the contents' page numbers come from the printed pages, whatever view shows
@@ -1145,7 +1215,10 @@ export class Workspace {
     // (a picture ChemDraw can't hold, SVG or WebP, goes in as a PNG of it: one still loading is waited for)
     await picturesDecoded([...this.docOf(tab).shapes.values()].map((s) => s.src ?? '').filter((u) => /^data:image\/(?:svg\+xml|webp)[;,]/i.test(u)));
     const text = atFirstPage(this.docOf(tab), () => writeCdxml(this.docOf(tab), { name, textMeasure: this.hooks.measure, cdx: ext === 'cdx' }));
-    return ext === 'cdx' ? { data: cdxmlToCdx(text), type: CDX, note: '' } : { data: text, type: CDXML, note: '' };
+    if (ext !== 'cdx') return { data: text, type: CDXML, note: '' };
+    const told: string[] = [];
+    const data = cdxmlToCdx(text, told);
+    return { data, type: CDX, note: told.length ? ` (${told.join('; ')})` : '' };
   }
 
   /** Said once per tab after a Word or PowerPoint save that holds structures. */
@@ -1260,6 +1333,9 @@ export class Workspace {
     }
     tab.ref = ref;
     tab.name = name;
+    // (which JSON the file now holds: Ketcher's only when it was just written as KET, so a Save As to
+    // another .json name, written as ChemDoodle JSON, is saved as that again)
+    if (enc.type === KET) tab.ketJson = true; else delete tab.ketJson;
     tab.savedAt = Date.now();
     tab.savedHow = how;
     tab.stamp = await stampOf(ref);
@@ -1365,6 +1441,8 @@ export class Workspace {
     for (const e of list.tabs) {
       const full = resolveIn(folder, e.file);
       let bytes: Uint8Array;
+      // (stamped before it is read, so a change written meanwhile is seen at the next save)
+      const stamp = await stampOf({ kind: 'path', path: full });
       try {
         bytes = await readPath(full);
       } catch {
@@ -1373,7 +1451,7 @@ export class Workspace {
         continue;
       }
       // (the file's own tab: one already open may be a canvas beside a document, which shows instead)
-      const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full });
+      const ok = await this.openBytes(bytes, baseName(full), { kind: 'path', path: full }, baseName(full), stamp);
       opened.push(ok ? this.tabs.find((t) => t.ref.kind === 'path' && samePath(t.ref.path, full)) ?? null : null);
     }
     // the split screen (the first one listed: workspaces saved before split screen could list one per

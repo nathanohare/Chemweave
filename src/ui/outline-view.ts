@@ -225,7 +225,9 @@ export class OutlineView {
     const endAt = v.indexOf('\n', body.selectionEnd);
     const end = endAt < 0 ? v.length : endAt;
     const lines = v.slice(start, end).split('\n');
-    if (e.shiftKey && lines.every((l) => !l.startsWith('\t')) && lines.length === 1) {
+    // a level in is a tab or four spaces, as the outline is read (parseOutline)
+    const inBy = (l: string) => (l.startsWith('\t') ? 1 : l.startsWith('    ') ? 4 : 0);
+    if (e.shiftKey && lines.every((l) => !inBy(l)) && lines.length === 1) {
       // all the way out already: this line and those after it become a new slide
       const after = v.slice(end + 1);
       const before = v.slice(0, Math.max(0, start - 1));
@@ -246,16 +248,17 @@ export class OutlineView {
       return;
     }
     const caret = body.selectionStart, collapsed = caret === body.selectionEnd;
-    const moved = lines.map((l) => (e.shiftKey ? l.replace(/^\t/, '') : `\t${l}`)).join('\n');
+    const moved = lines.map((l) => (e.shiftKey ? l.slice(inBy(l)) : `\t${l}`)).join('\n');
     // each line keeps its own words' looks (subscripts, bold), its tab added or taken off before them
     const all = body.charLooks;
     const looks = all.slice(0, start);
     let p = start;
     lines.forEach((l, k) => {
       if (k) looks.push(all[p++] ?? {});
-      if (e.shiftKey && l.startsWith('\t')) p++;
-      else if (!e.shiftKey) looks.push({});
-      const n = e.shiftKey && l.startsWith('\t') ? l.length - 1 : l.length;
+      const out = e.shiftKey ? inBy(l) : 0;
+      p += out;
+      if (!e.shiftKey) looks.push({});
+      const n = l.length - out;
       for (let q = 0; q < n; q++) looks.push(all[p + q] ?? {});
       p += n;
     });

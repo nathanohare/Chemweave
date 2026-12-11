@@ -6,6 +6,7 @@
 
 import type * as rt from '../richtext';
 import { FloatBox } from './float-box';
+import { keepInRange } from './num-range';
 import { OUTLINE_W } from '../text/fx';
 
 export interface FontBoxHooks {
@@ -46,6 +47,8 @@ export class FontBox {
   private lineW?: HTMLInputElement;
   private shadow?: HTMLInputElement;
   private caps?: HTMLInputElement;
+  /** A box shown again though it has the focus (after a value it couldn't take). */
+  private again: HTMLElement | null = null;
 
   constructor(private hooks: FontBoxHooks, private opts: FontBoxOptions = {}) {
     this.box = new FloatBox('Font', () => {});
@@ -73,7 +76,7 @@ export class FontBox {
   refresh(): void {
     const s = this.hooks.look() ?? {};
     const active = document.activeElement;
-    const set = (el: HTMLInputElement | HTMLSelectElement, v: string) => { if (el !== active) el.value = v; };
+    const set = (el: HTMLInputElement | HTMLSelectElement, v: string) => { if (el !== active || el === this.again) el.value = v; };
     set(this.spacing, String(s.spacing ?? 0));
     this.kern.checked = !s.noKern;
     if (this.caps) this.caps.checked = !!s.allCaps;
@@ -122,9 +125,15 @@ export class FontBox {
       const el = document.createElement('input');
       el.type = 'number';
       el.step = String(step);
-      el.min = String(min);
-      el.max = String(max);
-      el.addEventListener('change', () => { const v = parseFloat(el.value); if (Number.isFinite(v)) on(Math.min(max, Math.max(min, v))); });
+      // (a number past the limits is applied at the limit, and the box shows that: it keeps the focus, so refresh leaves it alone)
+      keepInRange(el, min, max);
+      // (a blank box, or one too large to be a number, isn't taken: it shows the text's own value again)
+      el.addEventListener('change', () => {
+        const v = parseFloat(el.value);
+        if (Number.isFinite(v)) { on(Math.min(max, Math.max(min, v))); return; }
+        this.again = el;
+        try { this.refresh(); } finally { this.again = null; }
+      });
       el.addEventListener('keydown', (e) => e.stopPropagation());
       return el;
     };

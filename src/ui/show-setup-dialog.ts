@@ -81,7 +81,7 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
     const adv = el('fieldset');
     adv.append(el('legend', undefined, 'Advance slides'));
     const manual = radio('ss-adv', 'Manually', !!s.manual, 'Advance only on clicks and key presses');
-    const timed = radio('ss-adv', 'Using timings, if present', !s.manual, 'Each slide advances automatically after its time (Rehearse Timings, or Transitions ▸ After)');
+    const timed = radio('ss-adv', 'Using timings, if present', !s.manual, 'Each slide advances automatically after its time (Rehearse Timings, or Design & Transitions ▸ After)');
     adv.append(manual.l, timed.l);
     grid.append(type, opt, which, adv);
     // a kiosk always loops and goes on by timings; what was chosen before it is given back when another type is picked
@@ -99,6 +99,8 @@ export function setUpShow(setup: ShowSetup | undefined, shows: CustomShow[], sli
         chosen = null;
       }
       manual.i.disabled = kiosk;
+      // the From and To boxes count only with From picked (they keep their numbers while off)
+      from.disabled = to.disabled = !range.i.checked;
     };
     form.addEventListener('change', sync);
     sync();
@@ -143,10 +145,11 @@ export function editCustomShows(shows: CustomShow[], slides: SlideName[]): Promi
     const { d, form, buttons } = frame('Custom Shows');
     const body = el('div', 'cs-body');
     const box = el('select', 'cs-list');
-    box.size = 8;
+    box.size = 4;
     const side = el('div', 'cs-side');
     const b = (text: string, title: string) => { const x = el('button', undefined, text); x.type = 'button'; x.title = title; side.append(x); return x; };
     const add = b('New…', 'Make a custom show: name it and choose its slides');
+    add.className = 'primary';
     const edit = b('Edit…', 'Change the custom show selected');
     const remove = b('Remove', 'Delete the custom show selected (the slides stay in the presentation)');
     const copy = b('Copy', 'A copy of the custom show selected, to change');
@@ -178,7 +181,7 @@ export function editCustomShows(shows: CustomShow[], slides: SlideName[]): Promi
       list = [...list, { id, name: `Copy of ${c.name}`, slides: [...c.slides] }];
       fill(id);
     });
-    const close = el('button', 'primary', 'Close');
+    const close = el('button', undefined, 'Close');
     close.type = 'submit';
     const play = el('button', undefined, 'Show');
     play.type = 'button';

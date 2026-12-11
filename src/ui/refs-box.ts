@@ -7,7 +7,7 @@
 import { CITE_PRESETS, type CiteFormat } from '../document/cite-styles';
 import type { Reference } from '../document/references';
 import { slideRefPieces } from '../deck/slide-refs';
-import { infoIcon } from './info-tip';
+import { addInfo, infoIcon, tipShowing } from './info-tip';
 
 export interface RefsBoxHooks {
   /** The presentation's references, the slide's ticked ones and the ones cited in its text. */
@@ -30,8 +30,12 @@ export class RefsBox {
   private el: HTMLDivElement | null = null;
   private mode: 'tick' | 'cite' = 'tick';
   private query = '';
-  private closeOnOutside = (e: PointerEvent) => { if (this.el && !this.el.contains(e.target as Node)) this.close(); };
-  private closeOnKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); this.close(); } };
+  // (an "i" tip pinned open from the box is on the page, not in the box: a click in it, or the Esc
+  // that closes it, leaves the box open)
+  private closeOnOutside = (e: PointerEvent) => { if (this.el && !this.el.contains(e.target as Node) && !(e.target as Element | null)?.closest?.('.info-pop')) this.close(); };
+  // (the tip takes the Esc first, whichever of the two was opened first: a tip already closed by
+  // this Esc has marked it handled)
+  private closeOnKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.defaultPrevented && !tipShowing()) { e.stopPropagation(); this.close(); } };
 
   constructor(private hooks: RefsBoxHooks) {}
 
@@ -187,7 +191,9 @@ export class RefsBox {
     if (!list.children.length) {
       const none = document.createElement('div');
       none.className = 'rfb-none';
-      none.textContent = q ? 'No reference matches.' : 'This presentation has no references yet: add them from your library or with Zotero below, or find them by typing above.';
+      none.textContent = q ? 'No reference matches.' : 'No references.';
+      // (how to add one is behind an "i", not a long sentence of its own)
+      if (!q) addInfo(none, 'Use Add from Library… or Add with Zotero… below, or type above to find one in your library.');
       list.append(none);
     }
   }

@@ -37,6 +37,8 @@ type Field = HTMLInputElement | HTMLSelectElement;
 /** A settings panel's fields, each by its key: labeled rows, check boxes, text fields that act on Enter or when left, lists and buttons. */
 export class PanelFields {
   readonly fields = new Map<string, Field>();
+  /** A field shown again although it is the one being typed in (a value it just refused). */
+  private forced: Field | null = null;
 
   /** `focus`: back to the text (after a change, Enter or Escape). */
   constructor(private readonly focus: () => void) {}
@@ -73,7 +75,8 @@ export class PanelFields {
     if (opts.placeholder) el.placeholder = opts.placeholder;
     let before = '';
     el.addEventListener('focus', () => { before = el.value; });
-    const apply = () => { if (el.value !== before) { before = el.value; on(el.value); } };
+    // (`before` after the change: a refused value may have put the field back)
+    const apply = () => { if (el.value !== before) { on(el.value); before = el.value; } };
     el.addEventListener('change', apply);
     el.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -109,12 +112,18 @@ export class PanelFields {
     return box;
   }
 
-  /** Show a value in a field (not the one being typed in). */
+  /** Show a value in a field (not the one being typed in, unless it is being shown again). */
   put(key: string, v: string | boolean): void {
     const el = this.fields.get(key);
-    if (!el || el === document.activeElement) return;
+    if (!el || (el === document.activeElement && el !== this.forced)) return;
     if (el instanceof HTMLInputElement && el.type === 'checkbox') el.checked = !!v;
     else if (el.value !== String(v)) el.value = String(v);
+  }
+
+  /** Run `show` with the field `key` shown again even though it is the one being typed in. */
+  reshow(key: string, show: () => void): void {
+    this.forced = this.fields.get(key) ?? null;
+    try { show(); } finally { this.forced = null; }
   }
 }
 
@@ -134,19 +143,39 @@ export interface ParaRowsOptions {
 
 /** Word's Paragraph settings in `sec`; returns what shows the paragraph's settings again. */
 export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRowsHooks, opts: ParaRowsOptions): () => void {
-  const paras = (patch: Partial<ParaStyle>, kind = 'para') => hooks.apply(patch, kind);
+  let applied = false;
+  const paras = (patch: Partial<ParaStyle>, kind = 'para') => { applied = true; hooks.apply(patch, kind); };
+  // a value the paragraph can't take (0 for At, "12px") is not kept in its field: the field shows
+  // the paragraph's own value again
+  // (a value taken in part, as -5 for Space before, which is 0, shows what was taken)
+  let clamped = false;
+  const atLeast0 = (n: number) => { if (n < 0) clamped = true; return Math.max(0, n); };
+  const field = (key: string, on: (v: string) => void, o?: { list?: string }) => kit.input(key, (v) => {
+    applied = clamped = false;
+    on(v);
+    if (!applied || clamped) kit.reshow(key, show);
+  }, o);
+  const heading = (text: string) => {
+    const h = document.createElement('h4');
+    h.className = 'para-subhead';
+    h.textContent = text;
+    sec.append(h);
+  };
   kit.row(sec, 'Alignment', kit.select('p-align', ALIGNS, (v) => paras({ align: v === 'left' ? undefined : (v as Justify) }, 'align')));
-  kit.row(sec, 'Indent (in)', kit.input('p-indent', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
-  kit.row(sec, 'First line (in)', kit.input('p-first', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ firstLine: n || undefined }, 'indent'); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
-  kit.row(sec, 'Space before (pt)', kit.input('p-before', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceBefore: Math.max(0, n) }, 'spacing'); }));
-  kit.row(sec, 'Space after (pt)', kit.input('p-after', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceAfter: Math.max(0, n) }, 'spacing'); }));
-  kit.row(sec, 'Right indent (in)', kit.input('p-right', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
+  heading('Indentation');
+  kit.row(sec, 'Left indent (in)', field('p-indent', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indent: n || undefined }, 'indent'); }), 'From the left margin; less than 0 goes into it');
+  kit.row(sec, 'First line (in)', field('p-first', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ firstLine: n || undefined }, 'indent'); }), 'The first line\'s indent from the rest; less than 0 hangs it out to the left');
+  kit.row(sec, 'Right indent (in)', field('p-right', (v) => { const n = parseLength(v, 'in'); if (n !== null) paras({ indentRight: n || undefined }, 'indent'); }), 'From the right margin; less than 0 goes into it');
+  heading('Paragraph Spacing');
+  kit.row(sec, 'Space before (pt)', field('p-before', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceBefore: atLeast0(n) }, 'spacing'); }));
+  kit.row(sec, 'Space after (pt)', field('p-after', (v) => { const n = parseLength(v, 'pt'); if (n !== null) paras({ spaceAfter: atLeast0(n) }, 'spacing'); }));
+  heading('Line Spacing');
   kit.row(sec, 'Line spacing', kit.select('p-rule', [['multiple', 'Multiple'], ['atLeast', 'At least'], ['exact', 'Exactly']], (v) => {
     const p = hooks.para();
     if (v === 'multiple') paras({ linePt: undefined, lineRule: undefined }, 'spacing');
     else paras({ linePt: p?.linePt ?? 12, lineRule: v as 'exact' | 'atLeast', line: undefined }, 'spacing');
   }), 'Multiple: times single spacing. At least or Exactly: a height in points (Exactly can cut off tall figures, as in Word)');
-  kit.row(sec, 'At', kit.input('p-line', (v) => {
+  kit.row(sec, 'At', field('p-line', (v) => {
     const p = hooks.para();
     if (p?.linePt) { const n = parseLength(v, 'pt'); if (n !== null && n > 0 && n <= 1584) paras({ linePt: n }, 'spacing'); return; }
     const n = Number(v);
@@ -156,11 +185,12 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
   lines.id = opts.linesId;
   for (const v of ['1', '1.15', '1.5', '2', '2.5', '3']) lines.append(new Option(v));
   sec.append(lines);
+  heading('Pagination');
   kit.check(sec, 'p-break', 'Start on a new page', (v) => paras({ pageBreak: v || undefined }, 'break'), 'A page break before this paragraph (Word\'s Page break before; Ctrl+Enter makes one at the cursor)');
   if (opts.colBreak) kit.check(sec, 'p-colbreak', 'Start a new column', (v) => paras({ colBreak: v || undefined }, 'break'), 'In a page of columns: this paragraph starts the next column (Ctrl+Shift+Enter makes one at the cursor)');
   kit.check(sec, 'p-keep', 'Keep with next', (v) => paras({ keepNext: v || undefined }, 'keep'), 'On the same page as the paragraph after it (headings do this)');
   kit.check(sec, 'p-keeplines', 'Keep lines together', (v) => paras({ keepLines: v || undefined }, 'keep'), 'All of the paragraph\'s lines on one page: it is not split across pages');
-  return () => {
+  const show = () => {
     const p = hooks.para();
     for (const el of kit.fields.values()) if (sec.contains(el)) el.disabled = !p;
     if (!p) return;
@@ -177,4 +207,5 @@ export function buildParaRows(sec: HTMLElement, kit: PanelFields, hooks: ParaRow
     kit.put('p-keep', !!p.keepNext);
     kit.put('p-keeplines', !!p.keepLines);
   };
+  return show;
 }

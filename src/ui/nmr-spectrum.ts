@@ -7,7 +7,7 @@ import { multipletHalfWidth, sampleSpectrum, type NmrQuality, type PredictedSpec
 import { lorentzian } from '../chem/nmr/spin';
 import { clampRange, clampYZoom, CLICK_PX, dragZoom, fullHeight, panRange, ppmAt, rangeFromDrag, stepZoom, wheelZoom, type PpmRange } from './nmr-view';
 import { GEAR } from './ribbon-live';
-import { minusText } from './minus-text';
+import { fixedText, minusText } from './minus-text';
 import { dragPress } from './drag-press';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -42,7 +42,9 @@ export interface DrawOpts { w: number; h: number; hi: number; lo: number; labels
   /** The range being dragged out (shaded). */
   band?: PpmRange | null;
   /** The trace color (Settings ▸ NMR Prediction when left out). */
-  trace?: TraceColor }
+  trace?: TraceColor;
+  /** Reserve space for the comparison legend in the Settings preview. */
+  legendSpace?: boolean }
 
 /** Between the baseline and the x-axis line, px, so the two never overlap. */
 const BASE_GAP = 4;
@@ -62,11 +64,24 @@ export function autoRange(d: SpectrumData): { hi: number; lo: number } {
   return { hi, lo };
 }
 
-function ticks(hi: number, lo: number, w: number): number[] {
+/** What the spectrum is simulated from, at each quality (the Spectrum window's information tip). */
+export const SPECTRUM_ABOUT = 'Simulated from the predicted shifts and coupling constants. Fast: first-order multiplets. '
+  + 'Balanced: coupled protons simulated exactly, so second-order patterns (roofing, AA\'XX\') show as they would be measured. '
+  + 'Fast and Balanced take couplings from the 2-D structure, so ring protons use averaged values. '
+  + 'Accurate: simulated exactly too, with couplings from 3-D conformers where they can be made (otherwise as Balanced). '
+  + 'At every quality, the two protons of a CH₂ are shown apart where they are predicted to differ.';
+
+/** The ppm scale's tick positions: a step of 1, 2 or 5 times a power of ten (0.05 ppm at least), about one per 60 px. */
+export function ticks(hi: number, lo: number, w: number): number[] {
   const span = hi - lo, want = Math.max(2, Math.floor(w / 60));
-  const step = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50].find((s) => span / s <= want) ?? 50;
+  if (!(span > 0) || !Number.isFinite(span)) return [];
+  // (from the span, so a very wide range still gets a few ticks rather than millions)
+  const ten = 10 ** Math.floor(Math.log10(span / want));
+  const step = Math.max(0.05, [1, 2, 5, 10].map((k) => k * ten).find((s) => span / s <= want) ?? 10 * ten);
+  // (by index, not by adding the step: at a huge value v + step can equal v and never end)
+  const first = Math.ceil(lo / step), count = Math.floor(hi / step + 1e-9) - first;
   const out: number[] = [];
-  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(3));
+  for (let k = 0; k <= count; k++) out.push(+((first + k) * step).toFixed(3));
   return out;
 }
 
@@ -144,7 +159,7 @@ function peakLines(d: SpectrumData, p: PeakLabels, sf: number): { ppm: number; r
       if (p.label && row >= 0 && d.rowLabels?.[row]) lines.push(d.rowLabels[row]);
       if (p.shift) {
         const hw = multipletHalfWidth(g, sf);
-        lines.push(g.mult === 'm' && hw > 0.005 ? `${(g.shift + hw).toFixed(2)}–${(g.shift - hw).toFixed(2)}` : g.shift.toFixed(2));
+        lines.push(g.mult === 'm' && hw > 0.005 ? `${fixedText(g.shift + hw, 2)}–${fixedText(g.shift - hw, 2)}` : fixedText(g.shift, 2));
       }
       const mc = [p.mult ? g.mult : '', p.count ? `${g.n}H` : ''].filter(Boolean).join(', ');
       if (mc) lines.push(mc);
@@ -155,7 +170,7 @@ function peakLines(d: SpectrumData, p: PeakLabels, sf: number): { ppm: number; r
     for (const k of d.sticks) {
       const lines: string[] = [];
       if (p.label && d.rowLabels?.[k.row]) lines.push(d.rowLabels[k.row]);
-      if (p.shift || !p.label) lines.push(k.shift.toFixed(1));
+      if (p.shift || !p.label) lines.push(fixedText(k.shift, 1));
       if (p.count && k.n > 1) lines.push(`${k.n}${d.nuc === '13C' ? 'C' : ''}`);
       out.push({ ppm: k.shift, row: k.row, lines });
     }
@@ -172,9 +187,24 @@ function labelBand(items: { lines: string[] }[], p: PeakLabels, h: number): numb
   return Math.max(...items.map((x) => x.lines.length)) * lh + 6;
 }
 
+/** A preview large enough for the selected label size and placement. */
+export function spectrumPreviewSize(d: SpectrumData, p: PeakLabels): { w: number; h: number } {
+  const items = peakLines(d, p, d.spec?.sf ?? 400).filter((x) => x.lines.length);
+  if (!items.length) return { w: 240, h: 170 };
+  const cw = p.size * 0.56, lh = p.size * 1.2;
+  const lengths = items.map((x) => p.place === 'top'
+    ? x.lines.join(', ').length
+    : p.place === 'upright' ? x.lines.join(' · ').length : Math.max(...x.lines.map((line) => line.length)));
+  const width = p.place === 'upright' ? items.length * lh + p.size : lengths.reduce((a, b) => a + b, 0) * cw + (items.length - 1) * 6;
+  const height = p.place === 'upright'
+    ? (Math.max(...lengths) * cw + 8) / 0.45 + 20
+    : Math.max(...items.map((x) => x.lines.length)) * lh + 75;
+  return { w: Math.max(240, Math.ceil(width + 12)), h: Math.max(170, Math.ceil(height)) };
+}
+
 /** The sample Settings ▸ NMR Prediction draws its preview with: ethyl acetate in CDCl₃, δ 4.12 (q,
- *  J = 7 Hz, 2H, OCH₂), 2.05 (s, 3H, COCH₃), 1.26 (t, J = 7 Hz, 3H, CH₂CH₃) (Fulmer, G. R. et al.,
- *  Organometallics 2010, 29, 2176–2179, doi:10.1021/om100106e, Table 1: ethyl acetate in CDCl₃,
+ *  J = 7 Hz, 2H, OCH₂), 2.05 (s, 3H, COCH₃), 1.26 (t, J = 7 Hz, 3H, CH₂CH₃) ("NMR Chemical Shifts of
+ *  Trace Impurities…Relevant to the Organometallic Chemist", Organometallics 2010, 29, 2176–2179, doi:10.1021/om100106e, Table 1: ethyl acetate in CDCl₃,
  *  CH₃CO 2.05 s; CH₂ 4.12 q, J = 7; CH₃ 1.26 t, J = 7 Hz), as first-order lines at `sf` MHz. With `measured`, the
  *  same list again as a pasted report, so the comparison layout shows. */
 export function sampleSpectrumData(sf: number, measured: boolean): SpectrumData {
@@ -206,10 +236,11 @@ export function spectrumSvg(d: SpectrumData, o: DrawOpts & { overlay?: boolean }
   const cmp: CompareMode = ov ? o.compare ?? 'inverted' : 'inverted';
   const split = ov && cmp !== 'overlay';
   const mid = split ? top + (o.h - top - bot) / 2 : 0;
+  const legend = ov && o.legendSpace ? 16 : 0;
   // predicted band: base line and height (upward; downward under the measured list when inverted)
   // (the baseline sits BASE_GAP px above the x-axis line)
   // (and, one above the other, BASE_GAP px from the line between the two)
-  const pBase = split && cmp === 'inverted' ? mid + BASE_GAP : o.h - bot - BASE_GAP, pH = split ? o.h - bot - 2 * BASE_GAP - mid : o.h - top - bot - BASE_GAP, pDir = split && cmp === 'inverted' ? 1 : -1;
+  const pBase = split && cmp === 'inverted' ? mid + BASE_GAP : o.h - bot - BASE_GAP, pH = (split ? o.h - bot - 2 * BASE_GAP - mid : o.h - top - bot - BASE_GAP) - legend, pDir = split && cmp === 'inverted' ? 1 : -1;
   const mk = Math.max(0.1, o.measScale ?? 1);
   const xs = (v: number) => ((o.hi - v) / (o.hi - o.lo)) * o.w;
   // the window's intensity: the tallest peak in the fitted range at 3/4 of the height, times yZoom
@@ -262,7 +293,7 @@ export function spectrumSvg(d: SpectrumData, o: DrawOpts & { overlay?: boolean }
     if (!any) s += `<text x="${(o.w / 2).toFixed(1)}" y="${((top + o.h - bot) / 2).toFixed(1)}" text-anchor="middle" class="sp-tick sp-empty">${esc(o.emptyNote)}</text>`;
   }
   if (ov) {
-    const mBase = split ? mid - BASE_GAP : o.h - bot - BASE_GAP, mH = split ? mid - BASE_GAP - top : o.h - bot - BASE_GAP - top;
+    const mBase = split ? mid - BASE_GAP : o.h - bot - BASE_GAP, mH = (split ? mid - BASE_GAP - top : o.h - bot - BASE_GAP - top) - legend;
     if (ov.spec) {
       const { col, ymax: auto } = columns(ov.spec, o, yz !== undefined);
       const ymax = yz !== undefined ? specTop(ov.spec) : auto;
@@ -431,7 +462,7 @@ export class SpectrumWindow {
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Predicted spectrum');
     const sol = host.solvent;
-    el.innerHTML = `<div class="nmr-spec-hd"><span class="nmr-spec-title"></span><span class="info-icon" tabindex="0" role="img" aria-label="About the spectrum" title="Simulated from the predicted shifts and coupling constants. Coupled protons are simulated exactly, so second-order patterns (roofing, AA'XX') show as they would be measured. Couplings come from the 2D structure, so ring protons use averaged values. ${PLOT_HELP} Hover a peak to find its atoms.">i</span>
+    el.innerHTML = `<div class="nmr-spec-hd"><span class="nmr-spec-title"></span><span class="info-icon" tabindex="0" role="img" aria-label="About the spectrum" title="${SPECTRUM_ABOUT} ${PLOT_HELP} Hover a peak to find its atoms.">i</span>
       <span class="nmr-spec-tools"><select class="nmr-spec-mhz" title="Spectrometer frequency">${[300, 400, 500, 600, 800].map((m) => `<option value="${m}"${m === this.sf ? ' selected' : ''}>${m} MHz</option>`).join('')}</select><select class="nmr-spec-quality" title="Fast: first-order multiplets. Balanced: exact simulation of up to 8 coupled protons. Accurate: up to 10.">${(['fast', 'balanced', 'accurate'] as const).map((q) => `<option value="${q}"${q === this.quality ? ' selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select><button type="button" class="nmr-spec-copy" title="Copy the spectrum as a picture">Copy as Picture</button><button type="button" class="nmr-spec-put" title="Insert the spectrum on the drawing as an image">Insert on Canvas</button><button type="button" class="nmr-spec-close" aria-label="Close" title="Close">×</button></span></div>
       <div class="nmr-spec-bar" role="toolbar" aria-label="Spectrum">${sol ? `<select class="nmr-spec-solvent" title="Solvent" aria-label="Solvent">${sol.ids.map((s) => `<option value="${esc(s)}"${s === sol.get() ? ' selected' : ''}>${esc(sol.label(s))}</option>`).join('')}</select>` : ''}${host.checkData ? '<button type="button" class="nmr-spec-check" title="Compare a measured peak list (pasted in SI format) with the prediction">Check Data…</button>' : ''}${host.openSettings ? `<button type="button" class="nmr-spec-gear" title="NMR Settings" aria-label="NMR Settings">${GEAR}</button>` : ''}<span class="nmr-spec-sep" aria-hidden="true"></span><button type="button" class="nmr-yout" title="Decrease Intensity (−, Down arrow, wheel down, or drag down on the left edge)" aria-label="Decrease Intensity">−</button><button type="button" class="nmr-yin" title="Increase Intensity (+, Up arrow, wheel up, or drag up on the left edge)" aria-label="Increase Intensity">+</button><button type="button" class="nmr-fit" title="Reset View: the full spectrum at the standard height (0, or double-click the spectrum)" aria-label="Reset View">Reset View</button><span class="nmr-spec-sep" aria-hidden="true"></span><button type="button" class="nmr-prev" title="Previous Signal (zooms to it)" aria-label="Previous Signal">◀</button><button type="button" class="nmr-next" title="Next Signal (zooms to it)" aria-label="Next Signal">▶</button><span class="nmr-cmp seg" role="group" aria-label="Measured against predicted">${(['inverted', 'stacked', 'overlay'] as const).map((m) => `<button type="button" data-cmp="${m}" aria-pressed="${m === compareMode()}" title="${{ inverted: 'Inverted: measured above, predicted mirrored below', stacked: 'Stacked: measured above predicted, both upright', overlay: 'Overlay: both on one baseline' }[m]}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}</span><input type="range" class="nmr-meas-k" min="-2" max="2" step="0.1" value="0" title="Height of the measured trace against the predicted one (double-click to reset)" aria-label="Measured height"></div>
       <div class="nmr-spec-plot" tabindex="0" aria-label="Spectrum. ${PLOT_HELP}"><div class="nmr-spec-svg"></div><div class="nmr-yzone" role="img" aria-label="Peak height: drag up or down" title="Drag up or down to change the peak height (drag sideways to zoom to a range)"></div><div class="nmr-xzone" role="img" aria-label="Pan: drag the ppm scale" title="Drag to pan the spectrum"></div></div>`;
@@ -765,11 +796,11 @@ function drawPeakLabels(items: { ppm: number; row: number; lines: string[] }[], 
   let right = -Infinity;
   for (const it of shown) {
     const w = width(it);
-    const x = Math.max(it.x, right + w / 2 + 6, w / 2);
+    const x = Math.max(it.x, right + w / 2 + 6, w / 2 + 0.1);
     xsPlaced.push(x);
     right = x + w / 2;
   }
-  for (let k = shown.length - 1, edge = o.w; k >= 0; k--) {
+  for (let k = shown.length - 1, edge = o.w - 0.1; k >= 0; k--) {
     const w = width(shown[k]);
     xsPlaced[k] = Math.min(xsPlaced[k], edge - w / 2);
     edge = xsPlaced[k] - w / 2 - 6;

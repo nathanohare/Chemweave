@@ -1,5 +1,5 @@
 // Settings ▸ Typing and Proofing: granular spelling and chemistry formatting checks (each rule
-// shown with a visual Before → After example and an independent checkbox), auto-formatting as
+// has an independent checkbox and an example in its info tip), auto-formatting as
 // words finish, text-tool behavior, symbol replacements, and the personal dictionary.
 
 import { askChoice } from './ask';
@@ -24,9 +24,9 @@ export interface TypingDialogOptions {
   extras?: TypingExtras;
 }
 
-const CHEM_CHECK_ITEMS: { key: IssueKind; label: string; example: string }[] = [
+const CHEM_CHECK_ITEMS: { key: IssueKind; label: string; example: string; info?: string }[] = [
   { key: 'formula', label: 'Unsubscripted formulas and ion charges', example: '<span class="ty-err-chem">PdCl2</span> → <b>PdCl<sub>2</sub></b> · <span class="ty-err-chem">SO42−</span> → <b>SO<sub>4</sub><sup>2−</sup></b>' },
-  { key: 'solvent', label: 'Unformatted deuterated NMR solvents', example: '<span class="ty-err-chem">DMSO-d6</span> → <b>DMSO-<i>d</i><sub>6</sub></b> · <span class="ty-err-chem">CDCl3</span> → <b>CDCl<sub>3</sub></b>' },
+  { key: 'solvent', label: 'Unformatted deuterated NMR solvents', info: 'The fix writes the d in italic with subscript digits.', example: '<span class="ty-err-chem">DMSO-d6</span> → <b>DMSO-<i>d</i><sub>6</sub></b> · <span class="ty-err-chem">CDCl3</span> → <b>CDCl<sub>3</sub></b>' },
   { key: 'nucleus', label: 'Unsuperscripted isotope numbers before NMR', example: '<span class="ty-err-chem">13C{1H} NMR</span> → <b><sup>13</sup>C{<sup>1</sup>H} NMR</b>' },
   { key: 'unit', label: 'Missing space between number and unit (ACS / IUPAC)', example: '<span class="ty-err-chem">5mL</span> → <b>5 mL</b> · <span class="ty-err-chem">25°C</span> → <b>25 °C</b>' },
   { key: 'range', label: 'Hyphen instead of en dash in number ranges', example: '<span class="ty-err-chem">7.36-7.29</span> → <b>7.36–7.29</b>' },
@@ -70,7 +70,7 @@ export class TypingDialog {
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="spell" /><span>Check spelling while typing (English, chemistry, lab, and named-reaction dictionaries)</span><span class="ty-ex" aria-hidden="true"><span class="ty-err-spell">recrystalized</span> → <b>recrystallized</b></span></label>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="chemCheck" /><span>Check chemistry formatting while typing (blue underline — choose individual rules below)</span></label>
       <div class="ty-subrules" data-group="chemCheck">
-        ${CHEM_CHECK_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-crule="${it.key}" /><span>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
+        ${CHEM_CHECK_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-crule="${it.key}" /><span${it.info ? ` data-info="${it.info}"` : ''}>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
 
       <h3 data-sec="autoformat" data-info="Applied automatically when a space or punctuation ends a word. Press Ctrl+Z immediately after to undo just that formatting.">Auto-format as you type</h3>
@@ -79,7 +79,7 @@ export class TypingDialog {
         ${AUTO_CHEM_ITEMS.map((it) => `<label class="hk-opt ty-row ty-sub"><input type="checkbox" data-arule="${it.key}" /><span>${it.label}</span><span class="ty-ex" aria-hidden="true">${it.example}</span></label>`).join('')}
       </div>
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="stereo" /><span data-info="(S)-proline and (2E,4Z)-diene get italic stereodescriptor letters.">Italicize stereodescriptors before chemical names</span><span class="ty-ex" aria-hidden="true">(2E,4Z)-diene → <b>(2<i>E</i>,4<i>Z</i>)-diene</b></span></label>
-      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → <b>ketone (4a)</b></span></label>
+      <label class="hk-opt ty-row"><input type="checkbox" data-opt="numbers" /><span data-info="(4) and compound 4a get a bold number. Press Ctrl+Z immediately after to keep a plain number (such as a list item or equation).">Bold compound numbers as you type</span><span class="ty-ex" aria-hidden="true">ketone (4a) → ketone (<b>4a</b>)</span></label>
       ${hasExtras ? `
       <label class="hk-opt ty-row"><input type="checkbox" data-opt="supR" /><span>Superscript numbers after R-groups in atom labels and chemical formulas</span><span class="ty-ex" aria-hidden="true">CO2R1 → <b>CO<sub>2</sub>R<sup>1</sup></b></span></label>
       <div class="ty-subrules" data-group="supR">
@@ -112,6 +112,26 @@ export class TypingDialog {
         <span class="muted small">Saved in <code class="ty-where"></code></span>
         <span class="hk-buttons"><button type="button" data-act="close" class="primary">Close</button></span>
       </div>`;
+    // Info tips contain text, so preserve the examples' subscript and superscript notation
+    // as Unicode before moving them into the corresponding label's tip.
+    const sub: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉' };
+    const sup: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '−': '⁻' };
+    for (const example of d.querySelectorAll<HTMLElement>('.ty-ex')) {
+      for (const part of example.querySelectorAll('sub, sup')) {
+        const digits = part.tagName === 'SUB' ? sub : sup;
+        part.textContent = [...(part.textContent ?? '')].map((c) => digits[c] ?? c).join('');
+      }
+      const label = example.previousElementSibling as HTMLElement;
+      // A tip is plain text, so an example that only turns bold or italic would read the same on
+      // both sides of the arrow: leave it out (the label's tip already says what changes).
+      const shown = (example.textContent ?? '').trim().split(' · ').filter((pair) => {
+        const [before, after] = pair.split('→');
+        return after === undefined || before.trim() !== after.trim();
+      });
+      const text = shown.length ? `${shown.length > 1 ? 'Examples' : 'Example'}: ${shown.join(' · ')}` : '';
+      label.dataset.info = [label.dataset.info, text].filter(Boolean).join(' ');
+      example.remove();
+    }
     infoFromAttrs(d);
     this.rows = d.querySelector('tbody')!;
     this.words = d.querySelector('.ty-words')!;
@@ -179,14 +199,14 @@ export class TypingDialog {
 
   private syncSubgroups(): void {
     const checkOn = this.chemCheck.checked;
-    this.checkSubWrap.classList.toggle('is-disabled', !checkOn);
+    this.checkSubWrap.classList.toggle('ty-dim', !checkOn);
     for (const box of this.checkBoxes.values()) box.disabled = !checkOn;
     const autoOn = this.chem.checked;
-    this.autoSubWrap.classList.toggle('is-disabled', !autoOn);
+    this.autoSubWrap.classList.toggle('ty-dim', !autoOn);
     for (const box of this.autoBoxes.values()) box.disabled = !autoOn;
     if (this.supR && this.supRText && this.supRTextRow) {
       const rOn = this.supR.checked;
-      this.supRTextRow.classList.toggle('is-disabled', !rOn);
+      this.supRTextRow.classList.toggle('ty-dim', !rOn);
       this.supRText.disabled = !rOn;
     }
   }

@@ -232,9 +232,9 @@ export function editableFromParts(parts: PartRead[], picture: Pixels, ptPerPx: n
       const { box } = pc;
       if ('m' in pc) {
         const m = pc.m!;
-        // a reading that doesn't fit its part (atoms far outside it) is not put in: the part stays as picture
+        // a reading that doesn't fit its part (atoms far outside it) is not put in: the part stays as a picture
         const out = m.px.some(([x, y]) => x < -0.2 * box.w || x > 1.2 * box.w || y < -0.2 * box.h || y > 1.2 * box.h);
-        if (out) { problems.push('A structure was read at the wrong size and is kept as picture.'); continue; }
+        if (out) { problems.push('A structure was read at the wrong size and is kept as a picture.'); continue; }
         const placed = addReadAt(doc, pc.graph!, m.px.map(([x, y]) => [(x + box.x) * K, (y + box.y) * K]));
         problems.push(...placed.problems);
         if (choice === 'match') applyLook(doc, m.look, ds, new Set(placed.ids));

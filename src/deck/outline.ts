@@ -86,6 +86,25 @@ function withLooks(runs: TextRun[], looks: (OutlineLook | undefined)[]): TextRun
   return normalizeRuns(out);
 }
 
+/**
+ * A title as edited in the outline (where its line breaks show as spaces) with the breaks it had
+ * put back in the text before and after the edit, so the edit doesn't flatten them, nor the look
+ * of the characters after a break.
+ */
+function withBreaks(raw: string, edited: string): string {
+  const flat = raw.replace(/\n/g, ' ');
+  if (flat === raw) return edited;
+  const max = Math.min(flat.length, edited.length);
+  let p = 0;
+  while (p < max && flat[p] === edited[p]) p++;
+  let q = 0;
+  while (q < max - p && flat[flat.length - 1 - q] === edited[edited.length - 1 - q]) q++;
+  const out = edited.split('');
+  for (let i = 0; i < p; i++) if (raw[i] === '\n') out[i] = '\n';
+  for (let j = 0; j < q; j++) if (raw[raw.length - 1 - j] === '\n') out[edited.length - 1 - j] = '\n';
+  return out.join('');
+}
+
 const sameRuns = (a: TextRun[], b: TextRun[]) => JSON.stringify(normalizeRuns(a)) === JSON.stringify(normalizeRuns(b));
 
 /**
@@ -100,7 +119,7 @@ export function applyOutline(doc: Doc, title: string | null, body: OutlineLine[]
   const t = titleOf(doc);
   if (t && title !== null) {
     // (the characters that stayed keep their own look: an italic word in a title stays italic)
-    let runs = title !== was.title ? (title ? retextRuns(t.runs, title, t.runs[0] ? styleOf(t.runs[0]) : {}) : []) : t.runs;
+    let runs = title !== was.title ? (title ? retextRuns(t.runs, withBreaks(plain(t), title), t.runs[0] ? styleOf(t.runs[0]) : {}) : []) : t.runs;
     if (looks?.title) runs = withLooks(runs, looks.title);
     if (!sameRuns(runs, t.runs)) { doc.updateCaption(t.id, { runs }); changed = true; }
   }

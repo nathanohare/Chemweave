@@ -308,13 +308,19 @@ export function isColour(c: string | undefined): boolean {
 
 const invisible = (c: string | undefined) => { const ch = channels(c); return !!ch && ch[3] < 0.02; };
 
-/** A picture's resolution at the size it prints (dots per inch), from its own pixels. */
+/** A picture's resolution at the size it prints (dots per inch), from its own pixels: the lower of
+ *  across and down, so a picture stretched one way only is judged by the way it is stretched. */
 export function pictureDpi(it: Extract<Item, { kind: 'image' }>, scale: number): number | null {
   if (!it.px || !(it.px.w > 0) || !(it.w > 0)) return null;
   const c = it.crop;
-  const keep = c ? cropFraction(Math.max(0, c.l), Math.max(0, c.r)) : 1;
+  const keepW = c ? cropFraction(Math.max(0, c.l), Math.max(0, c.r)) : 1;
   const inches = (it.w * scale) / 72;
-  return inches > 0 ? (it.px.w * keep) / inches : null;
+  if (!(inches > 0)) return null;
+  const across = (it.px.w * keepW) / inches;
+  const tall = (it.h * scale) / 72;
+  if (!(it.px.h > 0) || !(tall > 0)) return across;
+  const keepH = c ? cropFraction(Math.max(0, c.t), Math.max(0, c.b)) : 1;
+  return Math.min(across, (it.px.h * keepH) / tall);
 }
 
 /** The lower-case first name of a font ("Arial Bold" stays as it is: it is matched by its start). */
@@ -364,7 +370,7 @@ export function preflight(items: Item[], box: Rect, journal: JournalRules, sizeI
       detail: 'A figure this narrow goes in one column.',
     });
   } else {
-    issues.push({ rule: 'width', level: 'ok', title: `Width ${cmText(pw)}${scale !== 1 ? ` (printed at ${Math.round(scale * 100)} %)` : ''}: fits ${size.name.replace(/ \(.*/, '').toLowerCase()} (${cmText(size.w)})` });
+    issues.push({ rule: 'width', level: 'ok', title: `Width ${cmText(pw)}${scale !== 1 ? ` (printed at ${Math.round(scale * 100)}%)` : ''}: fits ${size.name.replace(/ \(.*/, '').toLowerCase()} (${cmText(size.w)})` });
   }
   if (Number.isFinite(maxH)) {
     if (how === 'drawn' && h * Math.min(1, w > size.w + FIT_SLACK ? size.w / w : 1) > maxH + FIT_SLACK) {

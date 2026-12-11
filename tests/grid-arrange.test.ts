@@ -8,7 +8,7 @@ import type { Rect } from '../src/geom';
 import { Doc } from '../src/model';
 import { plainMeasure } from '../src/chem/reaction';
 import { defaultColumns, gridOffsets, inferGrid, readRows, sharedAnchors, usualGap } from '../src/editor/grid-arrange';
-import { askGridLayout } from '../src/ui/grid-picker';
+import { askGridLayout, gridBoundsPreview } from '../src/ui/grid-picker';
 import { Editor } from '../src/editor/editor';
 import { Renderer } from '../src/render/renderer';
 
@@ -219,6 +219,57 @@ describe('in the editor', () => {
 });
 
 describe('the Arrange in a Grid window', () => {
+  it('shows each planned bound and its spacing when items cannot be drawn', () => {
+    const units = [{ box: box(0, 0) }, { box: box(50, 0) }];
+    const render = (offsets: { x: number; y: number }[]) => {
+      const host = document.createElement('div');
+      host.innerHTML = gridBoundsPreview(units, offsets);
+      return [...host.querySelectorAll('rect')];
+    };
+    const row = render([{ x: 0, y: 0 }, { x: -20, y: 0 }]);
+    expect(row).toHaveLength(2);
+    expect(row.map((r) => [r.getAttribute('x'), r.getAttribute('y')])).toEqual([['0', '0'], ['30', '0']]);
+    const column = render([{ x: 0, y: 0 }, { x: -50, y: 40 }]);
+    expect(column.map((r) => [r.getAttribute('x'), r.getAttribute('y')])).toEqual([['0', '0'], ['0', '40']]);
+    const widerGap = render([{ x: 0, y: 0 }, { x: 0, y: 0 }]);
+    expect(widerGap[1].getAttribute('x')).toBe('50');
+    // each box keeps a thin outline however far the preview is scaled (vector-effect is not inherited),
+    // and is filled gray so it shows on the white preview pane
+    expect(row.every((r) => r.getAttribute('vector-effect') === 'non-scaling-stroke')).toBe(true);
+    expect(row[0].closest('g')!.getAttribute('fill')).not.toMatch(/^#fff(fff)?$|^white$/i);
+  });
+
+  it('puts only numbers in the preview: a box with a value that is not a number (a damaged file) is left out', () => {
+    const bad = { x1: '0"/><script>alert(1)</script><rect x="0', y1: 0, x2: 20, y2: 20 } as unknown as Rect;
+    const host = document.createElement('div');
+    host.innerHTML = gridBoundsPreview([{ box: bad }, { box: box(50, 0) }], [{ x: 0, y: 0 }, { x: 0, y: 0 }]);
+    expect(host.querySelector('script')).toBeNull();
+    expect([...host.querySelectorAll('rect')].map((r) => r.getAttribute('x'))).toEqual(['50']);
+    expect(host.querySelector('svg')!.getAttribute('viewBox')).toBe('44 -6 32 32');
+    // nothing usable at all: no preview, and no error
+    expect(gridBoundsPreview([{ box: bad }], [{ x: Number.NaN, y: 0 }])).toBe('');
+  });
+
+  it('copes with a very large selection (no spread into Math.min)', () => {
+    const many = Array.from({ length: 200_000 }, (_, i) => ({ box: box(i, 0, 1, 1) }));
+    const offs = many.map(() => ({ x: 0, y: 0 }));
+    const svg = gridBoundsPreview(many, offs);
+    expect(svg).toContain('viewBox="-6 -6 200012 13"');
+  });
+
+  it('puts the boxes for undrawable items beneath the drawing of the others, in one view big enough for both', () => {
+    let asked: Rect | null = null;
+    const under = { box: { x1: 94, y1: 94, x2: 126, y2: 126 }, svg: (b: Rect) => { asked = b; return '<svg viewBox="x"><path d="M0 0"/></svg>'; } };
+    const host = document.createElement('div');
+    host.innerHTML = gridBoundsPreview([{ box: box(0, 0) }], [{ x: 0, y: 0 }], under);
+    expect(asked).toEqual({ x1: -6, y1: -6, x2: 126, y2: 126 });
+    const svg = host.querySelector('svg')!;
+    expect(svg.querySelectorAll('rect')).toHaveLength(1);
+    // the gray boxes come first, so the drawing is painted over them
+    expect(svg.firstElementChild!.tagName.toLowerCase()).toBe('g');
+    expect(svg.lastElementChild!.tagName.toLowerCase()).toBe('path');
+  });
+
   it('says how many are picked, keeps rows and columns in step, and redraws the preview as numbers change', async () => {
     HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.open = true; };
     HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.open = false; };

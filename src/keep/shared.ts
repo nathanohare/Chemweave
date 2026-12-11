@@ -77,6 +77,18 @@ export function lockAlreadyHeld(err: unknown, session: string): { holder: Holder
   return { holder, mine: !!holder && holder.by === 'app' && holder.session === session };
 }
 
+/**
+ * The session of this app that wrote a lock file (its fifth field after "chem-illustrator:"), or
+ * null for anyone else's; read whether or not it names a user or computer, as the desktop shell's
+ * remove_lock_file does (src-tauri/src/keep.rs, lock_session).
+ */
+export function lockSession(text: string): string | null {
+  const f = text.replace(/[\s\uFEFF]+$/, '').replace(/;$/, '').split(',');
+  if (f.length < 5) return null;
+  const url = f.slice(4).join(',').replace(/^[\s\uFEFF]+|[\s\uFEFF]+$/g, '');
+  return url.startsWith(MARK) ? url.slice(MARK.length) : null;
+}
+
 export function parseLock(text: string): Holder | null {
   const f = text.replace(/;\s*$/, '').split(',');
   if (f.length < 4) return null;
