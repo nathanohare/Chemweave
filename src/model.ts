@@ -1898,29 +1898,13 @@ type DocGuides = import('./editor/guides').CanvasGuides | null;
 const KEPT_ENTRY = 3;
 type KeptObject = { xml: string; refs: Record<string, string> };
 const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
-/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept). */
+/** keptKey's text for each kept object, worked out once (a big object's XML is not copied again each time it is looked for). */
 const keptKeyCache = new WeakMap<KeptObject, string>();
+/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept): its XML and references, whole (a hash could take two for one). */
 export function keptKey(k: KeptObject): string {
   const cached = keptKeyCache.get(k);
   if (cached !== undefined) return cached;
-  // Hash xml and sorted refs into a short key without copying large XML strings, and cache per object.
-  let h1 = 0x811c9dc5, h2 = 0x811c9dc5 ^ k.xml.length, h3 = 0x9e3779b9;
-  const mix = (c: number) => {
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ c, 0x5bd1e995);
-    h3 = Math.imul(h3 ^ (c + 0x100), 0x85ebca6b);
-  };
-  const xml = k.xml;
-  for (let i = 0; i < xml.length; i++) mix(xml.charCodeAt(i));
-  mix(0);
-  const refs = Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  for (const [rk, rv] of refs) {
-    for (let i = 0; i < rk.length; i++) mix(rk.charCodeAt(i));
-    mix(1);
-    for (let i = 0; i < rv.length; i++) mix(rv.charCodeAt(i));
-    mix(2);
-  }
-  const key = `${xml.length}:${refs.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}:${(h3 >>> 0).toString(36)}`;
+  const key = `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
   keptKeyCache.set(k, key);
   return key;
 }

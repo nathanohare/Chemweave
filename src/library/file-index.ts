@@ -28,13 +28,19 @@ export interface IndexedFile {
   query?: QueryCounts;
 }
 
+/**
+ * The index's version: 2 since a charged structure's grouped counterions are one structure with it,
+ * 3 since each file keeps the atom lists, query atoms and query bonds narrowed in it (an index of an
+ * earlier version is read again, so its files say so too).
+ */
+export const INDEX_VERSION = 3;
+
 export interface FileIndex {
-  /** 2 since a charged structure's grouped counterions are one structure with it (an index of 1 is read again). */
-  version: 2;
+  version: typeof INDEX_VERSION;
   files: Record<string, IndexedFile>;
 }
 
-export const emptyIndex = (): FileIndex => ({ version: 2, files: {} });
+export const emptyIndex = (): FileIndex => ({ version: INDEX_VERSION, files: {} });
 
 /** Files the index remembers at most (the least recently used are let go): as many as one search reads (src/ui/find-in-files.ts). */
 export const INDEX_MAX_FILES = 20000;
@@ -47,12 +53,12 @@ export function parseIndex(text: string | null): FileIndex {
   if (!text) return emptyIndex();
   try {
     const raw = JSON.parse(text) as FileIndex;
-    if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== 2) return emptyIndex();
+    if (!raw || typeof raw !== 'object' || !raw.files || typeof raw.files !== 'object' || raw.version !== INDEX_VERSION) return emptyIndex();
     const files: Record<string, IndexedFile> = {};
     for (const [p, f] of Object.entries(raw.files)) {
       if (f && typeof f.size === 'number' && typeof f.modified === 'number' && Array.isArray(f.structures)) files[p] = f;
     }
-    return { version: 2, files };
+    return { version: INDEX_VERSION, files };
   } catch {
     return emptyIndex();
   }
@@ -62,7 +68,7 @@ export function parseIndex(text: string | null): FileIndex {
 export function indexText(ix: FileIndex): string {
   const entries = Object.entries(ix.files);
   const keep = entries.length > INDEX_MAX_FILES ? entries.sort((a, b) => b[1].read - a[1].read).slice(0, INDEX_MAX_FILES) : entries;
-  return JSON.stringify({ version: 2, files: Object.fromEntries(keep) });
+  return JSON.stringify({ version: INDEX_VERSION, files: Object.fromEntries(keep) });
 }
 
 /**

@@ -322,6 +322,13 @@ function cmlOrder(b: Element): string {
 /** The note for a Word file whose Chem4Word structures have quadruple bonds. */
 export const C4W_QUADRUPLE_NOTE = 'Chem4Word has no quadruple bond: it shows the quadruple bonds of Chem4Word structures as triple bonds (they stay quadruple when the file is opened here again).';
 const STEREO_OUT: Partial<Record<Bond['display'], string>> = { wedge: 'W', hashWedge: 'H', wavy: 'S', bold: 'Thick', hollowWedge: 'W', wavyWedge: 'S' };
+/** The look a bond's CML stereo mark (or, for a partial bond, its order) says: one written with another has a c4w:display. */
+const plainLook = (b: Bond): string => {
+  const stereo = STEREO_OUT[b.display];
+  return stereo ? ({ W: 'wedge', H: 'hashWedge', S: 'wavy', Thick: 'bold' } as Record<string, string>)[stereo] : b.order === PARTIAL ? 'dash' : 'solid';
+};
+/** Chem4Word looks (c4w:display) that make another bond in the kept-name signature: a dative (with its direction), hydrogen, ionic or dashed bond. */
+const SIG_KINDS = ['dative', 'hydrogen', 'ionic', 'dash'] as const;
 /** Bond looks this program draws (the ones a c4w:display attribute can name). */
 const DISPLAYS = ['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'] as const satisfies readonly Bond['display'][];
 /** The CML schema's spinMultiplicity for a radical, and back (1, a singlet, is also every ordinary atom's: read only on a carbene carbon, see readCml). */
@@ -547,7 +554,7 @@ function keptNames(text: string | undefined): Map<string, KeptMolecule[]> {
       // (a look of Chem4Word's own that isn't a wedge's or a plain line's: a dative, hydrogen, ionic or dashed bond, which the valence doesn't count as a bond)
       const own = b.getAttributeNS(C4W_NS, 'display') ?? b.getAttribute('c4w:display');
       const looks = !own || own === 'solid' || own in STEREO_OUT;
-      const kind = own === 'dative' || own === 'hydrogen' || own === 'ionic' ? own : '';
+      const kind = own && (SIG_KINDS as readonly string[]).includes(own) ? own : '';
       return { a, b: z, order: orderOut(orderValue(cmlOrder(b))), stereo: ['W', 'H', 'S', 'Thick'].includes(mark) ? mark : '', ...(kind ? { kind } : {}), looks };
     }) : [];
     const at = new Map(atoms.map((a) => [a.key, a]));
@@ -654,8 +661,7 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       const order = orderOut(b.order);
       const stereo = STEREO_OUT[b.display];
       // a look the stereo mark (or, for a partial bond, its order) doesn't say
-      const plain = stereo ? ({ W: 'wedge', H: 'hashWedge', S: 'wavy', Thick: 'bold' } as Record<string, string>)[stereo] : b.order === PARTIAL ? 'dash' : 'solid';
-      const own = b.display !== plain ? ` c4w:display="${b.display}"` : '';
+      const own = b.display !== plainLook(b) ? ` c4w:display="${b.display}"` : '';
       if (order === '4') warn?.(C4W_QUADRUPLE_NOTE);
       return `<cml:bond id="m${m}.b${i + 1}" atomRefs2="${atomId.get(b.a1)} ${atomId.get(b.a2)}" order="${order === '4' ? 'T" c4w:order="4' : order}"${own}${stereo ? `><cml:bondStereo>${stereo}</cml:bondStereo></cml:bond>` : '/>'}`;
     });
@@ -667,7 +673,8 @@ export function writeCml(c: Contents, guid: string, old?: string, warn?: (note: 
       h: withH && hCounted(cmlElementType(a), !!stats.get(a.id)?.aromatic) ? sigH(String(hydrogenCount(a, stats) ?? '')) : '', x: a.x, y: a.y,
     }));
     const sigBonds = (): SigBond[] => bonds.map((b) => {
-      const kind = b.display === 'dative' || b.display === 'hydrogen' || b.display === 'ionic' ? b.display : '';
+      // (as the c4w:display written names it: a partial bond's dashes are its order's, not a look of its own)
+      const kind = (SIG_KINDS as readonly string[]).includes(b.display) && b.display !== plainLook(b) ? b.display : '';
       return { a: atomId.get(b.a1)!, b: atomId.get(b.a2)!, order: orderOut(b.order), stereo: STEREO_OUT[b.display] ?? '', ...(kind ? { kind } : {}) };
     });
     const withH = anyNames ? sigAtoms(true) : [], sb = anyNames ? sigBonds() : [];

@@ -32,7 +32,7 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal, spinOneIsSingl
 import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
-import { rxnV2000Counts, v30Line, v30Words } from '../chem/reaction-io';
+import { rxnV2000Counts, v30Continued, v30Indent, v30Line, v30Words } from '../chem/reaction-io';
 import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
@@ -446,13 +446,18 @@ function v3Field(parts: string[], key: string): string | undefined {
 /** The words of a V3000 line, with its continuation lines (ending in -) joined on and quoted words kept whole. */
 function v3Lines(lines: string[], from: number): { words: string[][]; end: number } {
   const words: string[][] = [];
+  // (the spaces every line of this table has after "M  V30 ", taken off its continuation lines: v30Continued)
+  let last = from;
+  while (last < lines.length && !lines[last].startsWith('M  END') && !lines[last].startsWith('$$$$') && v30Words(lines[last]) !== 'END CTAB') last++;
+  const indent = v30Indent(lines.slice(from, last));
   let i = from, cur = '';
   for (; i < lines.length; i++) {
     const l = lines[i];
     // (the next SD record: a record cut short before its M  END ends here)
     if (!l.startsWith('M  V30 ')) { if (l.startsWith('M  END') || l.startsWith('$$$$')) break; continue; }
-    // (preserve leading spaces on continuation lines: a 72-column wrap right before a space puts that space after "M  V30 ")
-    const body = l.slice(7);
+    // (preserve leading spaces on continuation lines: a 72-column wrap right before a space puts that
+    // space after "M  V30 " and the block's indent)
+    const body = cur ? v30Continued(l, indent) : l.slice(7);
     // a connection table ends at END CTAB (in an RXN file the next one follows)
     if (v30Words(l) === 'END CTAB') break;
     // a line ending in "-" goes on to the next (a writer breaks lines at 80 characters), except a
@@ -499,7 +504,8 @@ function atomListAtom(names: readonly string[], not: boolean): Pick<FAtom, 'sym'
   const items = names.map((t) => t.trim()).filter(Boolean);
   if (not) return { sym: `NOT [${items.join(',')}]`, label: true, list: 'not' };
   if (!items.length) return { sym: 'A', list: 'empty' };
-  return items.length > 1 ? { sym: items[0], list: true } : { sym: items[0] };
+  // (a list with an empty entry, "L,,N:", is still a list read as its first element, and said so)
+  return items.length > 1 || names.length > items.length ? { sym: items[0], list: true } : { sym: items[0] };
 }
 
 /** A V3000 connection table starting at `from` (after the counts line). */
@@ -990,13 +996,16 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
         // D and T are hydrogen with its mass, not a label (review F1c-R02)
         if (label && (sym === 'D' || sym === 'T')) label = false;
         const a: FAtom = { sym, x: num(xs), y: num(ys), ...(label ? { label } : {}) };
-        // Marvin query atoms and atom lists (mrvQueryProps: "L,N,O:", "!L,N,O:", "0:s2;", "A:", "Q:")
-        if (mrv && r.mrvQueryProps) {
+        // Marvin query atoms and atom lists (mrvQueryProps: "L,N,O:", a NOT list "L!N!O:", "0:s2;",
+        // "A:", "Q:"; the character after L parts the elements, "!" for a NOT list, as EPAM Indigo's
+        // cml_saver.cpp writes it and cml_loader.cpp reads it; "!L,N,O:" is taken too). "0", as the
+        // array form gives each atom with none (ChemAxon, Marvin Documents format), is no properties.
+        if (mrv && r.mrvQueryProps && r.mrvQueryProps.trim() !== '0') {
           const qp = r.mrvQueryProps.trim();
-          const lm = /^(!?)L,([^:]*)(?::(.*))?$/.exec(qp);
+          const lm = /^(!?)L([,!])([^:]*)(?::(.*))?$/.exec(qp);
           if (lm) {
-            Object.assign(a, atomListAtom(lm[2].split(','), lm[1] === '!'));
-            if (lm[3]?.trim()) a.query = true;
+            Object.assign(a, atomListAtom(lm[3].split(lm[2]), lm[1] === '!' || lm[2] === '!'));
+            if (lm[4]?.trim()) a.query = true;
           } else if (qp) {
             if (sym === 'L') Object.assign(a, atomListAtom([], false));
             a.query = true;
@@ -2630,6 +2639,8 @@ export function writeKetFile(doc: Doc): WrittenChem {
   const scene = got.scene;
   const out: Record<string, unknown> = {};
   const nodes: Record<string, unknown>[] = [];
+  // (numbered R groups saved as labels: a KET R group has no place for a charge, isotope, radical, map number or stereo group)
+  let rLabels = 0;
   scene.mols.forEach((m, i) => {
     const key = `mol${i}`;
     nodes.push({ $ref: key });
@@ -2640,6 +2651,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
         const z = a.label ? undefined : elementNumber(a.sym);
         const r = /^R(\d+)$/.exec(a.sym);
         if (r && !a.charge && !a.iso && !a.rad && !a.map && !a.enh) return { type: 'rg-label', location: [+fx(a.x), +fx(a.y), 0], $refs: [`rg-${r[1]}`] };
+        if (r) rLabels++;
         return {
           label: z !== undefined ? a.sym : 'C', location: [+fx(a.x), +fx(a.y), 0],
           ...(z === undefined ? { alias: a.sym } : {}),
@@ -2666,6 +2678,7 @@ export function writeKetFile(doc: Doc): WrittenChem {
     nodes.push({ type: 'text', data: { content, position: { x: x1, y: y1, z: 0 }, pos: [{ x: x1, y: y1, z: 0 }, { x: x1, y: y2, z: 0 }, { x: x2, y: y2, z: 0 }, { x: x2, y: y1, z: 0 }] } });
   }
   const notes = [...multicentreNote(got.multicentreLeft), ...quadrupleNote(got.quadrupleLeft), ...ionicPartialNote(got)];
+  if (rLabels) notes.push(`${rLabels === 1 ? 'A numbered R group (R1) with a charge, isotope, radical, map number or stereo group was' : `${rLabels} numbered R groups (R1) with a charge, isotope, radical, map number or stereo group were`} saved as ${rLabels === 1 ? 'a label' : 'labels'}, since a Ketcher R group has no place for these: Ketcher shows ${rLabels === 1 ? 'it' : 'them'} as ${rLabels === 1 ? 'an abbreviation' : 'abbreviations'}.`);
   return { text: JSON.stringify({ root: { nodes }, ...out }, null, 2) + '\n', unknown: got.unknown, ...(notes.length ? { notes } : {}) };
 }
 

@@ -5,7 +5,7 @@
 // Every test input is built here in code; chemistry values cite their published source in a comment.
 
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Doc, keptKey } from '../src/model';
 import { ACS_1996 } from '../src/style';
 import {
@@ -27,7 +27,14 @@ import { defaultMaster, WIDE } from '../src/deck/deck';
 import { writeXlsx } from '../src/io/xlsx';
 import { Workbook } from '../src/sheet/workbook';
 import { foundInFile, saltMolfile, type FileReaders } from '../src/library/structures';
-import { emptyIndex, searchFiles } from '../src/library/file-index';
+import { emptyIndex, indexText, parseIndex, searchFiles } from '../src/library/file-index';
+import { addStructures, CompoundLibraryWindow, type CompoundLibraryHost, type StructureIn } from '../src/ui/compound-library';
+import { emptyLibrary, type LibraryData } from '../src/library/library';
+import type { Library } from '../src/library/library-store';
+import { readCtab } from '../src/chem/stereo';
+import { absoluteMolfile } from '../src/chem/model3d-build';
+import { flatten3D, molfileAtomCount } from '../src/io/molfile-3d';
+import { bondHapto } from '../src/chem/hapto';
 import { readSdf } from '../src/io/sheet-files';
 import { groupsAsInMolblock, parseRxn } from '../src/chem/reaction-io';
 import { toMolfile } from '../src/chem/molfile';
@@ -537,16 +544,258 @@ describe('keepTableParts pairs cells by grid place when a merged cell has no pag
   });
 });
 
-describe('keptKey hashing and WeakMap caching', () => {
-  it('returns a short stable key independent of ref order without copying large XML', () => {
+describe('keptKey WeakMap caching', () => {
+  it('returns a stable key independent of ref order, worked out once for each object', () => {
     const big = `<tlcplate id="1">${'x'.repeat(2000)}</tlcplate>`;
     const a = { xml: big, refs: { b: 'a2', a: 'a1' } };
     const b = { xml: big, refs: { a: 'a1', b: 'a2' } };
     const c = { xml: big + ' ', refs: { a: 'a1', b: 'a2' } };
     const ka = keptKey(a);
-    expect(ka.length).toBeLessThan(80);
     expect(keptKey(a)).toBe(ka);
     expect(keptKey(b)).toBe(ka);
     expect(keptKey(c)).not.toBe(ka);
+  });
+});
+
+describe('review of #1026', () => {
+  // (a V3000 molfile written with two more spaces after "M  V30" than BIOVIA CTfile Formats gives,
+  // as some writers indent it; ethanol's C–C–O skeleton, textbook)
+  const indented = (atoms: string[], extra: string[] = []) => {
+    // (an atom line ending in "-" goes on in the next, which is no atom of its own)
+    const n = atoms.filter((_, i) => i === 0 || !atoms[i - 1].endsWith('-')).length;
+    return [
+      '', '  test', '', '  0  0  0     0  0            999 V3000',
+      'M  V30   BEGIN CTAB', `M  V30   COUNTS ${n} ${n - 1} ${extra.length ? 1 : 0} 0 0`,
+      'M  V30   BEGIN ATOM', ...atoms, 'M  V30   END ATOM',
+      'M  V30   BEGIN BOND', ...Array.from({ length: n - 1 }, (_, i) => `M  V30   ${i + 1} 1 ${i + 1} ${i + 2}`), 'M  V30   END BOND',
+      ...extra, 'M  V30   END CTAB', 'M  END',
+    ].join('\n');
+  };
+
+  it('re-reads Find Structure in Files index entries written before query counts were kept', () => {
+    const before = JSON.stringify({ version: 2, files: { '/Example Lab/q.mol': { size: 10, modified: 1, read: 1, structures: [] } } });
+    expect(Object.keys(parseIndex(before).files)).toEqual([]);
+    const ix = emptyIndex();
+    ix.files['/Example Lab/q.mol'] = { size: 10, modified: 1, read: 1, structures: [], query: { queryAtoms: 1 } };
+    expect(parseIndex(indexText(ix)).files['/Example Lab/q.mol'].query).toEqual({ queryAtoms: 1 });
+  });
+
+  it('does not give a ChemDraw table cell\'s page id, borders or color to another cell after a row is inserted', () => {
+    const page = (id: number, x: number, y: number, text: string, border = '') => `<page id="${id}" BoundingBox="${x} ${y} ${x + 50} ${y + 20}" BoundsInParent="${x} ${y} ${x + 50} ${y + 20}">
+      <t id="${id + 1}" p="${x + 4} ${y + 14}"><s font="3" size="10">${text}</s></t>
+      <border id="${id + 2}" Side="left" LineWidth="1"${border}/><border id="${id + 3}" Side="top" LineWidth="1"/><border id="${id + 4}" Side="bottom" LineWidth="1"/><border id="${id + 5}" Side="right" LineWidth="1"/>
+    </page>`;
+    const xml = `<?xml version="1.0"?><CDXML><colortable><color r="1" g="0" b="0"/></colortable><page id="1">
+      <table id="10" BoundingBox="0 0 100 40">${page(100, 0, 0, 'A')}${page(110, 50, 0, 'B')}${page(120, 0, 20, 'C')}${page(130, 50, 20, 'D', ' color="2"')}</table>
+    </page></CDXML>`;
+    const { doc } = readCdxml(xml);
+    const tbl = [...doc.shapes.values()].find((s) => s.kind === 'table')!;
+    doc.edit('Insert Row Above', () => {
+      const rows = tbl.table!.rows.map((r) => r.map((c) => ({ ...c, runs: c.runs.map((x) => ({ ...x })) })));
+      rows.unshift(rows[0].map((c, k) => ({ ...c, runs: [{ text: `N${k + 1}` }] })));
+      doc.updateShape(tbl.id, { table: { ...tbl.table!, rows } });
+    });
+    const saved = new DOMParser().parseFromString(writeCdxml(doc), 'text/xml');
+    const cellWith = (text: string) => [...saved.getElementsByTagName('page')].find((p) => p.parentElement?.nodeName === 'table' && p.textContent?.includes(text))!;
+    const b = cellWith('B');
+    expect(b).toBeDefined();
+    expect(b.getAttribute('id')).not.toBe('130');
+    expect([...b.getElementsByTagName('border')].some((e) => e.getAttribute('color') === '2')).toBe(false);
+  });
+
+  it('reads Marvin NOT lists as Marvin writes them (L!N!O:), 0 as no query properties, and empty list entries', () => {
+    // The NOT-list form "L!N!O:" and the list form "L,N,O:" (the character after L separates the
+    // elements: "!" for a NOT list) are as EPAM Indigo writes and reads mrvQueryProps
+    // (core/indigo-core/molecule/src/cml_saver.cpp and cml_loader.cpp, github.com/epam/Indigo);
+    // "0" is an atom with no query properties in the array form (ChemAxon, Marvin Documents format:
+    // "mrvQueryProps — Query atom properties or zero").
+    const mrv = `<?xml version="1.0"?>
+<cml xmlns="http://www.chemaxon.com"><MDocument><MChemicalStruct><molecule id="m1">
+  <atomArray atomID="a1 a2 a3 a4" elementType="C C L L" mrvQueryProps="0 0 L!N!O: L,,N:" x2="0 1.5 3 4.5" y2="0 0 0 0"/>
+  <bondArray><bond id="b1" atomRefs2="a1 a2" order="1"/><bond id="b2" atomRefs2="a2 a3" order="1"/><bond id="b3" atomRefs2="a3 a4" order="1"/></bondArray>
+</molecule></MChemicalStruct></MDocument></cml>`;
+    const scene = readScene('mrv', mrv)!;
+    expect(scene.mols[0].atoms.map((a) => a.sym)).toEqual(['C', 'C', 'NOT [N,O]', 'N']);
+    expect(scene.queryProps ?? 0).toBe(0);
+    expect(scene.queryNotLists).toBe(1);
+    expect(scene.queryEmptyLists ?? 0).toBe(0);
+    // (the list with an empty entry is still said to be a list read as its one element)
+    expect(scene.queryAtoms).toBe(1);
+  });
+
+  it('says on Add to SI Project and Put on a compound page what its molfile could not hold, as Add to Compound Library does', () => {
+    const src = readFileSync('src/main.ts', 'utf8');
+    const start = src.indexOf('async function addStructureToSi(');
+    const body = src.slice(start, src.indexOf('\n}\n', start));
+    expect(body).toMatch(/molNoteSentences\(/);
+  });
+
+  it('gives Word files written for SI projects (an open document, the SI Word snapshot) a place for their notes', () => {
+    const lines = readFileSync('src/main.ts', 'utf8').split('\n').filter((l) => /writeDocx\(/.test(l) && /\bdocFiles\b/.test(l) && !l.includes('(window as any).__app'));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l).toMatch(/warn/);
+  });
+
+  it('says when a numbered R group with a charge or other property is saved to KET as a label, and reads it back', () => {
+    const d = new Doc();
+    d.edit('r', () => {
+      const c = d.addAtom(0, 0, 6);
+      const r = d.addAtom(L, 0, 6, { label: 'R1', charge: -1 });
+      d.addBond(c.id, r.id);
+    });
+    const w = writeKetFile(d);
+    expect((w.notes ?? []).join(' ')).toMatch(/R group.*saved as a label/);
+    expect(readKet(w.text)!.mols[0].atoms[1]).toMatchObject({ sym: 'R1', charge: -1 });
+    const plain = new Doc();
+    plain.edit('r', () => { const c = plain.addAtom(0, 0, 6), r = plain.addAtom(L, 0, 6, { label: 'R1' }); plain.addBond(c.id, r.id); });
+    expect((writeKetFile(plain).notes ?? []).join(' ')).not.toMatch(/R group/);
+  });
+
+  it('keeps the ChemDraw clamp note when an Excel sheet name has to be put right first', async () => {
+    const d = new Doc();
+    d.edit('far', () => { const a = d.addAtom(40000, 0, 6), b = d.addAtom(40014.4, 0, 6); d.addBond(a.id, b.id); });
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const notes: string[] = [];
+    const wb = new Workbook(['Yields/2024']);
+    wb.build(() => { wb.sheets[0].setStructure(0, 0, d.contents()); });
+    await writeXlsx(wb, {
+      box: () => ({ w: 20, h: 20 }), picture: async () => png, chemdrawObjects: true,
+      chemdraw: (_s, _st, n) => ({ cdx: cdxmlToCdx(writeCdxml(d, { cdx: true }), n), emf: new Uint8Array([1]), w: 20, h: 20 }),
+    }, { notes });
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatch(/32,767/);
+  });
+
+  it('tells kept ChemDraw objects apart by their whole text, worked out once for each', () => {
+    const a = { xml: '<tlcplate id="1"/>', refs: { b: 'a2', a: 'a1' } };
+    const b = { xml: '<tlcplate id="1"/>', refs: { a: 'a1', b: 'a2' } };
+    const c = { xml: '<tlcplate id="2"/>', refs: { a: 'a1', b: 'a2' } };
+    expect(keptKey(a)).toBe(keptKey(b));
+    expect(keptKey(a)).not.toBe(keptKey(c));
+    expect(keptKey(a)).toContain('<tlcplate id="1"/>');
+    // (cached: the same object gives the same string, not a new one)
+    expect(keptKey(a)).toBe(keptKey(a));
+  });
+
+  it('still writes out the 1½ bonds of an η⁵ ring when no ring atom can start them alternating', () => {
+    // A five-membered ring of 1½ bonds on iron with an exocyclic C=CH2 on one ring carbon (the
+    // fulvene skeleton, textbook): that carbon can't take the anion, and every other start puts a
+    // double bond on it, so the bonds are written from the first carbon that can, as before.
+    const d = new Doc();
+    d.edit('ful', () => {
+      const fe = d.addAtom(0, 40, 26).id;
+      const ring: number[] = [];
+      for (let i = 0; i < 5; i++) { const t = (-90 + i * 72) * Math.PI / 180; ring.push(d.addAtom(Math.cos(t) * L * 0.85, Math.sin(t) * L * 0.85).id); }
+      for (let i = 0; i < 5; i++) d.addBond(ring[i], ring[(i + 1) % 5], 1.5, 'solid', { circle: true });
+      const ch2 = d.addAtom(0, -L * 1.85, 6).id;
+      d.addBond(ring[0], ch2, 2);
+      bondHapto(d, fe, ring);
+    });
+    const back = readMolfile(toMolfile(d, d.atoms.keys()).molblock)!;
+    expect(back.bonds.some((b) => b.order === 1.5)).toBe(false);
+  });
+
+  it('says only what the structures added to the Compound Library could not hold', async () => {
+    const MOL = 'x\n  test\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 C   0  0\nM  END\n';
+    let data: LibraryData = addStructures(emptyLibrary(), [{ molfile: MOL, smiles: 'C', formula: 'CH4', mw: 16.04, label: '1' } as StructureIn], '', 1).lib;
+    const lib = { load: async () => {}, get now() { return data; }, onChange: () => () => {}, change: (f: (l: LibraryData) => LibraryData) => { data = f(data); }, problem: '' } as unknown as Library;
+    const flash = vi.fn();
+    const host = {
+      flash, selected: vi.fn(), numbered: vi.fn(), fromText: vi.fn(), fromMolfiles: vi.fn(), insert: vi.fn(() => ''), insertsInto: () => 'the drawing',
+      picture: vi.fn(() => null), contains: vi.fn(), openFile: vi.fn(), pickSdf: vi.fn(), saveSdf: vi.fn(), fileName: () => '', location: vi.fn(async () => {}),
+    } as unknown as CompoundLibraryHost;
+    document.body.innerHTML = '';
+    (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} };
+    Element.prototype.scrollIntoView ??= function () {};
+    const dlg = HTMLDialogElement.prototype as unknown as Record<string, unknown>;
+    dlg.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    dlg.show ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+    dlg.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
+    const w = new CompoundLibraryWindow(lib, host);
+    await w.open([]);
+    // Dirhenium's quadruple bond (Inorg. Chem. 1965, 4, 334): methane is in the library already, so its note isn't said
+    const d = new Doc();
+    d.edit('re2', () => { const a = d.addAtom(0, 0, 75), b = d.addAtom(L, 0, 75); d.addBond(a.id, b.id, 4); });
+    const ms: MolNoteSource[] = [];
+    molfileToKeep(d, [...d.atoms.keys()], [], undefined, ms);
+    flash.mockClear();
+    (w as unknown as { keep(l: StructureIn[], from: string): unknown }).keep([
+      { molfile: MOL, smiles: 'C', formula: 'CH4', mw: 16.04, molSource: ms[0] },
+      { molfile: MOL, smiles: 'CC', formula: 'C2H6', mw: 30.07 },
+    ], '');
+    expect(flash).toHaveBeenCalledTimes(1);
+    expect(flash.mock.calls[0][0]).not.toMatch(/Quadruple/);
+  });
+
+  it('reads a V3000 value wrapped onto an indented continuation line (CHG=- then "M  V30   1")', () => {
+    const mol = indented(['M  V30   1 C 0 0 0 0', 'M  V30   2 C 1 0 0 0', 'M  V30   3 O 2 0 0 0 CHG=-', 'M  V30   1']);
+    expect(readMolfile(mol)?.atoms[2]).toMatchObject({ sym: 'O', charge: 1 });
+    const rxn = ['$RXN V3000', '', '  test', '', 'M  V30   COUNTS 1 0', 'M  V30   BEGIN REACTANT',
+      ...mol.split('\n').slice(4, -1), 'M  V30   END REACTANT', 'M  END'].join('\n');
+    expect(readMolfile(parseRxn(rxn)!.reactants[0])?.atoms[2]).toMatchObject({ sym: 'O', charge: 1 });
+    expect(readRxnFile(rxn)?.mols[0].atoms[2]).toMatchObject({ sym: 'O', charge: 1 });
+    // (parseRxn writes every line of the molfile it gives with one space after "M  V30", as before)
+    expect(parseRxn(rxn)!.reactants[0].split('\n').filter((l) => l.startsWith('M  V30')).every((l) => /^M {2}V30 \S/.test(l))).toBe(true);
+  });
+
+  it('reads V3000 molfiles with extra spaces after "M  V30" in the stereo, 3-D and atom-count readers', async () => {
+    const mol = indented(['M  V30   1 C 0 0 0 0', 'M  V30   2 C 1 0 0 0', 'M  V30   3 O 2 0 0 0']);
+    expect(readCtab(mol)?.atoms.map((a) => a.sym)).toEqual(['C', 'C', 'O']);
+    expect(molfileAtomCount(mol)).toBe(3);
+    expect(absoluteMolfile(mol)).toMatch(/COUNTS 3 2 0 0 1/);
+    const mol3d = indented(['M  V30   1 C 0 0 0 0', 'M  V30   2 C 1 0 1 0', 'M  V30   3 O 2 0 0 0'],
+      ['M  V30   BEGIN SGROUP', 'M  V30   1 SUP 0 ATOMS=(1 3) LABEL=OH', 'M  V30   END SGROUP']);
+    let called = false;
+    const got = await flatten3D(mol3d, { flatten3D: async (m) => { called = true; return m; } });
+    expect(called).toBe(false);
+    expect(got.failed).toBe(true);
+  });
+
+  it('tells Chem4Word dashed, hydrogen and ionic bonds from plain ones when keeping names', () => {
+    // Water dimer O–H···O hydrogen bond and Na+ Cl− ionic contact (textbook); a dashed C–C bond
+    const file = (display: string, a: string, b: string) => `<?xml version="1.0" encoding="utf-8"?>
+<cml:cml xmlns:cml="http://www.xml-cml.org/schema" xmlns:c4w="http://www.chem4word.com/cml">
+  <c4w:customXmlPartGuid>g1</c4w:customXmlPartGuid>
+  <cml:molecule id="m1">
+    <cml:name>kept name</cml:name>
+    <cml:atomArray><cml:atom id="a1" elementType="${a}" x2="0" y2="0"/><cml:atom id="a2" elementType="${b}" x2="20" y2="0"/></cml:atomArray>
+    <cml:bondArray><cml:bond id="b1" atomRefs2="a1 a2" order="S" c4w:display="${display}"/></cml:bondArray>
+  </cml:molecule>
+</cml:cml>`;
+    for (const [display, a, b] of [['dash', 'C', 'C'], ['hydrogen', 'O', 'H'], ['ionic', 'Na', 'Cl']] as const) {
+      const orig = file(display, a, b);
+      const same = readCml(orig)!;
+      expect(same.bonds[0].display).toBe(display);
+      expect(writeCml(same, 'g1', orig)).toContain('kept name');
+      const plain = { ...same, bonds: [{ ...same.bonds[0], display: 'solid' as const }] };
+      expect(writeCml(plain, 'g1', orig)).not.toContain('kept name');
+    }
+  });
+
+  it('reads a ChemDraw node\'s own Show Carbon settings by its bonds, as the inherited ones, and keeps Show Carbon on save', () => {
+    // propane: two terminal carbons and one non-terminal (textbook)
+    const chain = (n2: string) => `<?xml version="1.0"?><CDXML><page id="1"><fragment id="2">
+      <n id="3" p="0 0"/><n id="4" p="14 0"${n2}/><n id="5" p="28 0"/>
+      <b id="6" B="3" E="4"/><b id="7" B="4" E="5"/>
+    </fragment></page></CDXML>`;
+    const flags = (xml: string) => [...readCdxml(xml).doc.atoms.values()].map((a) => !!a.showCarbon);
+    expect(flags(chain(' ShowTerminalCarbonLabels="yes"'))).toEqual([false, false, false]);
+    expect(flags(chain(' ShowNonTerminalCarbonLabels="yes"'))).toEqual([false, true, false]);
+    // (a file Chemweave wrote before it wrote both settings: the node's own setting was its Show Carbon)
+    expect(flags(chain(' ShowTerminalCarbonLabels="yes"').replace('<CDXML>', '<CDXML CreationProgram="Chemweave">'))).toEqual([false, true, false]);
+    // Show Carbon on the middle carbon is saved so it is read again (and shown by ChemDraw)
+    const { doc } = readCdxml(chain(''));
+    const mid = [...doc.atoms.values()][1];
+    doc.edit('Show Carbon', () => doc.updateAtom(mid.id, { showCarbon: true }));
+    expect(flags(writeCdxml(doc))).toEqual([false, true, false]);
+    const end = [...doc.atoms.values()][0];
+    doc.edit('Show Carbon', () => doc.updateAtom(end.id, { showCarbon: true }));
+    expect(flags(writeCdxml(doc))).toEqual([true, true, false]);
+    // Show Carbon turned off on a carbon the document shows stays off when the file is opened again
+    const inherited = readCdxml(chain('').replace('<CDXML>', '<CDXML ShowTerminalCarbonLabels="yes">')).doc;
+    const first = [...inherited.atoms.values()][0];
+    expect(first.showCarbon).toBe(true);
+    inherited.edit('Hide Carbon', () => inherited.updateAtom(first.id, { showCarbon: false }));
+    expect(flags(writeCdxml(inherited))).toEqual([false, false, true]);
   });
 });

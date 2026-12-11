@@ -104,9 +104,11 @@ export function newCompound(s: StructureIn, taken: Iterable<string>, now = Date.
  * Add structures to the library: one already there (the same structure) is left as it is, but
  * takes the number or name given when it had none. Gives what was added and what was there.
  */
-export function addStructures(lib: LibraryData, list: StructureIn[], from: string, now = Date.now()): { lib: LibraryData; added: LibCompound[]; known: LibCompound[] } {
+export function addStructures(lib: LibraryData, list: StructureIn[], from: string, now = Date.now()): { lib: LibraryData; added: LibCompound[]; known: LibCompound[]; addedFrom: StructureIn[] } {
   const compounds = lib.compounds.slice();
   const added: LibCompound[] = [], known: LibCompound[] = [];
+  // (the structures given that were added, in the same order: what their molfiles couldn't hold is said, not the others')
+  const addedFrom: StructureIn[] = [];
   let filled = false;
   // (looked up by SMILES and id once for the whole list: an SD file of thousands of records is not
   // read once for each record; the first compound with a SMILES, as compoundBySmiles finds it)
@@ -130,8 +132,9 @@ export function addStructures(lib: LibraryData, list: StructureIn[], from: strin
     at.set(s.smiles, compounds.length);
     compounds.push(c);
     added.push(c);
+    addedFrom.push(s);
   }
-  return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known };
+  return { lib: added.length || filled ? { ...lib, compounds } : lib, added, known, addedFrom };
 }
 
 /** One SD file record for a compound: its structure, with its number, names and notes as data items. */
@@ -472,7 +475,7 @@ export class CompoundLibraryWindow {
     this.reveal(this.selected);
     this.fill();
     const had = r.known.map((c) => c.label || c.name || c.formula).filter(Boolean);
-    const allNotes = [...molNoteSentences(list.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...notes];
+    const allNotes = [...molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false }), ...notes];
     this.host.flash([r.added.length
       ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library.${r.known.length ? ` ${r.known.length} ${r.known.length === 1 ? 'was' : 'were'} there already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.` : ''} Edit… gives ${r.added.length === 1 ? 'it' : 'each'} a name and notes.`
       : `${r.known.length === 1 ? 'This compound is' : 'These compounds are'} in your library already${had.length ? ` (${had.slice(0, 4).join(', ')})` : ''}.`, ...allNotes].join(' '), allNotes.length ? 12000 : 7000);

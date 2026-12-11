@@ -880,7 +880,9 @@ export async function writeXlsx(book: Workbook, deps: XlsxPictures, opts: { macr
     if (sheetNameProblem(n, others.slice(0, i))) fixes.push([i, (names[i] = fixSheetName(n, others))]);
   });
   if (!fixes.length) return writeBook(book, deps, opts);
-  const copy = (await readXlsx(await writeBook(book, deps, { ...opts, notes: undefined }))).book;
+  // (the notes are said from this first pass: the copy keeps the ChemDraw objects it wrote, so the
+  // second doesn't write them again; each note is said once)
+  const copy = (await readXlsx(await writeBook(book, deps, opts))).book;
   copy.build(() => { for (const [i, name] of fixes) copy.sheets[i].rename(name); });
   return writeBook(copy, deps, opts);
 }

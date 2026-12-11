@@ -177,8 +177,10 @@ export function groupsAsInMolblock(cx: string, withCoords: string, molblock: str
   if (!c) return null;
   const at = c[1].split(';').map((t) => t.split(',').map((v) => parseFloat(v) || 0));
   // the molfile's V3000 atoms and its and/or collections (a line ending in "-" goes on to the next)
-  const v30 = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 ')).map((l) => l.slice(7))
-    .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + l; else out.push(l); return out; }, [])
+  const v30Raw = molblock.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.startsWith('M  V30 '));
+  const indent = v30Indent(v30Raw);
+  const v30 = v30Raw
+    .reduce<string[]>((out, l) => { if (out.length && out[out.length - 1].endsWith('-')) out[out.length - 1] = out[out.length - 1].slice(0, -1) + v30Continued(l, indent); else out.push(l.slice(7)); return out; }, [])
     .map((l) => l.trim());
   const xy: [number, number][] = [];
   const name = new Map<number, string>();
@@ -309,6 +311,28 @@ export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
 
 /** A V3000 line's text after "M  V30" (any spaces after it allowed), or null for a line that isn't one. */
 export const v30Line = (l: string): string | null => (l.startsWith('M  V30 ') ? l.slice(7).trimStart() : null);
+/**
+ * The spaces every line of a V3000 block has after "M  V30 " (0 for one written as BIOVIA CTfile
+ * Formats gives it; a writer that indents gives every line more), its continuation lines not counted.
+ */
+export function v30Indent(lines: readonly string[]): number {
+  let least = Infinity, cont = false;
+  for (const l of lines) {
+    if (!l.startsWith('M  V30 ')) { cont = false; continue; }
+    if (!cont) least = Math.min(least, l.length - 7 - l.slice(7).trimStart().length);
+    cont = l.endsWith('-');
+  }
+  return Number.isFinite(least) ? least : 0;
+}
+/**
+ * A continuation line's text after "M  V30 ", without the block's indent (v30Indent): a value
+ * wrapped there (CHG=- then "M  V30   1") joins up whole, while a space the wrap left at its start
+ * (past the indent) is kept.
+ */
+export const v30Continued = (l: string, indent: number): string => {
+  const t = l.slice(7);
+  return indent && t.startsWith(' '.repeat(indent)) ? t.slice(indent) : t;
+};
 /** A V3000 keyword line's words, one space apart ("BEGIN REACTANT"). */
 export const v30Words = (l: string): string | null => v30Line(l)?.trim().split(/\s+/).join(' ') ?? null;
 
@@ -336,10 +360,14 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
       let j = i;
       while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;
       if (j >= lines.length) return null;
-      // (each line as "M  V30 " and its text, preserving leading spaces on continuation lines after "-")
-      const ctab = lines.slice(i, j + 1).map((l, k, arr) => {
+      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more
+      // spaces; a continuation line after "-" without only the block's indent, so a space the wrap
+      // left at its start is kept)
+      const block = lines.slice(i, j + 1);
+      const indent = v30Indent(block);
+      const ctab = block.map((l, k, arr) => {
         const prev = k > 0 ? arr[k - 1] : '';
-        if (prev.startsWith('M  V30 ') && prev.endsWith('-')) return l;
+        if (l.startsWith('M  V30 ') && prev.startsWith('M  V30 ') && prev.endsWith('-')) return 'M  V30 ' + v30Continued(l, indent);
         const t = v30Line(l);
         return t === null ? l : 'M  V30 ' + t;
       });

@@ -6020,6 +6020,22 @@ const sheetFiles: SheetFileDeps = {
 /** Pictures of a document's drawings for Word files (300 dots to the inch), as the command line makes them too (src/io/office-options.ts). */
 const docFiles: DocxDeps = docxDepsWith(officePictures('docx'), (t) => paragraphPages.get(t));
 
+/**
+ * A Word file written outside File ▸ Save (an open document taken into an SI project, an SI
+ * project's Word snapshot), with what it couldn't hold as drawn (a ChemDraw object's place past
+ * ±32,767 points) said in a message, as Save says it; with `said`, each note only the first time.
+ */
+async function notedDocx(t: DocText, name: string, said?: Set<string>): Promise<Uint8Array> {
+  const notes: string[] = [];
+  const bytes = await (await import('./io/docx-write')).writeDocx(t, { ...docFiles, warn: (n) => { if (!notes.includes(n)) notes.push(n); } }, name);
+  const fresh = said ? notes.filter((n) => !said.has(n)) : notes;
+  for (const n of fresh) said?.add(n);
+  if (fresh.length) flash(`${name}: ${fresh.join(' ')}`, 9000);
+  return bytes;
+}
+/** Notes the SI Word snapshots have said already (notedDocx). */
+const siSnapshotNotes = new Set<string>();
+
 /** How structures are saved in Word and PowerPoint files (Settings ▸ General): pictures, or ChemDraw objects. */
 let officeStructures: Settings['officeStructures'] = { docx: 'pictures', pptx: 'pictures', xlsx: 'pictures' };
 /** Exported pictures and PDFs of a drawing keep the drawing inside (Settings ▸ General, and Export Picture). */
@@ -8694,7 +8710,7 @@ async function addToCompoundLibrary(): Promise<void> {
   const r = res as ReturnType<typeof addStructures> | null;
   if (!r) return;
   const names = [...r.added, ...r.known].map((c) => c.label || c.name || c.formula).filter(Boolean).slice(0, 4).join(', ');
-  const molNotes = molNoteSentences(got.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
+  const molNotes = molNoteSentences(r.addedFrom.flatMap((g) => (g.molSource ? [g.molSource] : [])), { v3000: false });
   const extra = molNotes.length ? ` ${molNotes.join(' ')}` : '';
   flash((r.added.length ? `Added ${r.added.length} compound${r.added.length === 1 ? '' : 's'} to your library${names ? ` (${names})` : ''}.` : `Already in your library${names ? ` (${names})` : ''}.`) + extra, molNotes.length ? 9000 : 5000,
     { label: 'Show', run: () => void openCompoundLibrary([...r.added, ...r.known].map((c) => c.id)) });
@@ -11429,7 +11445,7 @@ function loadSiMode(): Promise<SiMode> {
       siFacts: (mols) => chem.siFacts(siEngineMols(mols)),
       sizeOf: (c) => figures.size(c, siStyleNow()),
       siStyle: () => siStyleNow(),
-      openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: async () => (await import('./io/docx-write')).writeDocx(t.document!.t, docFiles, t.name) })),
+      openDocuments: () => ws.tabs.filter((t) => t.mode === 'document' && t.document && !t.windowOf).map((t) => ({ name: t.name, bytes: () => notedDocx(t.document!.t, t.name) })),
       saveSnapshotDocx: async (p) => { if (siWebStates.has(p)) flash(SI_WEB_NO_SNAPSHOT, 8000); else await (await siSnapshotKeeper()).saveNow(p); },
       openCompiled: async (doc, name, pdf, watch) => {
         ws.showDocument({ ...doc, drawingStyle: { ...siStyleNow() } }, name.replace(/[\\/:*?"<>|]/g, '-'));
@@ -11481,7 +11497,8 @@ async function siSnapshotKeeper(): Promise<SnapshotKeeperT> {
       editPicture: (name, b, e) => import('./ui/si-crop').then((m) => m.editedPicture(name, b, e)),
       cellWidths: (d, t) => import('./document/fit-columns').then((m) => m.measuredCellWidths(d, t)),
     }),
-    docx: async (doc, p) => (await import('./io/docx-write')).writeDocx({ ...doc, drawingStyle: { ...siStyleOf(p) } }, docFiles, `${p.title} SI`),
+    // (what a snapshot's ChemDraw objects couldn't hold is said once, not again at each snapshot)
+    docx: (doc, p) => notedDocx({ ...doc, drawingStyle: { ...siStyleOf(p) } }, `${p.title} SI`, siSnapshotNotes),
     // (a timer's snapshot leaves what is being typed alone: it is in the next one)
     saved: (p, all) => (!siMode ? Promise.resolve() : all ? siMode.saved(p) : siMode.pendingOf(p)),
     flash,
@@ -11529,16 +11546,22 @@ async function addStructureToSi(tab: Tab, sectionId: string, replace?: string, n
     if (got.length !== 1) { flash('Select one structure to put on an existing compound page.', 6000); return; }
     const sure = await askChoice('Replace Structure', `Put this structure on ${number}’s page in “${title}”? The structure there now is replaced.`, [{ value: 'yes', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
     if (sure !== 'yes') return;
-    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile)) flash(`Put on ${number} in “${title}”.`, 6000, open(replace));
+    if (await mode.replaceFromCanvas(tab, replace, got[0].molfile)) {
+      const notes = molNoteSentences(got[0].molSource ? [got[0].molSource] : [], { v3000: false });
+      flash([`Put on ${number} in “${title}”.`, ...notes].join(' '), notes.length ? 9000 : 6000, open(replace));
+    }
   } else {
     const made: { id: string; label: string }[] = [];
-    const addAll = async () => { for (const g of got) { const r = await mode.addFromCanvas(tab, sectionId, g.molfile); if (r) made.push(r); } };
+    // (what the molfiles of the structures added couldn't hold, said after what was added, as Add to Compound Library says it)
+    const sources: MolNoteSource[] = [];
+    const addAll = async () => { for (const g of got) { const r = await mode.addFromCanvas(tab, sectionId, g.molfile); if (r) { made.push(r); if (g.molSource) sources.push(g.molSource); } } };
     // every structure added is one step to undo (the steps for each join it: review F330)
     const j = got.length > 1 && tab.si ? journalOf(tab.si.folder) : null;
     await (j ? j.step('Add from Canvas', addAll) : addAll());
     const short = title.length > 40 ? title.slice(0, 38).trimEnd() + '…' : title;
     const ids = made.map((m) => m.label).filter((x) => x !== 'ID?');
-    if (made.length) flash(ids.length === made.length ? `Added to “${short}” as ${ids.join(', ')}.` : `Added to “${short}”: ${made.length === 1 ? 'the new compound needs' : 'the new compounds need'} a row in the section’s ID table for an ID.`, 7000, open(made[0].id));
+    const notes = molNoteSentences(sources, { v3000: false });
+    if (made.length) flash([ids.length === made.length ? `Added to “${short}” as ${ids.join(', ')}.` : `Added to “${short}”: ${made.length === 1 ? 'the new compound needs' : 'the new compounds need'} a row in the section’s ID table for an ID.`, ...notes].join(' '), notes.length ? 10000 : 7000, open(made[0].id));
   }
   scheduleAnalysis(true);
 }

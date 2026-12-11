@@ -583,8 +583,12 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const candidates = [...pool.filter(carbon), ...pool.filter((m) => !carbon(m))];
     let anion: number | undefined;
     let chosenPath: Bond[] | null = null;
+    // (a ring no start can write alternating, one with a C=CH2 out of it, is written as before: from
+    // its first carbon, round, so no 1½ bond is left)
+    let fromFirst = false;
     if (ring15) {
       for (const m of candidates) { const p = ringPath(m); if (p) { anion = m; chosenPath = p; break; } }
+      if (anion === undefined) { anion = c.multi.find((m) => plain(m) && carbon(m) && eligible(m)); fromFirst = anion !== undefined; }
     } else {
       anion = candidates[0];
     }
@@ -605,6 +609,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // a ring's 1½ bonds written out round from the anion: single, double, single… (C5H5⁻), stepping over bonds already written by a fused η⁵ ring
     if (chosenPath) {
       chosenPath.forEach((b, k) => { if (!kekule.has(b.id)) kekule.set(b.id, k % 2 === 1 && k < chosenPath!.length - 1 ? 2 : 1); });
+    } else if (fromFirst) {
+      let cur = anion!, prev = -1;
+      for (let k = 0; k < members.size; k++) {
+        const next = inner(cur).find((b) => (b.a1 === cur ? b.a2 : b.a1) !== prev && !kekule.has(b.id));
+        if (!next) break;
+        kekule.set(next.id, k % 2 === 1 && k < members.size - 1 ? 2 : 1);
+        prev = cur; cur = next.a1 === cur ? next.a2 : next.a1;
+      }
     }
     // an open chain's 1½ bonds: double, single… from the far end
     if (ends.length === 2) {

@@ -488,8 +488,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const pendingLabels: PendingLabel[] = [];
   // bare atoms (no text) whose node states its hydrogens: shown with a label where the valence rule gives another count
   const pendingStatedH: { atom: Atom; nh: number }[] = [];
-  // carbons inheriting ShowTerminalCarbonLabels or ShowNonTerminalCarbonLabels from their fragment, page or document
+  // carbons with ShowTerminalCarbonLabels or ShowNonTerminalCarbonLabels, their own or from their
+  // fragment, page or document: shown by their bonds once all are read (terminal: one bond; non-terminal: two or more)
   const pendingCarbonShow: { atom: Atom; terminal: boolean; nonTerminal: boolean }[] = [];
+  const ownCarbonAnyBonds = ['Chemweave', 'Chem Illustrator'].includes(root.getAttribute('CreationProgram') ?? '');
   const inheritedYes = (el: Element, attr: string): boolean => {
     for (let p: Element | null = cellOrig.get(el) ?? el; p; p = p.parentElement) {
       const v = p.getAttribute(attr);
@@ -645,12 +647,14 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       }
       const lookA = highlightStyleFromTag(kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === HIGHLIGHT_LOOK_TAG)?.getAttribute('Value'));
       if (lookA && extra.highlight) extra.hl = lookA;
-      if (n.getAttribute('ShowTerminalCarbonLabels') === 'yes' || n.getAttribute('ShowNonTerminalCarbonLabels') === 'yes') extra.showCarbon = true;
       const atomNumber = n.getAttribute('AtomNumber');
       if (atomNumber) extra.atomNumber = atomNumber;
       if (n.getAttribute('ShowAtomNumber') === 'yes') extra.showNumber = true;
       const atom = doc.addAtom(x, y, z, extra);
-      if (!extra.showCarbon && z === 6) {
+      // (a file this program wrote before it wrote both settings gave Show Carbon as the node's own
+      // ShowTerminalCarbonLabels, whatever its bonds: still read so)
+      if (z === 6 && ownCarbonAnyBonds && (n.getAttribute('ShowTerminalCarbonLabels') === 'yes' || n.getAttribute('ShowNonTerminalCarbonLabels') === 'yes')) atom.showCarbon = true;
+      else if (z === 6) {
         const terminal = inheritedYes(n, 'ShowTerminalCarbonLabels');
         const nonTerminal = inheritedYes(n, 'ShowNonTerminalCarbonLabels');
         if (terminal || nonTerminal) pendingCarbonShow.push({ atom, terminal, nonTerminal });

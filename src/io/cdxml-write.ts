@@ -463,6 +463,21 @@ class CdxmlWriter {
     else e.setAttribute(name, String(v));
   }
 
+  /** Whether a setting is "yes" for a node from what holds it (its fragment, page, document; the page and document for a node not yet placed). */
+  private onAbove(n: Element, name: string): boolean {
+    let p = n.parentElement;
+    for (; p; p = p.parentElement) {
+      const v = p.getAttribute(name);
+      if (v === 'yes' || v === 'no') return v === 'yes';
+      if (p === this.root) return false;
+    }
+    for (const e of [this.page, this.root]) {
+      const v = e?.getAttribute(name);
+      if (v === 'yes' || v === 'no') return v === 'yes';
+    }
+    return false;
+  }
+
   /** Index in the file's colour list (0 black, 1 white, then the colour table). */
   private colorIndex(hex: string, forceTable = false): number {
     const h = hex.toLowerCase();
@@ -1116,9 +1131,11 @@ class CdxmlWriter {
     // the gap round its label, where the structure has its own (ChemDraw's MarginWidth on the atom)
     this.set(n, 'MarginWidth', a.marginWidth !== undefined ? f2(a.marginWidth) : null);
     this.set(n, 'IgnoreWarnings', a.ignoreWarnings ? 'yes' : null);
-    this.set(n, 'ShowTerminalCarbonLabels', a.showCarbon && !labelled ? 'yes' : null);
-    // (the file's other carbon-label setting goes when Show Carbon is off: reading takes either as on)
-    if (!(a.showCarbon && !labelled)) n.removeAttribute('ShowNonTerminalCarbonLabels');
+    // Show Carbon as both of ChemDraw's carbon-label settings, so the label shows whether the carbon
+    // ends a chain or not (each counts only for its kind of carbon, in ChemDraw and when read here);
+    // off, both go, or are "no" where the fragment, page or document turns them on
+    const show = !!a.showCarbon && !labelled;
+    for (const k of ['ShowTerminalCarbonLabels', 'ShowNonTerminalCarbonLabels']) this.set(n, k, show ? 'yes' : !labelled && a.z === 6 && this.onAbove(n, k) ? 'no' : null);
     this.set(n, 'Radical', a.radical ? a.radical[0].toUpperCase() + a.radical.slice(1) : null);
     // a ring-fusion H drawn as a filled (toward the viewer) or hashed (away) dot
     this.set(n, 'HDot', a.hDot === 'dot' ? 'yes' : null);
@@ -2494,9 +2511,11 @@ class CdxmlWriter {
     // any order)
     // (both in grid order; where either can't be, both as listed, as before: never one of each)
     const la = kids(a).filter((k) => k.nodeName === 'page'), lb = kids(b).filter((k) => k.nodeName === 'page');
+    // (by place only while the grid has the same rows and columns: after a row or column is put in or
+    // taken out, a place holds another cell, so nothing is matched, as when the cell count changed)
     const ga = pagesByGridPlace(la), gb = ga && pagesByGridPlace(lb);
     const pairs: [Element, Element][] = ga && gb
-      ? [...gb].flatMap(([place, page]) => { const old = ga.get(place); return old ? [[old, page] as [Element, Element]] : []; })
+      ? ga.rows === gb.rows && ga.cols === gb.cols ? [...gb.places].flatMap(([place, page]) => { const old = ga.places.get(place); return old ? [[old, page] as [Element, Element]] : []; }) : []
       : la.length === lb.length ? la.map((old, i) => [old, lb[i]]) : [];
     for (const [old, page] of pairs) {
       const keepId = (to: Element, from: Element | undefined) => { const id = from?.getAttribute('id'); if (id) to.setAttribute('id', id); };
@@ -3687,11 +3706,11 @@ export function renameOwnTagValue(name: string, value: string, renamed: Readonly
 }
 
 /**
- * A ChemDraw table's cell pages in the order of their places, row by row, as gridOf puts them when
- * the table is read (each cell's box read as the reader reads it, cellPageBox); null when a cell
- * has no box, two share a place or they don't make a grid.
+ * A ChemDraw table's cell pages by their places ("row,column"), as gridOf puts them when the table
+ * is read (each cell's box read as the reader reads it, cellPageBox), with the grid's row and column
+ * counts; null when a cell has no box, two share a place or they don't make a grid.
  */
-function pagesByGridPlace(pages: Element[]): Map<string, Element> | null {
+function pagesByGridPlace(pages: Element[]): { places: Map<string, Element>; rows: number; cols: number } | null {
   const of = new Map<ReadCell, Element>();
   for (const p of pages) {
     const bb = cellPageBox(p);
@@ -3706,7 +3725,7 @@ function pagesByGridPlace(pages: Element[]): Map<string, Element> | null {
     const p = of.get(c);
     if (p) out.set(`${r},${k}`, p);
   }));
-  return out.size === pages.length ? out : null;
+  return out.size === pages.length ? { places: out, rows: grid.rows.length, cols: grid.cols.length } : null;
 }
 
 function nums(v: string | null): number[] {

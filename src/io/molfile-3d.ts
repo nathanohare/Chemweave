@@ -68,7 +68,7 @@ export function hasDataFields(fields: string): boolean {
 export function molfileAtomCount(mol: string): number {
   const lines = mol.replace(/\r\n?/g, '\n').split('\n');
   if (/V3000/.test(lines[3] ?? '')) {
-    const m = /^M {2}V30 COUNTS (\d+)/m.exec(mol);
+    const m = /^M {2}V30 +COUNTS +(\d+)/m.exec(mol);
     return m ? Number(m[1]) : 0;
   }
   return v2000Counts(lines[3] ?? '')?.atoms ?? 0;
@@ -92,7 +92,7 @@ export async function flatten3D(molblock: string, engine: FlattenEngine, keepHs 
   const head = end < 0 ? molblock : molblock.slice(0, end);
   const tail = end < 0 ? '' : molblock.slice(end);
   // (superatoms, data and polymer brackets; R groups, attachment points, atom lists)
-  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
+  if (/^M {2}(STY|RGP|APO|ALS)|^M {2}V30 +BEGIN (SGROUP|RGROUP)|^M {2}V30 .*(RGROUPS=|ATTCHPT=|\[)/m.test(head)) return { molblock, flattened: false, failed: true };
   try {
     const flat = await engine.flatten3D(head, keepHs);
     return flat ? { molblock: tail ? flat.replace(/\s*$/, '\n') + tail : flat, flattened: true, failed: false } : { molblock, flattened: false, failed: true };
