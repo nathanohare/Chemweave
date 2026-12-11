@@ -2872,6 +2872,11 @@ export class SheetView {
     inp.style.height = `${inp.scrollHeight}px`;
   }
 
+  /** Typing a data validation alert holds out of the cell while it asks (not put in yet). */
+  get typingHeld(): boolean {
+    return this.alerting && !!this.editing;
+  }
+
   /**
    * Put what was typed into the cell. False when nothing was being typed. Typing that breaks the
    * cell's data validation rule stays in the cell while its alert asks what to do (`force` puts
