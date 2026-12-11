@@ -10,7 +10,7 @@ import { Doc } from '../src/model';
 import {
   alignPoint, clearFocal, focalAtoms, focalKind, focalPoint, focalTarget, parseFocalPrefs, setFocal, setFocalDefault, tidyFocal, DEFAULT_FOCAL_PREFS,
 } from '../src/chem/focal';
-import { units, alignOffsets, distributeOffsets, POINTS, type Selection } from '../src/editor/arrange';
+import { units, alignOffsets, distributeOffsets, joinGroups, POINTS, type Selection } from '../src/editor/arrange';
 import { writeCdxml } from '../src/io/cdxml-write';
 import { readCdxml } from '../src/io/cdxml';
 import { plainMeasure } from '../src/chem/reaction';
@@ -78,11 +78,16 @@ describe('focal point marks', () => {
 
   it('settings from a file: anything odd keeps its default', () => {
     expect(parseFocalPrefs(undefined)).toEqual(DEFAULT_FOCAL_PREFS);
-    expect(parseFocalPrefs({ look: 'mass', dflt: 'ring', distribute: 'focal', tipShown: true })).toEqual({ look: 'mass', dflt: 'ring', distribute: 'focal', tipShown: true });
+    expect(parseFocalPrefs({ look: 'mass', dflt: 'ring', distribute: 'focal', tipShown: true })).toEqual({ look: 'mass', dflt: 'ring', distribute: 'focal', align: 'auto', tipShown: true });
     // Distribute is automatic by default; an older settings file's 'gaps' was only the old default, so it reads as automatic
     expect(parseFocalPrefs({}).distribute).toBe('auto');
     expect(parseFocalPrefs({ distribute: 'gaps' }).distribute).toBe('auto');
     expect(parseFocalPrefs({ distribute: 'gaps-only' }).distribute).toBe('gaps-only');
+    // Align Center and Middle: an older file has no choice, which reads as Automatic (how they always worked)
+    expect(parseFocalPrefs({}).align).toBe('auto');
+    expect(parseFocalPrefs({ align: 'box' }).align).toBe('box');
+    expect(parseFocalPrefs({ align: 'focal' }).align).toBe('focal');
+    expect(parseFocalPrefs({ align: 'odd' }).align).toBe('auto');
     expect(parseFocalPrefs({ look: 'star', dflt: 7 }).look).toBe('target');
   });
 });
@@ -167,12 +172,97 @@ describe('lining up on focal points', () => {
     expect(off.filter((_o, i) => i !== iBox)).toEqual(distributeOffsets(inner, 'h', 'focal'));
   });
 
+  it('Distribute on automatic spaces a framed structure by its marked focal point, not by its frame', () => {
+    const doc = new Doc();
+    const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 50, 10, 4), arene(doc, 140, -6, 2)]);
+    // a fitted frame round the middle structure, much wider on the right than the structure, so the
+    // frame's middle is well away from the marked atom
+    const frame = doc.edit('frame', () => doc.addShape({ kind: 'rect', x1: 30, y1: -20, x2: 110, y2: 60, frame: { atoms: [parts[1].ring[0]], captions: [], arrows: [], shapes: [], padX: 4, padY: 4, fit: true } }).id);
+    doc.edit('focal', () => setFocal(doc, [parts[1].chain[0]]));
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()), shapes: new Set([frame]) }), POINTS);
+    const iFrame = us.findIndex((u) => u.shapes.includes(frame));
+    const marked = doc.atoms.get(parts[1].chain[0])!;
+    expect(us[iFrame].own).toBe(true);
+    expect(us[iFrame].focus!.x).toBeCloseTo(marked.x, 6);
+    const auto = distributeOffsets(us, 'h', 'auto');
+    // the marked atom sits halfway between the outer two structures' box middles
+    const mid = (i: number) => (us[i].box.x1 + us[i].box.x2) / 2;
+    const ends = [0, 1, 2].filter((i) => i !== iFrame);
+    expect(marked.x + auto[iFrame].x).toBeCloseTo((mid(ends[0]) + mid(ends[1])) / 2, 6);
+  });
+
+  it('Distribute on automatic spaces a wide structure reaching past the others like any other', () => {
+    const doc = new Doc();
+    // a long chain reaching furthest out both ways, above two small rings and a third with a mark
+    const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 60, 10, 4), arene(doc, 140, -6, 2)]);
+    const chain = doc.edit('chain', () => {
+      const ids: number[] = [];
+      for (let k = 0; k <= 14; k++) ids.push(doc.addAtom(-30 + k * 14, -80 + (k % 2) * 7).id);
+      for (let k = 0; k < 14; k++) doc.addBond(ids[k], ids[k + 1]);
+      return ids;
+    });
+    doc.edit('focal', () => setFocal(doc, [parts[1].chain[0]]));
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
+    expect(us.length).toBe(4);
+    const auto = distributeOffsets(us, 'h', 'auto');
+    expect(auto).toEqual(distributeOffsets(us, 'h', 'focal'));
+    // something moves (not a silent no-op)
+    expect(auto.some((o) => Math.abs(o.x) > 1e-6)).toBe(true);
+    expect(us.some((u) => u.atoms.includes(chain[0]))).toBe(true);
+  });
+
+  it('a group with one marked structure is spaced by that mark, not by another member\'s ring', () => {
+    const doc = new Doc();
+    const parts = doc.edit('build', () => [arene(doc, 0, 0, 0), arene(doc, 40, 30, 4)]);
+    doc.edit('group', () => { for (const id of [...parts[0].ring, ...parts[1].ring, ...parts[1].chain]) doc.atoms.get(id)!.grp = 1; });
+    doc.edit('focal', () => setFocal(doc, [parts[1].chain[0]]));
+    setFocalDefault('ring');
+    try {
+      const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
+      // the unmarked structure comes first, with the focal point the Largest ring preference gives it
+      expect(us[0].own).toBeFalsy();
+      const joined = joinGroups(doc, us);
+      expect(joined.length).toBe(1);
+      expect(joined[0].own).toBe(true);
+      const marked = doc.atoms.get(parts[1].chain[0])!;
+      expect(joined[0].focus!.x).toBeCloseTo(marked.x, 6);
+      expect(joined[0].focus!.y).toBeCloseTo(marked.y, 6);
+    } finally { setFocalDefault('box'); }
+  });
+
   it('Distribute on automatic keeps equal gaps for structures with no focal point', () => {
     const doc = new Doc();
     doc.edit('build', () => { arene(doc, 0, 0, 0); arene(doc, 50, 10, 4); arene(doc, 140, -6, 2); });
     const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
     expect(us.some((u) => u.focus)).toBe(false);
     expect(distributeOffsets(us, 'h', 'auto')).toEqual(distributeOffsets(us, 'h', 'gaps'));
+  });
+
+  it('Align Middle by box centers ignores focal points; by focal points it uses them', () => {
+    const { us } = row();
+    // automatic (focal points set): the rings line up
+    const auto = alignOffsets(us, 'vcenter', 'auto');
+    expect(auto).toEqual(alignOffsets(us, 'vcenter'));
+    expect(alignOffsets(us, 'vcenter', 'focal')).toEqual(auto);
+    // box centers: the boxes' middles line up on the middle of everything, as in Office
+    const box = alignOffsets(us, 'vcenter', 'box');
+    expect(box).not.toEqual(auto);
+    let all = us[0].box;
+    for (const u of us) all = { x1: Math.min(all.x1, u.box.x1), y1: Math.min(all.y1, u.box.y1), x2: Math.max(all.x2, u.box.x2), y2: Math.max(all.y2, u.box.y2) };
+    for (const [i, u] of us.entries()) expect((u.box.y1 + u.box.y2) / 2 + box[i].y).toBeCloseTo((all.y1 + all.y2) / 2, 6);
+  });
+
+  it('Align Center by focal points with none set lines up box centers halfway between the outermost two', () => {
+    const doc = new Doc();
+    doc.edit('build', () => { arene(doc, 0, 0, 0); arene(doc, 10, 60, 4); arene(doc, 30, 120, 2); });
+    const us = units(doc, sel({ atoms: new Set(doc.atoms.keys()), bonds: new Set(doc.bonds.keys()) }), POINTS);
+    expect(us.some((u) => u.focus)).toBe(false);
+    const mids = us.map((u) => (u.box.x1 + u.box.x2) / 2);
+    const want = (Math.min(...mids) + Math.max(...mids)) / 2;
+    const off = alignOffsets(us, 'hcenter', 'focal');
+    for (const [i, m] of mids.entries()) expect(m + off[i].x).toBeCloseTo(want, 6);
+    // automatic with none set is the Office way (the middle of everything)
+    expect(alignOffsets(us, 'hcenter', 'auto')).toEqual(alignOffsets(us, 'hcenter', 'box'));
   });
 
   it('without focal points, Align Middle lines up the boxes as before', () => {

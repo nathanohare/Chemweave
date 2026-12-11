@@ -973,9 +973,10 @@ const canvasRibbon = new CanvasRibbon({
   icon: (it) => ('cmd' in it ? commandIcon(it.cmd) ?? RIBBON_ONLY_ICONS[it.cmd] ?? ICONS[it.cmd] : ICONS[it.tool]),
   textGroups: (font, paragraph) => { canvasTextRows = { font, paragraph }; },
   pasteMenu: (r) => pasteOptions(r),
-  itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); },
+  itemMenu: (cmd, r) => { if (cmd === 'distribute-h' || cmd === 'distribute-v') distributeMenu(r); else if (cmd === 'align-hcenter' || cmd === 'align-vcenter') alignMenu(r); },
 }, $('#sheet-ribbon'));
 refreshDistributeTips();
+refreshAlignTips();
 const analysisBox = new AnalysisBox($('#analysis-section'));
 const warningsBox = new WarningsBox($('#warnings-section'));
 canvasRibbon.bodyEnd.append(analysisBox.el);
@@ -1241,13 +1242,15 @@ $('#help-close').addEventListener('click', () => $<HTMLDialogElement>('#help').c
  * Pointing at Align Center or Middle, Distribute or Arrange in a Row or Column (on the ribbon, a
  * menu or the right-click menu) shows each selected structure's focal point and where it would go.
  */
-const LAYOUT_PREVIEWS = new Set(['align-hcenter', 'align-vcenter', 'distribute-h', 'distribute-v', 'distribute-h-gaps', 'distribute-v-gaps', 'distribute-h-focal', 'distribute-v-focal', 'distribute-h-auto', 'distribute-v-auto', 'arrange-row', 'arrange-column']);
+const LAYOUT_PREVIEWS = new Set(['align-hcenter-auto', 'align-vcenter-auto', 'align-hcenter-box', 'align-vcenter-box', 'align-hcenter-focal', 'align-vcenter-focal', 'distribute-h', 'distribute-v', 'distribute-h-gaps', 'distribute-v-gaps', 'distribute-h-focal', 'distribute-v-focal', 'distribute-h-auto', 'distribute-v-auto', 'arrange-row', 'arrange-column']);
 let layoutPreviewOn: string | null = null;
 document.addEventListener('pointerover', (e) => {
   const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-cmd], [data-hover-cmd]');
   const cmd = el ? el.dataset.hoverCmd ?? el.dataset.cmd ?? null : null;
   // (the ribbon's Distribute buttons space things the way their menu says)
-  const how = cmd === 'distribute-h' || cmd === 'distribute-v' ? (focalPrefs.distribute === 'gaps-only' ? cmd : `${cmd}-${focalPrefs.distribute === 'focal' ? 'focal' : 'auto'}`) : cmd;
+  // (and the Align Center and Middle buttons line up what theirs says)
+  const how = cmd === 'distribute-h' || cmd === 'distribute-v' ? (focalPrefs.distribute === 'gaps-only' ? cmd : `${cmd}-${focalPrefs.distribute === 'focal' ? 'focal' : 'auto'}`)
+    : cmd === 'align-hcenter' || cmd === 'align-vcenter' ? `${cmd}-${focalPrefs.align}` : cmd;
   const mode = ws.active.mode;
   const want = how && LAYOUT_PREVIEWS.has(how) && (mode === 'drawing' || mode === 'slides' || mode === 'design') ? how : null;
   if (want === layoutPreviewOn) return;
@@ -1260,7 +1263,7 @@ document.addEventListener('pointerdown', () => { if (layoutPreviewOn) { layoutPr
 /** The Distribute buttons' ▾: what they make equal: Automatic, the gaps or the spacing of focal points (remembered). */
 function distributeMenu(r: DOMRect): void {
   const dot = (on: boolean) => (on ? '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="3.5" fill="currentColor"/></svg>' : '');
-  const pick = (by: FocalPrefs['distribute']) => () => { focalPrefs.distribute = by; storeSettings(); refreshDistributeTips(); };
+  const pick = (by: FocalPrefs['distribute']) => () => { focalPrefs.distribute = by; storeSettings(); refreshDistributeTips(); refreshKeys(); };
   popupMenu(r.left, r.bottom + 2, [
     ['Automatic (Focal Points When Set)', pick('auto'), true, dot(focalPrefs.distribute === 'auto')],
     ['Equal Gaps', pick('gaps-only'), true, dot(focalPrefs.distribute === 'gaps-only')],
@@ -1271,6 +1274,27 @@ function distributeMenu(r: DOMRect): void {
   ]);
 }
 
+/** The Align Center and Middle buttons' ▾: what they line up: Automatic, box centers or focal points (remembered). */
+function alignMenu(r: DOMRect): void {
+  const dot = (on: boolean) => (on ? '<svg viewBox="0 0 16 16" width="12" height="12"><circle cx="8" cy="8" r="3.5" fill="currentColor"/></svg>' : '');
+  const pick = (by: FocalPrefs['align']) => () => { focalPrefs.align = by; storeSettings(); refreshAlignTips(); refreshKeys(); };
+  popupMenu(r.left, r.bottom + 2, [
+    ['Automatic (Focal Points When Set)', pick('auto'), true, dot(focalPrefs.align === 'auto')],
+    ['Box Centers', pick('box'), true, dot(focalPrefs.align === 'box')],
+    ['Focal Points', pick('focal'), true, dot(focalPrefs.align === 'focal')],
+    null,
+    ['Align Center', () => command('align-hcenter')],
+    ['Align Middle', () => command('align-vcenter')],
+  ]);
+}
+
+/** The Align Center and Middle buttons' tooltips say what they line up. */
+function refreshAlignTips(): void {
+  const by = focalPrefs.align === 'focal' ? 'focal points' : focalPrefs.align === 'box' ? 'box centers' : 'focal points when set, else box centers';
+  for (const [cmd, name] of [['align-hcenter', 'Align Center'], ['align-vcenter', 'Align Middle']] as const)
+    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) b.dataset.tip = b.title = `${name} (${by}; change with the arrow beside it)`;
+}
+
 /** What the Distribute buttons make equal: the ▾ choice ('gaps-only' is Equal Gaps always). */
 function distributeHow(): 'gaps' | 'focal' | 'auto' { return focalPrefs.distribute === 'gaps-only' ? 'gaps' : focalPrefs.distribute; }
 
@@ -1278,11 +1302,14 @@ function distributeHow(): 'gaps' | 'focal' | 'auto' { return focalPrefs.distribu
 function refreshDistributeTips(): void {
   const by = focalPrefs.distribute === 'focal' ? 'equal focal point spacing' : focalPrefs.distribute === 'gaps-only' ? 'equal gaps' : 'focal points when set, else equal gaps';
   for (const [cmd, name] of [['distribute-h', 'Distribute Horizontally'], ['distribute-v', 'Distribute Vertically']] as const)
-    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) b.title = `${name} (${by}; ▾ to change)`;
+    for (const b of document.querySelectorAll<HTMLElement>(`.ribbon ${cmdSel(cmd)}`)) {
+      // kept as the button's own tip, which refreshKeys adds the shortcut to
+      b.dataset.tip = b.title = `${name} (${by}; change with the arrow beside it)`;
+    }
 }
 
-// the Presentation and Design ribbons' Distribute buttons get the same ▾ as the Canvas ribbon's
-for (const b of document.querySelectorAll<HTMLElement>('.ribbon:not(#canvas-ribbon) [data-cmd="distribute-h"], .ribbon:not(#canvas-ribbon) [data-cmd="distribute-v"]')) {
+// the Presentation and Design ribbons' Distribute, Align Center and Align Middle buttons get the same ▾ as the Canvas ribbon's
+for (const b of document.querySelectorAll<HTMLElement>(['distribute-h', 'distribute-v', 'align-hcenter', 'align-vcenter'].map((c) => `.ribbon:not(#canvas-ribbon) [data-cmd="${c}"]`).join(', '))) {
   b.classList.add('cr-has-drop');
   b.setAttribute('aria-haspopup', 'menu');
   b.insertAdjacentHTML('beforeend', '<span class="cr-drop" aria-hidden="true">▾</span>');
@@ -1293,7 +1320,8 @@ document.addEventListener('click', (e) => {
   if (!b) return;
   e.stopPropagation();
   e.preventDefault();
-  distributeMenu(b.getBoundingClientRect());
+  if (b.dataset.cmd === 'align-hcenter' || b.dataset.cmd === 'align-vcenter') alignMenu(b.getBoundingClientRect());
+  else distributeMenu(b.getBoundingClientRect());
 }, true);
 
 /**
@@ -5843,7 +5871,7 @@ function showDevTools(on: boolean): void {
 function align(how: Align): void {
   // once ever: structures that share a ring could line up on it
   const tip = (how === 'hcenter' || how === 'vcenter') && !focalPrefs.tipShown && editor.shareRingNoFocal();
-  if (!editor.align(how)) { flash(WHY.align); return; }
+  if (!editor.align(how, focalPrefs.align)) { flash(WHY.align); return; }
   if (tip) {
     focalPrefs.tipShown = true;
     storeSettings();
@@ -16863,6 +16891,7 @@ function applySettings(s: Settings): void {
   Object.assign(focalPrefs, s.focal);
   editor.focalLook = focalPrefs.look;
   setFocalDefault(focalPrefs.dflt);
+  refreshAlignTips();
   refreshDistributeTips();
   for (const el of document.querySelectorAll('[data-cmd="depth-shading"][role="menuitemcheckbox"]')) el.setAttribute('aria-checked', String(depthShadePrefs.on));
   linkLook = s.linkLook;

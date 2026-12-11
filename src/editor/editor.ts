@@ -56,7 +56,7 @@ import { joinAtoms, joinBonds, mergeAtom } from '../chem/join';
 import { extractDrawing, insertDrawing } from '../io/clipboard';
 import { arrowKind, chartArrow, drawnKind, interpretArrow, isReactionArrow, isSequenceArrow, isStepArrow, itemFinder, neighborsOf, reactionSteps, ROLE_LIMITS, rolesOf, ROLES, schemeItems, type Item, type Role } from '../chem/reaction';
 import { applySchemePlan, planCleanUp } from '../chem/scheme-layout';
-import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal } from '../chem/focal';
+import { clearFocal, focalAtoms, focalPoint, focalTarget, setFocal, tidyFocal, type AlignBy } from '../chem/focal';
 import { tidyTurnMorph } from '../morph/turn-pairing';
 import { drawFocalMark, drawLayoutPreview, type FocalLook, type LayoutPreview } from './focal-marks';
 import { adoptSideCaption, ARROW_SIDES, arrowTexts, helperBox, lineUpText, setSideText, sideAlign, sideSlot, splitStepRuns, takesHelpers, textFont, textJustify, textSize, type ArrowSide } from '../chem/arrow-text';
@@ -6224,7 +6224,9 @@ export class Editor {
    * Show what a layout command would do while the pointer is on its button (null clears it):
    * align-hcenter, align-vcenter, distribute-h, distribute-v, distribute-h-focal,
    * distribute-v-focal, distribute-h-auto, distribute-v-auto (preview names only: the Distribute
-   * buttons on Automatic), arrange-row, arrange-column. Other commands show the focal points only.
+   * buttons on Automatic), align-hcenter-auto/-box/-focal and align-vcenter-auto/-box/-focal (preview
+   * names only: Align Center and Middle by the ▾ choice), arrange-row, arrange-column. Other commands
+   * show the focal points only.
    */
   previewLayout(cmd: string | null): void {
     this.layoutPreview = null;
@@ -6232,15 +6234,18 @@ export class Editor {
       const us = cmd.startsWith('arrange-') ? this.gridUnits() : joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
       if (us.length >= 2) {
         const gap = this.doc.style.bondLength * 1.5;
+        // align-hcenter / align-vcenter, with -box, -focal or -auto for how centers line up
+        const aligning = /^align-[hv]center/.test(cmd);
+        const alignBy: AlignBy = cmd.endsWith('-box') ? 'box' : cmd.endsWith('-focal') ? 'focal' : 'auto';
         const offsets =
-          cmd === 'align-hcenter' || cmd === 'align-vcenter' ? alignOffsets(us, cmd === 'align-hcenter' ? 'hcenter' : 'vcenter')
+          aligning ? alignOffsets(us, cmd.startsWith('align-hcenter') ? 'hcenter' : 'vcenter', alignBy)
           : cmd.startsWith('distribute-') ? distributeOffsets(us, cmd[11] === 'h' ? 'h' : 'v', cmd.endsWith('-focal') ? 'focal' : cmd.endsWith('-auto') ? 'auto' : 'gaps')
           : cmd === 'arrange-row' || cmd === 'arrange-column' ? this.gridMoves(us, { kind: cmd === 'arrange-row' ? 'row' : 'column', gap })
           : us.map(() => ({ x: 0, y: 0 }));
         const pv: LayoutPreview = { units: us, offsets };
-        if (cmd === 'align-hcenter' || cmd === 'align-vcenter') {
-          const f = focusOfUnit(us[0]), d = offsets[0];
-          pv.line = cmd === 'align-hcenter' ? { axis: 'x', at: f.x + d.x } : { axis: 'y', at: f.y + d.y };
+        if (aligning) {
+          const u0 = us[0], f = alignBy === 'box' ? { x: (u0.box.x1 + u0.box.x2) / 2, y: (u0.box.y1 + u0.box.y2) / 2 } : focusOfUnit(u0), d = offsets[0];
+          pv.line = cmd.startsWith('align-hcenter') ? { axis: 'x', at: f.x + d.x } : { axis: 'y', at: f.y + d.y };
         }
         this.layoutPreview = pv;
       }
@@ -6422,10 +6427,11 @@ export class Editor {
   }
 
   /** Line up the selected objects. Returns false when fewer than two are selected. */
-  align(how: Align): boolean {
+  /** Line up the selected objects; `by` says what Align Center and Middle line up (FocalPrefs.align). */
+  align(how: Align, by: AlignBy = 'auto'): boolean {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 2) return false;
-    const off = alignOffsets(us, how);
+    const off = alignOffsets(us, how, by);
     this.doc.edit('Align', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();
     return true;
