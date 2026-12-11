@@ -249,7 +249,6 @@ export function trackedReplaceRanges<T extends Revisable>(t: T, hits: [number, n
   return { t: { ...t, runs: rt.normalizeRuns(out), paras: fitParas(t.paras, paraCount(text)) }, caret };
 }
 
-/** Leave out places in text deleted while tracking changes (still there, struck through, but gone from what the text says). */
 /**
  * Every place the words are found in these runs: by letters, then where the search's subscript and
  * superscript characters say, then not in deleted text, and only then one place for each stretch of
@@ -262,6 +261,7 @@ export function findIn(runs: TextRun[], text: string, query: string, opts: FindO
   return out;
 }
 
+/** Leave out places in text deleted while tracking changes (still there, struck through, but gone from what the text says). */
 export function withoutDeleted(runs: TextRun[], hits: [number, number][]): [number, number][] {
   const del: [number, number][] = [];
   let at = 0;

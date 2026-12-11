@@ -135,7 +135,8 @@ export function forgetGoneAtoms(doc: Doc, before: ReadonlyMap<string, Entity | n
     if (x === y) return true;
     if (!/^a\d+$/.test(x) || !/^a\d+$/.test(y)) return false;
     const a = Number(x.slice(1)), b = Number(y.slice(1));
-    return doc.atoms.has(a) && doc.atoms.has(b) && piece(a) === piece(b);
+    // (as the drawing is now: a bond made in the change joins the two, so a role doesn't name one molecule twice)
+    return doc.atoms.has(a) && doc.atoms.has(b) && (piece(a) === piece(b) || doc.fragmentOf(a).has(b));
   };
 
   /** Labels that went with their structures, let go of by the frames round them too. */

@@ -54,13 +54,27 @@ describe('Delete ▸ two atoms of one structure, with a bond drawn to another st
     doc.edit('Delete', () => { doc.removeAtom(a[1]); doc.removeAtom(a[3]); doc.addBond(a[2], x[0], 1); });
     expect(doc.arrows.get(arrow)!.step!.reactants).toEqual(['a' + a[4]]);
   });
+  it('names a molecule once when the atom named goes and its neighbors are bonded in the same change', () => {
+    const doc = new Doc();
+    const a: number[] = [];
+    let arrow = 0;
+    doc.edit('build', () => {
+      // A-B-C, the step naming it by B and by C
+      for (let i = 0; i < 3; i++) a.push(doc.addAtom(i * 14.4, 0, 6).id);
+      doc.addBond(a[0], a[1], 1);
+      doc.addBond(a[1], a[2], 1);
+      arrow = doc.addArrow({ ...LOOK, tail: { x: 120, y: 0 }, head: { x: 180, y: 0 }, step: { reactants: ['a' + a[1], 'a' + a[2]], products: [], above: [], below: [], manual: true } }).id;
+    });
+    doc.edit('Delete', () => { doc.removeAtom(a[1]); doc.addBond(a[0], a[2], 1); });
+    expect(doc.arrows.get(arrow)!.step!.reactants.length).toBe(1);
+  });
 });
 
 describe('Find in a document ▸ a search that overlaps itself', () => {
   it('finds the place whose scripts match when the one before it, overlapping, does not', () => {
     // 2 set in subscript, then 22 in superscript: ²² is the second and third characters
     const runs = [{ text: '2', sub: true }, { text: '22', sup: true }];
-    const findIn = (find as Record<string, unknown>).findIn as ((r: typeof runs, t: string, q: string) => [number, number][]) | undefined;
+    const findIn = (find as Record<string, unknown>).findIn as ((r: typeof runs, t: string, q: string) => [number, number][]) | undefined; // (looked up so the file loads on the code before it)
     expect(typeof findIn).toBe('function');
     expect(findIn!(runs, '222', '²²')).toEqual([[1, 3]]);
     // (places that both match still do not overlap)
