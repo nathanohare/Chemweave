@@ -1,0 +1,7 @@
+Fixed: Files: a Word list that starts again at the same number as the list just before it (a list of other levels) opens with that number, not counted on.
+Fixed: Files: Restart Numbering on a list level further in is saved so Word starts that level again too.
+Fixed: Files: a table's title and notes inside a list item of an OpenDocument file open as the table's title and notes.
+Fixed: Files: an old Word (.doc) list override that starts one level again no longer starts the list's other levels again too.
+Fixed: Files: a Word table with a cell merged down under a merged cell of another width opens with its cells in their places.
+Fixed: Files: tracked changes in a table drawn here are saved to Word as tracked changes, not as both texts.
+Fixed: Files: pictures and structures turned or flipped in Word open turned or flipped everywhere: older pictures, ChemDraw and other embedded objects, and Word groups turned as a whole; a structure pasted into Word keeps its cropping and alt text.

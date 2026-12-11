@@ -339,9 +339,20 @@ class OdtReader {
             }
             // (a paragraph after the item's first goes on in the item: no number or bullet of its own, OpenDocument 1.3 part 3, 5.3.3)
             let cont = false;
-            for (const k of kids(item)) {
-              this.blocks([k], { list: header ? null : { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}), ...(cont ? { cont: true } : {}) } }, into);
-              if (k.localName === 'p' || k.localName === 'h') cont = true;
+            const ks = kids(item);
+            for (let j = 0; j < ks.length; j++) {
+              // (a table in the item is read with its title just above it and its notes just below, as one
+              // outside a list is: they are its title and notes, not paragraphs of the item)
+              let to = j + 1;
+              if (!into && isPara(ks[j]) && this.inStyle(ks[j], TITLE_STYLE)) {
+                const got = this.captionParas(ks, j, TITLE_STYLE);
+                if (ks[got.to]?.localName === 'table') to = got.to + 1;
+              }
+              if (ks[to - 1].localName === 'table') to = this.captionParas(ks, to, NOTES_STYLE).to;
+              const k = ks[j];
+              this.blocks(ks.slice(j, to), { list: header ? null : { kind, level, run, ...(named ? { style: named } : {}), ...(want !== undefined ? { want } : {}), ...(cont ? { cont: true } : {}) } }, into);
+              if (to === j + 1 && (k.localName === 'p' || k.localName === 'h')) cont = true;
+              j = to - 1;
             }
           }
           break;
