@@ -8,7 +8,7 @@ import { xml, xmlAttr, hex6, kids, kid, rAttr } from './ooxml';
 import { applyColorMods, dmlFraction } from './dml-color';
 import { colName, quoteSheet, MAX_COLS, MAX_ROWS, Range, colIndex } from '../sheet/refs';
 import { PageSetup, SHEET_PAPERS, paperFromCode, headerFooterText, readHeaderFooter, isDefaultSetup, DEFAULT_MARGINS, HeaderFooter } from '../sheet/page-setup';
-import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop } from '../sheet/sheet-objects';
+import { SheetObject, ShapeKind, objectLook, isLine, newObjectId, pictureCrop, pictureClip } from '../sheet/sheet-objects';
 
 const isOn = (v: string | null | undefined) => v === '1' || v === 'true';
 const num = (v: string | null | undefined, d: number) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
@@ -206,9 +206,10 @@ export function objectAnchorXml(o: SheetObject, to: Corner, n: number, at: { x: 
   let body: string;
   if (o.kind === 'picture') {
     const crop = pictureCrop(o);
+    const prst = pictureClip(o) ?? 'rect';
     body = `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
       `<xdr:blipFill><a:blip r:embed="${pic}"/>${crop ? `<a:srcRect l="${Math.round(crop.l * 100000)}" t="${Math.round(crop.t * 100000)}" r="${Math.round(crop.r * 100000)}" b="${Math.round(crop.b * 100000)}"/>` : ''}<a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-      `<xdr:spPr>${xfrm}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
+      `<xdr:spPr>${xfrm}<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${look.line === 'none' ? '' : ln}</xdr:spPr></xdr:pic>`;
   } else if (isLine(o)) {
     body = `<xdr:cxnSp macro=""><xdr:nvCxnSpPr><xdr:cNvPr id="${n}" name="${name}"${descr}/><xdr:cNvCxnSpPr/></xdr:nvCxnSpPr>` +
       `<xdr:spPr>${xfrm}<a:prstGeom prst="${PRESET[o.shape!]}"><a:avLst/></a:prstGeom>${ln}</xdr:spPr></xdr:cxnSp>`;
@@ -335,6 +336,10 @@ export function readObjects(dr: Document, image: (rid: string) => string | null,
         const crop = pictureCrop({ ...o, crop: { l: f('l'), t: f('t'), r: f('r'), b: f('b') } });
         if (crop) o.crop = crop;
       }
+      // cut to a shape in Excel (Picture Format ▸ Crop to Shape, a:prstGeom)
+      const prst = kid(spPr, 'prstGeom')?.getAttribute('prst');
+      const clip = prst ? pictureClip({ ...o, clip: prst }) : null;
+      if (clip) o.clip = clip;
       if (ln && lineCol && lineCol !== 'none') { o.line = lineCol; if (lineW) o.lineW = lineW; }
       objects.push(o);
       continue;
