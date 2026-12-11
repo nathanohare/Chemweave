@@ -42,7 +42,7 @@ import { knownShape, tidyFx } from '../render/picture-fx';
 import { applyColorMods, dmlFraction, hslHex, linearHex, themeColorHex } from './dml-color';
 import { readPictureFx } from './picture-xml';
 import { layoutText, caretPos, ASCENT, PPT_SINGLE } from '../text/layout';
-import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
+import { Master, SlideSize, LayoutId, type TemplateArt, type ArtLayer, type KeptRel, type KeptXmlPart, type NotesKept, defaultMaster, textStyles, slideDrawingStyle, slideBackground, slideColours, hasLayout, newLayoutId, deckLayouts, type LayoutDef, type PlaceholderBox, type PicturePlaceholder, type ThemeColor, type SectionCount, type DeckSettings, type SlideHF, type DateFormat, safeDateFormat, showsNumber, showsFooter, showsDate } from '../deck/deck';
 import { templateName } from '../deck/templates';
 import { backgroundColour, isPlain, sameBackground, type Background } from '../deck/background';
 import { readFill, readOneFill, type FillContext } from './pptx-background';
@@ -76,6 +76,8 @@ import { fragment, textPrint, spPrPrint, slideTablePrint, chartPrintMatches } fr
 import { applyStyle, sliceRuns } from '../richtext';
 import { cleanDeckRefs, cleanSlideRefs, type DeckRefs, type SlideRefs } from '../deck/slide-refs';
 import { minOf } from './min-max';
+import { depthCentres } from '../chem/ring-views';
+import { possibleStereocentres, stereoAnchor } from '../chem/stereo';
 
 /** PowerPoint's shapes that are shapes in the library, by PowerPoint's name. */
 const GEO_BY_PRST = new Map(GEOS.filter((g) => g.prst).map((g) => [g.prst!, g.id]));
@@ -170,12 +172,44 @@ const isOn = (v: string | null): boolean => v === '1' || v === 'true';
 /** Points of spacing from hundredths of a point (a:spcPts, 0 to 1584 points, ECMA-376 part 1, 20.1.10.77); 0 for a damaged value. */
 const spacingPt = (v: string): number => { const n = Number(v) / 100; return Number.isFinite(n) ? Math.min(1584, Math.max(0, n)) : 0; };
 
+/** No flip of its own: a ChemDraw object's frame flip is not applied to its drawing (chemdrawObject). */
+const UNFLIPPED = { flipH: false, flipV: false };
 /** A shape's flips (PowerPoint's flipH and flipV on its a:xfrm), as Shape.flipH and flipV. */
 const flips = (box: { flipH: boolean; flipV: boolean }): Pick<Shape, 'flipH' | 'flipV'> => ({ ...(box.flipH ? { flipH: true } : {}), ...(box.flipV ? { flipV: true } : {}) });
 
 /** Shapes that look the same flipped either way (a flip of one changes nothing to warn of). */
 const FLIP_SAME = new Set(['rect', 'roundRect', 'ellipse', 'flowChartProcess', 'flowChartAlternateProcess', 'octagon', 'plus', 'diamond', 'flowChartDecision', 'frame', 'donut', 'flowChartConnector']);
 const FLIP_WARNING = 'Some flipped shapes and pictures came in unflipped.';
+const FLIP_CHIRAL_WARNING = 'A flipped structure came in mirrored, as the slide shows it: if it is chiral, that is the other enantiomer.';
+
+/** Does a structure added since `before` show a configuration (a wedge or hash, an H-Dot or H-Dash, or a chair's shape)? */
+function chiralShown(doc: Doc, before: number): boolean {
+  for (const b of doc.bonds.values()) {
+    if (b.a1 < before || b.a2 < before) continue;
+    if (b.display === 'wedge' || b.display === 'hashWedge' || b.display === 'hash' || b.display === 'hollowWedge') return true;
+  }
+  // (a plain bold or dashed bond is a line weight, unless the engine reads it for a centre: a
+  // Haworth ring's front edge, #321 on #1148)
+  let centres: Set<number> | null = null;
+  for (const b of doc.bonds.values()) {
+    if (b.a1 < before || b.a2 < before || (b.display !== 'bold' && b.display !== 'dash')) continue;
+    const at = stereoAnchor(doc, b);
+    if (at === null) continue;
+    centres ??= possibleStereocentres(doc, [...doc.atoms.keys()].filter((id) => id >= before));
+    if (centres.has(at)) return true;
+  }
+  for (const a of doc.atoms.values()) if (a.id >= before && a.hDot) return true;
+  // (or by a ring drawn in perspective: a chair's configuration is in its shape and depths, its
+  // bonds plain, #321 on #1148)
+  const seen = new Set<number>();
+  for (const a of doc.atoms.values()) {
+    if (a.id < before || seen.has(a.id)) continue;
+    const f = doc.fragmentOf(a.id);
+    for (const x of f) seen.add(x);
+    if (f.size >= 6 && depthCentres(doc, f).size) return true;
+  }
+  return false;
+}
 
 /** The box of a shape (its a:xfrm or p:xfrm), in points on the slide. */
 function boxOf(xfrmEl: Element | null, t: Xf): (Rect & { rot: number; flipH: boolean; flipV: boolean }) | null {
@@ -1167,6 +1201,28 @@ class Reader {
     // PowerPoint. A slide saved here with its own text not showing keeps that text in a tag)
     if (ftrText !== null && ftrText.trim() !== m.footer.trim()) own.footerText = ftrText.trim() ? ftrText : '';
     else if (ftrText === null && typeof tags[TAG.slideFooterText] === 'string') own.footerText = tags[TAG.slideFooterText];
+    // a date of its own: another form of today's date, or fixed text other than the master's (Header & Footer > Apply; #965)
+    const dt = kids(s.tree, 'sp').find((sp) => phOf(sp)?.type === 'dt');
+    const dateTag = ((): { dateFormat?: unknown; dateFixed?: unknown } => {
+      try { return typeof tags[TAG.slideDate] === 'string' ? JSON.parse(tags[TAG.slideDate]) ?? {} : {}; } catch { return {}; }
+    })();
+    if (dt) {
+      const fld = dt.getElementsByTagNameNS(NS.a, 'fld')[0];
+      if (fld) {
+        const f = safeDateFormat(fld.getAttribute('type') ?? undefined);
+        if (m.dateFixed?.trim()) own.dateFixed = '';
+        if (f !== (m.dateFormat ?? 'datetime1')) own.dateFormat = f;
+      } else {
+        const t = this.plain(dt).trim();
+        if (t && t !== (m.dateFixed?.trim() ?? '')) own.dateFixed = t;
+        // (a fixed date showing, saved here with the slide's own form of today's date: kept in the tag)
+        if (typeof dateTag.dateFormat === 'string') own.dateFormat = safeDateFormat(dateTag.dateFormat);
+      }
+    } else {
+      // (one not showing, saved here)
+      if (typeof dateTag.dateFormat === 'string') own.dateFormat = safeDateFormat(dateTag.dateFormat);
+      if (typeof dateTag.dateFixed === 'string') own.dateFixed = dateTag.dateFixed;
+    }
     const hf = Object.keys(own).length ? own : undefined;
     // a canvas slide saved here
     const canvas = readCanvasTag(tags[TAG.canvas]);
@@ -1385,6 +1441,19 @@ class Reader {
     if (first && !this.spidTargets.has(spid)) this.spidTargets.set(spid, first);
   }
 
+  /** Whether the groups being read mirror what is in them (an odd number of them flipped one way). */
+  private mirrored = false;
+
+  /**
+   * A structure read from a picture, mirrored on the slide (its own flip and its groups' flips,
+   * taken together, one way: both ways is a half turn) and showing a configuration (a wedge, a hash
+   * or an H-Dot): it came in as the slide shows it, the mirror image, and is said so (coordinators
+   * #393, the maintainer's choice).
+   */
+  private noteMirror(doc: Doc, mark: number, box: { flipH: boolean; flipV: boolean }): void {
+    if (this.mirrored !== (box.flipH !== box.flipV) && !this.warnings.has(FLIP_CHIRAL_WARNING) && chiralShown(doc, mark)) this.warnings.add(FLIP_CHIRAL_WARNING);
+  }
+
   private elementOnly(s: Part, layout: Part | null, el: Element, t: Xf, doc: Doc): void {
     switch (el.localName) {
       case 'sp': if (!this.ourConnector(s, el, t, doc) && !this.equation(s, layout, el, t, doc)) this.shape(s, layout, el, t, doc); break;
@@ -1405,7 +1474,11 @@ class Reader {
         const diagramTag = this.tagsOf(s.path, kid(el, 'nvGrpSpPr', 'nvPr'))[TAG.diagram];
         const hadShapes = new Set(doc.shapes.keys()), hadArrows = new Set(doc.arrows.keys());
         const pending = this.picPending.length, oles = this.oleCount;
-        this.tree(s, layout, el, inner, doc);
+        // (a group flipped one way mirrors what is in it; flipped again inside, it is put back: the
+        // pictures in it say whether their structure ends up mirrored, noteMirror)
+        const wasMirrored = this.mirrored;
+        if (gb && gb.flipH !== gb.flipV) this.mirrored = !this.mirrored;
+        try { this.tree(s, layout, el, inner, doc); } finally { this.mirrored = wasMirrored; }
         // structures' pictures in a turned or flipped group show them unturned: they are drawn again
         // on save, not kept (coordinators #713)
         // (and ChemDraw objects in it are written afresh, not as the file had them, unturned)
@@ -1477,9 +1550,12 @@ class Reader {
     const shapes = made(doc.shapes);
     const caps = made(doc.captions);
     const arrows = made(doc.arrows);
+    // (a ChemDraw object's parts, or a structure picture's, hide with their mark, OleMark.hidden, not
+    // by a Hide of their own as well: Show on the object would leave them hidden, and an object only
+    // of text would draw nothing and be left out of the file when saved)
     if (hidden) {
-      for (const x of shapes) doc.updateShape(x.id, { hidden: true });
-      for (const x of caps) doc.updateCaption(x.id, { hidden: true });
+      for (const x of shapes) if (!x.ole?.hidden) doc.updateShape(x.id, { hidden: true });
+      for (const x of caps) if (!x.ole?.hidden) doc.updateCaption(x.id, { hidden: true });
     }
     if (!name || el.localName === 'grpSp' || PPT_NAME.test(name)) return;
     if (shapes.length === 1) doc.updateShape(shapes[0].id, { name });
@@ -1686,6 +1762,7 @@ class Reader {
       // one of ours saved as a ChemDraw object by the setting: a plain structure again (marked only for its name and Hide)
       if (tags[TAG.oleOwn] === '1') {
         if (pane.name || pane.hidden) markOle(doc, from, { id: ++this.oleCount, prog, plain: true, ...pane });
+        this.noteMirror(doc, from, UNFLIPPED);
         return true;
       }
     } else {
@@ -1705,6 +1782,9 @@ class Reader {
     }
     const mark: OleMark = { id: ++this.oleCount, prog, ...pane };
     markOle(doc, from, mark);
+    // (a ChemDraw object in a flipped group comes in mirrored too: said so as for a picture, #321 on
+    // #1148; a flip on the object's own frame is not applied to its drawing, so it says nothing)
+    this.noteMirror(doc, from, UNFLIPPED);
     const preview = this.olePreview(s.path, el);
     if (preview && bin) {
       this.oleKept.set(mark.id, {
@@ -1784,7 +1864,9 @@ class Reader {
     const chosen = sizedBox(ours ? freshBox(kept!) : got.box, w, h);
     // (a kept copy in the theme the file has now: PowerPoint may have changed it, review)
     if (ours) rethemed(chosen.chart, this.theme.colors, got.clrMap);
-    if (chosen === got.box && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
+    // (PowerPoint's own chart, at whatever size it is shown: what of it can't be kept is said)
+    if (!ours && got.partial) this.warnings.add('Some charts mix chart types (a line over columns, a second axis): they show as one type.');
+    if (!ours && got.cut) this.warnings.add('Some charts have more data than can be kept here, so some of their numbers were left out.');
     const alt = kid(el, 'nvGraphicFramePr', 'cNvPr')?.getAttribute('descr')?.trim();
     doc.addShape({ kind: 'picture', x1: box.x1, y1: box.y1, x2: box.x2, y2: box.y2, src: chartBoxPng(chosen, w, h), px: { w: chosen.chart.w, h: chosen.chart.h }, chart: chosen, ...(alt ? { alt } : {}) });
   }
@@ -1875,6 +1957,7 @@ class Reader {
         const mark = doc.idMark;
         if (this.drawing(tags[TAG.cdxml], tags[TAG.box], box, doc, 'tag')) {
           poseNew(doc, mark, box);
+          this.noteMirror(doc, mark, box);
           this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
           if (pictureStyled(el)) this.warnings.add('Cropping, recoloring, borders and effects PowerPoint put on structures were left off: they came in as structures.');
           else this.keepPicture(s.path, el, doc, mark, box);
@@ -1888,6 +1971,7 @@ class Reader {
       const mark = doc.idMark;
       if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'svg')) {
         poseNew(doc, mark, box);
+        this.noteMirror(doc, mark, box);
         this.paneMark(doc, mark, kid(el, 'nvPicPr', 'cNvPr'));
         this.recovered++;
         if (!pictureStyled(el)) this.keepPicture(s.path, el, doc, mark, box);
@@ -1899,7 +1983,7 @@ class Reader {
     // turned and flipped as PowerPoint shows it)
     const inside = this.emfDrawing(s.path, el);
     const pasted = doc.idMark;
-    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); return; }
+    if (inside && this.drawing(inside.cdxml, inside.box, box, doc, 'emf')) { poseNew(doc, pasted, box); this.noteMirror(doc, pasted, box); return; }
     const img = this.image(s.path, el);
     if (!img) return;
     const look = this.pictureLook(kid(el, 'spPr'));
@@ -2387,18 +2471,22 @@ class Reader {
     }
     // a straight one moved in PowerPoint goes where it is now
     const box = boxOf(kid(kid(el, 'spPr'), 'xfrm'), t);
+    // (turned in PowerPoint: about its box's middle, as ECMA-376 Part 1, 20.1.7.6 xfrm has it; #968)
+    const turned = (p: Vec): Vec => (box && box.rot ? turnAbout(p, { x: (box.x1 + box.x2) / 2, y: (box.y1 + box.y2) / 2 }, box.rot) : p);
     if (box && a.sweep && !a.elbow) {
-      // a curved one: its ends go where the curve's box now is
+      // a curved one: its ends go where the curve's box now is (flipped there too)
       const was = pointsBox(arrowPoints(a, 32));
-      const at = (p: { x: number; y: number }) => ({
-        x: box.x1 + (was.x2 > was.x1 ? ((p.x - was.x1) / (was.x2 - was.x1)) * (box.x2 - box.x1) : 0),
-        y: box.y1 + (was.y2 > was.y1 ? ((p.y - was.y1) / (was.y2 - was.y1)) * (box.y2 - box.y1) : 0),
-      });
+      const at = (p: { x: number; y: number }) => {
+        const u = was.x2 > was.x1 ? (p.x - was.x1) / (was.x2 - was.x1) : 0, v = was.y2 > was.y1 ? (p.y - was.y1) / (was.y2 - was.y1) : 0;
+        return turned({ x: box.x1 + (box.flipH ? 1 - u : u) * (box.x2 - box.x1), y: box.y1 + (box.flipV ? 1 - v : v) * (box.y2 - box.y1) });
+      };
       arrow.tail = at(a.tail);
       arrow.head = at(a.head);
+      // (mirrored by one flip, it bends the other way round from its tail to its head; two flips are a half turn)
+      if (!!box.flipH !== !!box.flipV) arrow.sweep = -a.sweep;
     } else if (box && !a.elbow) {
-      arrow.tail = { x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 };
-      arrow.head = { x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 };
+      arrow.tail = turned({ x: box.flipH ? box.x2 : box.x1, y: box.flipV ? box.y2 : box.y1 });
+      arrow.head = turned({ x: box.flipH ? box.x1 : box.x2, y: box.flipV ? box.y1 : box.y2 });
     } else if (box && a.elbow) {
       // an elbow moved, resized, flipped or turned in PowerPoint: its ends taken through the
       // change of its frame from the frame as written (pptx-write's connector: a bent connector's,

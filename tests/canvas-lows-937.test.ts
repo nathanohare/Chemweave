@@ -726,7 +726,14 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     }
   });
 
-  it('Copy as RXN keeps AND and OR groups ▸ an AND group named in two species of an RXN V3000 file is pasted as one group', async () => {
+  it('Copy as RXN keeps AND and OR groups ▸ an AND group named in two species of an RXN V3000 file this program wrote is pasted as one group', async () => {
+    const groups = await pasteBoth(handWritten.replace('      Example', '      Chemweave'));
+    expect(groups).toHaveLength(2);
+    expect(groups[0]).toBe(groups[1]);
+    expect(groups[0]).not.toBe(1);
+  });
+
+  async function pasteBoth(text: string): Promise<number[]> {
     const reaction = await later('chem/reaction-io');
     const chemFormats = await later('io/chem-formats');
     const model = await later('model');
@@ -737,17 +744,23 @@ describe('Copy as RXN keeps AND and OR groups', () => {
     const pasteReaction = runnable<(t: string, c: { x: number; y: number }, quiet?: boolean) => Promise<boolean>>(mainBody('async function pasteReaction('), 'pasteReaction', {
       isRxn: reaction.isRxn, parseRxn: reaction.parseRxn, splitReactionSmiles: reaction.splitReactionSmiles, readMolfile: chemFormats.readMolfile,
       countQueries: chemFormats.countQueries, queryNotes: chemFormats.queryNotes, addMolfile: chemFormats.addMolfile, doc, reactionGroupNames: reaction.reactionGroupNames,
-      enhancedGroupsFor: model.enhancedGroupsFor, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
+      enhancedGroupsFor: model.enhancedGroupsFor, enhancedGroupsFrom: model.enhancedGroupsFrom, usedStereoGroups: model.usedStereoGroups, rxnWrittenHere: reaction.rxnWrittenHere, chem: { smilesToMol: async () => null }, sameDrawing: () => ({ left: () => false }), flash: (m: string) => said.push(m),
       finishTyping: () => {}, renderer: { useStyle: () => {}, captionFrame: () => ({ x1: 0, y1: 0, x2: 5, y2: 5 }) },
       editor: { measure: () => plainMeasure(doc), placeClear: () => {}, cleanUpReaction: () => {}, changed: () => {} },
       placingPage: () => null, atomsBox: (await later('editor/arrange')).atomsBox, selectPastedReaction: () => {}, keepPasteInside: async () => {},
     });
-    expect(await pasteReaction(handWritten, { x: 0, y: 0 })).toBe(true);
+    expect(await pasteReaction(text, { x: 0, y: 0 })).toBe(true);
     expect(said).toEqual([]);
-    const groups = [...doc.atoms.values()].filter((a) => a.enhStereo && a.x !== -200).map((a) => a.enhStereo!.group);
+    return [...doc.atoms.values()].filter((a) => a.enhStereo && a.x !== -200).map((a) => a.enhStereo!.group ?? 1);
+  }
+
+  // (another program's file numbers each species' groups from 1, as a molfile does: BIOVIA CTfile Formats, V3000
+  // collections belong to their own connection table; the two species' AND 1 groups are two groups; outside review of #1110)
+  it('Copy as RXN keeps AND and OR groups ▸ the AND groups of two species of an RXN V3000 file from another program stay two groups', async () => {
+    const groups = await pasteBoth(handWritten);
     expect(groups).toHaveLength(2);
-    expect(groups[0]).toBe(groups[1]);
-    expect(groups[0]).not.toBe(1);
+    expect(groups[0]).not.toBe(groups[1]);
+    expect(groups).not.toContain(1);
   });
 
   it('Copy as RXN keeps AND and OR groups ▸ a step of more than 999 starting materials is copied as RXN V3000', async () => {

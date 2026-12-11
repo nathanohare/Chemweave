@@ -92,7 +92,14 @@ export function playableUrl(src: string): { url: string; done: () => void } {
   if (!m || typeof URL.createObjectURL !== 'function') return { url: src, done: () => {} };
   try {
     const body = src.slice(m[0].length);
-    const bytes = /;\s*base64\s*$/i.test(m[2]) ? Uint8Array.from(atob(body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(decodeURIComponent(body));
+    // (a plain loop over the decoded text: many times quicker than Uint8Array.from with a
+    // function for each byte, which took seconds for a video of tens of megabytes)
+    let bytes: Uint8Array<ArrayBuffer>;
+    if (/;\s*base64\s*$/i.test(m[2])) {
+      const bin = atob(body);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    } else bytes = new TextEncoder().encode(decodeURIComponent(body));
     const url = URL.createObjectURL(new Blob([bytes], { type: m[1] }));
     return { url, done: () => URL.revokeObjectURL(url) };
   } catch {

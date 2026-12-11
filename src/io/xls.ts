@@ -96,7 +96,20 @@ function rk(v: number): number {
 class StringReader {
   /** The first break past `at` (reading only goes forward, so it is found from the last one). */
   private bi = 0;
+  /** CONTINUE flags bytes consumed while reading characters. */
+  skipped = 0;
   constructor(private d: Uint8Array, public at: number, private breaks: number[] = [], private ansi = new TextDecoder('windows-1252')) {}
+
+  /** Point bi at the first break past `at`: found by halving when reading went back or starts fresh,
+   *  so a formula's many strings never rescan every break from the first. */
+  private seek(): void {
+    if (this.bi === 0 || this.breaks[this.bi - 1] > this.at) {
+      let lo = 0, hi = this.breaks.length;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (this.breaks[m] <= this.at) lo = m + 1; else hi = m; }
+      this.bi = lo;
+    }
+    while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
+  }
 
   /** `cch` characters, 16-bit when `wide`; a CONTINUE part starts again with its own flags byte. */
   chars(cch: number, wide: boolean): string {
@@ -104,13 +117,11 @@ class StringReader {
     // characters that start right where a CONTINUE record does: it starts with its own flags byte
     // ([MS-XLS] 2.4.58 Continue, 2.5.293 XLUnicodeRichExtendedString)
     if (cch > 0) {
-      if (this.bi > 0 && this.breaks[this.bi - 1] > this.at) this.bi = 0;
-      while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
-      if (this.bi > 0 && this.breaks[this.bi - 1] === this.at && this.at < this.d.length) wide = (this.d[this.at++] & 1) === 1;
+      this.seek();
+      if (this.bi > 0 && this.breaks[this.bi - 1] === this.at && this.at < this.d.length) { wide = (this.d[this.at++] & 1) === 1; this.skipped++; }
     }
     while (cch > 0) {
-      if (this.bi > 0 && this.breaks[this.bi - 1] > this.at) this.bi = 0;
-      while (this.bi < this.breaks.length && this.breaks[this.bi] <= this.at) this.bi++;
+      this.seek();
       const next = this.breaks[this.bi] ?? this.d.length;
       const fit = Math.min(cch, Math.floor((next - this.at) / (wide ? 2 : 1)));
       if (fit > 0) {
@@ -125,6 +136,7 @@ class StringReader {
         if (this.at < next) { this.at = next; cch--; }
         if (this.at >= this.d.length) break;
         wide = (this.d[this.at++] & 1) === 1;
+        this.skipped++;
       }
     }
     return s;
@@ -179,10 +191,10 @@ function xlString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder =
 }
 
 /** A string with an 8-bit length (sheet names, formats in BIFF5): ShortXLUnicodeString. */
-function shortString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder = WIN1252): string {
+function shortString(d: Uint8Array, at: number, biff8: boolean, ansi: TextDecoder = WIN1252, breaks: number[] = []): string {
   const cch = d[at];
   if (!biff8) return ansi.decode(d.subarray(at + 1, at + 1 + cch));
-  return new StringReader(d, at + 2).chars(cch, (d[at + 1] & 1) === 1);
+  return new StringReader(d, at + 2, breaks).chars(cch, (d[at + 1] & 1) === 1);
 }
 
 const ERRORS: Record<number, string> = { 0x00: '#NULL!', 0x07: '#DIV/0!', 0x0f: '#VALUE!', 0x17: '#REF!', 0x1d: '#NAME?', 0x24: '#NUM!', 0x2a: '#N/A' };
@@ -211,7 +223,7 @@ class Unreadable extends Error {}
  * (shared formulas' relative references are counted from it). Throws Unreadable for parts
  * this program doesn't read (array constants, data tables, add-in functions).
  */
-export function formulaText(d: Uint8Array, at: number, end: number, row: number, col: number, world: FormulaWorld): string {
+export function formulaText(d: Uint8Array, at: number, end: number, row: number, col: number, world: FormulaWorld, breaks: number[] = []): string {
   const st: string[] = [];
   const pop = () => { const v = st.pop(); if (v === undefined) throw new Unreadable('stack'); return v; };
   const ref = (rw: number, cl: number, rel: boolean) => {
@@ -236,6 +248,8 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
     for (let i = 0; i < n; i++) args.unshift(pop());
     st.push(`${name}(${args.join(',')})`);
   };
+  // (a record cut short is unreadable, so its cached value is used, never part of the formula)
+  if (end > d.length) throw new Unreadable('formula cut short');
   let i = at;
   while (i < end) {
     const p = d[i++];
@@ -249,8 +263,11 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
       case 0x16: st.push(''); break;
       case 0x17: {
         const cch = d[i], wide = (d[i + 1] & 1) === 1;
-        const r = new StringReader(d, i + 2);
+        const r = new StringReader(d, i + 2, breaks);
         st.push(`"${r.chars(cch, wide).replace(/"/g, '""')}"`);
+        // (CONTINUE flags bytes inside PtgStr sit in the joined bytes past cce)
+        if (r.skipped) end += r.skipped;
+        if (end > d.length || r.at > end) throw new Unreadable('formula string past its end');
         i = r.at;
         break;
       }
@@ -301,6 +318,9 @@ export function formulaText(d: Uint8Array, at: number, end: number, row: number,
       case 0x3d: st.push('#REF!'); i += 10; break;
       default: throw new Unreadable(`token ${p.toString(16)}`);
     }
+    // (a token whose operands run past the formula's cce, as only a damaged file has, is unreadable:
+    // the bytes after it are the record's other fields, never part of the formula)
+    if (i > end) throw new Unreadable('token past the formula');
   }
   if (st.length !== 1) throw new Unreadable('stack');
   return st[0];
@@ -335,7 +355,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
   // each SUPBOOK: true for this workbook's own (cch 0x0401, [MS-XLS] 2.4.271)
   const supbooks: boolean[] = [];
   const xtiRaw: { book: number; first: number; last: number }[] = [];
-  const nameRecs: { name: string; builtin: boolean; itab: number; rgce: Uint8Array }[] = [];
+  const nameRecs: { name: string; builtin: boolean; itab: number; d: Uint8Array; at: number; cce: number; breaks: number[] }[] = [];
   let otherSheets = 0;
   for (const rec of globals) {
     const d = rec.data;
@@ -378,7 +398,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const type = d[5];
         if (type !== 0) { otherSheets++; tabs.push(undefined); break; }
         tabs.push(sheets.length);
-        sheets.push({ at: u32(d, 0), hidden: (d[4] & 3) !== 0, name: biff8 ? shortString(d, 6, true) : shortString(d, 6, false, ansi) });
+        sheets.push({ at: u32(d, 0), hidden: (d[4] & 3) !== 0, name: biff8 ? shortString(d, 6, true, WIN1252, rec.breaks) : shortString(d, 6, false, ansi) });
         break;
       }
       case R.SUPBOOK:
@@ -394,10 +414,10 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       case R.NAME: {
         if (!biff8) break;
         const flags = u16(d, 0), cch = d[3], cce = u16(d, 4), itab = u16(d, 8);
-        const r = new StringReader(d, 15);
+        const r = new StringReader(d, 15, rec.breaks);
         const builtin = (flags & 0x20) !== 0;
         const name = builtin ? `_builtin${d[15]}` : r.chars(cch, (d[14] & 1) === 1);
-        nameRecs.push({ name, builtin, itab, rgce: d.subarray(r.at, r.at + cce) });
+        nameRecs.push({ name, builtin, itab, d, at: r.at, cce, breaks: rec.breaks });
         break;
       }
     }
@@ -425,7 +445,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       const s = book.sheets[si];
       const recs = records(stream, sh.at);
       const merges: Range[] = [];
-      const shared: { r1: number; r2: number; c1: number; c2: number; rgce: Uint8Array }[] = [];
+      const shared: { r1: number; r2: number; c1: number; c2: number; d: Uint8Array; at: number; end: number; breaks: number[] }[] = [];
       // formulas made from a shared or array formula are read once the sheet's records are all in
       const pending: { r: number; c: number; xf: number; anchor: [number, number]; cached: string | undefined }[] = [];
       // the same, by cell, for the STRING record that follows a formula
@@ -472,7 +492,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
               break;
             }
             try {
-              put(r, c, xf, normalizeFormula('=' + formulaText(d, at, at + cce, r, c, world)));
+              put(r, c, xf, normalizeFormula('=' + formulaText(d, at, at + cce, r, c, world, rec.breaks)));
             } catch {
               unreadFormulas++;
               put(r, c, xf, cached);
@@ -493,7 +513,8 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
           case R.SHRFMLA: case R.ARRAY: {
             const r1 = u16(d, 0), r2 = u16(d, 2), c1 = d[4], c2 = d[5];
             const cceAt = rec.id === R.SHRFMLA ? 8 : 12;
-            shared.push({ r1, r2, c1, c2, rgce: d.subarray(cceAt + 2, cceAt + 2 + u16(d, cceAt)) });
+            const at = cceAt + 2;
+            shared.push({ r1, r2, c1, c2, d, at, end: at + u16(d, cceAt), breaks: rec.breaks });
             if (rec.id === R.ARRAY) shared[shared.length - 1].r1 = -1 - r1; // array formulas aren't shared: kept as values
             break;
           }
@@ -527,7 +548,7 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
         const def = sharedAt.get(`${p.anchor[0]},${p.anchor[1]}`)?.find((x) => p.r <= x.r2 && p.c >= x.c1 && p.c <= x.c2);
         let input: string | undefined;
         if (def) {
-          try { input = normalizeFormula('=' + formulaText(def.rgce, 0, def.rgce.length, p.r, p.c, world)); } catch { input = undefined; }
+          try { input = normalizeFormula('=' + formulaText(def.d, def.at, def.end, p.r, p.c, world, def.breaks)); } catch { input = undefined; }
         }
         if (input === undefined) unreadFormulas++;
         put(p.r, p.c, p.xf, input ?? p.cached);
@@ -536,12 +557,12 @@ export function readXls(bytes: Uint8Array): { book: Workbook; warnings: string[]
       if (sh.hidden) warnings.push(`The sheet "${names[si]}" was hidden; it shows here.`);
     });
     for (const n of nameRecs) {
-      if (n.builtin || !n.rgce.length) continue;
+      if (n.builtin || !n.cce || n.at >= n.d.length) continue;
       try {
         // (itab counts every BOUNDSHEET from 1; a name on a chart or macro sheet is left out)
         const local = n.itab ? tabs[n.itab - 1] : undefined;
         if (n.itab && local === undefined) throw new Unreadable('name on a chart sheet');
-        defined.push({ name: n.name, formula: normalizeFormula('=' + formulaText(n.rgce, 0, n.rgce.length, 0, 0, world)), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
+        defined.push({ name: n.name, formula: normalizeFormula('=' + formulaText(n.d, n.at, n.at + n.cce, 0, 0, world, n.breaks)), ...(local !== undefined ? { sheet: book.sheets[local] } : {}) });
       } catch {
         // a name this program can't read is left out
       }

@@ -65,6 +65,21 @@ export function sectionsOf(t: Pick<DocText, 'runs' | 'paras' | 'page' | 'hf'> & 
   return out;
 }
 
+/**
+ * Paragraph settings after paragraphs were moved (`moved`, in their new order), with the section
+ * breaks left where they were (`was`, the order before): a section starts at the same paragraph
+ * place as before, as Word keeps a section's start where it is (and as Sort does). Without this a
+ * break moved to the first paragraph would be lost (the first section's settings are the document's).
+ */
+export function sectionsInPlace(was: ParaStyle[], moved: ParaStyle[]): ParaStyle[] {
+  return moved.map((p, i) => {
+    const s = was[i]?.section;
+    if (p?.section === s) return p;
+    const { section: _s, ...rest } = p ?? {};
+    return s ? { ...rest, section: s } : rest;
+  });
+}
+
 /** Whether a header and footer give the section's first page its own (Word's titlePg): Different First Page, or a first page without its number. */
 export function hasTitlePg(hf: HeaderFooter): boolean {
   return !!hf.firstPage || (hf.numbers !== 'none' && !hf.onFirst);

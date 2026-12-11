@@ -9,7 +9,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
@@ -26,6 +26,7 @@ import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
@@ -42,7 +43,7 @@ import { shapeShadow } from '../render/highlight-fx';
 import { parseColor } from '../render/vector';
 import { layoutTable, cellAlign, isCovered, spanOf, partAt, NOTE_SCALE } from '../table';
 import { MORE_TAG, atomMore, bondMore, captionMore, arrowMore, shapeMore, labelSeen, captionAt, textSeen, fragMore, fragPrint, fragParts, type BondZ, zPrint, type RefKind, type RefOut } from './cdxml-more';
-import { TABLE_TAG, TABLE_PART_TAG, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
+import { TABLE_TAG, TABLE_PART_TAG, cellLabelText, cellPageBox, gridOf, isTableGroup, savedBorders, type ReadCell, type TableTag } from './cdxml-table';
 import { bondLayer, crossingBondsCached, listedNearMisses } from '../chem/crossing';
 import { repeatGroups, repeatCount, repeatLabelPlace } from '../chem/polymer';
 import { circleIn, circledRingsThroughBond, ellipseAxes, ringBonds, ringCircle } from '../chem/aromatic';
@@ -90,6 +91,8 @@ export interface WriteOptions {
 }
 
 const NEW_PROLOG = '<?xml version="1.0" encoding="UTF-8" ?>\n<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >\n';
+/** The wedge words a chair's plain bond is written with for other programs (depthWedgeOn). */
+const WEDGE_WORDS = new Set<unknown>(['WedgeBegin', 'WedgeEnd', 'WedgedHashBegin', 'WedgedHashEnd']);
 const CAP = 0.716; // Arial cap height / font size
 
 /** ChemDraw writes coordinates with two decimals. */
@@ -743,13 +746,17 @@ class CdxmlWriter {
     let wrote = false;
     if (e.parentElement !== target) { target.appendChild(e); wrote = true; }
     if (this.doc.source?.loaded?.has(b) && !b.showStereo && !b.stereoLabel && this.untouched(this.doc.atoms.get(b.a1)!) && this.untouched(this.doc.atoms.get(b.a2)!)) {
+      // (a file saved before chairs gave wedges gets them now)
+      if (this.depthWedgeOn(e, b)) wrote = true;
       if (wrote) this.changed = true;
       return wrote;
     }
     if (!sameExcept(b, o, [])) {
       this.patchBond(e, b, o);
+      this.depthWedgeOn(e, b);
       wrote = true;
-    } else {
+    } else if (this.depthWedgeOn(e, b)) wrote = true;
+    if (sameExcept(b, o, [])) {
       const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
       if ((this.connectivityChanged(p) || this.connectivityChanged(q)) && e.hasAttribute('BondCircularOrdering')) {
         e.removeAttribute('BondCircularOrdering');
@@ -1659,6 +1666,7 @@ class CdxmlWriter {
   private buildBond(b: Bond): Element {
     const e = this.el('b', { id: b.id });
     this.patchBond(e, b);
+    this.depthWedgeOn(e, b);
     return e;
   }
 
@@ -1694,6 +1702,56 @@ class CdxmlWriter {
       changed = true;
     }
     return changed;
+  }
+
+  /** The wedges rings drawn in perspective give the file (drawnDepthWedges), found once for the whole drawing. */
+  private depthWedgeMap: Map<number, { display: BondDisplay; a1: number; a2: number }> | null = null;
+  private depthWedge(bondId: number): { display: BondDisplay; a1: number; a2: number } | undefined {
+    if (!this.depthWedgeMap) {
+      this.depthWedgeMap = new Map();
+      const doc = this.doc;
+      // (each structure with a ring and an atom of three or more bonds, with depths or not: a chair
+      // with no depths shows its configuration by its shape alone, #321 on #1148; most have no
+      // ring drawn in perspective and are passed over at once, drawnDepthWedges)
+      const seen = new Set<number>();
+      for (const a of doc.atoms.values()) {
+        if (seen.has(a.id) || a.multi || doc.degree(a.id) < 3) continue;
+        const f = doc.fragmentOf(a.id);
+        for (const id of f) seen.add(id);
+        if (f.size < 6) continue;
+        // (a structure the reading fails on is saved as drawn, not the save failing)
+        try { for (const [k, v] of drawnDepthWedges(doc, f)) this.depthWedgeMap.set(k, v); } catch { /* drawn as it is */ }
+      }
+    }
+    return this.depthWedgeMap.get(bondId);
+  }
+
+  /**
+   * A plain bond of a ring drawn in perspective (a chair) that shows a configuration by its shape:
+   * other programs read configurations only from wedges, so the file gives them one, and our tag
+   * (with the word written) says it is drawn plain here; a wedge written so before, no longer
+   * wanted (the depths changed), is taken off (coordinators #388, the maintainer's choice). True
+   * when the element changed.
+   */
+  private depthWedgeOn(e: Element, b: Bond): boolean {
+    const dw = b.display === 'solid' && b.order === 1 ? this.depthWedge(b.id) : undefined;
+    const want = dw ? `${dw.display === 'wedge' ? 'Wedge' : 'WedgedHash'}${dw.a1 === b.a1 ? 'Begin' : 'End'}` : null;
+    const tag = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG);
+    let had: string | null = null;
+    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); if (v?.display === 'solid' && WEDGE_WORDS.has(v.as)) had = v.as; } catch { /* not ours */ }
+    if (want === null && had === null) return false;
+    if (want !== null && had === want && e.getAttribute('Display') === want) return false;
+    if (tag && (want !== null || had !== null)) e.removeChild(tag);
+    if (want !== null) {
+      e.setAttribute('Display', want);
+      e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify({ display: 'solid', as: want }), Visible: 'no' }));
+    } else if (b.display === 'solid' && had !== null) {
+      // (the word written, or its twin from the other end: patchBond turns a WedgeEnd round to a
+      // WedgeBegin when it writes the bond's ends afresh, #321 on #1148)
+      const d = e.getAttribute('Display'), twin = had.endsWith('Begin') ? had.replace(/Begin$/, 'End') : had.replace(/End$/, 'Begin');
+      if (d === had || d === twin) e.removeAttribute('Display');
+    }
+    return true;
   }
 
   private patchBond(e: Element, b: Bond, o?: Bond | null): void {
@@ -3668,9 +3726,8 @@ function cellStructures(e: Element): boolean {
   const table = e.nodeName === 'table' ? e : descendants(e).find((k) => k.nodeName === 'table');
   if (!table) return false;
   return kids(table).some((pg) => pg.nodeName === 'page' && kids(pg).some((f) => {
-    if (f.nodeName !== 'fragment') return false;
-    const nodes = kids(f).filter((k) => k.nodeName === 'n');
-    return nodes.length !== 1 || kids(f).some((k) => k.nodeName === 'b') || !kids(nodes[0]).some((k) => k.nodeName === 't');
+    // (as the reader tells them apart: a lone Na+ or BF4- is a structure; coordinators #932)
+    return f.nodeName === 'fragment' && !cellLabelText(f);
   }));
 }
 

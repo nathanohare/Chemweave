@@ -321,7 +321,7 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     const s = got.book.sheets[0];
     expect(s.cell(0, 16383)?.input).toBe('1');
     expect(s.cell(199, 0)).toBeUndefined();
-    expect(got.warnings.join(' ')).toMatch(/2,000,000 cells in all/);
+    expect(got.warnings.join(' ')).toMatch(/values the file repeats are read up to 2,000,000 cells in all/);
   }, 60000);
   it('empty text cells repeated across the columns use none of the budget', () => {
     const blank = '<table:table-row><table:table-cell office:value-type="string" table:number-columns-repeated="16384"><text:p></text:p></table:table-cell></table:table-row>';
@@ -339,6 +339,8 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     const w = readOds(ods(looks + tail, auto)).warnings.join(' ');
     expect(w).toMatch(/cells with formatting only were left out/);
     expect(w).not.toMatch(/of values/);
+    // (formatting alone has a budget of its own, apart from the values')
+    expect(w).toMatch(/formatting alone that the file repeats is read up to 2,000,000 cells in all, besides the cells with values/);
     expect(w).not.toMatch(/Heights or hiding/);
   }, 60000);
   it('says rows with formatting only were left out in those words, not as rows of values', () => {
@@ -348,6 +350,34 @@ describe('outside review of batch #805: OpenDocument spreadsheets', () => {
     expect(w).toMatch(/repeated rows with formatting only \([\d,]+ cells\) were left out/);
     expect(w).not.toMatch(/of values/);
   }, 60000);
+  it('rows with formatting only don\'t use up the room for repeated rows of values after them', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    // eight runs of 1,000 rows of 250 formatted empty cells (2,000,000 cells of formatting only), then
+    // a run of 1,000 rows of two numbers
+    const looks = `<table:table-row table:number-rows-repeated="1000"><table:table-cell table:style-name="ce1" table:number-columns-repeated="250"/></table:table-row>`.repeat(8);
+    const values = `<table:table-row table:number-rows-repeated="1000">${num(1)}${num(2)}</table:table-row>`;
+    const got = readOds(ods(looks + values, auto));
+    const s = got.book.sheets[0];
+    expect(s.cell(8000, 1)?.input).toBe('2');
+    expect(s.cell(8999, 1)?.input).toBe('2');
+    expect(got.warnings.join(' ')).not.toMatch(/of values/);
+    // (the looks themselves are all kept: 2,000,000 cells, the most the looks may take)
+    expect(s.styleAt(7999, 249)?.fill).toBeTruthy();
+  }, 60000);
+  it('a repeated row of values is counted once against the room for values when the room for formatting alone has run out', () => {
+    const auto = '<style:style style:name="ce1" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>';
+    // 600 rows of 16 runs of 256 formatted empty cells: more than the 2,000,000 cells of formatting alone
+    const looks = `<table:table-row>${'<table:table-cell table:style-name="ce1" table:number-columns-repeated="256"/>'.repeat(16)}</table:table-row>`.repeat(600);
+    // a row repeated twice: 1,000 numbers and two formatted empty cells (2,000 cells of values)
+    const twice = `<table:table-row table:number-rows-repeated="2">${num(1, 1000)}<table:table-cell table:style-name="ce1" table:number-columns-repeated="2"/></table:table-row>`;
+    // then 999,000 rows of two numbers: the 1,998,000 cells of values left
+    const rest = `<table:table-row table:number-rows-repeated="999000">${num(2, 2)}</table:table-row>`;
+    const got = readOds(ods(looks + twice + rest, auto));
+    const s = got.book.sheets[0];
+    expect(s.cell(601, 999)?.input).toBe('1');
+    expect(s.cell(602 + 998999, 1)?.input).toBe('2');
+    expect(got.warnings.join(' ')).not.toMatch(/of values/);
+  }, 120000);
   it('a damaged merge span stays inside the sheet, and a negative column repeat in the column list moves no column back', () => {
     const cols = '<table:table-column table:number-columns-repeated="-5"/><table:table-column table:visibility="collapse"/>';
     const row = '<table:table-row><table:table-cell table:number-columns-spanned="1e400" table:number-rows-spanned="2.5" office:value-type="float" office:value="1"/></table:table-row>';

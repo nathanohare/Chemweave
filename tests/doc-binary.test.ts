@@ -8,6 +8,7 @@ import { writeCfb } from '../src/io/cfb';
 import { makeDoc, sprm, type TestStyle } from './doc-binary-maker';
 import { hyperlinkOf, isDoc, readDoc } from '../src/io/doc-binary';
 import * as rt from '../src/richtext';
+import { listMarkers } from '../src/text/paragraphs';
 
 describe('.doc (Word 97-2003)', () => {
   it('opens the text with its formatting and headings', () => {
@@ -142,5 +143,22 @@ describe('.doc lists from a paragraph style, and in table cells', () => {
     expect(cell && rt.plainText(cell.runs)).toBe('Dry\nFilter');
     expect(cell?.paras?.map((p) => p.list)).toEqual(['number', 'number']);
     expect(tb?.kind === 'table' && tb.table.rows[0][1].paras?.[0]?.list).toBeUndefined();
+  });
+});
+
+describe('.doc list overrides that start levels again (batch #991)', () => {
+  // [MS-DOC] 2.9.131 LFO and 2.9.133 LFOLVL: a list override starts a level again (from iStartAt)
+  // only where its LFOLVL for that level has fStartAt; its other levels count on with the list's
+  // other paragraphs, whichever override they name (2.6.2 sprmPIlfo, sprmPIlvl)
+  it('counts on at a level the override doesn\'t start again, and starts again only the level it does', () => {
+    const item = (ilfo: number, level: number) => [...sprm(0x460b, ilfo, 0), ...sprm(0x260a, level)];
+    const { doc } = readDoc(makeDoc([
+      { text: 'One\r', pap: item(1, 0) },
+      { text: 'Two\r', pap: item(1, 0) },
+      { text: 'Three\r', pap: item(2, 0) },
+      { text: 'Sub\r', pap: item(2, 1) },
+    ], [], undefined, {}, [{ nfc: 0 }], [{ lsid: 1, starts: [{ ilvl: 1, start: 4 }] }]));
+    expect(listMarkers(doc.paras).slice(0, 3)).toEqual(['1.', '2.', '3.']);
+    expect(doc.paras[3].startAt).toBe(4);
   });
 });

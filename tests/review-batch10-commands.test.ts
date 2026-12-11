@@ -53,6 +53,19 @@ describe('cover pages (F092, F506)', () => {
   });
 });
 
+describe('cover page break (outside review of #1081)', () => {
+  it('gives the break after the cover only the last line\'s look, never its tracked change or link', () => {
+    const t = plainDoc(['Body text']);
+    const c = insertCover(t, COVER_PAGES.find((d) => d.id === 'plain')!, '#1f4e79', { ...runStyleOf(t.styles.Normal), rev: INS, link: 'https://example.com' }, field(100));
+    const text = rt.plainText(c.runs);
+    const at = text.indexOf('Body text') - 1;
+    let pos = 0;
+    const brk = c.runs.find((r) => { const hit = pos <= at && at < pos + r.text.length; pos += r.text.length; return hit; })!;
+    expect(brk.rev).toBeUndefined();
+    expect(brk.link).toBeUndefined();
+  });
+});
+
 describe('Quick Parts (F505)', () => {
   it('saves the text as it reads: no deleted words, no tracked marks', () => {
     const t: DocText = { ...newDocument(), runs: [{ text: 'Dry over ' }, { text: 'MgSO4', rev: DEL }, { text: 'Na2SO4', rev: INS }, { text: ' and filter.', fmt: `${who.author}|${who.date}|{}` }], paras: [{}] };

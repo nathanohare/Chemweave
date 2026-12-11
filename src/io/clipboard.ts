@@ -22,7 +22,7 @@ import { soundContents, soundStyle } from './clip-check';
 import { freshGroups } from '../editor/groups';
 import { hasMolfile, isStructureText, pastedTable, tableHtml, tableTsv, type PastedRows } from './table-clip';
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { Doc, enhancedGroupsFor, type MorphStep, type TableData } from '../model';
+import { Doc, enhancedGroupsFor, type MorphStep, type PictureFx, type TableData } from '../model';
 import type { Vec } from '../geom';
 import type { Selection } from '../editor/editor';
 import { readCdxml } from './cdxml';
@@ -33,8 +33,9 @@ import { measureText } from '../render/renderer';
 import { fitPasted, typicalBondLength } from './fit-drawing';
 
 export { fitPasted, typicalBondLength };
+import { fxDrawingReady } from '../render/fx-ready';
 import { fxPicturesReady, hasFx } from '../render/picture-fx';
-import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare } from '../render/picture';
+import { recordPicture, pictureEmfWithPictures, pictureSvg, pictureCanvas, canvasPng, canvasDib, holdsCroppedPicture, pictureSvgToShare, dropUnreadFx } from '../render/picture';
 import { emfToSvg } from '../render/emf-read';
 import type { Item } from '../render/vector';
 import { itemsToEmf, withDrawing, drawingInEmf, type EmfBox } from '../render/emf';
@@ -588,6 +589,9 @@ function objectSize(emf: Uint8Array): Uint8Array {
  * whole, so the cropped-away part would reach whoever gets the document (as takeForExport, picture-embed.ts).
  */
 export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Array> {
+  // (a picture with effects, a mask or a removed background among them, is drawn from a decoded copy, and is the whole
+  // original until its image has decoded: wait for it, as drawingSvgToShare does, so the picture Word shows is the one on screen)
+  await fxDrawingReady(doc);
   const pic = recordPicture(doc);
   if (!pic) return new Uint8Array();
   const emf = await pictureEmfWithPictures(pic);
@@ -656,6 +660,9 @@ export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<
  */
 export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
   const part = extractDrawing(doc, sel);
+  // (on the desktop app's own clipboard, which needs no key press to count: pictures with effects waited for, as
+  // embeddedPicture does, so the metafile and bitmap show them as on screen; a browser's must be asked straight away)
+  if (nativeClipboard) await fxDrawingReady(part);
   const pic = isEmpty(part) ? null : recordPicture(part);
   if (!pic) { taken(false, true); return 'There is nothing to copy.'; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
@@ -817,8 +824,12 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
  * nothing to show. A picture made as SVG here (a crystal structure, say) picked on its own goes
  * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture.
  */
-export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
-  const part = extractDrawing(doc, sel);
+export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string | null {
+  return partSvg(extractDrawing(doc, sel), margin);
+}
+
+/** drawingSvg of a drawing already taken out of the document. */
+function partSvg(part: Doc, margin = 2): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
   if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
@@ -829,7 +840,7 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
       return text.replace(/<svg\b([^>]*?)\swidth="[^"]*"([^>]*?)\sheight="[^"]*"/, `<svg$1 width="${+w.toFixed(2)}pt"$2 height="${+h.toFixed(2)}pt"`);
     } catch { /* drawn below instead */ }
   }
-  const pic = recordPicture(part);
+  const pic = recordPicture(part, margin);
   return pic ? pictureSvg(pic) : null;
 }
 
@@ -838,16 +849,60 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
   const part = extractDrawing(doc, sel);
-  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
-  // (a picture cut to a shape or with its background removed reaches the SVG through its effects picture, which is the
-  // whole original until its image has decoded: wait for it, so a drawing never shown on screen is cut down too)
-  // (only pictures with effects are drawn from a decoded copy; a plain crop is cut from the data itself)
+  // (a picture with effects (cut to a shape, its background removed, recolored) reaches the SVG through its effects
+  // picture, which is the whole original until its image has decoded: wait for it, so a drawing never shown on screen
+  // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
   const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   if (withFx.length) await fxPicturesReady(withFx);
-  const pic = recordPicture(part);
-  return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
+  // (all from the drawing as it was taken out, not as it is after the wait: what was checked is what goes)
+  if (!holdsCroppedPicture(part)) { const svg = partSvg(part, margin); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  // (one whose effects picture still isn't there, its image not decoded in time or not decodable,
+  // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
+  const unmade = dropUnreadFx(part);
+  if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
+  const pic = recordPicture(part, margin);
+  // (nothing left to draw but hidden things: said as pictures that couldn't be read, when there were some)
+  if (!pic) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
+  const { svg, missed, empty } = await pictureSvgToShare(pic);
+  // (and when the pictures left were all cropped ones that couldn't be read: nothing is copied, and that is said)
+  if (empty && missed + unmade) return { svg: '', cropped: true, missed: missed + unmade };
+  return { svg, missed: missed + unmade, cropped: true };
+}
+
+/** Said when Copy as SVG had nothing to copy but pictures it couldn't read (drawingSvgToShare's svg ''). */
+export const SVG_NOT_READ = 'Not copied: the picture could not be read. Try again once it shows.';
+
+/**
+ * Said after Copy as SVG, Export Picture or a table cell's picture when pictures were left out
+ * (drawingSvgToShare's `missed`): cropped ones not read, or ones cut to a shape or with their
+ * background removed whose effects could not be worked out in time.
+ */
+export function missedPicturesNote(n: number): string {
+  return !n ? '' : n === 1 ? 'One picture could not be read in time, so it was left out.' : `${n} pictures could not be read in time, so they were left out.`;
+}
+
+/**
+ * A Document's picture as an SVG to give away (Copy as SVG): one with effects (cut to a shape, its
+ * background removed) drawn as shown, through drawingSvgToShare, never as its original; others as
+ * themselves (an SVG picture as its own file, any other inside an SVG), sized as placed, in points.
+ */
+export async function documentPictureSvgToShare(o: { kind: 'picture'; src: string; w: number; h: number; scale?: number; px?: { w: number; h: number }; fx?: PictureFx; flipH?: boolean; flipV?: boolean }): Promise<{ svg: string; missed: number } | null> {
+  const k = o.scale ?? 1, w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
+  if (hasFx(o.fx)) {
+    const d = new Doc();
+    d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
+    const got = await drawingSvgToShare(d, null, 0);
+    return got ? { svg: got.svg, missed: got.missed } : null;
+  }
+  if (/^data:image\/svg\+xml/.test(o.src)) {
+    try {
+      return { svg: new TextDecoder().decode(fromDataUrl(o.src).bytes), missed: 0 };
+    } catch { /* goes inside an SVG below */ }
+  }
+  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`, missed: 0 };
 }
 
 /**

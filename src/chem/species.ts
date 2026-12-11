@@ -7,6 +7,8 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import { figureHeld } from '../editor/frames';
+import { atomCharge } from '../label-charge';
 import type { Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
 import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
@@ -578,6 +580,8 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   let r: CaptionReading;
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
+  // (the text of a hidden figure, an energy diagram's or a Newman projection's, isn't drawn: not read either, figureHeld)
+  else if (figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {
@@ -701,7 +705,8 @@ export function allSpecies(doc: Doc, m: Measure = plainMeasure(doc)): PlacedSpec
  * label or with other compounds keeps its own numbers.
  */
 export function groupedIonFragments(doc: Doc, frag: Set<number>): Set<number>[] {
-  const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) q += doc.atoms.get(id)?.charge ?? 0; return q; };
+  // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
+  const charge = (f: Iterable<number>) => { let q = 0; for (const id of f) { const a = doc.atoms.get(id); if (a) q += atomCharge(a); } return q; };
   if (!charge(frag)) return [];
   const groups = new Set<number>();
   for (const id of frag) { const g = doc.atoms.get(id)?.grp; if (g !== undefined) groups.add(g); }

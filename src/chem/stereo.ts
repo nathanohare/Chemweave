@@ -78,8 +78,9 @@ export function possibleStereocentres(doc: Doc, atoms: Iterable<number>): Set<nu
   // label is ¹³C); any other label (an abbreviation) is never a centre.
   const read = ids.map((id, i) => {
     const a = doc.atoms.get(id)!;
-    // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H)
-    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.max(0, implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0))).fill(0), label: '' };
+    // (counted as the drawing counts them: a pyrrole N between two aromatic bonds has its H; a
+    // damaged file's fractional or huge charge rounded and bounded, not a RangeError on save, #321 on #1148)
+    if (!a.label) return { z: a.z, charge: a.charge ?? 0, iso: a.isotope ?? 0, hIso: Array<number>(Math.min(8, Math.max(0, Math.round(implicitHydrogens(a.z, doc.valenceSum(id), a.charge ?? 0)) || 0))).fill(0), label: '' };
     const g = atomLabelGraph(a, nb[i].length);
     const head = g?.atoms[0];
     const hydrogens = g ? g.atoms.slice(1) : [];

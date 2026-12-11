@@ -1517,9 +1517,9 @@ export function contentsBox(c: Contents, L: number): Rect {
 }
 
 /** Put a copy of a drawn structure (its atoms, bonds and text) in the drawing, moved by (dx, dy). Call inside an edit. */
-export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { atoms: number[]; captions: number[] } {
+export function placeContents(doc: Doc, c: Contents, dx: number, dy: number, withShapes = false): { atoms: number[]; captions: number[]; shapes: number[] } {
   const ids = new Map<number, number>();
-  const out = { atoms: [] as number[], captions: [] as number[] };
+  const out = { atoms: [] as number[], captions: [] as number[], shapes: [] as number[] };
   // multicentre points after the atoms they stand for
   for (const a of [...c.atoms.filter((x) => !x.multi), ...c.atoms.filter((x) => x.multi)]) {
     const { id, ...rest } = structuredClone(a);
@@ -1546,6 +1546,17 @@ export function placeContents(doc: Doc, c: Contents, dx: number, dy: number): { 
   for (const t of c.captions) {
     const { id: _id, attach: _at, ...rest } = structuredClone(t);
     out.captions.push(doc.addCaption({ ...rest, x: t.x + dx, y: t.y + dy }).id);
+  }
+  // (`withShapes`: the signs and dots stuck to the atoms, a salt's circled charges, on the copies;
+  // one stuck to an atom not placed, or to none, is left out)
+  if (withShapes) for (const sh of c.shapes) {
+    const { id: _id, ...rest } = structuredClone(sh);
+    if (!rest.pin) continue;
+    const ref = rest.pin.ref.map((x) => ids.get(x));
+    if (ref.some((x) => x === undefined)) continue;
+    rest.pin = { ...rest.pin, ref: ref as number[], ...(rest.pin.was ? { was: { x: rest.pin.was.x + dx, y: rest.pin.was.y + dy } } : {}) };
+    if (rest.poly) rest.poly = rest.poly.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+    out.shapes.push(doc.addShape({ ...rest, x1: sh.x1 + dx, y1: sh.y1 + dy, x2: sh.x2 + dx, y2: sh.y2 + dy }).id);
   }
   return out;
 }

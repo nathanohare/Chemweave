@@ -697,6 +697,8 @@ function moPicture(mix: MoMix, u: number, look: OrbitalLook): { w: number; h: nu
   const { left, right } = mix;
   if (!left || !right) {
     const k = (left ?? right)!;
+    // (a nonbonding π orbital, HF's F 2px and 2py, stands across the bond axis, as each half of a π pair does)
+    if (k !== 's' && mix.sym === 'π') return { w: 0.31 * u, h: u, draw: (at) => orbital(k, at, u, look, 0) };
     return { w: k === 's' ? 0.42 * u : u, h: reach(k, u).half, draw: (at) => orbital(k, at, u, look, k === 's' ? 0 : 90) };
   }
   if (left === 's' && right === 's' && mix.bonding) {

@@ -4,6 +4,7 @@
 
 import { Doc, Atom, Bond, BondDisplay, isWedge, outsideValence, radicalElectrons } from '../model';
 import { ringsThroughBond, takesBonds } from './aromatic';
+import { tablePosition } from './elements';
 import { Vec, add, sub, mul, norm, perp, dot, angleOf, fromAngle, dist, normAngle, DEG } from '../geom';
 
 /** New atoms closer than this fraction of a bond length to an existing atom join it. */
@@ -97,8 +98,9 @@ export function atomAt(doc: Doc, p: Vec, tol: number, except?: Set<number>): Ato
   let best: Atom | undefined;
   let bd = tol;
   for (const a of doc.atomsNear(p, tol)) {
-    // (a ring's middle, where a metal's hapto bond ends, is not an atom to join)
-    if (except?.has(a.id) || a.multi) continue;
+    // (a ring's middle, where a metal's hapto bond ends, is not an atom to join; nor is an atom of a
+    // ChemDraw object hidden in the Selection Pane, which isn't shown and can't be picked)
+    if (except?.has(a.id) || a.multi || a.ole?.hidden) continue;
     const d = dist(a, p);
     if (d <= bd) { bd = d; best = a; }
   }
@@ -121,10 +123,23 @@ function crowding(doc: Doc, p: Vec, L: number, ignore: Set<number>): number {
  * triple bond and one other (an alkyne or nitrile carbon, a diazonium N), or two double bonds on
  * C or N (an allene, ketene, CO2, isocyanate or azide centre; not S or Se, as SO2 is bent).
  */
-export function linearOrders(z: number, orders: number[]): boolean {
+export function linearOrders(z: number, orders: number[], charge = 0): boolean {
   if (orders.length !== 2) return false;
   if (orders.includes(3)) return true;
-  return orders[0] === 2 && orders[1] === 2 && (z === 6 || z === 7);
+  // (a C or N with a lone pair left, C2− or N−, is bent too: the same rule Clean Up uses; #797 review)
+  return orders[0] === 2 && orders[1] === 2 && (z === 6 || z === 7) && !lonePairBent(z, charge);
+}
+
+/**
+ * Whether a main-group atom with two double bonds keeps a lone pair (VSEPR: AX2E, bent, as the S of
+ * SO2), counting its valence electrons from its group less its charge. Transition metals, the
+ * f-block and helium give no answer here (false).
+ */
+export function lonePairBent(z: number, charge = 0): boolean {
+  const at = tablePosition(z);
+  if (!at || at.row > 7 || z === 2) return false;
+  const shell = at.col <= 2 ? at.col : at.col >= 13 ? at.col - 10 : 0;
+  return shell > 0 && shell - charge - 4 >= 2;
 }
 
 /**
@@ -137,7 +152,7 @@ export function linearDir(doc: Doc, atomId: number, order = 1): Vec | null {
   if (!a || bids.length !== 1) return null;
   const b = doc.bonds.get(bids[0])!;
   const n = doc.atoms.get(b.a1 === atomId ? b.a2 : b.a1)!;
-  if (n.multi || !linearOrders(a.z, [b.order, order])) return null;
+  if (n.multi || !linearOrders(a.z, [b.order, order], a.charge)) return null;
   return norm(sub(a, n));
 }
 
@@ -472,7 +487,7 @@ function straightenAtom(doc: Doc, id: number, via: number): void {
   const x = doc.atoms.get(id);
   if (!x || x.xyz || x.depth !== undefined) return;
   const bonds = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!);
-  if (!linearOrders(x.z, bonds.map((b) => b.order))) return;
+  if (!linearOrders(x.z, bonds.map((b) => b.order), x.charge)) return;
   const [p, q] = bonds.map((b) => doc.atoms.get(b.a1 === id ? b.a2 : b.a1)!);
   if (p.multi || q.multi || p.xyz || q.xyz) return;
   // the turn that puts q opposite p

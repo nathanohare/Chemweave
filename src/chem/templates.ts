@@ -61,7 +61,13 @@ export interface Template {
   shapes?: TemplateShape[];
   /** Hapto (η) bonds: the metal, the atoms it is bonded to the middle of (a Cp ring, a C=C), and how the bond is drawn when not plain. */
   hapto?: TemplateHapto[];
-  /** Variable attachments (a group on any atom of a ring): the group's atom, the ring atoms it may be on, the ring its point sits in the middle of, and how the bond is drawn when not plain. */
+  /**
+   * Variable attachments (a group on any atom of a ring): the group's atom, the ring atoms it may be
+   * on, the ring its point sits in the middle of (or just those atoms), how the bond is drawn when not
+   * plain, and, for groups that share one point (only one of them on any ring atom), that point's
+   * number, the same for each of them (null for none, when an order follows), then the bond's order
+   * when it is not single (an =O on any ring atom).
+   */
   variable?: TemplateVariable[];
   /** The attach atom is a stand-in for a metal (a ligand on M): put on a clicked atom, never joined to it by a bond. */
   onMetal?: boolean;
@@ -80,7 +86,7 @@ export interface Template {
 }
 
 export type TemplateHapto = [number, number[], BondDisplay?];
-export type TemplateVariable = [number, number[], number[], BondDisplay?];
+export type TemplateVariable = [number, number[], number[], BondDisplay?, (number | null)?, number?];
 
 export type TemplateShape = ['line' | 'oval', number, number, number, number];
 
@@ -108,6 +114,9 @@ export function setOwnTemplates(list: Template[]): void {
 /** Every way a bond is drawn (model.ts BondDisplay), for checking a template read from the settings file. */
 const BOND_DISPLAYS = new Set<unknown>(['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'] satisfies BondDisplay[]);
 
+/** The bond orders the drawing has (model.ts Bond.order, and PARTIAL), for a variable attachment's order read from the settings file. */
+const BOND_ORDERS = new Set<unknown>([0.5, 1, 1.5, 2, 3, 4]);
+
 /** Own templates read from the settings file, keeping only ones that make sense. */
 export function parseOwnTemplates(raw: unknown): Template[] {
   if (!Array.isArray(raw)) return [];
@@ -126,8 +135,19 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     // all in the ring; the ring, each atom once; and a bond display the drawing knows, or none)
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
-      && v[2].length >= 3 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
-      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3]))) : [];
+      && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
+      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || BOND_ORDERS.has(v[5]))) : [];
+    // (groups that share a point, by its number, share its atoms and ring too: a later one that
+    // doesn't keeps a point of its own)
+    const firstOf = new Map<number, TemplateVariable>();
+    const same = (x: number[], y: number[]) => x.length === y.length && x.every((i) => y.includes(i));
+    for (let k = 0; k < variable.length; k++) {
+      const v = variable[k] as TemplateVariable, n = v[4];
+      if (n === undefined || n === null) continue;
+      const f = firstOf.get(n);
+      if (!f) firstOf.set(n, v);
+      else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3] ?? 'solid'] : [v[0], v[1], v[2], v[3] ?? 'solid', null, v[5]];
+    }
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
   }
   return out;
@@ -167,6 +187,9 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
   // (a variable attachment, a group on any atom of a ring, is a multicenter point too, but it is not
   // a metal's hapto bond: it is kept as its own kind, so a saved template puts it back as one)
   const hapto: TemplateHapto[] = [], variable: TemplateVariable[] = [];
+  // (each point with two or more groups on it, numbered, so placing the template makes it one
+  // point again and not one each, which would let two of them on one ring atom; #1132, from #1090)
+  const shared = new Map<number, number>();
   for (const b of doc.bonds.values()) {
     const p = doc.atoms.get(b.a1), q = doc.atoms.get(b.a2);
     const [c, m] = p?.multi ? [p, q] : q?.multi ? [q, p] : [];
@@ -175,7 +198,13 @@ export function templateFromAtoms(doc: Doc, ids: Iterable<number>, name: string,
       const ring = c.ringOf ?? c.multi;
       if (!ring.every((i) => index.has(i))) continue;
       const v: TemplateVariable = [index.get(m.id)!, c.multi.map((i) => index.get(i)!), ring.map((i) => index.get(i)!)];
-      if (b.display !== 'solid') v.push(b.display);
+      const groups = (doc.adj.get(c.id) ?? []).filter((x) => { const e = doc.bonds.get(x)!; return index.has(e.a1 === c.id ? e.a2 : e.a1); }).length;
+      if (groups > 1) {
+        if (!shared.has(c.id)) shared.set(c.id, shared.size);
+        v.push(b.display, shared.get(c.id)!);
+      } else if (b.display !== 'solid' || b.order !== 1) v.push(b.display);
+      // (a double bond, an =O on any ring atom, stays double: #321 on #1145)
+      if (b.order !== 1) { if (v.length < 5) v.push(null); v.push(b.order); }
       variable.push(v);
       continue;
     }
@@ -368,12 +397,30 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
     for (const [id, d] of turned) if (d !== doc.bonds.get(id)!.display) doc.updateBond(id, { display: d });
   }
   for (const [m, members, display] of t.hapto ?? []) bondHapto(doc, ids[m], members.map((i) => ids[i]), display ?? 'solid');
-  for (const [from, members, ring, display] of t.variable ?? []) {
-    const multi = members.map((i) => ids[i]), ringOf = ring.map((i) => ids[i]);
-    const at = doc.centreOf({ multi, ringOf });
-    if (!at) continue;
-    const pt = doc.addAtom(at.x, at.y, 0, { multi, ringOf, variable: true, ...extra });
-    doc.addBond(ids[from], pt.id, 1, display ?? 'solid', extra);
+  // (a point numbered in the template is made once, for all its groups)
+  const points = new Map<number, number>();
+  for (const [from, members, ring, display, point, order] of t.variable ?? []) {
+    const multi = members.map((i) => ids[i]);
+    // (a "ring" of two atoms is just the atoms it may be on: a point with no ring of its own, as
+    // from a file)
+    const ringOf = ring.length < 3 ? undefined : ring.map((i) => ids[i]);
+    let pt = point === undefined || point === null ? undefined : points.get(point);
+    if (pt === undefined) {
+      const at = doc.centreOf({ multi, ringOf });
+      if (!at) continue;
+      pt = doc.addAtom(at.x, at.y, 0, { multi, ...(ringOf ? { ringOf } : {}), variable: true, ...extra }).id;
+      if (point !== undefined && point !== null) points.set(point, pt);
+    }
+    // (an =O placed on an atom already there with no room for a double bond, an O already
+    // bonded, is bonded singly rather than overbonded: #321 on #1145)
+    let bo = order ?? 1;
+    const fa = doc.atoms.get(ids[from]);
+    if (bo > 1 && fa && shared.has(ids[from])) {
+      let used = radicalElectrons(fa);
+      for (const bid of doc.adj.get(ids[from]) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
+      if (!takesBonds(fa, Math.ceil(used - 1e-6) + bo)) bo = 1;
+    }
+    if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, bo, display ?? 'solid', extra);
   }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   if (depth) layerByDepth(doc, ids);

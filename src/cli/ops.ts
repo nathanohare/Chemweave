@@ -15,11 +15,14 @@ import { addMolfile, chemFormatOf, queryNotes, quadrupleNote, readScene, sceneTo
 import { splitSmilesList, molblockEnd } from '../io/batch-convert';
 import { haptoJoins, smilesMolfile } from '../chem/molfile';
 import { genericNamesOf } from '../chem/markush';
+import { groupedIonFragments, groupedIons, placeSpecies } from '../chem/species';
+import { atomCharge } from '../label-charge';
 import { isElementList } from '../chem/labels';
 import { repeatGroups, expandNumbered, weighLeftUnits, leftUnitsProblem } from '../chem/polymer';
 import { withRepeats } from '../ui/analysis-panel';
 import { hasWildcard, smilesHasWildcard } from '../chem/formula';
-import { recordPicture, pictureSvg, pictureEmf, type Picture } from '../render/picture';
+import { recordPicture, pictureEmf, type Picture } from '../render/picture';
+import { cropPicturesForSvg, itemsToSvg } from '../render/svg';
 import { writePdf } from '../io/pdf';
 import { parseReply, cleanName, attachmentAtoms, cxNotes } from '../chem/names';
 import { cxSmiles, cxLeftOutNote } from '../chem/reaction-io';
@@ -738,7 +741,13 @@ async function writeDrawingAs(d: Drawing, format: OutFormat, png: PngOptions, o:
     case 'cml': return chem(writeCmlFile(doc));
     case 'ket': return chem(writeKetFile(doc));
     case 'smi': return holds(await smilesLines(d.each ?? [d]));
-    case 'svg': return { data: pictureSvg(picture()), notes: [] };
+    case 'svg': {
+      // (a cropped picture would keep its cropped-away part in the file, under a clip anyone can take off, as
+      // svg.ts cropPicturesForSvg says; the command line can't read a picture's pixels to cut it down, so it is left out)
+      const p = picture();
+      const cut = await cropPicturesForSvg(p.items, async () => null);
+      return { data: itemsToSvg(cut.items, p.box), notes: cut.missed ? [`${cut.missed} cropped picture${cut.missed === 1 ? ' was' : 's were'} left out of the SVG file, which would keep the cropped-away part: export it from the app, or as png (the command line's pdf shows pictures as gray boxes)`] : [] };
+    }
     case 'png': {
       const want = png.dpi ?? 300;
       const r = await picturePng(picture(), png);
@@ -803,6 +812,23 @@ export const WILDCARD_NOTE = 'It has atoms that can\'t be weighed (a wildcard at
 const round = (x: number, places: number) => Number(x.toFixed(places));
 
 /**
+ * Drawn counterions grouped (Format ▸ Group) with a charged structure counted with it as one salt, as
+ * the Analysis panel counts them (groupedIonFragments): two Na⁺ grouped with one SO₄²⁻ are one sodium sulfate.
+ */
+function mergeGroupedIons(doc: Doc, sets: Set<number>[]): Set<number>[] {
+  const seen = new Set<number>();
+  const out: Set<number>[] = [];
+  for (const ids of sets) {
+    if ([...ids].some((id) => seen.has(id))) continue;
+    const f = new Set(ids);
+    for (const g of groupedIonFragments(doc, f)) for (const x of g) f.add(x);
+    for (const x of f) seen.add(x);
+    out.push(f);
+  }
+  return out;
+}
+
+/**
  * The structures of a drawing, as the app's Analysis panel would describe them: each connected
  * set of atoms, or all of them as one compound for a record (a salt from an SD file or a SMILES).
  */
@@ -810,14 +836,23 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
   const drawing: Drawing = d instanceof Doc ? { name: '', doc: d } : d;
   const doc = drawing.doc;
   // (numbered as set_stereo and describe_objects count them: a figure's own atoms are not a structure)
-  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : structureSets(doc);
+  const sets = drawing.record && doc.atoms.size ? [new Set(doc.atoms.keys())] : mergeGroupedIons(doc, structureSets(doc));
   const out: StructureInfo[] = [];
   const groups = repeatGroups(doc);
+  // (each grouped ion counts once, with a charged structure: never again with every other structure in its group)
+  const usedIons = new Set<number>();
   for (const ids of sets) {
     // (the molfile every SMILES export makes: atom maps and and/or stereo groups kept), with each
     // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
-    const raw = x ? smilesMolfile(x.doc, x.ids) : smilesMolfile(doc, ids);
+    // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
+    let charge = 0;
+    // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
+    for (const id of ids) { const a = doc.atoms.get(id); if (a) charge += atomCharge(a); }
+    const ions = charge ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
+    for (const c of ions) usedIons.add(c.id);
+    const species = ions.length ? placeSpecies(doc, ions) : undefined;
+    const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);
     // (an atom made for a drawn-out unit is not in the drawing; a crossing bond the drawing-out
     // moved is cut where it now is, by the molfile's atoms, as the Analysis panel's analysisExport does)
     const at = new Map(raw.map.map((id, k) => [id, k]));
