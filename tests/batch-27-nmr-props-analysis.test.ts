@@ -202,3 +202,79 @@ describe('peak lists after the second review', () => {
     expect(si('C13 NMR: 170.5, 77.2').map((p) => p.shift)).toEqual([170.5, 77.2]);
   });
 });
+
+describe('after the outside review', () => {
+  const check = (text: string) => parsePeakLists(text).map((l) => [l.nuc, l.peaks.map((p) => p.value)]);
+  const si = (text: string) => peaks(text).map((p) => p.shift);
+
+  it('Check NMR Data: an elemental analysis written with a non-breaking space still ends the list', () => {
+    expect(check('13C NMR (101 MHz, CDCl3) δ 170.5, 128.4. Elemental analysis: C, 54.53; H, 9.15')).toEqual([['13C', [170.5, 128.4]]]);
+  });
+
+  it('Check NMR Data: whole-number shifts with counts after a repeated δC are kept', () => {
+    expect(check('13C NMR (101 MHz, CDCl3) δC170 (2C), δC128 (2C)')).toEqual([['13C', [170, 128]]]);
+  });
+
+  it('Check NMR Data: a glued δH or δC heading is a mark, so a later spaced heading does not hide it', () => {
+    expect(check('δH7.26 (s, 1H), δH −0.05 (s, 9H)')).toEqual([['1H', [7.26, -0.05]]]);
+  });
+
+  it('Check NMR Data: a repeated heading after data that ended the list starts a list of its own', () => {
+    expect(check('δH 7.26 (s, 1H), HRMS m/z 123.45. δH 2.10 (s, 3H)')).toEqual([['1H', [7.26]], ['1H', [2.1]]]);
+  });
+
+  it('Check NMR Data: a frequency written outside brackets is not a shift', () => {
+    const [l] = parsePeakLists('13C NMR, 100.6 MHz, δ 170.5, 128.4');
+    expect(l.peaks.map((p) => p.value)).toEqual([170.5, 128.4]);
+    expect(l.sf).toBe(100.6);
+  });
+
+  it('SI reader: glued whole-number shifts with counts after a repeated δ are read', () => {
+    expect(si('13C NMR δC170 (2C), δC128 (2C)')).toEqual([170, 128]);
+    expect(si('1H NMR δH7.26 (s, 1H), δH0 (s, 9H)')).toEqual([7.26, 0]);
+    expect(si('13C NMR δC1 (170.5), δC2 (141.2)')).toEqual([170.5, 141.2]);
+  });
+
+  it('SI reader: only C and H labels with a shift-like value are read as shifts', () => {
+    expect(si('1H NMR δ 7.26 (s, 1H); HRMS (EI), C12 (144.0000)')).toEqual([7.26]);
+    expect(si('1H NMR δ 7.26 (s, 1H); T1 (2.50) s')).toEqual([7.26]);
+    expect(si('13C NMR δ 170.5, C2 (141.2), Cq-4 128.4')).toEqual([170.5, 141.2, 128.4]);
+  });
+
+  it('Knowledge Base search: an imported cell with a true minus sign matches a negative shift', async () => {
+    const t = await import('../src/kb/tables');
+    expect(t.cellShiftRanges('−0.05')).toEqual([[-0.05, -0.05]]);
+    expect(t.cellShiftRanges('−0.10 – −0.02')).toEqual([[-0.1, -0.02]]);
+  });
+
+  it('Analysis panel: thermochemistry that does not need the boiling point stays past 1000 K', async () => {
+    const { panelProps } = await import('../src/chem/props');
+    const { analysisHtml } = await import('../src/ui/analysis-panel');
+    // a C36 alkane: Joback's Tb = 198 + 2 × 23.58 (−CH3) + 34 × 22.88 (−CH2−) = 1023 K (Joback and Reid 1987, Table 1)
+    const mol = RDKit.get_mol('C'.repeat(36));
+    const p = panelProps(RDKit, mol);
+    mol.delete();
+    expect(p.joback.tb).toBeCloseTo(198 + 2 * 23.58 + 34 * 22.88, 1);
+    expect(analysis.jobackTb(p.joback)).toBeNull();
+    expect(p.vp).toBeNull();
+    const html = analysisHtml({ formula: 'C36H74', exact: 506.579, mw: 507.0, charge: 0, smiles: 'C'.repeat(36), props: p }, 0, '[M+H]+', {});
+    expect(html).toContain('Critical pressure');
+    expect(html).toContain('ΔH<sub>f</sub>° (gas)');
+  });
+});
+
+describe('Knowledge Base vapor pressure temperatures', () => {
+  it('gives the temperature of the pressure shown, not of another one in scientific notation', async () => {
+    const kb = await import('../src/kb/compounds');
+    // 20 Pa = 0.150 mmHg (1 Pa = 0.00750062 mmHg, 760 mmHg = 101325 Pa, BIPM SI Brochure)
+    const row = kb.constantsRow({ cid: 1, name: 'x', formula: 'C', mw: 16, smiles: 'C', vp: { text: '20 Pa at 25 °C; 1.2e-3 Pa at 80 °C', source: 'test' } } as never);
+    expect(row.vp).toBe('0.15');
+    expect(row.vpAt).toBe(25);
+  });
+});
+
+describe('Check NMR Data glued carbon headings', () => {
+  it('reads δC1 (14.1), δC2 (18.2) as carbon shifts, though every shift is under 20', () => {
+    expect(parsePeakLists('δC1 (14.1), δC2 (18.2)').map((l) => [l.nuc, l.peaks.map((p) => p.value)])).toEqual([['13C', [14.1, 18.2]]]);
+  });
+});

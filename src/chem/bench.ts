@@ -110,9 +110,10 @@ export function readPressureAt(texts: string[]): { kPa: number; at: number | nul
       return m ? saneCelsius(Number(m[1].replace('−', '-')), m[2]) : null;
     };
     // scientific notation first ("1.2e-3 mm Hg", "1.2e+3 Pa"), so its exponent isn't read as the number
+    // (though a plain pressure written before it, "20 Pa at 25 °C; 1.2e+3 Pa at 80 °C", comes first)
     const e = /(\d+(?:\.\d+)?e[−+-]?\d+)\s*(mm\s*Hg|mmHg|torr|kPa|hPa|MPa|Pa|atm|bar|mbar)\b/i.exec(text);
-    if (e) return { kPa: kPaOf(Number(e[1].replace('−', '-')), e[2]), at: at(e.index, e.index + e[0].length) };
     const m = PRESSURE.exec(text);
+    if (e && !(m && m.index + m[0].length <= e.index)) return { kPa: kPaOf(Number(e[1].replace('−', '-')), e[2]), at: at(e.index, e.index + e[0].length) };
     // (millipascals, "48,000 mPa", read apart from megapascals, "MPa", only by their case)
     if (m) return { kPa: kPaOf(toNum(m[1]), m[2]), at: at(m.index, m.index + m[0].length) };
   }
