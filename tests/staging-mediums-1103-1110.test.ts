@@ -1,7 +1,10 @@
+// @vitest-environment jsdom
+//
 // The high and medium findings from the outside reviews of [B]'s staging PRs #1103, #1065 and
 // #1110 (coordinators #1153-#1157): curved-arrow products, labels and reaction files.
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
+import { dist } from '../src/geom';
 import { plainMeasure } from '../src/chem/reaction';
 import { pushArrow, pushPins, type PushEnd } from '../src/chem/mechanism';
 import { productDrawing, pushArrowsOf, readPushes } from '../src/chem/push-electrons';
@@ -36,7 +39,7 @@ describe('Draw Next Intermediate ▸ a carbene adding to an alkene', () => {
 });
 
 describe('Draw Next Intermediate ▸ a structure brought alongside with a bold or dashed bond', () => {
-  it('is never mirrored, which would invert its stereocenter', () => {
+  it('keeps its stereocenter: never mirrored, or mirrored with its wedges turned over', () => {
     // the Diels–Alder reaction of buta-1,3-diene and a dienophile with a substituent drawn bold
     // (Clayden, Greeves and Warren, Organic Chemistry, 2nd edn, ch. 34)
     for (const display of ['bold', 'dash', 'wedge'] as const) {
@@ -65,7 +68,13 @@ describe('Draw Next Intermediate ▸ a structure brought alongside with a bold o
         pushTo(doc, bond(c[2], c[3]), { kind: 'gap', a1: c[3], a2: e[1] });
         pushTo(doc, bond(e[0], e[1]), { kind: 'gap', a1: e[0], a2: c[0] });
         const out = productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())));
-        if (out) expect(side(out), `${display} ${shift}`).toBe(before);
+        expect(out, `${display} ${shift}`).not.toBeNull();
+        // (its configuration: the side the substituent is drawn on, times toward or away from the viewer; a
+        // wedge may be mirrored only turned over to a hashed wedge, which keeps it)
+        const sense = (d: typeof doc) => { const b = [...d.bonds.values()].find((x) => (x.a1 === e[0] && x.a2 === s) || (x.a1 === s && x.a2 === e[0]))!; return ['wedge', 'bold'].includes(b.display) ? 1 : -1; };
+        expect(side(out!) * sense(out!), `${display} ${shift}`).toBe(before * sense(doc));
+        // (and a wedged one, mirrored, keeps both new bonds about a bond long)
+        if (display === 'wedge') for (const [a, b] of [[c[0], e[0]], [c[3], e[1]]]) expect(dist(out!.atoms.get(a)!, out!.atoms.get(b)!) / L, `${display} ${shift}`).toBeLessThan(1.4);
       }
     }
   });
@@ -101,6 +110,10 @@ describe('Hide and Lock ▸ a figure with structures drawn in it', () => {
     const held = figureHeld(doc);
     expect([...(held.locked.atoms ?? [])].sort()).toEqual([...ids].sort());
     expect(held.hidden.atoms?.size ?? 0).toBe(0);
+    // (worked out again once the figure is unlocked)
+    const frame = [...doc.shapes.values()].find((x) => x.frame)!;
+    doc.edit('Unlock', () => doc.updateShape(frame.id, { locked: false }));
+    expect(figureHeld(doc).locked.atoms?.size ?? 0).toBe(0);
   });
 });
 
@@ -117,13 +130,25 @@ describe('Labels ▸ a dative bond and a charged group read from a file', () => 
     });
     expect(labelTip('PPh3', labelTipBonds(doc, p))!.formula).toBe('C18H15P');
   });
-  it('a label with its own charged group, BF4− as a file keeps it, is charged once', async () => {
+  it('a contracted label with a charged group, BF4−, is charged once after a CDXML round trip through ChemDraw', async () => {
     const { groupGraph } = await import('../src/chem/group-smiles');
-    // tetrafluoroborate, BF4−, charge −1 (PubChem CID 26255)
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const { readCdxml } = await import('../src/io/cdxml');
+    // tetrafluoroborate, BF4−, charge −1 (PubChem CID 26255), as Contract Label keeps it: the charge in the group
     const doc = new Doc();
-    const id = doc.edit('d', () => doc.addAtom(0, 0, 5, { label: 'BF4', group: '[B-](F)(F)(F)F', charge: -1 }).id);
-    const g = groupGraph(doc, new Set([id]), id)!;
-    expect(g.atoms.reduce((q, a) => q + (a.charge ?? 0), 0)).toBe(-1);
+    doc.edit('d', () => doc.addAtom(0, 0, 5, { label: 'BF4', group: '[B-](F)(F)(F)F' }));
+    // (saved again with its charge on the inner fragment's B atom, as ChemDraw keeps a label's charge)
+    const text = writeCdxml(doc).replace(/(<n id="\d+" p="[^"]*" Element="5")\/>/, '$1 Charge="-1"/>');
+    expect(text).toContain('Charge="-1"');
+    const back = readCdxml(text).doc;
+    const a = [...back.atoms.values()].find((x) => x.group)!;
+    expect(a).toBeTruthy();
+    const g = groupGraph(back, new Set([a.id]), a.id)!;
+    expect(g.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) + 0).toBe(-1);
+    // (and a group whose charge is only the label's, a carboxylate, keeps it: Contract Label's own)
+    const d2 = new Doc();
+    const c = d2.edit('d', () => d2.addAtom(0, 0, 6, { label: 'CO2', group: 'C(=O)[O-]' }).id);
+    expect(groupGraph(d2, new Set([c]), c)!.atoms.map((m) => m.charge ?? 0)).toEqual([0, 0, -1]);
   });
 });
 
@@ -150,6 +175,24 @@ describe('RXN V3000 files from another program', () => {
   });
 });
 
+describe('RXN V3000 files ▸ read back', () => {
+  it('one Chemweave wrote keeps its program line on its molecules, so they are read as its own', async () => {
+    const { parseRxn, rxnBlockV3000, rxnWrittenHere } = await import('../src/chem/reaction-io');
+    const mol = ['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 1 0 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 END ATOM', 'M  V30 END CTAB', 'M  END', ''].join('\n');
+    const text = rxnBlockV3000({ reactants: [mol], products: [mol], agents: [] });
+    expect(parseRxn(text)!.reactants[0].split('\n')[1]).toBe('  Chemweave');
+    // (and with spaces before $RXN, as a paste may bring them)
+    expect(rxnWrittenHere('  ' + text)).toBe(true);
+  });
+  it('an unquoted LABEL ending in "-", the next atom line written with more spaces, is not joined to it', async () => {
+    const { readMolfile } = await import('../src/io/chem-formats');
+    // (BIOVIA CTfile Formats, V3000: a line ending in "-" goes on to the next; LABEL=Cl- written unquoted)
+    const mb = ['', '', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 2 0 0 0 0', 'M  V30 BEGIN ATOM',
+      'M  V30 1 C 0 0 0 0 LABEL=Cl-', 'M  V30  2 Cl 1 0 0 0', 'M  V30 END ATOM', 'M  V30 END CTAB', 'M  END', ''].join('\n');
+    expect(readMolfile(mb)?.atoms.length).toBe(2);
+  });
+});
+
 describe('Paste ▸ an RXN V3000 file from another program with and/or stereo groups', () => {
   it('is told apart from one Chemweave wrote, whose groups are numbered across the reaction', async () => {
     const m = await import(/* @vite-ignore */ ['..', 'src', 'chem', 'reaction-io'].join('/')) as { rxnWrittenHere?: (t: string) => boolean; rxnBlockV3000: (p: { reactants: string[]; products: string[]; agents: string[] }) => string };
@@ -166,6 +209,8 @@ describe('Newman Projection ▸ a charged group written out', () => {
     const atoms = [{ z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 7, charge: 1 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }];
     const bonds = [{ a: 0, b: 1, order: 1 }, { a: 1, b: 2, order: 1 }, { a: 2, b: 3, order: 1 }, { a: 2, b: 4, order: 1 }, { a: 2, b: 5, order: 1 }];
     expect(groupLabel({ atoms, bonds }, 2, 1)).toBe('NH3+');
+    // (a charge of two written with a raised 2, so it isn't read as part of the H count)
+    expect(groupLabel({ atoms: atoms.map((a, i) => (i === 2 ? { z: 7, charge: 2 } : a)), bonds }, 2, 1)).toBe('NH3²+');
   });
 });
 

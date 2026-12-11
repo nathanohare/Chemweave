@@ -7828,7 +7828,9 @@ export class Editor {
 
   /** Select the next (or previous) structure, in the order they were drawn (Tab, Shift+Tab). */
   selectNextStructure(step: 1 | -1): boolean {
-    const frags = this.doc.fragments();
+    // (not a hidden or locked figure's structures, which a click passes through: figureHeld)
+    const held = figureHeld(this.doc).locked.atoms;
+    const frags = this.doc.fragments().filter((f) => !held.size || ![...f].some((id) => held.has(id)));
     if (!frags.length) return false;
     const cur = frags.findIndex((f) => [...this.sel.atoms].some((id) => f.has(id)));
     const i = cur < 0 ? (step > 0 ? 0 : frags.length - 1) : (cur + step + frags.length) % frags.length;

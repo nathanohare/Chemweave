@@ -313,7 +313,7 @@ export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
  */
 export function rxnWrittenHere(text: string): boolean {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const at = lines.findIndex((l) => l.startsWith('$RXN'));
+  const at = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
   return at >= 0 && lines[at + 2]?.trim() === 'Chemweave';
 }
 
@@ -334,6 +334,7 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
   const n = counts.slice('COUNTS '.length).split(' ').map((x) => parseInt(x, 10));
   if (n.length < 2 || n.slice(0, 3).some((x) => !Number.isFinite(x) || x < 0)) return null;
   const parts: ReactionParts<string> = { reactants: [], products: [], agents: [] };
+  const ours = lines[at + 2]?.trim() === 'Chemweave';
   const blocks: Record<string, string[]> = { REACTANT: parts.reactants, PRODUCT: parts.products, AGENT: parts.agents };
   let into: string[] | null = null;
   for (let i = at + 5; i < lines.length; i++) {
@@ -353,8 +354,9 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
         if (t === null) return l;
         return k > 0 && all[k - 1].trimEnd().endsWith('-') && l.startsWith('M  V30 ') ? l : 'M  V30 ' + t;
       });
-      // (the program line left blank: the molecule was written by another program, not Chemweave)
-      into.push(['', '', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
+      // (the program line Chemweave's own, as its reader takes its own molfiles, only for a file it wrote; left blank
+      // for another program's)
+      into.push(['', ours ? '  Chemweave' : '', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
       i = j;
     }
   }

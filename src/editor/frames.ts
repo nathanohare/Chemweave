@@ -129,6 +129,16 @@ export const isFigureFrame = (s: Shape): boolean => !!s.frame && !!(s.energy || 
  * Worked out from the frames each time, so a figure drawn again keeps them hidden or locked.
  */
 export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
+  // (worked out once for each change to the drawing: it is asked on every repaint and pointer move)
+  const got = heldMemo.get(doc);
+  if (got && got.version === doc.version) return got.held;
+  const held = figureHeldNow(doc);
+  heldMemo.set(doc, { version: doc.version, held });
+  return held;
+}
+const heldMemo = new WeakMap<Doc, { version: number; held: { hidden: FigureParts; locked: FigureParts } }>();
+
+function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {
   const hidden: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };
   const locked: FigureParts = { captions: new Set(), arrows: new Set(), atoms: new Set() };
   for (const s of doc.shapes.values()) {

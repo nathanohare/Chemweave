@@ -452,8 +452,8 @@ function v3Lines(lines: string[], from: number): { words: string[][]; end: numbe
     if (body.trim() === 'END CTAB') break;
     // a line ending in "-" goes on to the next (a writer breaks lines at 80 characters), except a
     // short line whose last word is a whole value ending in "-": LABEL=Cl- as a writer that doesn't
-    // quote it leaves it (review F1c-R01)
-    if (body.endsWith('-') && !(l.length < 79 && /(?:^|\s)[A-Za-z]+=[^\s"(=]+-$/.test(body) && /^M {2}V30 /.test(lines[i + 1] ?? '') && /^\d+\s|^END\b/.test(lines[i + 1].slice(7)))) { cur += body.slice(0, -1); continue; }
+    // quote it leaves it (review F1c-R01), the next line an atom or an END however many spaces start it
+    if (body.endsWith('-') && !(l.length < 79 && /(?:^|\s)[A-Za-z]+=[^\s"(=]+-$/.test(body) && /^M {2}V30 /.test(lines[i + 1] ?? '') && /^\s*(?:\d+\s|END\b)/.test(lines[i + 1].slice(7)))) { cur += body.slice(0, -1); continue; }
     cur += body;
     // a word runs to the next space outside quotes and brackets: ATOMS=(3 7 8) and LABEL="t Bu" are one
     // word each; a quote inside a quoted value is written twice (a bracket runs to the next ")" or

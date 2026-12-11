@@ -23,7 +23,7 @@ import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text'
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
 import { elementNumber, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
-import { addFileNicknames, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
+import { addFileNicknames, atomLabelGraph, smilesHasStereo, labelBonds, labelDir, labelLook, labelSpec, layoutLabel } from '../chem/labels';
 import { writeMark, type MarkPos } from '../chem/label-marks';
 import { ringBonds, ringsAmong, ringsThroughBond } from '../chem/aromatic';
 import { cleanSmart } from '../chem/smart-scheme';
@@ -607,6 +607,12 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
         else if (typeof g.smiles === 'string' && (typeof g.label !== 'string' || g.label === shown || g.shown === shown)) {
           extra.group = g.smiles;
           if (typeof g.label === 'string') groupName = g.label;
+        }
+        // (the group holds its own atoms' charges, BF4− as [B-](F)(F)(F)F, as Contract Label keeps them: a charge
+        // read for the node that is just theirs, the inner fragment's added up, is not the label's own as well)
+        if (extra.group && extra.charge) {
+          const gg = atomLabelGraph({ group: extra.group });
+          if (gg && gg.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) === extra.charge) extra.charge = 0;
         }
       }
       const altTag = kids(n).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === ALT_TAG)?.getAttribute('Value');

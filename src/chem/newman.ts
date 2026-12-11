@@ -300,7 +300,8 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
   if (known && atoms) return known[0];
   // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
   // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
-  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)) : '') + (c > 0 ? '+' : '−') : ''; };
+  // (a charge of two or more written with raised digits, NH3²⁺ not NH32+, so the number isn't read as the H count)
+  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)).replace(/\d/g, (d) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+d]) : '') + (c > 0 ? '+' : '−') : ''; };
   const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
   const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
   if (!atoms) return head;

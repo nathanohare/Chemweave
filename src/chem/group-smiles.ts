@@ -37,18 +37,15 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       // atom the molfile writer gives it (CO2 − is the carboxylate's O⁻), the mass number on its
       // first atom
       // (not when the label writes its charge too, NMe3+: the label's own atoms carry it already)
-      // (a label with its own group, read from a file, holds its charge on the group's atoms already, BF4− as
-      // [B-](F)(F)(F)F: only a charge beyond theirs is added)
-      const extra = a.charge - (a.group ? lg.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) : 0);
-      if (extra && !labelCharge(a.label)) {
+      if (a.charge && !labelCharge(a.label)) {
         const used = lg.atoms.map((_, i) => (i === 0 ? inner : 0));
         for (const b of lg.bonds) { used[b.a] += b.order; used[b.b] += b.order; }
         const hs = (i: number) => lg.atoms[i].hCount ?? implicitHydrogens(lg.atoms[i].z, Math.ceil(used[i] - 1e-6), lg.atoms[i].charge);
-        const at = negativeChargeSite(lg.atoms, used, 0, extra, (i) => hs(i) > 0);
+        const at = negativeChargeSite(lg.atoms, used, 0, a.charge, (i) => hs(i) > 0);
         const m = g.atoms[base + at];
         // (a charge given to another of its atoms takes the place of one of that atom's hydrogens)
         if (at !== 0 && m.hCount) m.hCount -= 1;
-        m.charge += extra;
+        m.charge += a.charge;
         // (a charge no atom of the label can take, CO2Me with a −, can't be written: refused)
         const max = maxValence(m.z, m.charge);
         if (max !== undefined && Math.ceil(used[at] - 1e-6) + (m.hCount ?? 0) > max) return null;

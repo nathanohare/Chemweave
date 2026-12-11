@@ -8,7 +8,7 @@
 // bonds), so they don't depend on how the arrows look.
 
 import type { Arrow, Atom, Doc, Shape } from '../model';
-import { Doc as Drawing, isMetalAtom, isWedge, outsideValence } from '../model';
+import { Doc as Drawing, isMetalAtom, isWedge, outsideValence, turnedOverWedge } from '../model';
 import type { Rect, Vec } from '../geom';
 import { add, angleOf, DEG, dist, fromAngle, mul, norm, normAngle, perp, sub } from '../geom';
 import type { Measure } from '../editor/arrange';
@@ -564,8 +564,8 @@ function bringAlongside(doc: Drawing, anchor: number, mover: number, moving: Set
  * the two shapes allow: where the ends on one side are further apart than on the other (an
  * s-trans diene's ends and ethene's two carbons) they are longer (about 1.3 bond lengths there).
  * Where the structure would then run into the other one, it is flipped over the line through its
- * linked atoms (its other bonds to the other side), unless it has wedged bonds, whose meaning a
- * flip would change. Gives how it was turned (and flipped), or null, with nothing moved, when it
+ * linked atoms (its other bonds to the other side), its wedges and H-Dots turned over so its
+ * stereocentres stay as they were; not when it has plain bold, hashed or dashed bonds. Gives how it was turned (and flipped), or null, with nothing moved, when it
  * runs into the other structure either way.
  */
 function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<number>): Lin | null {
@@ -603,15 +603,22 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
   }
   // flipped over the line through its first two linked atoms, which stay where they are
   const ends = [...new Set(links.map(([, b]) => b))].map(placed);
-  // (any mark a stereocentre is read from: a wedge, a hash, a bold or dashed bond, an H-Dot; a mirror image would invert it)
-  const wedged = [...doc.bonds.values()].some((b) => (moving.has(b.a1) || moving.has(b.a2)) && (isWedge(b.display) || (stereoSense(b) !== null && stereoSense(b) !== 'either')))
-    || [...moving].some((id) => !!doc.atoms.get(id)?.hDot);
-  if (!wedged && ends.length > 1) {
+  // (any mark a stereocentre is read from: a wedge, a hash, a bold or dashed bond, an H-Dot; a mirror image would
+  // invert it. A wedge turned over (turnedOverWedge) and an H-Dot's dot and dash swapped keep it as it was, so
+  // those are flipped with their marks turned over; a plain bold, hashed or dashed bond, drawn for perspective,
+  // isn't flipped at all)
+  const marked = [...doc.bonds.values()].filter((b) => (moving.has(b.a1) || moving.has(b.a2)) && (isWedge(b.display) || (stereoSense(b) !== null && stereoSense(b) !== 'either')));
+  const flat = marked.some((b) => !isWedge(b.display));
+  if (!flat && ends.length > 1) {
     const u = norm(sub(ends[1], ends[0]));
     const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
     const mirrored = (id: number) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
     if (!clashes(mirrored)) {
-      for (const id of moving) { const q = mirrored(id); doc.updateAtom(id, { x: q.x, y: q.y }); }
+      for (const id of moving) {
+        const q = mirrored(id), h = doc.atoms.get(id)!.hDot;
+        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}) });
+      }
+      for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
       return compose(flip, turnLin(ang));
     }
   }
