@@ -150,7 +150,8 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       if (r.conc) sh.setInput(y, 9, String(r.conc));
       const mass = `IF(OR(H${n}="",NOT(ISNUMBER(H${n}))),F${n}*D${n},IF(H${n}<=0,F${n}*D${n},IF(H${n}<=1,F${n}*D${n}/H${n},F${n}*D${n}*100/H${n})))`;
       const solution = `IF(ISNUMBER(J${n}),J${n}>0,FALSE)`;
-      const volume = `IF(${solution},1000*F${n}/J${n},IF(I${n}="","",G${n}/I${n}))`;
+      // (a density of 0 or text, or a mass that is text, leaves the volume empty, not #DIV/0! or #VALUE!)
+      const volume = `IF(${solution},1000*F${n}/J${n},IF(NOT(AND(ISNUMBER(I${n}),ISNUMBER(G${n}))),"",IF(I${n}<=0,"",G${n}/I${n})))`;
       if (!r.mw) {
         // a species the engine couldn't read (Rh(acac)(CO)2, dioxane): its weight is typed in by
         // hand, and the row works out as the others do once it is (and its equivalents, if not written)
@@ -188,7 +189,8 @@ export function stoichiometryBook(given: readonly StoichRow[], mmol = 1): Workbo
       sh.setInput(g.isolated, 0, 'Product isolated (mg)');
       // (from the product's own theoretical mass, not column G: a purity typed on its row doesn't change the yield)
       sh.setInput(g.yield, 0, 'Yield (%)');
-      sh.setInput(g.yield, 3, `=IF(OR(${iso}="",F${pr}="",D${pr}=""),"",100*${iso}/(F${pr}*D${pr}))`);
+      // (blank, not #DIV/0! or #VALUE!, until the three are numbers and the theoretical mass isn't 0)
+      sh.setInput(g.yield, 3, `=IF(NOT(AND(ISNUMBER(${iso}),ISNUMBER(F${pr}),ISNUMBER(D${pr}))),"",IF(F${pr}*D${pr}<=0,"",100*${iso}/(F${pr}*D${pr})))`);
       sh.patchStyle({ r1: g.yield, c1: 3, r2: g.yield, c2: 3 }, { numFmt: '0.0' });
     }
     sh.patchStyle({ r1: 1, c1: 3, r2: rows.length, c2: 3 }, { numFmt: '0.00' });

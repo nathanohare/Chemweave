@@ -292,6 +292,42 @@ export function unpackFormats(block: Uint8Array): [string, Uint8Array][] {
 /** The last drawing copied, for pasting back where the clipboard cannot hold it (web pages). */
 let lastCopy: string | null = null;
 /**
+ * The browser refused to put the last drawing copied here on the clipboard, which still holds
+ * something older: Paste here gives that drawing rather than what the clipboard holds, until
+ * something else is copied here (forgetCopy, or text copied or cut) or the window is left, where
+ * something else may be copied.
+ */
+let writeRefused = false;
+if (typeof window !== 'undefined') for (const ev of ['blur', 'copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+/**
+ * After a refused copy, anything the page then writes to the clipboard itself (text a command
+ * copies, as Copy SMILES or a report's Copy, without forgetting the drawing first) is what Paste
+ * gives: each write the browser takes from then on ends the refusal. Set up at the first refusal.
+ */
+let watchedClipboard: object | null = null;
+/** copyDrawing is writing the drawing itself (not a later write by another command). */
+let ownWriting = 0;
+function watchLaterWrites(): void {
+  if (typeof navigator === 'undefined') return;
+  const c = navigator.clipboard as unknown as Record<string, unknown> | undefined;
+  if (!c || c === watchedClipboard) return;
+  watchedClipboard = c;
+  for (const k of ['write', 'writeText']) {
+    const f = c[k];
+    if (typeof f !== 'function') continue;
+    // (the drawing's own text, its SMILES or table, is not taken for it either: the clipboard holds another command's now)
+    const later = (...a: unknown[]): Promise<unknown> => {
+      const own = ownWriting > 0;
+      // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
+      return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
+        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; });
+    };
+    try { Object.defineProperty(c, k, { configurable: true, writable: true, value: later }); } catch { /* left as it is */ }
+  }
+}
+/** The drawing to paste in place of the clipboard's older content, after a refused copy. */
+const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
+/**
  * The last drawing copied as it is held here (audit G1-11): pasting our own copy back into this
  * window takes this rather than reading the CDXML again, so nothing the file cannot hold (a
  * caption's strikethrough, a shape's transparency, a picture's look) is lost on the way.
@@ -436,8 +472,8 @@ export function clipboardDrawing(name: string, data: Uint8Array): Doc | null {
  * Makes a structure's SMILES from its molfile: set by the app once the chemistry engine is there,
  * so a copy also carries the structure as text, as ChemDraw's does (audit G1-20).
  */
-let smilesMaker: ((molblock: string) => Promise<string | null>) | null = null;
-export function setSmilesMaker(f: ((molblock: string) => Promise<string | null>) | null): void {
+let smilesMaker: ((molblock: string, asDrawn?: boolean) => Promise<string | null>) | null = null;
+export function setSmilesMaker(f: ((molblock: string, asDrawn?: boolean) => Promise<string | null>) | null): void {
   smilesMaker = f;
 }
 /** The SMILES put on the clipboard with the last drawing copied, to know it again when it is pasted back. */
@@ -459,16 +495,20 @@ export async function reactionSmilesOf(part: Doc): Promise<string | null> {
   const lines: string[] = [];
   for (const step of steps) {
     const parts: Record<'reactants' | 'agents' | 'products', string[]> = { reactants: [], agents: [], products: [] };
+    let shared = true;
     for (const w of stepMembers(part, step.roles, items, m)) {
       if (w.role === 'Conditions') continue;
       const ex = smilesMolfile(part, new Set(w.atoms), w.species);
       if (ex.generic.length) return null;
-      const sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim();
+      // (the and/or groups as the drawing names them, so one spanning two species stays one group; outside review of #1078)
+      let sm = (await smilesMaker!(ex.molblock, true).catch(() => null))?.trim();
+      // (its groups couldn't be named so: asked again, and the reaction's groups numbered species by species)
+      if (!sm) { sm = (await smilesMaker!(ex.molblock).catch(() => null))?.trim(); if (sm) shared = false; }
       if (!sm) return null;
       parts[w.role === 'Starting material' ? 'reactants' : w.role === 'Reagent' ? 'agents' : 'products'].push(sm);
     }
     if (!parts.reactants.length && !parts.products.length) return null;
-    lines.push(reactionSmiles(parts));
+    lines.push(reactionSmiles(parts, shared));
   }
   return lines.join('\n');
 }
@@ -586,14 +626,26 @@ export function rememberCopiedPicture(canvas: HTMLCanvasElement): void {
 }
 
 /**
- * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
- * message for the user. Call it straight from the key press or menu click: browsers only let
- * a page use the clipboard right after the user does something.
+ * copyDrawing, also saying whether the system clipboard took the drawing (`onClipboard`): in a
+ * browser that won't take it, it is copied for pasting here only, and the clipboard keeps what it
+ * had before, so Cut must not delete it.
  */
-export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<string> {
+export async function copyDrawingTold(doc: Doc, sel: Selection | null): Promise<{ message: string; onClipboard: boolean; nothing: boolean }> {
+  let onClipboard = false, nothing = false;
+  const message = await copyDrawing(doc, sel, (took, none) => { onClipboard = took; nothing = !!none; });
+  return { message, onClipboard, nothing };
+}
+
+/**
+ * Put the selection (everything when nothing is selected) on the clipboard. Returns a short
+ * message for the user; `taken` hears whether the system clipboard took it (copyDrawingTold).
+ * Call it straight from the key press or menu click: browsers only let a page use the clipboard
+ * right after the user does something.
+ */
+export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onClipboard: boolean, nothing?: boolean) => void = () => {}): Promise<string> {
   const part = extractDrawing(doc, sel);
   const pic = isEmpty(part) ? null : recordPicture(part);
-  if (!pic) return 'There is nothing to copy.';
+  if (!pic) { taken(false, true); return 'There is nothing to copy.'; }
   // our own copy keeps pictures in any format, and their cropping; ChemDraw's gets what it reads
   const own = writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText, own: true });
   // The drawings on the clipboard (Chemweave's formats, Embed Source, ChemDraw's copy) are the editable drawing, so they
@@ -636,10 +688,15 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
     ];
     // Word, PowerPoint and Excel paste an object they can send back here to edit (a table stays cells)
     const object: [string, Uint8Array][] = wordObjects && !table ? [['Embed Source', enc.encode(own)], ['Object Descriptor', objectSize(emf)]] : [];
+    // (ChemDraw's binary copy is one format of several: one that can't be written is left out, with why, and the others still go on the clipboard)
+    const cdxNotes: string[] = [];
+    let cdx: Uint8Array | null = null;
+    try { cdx = cdxmlToCdx(cdxml, cdxNotes); } catch (e) { cdxNotes.push(`the ChemDraw (CDX) copy was left out: ${e instanceof Error ? e.message.replace(/\.$/, '') : String(e)}`); }
+    const told = cdxNotes.length ? ` (${cdxNotes.join('; ')})` : '';
     const block = packFormats([
       [NATIVE_FORMAT, enc.encode(native)],
       [OWN_FORMAT, enc.encode(own)],
-      [CDX_FORMAT, cdxmlToCdx(cdxml)],
+      ...(cdx ? [[CDX_FORMAT, cdx]] as [string, Uint8Array][] : []),
       ...object,
       ...(table ? [['HTML Format', cfHtml(tableHtml(table))], ['CF_UNICODETEXT', enc.encode(tsv!)]] as [string, Uint8Array][] : []),
       ['CF_ENHMETAFILE', emf],
@@ -647,8 +704,9 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       ...text,
     ]);
     await invoke('clipboard_write', block);
-    return table ? `${what}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
-      : wordObjects ? `${what}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}. Paste into Word or PowerPoint for a picture.`;
+    taken(true);
+    return table ? `${what}${told}. Paste into Word or Excel for a table, or into PowerPoint for a picture.`
+      : wordObjects ? `${what}${told}. In Word or PowerPoint, double-click the pasted drawing to edit it here.` : `${what}${told}. Paste into Word or PowerPoint for a picture.`;
   }
   // The PNG goes in as a promise so the clipboard is asked straight away, while the key press
   // still counts (Safari insists on this).
@@ -659,6 +717,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
   rememberCopiedPicture(canvas);
   // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
   const png = canvasPng(canvas, '#ffffff');
+  ownWriting++;
   try {
     const formats: Record<string, Blob | Promise<Blob>> = { 'image/png': png };
     if (table) {
@@ -683,8 +742,14 @@ export async function copyDrawing(doc: Doc, sel: Selection | null): Promise<stri
       await navigator.clipboard.write([new ClipboardItem(formats)]);
     }
   } catch {
+    // (the clipboard still holds what it had before: Paste here gives this drawing, not that)
+    writeRefused = true;
+    watchLaterWrites();
+    taken(false);
     return `${what} for pasting here. This browser would not take the picture.`;
-  }
+  } finally { ownWriting--; }
+  writeRefused = false;
+  taken(true);
   return table ? `${what} as a table and a picture.` : `${what}. Paste here for the drawing, or elsewhere for a picture.`;
 }
 
@@ -778,6 +843,7 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
  * drawing copied is forgotten, so a paste that finds nothing it can read doesn't bring it back.
  */
 export function forgetCopy(): void {
+  writeRefused = false;
   lastCopy = null;
   lastPart = null;
   lastNative = null;
@@ -793,7 +859,8 @@ export function forgetCopy(): void {
  */
 export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number },
   /** How the picture is turned and flipped where it is shown (a Document's Arrange > Rotate): the copy is as it is seen. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null,
-  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number }): Promise<string> {
+  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number },
+  /** Told the size in pixels of the picture put on the clipboard (made smaller past 16 megapixels, and rounded), to know it again when it is pasted back. */ sized?: (px: { w: number; h: number }) => void): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
@@ -814,6 +881,7 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       const box = s < 1 ? turnedPixels(Math.round(dw), Math.round(dh), turn?.rot ?? 0) : big;
       c.width = box.w;
       c.height = box.h;
+      sized?.({ w: c.width, h: c.height });
       const g = c.getContext('2d')!;
       g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), c.width / 2, c.height / 2);
       g.drawImage(img, k.x, k.y, k.w, k.h, -dw / 2, -dh / 2, dw, dh);
@@ -1004,30 +1072,43 @@ export function looksLikeChemistry(text: string): boolean {
   return t.includes('M  END') || isReactionSmiles(t) || !!cxSmiles(t) || (!!t && !/\s/.test(t) && smilesShaped(t));
 }
 
-/** A Windows bitmap from the clipboard (no file header) as a .bmp file a web page can show. */
+/**
+ * A Windows bitmap from the clipboard (no file header) as a .bmp file a web page can show. One
+ * that can't be shown throws an Error (the paste then takes the text beside it): too short for its
+ * header or for its pixels, or with an OS/2 2.x header (16 to 39 bytes). After a plain 40-byte
+ * header come the color masks (three, 12 bytes, for BI_BITFIELDS, 3; four, 16 bytes, for
+ * BI_ALPHABITFIELDS, 6) and the palette (3 bytes an entry after the 12-byte core header, 4 after
+ * the others; none for a bit count of 0, whose pixels are a JPEG or PNG); each row of pixels is
+ * padded to a whole number of 4-byte words. Microsoft's BITMAPINFOHEADER, BITMAPCOREHEADER and
+ * "Bitmap Storage" documentation.
+ */
 export function dibToBmp(dib: Uint8Array): Uint8Array {
   const v = new DataView(dib.buffer, dib.byteOffset, dib.byteLength);
+  const short = () => new Error('The bitmap on the clipboard is cut short.');
+  if (dib.length < 12) throw short();
   const headerSize = v.getUint32(0, true);
-  let palette: number;
-  if (headerSize === 12) {
-    // an OS/2 bitmap's BITMAPCOREHEADER: its bits a pixel at 10, and three bytes a color, as many
-    // as those bits allow up to 8 (as rtf.ts's bmpOfDib reads it)
-    const bits = v.getUint16(10, true);
-    palette = bits <= 8 ? 3 * (1 << bits) : 0;
-  } else {
-    const bits = v.getUint16(14, true);
-    const compression = v.getUint32(16, true);
-    let colors = v.getUint32(32, true);
-    if (!colors && bits <= 8) colors = 1 << bits;
-    // three color masks follow a plain header when the bits are packed by masks (four with alpha)
-    const masks = headerSize === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
-    palette = masks + colors * 4;
-  }
+  const core = headerSize === 12;
+  if (!core && headerSize < 40 && headerSize >= 16) throw new Error('The bitmap on the clipboard has an OS/2 2.x header, which cannot be shown.');
+  if (!core && (headerSize < 40 || dib.length < headerSize)) throw short();
+  const width = core ? v.getUint16(4, true) : Math.abs(v.getInt32(4, true));
+  const height = core ? v.getUint16(6, true) : Math.abs(v.getInt32(8, true));
+  const bits = v.getUint16(core ? 10 : 14, true);
+  const compression = core ? 0 : v.getUint32(16, true);
+  let colors = core ? 0 : v.getUint32(32, true);
+  if (!colors && bits >= 1 && bits <= 8) colors = 1 << bits;
+  // three or four color masks follow a plain header when the bits are packed by masks
+  const masks = headerSize === 40 ? (compression === 3 ? 12 : compression === 6 ? 16 : 0) : 0;
+  const pixelsAt = headerSize + masks + colors * (core ? 3 : 4);
+  // (uncompressed or packed by masks: every row is there, each padded to 4 bytes; RLE, JPEG and PNG pixels have no fixed length)
+  if (compression === 0 || compression === 3 || compression === 6) {
+    const row = Math.floor((bits * width + 31) / 32) * 4;
+    if (dib.length < pixelsAt + row * height) throw short();
+  } else if (dib.length < pixelsAt) throw short();
   const out = new Uint8Array(14 + dib.length);
   const o = new DataView(out.buffer);
   out[0] = 0x42; out[1] = 0x4d; // "BM"
   o.setUint32(2, out.length, true);
-  o.setUint32(10, 14 + headerSize + palette, true);
+  o.setUint32(10, 14 + pixelsAt, true);
   out.set(dib, 14);
   return out;
 }
@@ -1038,7 +1119,8 @@ export function looksLikeCdxml(text: string): boolean {
 
 /** Text from the clipboard (with its HTML, for its bold, italics and so on, when it came with some). */
 function fromText(text: string, html?: string | null): Pasted {
-  if (looksLikeCdxml(text)) return { kind: 'drawing', doc: ownDrawing(text) };
+  // (a damaged CDXML text is pasted as the text it is, not an error, as the other CDXML paths do)
+  if (looksLikeCdxml(text)) { try { return { kind: 'drawing', doc: ownDrawing(text) }; } catch { /* pasted as text */ } }
   // (a molfile keeps its blank title line: only its end is trimmed)
   const t = clipboardChemistryText(text);
   return html ? { kind: 'text', text: t, html } : { kind: 'text', text: t };
@@ -1093,7 +1175,8 @@ export async function readNativeClipboard(): Promise<Pasted> {
     if (name === 'PNG') return picturePasted(data, 'image/png');
     if (name === 'image/svg+xml') return picturePasted(data, 'image/svg+xml');
     if (name === 'CF_ENHMETAFILE') return { kind: 'picture', mime: 'image/x-emf', bytes: data };
-    return { kind: 'picture', mime: 'image/bmp', bytes: dibToBmp(data) };
+    // (a bitmap too short to be one is left out, and the text, if any, is pasted)
+    try { return { kind: 'picture', mime: 'image/bmp', bytes: dibToBmp(data) }; } catch { /* no picture */ }
   }
   return text.trim() ? fromText(text, html ? fromCfHtml(html[1]) : null) : { kind: 'nothing' };
 }
@@ -1118,6 +1201,8 @@ export function pasteHoldsDrawing(e: ClipboardEvent): boolean {
  * text, else the last drawing copied here.
  */
 export async function readPasteEvent(e: ClipboardEvent, cells = false): Promise<Pasted> {
+  const refused = refusedCopy();
+  if (refused) return refused;
   const text = e.clipboardData?.getData('text/plain') ?? '';
   const picture = eventPicture(e);
   if (ownSmiles(text, picture)) return { kind: 'drawing', doc: ownDrawing(lastCopy!) };
@@ -1172,6 +1257,8 @@ export function mayHoldOwnDrawing(text: string): boolean {
  * is pasting, which takes a table copied here as its cells rather than as a drawing.
  */
 export async function readWebClipboard(cells = false): Promise<Pasted> {
+  const refused = refusedCopy();
+  if (refused) return refused;
   const text = await navigator.clipboard.readText().catch(() => '');
   // (a picture, and our own formats, when the browser lets the page see them). Not for a
   // structure's text that can't be a copy of ours: the SMILES of the drawing last copied here, or,
@@ -1186,7 +1273,8 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
   // our drawing, where the browser kept a format of our own, before the structure's text beside
   // it: a copy made in another window here pastes whole, not as its SMILES (when it can't be
   // read, the text below is pasted)
-  const ours = await webDrawing(items);
+  const damaged = { text: '' };
+  const ours = await webDrawing(items, damaged);
   if (ours) return ours;
   // the same order as a paste event: CDXML, an SVG with its drawing inside, a table (a one-cell
   // table's word such as NO or CO is the table's, review F553; seen where the browser showed the
@@ -1204,14 +1292,17 @@ export async function readWebClipboard(cells = false): Promise<Pasted> {
     if (type) return picturePasted(new Uint8Array(await (await it.getType(type)).arrayBuffer()), type);
   }
   if (text.trim()) return fromText(text, html);
+  // (our own CDXML that can't be read, with nothing else beside it: pasted as the text it is, as fromText pastes damaged CDXML)
+  if (damaged.text.trim()) return fromText(damaged.text);
   return lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : { kind: 'nothing' };
 }
 
 /**
  * Our drawing in the browser's clipboard formats of our own (`items`, else read now): whole
- * first, then as CDXML; null when neither is there or can be read.
+ * first, then as CDXML; null when neither is there or can be read (`damaged` is then given our
+ * CDXML that could not be read, for the caller to paste as text when nothing else is there).
  */
-async function webDrawing(items?: ClipboardItems): Promise<Pasted | null> {
+async function webDrawing(items?: ClipboardItems, damaged?: { text: string }): Promise<Pasted | null> {
   try {
     items ??= webFormatOk() ? await navigator.clipboard.read?.() ?? [] : [];
   } catch {
@@ -1230,6 +1321,7 @@ async function webDrawing(items?: ClipboardItems): Promise<Pasted | null> {
     try {
       return { kind: 'drawing', doc: ownDrawing(ownText) };
     } catch {
+      if (damaged) damaged.text = ownText;
       return null;
     }
   }
@@ -1277,11 +1369,39 @@ export function cfHtml(fragment: string): Uint8Array {
   return enc.encode(head(h, end, startFrag, endFrag) + pre + fragment + post);
 }
 
-/** The HTML inside "HTML Format" clipboard data. */
+/**
+ * The HTML inside "HTML Format" clipboard data. Its header (the "Name:value" lines before the
+ * markup; Microsoft's "HTML Clipboard Format" documentation) gives where the HTML starts and ends as
+ * byte offsets. Only the header is read for them, never the HTML. EndHTML is trusted only where it
+ * ends a tag: a program that counted characters instead of bytes puts it short of the end in text
+ * that isn't ASCII, and then the HTML runs to the end of its </html>, or of the data. StartHTML -1
+ * (no HTML context) gives the fragment, StartFragment to EndFragment.
+ */
 export function fromCfHtml(bytes: Uint8Array): string {
-  const text = new TextDecoder().decode(bytes);
-  const m = /StartHTML:(\d+)/.exec(text);
-  const start = m ? Number(m[1]) : -1;
-  if (start > 0) return new TextDecoder().decode(bytes.subarray(start));
-  return text.slice(text.indexOf('<'));
+  const firstTag = bytes.indexOf(0x3c);
+  // (the header is ASCII: read byte for byte, up to the first markup)
+  let header = '';
+  for (let i = 0; i < Math.min(firstTag < 0 ? bytes.length : firstTag, 4096); i++) header += String.fromCharCode(bytes[i]);
+  const field = (name: string) => { const m = /^([A-Za-z]+):(-?\d+)\s*$/.exec(header.split(/\r\n|\r|\n/).find((l) => l.startsWith(`${name}:`)) ?? ''); return m ? Number(m[2]) : null; };
+  const noNuls = (t: string) => { let n = t.length; while (n > 0 && t.charCodeAt(n - 1) === 0) n--; return t.slice(0, n); };
+  const dec = new TextDecoder();
+  const startHtml = field('StartHTML'), endHtml = field('EndHTML');
+  const inside = (n: number | null): n is number => n !== null && n >= 0 && n <= bytes.length;
+  if (startHtml === -1) {
+    // (the fragment alone: its end is where "<!--EndFragment-->" or the data's end is)
+    const from = field('StartFragment'), to = field('EndFragment');
+    if (inside(from) && from < bytes.length) {
+      const fits = inside(to) && to > from && (to === bytes.length || bytes[to] === 0x3c);
+      const rest = dec.decode(bytes.subarray(from, fits ? to : bytes.length));
+      const cut = fits ? rest.length : rest.indexOf('<!--EndFragment-->');
+      return noNuls(cut < 0 ? rest : rest.slice(0, cut));
+    }
+  }
+  const start = inside(startHtml) && startHtml > 0 && startHtml < bytes.length ? startHtml : firstTag;
+  if (start < 0) return '';
+  // (EndHTML where it ends a tag; else to the end of the last </html>, or of the text)
+  if (inside(endHtml) && endHtml > start && bytes[endHtml - 1] === 0x3e) return noNuls(dec.decode(bytes.subarray(start, endHtml)));
+  const rest = dec.decode(bytes.subarray(start));
+  const close = rest.toLowerCase().lastIndexOf('</html>');
+  return noNuls(close < 0 ? rest : rest.slice(0, close + 7));
 }

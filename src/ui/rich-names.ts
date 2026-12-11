@@ -15,6 +15,9 @@ export type RichName = { label: string; rich?: LabelPart[] };
 /** What a field holds, with spaces at its ends trimmed, as a name. */
 export function nameFromField(f: RichField): RichName {
   const parts = f.parts().map((p) => ({ ...p }));
+  // (a piece at an end that is only spaces, as a bold space, goes, and the piece beside it is trimmed in turn)
+  while (parts.length && !parts[0].text.trim()) parts.shift();
+  while (parts.length && !parts[parts.length - 1].text.trim()) parts.pop();
   if (parts.length) { parts[0].text = parts[0].text.replace(/^\s+/, ''); parts[parts.length - 1].text = parts[parts.length - 1].text.replace(/\s+$/, ''); }
   return labelFromParts(parts.filter((p) => p.text));
 }

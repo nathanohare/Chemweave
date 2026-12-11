@@ -9,9 +9,10 @@
 
 import type { Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
-import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './elements';
+import { elementNumber, hasImplicitH, implicitHydrogens } from './elements';
 import { graphSmiles } from './group-smiles';
 import { groupFormula } from './label-tip';
+import { givenPairs } from './given-pairs';
 import { L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
@@ -284,101 +285,6 @@ function stillOverValent(g: MiniGraph, given: MiniGraph, over: readonly { atom: 
   return over.some((o) => o.used - gone.reduce((n, b) => n + (b.a === o.atom || b.b === o.atom ? b.order : 0), 0) > o.max);
 }
 
-/**
- * The written part (an element or an abbreviation) whose first atom each atom of a formula's graph is, when
- * the graph is the label read from left to right (every part's atoms one after another, a group
- * repeated as often as its count); null when the atoms don't add up to that.
- */
-function tokenStarts(g: MiniGraph, body: string): Map<number, { text: string; kind: string }> | null {
-  const stack: { text: string; kind: string; atoms: number }[][] = [[]];
-  for (const t of tokenize(body)) {
-    if (t.kind === 'other' && t.text === '(') { stack.push([]); continue; }
-    if (t.kind === 'other' && t.text === ')') {
-      const inner = stack.pop();
-      if (!inner || !stack.length) return null;
-      const times = t.explicit ? t.count : 1;
-      for (let k = 0; k < times; k++) {
-        if (stack[stack.length - 1].length + inner.length > g.atoms.length) return null;
-        stack[stack.length - 1].push(...inner);
-      }
-      continue;
-    }
-    if (t.kind !== 'el' && t.kind !== 'nick') return null;
-    const atoms = t.kind === 'el' ? (t.text === 'H' ? 0 : 1) : NICKNAMES[t.text] ? parseSmiles(NICKNAMES[t.text]).atoms.length : -1;
-    if (atoms < 0) return null;
-    for (let k = 0; k < Math.max(1, t.count); k++) {
-      if (stack[stack.length - 1].length >= g.atoms.length) return null;
-      stack[stack.length - 1].push({ text: t.text, kind: t.kind, atoms });
-    }
-  }
-  const leaves = stack[0];
-  if (stack.length !== 1 || leaves.reduce((n, x) => n + x.atoms, 0) !== g.atoms.length) return null;
-  const out = new Map<number, { text: string; kind: string }>();
-  let at = 0;
-  for (const x of leaves) { if (x.atoms) out.set(at, { text: x.text, kind: x.kind }); at += x.atoms; }
-  return out;
-}
-
-/**
- * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
- * metal as a lone pair, not a shared bond, so the atom giving it has the H it has as a free
- * molecule; null when there is none. A ligand is told by its atoms off the metal making up the
- * molecule its name stands for, or by an atom whose bonds off the metal already leave it no H,
- * which the bond to the metal would give one by taking it to a higher valence (the P of PPh3,
- * P(OMe)3 or dppf, the S of SMe2).
- */
-function givenPairs(g: MiniGraph, body: string): MiniGraph | null {
-  const names = tokenize(body).filter((t) => t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]).map((t) => t.text);
-  const free = new Set(names.map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
-  const starts = tokenStarts(g, body);
-  const bonds = kekulize(g);
-  const metal = (i: number) => isMetal(g.atoms[i].z);
-  const other = (b: { a: number; b: number }, i: number) => (b.a === i ? b.b : b.a);
-  const d = copyGraph(g);
-  let changed = false;
-  const given = new Set<number>();
-  g.atoms.forEach((a, i) => {
-    if (a.hCount !== undefined || a.dummy || metal(i) || !hasImplicitH(a.z)) return;
-    const mine = bonds.filter((b) => b.a === i || b.b === i);
-    if (!mine.some((b) => metal(other(b, i)))) return;
-    const own = mine.reduce((s, b) => s + (metal(other(b, i)) ? 0 : b.order), 0);
-    const all = mine.reduce((s, b) => s + b.order, 0);
-    if (implicitHydrogens(a.z, own, a.charge) === 0 && implicitHydrogens(a.z, all, a.charge) > 0) {
-      d.atoms[i].hCount = 0;
-      given.add(i);
-      changed = true;
-      return;
-    }
-    // (its atoms off the metal, as a molecule of their own, with this one's bonds to the metal left out)
-    const part = [i];
-    for (let k = 0; k < part.length; k++) {
-      for (const b of bonds) {
-        if (b.a !== part[k] && b.b !== part[k]) continue;
-        const n = other(b, part[k]);
-        if (!metal(n) && !part.includes(n)) part.push(n);
-      }
-    }
-    const at = new Map(part.map((x, k) => [x, k]));
-    const sub: MiniGraph = {
-      atoms: part.map((x) => (x === i ? { ...g.atoms[x], hCount: implicitHydrogens(a.z, own, a.charge) } : { ...g.atoms[x] })),
-      bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })),
-    };
-    if (!free.has(groupFormula(sub, 0))) return;
-    // (an abbreviation that is not an L ligand but reads as the same molecule once it gets an H is bonded
-    // to the metal by a bond of its own: the mesityl of RuCl(Mes)(mes) is not the mesitylene beside it)
-    const here = starts?.get(i);
-    if (here && here.kind === 'nick' && !L_LIGAND_NAMES.has(here.text)) return;
-    d.atoms[i].hCount = sub.atoms[0].hCount;
-    given.add(i);
-    changed = true;
-  });
-  // the lone pair's bond to the metal is dative, which has no valence of its own and isn't
-  // written in a SMILES (as a drawn dative bond isn't): kept, it would give the en's N four
-  // bonds and the COD's carbon five, which the chemistry engine refuses
-  d.bonds = d.bonds.filter((b) => !((given.has(b.a) && metal(b.b)) || (given.has(b.b) && metal(b.a))));
-  return changed ? d : null;
-}
-
 /** A copy of a graph to change (the label reader keeps the ones it makes). */
 const copyGraph = (g: MiniGraph): MiniGraph => ({ atoms: g.atoms.map((a) => ({ ...a })), bonds: g.bonds.map((b) => ({ ...b })) });
 
@@ -599,7 +505,7 @@ function onlyMoved(doc: Doc, s: Memo): boolean {
   return i === s.things.length;
 }
 
-/** The text above and below the reaction arrows (conditions), which stays text. */
+/** The text above and below the reaction arrows (conditions, and the Results line: yield, ee), which stays text. */
 function arrowCaptions(doc: Doc, m: Measure): Set<number> {
   const out = new Set<number>();
   if (!doc.arrows.size) return out;
@@ -608,7 +514,7 @@ function arrowCaptions(doc: Doc, m: Measure): Set<number> {
     if (!isStepArrow(doc, r)) continue;
     // one pass over the drawing for all the arrows
     const t = arrowTexts(doc, m, r, items ??= schemeItems(doc, m));
-    for (const c of [...t.above, ...t.below]) out.add(c.id);
+    for (const c of [...t.above, ...t.below, ...t.results]) out.add(c.id);
   }
   return out;
 }
@@ -698,7 +604,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
   if (sp?.expected !== undefined) {
     const what = sp.name ? sp.name[0].toUpperCase() + sp.name.slice(1) : sp.body;
     const has = sp.written ? `is written ${chargeSign(sp.written)}` : 'has no charge written';
-    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
+    return `Invalid valence: “${speciesText(sp.body)}” ${has}. ${what} carries a ${chargeSign(sp.expected)} charge: add it, or turn on Edit ▸ Settings ▸ Structure Drawing ▸ Add charges to counterions typed as text.`;
   }
   if (sp?.caution) return `“${speciesText(sp.body, sp.written)}” is read as the ${sp.name ?? 'ion'}${sp.caution}.`;
   if (!r.species && r.why === 'unread') {
@@ -713,7 +619,7 @@ export function captionChemWarning(doc: Doc, c: Caption, m?: Measure): string | 
 }
 
 /** The species' atoms placed around a point, for counting with the rest of a drawing. */
-export interface PlacedSpecies { graph: MiniGraph; x: number; y: number }
+export interface PlacedSpecies { graph: MiniGraph; x: number; y: number; /** The text read, as written (no charge). */ text?: string }
 
 /**
  * The species a text box over or under a reaction arrow names when the step's reagents are read
@@ -737,7 +643,7 @@ export function placeSpecies(doc: Doc, caps: Iterable<Caption>, m: Measure = pla
     const sp = reagents ? reagentSpecies(doc, c, m) : captionSpecies(doc, c, m);
     if (!sp) continue;
     const b = m.captionBox(c);
-    out.push({ graph: sp.graph, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 });
+    out.push({ graph: sp.graph, x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, text: sp.body });
   }
   return out;
 }
@@ -808,6 +714,9 @@ export function stepMembers(doc: Doc, roles: StepRoles, items: Item[], m: Measur
     const it = find(w.ref);
     if (!it || it.plus) continue;
     const cap = it.caption !== undefined ? doc.captions.get(it.caption) : undefined;
+    // (a Results line under the arrow, a yield or ee, is never read as a compound: it comes back
+    // as text with the conditions, as the Reaction Table and Copy As show it)
+    if (it.results) { if (cap) out.push({ role: 'Conditions', atoms: [], cap, species: [] }); continue; }
     const species = cap ? placeSpecies(doc, [cap], m, w.role === 'Reagent') : [];
     if (!it.atoms.length && !species.length) { if (cap) out.push({ role: 'Conditions', atoms: [], cap, species }); continue; }
     out.push({ role: w.role, atoms: it.atoms, ...(cap ? { cap } : {}), species });

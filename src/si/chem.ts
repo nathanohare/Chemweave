@@ -13,7 +13,7 @@
 // elements with none in nature (Tc, Pm…) from isotope-masses.ts (NIST SRD 144, as SI Assistant
 // has them through RDKit); the electron mass is CODATA 2018 (chem/hrms.ts).
 
-import { ISOTOPES, hydrogenLabelKey } from '../chem/analysis';
+import { ISOTOPES, hydrogenLabelKey, tooManyForPattern } from '../chem/analysis';
 import { ELECTRON, MAX_ADDUCT_LENGTH } from '../chem/hrms';
 import { elementNumber, isMetal, SYMBOLS } from '../chem/elements';
 import { isotopeMassOf, mostCommonIsotope } from './isotope-masses';
@@ -450,13 +450,19 @@ export interface Peak {
 const PRUNE = 1e-7;
 const patterns = new Map<string, Peak[]>();
 
-/** The most atoms of one element whose isotope pattern is worked out (no molecule has more). */
-const PATTERN_MOST_ATOMS = 20_000;
+/** The most compositions a pattern may step through (atom by atom, then element by element) before
+ *  it is given up, about a second's work: twenty tin atoms, each with ten isotopes, took seconds,
+ *  a protein of 16,000 atoms 14 s, and W12Sn6Br6Cl6 ran out of memory. A protein of 6,000 atoms
+ *  (about 3 million) or Sn14 (about 6 million) still gets its pattern. */
+export const PATTERN_MOST_WORK = 8_000_000;
+/** The compositions the last pattern worked out stepped through (for the tests: bounded by PATTERN_MOST_WORK). */
+export let patternWork = 0;
 
 /** The ion's main isotope peaks, most intense first: one per isotopic composition (⁸¹Br, one ¹³C…). */
 export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 5, maxPeaks = 6): Peak[] {
   // (a typo such as C2000000 has no real pattern to list, and working one out takes minutes: the caller has the main peak by itself)
-  for (const [, n] of info.counts) if (n > PATTERN_MOST_ATOMS) return [];
+  // (the same limits on atoms, of one element and in all, as the Analysis panel's pattern)
+  if (tooManyForPattern(info.counts)) return [];
   const key = [...info.counts].sort((a, b) => cmp(a[0], b[0])).map(([k, n]) => k + ':' + n).join(',') + `|${adductLabel.trim().replace(/ /g, '')}|${minPercent}|${maxPeaks}`;
   // (the adduct as parseAdduct reads it, ends trimmed and spaces taken out: one written with many spaces keeps a short
   // key; one longer than an adduct can be written is refused by parseAdduct, so never kept)
@@ -473,6 +479,13 @@ export function isotopePattern(info: MolInfo, adductLabel: string, minPercent = 
 interface PatternState { mass: number; p: number; heavy: boolean; prev: PatternState | null; sym: string; comp: number[] | null }
 
 function computePattern(info: MolInfo, adductLabel: string, minPercent: number, maxPeaks: number): Peak[] {
+  patternWork = 0;
+  // (counted before each step, so a step that would pass the bound is never begun)
+  const pay = (steps: number): boolean => {
+    if (patternWork + steps > PATTERN_MOST_WORK) return false;
+    patternWork += steps;
+    return true;
+  };
   const adduct = parseAdduct(adductLabel);
   const counts = ionCounts(info, adduct);
   let fixedMass = 0;
@@ -498,6 +511,8 @@ function computePattern(info: MolInfo, adductLabel: string, minPercent: number, 
     type Comp = { c: number[]; p: number; key: number | string };
     let element: Comp[] = [{ c: isotopes.map(() => 0), p: 1, key: 0 }];
     for (let a = 0; a < n; a++) {
+      // (too much work: no pattern, as for too many atoms; the caller has the main peak by itself)
+      if (!pay(element.length * K)) return [];
       const next = new Map<number | string, Comp>();
       for (const { c, p, key } of element) {
         isotopes.forEach(([, , frac], k) => {
@@ -515,6 +530,7 @@ function computePattern(info: MolInfo, adductLabel: string, minPercent: number, 
     }
     const masses = element.map(({ c }) => c.reduce((s, x, k) => s + x * isotopes[k][1], 0));
     const heavies = element.map(({ c }) => c.some((x, k) => k > 0 && x > 0));
+    if (!pay(states.length * element.length)) return [];
     const combined: PatternState[] = [];
     for (const st of states) {
       element.forEach(({ c, p: q }, j) => {
@@ -910,17 +926,40 @@ export function genericAtoms(molblock: string): string[] {
   // (the atom lines the file has, however many atoms its counts line claims)
   const atomLines = v2000Lines(lines)?.atoms;
   if (!atomLines) return [];
+  // (properties only: from after the counts line to M  END, never the three header lines, whose
+  // title may read "A  1" or "M  RGP")
+  let end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
+  if (end < 0) end = lines.length;
+  const body = lines.slice(4, end);
   const rgp = new Map<number, number>();
-  for (const l of lines) {
+  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br];
+  // that line is the alias's text, never read as a property itself, even one that reads "M  RGP" or "A  2")
+  const alias = new Map<number, string>();
+  for (let k = 0; k < body.length; k++) {
+    const l = body[k];
+    const m = /^A\s+(\d+)\s*$/.exec(l);
+    if (m) { if (body[k + 1] !== undefined) alias.set(Number(m[1]), body[k + 1].trim()); k++; continue; }
     if (!l.startsWith('M  RGP')) continue;
     const f = l.slice(6).trim().split(/\s+/).map(Number);
-    for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
+    for (let j = 1; j + 1 < f.length; j += 2) rgp.set(f[j], f[j + 1]);
   }
   const out = new Set<string>();
+  // (a list named once however it is spaced or ordered, [Cl,Br] and [Br, Cl], as genericNamesOf names it)
+  const listSeen = new Set<string>();
+  const named = (a: string): string | null => {
+    const m = /^\[(.*)\]$/.exec(a.trim());
+    const els = m ? m[1].split(',').map((x) => x.trim()) : null;
+    if (els && !els.every((x) => elementNumber(x) !== undefined)) return a;
+    if (!els) return a;
+    const k = [...els].sort().join(',');
+    if (listSeen.has(k)) return null;
+    listSeen.add(k);
+    return `[${els.join(', ')}]`;
+  };
   atomLines.forEach((l, i) => {
     const sym = l.slice(31, 34).trim();
     if (sym === 'R#') out.add(rgp.has(i + 1) ? `R${rgp.get(i + 1)}` : 'R');
-    else if (sym === 'R' || sym === '*') out.add('R');
+    else if (sym === 'R' || sym === '*') { const n = named(alias.get(i + 1) || 'R'); if (n) out.add(n); }
     else if (['A', 'Q', 'X', 'M', 'L', 'AH', 'QH', 'XH', 'MH'].includes(sym)) out.add(sym);
   });
   return [...out].sort();

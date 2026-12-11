@@ -3,7 +3,7 @@
 // say how what is on the slides fits the new size: as it is, centred; as big as fits (Ensure Fit);
 // or as big as the slide allows (Maximize).
 
-import { foldIntoInfo } from './info-tip';
+import { addInfo, foldIntoInfo } from './info-tip';
 import type { SlideSize, SizeFit } from '../deck/deck';
 
 /** The usual slide sizes, in points (PowerPoint's own list, from its published page sizes). */
@@ -32,6 +32,9 @@ export function pickSlideSize(now: SlideSize): Promise<SlideSizeChoice | null> {
     const d = document.createElement('dialog');
     d.className = 'ask slide-size-dialog';
     const form = document.createElement('form');
+    // (each value is kept in range when it is read: a box holding a number past its limits, or one
+    // out of sight, doesn't stop Apply without a word)
+    form.noValidate = true;
     d.append(form);
     const h = document.createElement('h2');
     h.textContent = 'Slide Size';
@@ -71,7 +74,8 @@ export function pickSlideSize(now: SlideSize): Promise<SlideSizeChoice | null> {
     fit.add(new Option('Ensure Fit: as big as fits on the new slide', 'fit'));
     fit.add(new Option('Maximize: as big as the slide allows (may run off)', 'max'));
     fit.add(new Option('Don\'t scale: keep the size, centered', 'centre'));
-    row('What is on the slides', fit);
+    const fitRow = row('Scale content', fit);
+    addInfo(fitRow.querySelector('span'), 'Choose how slide content fits the new slide size. Placeholders move to their layouts’ positions.');
     const note = document.createElement('p');
     note.className = 'muted';
     note.textContent = 'Placeholders always move to their layouts\' places. Sizes from 1 to 56 inches, as in PowerPoint.';

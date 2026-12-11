@@ -3,8 +3,10 @@
 // that aren't read here, and the picture is ChemDraw's own, so a drawing of it here could only
 // come close.
 
+import { parseNoDoctype } from './xml';
 import { Doc, type Arrow, type Atom, type Caption, type Shape } from '../model';
 import type { Vec } from '../geom';
+import { mapPin } from '../chem/pins';
 import { extractDrawing } from './clipboard';
 import { bytesHash } from './ooxml';
 import { MOST_UNPACKED } from './inflate-capped';
@@ -80,12 +82,13 @@ export function mergeDrawing(doc: Doc, src: Doc, map: (p: Vec) => Vec): MergedId
       // (a ring fill's outline and where a pinned shape was put move with it, as on a paste: else a fill stays where the
       // structure was before it was moved or resized in PowerPoint)
       if (rest.poly) rest.poly = rest.poly.map((p) => map(p));
-      if (rest.pin?.was) rest.pin = { ...rest.pin, was: map(rest.pin.was) };
+      // (and its lengths, `len` and the points of a pin on one atom, grow or shrink with a resize: mapPin)
+      if (rest.pin?.was) rest.pin = mapPin(rest.pin, map);
       shapes.set(id, doc.addShape({ ...rest, x1: a.x, y1: a.y, x2: b.x, y2: b.y }).id);
     } else {
       const r = t.o;
       const { id, ...rest } = structuredClone(r);
-      if (rest.pin) for (const end of ['tail', 'head'] as const) { const pin = rest.pin[end]; if (pin?.was) rest.pin[end] = { ...pin, was: map(pin.was) }; }
+      if (rest.pin) for (const end of ['tail', 'head'] as const) { const pin = rest.pin[end]; if (pin?.was) rest.pin[end] = mapPin(pin, map); }
       arrows.set(id, doc.addArrow({ ...rest, tail: map(r.tail), head: map(r.head) }).id);
     }
   }
@@ -285,7 +288,7 @@ export function drawingInSvg(svg: Uint8Array): { cdxml: string; box: string } | 
   const text = new TextDecoder().decode(svg);
   if (!text.includes(SVG_NS)) return null;
   try {
-    const dom = new DOMParser().parseFromString(text, 'image/svg+xml');
+    const dom = parseNoDoctype(text, 'image/svg+xml');
     const el = dom.getElementsByTagNameNS(SVG_NS, 'drawing')[0];
     const cdxml = el?.textContent ?? '';
     return cdxml ? { cdxml, box: el.getAttribute('box') ?? '' } : null;

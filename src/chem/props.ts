@@ -5,7 +5,7 @@
 import { girolamiDensity, ringKinds, DENSITY_SMARTS, type DensityGroups } from './density';
 import { formulaFromJson, countsFromJson, hillFormula, hasUnknownAtoms } from './formula';
 import { SYMBOLS } from './elements';
-import { joback, esolLogS, vapourPressure, fishtine, henryConstant, type JobackResult } from './analysis';
+import { joback, esolLogS, vapourPressure, fishtine, henryConstant, oneCompound, jobackTb, type JobackResult } from './analysis';
 import { estimatePka, type PkaSite } from './pka';
 import type { MolProps } from '../sheet/properties';
 
@@ -38,11 +38,13 @@ export function molProps(RDKit: any, input: string): MolProps | { error: string 
     try { jb = joback(json); } catch { jb = null; }
     try { pka = estimatePka(json); } catch { pka = []; }
     const acid = pka.find((p) => p.kind === 'acid'), base = pka.find((p) => p.kind === 'base');
+    // (logP and ESOL are for one compound, as Joback is: none for a salt, a mixture or a lone ion)
+    const one = oneCompound(parsed);
     return {
       formula, charge, ...(unknownAtoms ? { unknownAtoms } : {}), mw: d.amw, exact: d.exactmw, smiles: mol.get_smiles(), inchikey,
-      clogp: d.CrippenClogP, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
-      logS: esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) ?? undefined,
-      bp: jb?.tb ?? null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
+      clogp: one ? d.CrippenClogP : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA, rotb: d.NumRotatableBonds,
+      logS: (one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null) ?? undefined,
+      bp: jb ? jobackTb(jb) : null, mp: jb?.tm ?? null, pka: acid?.pka ?? null, pkaH: base?.pka ?? null,
     };
   } finally {
     mol.delete();
@@ -139,8 +141,11 @@ export interface PanelProps {
   counts: Record<string, number>;
   /** Standard atomic weight of each element present, as the chemistry engine uses them. */
   weights: Record<string, number>;
-  clogp: number;
-  mr: number;
+  /** Null for a structure of more than one molecule or ion (a salt, a mixture), as for the other
+   *  estimates that add up one compound's atoms or groups (ESOL, density, Joback). */
+  clogp: number | null;
+  /** Null for a structure of more than one molecule or ion, as for logP (the same atom sums). */
+  mr: number | null;
   tpsa: number;
   hbd: number;
   hba: number;
@@ -159,6 +164,10 @@ export interface PanelProps {
   density: number | null;
   /** The structure has a wildcard (*) or other atom of no known element: no ion, isotope pattern or elemental analysis. */
   unknownAtoms?: boolean;
+  /** Only the counts and weights are the whole structure's: it has a numbered repeat group counted
+   *  unit by unit, so the values worked out from the drawn graph (logP, tPSA, H-bond counts, Joback,
+   *  ESOL, pKa, density) are of one unit and are not shown. */
+  countsOnly?: boolean;
 }
 
 const weightCache = new Map<string, number>();
@@ -194,8 +203,13 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   } catch (e) {
     jb = { tb: null, tm: null, groups: {}, missing: String(e) };
   }
-  const logS = esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json));
-  const vp = jb.tb === null ? null : vapourPressure(jb.tb, fishtine(jb.groups), jb.tm);
+  // (logP, molar refractivity, ESOL and the density estimate add up one compound's atoms or
+  // groups, as Joback does: none for a salt's ions or a mixture drawn as one structure, whose sum
+  // is no real compound, nor for a lone ion such as Na+)
+  const one = oneCompound(parsedJson);
+  const logS = one ? esolLogS(d.CrippenClogP, d.amw, d.NumRotatableBonds, aromaticProportion(json)) : null;
+  const tb = jobackTb(jb);
+  const vp = tb === null ? null : vapourPressure(tb, fishtine(jb.groups), jb.tm);
   let pka: PkaSite[];
   try {
     pka = estimatePka(json);
@@ -204,14 +218,14 @@ export function panelProps(RDKit: any, mol: any): PanelProps {
   }
   let density: number | null = null;
   try {
-    density = girolamiDensity(counts, d.amw, densityGroups(RDKit, mol, json));
+    if (one) density = girolamiDensity(counts, d.amw, densityGroups(RDKit, mol, json));
   } catch {
     density = null;
   }
   return {
     density,
     ...(hasUnknownAtoms(parsedJson) ? { unknownAtoms: true } : {}),
-    counts, weights, clogp: d.CrippenClogP, mr: d.CrippenMR, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
+    counts, weights, clogp: one ? d.CrippenClogP : null, mr: one ? d.CrippenMR : null, tpsa: d.tpsa, hbd: d.lipinskiHBD, hba: d.lipinskiHBA,
     rotb: d.NumRotatableBonds, heavy: d.NumHeavyAtoms, fsp3: d.FractionCSP3, joback: jb,
     logS, vp, henry: vp === null || logS === null ? null : henryConstant(vp, logS), pka,
   };

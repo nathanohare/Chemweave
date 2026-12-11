@@ -3,6 +3,7 @@
 // Clicking or dragging over cells fills the last range box that had the focus (Excel's RefEdit),
 // with absolute references ($A$1:$B$9), and the sheet's name when the cells are on another sheet.
 
+import { dragPress } from './drag-press';
 import { addInfo } from './info-tip';
 import type { Range } from '../sheet/refs';
 import { colName, quoteSheet } from '../sheet/refs';
@@ -19,6 +20,9 @@ export function absText(r: Range, sheet: string | null): string {
   const a = `$${colName(r.c1)}$${r.r1 + 1}`, b = `$${colName(r.c2)}$${r.r2 + 1}`;
   return `${sheet ? `${quoteSheet(sheet)}!` : ''}${a === b ? a : `${a}:${b}`}`;
 }
+
+/** The grey example in a reference box that takes a single cell (ToolWindow.ref). */
+export const ONE_CELL = 'Select a cell, or type $A$1';
 
 /** The window open now (one at a time, as Excel's tools are). */
 let current: ToolWindow | null = null;
@@ -83,7 +87,7 @@ export class ToolWindow {
     // the window can be moved by its title
     h.addEventListener('pointerdown', (e) => {
       // (the main button only: a right-click on the title doesn't carry the window along)
-      if (e.button !== 0) return;
+      if (!dragPress(e)) return;
       const r = this.d.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;
       const move = (m: PointerEvent) => { this.d.style.left = `${Math.max(0, m.clientX - dx)}px`; this.d.style.top = `${Math.max(0, m.clientY - dy)}px`; this.d.style.right = 'auto'; };
@@ -128,12 +132,15 @@ export class ToolWindow {
     return r;
   }
 
-  /** A box for a reference: filled by picking cells while it (or nothing else) has the focus. */
-  ref(label: string, value = '', into?: HTMLElement): HTMLInputElement {
+  /**
+   * A box for a reference: filled by picking cells while it (or nothing else) has the focus. Its grey
+   * example is a range, or ONE_CELL for a box that takes a single cell.
+   */
+  ref(label: string, value = '', into?: HTMLElement, placeholder = 'Select cells, or type $A$1:$B$9'): HTMLInputElement {
     const inp = el('input', 'ref-box');
     inp.value = value;
     inp.spellcheck = false;
-    inp.placeholder = 'Select cells, or type $A$1:$B$9';
+    inp.placeholder = placeholder;
     inp.addEventListener('focus', () => { this.lastRef = inp; });
     this.row(label, inp, into);
     if (!this.lastRef) this.lastRef = inp;
@@ -249,10 +256,16 @@ export class ToolWindow {
     this.onClose?.();
   }
 
-  /** Cells were picked on a sheet: fill the range box that last had the focus. */
+  /** Send picked cells to this range box from now on, without moving the focus (a choice that turns a box on or off). */
+  pickInto(box: HTMLInputElement): void { this.lastRef = box; }
+
+  /**
+   * Cells were picked on a sheet: fill the range box that last had the focus, or that pickInto named.
+   * A box that is turned off takes nothing, and no other box takes the cells in its place.
+   */
   picked(r: Range, sheet: string | null): void {
     const box = this.lastRef;
-    if (!box || !box.isConnected) return;
+    if (!box || !box.isConnected || box.disabled) return;
     box.value = absText(r, sheet);
     box.dispatchEvent(new Event('input'));
   }

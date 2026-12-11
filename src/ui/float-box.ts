@@ -1,6 +1,7 @@
 // A settings box that floats over the window, as Word's Paragraph and Styles boxes do: opened
 // from the small corner button on a ribbon group, moved by its title bar, and closed with ×
 // or Escape. Its pin button asks for it to go into the panel on the right instead.
+import { dragPress } from './drag-press';
 
 export class FloatBox {
   readonly el: HTMLDivElement;
@@ -110,7 +111,7 @@ export class FloatBox {
 
   private wireDrag(head: HTMLElement): void {
     head.addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement).closest('button, .info-icon') || e.button !== 0) return;
+      if ((e.target as HTMLElement).closest('button, .info-icon') || !dragPress(e)) return;
       e.preventDefault();
       const r = this.el.getBoundingClientRect();
       const dx = e.clientX - r.left, dy = e.clientY - r.top;

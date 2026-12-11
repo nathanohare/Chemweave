@@ -37,7 +37,7 @@ import { DEFAULT_STYLE, cleanOptions, knownStyle, type CiteFormat } from './docu
 import { DEFAULT_KEEP, parseKeepPrefs, type KeepPrefs } from './keep/prefs';
 import { parseThemes, type SlideTemplate } from './deck/templates';
 import { parseRecent } from './text/symbols';
-import { DEFAULT_AI, parseAiPrefs, type AiPrefs } from './ai/link';
+import { DEFAULT_AI, parseAiPrefs, settleAiKeys, type AiPrefs } from './ai/link';
 import { DEFAULT_LIVE, parseLivePrefs, type LivePrefs } from './live/link';
 import { clampUiScale } from './ui/ui-scale';
 import { wellFormed } from './io/xml';
@@ -182,13 +182,13 @@ export interface Settings {
   citeStyle: string;
   /** That style's details changed. */
   citeOptions: Partial<CiteFormat>;
-  /** Show Terminal Methyls writes them as CH3 or as Me (Edit > Settings). */
+  /** Show Terminal Methyls writes them as CH3 or as Me (Edit ▸ Settings). */
   methylStyle: 'CH3' | 'Me';
-  /** The template new slide decks start with (Design > Templates), or null for the plain look. */
+  /** The template new slide decks start with (Design ▸ Templates), or null for the plain look. */
   slideTemplate: string | null;
-  /** Your own slide themes (Design > Templates > New Theme), shown with the ready-made ones. */
+  /** Your own slide themes (Design ▸ Templates ▸ New Theme), shown with the ready-made ones. */
   slideThemes: SlideTemplate[];
-  /** Axial chirality written as Ra/Sa or as helicity P/M (Edit > Settings). */
+  /** Axial chirality written as Ra/Sa or as helicity P/M (Edit ▸ Settings). */
   axialStyle: 'RaSa' | 'PM';
   /** The + and − keys put charges in circles (⊕, ⊖) rather than plain signs. */
   circledCharges: boolean;
@@ -231,7 +231,7 @@ export interface Settings {
    * replaced linkSide, whose 'keep' was only the old default, so that setting is not read.)
    */
   linkLook: 'style' | 'keep';
-  /** Ask before a command with nothing selected changes every structure on the page (Edit > Settings). */
+  /** Ask before a command with nothing selected changes every structure on the page (Edit ▸ Settings). */
   askWholeDrawing: boolean;
   /** Your own colour rows, in every colour menu and every mode (Edit > Colour Palettes). */
   palettes: Palette[];
@@ -275,11 +275,11 @@ export interface Settings {
   slideGrid: boolean;
   rulerUnits: 'in' | 'cm';
   rulerFrom: 'centre' | 'corner';
-  /** Look for a newer version when the desktop app starts (Edit > Settings). */
+  /** Look for a newer version when the desktop app starts (Edit ▸ Settings). */
   updateCheck: boolean;
-  /** Stable (versions tried on a real computer first) or Latest (every build) (Edit > Settings > Online). */
+  /** Stable (versions tried on a real computer first) or Latest (every build) (Edit ▸ Settings ▸ General). */
   updateChannel: UpdateChannel;
-  /** Names the name reader can't read are looked up on PubChem (Edit > Settings). */
+  /** Names the name reader can't read are looked up on PubChem (Edit ▸ Settings). */
   pubchemNames: boolean;
   /** Redraw ChemDraw objects in Word files here as the file opens (off: keep them as they came until opened to be changed). */
   convertChemDraw: boolean;
@@ -303,7 +303,7 @@ export interface Settings {
   cursorAids: CursorAidPrefs;
   /** η³ and larger ligands on a metal drawn delocalized (a circle in the ring, an arc over an allyl). */
   haptoDelocalized: boolean;
-  /** Settings ▸ Preferences ▸ Electron Counting Method: which column of the metal complex's electron count to show. */
+  /** Settings ▸ Analysis ▸ Electron counting: which column of the metal complex's electron count to show. */
   electronMethod: ElectronMethod;
   /** The web version has been moved to its newer starting look (Dark Gray, Simplified ribbon), once. */
   webLook: 0 | 1 | 2;
@@ -313,7 +313,7 @@ export interface Settings {
   fileTypesOffered: boolean;
   /** The Windows app has registered its drawings as objects Word can send back to edit (once, at its first start). */
   wordObjectsOffered: boolean;
-  /** The name put on tracked changes in documents (Review > Your Name, Edit > Settings). */
+  /** The name put on tracked changes in documents (Review ▸ Your Name, Edit ▸ Settings). */
   reviewName: string;
   /** A version the user chose Skip This Version for, so starting the app doesn't offer it again. */
   skipVersion: string | null;
@@ -341,9 +341,9 @@ export interface Settings {
   focal: FocalPrefs;
   /** AutoSave, recovery copies, Version History and shared folders (File > Versions and Recovery > AutoSave and Recovery Options). */
   keep: KeepPrefs;
-  /** The person's own AI model, if they linked one (Edit > Settings > AI Model). Its key is kept apart, never here. */
+  /** The person's own AI model, if they linked one (Edit ▸ Settings ▸ AI and Online). Its key is kept apart, never here. */
   ai: AiPrefs;
-  /** Edit > Settings > Live Link: AI assistants on this computer using the open window (desktop app). */
+  /** Edit ▸ Settings ▸ AI and Online ▸ Live Link: AI assistants on this computer using the open window (desktop app). */
   live: LivePrefs;
   /** Each Knowledge Base table's columns as the user dragged them (widths, order), by table. */
   kbColumns: Record<string, KbLayout>;
@@ -579,7 +579,7 @@ export function settingsText(s: Settings): string {
 export const THIS_COMPUTER = ['live', 'recentFiles', 'fileTypesOffered', 'wordObjectsOffered', 'skipVersion', 'lastVersion', 'welcomed', 'welcomeOff'] as const;
 
 /**
- * Every setting in one file to keep or take to another computer (Edit > Settings File > Export Settings): keys,
+ * Every setting in one file to keep or take to another computer (Edit ▸ Settings File ▸ Export Settings): keys,
  * toolboxes, preferences, your own templates, nicknames, styles, palettes, themes and looks.
  */
 export function exportText(s: Settings, date = new Date()): string {
@@ -605,6 +605,14 @@ export function importSettings(text: string, now: Settings): { settings: Setting
   if (r.app !== 'Chem Illustrator' || (r.kind !== undefined && r.kind !== 'settings')) return null;
   const merged: Record<string, unknown> = { ...JSON.parse(settingsText(now)), ...r };
   for (const k of THIS_COMPUTER) merged[k] = now[k];
+  // the AI settings of this computer stay as they are (its service, address, model, Local only,
+  // whether the Assistant is on and whether the whole document starts ticked to send): a key kept here
+  // is for that service and address, and a file never turns the Assistant on or sends more; only how
+  // the Assistant shows (its look) comes from the file
+  const fileAi = r.ai && typeof r.ai === 'object' && !Array.isArray(r.ai) ? parseAiPrefs(r.ai) : null;
+  const kept: AiPrefs = { ...now.ai };
+  delete kept.assistantLook;
+  merged.ai = fileAi ? { ...kept, ...(fileAi.assistantLook ? { assistantLook: fileAi.assistantLook } : {}) } : now.ai;
   return { settings: parseSettings(JSON.stringify(merged)) };
 }
 
@@ -655,6 +663,14 @@ const browserSettings: SettingsStore = {
  * templates, nicknames and keys aren't lost to the defaults. `notice` is told what happened.
  */
 export async function loadSettings(notice: (msg: string) => void = () => {}, store: SettingsStore = isTauri() ? desktopSettings : browserSettings): Promise<Settings> {
+  const s = await readSettings(notice, store);
+  // (a browser's AI keys kept before their address was recorded are tied to the address in these
+  // settings now, before Import Settings or anything else can change it)
+  settleAiKeys(s.ai);
+  return s;
+}
+
+async function readSettings(notice: (msg: string) => void, store: SettingsStore): Promise<Settings> {
   let text: string | null;
   try {
     text = await store.read();
@@ -664,7 +680,18 @@ export async function loadSettings(notice: (msg: string) => void = () => {}, sto
     keepOff = true;
     return parseSettings(null);
   }
-  if (text === null || !text.trim()) return parseSettings(text);
+  if (text === null) return parseSettings(text);
+  // an empty file (cut short as it was written, or emptied by a full disk) is lost settings, not new
+  // ones: the backup is used when there is one (there is nothing in it to keep aside)
+  if (!text.trim()) {
+    let backup: string | null = null;
+    try { backup = await store.readBackup(); } catch { /* none */ }
+    if (backup && settingsReadable(backup)) {
+      notice('Your settings file was empty, so the last good copy was restored.');
+      return parseSettings(backup);
+    }
+    return parseSettings(text);
+  }
   if (settingsReadable(text)) {
     void store.writeBackup(text).catch(() => {});
     return parseSettings(text);

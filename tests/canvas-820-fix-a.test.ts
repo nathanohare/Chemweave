@@ -193,5 +193,9 @@ describe('the × buttons that delete a row of NMR Impurities in Project Settings
     expect(del.length).toBeGreaterThan(0);
     expect(del.every((b) => b.getAttribute('aria-label') === 'Remove this row')).toBe(true);
     expect(del.every(changingButton)).toBe(true);
+    // (closed, and its pending reopen timer left to run out, before the test's document is taken down:
+    // a page timer firing after that throws "document is not defined" into a later file's run)
+    for (const d of document.querySelectorAll('dialog')) d.close();
+    await tick(60);
   });
 });

@@ -217,7 +217,7 @@ const keyOf = (n: Node | undefined, rule: 1 | 2) => (n ? (rule === 1 ? n.z : n.m
  * What one ranking keeps while it works: each atom's branches put in order, comparisons already
  * made, and how many atoms it has looked at (past `MAX_WORK` the groups count as the same).
  */
-interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number }
+interface Ranking { ordered: Map<string, Node[]>; compared: Map<string, number>; work: number; depth: number; cut: number }
 /** Atoms one ranking looks at, at most, and how many comparisons may wait on each other. */
 const MAX_WORK = 20000, MAX_DEPTH = 12;
 /** A node's place in the digraph (the path to it); a duplicate atom or hydrogen has no branches of its own, so needs none. */
@@ -235,12 +235,15 @@ function orderedChildren(m: Mol, n: Node, rule: 1 | 2, r: Ranking): Node[] {
   if (kept) return kept;
   const ch = children(m, n);
   r.work += ch.length;
+  // (an order worked out with a comparison cut short, at the depth or work limit, isn't kept: asked
+  // again nearer the top, it is worked out in full, so ties don't depend on the order of the bonds)
+  const cutBefore = r.cut;
   // past the budget (a large polycycle) the branches keep their atomic-number order only
-  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? 0
+  const deeper = (p: Node, q: Node) => (r.work > MAX_WORK || r.depth >= MAX_DEPTH ? (r.cut++, 0)
     : compareBranch(m, q, p, 1, r) || (rule === 2 ? compareBranch(m, q, p, 2, r) : 0));
   // rule 1 first, all the way down (P-92.1.4); mass number only once rule 1 is exhausted (P-92.3)
   ch.sort((p, q) => q.z - p.z || deeper(p, q));
-  if (at) r.ordered.set(key, ch);
+  if (at && r.cut === cutBefore) r.ordered.set(key, ch);
   return ch;
 }
 
@@ -256,7 +259,8 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
   const memo = `${rule}|${pa}|${pb}`;
   const kept = r.compared.get(memo);
   if (kept !== undefined) return kept;
-  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) return 0;
+  if (r.work > MAX_WORK || r.depth >= MAX_DEPTH) { r.cut++; return 0; }
+  const cutBefore = r.cut;
   r.depth++;
   let la = [a], lb = [b], out = 0;
   for (let sphere = 0; sphere < 60 && !out; sphere++) {
@@ -268,11 +272,14 @@ function compareBranch(m: Mol, a: Node, b: Node, rule: 1 | 2, r: Ranking): numbe
     la = ca.flat();
     lb = cb.flat();
     if (!la.length && !lb.length) break;
-    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) break;
+    if (la.length > MAX_SPHERE || lb.length > MAX_SPHERE || r.work > MAX_WORK) { if (!out) r.cut++; break; }
   }
   r.depth--;
-  r.compared.set(memo, out);
-  r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  // (kept only when nothing below it was cut short: see orderedChildren)
+  if (r.cut === cutBefore) {
+    r.compared.set(memo, out);
+    r.compared.set(`${rule}|${pb}|${pa}`, -out);
+  }
   return out;
 }
 
@@ -285,7 +292,7 @@ export function rankPair(m: Mol, root: number, s1: number, s2: number): number {
     ? { z: 1, mass: H_MASS, atom: -1, from: root, path: [root], dup: true }
     : { z: m.atoms[s].z, mass: massOf(m.atoms[s].z, m.atoms[s].iso), atom: s, from: root, path: [root, s], dup: false });
   // a double bond from the root to the group: its duplicate sits on the root, not in the group
-  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0 };
+  const r: Ranking = { ordered: new Map(), compared: new Map(), work: 0, depth: 0, cut: 0 };
   return compareBranch(m, node(s1), node(s2), 1, r) || compareBranch(m, node(s1), node(s2), 2, r);
 }
 
@@ -304,11 +311,38 @@ interface End { atom: number; groups: [number, number] }
  * to it, or (for a biaryl's ring atoms, `viaGroup`) from it to one of its own substituents.
  * An allene's groups may be stereocentres with wedges of their own, so only the end's bonds count there.
  */
-/** A flat ring atom: one with a double bond, or an N with three bonds and no H beside one (pyrrole). */
-function flat(m: Mol, g: number): boolean {
-  if (multiple(m, g)) return true;
+/**
+ * A flat atom next to the axis end `end`: a carbon or nitrogen with a double bond (not a
+ * sulfoxide's S or a phosphine oxide's P, which are tetrahedral), or a neutral N, O, S or Se with
+ * a lone pair in a ring with another sp2 C or N than the end (pyrrole's N or NH, furan's O,
+ * thiophene's S, written Kekulé or aromatic). A dialkylamino N, or an open-chain ether O, beside
+ * the end is not flat: the bond from it turns freely.
+ */
+function flat(m: Mol, g: number, end: number): boolean {
   const a = m.atoms[g];
-  return a.z === 7 && !a.charge && a.h === 0 && m.nbrs[g].length === 3 && m.nbrs[g].some((n) => multiple(m, n.to));
+  if (sp2(m, g)) return true;
+  if (a.charge) return false;
+  // (an S, O or Se of a ring written with aromatic bonds still has two neighbours and a lone pair)
+  // (its H counted from aromatic bonds as 1½ each are not real: thiophene's S has none)
+  const valence = m.nbrs[g].length + (m.nbrs[g].some((x) => x.order === 4) ? 0 : a.h);
+  const lonePair = (a.z === 7 && valence === 3) || ((a.z === 8 || a.z === 16 || a.z === 34) && valence === 2);
+  return lonePair && m.nbrs[g].some((n) => n.to !== end && sp2(m, n.to) && ringBond(m, g, n.to, n.bond));
+}
+
+/** Whether the bond `bond` from `a` to `b` is in a ring: `b` reached from `a` without it. */
+function ringBond(m: Mol, a: number, b: number, bond: number): boolean {
+  const seen = new Set([a]);
+  const stack = [a];
+  while (stack.length) {
+    const x = stack.pop()!;
+    for (const n of m.nbrs[x]) {
+      if (n.bond === bond || seen.has(n.to)) continue;
+      if (n.to === b) return true;
+      seen.add(n.to);
+      stack.push(n.to);
+    }
+  }
+  return false;
 }
 
 function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
@@ -319,8 +353,8 @@ function tilt(m: Mol, end: number, g: number, viaGroup: boolean): number {
     if (nb.to === g && b.a === end && sense(b)) return sense(b);
   }
   // (a wedge further out tilts the end only from a flat group, a ring atom next to the axis (sp2, or
-  // a pyrrole-type N beside one): on a tetrahedral atom it is that atom's own stereocentre)
-  if (!viaGroup || !flat(m, g)) return 0;
+  // a pyrrole-type N, furan O or thiophene S beside one): on a tetrahedral atom it is that atom's own stereocentre)
+  if (!viaGroup || !flat(m, g, end)) return 0;
   for (const nb of m.nbrs[g]) {
     const b = m.bonds[nb.bond];
     if (nb.to !== end && b.a === g && sense(b)) return sense(b);
@@ -425,6 +459,8 @@ function twoGroups(m: Mol, atom: number, not: number[]): [number, number] | null
 }
 
 const multiple = (m: Mol, i: number) => m.nbrs[i].some((n) => n.order === 2 || n.order === 4);
+/** A carbon or nitrogen with a double or aromatic bond: flat. A sulfoxide's S or a phosphine oxide's P is tetrahedral. */
+const sp2 = (m: Mol, i: number) => (m.atoms[i].z === 6 || m.atoms[i].z === 7) && multiple(m, i);
 
 export interface AxialTags {
   /** On a single bond (biaryls) or on the double bond of an alkylidenecycloalkane. */
@@ -443,7 +479,7 @@ export function axialTags(molblock: string, skip: readonly number[] = []): Axial
   m.bonds.forEach((b, i) => {
     if (skipped.has(b.a) || skipped.has(b.b)) return;
     // biaryls and other hindered single bonds between two flat (sp2) atoms
-    if (b.order === 1 && !rings.has(i) && multiple(m, b.a) && multiple(m, b.b)) {
+    if (b.order === 1 && !rings.has(i) && sp2(m, b.a) && sp2(m, b.b)) {
       const ga = twoGroups(m, b.a, [b.b]), gb = twoGroups(m, b.b, [b.a]);
       if (!ga || !gb || ga[1] < 0 || gb[1] < 0) return;
       const l = axialDescriptor(m, { atom: b.a, groups: ga }, { atom: b.b, groups: gb }, true);

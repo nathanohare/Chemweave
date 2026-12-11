@@ -141,8 +141,9 @@ export const SHIFT_TOLERANCE = { '1H': 0.05, '13C': 0.5 } as const;
 
 /** A number typed alone in the search box ("2.17", "2.17 ppm", "δ 77.2"), or null. */
 export function searchedShift(q: string): number | null {
-  const m = /^\s*(?:δ|delta)?\s*(-?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
-  return m ? Number(m[1]) : null;
+  // (a typographic minus, "−0.05", is a minus, as in cellNumbers)
+  const m = /^\s*(?:δ|delta)?\s*([-−]?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
+  return m ? Number(m[1].replace('−', '-')) : null;
 }
 
 /** Every number in a cell: "3.76, 1.85" or "7.09 (m), 2.08 (quint)" give each shift. */
@@ -162,14 +163,17 @@ function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
 }
 
-/** A shift cell's peaks as ranges: "3.69–3.46" is one multiplet spanning both, a lone number a point. */
+/** A shift cell's peaks as ranges: "3.69–3.46" (or "3.69−3.46", "3.69-3.46") is one multiplet spanning
+ *  both, a lone number a point. */
 export function cellShiftRanges(c: Cell): [number, number][] {
   if (c === null) return [];
   if (typeof c === 'number') return [[c, c]];
   const out: [number, number][] = [];
-  for (const m of c.matchAll(/(-?\d+(?:\.\d+)?)(?:\s*–\s*(-?\d+(?:\.\d+)?))?/g)) {
-    const a = Number(m[1]);
-    const b = m[2] === undefined ? a : Number(m[2]);
+  // (a hyphen or minus sign right between two digits is the range's dash, "7.40−7.28", not a minus;
+  // one after a space, "7.26 −0.50", is a minus)
+  for (const m of c.replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
+    const a = Number(m[1].replace('−', '-'));
+    const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);
   }
   return out;
@@ -331,7 +335,7 @@ export function sortRows(rows: RowMatch[], col: KbColumn, down: boolean): RowMat
 }
 
 /** The rows as tab-separated text with a header line: to paste into a sheet, a Word table or Excel. */
-export function tableTsv(t: KbTable, rows: RowMatch[]): string {
+export function tableTsv(t: KbTable, rows: RowMatch[], order?: (columns: KbColumn[], part?: string) => KbColumn[]): string {
   const clean = (v: Cell) => (v === null || v === undefined ? '' : String(v).replace(/[\t\n]+/g, ' '));
   // a number with a typographic minus pastes as text: in a numeric column it goes as a plain one
   // and 9.8 × 10⁻¹¹ as 9.8E-11, which a sheet reads as a number
@@ -342,12 +346,13 @@ export function tableTsv(t: KbTable, rows: RowMatch[]): string {
     const e = /^(−?\d+(?:\.\d+)?) × 10([⁻⁺]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+)$/.exec(t);
     return e ? `${e[1].replace('−', '-')}E${plainRaised(e[2])}` : clean(v);
   };
-  const block = (columns: KbColumn[], rs: RowMatch[]) => {
-    const cols = columns.filter((c) => !c.hidden && !c.picture);
+  // (`order`: the columns in the order the window shows them, by table part)
+  const block = (columns: KbColumn[], rs: RowMatch[], part?: string) => {
+    const cols = (order ? order(columns, part) : columns).filter((c) => !c.hidden && !c.picture);
     return [cols.map((c) => c.label).join('\t'), ...rs.map((m) => cols.map((c) => cell(c, m.row[c.key])).join('\t'))].join('\n');
   };
   // a table in parts: each part under its title, a blank line between
-  if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs)}`).join('\n\n');
+  if (t.parts) return t.parts.map((p) => ({ p, rs: rows.filter((m) => m.row.part === p.key) })).filter((x) => x.rs.length).map(({ p, rs }) => `${p.title}\n${block(p.columns, rs, p.key)}`).join('\n\n');
   return block(t.columns, rows);
 }
 

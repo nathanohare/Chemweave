@@ -8,7 +8,7 @@ This page covers Document mode: writing and formatting text, putting structures,
 
 Click **+** at the end of the tab strip and choose **Document (Text document)**, or choose **File ▸ New ▸ Blank document**. While a document is showing, Ctrl+N starts another one.
 
-**File ▸ New ▸ Blank document** opens a blank document with a window of templates over it; click outside the window to keep the blank page, or pick one of our own templates: **Lab and notebook** (lab report, notebook entry, weekly progress report, group meeting minutes), **Papers and SI** (Supporting Information, cover letter to the editor, response to reviewers), **Theses** (thesis chapter, front matter, prospectus), **Grants and fellowships** (research proposal, specific aims page, fellowship personal statement, research statement), **Safety** (SOP, hazard and risk assessment, waste and quench procedure), **Teaching** (lab handout, problem set, exam with answer key) and **Career** (academic CV, cover letter). Text in [brackets] says what goes there; type over it. The headings are in the Heading styles, so the Navigation pane and Table of Contents pick them up. Turn the window off with the checkbox at its bottom, or in **Settings ▸ Preferences ▸ New Files**.
+**File ▸ New ▸ Blank document** opens a blank document with a window of templates over it; click outside the window to keep the blank page, or pick one of our own templates: **Lab and notebook** (lab report, notebook entry, weekly progress report, group meeting minutes), **Papers and SI** (Supporting Information, cover letter to the editor, response to reviewers), **Theses** (thesis chapter, front matter, prospectus), **Grants and fellowships** (research proposal, specific aims page, fellowship personal statement, research statement), **Safety** (SOP, hazard and risk assessment, waste and quench procedure), **Teaching** (lab handout, problem set, exam with answer key) and **Career** (academic CV, cover letter). Text in [brackets] says what goes there; type over it. The headings are in the Heading styles, so the Navigation pane and Table of Contents pick them up. Turn the window off with the checkbox at its bottom, or in **Edit ▸ Settings ▸ General ▸ Show templates when creating new documents**.
 
 The ribbon has Word's tabs: **Home**, **Insert**, **Design**, **Layout**, **References**, **Review** and **View**, plus a **Table** tab that appears while the cursor is in a table. Text flows on to the next page automatically. The status bar at the bottom shows the page and word count; Ctrl+mouse wheel or the − and + buttons zoom, and **Page Width** fits the page to the window.
 
@@ -24,7 +24,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 
 - **Home** tab: font, size, color, bold (Ctrl+B), italic (Ctrl+I), underline (Ctrl+U), subscript (Ctrl+=), superscript (Ctrl+Shift+=), bigger and smaller (Ctrl+] and Ctrl+[).
 - **C₉H₈** sets the selection in formula style: numbers lowered, charges raised.
-- **Strikethrough** and **Small Caps** (Ctrl+Shift+K) are beside them. The ⬊ at the corner of the **Font** group has the rest: **Change Case**, **All Caps**, character spacing and kerning, and text effects (fill, outline, shadow).
+- **Strikethrough** and **Small Caps** (Ctrl+Shift+K) are beside them. The small arrow at the corner of the **Font** group (its dialog box launcher) has the rest: **Change Case**, **All Caps**, character spacing and kerning, and text effects (fill, outline, shadow).
 - **Clear All Formatting** puts the selected text and its paragraphs back to plain Normal text. Links, comments and formulas stay.
 - **Show/Hide ¶** (Ctrl+Shift+8) shows the paragraph marks, spaces and tabs, to see why text sits where it does. They show on screen only, never in print or in the saved file.
 - **Format Painter** (beside **Copy**) copies the formatting of the selected text, or of the paragraph the cursor is in, to the next text you click or drag over; double-click it to keep painting until Esc. See [Getting started](getting-started.md#format-painter-every-mode).
@@ -41,7 +41,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 - **Bullets** and **Numbering** on the **Home** tab make lists. Tab and Shift+Tab change the level.
 - The arrow beside **Bullets** opens the **Bullet Library**, to choose the bullet of the selected items. **Multilevel List** sets how each level of a numbered list is numbered (1. a. i., 1. 1.1. 1.1.1., I. A. 1., Step 1. a. i. and others).
 - **Tabs…** sets tab stops for the selected paragraphs: left, center, right or decimal, with a leader (dots, dashes or a line up to the stop) if you want one. After the last stop, tabs go to the document's default tab stops, every 0.5 in unless you change **Default tab stops** in the same window; a Word, RTF or OpenDocument file keeps its own. In a text box, table cell, footnote or header, **Tabs…** sets the stops of the paragraphs there. With the ruler showing (**View** tab ▸ **Ruler**), a click on the ruler sets a stop, and the paragraph's indents can be dragged there.
-- The small ⬊ in the corner of a ribbon group opens all of that group's settings. Its pin button docks the box in the right-hand panel so it stays open while you work.
+- The small arrow in the corner of a ribbon group (its dialog box launcher) opens all of that group's settings. Its pin button docks the box in the right-hand panel so it stays open while you work.
 - **Borders** (the ▦ ▾ button on the **Home** tab) puts lines above, below, beside or around the selected paragraphs, as Word's Borders menu. Choosing a side again removes it. **Borders and Shading…** sets the kind of line, its width and color, and a shading color; the shading button beside it shades paragraphs quickly. Paragraphs one after another with the same borders share one box.
 - **Sort** (A↓Z) puts the selected paragraphs in order (as text, numbers or dates, by the whole paragraph or by a field cut at tabs or commas), or, with the cursor in a table, the table's rows by a column. A heading row stays at the top; rows with cells merged down can't be sorted.
 
@@ -49,7 +49,7 @@ When the pointer turns into a pointing hand over a structure, it is a drawing yo
 
 The **Home** tab has **Normal**, **Title**, **Heading 1–3** and **Caption**. Shortcuts: Ctrl+Alt+1, 2 and 3 for headings, Ctrl+Shift+N for Normal.
 
-To change a style, open the ⬊ in the corner of **Styles** (or the **Format** panel on the right). Change the font, size, bold, spacing and so on, and every paragraph in that style follows, apart from anything you formatted by hand.
+To change a style, click the small arrow in the corner of **Styles** (or the **Format** panel on the right). Change the font, size, bold, spacing and so on, and every paragraph in that style follows, apart from anything you formatted by hand.
 
 - **Match This Paragraph** makes the style look like the paragraph the cursor is in.
 - **Reset Style** puts the style back as it first was.
@@ -199,7 +199,7 @@ Double-click the object (or right-click ▸ **Open Object**) to open the file in
 
 To embed cells from Excel, copy them in Excel and choose **Edit** ▸ **Paste Special** ▸ **Paste as Object** (or right-click ▸ Paste as Object) in the Windows app, as Word's Paste Special does.
 
-Objects are saved in Word files as Word's own embedded objects, so double-clicking one in Word opens it in its program too (Office files as Word keeps them; other files as Windows packages). Objects in Word files you open here are kept as they are and saved back unchanged. ChemDraw objects are kept the same way, with the style they had in Word, until you double-click one (or right-click ▸ **Edit Drawing**): then it becomes a structure here that you can change. To have every ChemDraw object redrawn here as the file opens instead, turn on **Settings ▸ General ▸ Redraw ChemDraw objects in Word files as they open**. Objects stay in line with the text.
+Objects are saved in Word files as Word's own embedded objects, so double-clicking one in Word opens it in its program too (Office files as Word keeps them; other files as Windows packages). Objects in Word files you open here are kept as they are and saved back unchanged. ChemDraw objects are kept the same way, with the style they had in Word, until you double-click one (or right-click ▸ **Edit Drawing**): then it becomes a structure here that you can change. To have every ChemDraw object redrawn here as the file opens instead, turn on **Edit ▸ Settings ▸ Documents, Sheets and Export ▸ Redraw ChemDraw objects in Word files as they open**. Objects stay in line with the text.
 
 ### Chem4Word structures and other programs' data
 
@@ -289,14 +289,14 @@ On the **Layout** tab:
 - **Breaks**: **Page** (Ctrl+Enter), **Column** (Ctrl+Shift+Enter) and the section breaks (below).
 - **Columns**: One, Two, Three or Four; **More Columns…** sets the gap.
 - **Page numbers**: top or bottom, left, center or right. **S1, S2… numbering** numbers the pages as Supporting Information is numbered. **Number Format…** writes them 1, 2, 3 or i, ii, iii (or I, II; a, b; A, B) and sets where the numbering starts.
-- **Header…** and **Footer…** set the text at the top and bottom of every page. The ⬊ in the corner of the group sets where they sit, the first page number and whether the first page is numbered.
+- **Header…** and **Footer…** set the text at the top and bottom of every page. The small arrow in the corner of the group sets where they sit, the first page number and whether the first page is numbered.
 - **Line Numbers**: numbers down the left margin, as journals ask for in manuscripts under review: **Continuous**, **Restart Each Page** or **Restart Each Section**. **Suppress for Current Paragraph** leaves the selected paragraphs out (a title, say). **Line Numbering Options…** sets the first number, shows only every 5th (or any nth) number, and sets how far they sit from the text.
 - **Hyphenation**: **Automatic** breaks long words at the ends of lines, with a hyphen, where English allows (US English patterns). **Don't Hyphenate This Paragraph** keeps the selected paragraphs whole. **Hyphenation Options…** sets the hyphenation zone (a word is broken only if leaving it whole would leave more room than this at the end of the line), a limit on hyphens in a row, and whether words in capitals are broken. Words with digits and formulas are never broken. Chemical names are also broken between their parts (Di-methoxy-phenyl-boronic), as Word does.
 - **Insert** tab ▸ **Cover Page** puts a first page in front: the title, subtitle, author, institution and date in one of five looks (Plain, Banded, Ruled, Lab Report, Supporting Information). They are fields, so they follow **Document Properties** (Insert ▸ Quick Parts). The cover page has no page number; **Remove Current Cover Page** on the same menu removes it. **Blank Page** puts an empty page at the cursor.
 
 ### Headers and footers on odd, even and first pages
 
-In the Header and Footer settings (the ⬊ in the corner of the group, or **Header…**):
+In the Header and Footer settings (the small arrow in the corner of the group, or **Header…**):
 
 - **Different first page** gives the first page of the section its own header and footer (or none), as a title page has.
 - **Different odd and even pages** gives even pages their own header and footer, and puts the page number on the outside edge, as a bound thesis has.
@@ -311,7 +311,7 @@ A section break starts a new section, which can have its own paper size, orienta
 - **Continuous**: the new section starts on the same page. Use it for a title and abstract across the page with two columns of text under them. Columns before a continuous break are evened up, as in Word.
 - **Even Page** and **Odd Page**: the new section starts on the next even or odd page (a blank page is left when needed), as chapters of a thesis do.
 
-The margins, paper, orientation, columns, page numbers and line numbers on the ribbon and in the ⬊ settings are for the section the cursor is in (the status bar says which). In the Page Setup settings, **Apply to: Whole document** changes every section at once. A new section's header and footer are **Same as previous section** (Word's Link to Previous) until you type a header or footer of its own or clear it; its page numbers continue from the section before unless you clear **Continue from previous section** and give a first page number.
+The margins, paper, orientation, columns, page numbers and line numbers on the ribbon and in the group's settings (the small arrow in its corner) are for the section the cursor is in (the status bar says which). In the Page Setup settings, **Apply to: Whole document** changes every section at once. A new section's header and footer are **Same as previous section** (Word's Link to Previous) until you type a header or footer of its own or clear it; its page numbers continue from the section before unless you clear **Continue from previous section** and give a first page number.
 
 To remove a section break, put the cursor at the start of the paragraph after it and press **Backspace** (the text joins the section before). **Draft** view shows section breaks as double dotted lines, labeled with their kind. Sections, their headers and footers, page numbering and line numbers are saved in Word files as Word's own and open again here as they were.
 
@@ -341,7 +341,7 @@ The contents keep themselves up to date: page numbers change as text moves, and 
 
 Each entry is kept on its paragraph, so it moves with the text. Open Mark Entry in a marked paragraph to see its entries, and check **Take this paragraph's entries off** to remove them.
 
-**References** tab ▸ **Insert Index** (also **Insert ▸ Tables and Indexes ▸ Index…**) puts an Index heading and the index after the cursor's paragraph: the entries A to Z, ignoring case and accents, with the subentries indented under them and each page once. It is set in two columns unless you choose another number (it gets a section of its own, with continuous section breaks before and after, as Word does). **Right align page numbers** puts them at the right after dots, and **A letter over each letter's entries** adds A, B, C headings. Like the contents, it keeps itself up to date; double-click it to change it. In Word, entries are Word's XE fields and the index is Word's own INDEX field.
+**References** tab ▸ **Insert Index** (also **Insert ▸ Tables and Indexes ▸ Index…**) puts an Index heading and the index after the cursor's paragraph: the entries A to Z, ignoring case and accents, with the subentries indented under them and each page once. It is set in two columns unless you choose another number (it gets a section of its own, with continuous section breaks before and after, as Word does). **Right-align page numbers** puts them at the right after dots, and **Show alphabetical headings** adds A, B, C headings. Like the contents, it keeps itself up to date; double-click it to change it. In Word, entries are Word's XE fields and the index is Word's own INDEX field.
 
 ## Table of authorities
 

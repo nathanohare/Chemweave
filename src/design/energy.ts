@@ -11,7 +11,7 @@ import { sweepThrough } from '../objects';
 import { chemRuns } from '../text/chemtext';
 import type { Measure } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
-import { frameBox, frameMembers } from '../editor/frames';
+import { frameBox, frameMembers, keepHideLock } from '../editor/frames';
 import { shapeBox } from '../objects';
 import { isInkId } from './geo';
 import { bestRotation, crystalPlacer, defaultView, drawCrystal, WIRE_LONE_RADIUS, type CrystalSpec } from './xray';
@@ -582,7 +582,7 @@ export function drawEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec): Energy
         let top = up < 0 ? yy - gap - h : yy + gap;
         const at2 = (t: number): Rect => ({ x1: x(k) - box / 2, y1: t, x2: x(k) + box / 2, y2: t + h });
         for (let n = 0; n < 40 && !clear(at2(top)); n++) top += up * 0.25 * L;
-        const ts = /‡/.test(q.label);
+        const ts = isTsLabel(q.label);
         const bonds = qmBonds(q.geom!, ts);
         const flat2d = q.view?.style ? q.view.style === '2d' : d.structures === '2d';
         const parts = flat2d
@@ -657,6 +657,30 @@ export function joinDash(d: Pick<EnergyData, 'style'>, p: Pick<EnergyPath, 'dash
   return p.dash ?? (d.style === 'levels' ? 'dashed' : 'solid');
 }
 
+/**
+ * Where the ‡ that mark a transition state are in a label (as characters, counted by code point):
+ * every ‡ but one between a letter or digit and a letter ("a‡b"), which is part of a name. A ‡ before
+ * a digit is a mark ("TS‡2", the second transition state).
+ */
+export function tsMarkPlaces(label: string): number[] {
+  const at: number[] = [];
+  const cs = [...label];
+  const before = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+  const after = (c: string | undefined) => !!c && /\p{L}/u.test(c);
+  cs.forEach((c, i) => { if (c === '‡' && !(before(cs[i - 1]) && after(cs[i + 1]))) at.push(i); });
+  return at;
+}
+
+/** A species named as a transition state: its label has a ‡ that is a mark, not part of a name (see tsMarkPlaces). */
+export const isTsLabel = (label: string): boolean => tsMarkPlaces(label).length > 0;
+
+/** A label's parts without its transition-state marks (a ‡ that is part of a name stays). */
+export function withoutTsMarks<P extends { text: string }>(parts: P[]): P[] {
+  const gone = new Set(tsMarkPlaces(parts.map((p) => p.text).join('')));
+  let k = 0;
+  return parts.map((p) => ({ ...p, text: [...p.text].filter(() => !gone.has(k++)).join('') })).filter((p) => p.text);
+}
+
 const dashLook = (dash: EnergyDash): Partial<Shape> => (dash === 'dotted' ? { dashed: true, dotted: true } : dash === 'dashed' ? { dashed: true } : {});
 
 /**
@@ -666,7 +690,7 @@ const dashLook = (dash: EnergyDash): Partial<Shape> => (dash === 'dotted' ? { da
 export function bracketText(d: Pick<EnergyData, 'quantity'>, a: EnergyPoint, b: EnergyPoint, fmt: (g: number) => string): string {
   const q = d.quantity.replace(/[‡]$|\^‡$/, '');
   const up = b.g! > a.g!;
-  const ts = up && /‡/.test(b.label);
+  const ts = up && isTsLabel(b.label);
   return `${q}${ts ? '^‡' : ''} = ${fmt(b.g! - a.g!)}`;
 }
 
@@ -781,7 +805,7 @@ export function energyPlotGeometry(d: EnergyData, at: Vec, L: number): EnergyPlo
     const shown = p.points.map((q, k) => ({ q, k })).filter(({ q }) => q.g !== null && isFinite(q.g));
     const pathPts = shown.map(({ q, k }, i): EnergyHitPoint => {
       const interiorMax = i > 0 && i + 1 < shown.length && q.g! > shown[i - 1].q.g! && q.g! > shown[i + 1].q.g!;
-      const isPeak = /‡/.test(q.label) || interiorMax;
+      const isPeak = isTsLabel(q.label) || interiorMax;
       return { path: pi, col: k, x: cols[k] ?? at.x + (k + 0.5) * (d.w / n), y: yOf(q.g!), g: q.g!, label: q.label, isPeak };
     });
     points.push(...pathPts);
@@ -1134,6 +1158,12 @@ export function energyPreviewTransform(d: EnergyData, canvasW: number, canvasH: 
 }
 
 /**
+ * A shape an energy diagram draws itself (drawn again with it), rather than one put on it by hand:
+ * its lines, and the balls and sticks of structures read from files.
+ */
+export const energyDrawn = (sh: Shape): boolean => sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo));
+
+/**
  * Draw a diagram in a frame of its own, with the plot's top left at `at`, or draw the diagram
  * in frame `id` again with new numbers (what it drew before goes; structures and pictures put
  * on it stay). Returns the frame's id. Call inside an edit.
@@ -1151,7 +1181,7 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     for (const s of f.shapes) {
       const sh = doc.shapes.get(s);
       // lines, and the balls and sticks of structures read from files, are drawn again
-      if (sh && (sh.kind === 'line' || (sh.kind === 'oval' && sh.fill === 'shaded') || (sh.kind === 'geo' && isInkId(sh.geo)))) doc.removeShape(s); else if (sh) kept.shapes.push(s);
+      if (sh && energyDrawn(sh)) doc.removeShape(s); else if (sh) kept.shapes.push(s);
     }
     // structures drawn for species are drawn again; ones put on the diagram by hand stay
     // (a structure of several separate molecules is found as all of them, each where it sits
@@ -1189,6 +1219,8 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     }
   }
   const parts = drawEnergy(doc, m, d, at);
+  // (drawn again hidden or locked, its lines stay hidden or locked with it)
+  keepHideLock(doc, old, parts.shapes);
   // (room round the outermost text and structures, so a border or the picture's edge isn't on them)
   const pad = 0.5 * doc.style.bondLength;
   const frame: Frame = { atoms: [...kept.atoms, ...(parts.atoms ?? [])], captions: parts.captions, arrows: parts.arrows, shapes: [...parts.shapes, ...kept.shapes], padX: pad, padY: pad, fit: true };

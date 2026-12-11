@@ -11,9 +11,9 @@ vi.mock('../src/recognise/reader', () => ({
   canReadHere: true,
   PACK_MB: 140,
   packReady: async () => false,
-  // a download that stalls: it ends only when cancelled
+  // a download that stalls: it ends only when canceled (with the desktop app's message)
   downloadPack: () => new Promise<void>((_ok, fail) => { failDownload = fail; }),
-  cancelPack: () => { cancelPack(); failDownload(new Error('Cancelled.')); return Promise.resolve(); },
+  cancelPack: () => { cancelPack(); failDownload(new Error('Canceled.')); return Promise.resolve(); },
   localReader: { read: async () => { throw new Error('no'); } },
   readWithAi: async () => { throw new Error('no'); },
 }));

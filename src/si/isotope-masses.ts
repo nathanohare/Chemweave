@@ -133,7 +133,8 @@ function read(): Map<string, { common: number; masses: Map<number, number> }> {
   if (table) return table;
   table = new Map();
   for (const line of DATA.split('\n')) {
-    const [sym, common, ...pairs] = line.split(' ');
+    // (a line with no masses, "Db 268 ", ends in a space: no empty pair is read from it)
+    const [sym, common, ...pairs] = line.split(' ').filter(Boolean);
     table.set(sym, { common: Number(common), masses: new Map(pairs.map((p) => { const [a, m] = p.split(':'); return [Number(a), Number(m)] as [number, number]; })) });
   }
   return table;

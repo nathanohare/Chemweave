@@ -1,5 +1,5 @@
 // The Newman Projection window's Energy Chart tab: a relaxed scan of the bond (MMFF94s+, or
-// GFN2-xTB energies at those shapes), drawn as a torsional energy diagram like a textbook figure
+// GFN2-xTB energies at those shapes), drawn as a torsional energy chart like a textbook figure
 // of butane, with which groups the torsion is between, the step, the projections, names, units
 // and barrier arrows. Copy Data puts the scan on the clipboard for a spreadsheet.
 
@@ -48,8 +48,10 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
       <button type="button" data-act="swap" title="Look down the bond from the other end (swap front and back carbons)">Reverse Direction</button>
       <label class="ask-row"><span>Size</span><span class="energy-pair"><input name="w" type="number" min="120" step="any" aria-label="Width" /> × <input name="h" type="number" min="50" step="any" aria-label="Height" /> <select name="size-unit" aria-label="Size unit"></select></span></label>
     </div>
-    <div class="np-chart-box"><canvas class="np-chart hero-preview-canvas" role="img" aria-label="Torsional energy chart"></canvas></div>
-    <p class="muted small np-chart-status" aria-live="polite"></p>
+    <div class="np-chart-box">
+      <canvas class="np-chart hero-preview-canvas" role="img" aria-label="Torsional energy chart"></canvas>
+      <p class="small np-chart-status" aria-live="polite"></p>
+    </div>
     <div class="dlg-periph-bar np-chart-grid">
       <label class="ask-row"><span>Layout</span><select name="layout"><option value="rows">Projections in rows</option><option value="follow">Projections above each peak</option></select></label>
       <label class="ask-row"><span>Projections</span><select name="insets"><option value="all">At every minimum and maximum</option><option value="minima">At the minima</option><option value="none">None</option></select></label>
@@ -105,8 +107,14 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
   page.querySelector('[data-act="swap"]')?.addEventListener('click', reverse);
 
   const paint = () => { if (scan) { try { host.paint(reversed(), c, scan, canvas); } catch { /* next change */ } } };
+  /** Scans started and not yet answered, stopped or not (what Stop would have to end). */
+  let inFlight = 0;
   const run = async () => {
     const ask = ++asked;
+    inFlight++;
+    try { await scanOnce(ask); } finally { inFlight--; }
+  };
+  const scanOnce = async (ask: number) => {
     scan = null;
     changed();
     const ctx = canvas.getContext('2d');
@@ -150,6 +158,8 @@ export function chartTab<S>(page: HTMLElement, host: ChartHost<S>, start: Omit<C
     /** Start (or start again, after the end looked from changed). */
     open(again = false) { if (again) { pairs = []; c.a = -1; } if (again || (!scan && asked === 0)) void run(); else paint(); },
     stop() { asked++; },
+    /** A scan of this tab is still running (so stopping the shared workers would end its work, not just another window's). */
+    busy() { return inFlight > 0; },
     result(): { chart: ChartChoice; scan: S } | null {
       return scan ? { chart: { ...c, ...sizeBox.getPt() }, scan } : null;
     },

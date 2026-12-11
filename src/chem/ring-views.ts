@@ -123,7 +123,7 @@ export interface ViewRing {
  */
 export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAttachment = false } = {}): { ring: ViewRing } | { why: string } {
   const sel = new Set(atoms);
-  if (!sel.size) return { why: 'Select a cyclohexane ring first.' };
+  if (!sel.size) return { why: 'Select a six-membered ring first.' };
   const sixRings = (bonds: Iterable<number>, into: Map<string, number[]>) => {
     for (const bid of bonds) for (const r of ringsThroughBond(doc, bid)) if (r.length === 6) into.set([...r].sort((a, b) => a - b).join(','), r);
   };
@@ -163,7 +163,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAtt
   const inPicked = new Set(picked);
   const over = picked.flatMap((id) => (doc.centresOf.get(id) ?? []).map((c) => doc.atoms.get(c)).filter((c) => !!c?.multi && c.multi.every((x) => inPicked.has(x))));
   if (over.some((c) => !c!.variable)) return { why: 'This ring is bonded to a metal through its middle.' };
-  if (!allowVariableAttachment && over.length) return { why: 'A ring with a variable attachment keeps its shape: only a ring on its own can be redrawn.' };
+  if (!allowVariableAttachment && over.length) return { why: 'A ring with a variable attachment keeps its shape and can\'t be redrawn as a chair or a boat.' };
   // the ring's own order: lowest id first, then towards its lower-id neighbour
   const start = picked.indexOf(Math.min(...picked));
   let ring = [...picked.slice(start), ...picked.slice(0, start)];
@@ -183,7 +183,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAtt
           const o = doc.bonds.get(nb)!;
           const n = o.a1 === branch[i] ? o.a2 : o.a1;
           // back at the ring (other than through the bond it came by): fused or bridged
-          if (inRing.has(n) && !(n === at && branch[i] === first)) return { why: 'A fused or bridged ring keeps its shape: only a ring on its own can be redrawn.' };
+          if (inRing.has(n) && !(n === at && branch[i] === first)) return { why: 'A fused or bridged ring keeps its shape and can\'t be redrawn as a chair or a boat.' };
           if (seen.has(n)) continue;
           seen.add(n);
           branch.push(n);
@@ -191,7 +191,7 @@ export function viewRingOf(doc: Doc, atoms: Iterable<number>, { allowVariableAtt
       }
       subs.push({ at, first, bond: bid, branch });
     }
-    if (subs.filter((s) => s.at === at).length > 2) return { why: 'A ring atom with more than two things on it can\'t be drawn as a chair.' };
+    if (subs.filter((s) => s.at === at).length > 2) return { why: 'A ring atom with more than two substituents can\'t be drawn as a chair or a boat.' };
   }
   return { ring: { ring, subs } };
 }
@@ -313,7 +313,7 @@ export function facesOf(doc: Doc, vr: ViewRing, fit: ViewFit = fitView(doc, vr))
         out.set(here[1].first, faceOf(1 - k));
       }
       // a wavy bond from the ring atom: either face (the configuration is not given)
-      for (const x of here) if (unknownFrom(doc, doc.bonds.get(x.bond)!, vr.ring[i])) out.set(x.first, 0);
+      for (const x of here) { const b = doc.bonds.get(x.bond)!; if (unknownFrom(doc, b, vr.ring[i]) || (b.faceGuessed && b.order !== 1)) out.set(x.first, 0); }
     }
     return out;
   }
@@ -399,6 +399,8 @@ export interface RingLayout {
   moves: Map<number, { x: number; y: number; depth?: number }>;
   /** Bonds whose look changes (wedges on a flat ring, plain on a chair), with their ends. */
   bonds: Map<number, { display: BondDisplay; a1: number; a2: number; wavyFromShape?: boolean }>;
+  /** Double bonds to a group (a ring S=O) that the chair or boat placed with no face given. */
+  guessed?: Set<number>;
 }
 
 /**
@@ -417,6 +419,7 @@ const rot = (v: Vec, a: number): Vec => ({ x: v.x * Math.cos(a) - v.y * Math.sin
 export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[], faces: Map<number, Face>, L: number, centre: Vec, shapeKey?: ShapeKey): RingLayout | null {
   const moves: RingLayout['moves'] = new Map();
   const bonds: RingLayout['bonds'] = new Map();
+  let guessed: Set<number> | undefined;
   const ringAt: Vec[] = [];
   // where each substituent's first atom goes: direction from its ring atom, length (bond lengths), depth
   const subTo = new Map<number, { dir: Vec; len: number; depth?: number }>();
@@ -469,6 +472,37 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         if (wedgeFrom(doc, b, x.first)) { if (f !== 0) ownWedges.push({ x, ring: id, display }); return; }
         if (display !== b.display || (f !== 0 && b.a1 !== id)) bonds.set(x.bond, { display, a1: f !== 0 ? id : b.a1, a2: f !== 0 ? x.first : b.a2 });
       });
+      // a face only a group on a double bond carries (a thiane S-oxide's =O drawn axial or
+      // equatorial on the chair): that bond can't be a wedge, so one of the ring atom's ring bonds
+      // is, the way that gives the same configuration, unless a ring bond shows it already
+      // (not when the shape put the =O there with no face given, or a group beside it is wavy: the
+      // configuration is not known)
+      if (!real.has(id)) return;
+      const oxo = here.find((x) => { const b = doc.bonds.get(x.bond)!; return b.order !== 1 && !outsideValence(b) && !b.faceGuessed && (faces.get(x.first) ?? 0) !== 0; });
+      if (!oxo || here.some((x) => { const b = doc.bonds.get(x.bond)!; return b.order === 1 && !outsideValence(b) && ((faces.get(x.first) ?? 0) !== 0 || unknownFrom(doc, b, id)); })) return;
+      const n = vr.ring.length;
+      const ringBondTo = (j: number) => [...(doc.adj.get(id) ?? [])].map((bid) => doc.bonds.get(bid)!).find((b) => (b.a1 === vr.ring[j] || b.a2 === vr.ring[j]) && (b.a1 === id || b.a2 === id));
+      const shows = (b: Bond | undefined) => !!b && (bonds.get(b.id)?.display ?? b.display) !== 'solid' && (bonds.get(b.id)?.a1 ?? b.a1) === id;
+      if (shows(ringBondTo((i + 1) % n)) || shows(ringBondTo((i + n - 1) % n))) return;
+      const t = subTo.get(oxo.first)!;
+      const rel = (p: Vec) => ({ x: p.x - ringAt[i].x, y: p.y - ringAt[i].y });
+      const o = { x: t.dir.x * t.len * L, y: t.dir.y * t.len * L };
+      const cross2 = (p: Vec, q: Vec) => p.x * q.y - p.y * q.x;
+      for (const [j, k] of [[(i + 1) % n, (i + n - 1) % n], [(i + n - 1) % n, (i + 1) % n]]) {
+        const rb = ringBondTo(j);
+        // (a single bond whose far end shows no centre of its own with it)
+        if (!rb || rb.order !== 1 || outsideValence(rb) || bonds.has(rb.id) || wedgeFrom(doc, rb, vr.ring[j])) continue;
+        // the O toward the viewer (w = 1) or away, with the ring in the page, has the handedness
+        // of ring atom j toward the viewer (v = 1) or away with the O in the page when
+        // v · (B × O) = w · (A × B), A and B the two ring neighbours (all from the ring atom)
+        const w = (faces.get(oxo.first) ?? 0) * nz > 0 ? 1 : -1;
+        const A = rel(ringAt[j]), B = rel(ringAt[k]);
+        const ab = cross2(A, B), bo = cross2(B, o);
+        if (!ab || !bo) continue;
+        const v = w * Math.sign(ab) * Math.sign(bo);
+        bonds.set(rb.id, { display: v > 0 ? 'wedge' : 'hashWedge', a1: id, a2: vr.ring[j] });
+        break;
+      }
     });
   } else {
     const shape = shapeOf(shapeKey ?? view);
@@ -504,6 +538,8 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
         // for on its own (2-methylcyclohexanone's C2, a chiral ring with one centre), is drawn
         // wavy, as either face: the chair's shape would otherwise give it one
         else if (want[k] === 0 && ((centres.size > 1 && centres.has(id)) || real.has(id)) && b.order === 1 && b.display === 'solid' && !wedgeFrom(doc, b, x.first) && !nextToDouble(doc, x.first)) bonds.set(x.bond, { display: 'wavy', a1: id, a2: x.first, wavyFromShape: true });
+        // (a ring S=O with no face given can't be wavy: it is noted, so its place isn't read as one)
+        else if (want[k] === 0 && real.has(id) && b.order !== 1 && !outsideValence(b)) (guessed ??= new Set()).add(x.bond);
       });
       moves.set(id, { ...ringAt[i], depth: shape.z[pos[i]] * L });
     });
@@ -529,7 +565,7 @@ export function layoutRing(doc: Doc, vr: ViewRing, view: RingView, pos: number[]
     }
   }
   for (const w of ownWedges) moveOwnWedge(doc, w.x.first, w.x.bond, w.ring, w.display, moves, bonds);
-  return { moves, bonds };
+  return { moves, bonds, ...(guessed ? { guessed } : {}) };
 }
 
 /**
@@ -651,6 +687,8 @@ export function applyLayout(doc: Doc, lay: RingLayout): void {
     doc.updateBond(id, b);
     if (wavyFromShape) { const now = doc.bonds.get(id); if (now) shapeWavies.add(now); }
   }
+  // (kept on the bond, so a recolor, undo, copy or save keeps it; review of PR #1083)
+  for (const id of lay.guessed ?? []) if (doc.bonds.get(id) && !doc.bonds.get(id)!.faceGuessed) doc.updateBond(id, { faceGuessed: true });
 }
 
 // ------------------------------------------------------------------ the steps
@@ -866,7 +904,10 @@ export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && shape
  */
 function depthWedges(doc: Doc, rings: number[][], lay: RingLayout | null): Map<number, { display: BondDisplay; a1: number; a2: number }> {
   const out = new Map<number, { display: BondDisplay; a1: number; a2: number }>();
-  const at = (id: number) => lay?.moves.get(id) ?? doc.atoms.get(id)!;
+  // (an atom the stand-in redraws flat has no depth: it is in the page's plane, which is depth 0
+  // for the branch moved with it, its depths kept relative to its first atom; so a ring-fusion
+  // atom next to a flattened chair keeps its wedge)
+  const at = (id: number) => { const p = lay?.moves.get(id); return p ? { ...p, depth: p.depth ?? 0 } : doc.atoms.get(id)!; };
   // (only atoms the engine can read a configuration for: a wedge on an adamantane bridgehead or
   // quinuclidine's would be saved as a wedge that means nothing)
   const real = new Set<number>(), seen = new Set<number>();

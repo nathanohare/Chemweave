@@ -5,7 +5,7 @@
 // that can't be kept.
 
 import { appVersion, findRelease, notesSince, newestNotes, noteLine, publishedReleases, shortNotes, worthOffering, RELEASES_PAGE, type Release, type UpdateChannel } from '../updates';
-import { ask } from './ask';
+import { ask, askChoice } from './ask';
 
 export interface UpdateHost {
   /** Names of the open tabs with unsaved changes that can't be kept over the restart (an SI project held in memory only). */
@@ -13,7 +13,7 @@ export interface UpdateHost {
   /** The version the user chose not to hear about again, if any. */
   skipped(): string | null;
   skip(version: string | null): void;
-  /** Stable or Latest (Edit > Settings > Online). */
+  /** Stable or Latest (Edit ▸ Settings ▸ General). */
   channel(): UpdateChannel;
   /** Open a web page in the computer's browser. */
   openPage(url: string): void;
@@ -36,6 +36,10 @@ export interface UpdateHost {
 
 export class UpdateUI {
   private box: HTMLElement | null = null;
+  /** The What's New card: its own, so it can show while an update offer waits (which hides until it closes). */
+  private news: HTMLElement | null = null;
+  /** Watches for the What's New card leaving the page some other way than its Close button. */
+  private watch: MutationObserver | null = null;
   private busy = false;
   /** Tabs the person agreed to lose unsaved changes to (Install Anyway): not kept, and not a reason to stop. */
   unkeptAgreed: string[] = [];
@@ -45,39 +49,58 @@ export class UpdateUI {
   /** The check when the app starts: says nothing unless there is a version worth offering. */
   async quietCheck(): Promise<void> {
     let r: Release | null = null;
-    try { r = await findRelease(this.host.channel()); } catch { return; } // offline, or GitHub unreachable: try again next time
-    if (r && worthOffering(r.version, this.host.skipped())) this.offer(r);
+    // (the offer names the channel that was checked, not one chosen in Settings while it was asked)
+    const channel = this.host.channel();
+    try { r = await findRelease(channel); } catch { return; } // offline, or GitHub unreachable: try again next time
+    if (r && worthOffering(r.version, this.host.skipped())) this.offer(r, channel);
   }
 
   /** File > Check for Updates…: always says what it found. */
   async check(): Promise<void> {
     const mine = await appVersion();
-    const stable = this.host.channel() === 'stable';
-    const where = 'Edit ▸ Settings ▸ Online chooses between Stable and Latest updates.';
+    const channel = this.host.channel(), stable = channel === 'stable';
+    const where = 'Edit ▸ Settings ▸ General chooses between Stable and Latest updates.';
     let r: Release | null;
     try {
-      r = await findRelease(this.host.channel());
+      r = await findRelease(channel);
     } catch (e) {
       const why = stable ? 'Couldn’t find the stable version on GitHub (none may have been marked yet, or GitHub can’t be reached)' : 'Couldn’t reach GitHub to check for a newer version';
-      await ask('Check for Updates', [], { ok: 'Close', noCancel: true, note: `${why} (${String(e)}). You have version ${mine}. ${where}` });
+      await askChoice('Check for Updates', `${why} (${String(e)}). You have version ${mine}.`, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
       return;
     }
     if (!r) {
       // on Stable, a version newer than the stable one (from Latest) is kept until Stable passes it
       const note = stable ? `You have the newest stable version, or a newer one (${mine}).` : `You have the newest version (${mine}).`;
-      await ask('Check for Updates', [], { ok: 'Close', noCancel: true, note: `${note} ${where}` });
+      await askChoice('Check for Updates', note, [{ value: 'close', label: 'Close', primary: true }], 'close', where);
       return;
     }
-    this.offer(r);
+    // (asked for, the offer is seen at once: an open What's New card closes for it)
+    this.closeNews();
+    this.offer(r, channel);
   }
 
-  private offer(r: Release): void {
+  /** Closes the What's New card, if it shows, and shows an offer that waited under it. */
+  private closeNews(): void {
+    this.news?.remove();
+    this.newsGone();
+  }
+
+  /** The What's New card left the page (its Close button, or any other way): an offer under it shows again. */
+  private newsGone(): void {
+    if (this.news?.isConnected) return;
+    this.news = null;
+    this.watch?.disconnect();
+    this.watch = null;
+    if (this.box?.isConnected) this.box.hidden = false;
+  }
+
+  private offer(r: Release, channel: UpdateChannel = this.host.channel()): void {
     this.box?.remove();
     const box = document.createElement('div');
     box.className = 'update-box';
     box.setAttribute('role', 'status');
     const h = document.createElement('strong');
-    h.textContent = `Chemweave ${r.version}${this.host.channel() === 'stable' ? ' (stable)' : ''} is ready`;
+    h.textContent = `Chemweave ${r.version}${channel === 'stable' ? ' (stable)' : ''} is ready`;
     const p = document.createElement('p');
     p.className = 'muted';
     p.textContent = r.notes ? shortNotes(r.notes) : 'A newer version is available.';
@@ -99,6 +122,9 @@ export class UpdateUI {
     button('Later', () => { box.remove(); this.box = null; });
     button('Skip This Version', () => { this.host.skip(r.version); box.remove(); this.box = null; });
     box.append(h, p, bar, row);
+    // (found by the quiet check, under an open What's New card it waits, and shows when that card goes)
+    this.newsGone();
+    box.hidden = !!this.news?.isConnected;
     document.body.append(box);
     this.box = box;
   }
@@ -136,8 +162,10 @@ export class UpdateUI {
 
   /** The card in the corner with the notes, opened from the status-bar note or the Help menu. */
   private showWhatsNew(found: { version: string; notes: string }[], now: string): void {
-    // (a card taken off the page some other way doesn't count as showing)
-    if (this.box?.isConnected) return;
+    // (a card taken off the page some other way doesn't count as showing; an update offer, or the
+    // progress of its download, waits hidden under the notes and shows again when they close)
+    if (this.news?.isConnected) return;
+    this.newsGone();
     const box = document.createElement('div');
     box.className = 'update-box whats-new';
     box.setAttribute('role', 'status');
@@ -186,11 +214,19 @@ export class UpdateUI {
     ok.type = 'button';
     ok.className = 'primary';
     ok.textContent = 'Close';
-    ok.addEventListener('click', () => { box.remove(); this.box = null; });
+    ok.addEventListener('click', () => this.closeNews());
     row.append(ok, all);
     box.append(h, list, row);
+    const offer = this.box?.isConnected ? this.box : null;
+    // (an update being installed keeps its progress showing: the notes go above it)
+    if (offer && this.busy) box.style.bottom = `${16 + offer.getBoundingClientRect().height + 8}px`;
+    else if (offer) offer.hidden = true;
     document.body.append(box);
-    this.box = box;
+    this.news = box;
+    if (typeof MutationObserver !== 'undefined') {
+      this.watch = new MutationObserver(() => { if (!box.isConnected) this.newsGone(); });
+      this.watch.observe(document.body, { childList: true });
+    }
   }
 
   private async install(r: Release, bar: HTMLElement, row: HTMLElement): Promise<void> {

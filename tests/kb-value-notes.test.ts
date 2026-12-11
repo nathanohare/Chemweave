@@ -220,3 +220,77 @@ describe('the Physical Constants table', () => {
     }
   });
 });
+
+describe('a boiling point measured at a pressure in mbar, or in brackets (outside review of #976)', () => {
+  it('is not shown as a normal boiling point', () => {
+    // (1 mbar = 100 Pa = 0.750062 mmHg, NIST SP 811 appendix B.8: both pressures are under 1 mmHg,
+    // so no estimate at 1 atm is given, only the measurement behind the "i")
+    expect(tempCell('97 °C @ 0.013 mbar', 'bp')).toMatchObject({ value: null });
+    expect(tempCell('138-140 °C (0.05 mm Hg)', 'bp')).toMatchObject({ value: null });
+    // (20 hPa = 15 mmHg: estimated at 1 atm, like "at 15 mm Hg")
+    expect(tempCell('120 °C at 20 hPa', 'bp')?.value).toBe(tempCell('120 °C at 15.00124 mm Hg', 'bp')?.value);
+    expect(tempCell('120 °C at 20 hPa', 'bp')?.estimate).toBe(true);
+  });
+});
+
+describe('a boiling point at a pressure the reading can\'t take (review of batch #801)', () => {
+  it('is given only behind the "i", not as a value at normal pressure', () => {
+    for (const text of ['120 °C at 1X10-3 mmHg', '68 °F at 1e-07 mmHg', '170 °C at l.0 mm Hg', '119-120 °C (decomp) at 0.09 mm Hg', '97 °C under 0.1 mbar', '80 °C in vacuo', '97 °C at 10⁻³ mmHg', '97 °C at 10⁻³ Torr'])
+      expect(tempCell(text, 'bp')?.value, text).toBeNull();
+    // a length in brackets is not a pressure; a vapor pressure given after the boiling point is not its pressure
+    expect(tempCell('120 °C (3 mm capillary)', 'bp')?.value).toBe(120);
+    expect(tempCell('56 °C (vapor pressure 230 mm Hg at 25 °C)', 'bp')?.value).toBe(56);
+    // (at …) in brackets is read: 0.05 mmHg is below 1 mmHg, so no estimate
+    expect(tempCell('138 °C (at 0.05 mm Hg)', 'bp')?.value).toBeNull();
+  });
+});
+
+describe('boiling point pressures (outside review of #1078)', () => {
+  it('reads mm of mercury and psia, and leaves a gauge pressure (psig) only behind the "i"', () => {
+    // (10 mmHg: estimated at 1 atm, as "at 10 mm Hg" is; 14.7 psi = 760 mmHg, NIST SP 811 appendix B.8;
+    // water boils at 100 °C at 1 atm, NIST Chemistry WebBook, water)
+    expect(tempCell('120 °C at 10 mm of mercury', 'bp')).toMatchObject({ value: tempCell('120 °C at 10 mm Hg', 'bp')!.value, estimate: true });
+    expect(tempCell('100 °C at 14.7 psia', 'bp')?.value).toBe(100);
+    expect(tempCell('100 °C at 14.7 psig', 'bp')?.value).toBeNull();
+  });
+
+  it('gives each reading only its own pressure: a later one at a vacuum leaves an earlier one shown', () => {
+    expect(tempCell('260 °C, 186 °C at 0.05 mm Hg', 'bp')?.value).toBe(260);
+    expect(tempCell('180 C, 90 C at 0.5 mm Hg', 'bp')?.value).toBe(180);
+  });
+
+  it('reads a vacuum said before the reading', () => {
+    expect(tempCell('Sublimes in high vacuum between 140 and 170 °C', 'bp')?.value).toBeNull();
+  });
+
+  it('reads the pressure after a °C in brackets for the °F before it', () => {
+    expect(tempCell('212 °F (100 °C) at 760 mm Hg', 'bp')?.value).toBe(100);
+    expect(tempCell('212 F (100 C) at 760 mm Hg', 'bp')?.value).toBe(100);
+  });
+});
+
+describe('boiling point pressures, from the review of the #1078 fixes', () => {
+  it('gives the pressure after a reading in two units to that reading, whichever unit is first', () => {
+    // (0.1 mbar and 0.05 mmHg are under 1 mmHg: no estimate; 1 mbar = 0.750062 mmHg, NIST SP 811 appendix B.8)
+    for (const text of ['100 °C (212 °F) at 0.05 mm Hg', '212 °F (100 °C) under 0.1 mbar', '212 °F [100 °C] at 0.05 mm Hg', '373 K (100 °C) under 0.1 mbar', '100 °C (212 °F) in vacuo'])
+      expect(tempCell(text, 'bp')?.value, text).toBeNull();
+    // (10 mmHg: estimated at 1 atm, as the same reading in one unit is)
+    expect(tempCell('195 °C (383 °F) at 10 mm Hg', 'bp')).toMatchObject({ value: tempCell('195 °C at 10 mm Hg', 'bp')!.value, estimate: true });
+    expect(tempCell('212 °F [100 °C] at 10 mm Hg', 'bp')).toMatchObject({ value: tempCell('100 °C at 10 mm Hg', 'bp')!.value, estimate: true });
+  });
+
+  it('stops a reading\'s pressure at a later reading in kelvin too', () => {
+    expect(tempCell('260 °C, 459 K at 0.05 mm Hg', 'bp')?.value).toBe(260);
+  });
+
+  it('leaves a gauge pressure written out only behind the "i", and reads millimeters of mercury', () => {
+    expect(tempCell('118 °C at 30 psi gauge', 'bp')?.value).toBeNull();
+    expect(tempCell('118 °C at 30 psi (gauge)', 'bp')?.value).toBeNull();
+    expect(tempCell('120 °C at 10 millimeters of mercury', 'bp')).toMatchObject({ value: tempCell('120 °C at 10 mm Hg', 'bp')!.value, estimate: true });
+  });
+
+  it('still reads a vacuum said before a reading after a comma', () => {
+    // (a comma can end a phrase about the measurement, so the reading stays behind the "i")
+    expect(tempCell('Distilled under reduced pressure, 120 °C', 'bp')?.value).toBeNull();
+  });
+});

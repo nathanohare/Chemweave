@@ -118,6 +118,16 @@ export function sameAtomOrder(mol: NewmanMol, molblock: string): boolean {
   return true;
 }
 
+
+/**
+ * The molecule of a drawn pose, for naming the groups on it: the pose's elements and bonds, with
+ * each bond's order and each atom's charge from the molfile it was made from (the pose keeps the
+ * molfile's atoms first, in order), so a charged group keeps its + or - in its label.
+ */
+export function poseMol(z: number[], bonds: [number, number][], from: { atoms: { charge?: number }[]; bonds: { a: number; b: number; order: number }[] } | null | undefined): NewmanMol {
+  const orderOf = (a: number, b: number) => from?.bonds.find((x) => (x.a === a && x.b === b) || (x.a === b && x.b === a))?.order ?? 1;
+  return { atoms: z.map((n, i) => ({ z: n, charge: from?.atoms[i]?.charge ?? 0 })), bonds: bonds.map(([a, b]) => ({ a, b, order: orderOf(a, b) })) };
+}
 /**
  * The bond's Newman projection in conformer `xyz` (Å, 3 numbers an atom): seen from `front`'s
  * side, with the largest front group straight up (or turned by `turn` degrees). `drawn` gives the

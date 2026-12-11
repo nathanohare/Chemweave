@@ -34,6 +34,8 @@ export const ENGINE_SLOW = 'The chemistry engine took too long on this structure
 /** What a structure that broke the engine before is told when it is asked again (it is not sent). */
 export const ENGINE_SKIPPED = 'The chemistry engine stopped on this structure before, so it is not calculated again.';
 /** What waits when the engine doesn't load in time. */
+/** Why the engine didn't load, when what failed gave no words of its own. */
+export const ENGINE_LOAD_FAILED = 'The chemistry engine could not load, so formulas, names and other chemistry are not available. Restart Chemweave to try again.';
 export const ENGINE_LOAD_SLOW = 'The chemistry engine did not load within a minute, so formulas, names and other chemistry are not available. Restart Chemweave to try again (the web version needs its internet connection to load it).';
 
 /** Something that can stand in for a Web Worker (tests give a fake one). */
@@ -128,7 +130,8 @@ export class ChemClient {
 
   private failLoad(message: string): void {
     if (this.loading) { clearTimeout(this.loading); this.loading = null; }
-    this.error = message;
+    // (never empty: an empty error would read as an engine still loading, so nothing would say it failed)
+    this.error = message.trim() || ENGINE_LOAD_FAILED;
     for (const q of this.queued.splice(0)) this.pending.get(q.id)?.settle({ type: 'error', id: q.id, message });
     this.onReady();
   }
@@ -311,8 +314,8 @@ export class ChemClient {
   }
 
   /** SMILES for a molfile; `loose` writes it as drawn, without checking valences. */
-  async molToSmiles(molblock: string, loose = false): Promise<string | null> {
-    const r = await this.request<Extract<ChemResponse, { type: 'molToSmiles' }>>((id) => ({ type: 'molToSmiles', id, molblock, ...(loose ? { loose } : {}) }));
+  async molToSmiles(molblock: string, loose = false, asDrawn = false): Promise<string | null> {
+    const r = await this.request<Extract<ChemResponse, { type: 'molToSmiles' }>>((id) => ({ type: 'molToSmiles', id, molblock, ...(loose ? { loose } : {}), ...(asDrawn ? { asDrawn } : {}) }));
     return r.smiles;
   }
 

@@ -24,7 +24,10 @@ const fileStamp = vi.hoisted(() => ({ now: { modified: 1, size: 10 } as { modifi
 vi.mock('../src/io/files', async (orig) => ({
   ...(await orig<typeof import('../src/io/files')>()),
   stampOf: async () => fileStamp.now,
-  readRef: async () => null,
+  // (the file as it is on disk, kept as the "before" version at its first save here: no longer null,
+  // since a file whose stamp says it is there but that reads as null is one that couldn't be read,
+  // and its first save now asks "Save Without a Copy?" instead of writing over it)
+  readRef: async () => new TextEncoder().encode('on disk'),
 }));
 
 import { Keeper } from '../src/keep/keeper';

@@ -18,7 +18,7 @@ describe('Gel window', () => {
     const editing = { kind: 'gel', lanes: [{ label: 'M', marks: '10, 3 faint', ladder: true }, { label: '1', marks: '1.2 strong blue' }], look: 'etbr', w: 120, h: 100, rf: false, lines: false, labels: true, note: '', unit: 'kb', sizes: true } as PlateData;
     const got = askPlate('gel', editing, 14.4);
     expect(all('textarea')).toHaveLength(0);
-    expect(all('th').map((t) => (t.firstChild?.textContent ?? '').trim())).toEqual(['Lane', 'Size', 'Description', '']);
+    expect(all('th').map((t) => (t.firstChild?.textContent ?? '').trim())).toEqual(['Lane', 'Size', 'Description']);
     expect(all('th')[1].querySelector('.info-icon, [data-tip]')).toBeTruthy(); // the help is behind its "i"
     const sizes = all<HTMLInputElement>('input[data-k=rf]');
     expect(sizes.map((i) => i.value)).toEqual(['10', '3', '1.2']);
@@ -33,7 +33,7 @@ describe('Gel window', () => {
     fresh.dispatchEvent(new Event('input', { bubbles: true }));
     markers[1].checked = true;
     markers[1].dispatchEvent(new Event('change', { bubbles: true }));
-    all<HTMLButtonElement>('button[title="Delete band"]')[1].click();
+    q<HTMLButtonElement>('button[title="Delete lane 1 band 2"]').click();
     submit();
     const out = await got;
     expect(out!.lanes).toEqual([{ label: 'M', marks: '10', ladder: true }, { label: '1', marks: '1.2 strong blue, 0.8', ladder: true }]);

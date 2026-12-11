@@ -1,0 +1,1 @@
+Fixed: Formulas, masses and saved Molfiles of an indenyl or other fused ring bonded η⁵ to a metal, and of a ring with a nitrogen such as the pyrrolyl of azaferrocene, now have the right number of hydrogens when the rings are drawn with circles.

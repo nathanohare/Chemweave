@@ -101,8 +101,8 @@ export class DocIndexUI {
     const got = await ask(title, [
       ...(o.type === 'text' ? [{ name: 'value', label: 'Default text', value: o.value ?? '' }] : []),
       ...(o.type === 'check' ? [{ name: 'checked', label: 'Checked', type: 'checkbox' as const, value: String(!!o.checked) }] : []),
-      ...(o.type === 'drop' ? [{ name: 'items', label: 'Items in the list (one per line)', type: 'textarea' as const, value: (o.items ?? []).join('\n') }] : []),
-      { name: 'name', label: 'Name (bookmark)', value: o.name ?? '', placeholder: 'Text1, Check1…', help: 'Letters and digits; Word refers to the field by it' },
+      ...(o.type === 'drop' ? [{ name: 'items', label: 'Items in the list (one per line)', type: 'textarea' as const, value: (o.items ?? []).join('\n'), growRows: true }] : []),
+      { name: 'name', label: 'Name (bookmark)', value: o.name ?? '', placeholder: o.type === 'check' ? 'Check1' : o.type === 'drop' ? 'Dropdown1' : 'Text1', help: 'Letters and digits; Word refers to the field by it' },
       { name: 'help', label: 'Help text', value: o.help ?? '', help: 'Shown while the field is filled in' },
     ], { ok, note: 'Form fields are filled in by whoever has the document, also when it is protected for filling in forms (Review ▸ Restrict Editing): click one to fill it in, or press Tab to go to the next.' });
     if (!got) return null;
@@ -202,10 +202,10 @@ export class DocIndexUI {
       { name: 'main', label: 'Main entry', value: text, placeholder: 'Aldol reaction' },
       { name: 'sub', label: 'Subentry', value: '', placeholder: 'asymmetric (optional)' },
       { name: 'kind', label: 'Options', value: 'page', options: [{ value: 'page', label: 'Current page' }, { value: 'see', label: 'Cross-reference' }] },
-      { name: 'see', label: 'Cross-reference', value: 'See ', help: 'Shown in place of the page number, for Cross-reference' },
+      { name: 'see', label: 'Cross-reference', value: 'See ', help: 'Shown in place of the page number, for Cross-reference', disabledWhen: (values) => values.kind !== 'see' },
       { name: 'bold', label: 'Page number in bold', type: 'checkbox', value: 'false' },
       { name: 'italic', label: 'Page number in italic', type: 'checkbox', value: 'false' },
-      { name: 'all', label: 'Mark All: every paragraph with the selected text (the word at the cursor, when nothing is selected)', type: 'checkbox', value: 'false' },
+      { name: 'all', label: 'Mark All', type: 'checkbox', value: 'false', help: 'Marks every paragraph with the selected text, or the word at the cursor when nothing is selected.' },
       ...(here.length ? [{ name: 'remove', label: 'Remove this paragraph\'s entries instead', type: 'checkbox' as const, value: 'false', help: `Marked here: ${here.map((x) => x.sub ? `${x.main}: ${x.sub}` : x.main).join('; ')}` }] : []),
     ], { ok: 'Mark', note: 'The entry stays with its paragraph. References ▸ Insert Index lists entries A to Z with page numbers and updates automatically.' });
     this.host.focus();
@@ -256,8 +256,8 @@ export class DocIndexUI {
   private async askIndex(now: Extract<DocObject, { kind: 'index' }>, ok: string): Promise<Extract<DocObject, { kind: 'index' }> | null> {
     const got = await ask('Index', [
       { name: 'cols', label: 'Columns', value: String(now.cols ?? 2), options: ['1', '2', '3', '4'].map((v) => ({ value: v, label: v })) },
-      { name: 'right', label: 'Right align page numbers (after dots)', type: 'checkbox', value: String(!!now.right) },
-      { name: 'letters', label: 'A letter over each letter\'s entries', type: 'checkbox', value: String(!!now.letters) },
+      { name: 'right', label: 'Right-align page numbers', type: 'checkbox', value: String(!!now.right), help: 'Uses dots to lead from each entry to its page number.' },
+      { name: 'letters', label: 'Show alphabetical headings', type: 'checkbox', value: String(!!now.letters) },
     ], { ok, note: 'Lists entries marked with References ▸ Mark Entry, A to Z, and updates automatically. In Word, right-click ▸ Update Field after editing there.' });
     if (!got) return null;
     const cols = Math.max(1, Math.min(4, Number(got.cols) || 1));
@@ -360,10 +360,10 @@ export class DocIndexUI {
     const known = authorities(f.t);
     const same = known.find((a) => a.short.toLowerCase() === text.toLowerCase() || a.long.toLowerCase() === text.toLowerCase());
     const got = await ask('Mark Citation', [
-      { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Smith v. Jones, 100 U.S. 200 (2020)' },
+      { name: 'long', label: 'Long citation (as listed)', value: same?.long ?? text, placeholder: 'Example v. Example' },
       { name: 'short', label: 'Short citation', value: same?.short ?? text, suggestions: known.map((a) => a.short), help: 'Later mentions are marked by it' },
       { name: 'cat', label: 'Category', value: String(same?.cat ?? 1), options: TOA_CATEGORIES.map((c, i) => ({ value: String(i + 1), label: c })) },
-      { name: 'all', label: 'Mark All: every paragraph where the short citation appears', type: 'checkbox', value: 'false' },
+      { name: 'all', label: 'Mark All', type: 'checkbox', value: 'false', help: 'Marks every paragraph where the short citation appears.' },
     ], { ok: 'Mark', note: 'References ▸ Insert Table of Authorities lists the citations marked, by category, each with the pages it is cited on.' });
     this.host.focus();
     if (!got || this.host.file() !== f) return;
@@ -385,7 +385,7 @@ export class DocIndexUI {
   private async askToa(now: Extract<DocObject, { kind: 'toa' }>, ok: string): Promise<Extract<DocObject, { kind: 'toa' }> | null> {
     const got = await ask('Table of Authorities', [
       { name: 'cat', label: 'Category', value: String(now.cat), options: [{ value: '0', label: 'All' }, ...TOA_CATEGORIES.map((c, i) => ({ value: String(i + 1), label: c }))] },
-      { name: 'passim', label: 'Use passim (for citations on five pages or more)', type: 'checkbox', value: String(!!now.passim) },
+      { name: 'passim', label: 'Use passim', help: 'Use passim for citations on five pages or more.', type: 'checkbox', value: String(!!now.passim) },
     ], { ok, note: 'Lists citations marked with References ▸ Mark Citation by category, and updates automatically. In Word, right-click ▸ Update Field after editing there.' });
     if (!got) return null;
     return { kind: 'toa', cat: Math.max(0, Number(got.cat) || 0), ...(got.passim === 'true' ? { passim: true } : {}) };

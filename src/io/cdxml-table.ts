@@ -51,7 +51,7 @@ function sameCell(t: TableData, above: number, below: number, c: number): boolea
 export function tableBorders(t: TableData, lw: number): Borders[][] {
   const n = t.rows.length, m = t.cols.length;
   const out: Borders[][] = t.rows.map(() => Array.from({ length: m }, () => ({ left: 0, top: 0, bottom: 0, right: 0 })));
-  if (t.lines === 'none') return out;
+  if (t.lines === 'none' || !n || !m) return out;
   // which column shows at each place (a joined cell covers the ones to its right)
   const owner = (r: number, c: number) => {
     let k = 0;
@@ -226,39 +226,103 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
   return out;
 }
 
+/** The most rows, columns or cells joined a tag may name (far more than any table has). */
+const MAX_INDEX = 100_000;
+/** A whole number from `lo` to MAX_INDEX, as a tag's row, column or span must be. */
+const whole = (v: unknown, lo: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= MAX_INDEX;
+/** A finite number above 0 and at most `hi`, as a size, a width or a height must be. */
+const size = (v: unknown, hi: number): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= hi;
+const JUSTIFY: readonly string[] = ['left', 'center', 'right', 'justify'];
+const LOOK_KEYS: readonly (keyof NonNullable<TableData['look']>)[] = ['header', 'total', 'bandRows', 'firstCol', 'lastCol', 'bandCols'];
+
+/**
+ * A tag as it can be applied: each field of the type it must be, the lists with only their sound
+ * entries (rows and columns whole numbers, never a name such as "constructor"; spans whole numbers
+ * of 2 or more; sizes finite and bounded; alignments and colors text), and a field that is none of
+ * these left out (a hand-damaged tag, whose entries would stop the table being read or drawn).
+ */
+function soundTag(v: TableTag): TableTag {
+  const o = v as unknown as Record<string, unknown>;
+  const out: TableTag = { v: 1, head: whole(o.head, 0) ? o.head : 0, lines: v.lines };
+  const list = (k: string, ok: (e: unknown[]) => boolean) => (Array.isArray(o[k]) ? (o[k] as unknown[]).filter((e): e is unknown[] => Array.isArray(e) && ok(e)) : undefined);
+  const at = (e: unknown[]) => whole(e[0], 0) && whole(e[1], 0);
+  const spans = list('spans', (e) => at(e) && whole(e[2], 2));
+  if (spans) out.spans = spans as [number, number, number][];
+  const rowSpans = list('rowSpans', (e) => at(e) && whole(e[2], 2));
+  if (rowSpans) out.rowSpans = rowSpans as [number, number, number][];
+  const cellAlign = list('cellAlign', (e) => at(e) && typeof e[2] === 'string' && JUSTIFY.includes(e[2]));
+  if (cellAlign) out.cellAlign = cellAlign as [number, number, string][];
+  const figs = list('figs', (e) => at(e) && size(e[2], 10_000) && size(e[3], 10_000));
+  if (figs) out.figs = figs as [number, number, number, number][];
+  const fills = list('fills', (e) => at(e) && typeof e[2] === 'string' && e[2].length > 0 && e[2].length <= 64);
+  if (fills) out.fills = fills as [number, number, string][];
+  if (Array.isArray(o.align) && o.align.every((a) => typeof a === 'string' && JUSTIFY.includes(a))) out.align = o.align as Justify[];
+  if (size(o.size, 1000)) out.size = o.size;
+  if (size(o.lineW, 20)) out.lineW = o.lineW;
+  if (typeof o.style === 'string' && o.style.length <= 200) out.style = o.style;
+  if (o.look && typeof o.look === 'object' && !Array.isArray(o.look)) {
+    // (only the look's own names, read with hasOwn: never a name the file chose put on an object)
+    const look: NonNullable<TableData['look']> = {};
+    for (const k of LOOK_KEYS) { const x = Object.hasOwn(o.look, k) ? (o.look as Record<string, unknown>)[k] : undefined; if (typeof x === 'boolean') look[k] = x; }
+    out.look = look;
+  }
+  return out;
+}
+
 export function parseTableTag(value: string | null): TableTag | null {
   if (!value) return null;
   try {
     const v = JSON.parse(value) as TableTag;
-    return v && v.v === 1 && typeof v.head === 'number' && ['acs', 'grid', 'none'].includes(v.lines) ? v : null;
+    return v && v.v === 1 && typeof v.head === 'number' && ['acs', 'grid', 'none'].includes(v.lines) ? soundTag(v) : null;
   } catch {
     return null;
   }
 }
 
+/**
+ * A ChemDraw table cell page's box, x1 y1 x2 y2 with the corners in order: its BoundingBox, or its
+ * BoundsInParent where that is missing or damaged (a number that isn't one). Null with neither.
+ * (One reading for the reader and the writer, so a cell is the same cell to both.)
+ */
+export function cellPageBox(pg: Element): [number, number, number, number] | null {
+  const box = (name: string) => {
+    const b = (pg.getAttribute(name) ?? '').trim().split(/\s+/).map(Number);
+    return b.length >= 4 && b.slice(0, 4).every(Number.isFinite) ? b : null;
+  };
+  const bb = box('BoundingBox') ?? box('BoundsInParent');
+  return bb ? [Math.min(bb[0], bb[2]), Math.min(bb[1], bb[3]), Math.max(bb[0], bb[2]), Math.max(bb[1], bb[3])] : null;
+}
+
 /** One cell of a table read from a file, before it goes in the grid. */
 export interface ReadCell { x1: number; y1: number; x2: number; y2: number; cell: TableCell; borders: Borders }
 
-/** Cells read from the pages of a ChemDraw table, put in their rows and columns by their places. */
 /** The most places (rows times columns) a table read from a file may have. */
 const MAX_TABLE_SLOTS = 250_000;
 
+/** Cells read from the pages of a ChemDraw table, put in their rows and columns by their places. */
 export function gridOf(cells: ReadCell[]): { rows: ReadCell[][]; cols: number[] } | null {
   if (!cells.length) return null;
-  const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
-  const xs: number[] = [], ys: number[] = [];
-  for (const c of cells) {
-    if (!xs.some((x) => near(x, c.x1))) xs.push(c.x1);
-    if (!ys.some((y) => near(y, c.y1))) ys.push(c.y1);
-  }
-  xs.sort((a, b) => a - b);
-  ys.sort((a, b) => a - b);
+  // Rows and columns: the cells' tops and lefts, sorted, each place starting a new one half a point
+  // past the last one's start. Found again by binary search, so a tall table (100,000 rows of one
+  // column) is read in n log n, not n².
+  const starts = (vs: number[]) => {
+    const out: number[] = [];
+    for (const v of vs.sort((a, b) => a - b)) if (!out.length || v - out[out.length - 1] >= 0.5) out.push(v);
+    return out;
+  };
+  const xs = starts(cells.map((c) => c.x1)), ys = starts(cells.map((c) => c.y1));
   // (cells that don't make a grid, each in a row and column of its own, would make one of every
   // row and column pair: millions from a few thousand cells; such a table isn't read)
   if (xs.length * ys.length > MAX_TABLE_SLOTS) return null;
+  // (the last start at or before v)
+  const find = (list: number[], v: number) => {
+    let lo = 0, hi = list.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (list[mid] <= v) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
   const rows: (ReadCell | null)[][] = ys.map(() => xs.map(() => null));
   for (const c of cells) {
-    const r = ys.findIndex((y) => near(y, c.y1)), k = xs.findIndex((x) => near(x, c.x1));
+    const r = find(ys, c.y1), k = find(xs, c.x1);
     if (!rows[r][k]) rows[r][k] = c;
   }
   const cols = xs.map((x, k) => {

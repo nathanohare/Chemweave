@@ -330,6 +330,8 @@ export function nmrConditions(c: SiCompound, nucleus: string): [string, string] 
     const text = parseMarkup(String((r as Json).text ?? '')).map((p) => p.runs.map((x) => x.text).join('')).join(' ');
     const freq = /(\d{2,4}(?:\.\d+)?)\s*MHz/.exec(text);
     const solvent = findSolvent(text);
+    // (a report that says neither, an empty one say, gives way to the next one of the nucleus)
+    if (!freq && !solvent) continue;
     return [freq ? `${freq[1]} MHz` : '', solvent ? solvent.written.replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080)) : ''];
   }
   return ['', ''];

@@ -18,10 +18,21 @@ export function nmrRange(nuc: RangeNucleus): { lo: number; hi: number } {
   const d = DEFAULT_RANGE[nuc];
   const okLo = get(`ci-nmr-${nuc}-lo`) !== null && Number.isFinite(lo), okHi = get(`ci-nmr-${nuc}-hi`) !== null && Number.isFinite(hi);
   const r = { lo: okLo ? lo : d.lo, hi: okHi ? hi : d.hi };
-  return r.hi > r.lo ? r : { ...d };
+  return r.hi > r.lo && Math.abs(r.lo) <= MAX_PPM && Math.abs(r.hi) <= MAX_PPM ? r : { ...d };
+}
+/** The farthest a range's end can be from 0 ppm (no 1H or 13C shift comes near; a typed 1e9 kept every redraw busy). */
+export const MAX_PPM = 1000;
+/** Why a typed range can't be kept ('order': the first number isn't lower than the second; 'far':
+ *  an end is more than MAX_PPM from 0), or null when it can. */
+export function nmrRangeProblem(lo: string, hi: string): 'order' | 'far' | null {
+  const a = Number(lo), b = Number(hi);
+  if (lo.trim() === '' || hi.trim() === '' || !Number.isFinite(a) || !Number.isFinite(b) || a >= b) return 'order';
+  return Math.abs(a) > MAX_PPM || Math.abs(b) > MAX_PPM ? 'far' : null;
 }
 export function setNmrRange(nuc: RangeNucleus, lo: number, hi: number): void {
   const d = DEFAULT_RANGE[nuc];
+  lo = Math.max(-MAX_PPM, Math.min(MAX_PPM, lo));
+  hi = Math.max(-MAX_PPM, Math.min(MAX_PPM, hi));
   const same = lo === d.lo && hi === d.hi;
   put(`ci-nmr-${nuc}-lo`, same ? null : String(lo));
   put(`ci-nmr-${nuc}-hi`, same ? null : String(hi));
@@ -36,7 +47,8 @@ export function rangeFor(nuc: RangeNucleus, shifts: number[]): { lo: number; hi:
     if (x + m / 2 > hi) hi = Math.ceil((x + m) / m) * m;
     if (x - m / 2 < lo) lo = Math.floor((x - m) / m) * m;
   }
-  return { lo, hi };
+  // (a shift far outside any 1H or 13C range, as from a mistyped measured peak, widens it no further than MAX_PPM)
+  return { lo: Math.max(-MAX_PPM, lo), hi: Math.min(MAX_PPM, hi) };
 }
 
 /** What the Spectrum window writes over each predicted peak, and how. */

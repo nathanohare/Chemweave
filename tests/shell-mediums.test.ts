@@ -22,12 +22,14 @@ import { Library, type LibraryPlace } from '../src/library/library-store';
 import { emptyLibrary, libraryText, parseLibrary } from '../src/library/library';
 import { parseIdStart, planNumbers } from '../src/chem/compound-numbers';
 import { addChiralFlag, flagOwners, isChiralFlag } from '../src/chem/chiral-flag';
+import { genericNamesOf } from '../src/chem/markush';
 import { readSdRecords } from '../src/io/sheet-files';
 import { foundInContents, saltMolfile, structuresIn, withSalts } from '../src/library/structures';
 import { pdfPageStandIns, type PdfPageReader } from '../src/render/pdf-page';
 import { applyAtomMap } from '../src/morph/atom-map';
 import { isReactionSmiles, isRxn, parseRxn, reactionSmiles, rxnBlock, splitReactionSmiles } from '../src/chem/reaction-io';
 import { addMolfile, addQueryCounts, countQueries, keptMolfileDoc, queryNotes, readMolfile } from '../src/io/chem-formats';
+import { batchSummary } from '../src/io/batch-convert';
 import { is3D } from '../src/io/molfile-3d';
 import { sharedStereoGroups } from '../src/io/ole-kept';
 import { addMolfileRow, pastedRecords, pastedRecordsNote } from '../src/io/sd-paste';
@@ -260,7 +262,7 @@ describe('a recovery note that could not be written is tried again', () => {
 
 describe('the compound library keeps a charged structure\'s counterions', () => {
   const structuresFor = runnable<(d: Doc, parts: { atoms: number[] }[]) => Promise<{ molfile: string; drawing: { captions: Caption[] } }[]>>(body('async function structuresFor('), 'structuresFor', {
-    withSalts, saltMolfile, extractDrawing, flagOwners,
+    withSalts, saltMolfile, extractDrawing, flagOwners, genericNamesOf,
     weighMolfiles: async (mbs: string[]) => mbs.map(() => ({ smiles: 'x', formula: 'x', mw: 1 })),
   });
   const symbols = (mb: string) => readMolfile(mb)!.atoms.map((a) => a.sym).sort().join(' ');
@@ -495,7 +497,7 @@ describe('an RXN paste with a species that can\'t be read changes nothing', () =
     expect(doc.arrows.size).toBe(0);
     expect(doc.captions.size).toBe(0);
     expect(flashes.join(' ')).toMatch(/could not be read/);
-    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c);');
+    expect(body('async function pasteChemistry(')).toContain('return pasteReaction(text.trim(), c, quiet);');
   });
   it('a paste that fails half-way for another reason is taken back whole', async () => {
     const rxn = `$RXN\n\n      Example\n\n  1  1\n$MOL\n${METHANE}$MOL\n${METHANE}`;
@@ -662,7 +664,8 @@ describe('Batch Convert writes nothing when every input failed', () => {
       pickFolder: async () => null, saveFileDialog: async () => ({ ref: { kind: 'none' }, name: 'list.smi' }), withExtension: (n: string) => n,
       pathExists: async () => false, joinPath: (a: string, b: string) => `${a}/${b}`, readBatchFile: async () => { throw new Error('unreadable'); },
       smilesLine: async () => null, writeBatchItem: async () => null, keepDrawingInPictures: false, freeBatchName: async () => 'x', uniqueName: () => 'x',
-      writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts,
+      writeFile: async (...a: unknown[]) => { written.push(a); }, zipSync: () => new Uint8Array(), baseName: (p: string) => p, flash: (m: string) => flashes.push(m), queryNotes, addQueryCounts, batchSummary,
+      sdProgress: () => {}, endSdProgress: () => {},
     });
     await batchConvert();
     expect(written).toHaveLength(0);

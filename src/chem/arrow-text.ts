@@ -12,7 +12,7 @@ import type { Measure } from '../editor/arrange';
 import { plainText } from '../richtext';
 import * as rt from '../richtext';
 import { formulaDigits } from '../text/chemtext';
-import { arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
+import { moveItemShape, arrowFrame, inFrame, isReactionArrow, isStepArrow, itemFinder, rolesOf, schemeItems, type Frame, type Item } from './reaction';
 import { isNumberedList, STEP_MARK } from './step-list';
 
 export { isNumberedList };
@@ -268,7 +268,7 @@ const live = (doc: Doc, cs: Caption[]): Caption[] => cs.map((c) => doc.captions.
 function moveItem(doc: Doc, it: Item, d: Vec): void {
   if (it.atoms.length) doc.moveAtoms(it.atoms, d.x, d.y);
   else if (it.caption !== undefined) { const c = doc.captions.get(it.caption); if (c) doc.updateCaption(c.id, { x: c.x + d.x, y: c.y + d.y }); }
-  else if (it.shape !== undefined) { const s = doc.shapes.get(it.shape); if (s) doc.updateShape(s.id, { x1: s.x1 + d.x, y1: s.y1 + d.y, x2: s.x2 + d.x, y2: s.y2 + d.y }); }
+  else if (it.shape !== undefined) moveItemShape(doc, it.shape, d);
 }
 
 /** A caption just added beside an arrow: counted as its text, then the arrow fitted and the text lined up. */

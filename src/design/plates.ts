@@ -239,7 +239,7 @@ export function bandPosition(size: number, biggest: number, smallest: number): n
 export interface PlateParts { captions: number[]; arrows: number[]; shapes: number[] }
 
 /** Starting lanes for a new plate or gel. */
-export function newPlate(kind: PlateKind, L: number): PlateData {
+export function newPlate(kind: PlateKind, L: number, unit?: PlateData['unit']): PlateData {
   if (kind === 'crystal') return { kind, look: '', w: Math.round(20 * L), h: Math.round(14 * L), rf: false, lines: false, labels: true, note: '', unit: 'bp', sizes: false, lanes: [] };
   if (kind === 'mo') {
     // H₂ to start with, medium size; the setup window or Side Panel sets the atoms
@@ -251,10 +251,22 @@ export function newPlate(kind: PlateKind, L: number): PlateData {
       lanes: [{ label: 'SM', marks: '0.55' }, { label: 'co', marks: '0.55, 0.30' }, { label: 'rxn', marks: '0.55 faint, 0.30' }],
     };
   }
+  // a gel in the unit last used (the Gel window remembers it): the 1 kb marker and the sample
+  // bands written in bp when that is the unit, the protein marker and protein-sized bands for kDa,
+  // so the bands are never read in a unit they weren't written in
+  if (unit === 'kDa') {
+    const protein = LADDERS.find((l) => l.unit === 'kDa')!;
+    return {
+      kind, look: 'etbr', w: Math.round(12 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: 'kDa', sizes: true,
+      lanes: [{ label: 'M', marks: protein.sizes.join(', '), ladder: true }, { label: '1', marks: '50' }, { label: '2', marks: '50, 25 faint' }],
+    };
+  }
   const ladder = LADDERS[0];
+  const k = unit === 'bp' ? 1000 : 1;
+  const sized = (xs: number[]) => xs.map((x) => Math.round(x * k * 1000) / 1000).join(', ');
   return {
-    kind, look: 'etbr', w: Math.round(12 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: ladder.unit, sizes: true,
-    lanes: [{ label: 'M', marks: ladder.sizes.join(', '), ladder: true }, { label: '1', marks: '3' }, { label: '2', marks: '3, 1.2 faint' }],
+    kind, look: 'etbr', w: Math.round(12 * L), h: Math.round(11 * L), rf: false, lines: false, labels: true, note: '', unit: unit === 'bp' ? 'bp' : ladder.unit, sizes: true,
+    lanes: [{ label: 'M', marks: sized(ladder.sizes), ladder: true }, { label: '1', marks: sized([3]) }, { label: '2', marks: `${sized([3])}, ${sized([1.2])} faint` }],
   };
 }
 
@@ -299,11 +311,43 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
       shape({ kind: 'line', x1: at.x, y1: front, x2: at.x + d.w, y2: front, color: '#6b6b6b', lineWidth: lw * 0.6, dashed: true });
     }
     const small = { size: Math.round(doc.style.captionSize * 0.8 * 10) / 10 };
-    d.lanes.forEach((lane, k) => {
+    // every spot's box, so a value is not put on another spot (of its own lane or the next one)
+    const laneMarks = d.lanes.map((lane, k) => {
       const cx = x(k);
-      for (const s of parseMarks(lane.marks)) {
+      const marks = parseMarks(lane.marks);
+      const boxes: Rect[] = marks.map((s) => {
         const rx = r0 * s.size, ry = rx * 0.72;
-        const top = yOf(s.at) - ry, bottom = yOf(Math.max(0, s.at - s.tail)) + ry;
+        return { x1: cx - rx, y1: yOf(s.at) - ry, x2: cx + rx, y2: yOf(Math.max(0, s.at - s.tail)) + ry };
+      });
+      return { cx, marks, boxes };
+    });
+    // spot boxes and placed values, filed by lane and by row, so each value is tested only against its neighbors
+    const cell = Math.max(gap, d.h / 400, 1e-6);
+    const grid = new Map<string, Rect[]>();
+    const laneOf = (v: number) => Math.max(0, Math.min(n - 1, Math.floor((v - at.x) / laneW)));
+    const rowOf = (v: number) => Math.floor((v - at.y) / cell);
+    const cellsOf = (b: Rect, each: (key: string) => void) => {
+      for (let l = laneOf(b.x1); l <= laneOf(b.x2); l++) for (let r = rowOf(b.y1); r <= rowOf(b.y2); r++) each(`${l},${r}`);
+    };
+    const file = (b: Rect) => cellsOf(b, (key) => { const list = grid.get(key); if (list) list.push(b); else grid.set(key, [b]); });
+    // how many spots and values `b` covers, counting no further than `most` (so a crowded lane stays quick)
+    const count = (b: Rect, most: number) => {
+      const found = new Set<Rect>();
+      cellsOf(b, (key) => {
+        for (const o of grid.get(key) ?? []) {
+          if (found.size >= most) return;
+          if (b.x1 < o.x2 && b.x2 > o.x1 && b.y1 < o.y2 && b.y2 > o.y1) found.add(o);
+        }
+      });
+      return found.size;
+    };
+    const hits = (b: Rect) => count(b, 1) > 0;
+    for (const { boxes } of laneMarks) boxes.forEach(file);
+    const lines = d.lines ? [front, origin] : [];
+    laneMarks.forEach(({ cx, marks, boxes }) => {
+      marks.forEach((s, i) => {
+        const rx = r0 * s.size;
+        const { y1: top, y2: bottom } = boxes[i];
         const ink = s.color ?? look.spot;
         if (look.outline) {
           shape({ kind: 'oval', x1: cx - rx, y1: top, x2: cx + rx, y2: bottom, color: ink, dashed: s.strength < 0.6, lineWidth: lw });
@@ -311,10 +355,36 @@ export function drawPlate(doc: Doc, m: Measure, d: PlateData, at: Vec): PlatePar
           shape({ kind: 'oval', x1: cx - rx, y1: top, x2: cx + rx, y2: bottom, filled: true, fillColor: mix(look.plate, ink, s.strength), color: mix(look.plate, ink, s.strength), lineWidth: 0 });
         }
         if (d.rf) {
-          // (beside the spot, in its lane: lanes are wide enough for "0.45" at 80 % size)
-          caption(rfText(s.at), { x: cx + rx + gap * 0.4, y: yOf(s.at) }, 'right', { runs: [{ text: rfText(s.at), ...small }] });
+          // Center the value over its spot so it does not run into the next lane; when that would put it
+          // on a spot, an earlier value, or across the solvent front or the plate's edge, put it below the
+          // spot, or else beside it (right, then left). A value wider than its lane is slid inside the
+          // plate and may reach over the next lane where nothing is there; when no place is clear, the one
+          // that covers the fewest spots and values is used.
+          const r = caption(rfText(s.at), { x: cx, y: top - gap * 0.4 }, 'above', { runs: [{ text: rfText(s.at), ...small }] });
+          const w = r.x2 - r.x1, h = r.y2 - r.y1;
+          const slid = (b: Rect): Rect => {
+            const dx = b.x1 < at.x ? at.x - b.x1 : b.x2 > at.x + d.w ? Math.max(at.x - b.x1, at.x + d.w - b.x2) : 0;
+            return dx ? { ...b, x1: b.x1 + dx, x2: b.x2 + dx } : b;
+          };
+          const mid = yOf(s.at);
+          const tries = [
+            r,
+            { x1: r.x1, y1: bottom + gap * 0.4, x2: r.x2, y2: bottom + gap * 0.4 + h },
+            { x1: cx + rx + gap * 0.4, y1: mid - h / 2, x2: cx + rx + gap * 0.4 + w, y2: mid + h / 2 },
+            { x1: cx - rx - gap * 0.4 - w, y1: mid - h / 2, x2: cx - rx - gap * 0.4, y2: mid + h / 2 },
+          ].map(slid);
+          const fits = (b: Rect) => b.y1 >= at.y && b.y2 <= at.y + d.h && !lines.some((y) => b.y1 < y && b.y2 > y);
+          const score = (b: Rect) => count(b, 8) + (fits(b) ? 0 : 1);
+          const inLane = (b: Rect) => b.x1 >= cx - laneW / 2 && b.x2 <= cx + laneW / 2 && fits(b) && !hits(b);
+          const best = tries.find(inLane) ?? tries.find((b) => fits(b) && !hits(b))
+            ?? tries.reduce((p, q) => (score(q) < score(p) ? q : p));
+          if (best !== r) {
+            const id = out.captions[out.captions.length - 1], c = doc.captions.get(id)!;
+            doc.updateCaption(id, { x: c.x + best.x1 - r.x1, y: c.y + best.y1 - r.y1 });
+          }
+          file(best);
         }
-      }
+      });
     });
     let bottom = at.y + d.h + gap * 0.6;
     if (d.labels) {
