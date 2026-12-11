@@ -106,7 +106,8 @@ export function arrowEllipseFrame(r: Pick<Arrow, 'tail' | 'head' | 'bez' | 'elli
   if (e) {
     const c = e.center, u = sub(e.major, c), v = sub(e.minor, c);
     const t0 = local(c, u, v, r.tail), t1 = local(c, u, v, r.head);
-    const span = (Math.abs(e.angularSize) * Math.PI) / 180;
+    // (no more than a whole turn, as its curve was made: an angle kept from a file past a turn)
+    const span = Math.min(2 * Math.PI, (Math.abs(e.angularSize) * Math.PI) / 180);
     // the way round that ends at the head (signed differences: a hair below zero is near zero, not near a full turn)
     const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
     const fwd = wrap(t1 - t0 - span), back = wrap(t1 - t0 + span);
