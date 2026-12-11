@@ -1,4 +1,4 @@
-// The live link (Edit > Settings > Live Link, desktop app only): AI assistants on this computer,
+// The live link (Edit ▸ Settings ▸ AI and Online ▸ Live Link, desktop app only): AI assistants on this computer,
 // through the command line's MCP server (`chemweave mcp`, src/cli/live.ts), read the open tabs and
 // add to the one in front (an SI Project in front: its fields, NMR reports and flags, src/si/live-si.ts). Off until the person turns it on; then the first time each assistant
 // connects, Chemweave asks (Allow This Time, Always Allow, Don't Allow; one question at a time) and

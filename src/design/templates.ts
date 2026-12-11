@@ -108,7 +108,7 @@ const FIRST: DesignTemplate[] = [
     id: 'timeline', name: 'Five milestones', category: 'timeline', blurb: 'A project from route scouting to submission, as five milestones on a line.', sizeId: 'slide-wide',
     boxes: [
       words(60, 40, 840, 50, 'Project timeline', 32, { bold: true }),
-      { geo: 'rect', x: 60, y: 287, w: 840, h: 6, fill: GREY, line: null, name: 'Time line' },
+      { geo: 'rect', x: 60, y: 287, w: 840, h: 6, fill: GREY, line: null, name: 'Timeline' },
       ...[0, 1, 2, 3, 4].flatMap((i): Box[] => {
         const cx = 120 + i * 180;
         const up = i % 2 === 0;

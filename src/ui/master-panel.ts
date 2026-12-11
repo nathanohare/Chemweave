@@ -27,6 +27,8 @@ const CORNERS: [Corner, string][] = [['top-left', 'Top left'], ['top-right', 'To
 /** The kinds of box a value is typed into (the others show their value at once, however they were changed). */
 const TYPED = new Set(['text', 'number', 'search', 'url', 'email', 'tel', 'password']);
 const pct = (v: number) => String(Math.round(v * 1000) / 10);
+/** Is `n` a number within the box's own min and max? */
+const inBox = (i: HTMLInputElement, n: number) => Number.isFinite(n) && n >= Number(i.min || -Infinity) && n <= Number(i.max || Infinity);
 
 export class MasterPanel {
   /** What the panel shows now (its controls are made again only when this changes). */
@@ -108,7 +110,14 @@ export class MasterPanel {
     i.type = type;
     i.className = cls;
     for (const [k, v] of Object.entries(attrs)) i.setAttribute(k, v);
-    i.addEventListener('change', () => onChange(i.value));
+    // (then every box shows what is set: a value that couldn't be taken, as 0 for Size, isn't kept in the
+    // box; one taken as typed stays as typed, 19.25 not shown rounded to 19.3)
+    i.addEventListener('change', () => {
+      const typed = i.value;
+      onChange(typed);
+      for (const f of this.fills) f();
+      if (i.value !== typed && typed.trim() && Math.abs(Number(i.value) - Number(typed)) <= 0.05 + 1e-9) i.value = typed;
+    });
     return i;
   }
 
@@ -179,7 +188,7 @@ export class MasterPanel {
     this.fills.push(() => { font.value = String(text('font') ?? ''); });
     looks(font, () => !ownText('font'));
     this.row('Font', [font], isLayout ? { own: () => ownText('font'), run: () => setRuns('Font', 'font', undefined) } : undefined);
-    const size = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (n > 0) setRuns('Font Size', 'size', n); }, { min: '4', max: '400', step: '1', 'aria-label': 'Size' });
+    const size = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (inBox(size, n)) setRuns('Font Size', 'size', n); }, { min: '4', max: '400', step: '1', 'aria-label': 'Size' });
     this.fills.push(() => { size.value = String(+(Number(text('size') ?? 18)).toFixed(1)); });
     looks(size, () => !ownText('size'));
     this.row('Size', [size, this.unit('pt')], isLayout ? { own: () => ownText('size'), run: () => setRuns('Font Size', 'size', undefined) } : undefined);
@@ -228,14 +237,15 @@ export class MasterPanel {
         const fields = frameFields({ ph: c.ph!, ...f, justify: c.justify }, { title: base() ?? {}, subtitle: base() ?? {}, body: base() ?? {} });
         edit('Move Placeholder', () => ({ x: fields.x, y: fields.y, wrap: fields.wrap, boxH: fields.boxH }));
       };
-      const num = (label: string, get: () => number, set: (v: number) => void) => {
-        const i = this.input('number', 'mp-num mp-pct', (v) => { const n = parseFloat(v); if (Number.isFinite(n)) set(n / 100); }, { step: '0.5', 'aria-label': label });
+      // (a width or height must be within its box's limits, 0.5% to 1000% of the slide; a box can start off the slide, so X and Y can be anything)
+      const num = (label: string, get: () => number, set: (v: number) => void, size = false) => {
+        const i = this.input('number', 'mp-num mp-pct', (v) => { const n = parseFloat(v); if (Number.isFinite(n) && (!size || (n >= 0.5 && n <= 1000))) set(n / 100); else i.value = pct(get()); }, { step: '0.5', 'aria-label': label, ...(size ? { min: '0.5', max: '1000' } : {}) });
         this.fills.push(() => { if (first()) i.value = pct(get()); });
         return i;
       };
       const tag = (t: string) => this.unit(t);
       this.row('Position', [tag('X'), num('Left, % of the slide width', () => rect().x1 / sw, (v) => place({ x: v * sw })), tag('Y'), num('Top, % of the slide height', () => rect().y1 / sh, (v) => place({ y: v * sh })), this.unit('%')]);
-      this.row('Size', [tag('W'), num('Width, % of the slide width', () => (rect().x2 - rect().x1) / sw, (v) => place({ w: v * sw })), tag('H'), num('Height, % of the slide height', () => (rect().y2 - rect().y1) / sh, (v) => place({ h: v * sh })), this.unit('%')]);
+      this.row('Size', [tag('W'), num('Width, % of the slide width', () => (rect().x2 - rect().x1) / sw, (v) => place({ w: v * sw }), true), tag('H'), num('Height, % of the slide height', () => (rect().y2 - rect().y1) / sh, (v) => place({ h: v * sh }), true), this.unit('%')]);
     }
 
     if (isLayout) {
@@ -280,7 +290,7 @@ export class MasterPanel {
       this.fills.push(() => { s.textContent = summary(ph); });
       this.row(PH_NAME[ph], [s]);
     }
-    const sub = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (n > 0) set({ subtitleSize: n }); }, { min: '4', max: '200', 'aria-label': 'Subtitle size' });
+    const sub = this.input('number', 'mp-num', (v) => { const n = parseFloat(v); if (inBox(sub, n)) set({ subtitleSize: n }); }, { min: '4', max: '200', 'aria-label': 'Subtitle size' });
     this.fills.push(() => { sub.value = String(m().subtitleSize); });
     this.row('Subtitle', [sub, this.unit('pt')]);
 

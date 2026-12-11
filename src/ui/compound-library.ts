@@ -142,6 +142,17 @@ export function compoundSdf(c: LibCompound): string {
 }
 
 /**
+ * A compound's number and name from an SD record: its ID and Name items, else its title line (a
+ * short one as the number, a long one as the name). A title that is the record's Name, as
+ * compoundSdf writes for a compound with no number, is its name, not a number too.
+ */
+export function sdLabelAndName(title: string, item: (...keys: string[]) => string): { label: string; name: string } {
+  const named = item('name', 'iupac name', 'common name');
+  const label = item('id', 'compound', 'compound id', 'number', 'no') || (title.length <= 12 && title.trim().toLowerCase() !== named.toLowerCase() ? title : '');
+  return { label, name: named || (title.length > 12 ? title : '') };
+}
+
+/**
  * What the molfiles of these compounds hold differently from their kept drawings, in sentences (molNoteSentences): the
  * molfile kept with a compound was written for files when it was added, which writes quadruple bonds single and leaves
  * ionic and partial bonds out, so an SD file of them says so, as Export Molfile does. Labels and V3000 aren't said:
@@ -526,8 +537,7 @@ export class CompoundLibraryWindow {
     recs.forEach((r, i) => {
       const s = made[i];
       if (!s) return;
-      const label = item(r, 'id', 'compound', 'compound id', 'number', 'no') || (r.title.length <= 12 ? r.title : '');
-      const name = item(r, 'name', 'iupac name', 'common name') || (r.title.length > 12 ? r.title : '');
+      const { label, name } = sdLabelAndName(r.title, (...keys) => item(r, ...keys));
       list.push({ ...s, label: label || undefined, name: name || undefined });
       // (the same compound in two records: what each gives is kept, not only the last record's)
       const here = { cas: item(r, 'cas', 'cas number', 'cas no'), notes: item(r, 'notes', 'comment', 'comments'), synonyms: item(r, 'synonyms').split('\n').map((x) => x.trim()).filter(Boolean), tags: parseTags(item(r, 'tags')) };

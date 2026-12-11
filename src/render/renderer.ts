@@ -435,8 +435,18 @@ export class Renderer {
     if (layer) { tag = this.layerTags.get(layer) ?? 0; if (!tag) this.layerTags.set(layer, (tag = ++this.layerCount)); }
     const k = tag + '|' + key;
     if (rec.groups.get(k)?.group === g) return;
+    // (a drawing put in order makes new layers at each edit, so the same highlight comes back under a
+    // new tag: a record it covers, same look on only atoms it has too, goes, or the records grow with
+    // every edit. One with an atom it lacks stays, as tiles painted from it may still show that atom;
+    // an edit that takes the atom out of it reaches it and drops it: see wholeFxRects)
+    const ids = new Set(groupIds(g));
+    let dropped = false;
+    for (const [ok, o] of rec.groups) {
+      if (ok !== k && o.key === key && groupIds(o.group).every((id) => ids.has(id))) { rec.groups.delete(ok); dropped = true; }
+    }
     rec.groups.set(k, { key, group: g });
-    for (const id of groupIds(g)) rec.ids.add(id);
+    if (dropped) rec.ids = new Set([...rec.groups.values()].flatMap((o) => groupIds(o.group)));
+    else for (const id of ids) rec.ids.add(id);
   }
   private layerCount = 0;
 

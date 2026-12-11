@@ -144,6 +144,8 @@ export interface CrystalSpec {
   noSymmetry?: string;
   /** How many of the symmetry operations the CIF listed could not be read (and were left out). */
   unreadOps?: number;
+  /** Sites shared by two or more elements, each drawn as its element with the largest share. */
+  sharedSites?: { label: string; shares: { element: string; occupancy: number }[] }[];
 }
 
 /**
@@ -151,12 +153,17 @@ export interface CrystalSpec {
  * for a whole one: an asymmetric unit with more atoms than can be shown has only its first MAX_ATOMS
  * drawn; otherwise growing stopped there, in a polymer or network.
  */
-export function crystalPartialNote(c: Pick<CrystalSpec, 'partial' | 'unitAtoms' | 'noSymmetry' | 'unreadOps'>): string | null {
+export function crystalPartialNote(c: Pick<CrystalSpec, 'partial' | 'unitAtoms' | 'noSymmetry' | 'unreadOps' | 'sharedSites'>): string | null {
   const cut = !c.partial ? null : c.unitAtoms ? `The asymmetric unit has ${c.unitAtoms} atoms; only the first ${MAX_ATOMS} are shown.` : `Stopped growing at ${MAX_ATOMS} atoms: a polymer or network.`;
   // (a CIF with no symmetry operations for its space group: its symmetry-related molecules are missing, not only cut short)
   const sym = c.noSymmetry ? `The file lists no symmetry operations for its space group (${c.noSymmetry}), so only the asymmetric unit is shown.` : null;
   const unread = c.unreadOps ? `${c.unreadOps === 1 ? 'One of the symmetry operations the file lists' : `${c.unreadOps} of the symmetry operations the file lists`} could not be read and ${c.unreadOps === 1 ? 'was' : 'were'} left out.` : null;
-  return [cut, sym, unread].filter(Boolean).join(' ') || null;
+  // (a site shared by two or more elements is drawn as one atom: which, and each element's share; review of PR #1074)
+  const sites = c.sharedSites ?? [];
+  const share = (x: { element: string; occupancy: number }) => `${x.element} ${Number(x.occupancy.toFixed(3))}`;
+  const listed = sites.slice(0, 3).map((x) => `${x.label} (${x.shares.map(share).join(', ')})`).join('; ') + (sites.length > 3 ? `; and ${sites.length - 3} more` : '');
+  const mixed = sites.length ? `${sites.length === 1 ? 'One site is' : `${sites.length} sites are`} shared by two or more elements, each drawn as the element with the largest share: ${listed}.` : null;
+  return [cut, sym, unread, mixed].filter(Boolean).join(' ') || null;
 }
 
 export const defaultView = (): XView => ({

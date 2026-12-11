@@ -504,6 +504,8 @@ html.touch-ui :is(.info-icon, .info-i)::after { content: ''; position: absolute;
 .info-icon:hover, .info-icon:focus-visible, .info-icon[aria-expanded='true'] { color: var(--accent); outline: none; }
 /* help text lives in an "i" beside its header or label (src/ui/info-tip.ts) */
 .has-info > .info-icon { display: inline-flex; margin-left: 4px; vertical-align: 0.1em; }
+/* (an "i" with nothing to say is hidden: its own display would otherwise keep it showing) */
+:is(.info-icon, .info-i)[hidden], .has-info > .info-icon[hidden] { display: none; }
 :is(h2, h3).has-info > .info-icon { vertical-align: 0.15em; }
 .info-pop { position: fixed; z-index: 2147483000; max-width: 320px; margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--panel); color: var(--text); font: var(--fs-sm)/1.4 var(--ui-font); font-style: normal; font-weight: normal; text-align: left; white-space: normal; box-shadow: var(--sh-float, 0 4px 14px rgb(0 0 0 / 0.18)); pointer-events: auto; }
 .tb-head > .tb-title { flex: 0 1 auto; }
@@ -973,6 +975,8 @@ body.sheet-mode .canvas-only, body.doc-mode:not(.split-live) .canvas-only, body.
 #flash.show { opacity: 1; transform: translate(-50%, 0); }
 #flash.has-action.show { pointer-events: auto; }
 #flash button { margin-left: 10px; font: inherit; font-weight: 600; color: var(--panel); background: transparent; border: 1px solid currentColor; border-radius: var(--r-control); padding: 1px 8px; cursor: pointer; }
+/* a message said inside the modal window on top, where #flash, under its backdrop, can't be seen (window-drop.ts, sayInTopWindow) */
+.window-note { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); background: var(--text); color: var(--panel); padding: 6px 12px; border-radius: var(--r-panel); max-width: 90%; pointer-events: none; z-index: 1; }
 
 dialog {
   border: 1px solid var(--line);
@@ -3193,6 +3197,7 @@ dialog.cf-manage button:disabled:hover { filter: none; }
   border-radius: var(--r-tab);
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
 }
+.update-box[hidden] { display: none; }
 .update-box p { margin: 0; white-space: pre-line; }
 .update-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
 .whats-new-list { display: grid; gap: 6px; max-height: 40vh; overflow-y: auto; }
@@ -4193,6 +4198,8 @@ dialog.import-pick .ask-buttons .grow { flex: 1; }
 
 /* View > Focus View: the page gets the whole window */
 body.focus-view .ribbon, body.focus-view .dock, body.focus-view > aside, body.focus-view .toolbox.floating { display: none !important; }
+/* Slide Sorter fills the canvas area: the floating Drawing Tools would cover its slides with nothing to draw on */
+body.sorter-view .toolbox[data-id='main'].floating { display: none !important; }
 
 /* Mode colours "Buttons and highlights" (the default, src/ui/mode-colours.ts): every mode marks itself the same
    way. The ribbon's tabs sit on the panel colour with an accent line under the chosen one, and the open file's

@@ -42,6 +42,7 @@ import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { DocFind } from './doc-find';
+import { findAll, withoutDeleted } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -50,7 +51,7 @@ import { DocComments } from './doc-comments';
 import { Ruler, docRulerPrefs, rulerGeometryOf, type RulerGeometry } from './ruler';
 import { StylesPane } from './styles-pane';
 import { TOF_NAMES, tocEntries, tofEntries } from '../document/toc';
-import { changeName, changesIn, countChanges, decide, decideEverywhere, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
+import { changeName, changesIn, countChanges, decide, decideEverywhere, goneInView, proofedPlace, shownOnly, proofedRuns, reviewAuthor, reviewers, setTrackFormatting, trackingFormatting, type MarkupView, type ReviewView } from '../document/revisions';
 import { PROTECT_REFUSED } from '../document/protect';
 import { combineDocuments, compareDocuments } from '../document/compare';
 import { ask } from './ask';
@@ -157,7 +158,7 @@ export interface DocModeHost {
   /** Something other than a drawing was copied (so a paste elsewhere doesn't fall back on an old drawing). */
   copiedOther?(): void;
   /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves, turned and flipped as shown. */
-  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }): Promise<string>;
+  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }, /** Told the size in pixels of the PNG put on the clipboard. */ sized?: (px: { w: number; h: number }) => void): Promise<string>;
   /** The number of the last drawing put on the clipboard (see DocPaste.own). */
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
@@ -380,6 +381,21 @@ export class DocumentMode {
   private checked: { t: DocText; spell: [number, number][]; issues: Issue[] } | null = null;
   private menu: HTMLDivElement | null = null;
   private finder: DocFind;
+  /** The words the Navigation Pane is searching for, shown found on the pages (as Word does) while Find and Replace isn't: in the document it searched. */
+  private navFound: { f: DocFile; q: string } | null = null;
+  private navHits: { t: unknown; q: string; hits: [number, number][] } | null = null;
+
+  /** What the pages show found: Find and Replace's finds, or else the Navigation Pane's (worked out again only when the text changes). */
+  private foundNow(f: DocFile): [number, number][] {
+    if (this.finder.open) return this.finder.hits;
+    if (this.navFound?.f !== f) return [];
+    const q = this.navFound.q;
+    const k = this.navHits;
+    if (k && k.t === f.t && k.q === q) return k.hits;
+    const hits = withoutDeleted(f.t.runs, findAll(f.ed.text, q));
+    this.navHits = { t: f.t, q, hits };
+    return hits;
+  }
   /** The last copy made here: pasting the same text back brings its figures and fields too (and the references its citations cite). */
   private clip: (OwnCopy & { text: string }) | null = null;
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
@@ -440,6 +456,7 @@ export class DocumentMode {
     });
     this.figureOffer = new FigureOffer($('#doc-pane'), {
       view: () => this.view,
+      views: () => this.views,
       apply: (t, kind) => { this.file?.ed.update(t, kind); this.focus(); },
       redraw: () => this.redraw(),
       flash: (msg) => this.host.flash(msg),
@@ -510,7 +527,7 @@ export class DocumentMode {
       },
       level: (para, op) => this.navLevel(para, op),
       deleteBlock: (para) => this.navDelete(para),
-      showFound: () => this.redraw(),
+      showFound: (q) => { this.navFound = q && this.file ? { f: this.file, q } : null; this.redraw(); },
       resized: () => { for (const v of this.views) v.resize(); this.redraw(); },
       focus: () => this.focus(),
     });
@@ -1410,7 +1427,7 @@ export class DocumentMode {
       const picked = this.pickedObject();
       return {
         selection: null, caret: showCaret ? ed.caret() : null, squiggles: [], picked, framed: null,
-        found: this.finder.open ? this.finder.hits : [],
+        found: this.foundNow(f),
         editing: { id: f.box.id, cell: !!f.box.cell, selection: ed.collapsed || ed.composing || picked !== null || this.rangeNow() ? [] : selectionRects(lay, ed.start, ed.end) },
         cells: this.rangeNow() ? this.cellRange : null,
       };
@@ -1431,7 +1448,7 @@ export class DocumentMode {
       caret: c,
       squiggles,
       picked,
-      found: this.finder.open ? this.finder.hits : [],
+      found: this.foundNow(f),
       framed,
       comments: this.comments.shading(),
       ...(this.similar ? { also: this.similar.ranges } : {}),
@@ -2243,8 +2260,9 @@ export class DocumentMode {
       // a figure on its own goes as a drawing, for ChemDraw and Word
       const o = f.t.objects[picked];
       if (o.kind === 'drawing') {
-        // (nothing drawn in it, so nothing is copied: and then nothing is cut, the figure with its frame and picture kept)
-        if (cut && emptyContents(o.contents)) { this.host.flash('There is nothing to copy.'); return; }
+        // (nothing drawn in it, so nothing is copied: and then nothing is cut, the figure with its frame and picture kept;
+        // a copy leaves what was copied before, so Paste still gives that, not this blank figure)
+        if (emptyContents(o.contents)) { this.host.flash('There is nothing to copy.'); return; }
         // kept here as the figure itself too: pasted back, it comes with its frame, picture and look
         const sel = ed.selected();
         const objects: Record<number, DocObject> = {};
@@ -2328,7 +2346,9 @@ export class DocumentMode {
       const px = shownPx && turn ? turnedPixels(shownPx.w, (shownPx.w * lone.h) / Math.max(1e-9, lone.w), turn.rot) : shownPx;
       // (with its Picture Format settings worked in, a shape cut too: what the shape hides is not copied)
       const copyPicture = this.host.copyPicture;
-      void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h })).then((m) => { this.clipPicture = px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
+      // (known again by the size of the PNG actually made, which is smaller past 16 megapixels and rounded)
+      let made: { w: number; h: number } | null = null;
+      void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => { this.clipPicture = made ?? px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
   }
@@ -2486,6 +2506,8 @@ export class DocumentMode {
     // Settings ▸ Preferences: crop marks and the white space between pages
     v.cropMarks = docPagePrefs.cropMarks;
     v.hideSpace = !docPagePrefs.whiteSpace;
+    // (the Convert to Figures preview, when it shows, in a pane split off too)
+    v.proposals = this.views[0]?.proposals ?? null;
     this.views.push(v);
   }
 
@@ -3000,7 +3022,8 @@ export class DocumentMode {
       const d = this.dragging;
       this.dragging = null;
       try { s.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
-      if (d?.kind === 'move' && d.moved) this.reanchor(d.id);
+      // (a group's other members too, to the same paragraph as the one dragged, so the group moves with the text as one)
+      if (d?.kind === 'move' && d.moved) this.reanchor(d.id, d.others.map(([x]) => x));
       if (d?.kind === 'offer') this.figureOffer.up();
       if (d?.kind === 'figure') { this.view.sketch = null; if (d.geo) this.placeShape(d.geo, rectOf(d.from, d.to)); else this.insertFigure(rectOf(d.from, d.to)); }
       if (d?.kind === 'inline') this.dropInline(d.id, d.to);
@@ -3879,8 +3902,9 @@ export class DocumentMode {
     if (got.crop) {
       const c = got.crop;
       if (c.l || c.t || c.r || c.b) next.crop = c; else delete next.crop;
-      if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
     }
+    // (proportions chosen change its height even when the crop stays as it was)
+    if (got.aspect) next.h = Math.round((cur.w / got.aspect) * 100) / 100;
     f.ed.update({ ...f.t, objects: { ...f.t.objects, [id]: next } } as DocText, 'Picture Format');
     this.focus();
   }
@@ -3980,35 +4004,47 @@ export class DocumentMode {
    * After a floating figure is dragged: it belongs to the paragraph it was dropped beside
    * (its character moves to the start of that paragraph), so it moves with that text from now on.
    */
-  private reanchor(id: number): void {
+  private reanchor(id: number, others: number[] = []): void {
     const f = this.file!;
-    const o = f.t.objects[id];
-    const fl = floatOf(o);
-    if (!fl || (fl.yFrom && fl.yFrom !== 'para')) return;
     const lay = f.layout();
-    const placed = lay.objects.find((x) => x.id === id);
-    const at = objectOffsets(f.t.runs).get(id);
-    if (!placed || at === undefined) return;
+    const offsets = objectOffsets(f.t.runs);
     const text = f.ed.text;
-    const from = paraAt(text, at);
-    const [, et] = lookExtentOf(o!);
-    const topY = placed.y - et;
-    // the paragraph whose top is the last one above the figure's top on its page
-    let to = from;
+    // each figure anchored to a paragraph, with where its anchor and its top are now
+    const members = [...others, id].flatMap((x) => {
+      const o = f.t.objects[x];
+      const fl = floatOf(o);
+      const placed = lay.objects.find((p) => p.id === x);
+      const at = offsets.get(x);
+      if (!fl || (fl.yFrom && fl.yFrom !== 'para') || !placed || at === undefined) return [];
+      return [{ x, o: o!, fl, at, from: paraAt(text, at), topY: placed.y - lookExtentOf(o!)[1], page: placed.page }];
+    });
+    const lead = members.find((m) => m.x === id);
+    if (!lead) return;
+    // the paragraph whose top is the last one above the dragged figure's top on its page
+    let to = lead.from;
     let best = -Infinity;
-    lay.paraTops.forEach((pt, i) => { if (pt.page === placed.page && pt.y <= topY + 0.5 && pt.y > best) { best = pt.y; to = i; } });
+    lay.paraTops.forEach((pt, i) => { if (pt.page === lead.page && pt.y <= lead.topY + 0.5 && pt.y > best) { best = pt.y; to = i; } });
     if (best === -Infinity) {
       // above every paragraph's top on its page: the first paragraph on the page
-      const first = lay.paraTops.findIndex((pt) => pt.page === placed.page);
+      const first = lay.paraTops.findIndex((pt) => pt.page === lead.page);
       if (first >= 0) to = first;
     }
-    if (to === from) return;
-    const run = rt.sliceRuns(f.t.runs, at, at + 1);
-    let runs = rt.replaceRange(f.t.runs, at, at + 1, []);
-    const target = paraRange(rt.plainText(runs), to > from ? to : to).start;
-    runs = rt.replaceRange(runs, target, target, run);
-    const y = topY - lay.paraTops[to].y;
-    f.ed.update({ ...f.t, runs, objects: { ...f.t.objects, [id]: { ...o, float: { ...fl, y } } as DocObject } } as DocText, null, target, target + 1);
+    // (the group's other members to that paragraph too, in the same step, so the group never comes apart)
+    if (members.every((m) => m.from === to)) return;
+    let runs = f.t.runs;
+    const moving = [...members].sort((a, b) => b.at - a.at).map((m) => {
+      const run = rt.sliceRuns(runs, m.at, m.at + 1);
+      runs = rt.replaceRange(runs, m.at, m.at + 1, []);
+      return { m, run };
+    });
+    const target = paraRange(rt.plainText(runs), to).start;
+    const objects = { ...f.t.objects };
+    // (the dragged figure put in last, first in the paragraph, so it stays selected)
+    for (const { m, run } of [...moving.filter((v) => v.m !== lead), ...moving.filter((v) => v.m === lead)]) {
+      runs = rt.replaceRange(runs, target, target, run);
+      objects[m.x] = { ...m.o, float: { ...m.fl, y: m.topY - lay.paraTops[to].y } } as DocObject;
+    }
+    f.ed.update({ ...f.t, runs, objects } as DocText, null, target, target + 1);
   }
 
   /** Insert > Shapes: a shape from the library, as a drawing in the text at the caret (double-click to change it). */
@@ -6706,7 +6742,7 @@ export class DocumentMode {
    * The status bar's word count, and the text it counted: counted again only when the text has
    * changed, and then once the typing stops (in a long document a count takes a while).
    */
-  private words: { f: DocFile; text: string; n: number } | null = null;
+  private words: { f: DocFile; t: DocText; view: ReviewView; text: string; n: number } | null = null;
   private wordTimer = 0;
 
   /** The status bar: the page the caret is on, and the words. */
@@ -6714,23 +6750,32 @@ export class DocumentMode {
     const f = this.file;
     const status = document.querySelector<HTMLElement>('#doc-status');
     if (!f || !status) return;
-    const text = f.ed.text;
+    // the text as the markup view shows it (deleted text left out in Simple Markup and No Markup, as Word Count does)
+    const shown = (): string => f.t.runs.map((r) => (goneInView(r, f.review) ? '' : r.text)).join('');
     const count = (t: string) => t.split(/[\s￼]+/).filter((w) => /\p{L}|\p{N}/u.test(w)).length;
-    if (this.words?.f !== f) this.words = { f, text, n: count(text) };
-    else if (this.words.text !== text) {
-      clearTimeout(this.wordTimer);
-      this.wordTimer = window.setTimeout(() => {
-        // the page can be gone by now (a test's window closed before the count came due)
-        if (this.file !== f || typeof document === 'undefined') return;
-        const now = f.ed.text;
-        if (this.words?.text !== now) this.words = { f, text: now, n: count(now) };
-        this.updateStatus();
-      }, 300);
+    const w = this.words;
+    if (w?.f !== f) { const text = shown(); this.words = { f, t: f.t, view: f.review, text, n: count(text) }; }
+    else if (w.t !== f.t || w.view !== f.review) {
+      const text = shown();
+      if (w.text === text) Object.assign(w, { t: f.t, view: f.review });
+      else {
+        clearTimeout(this.wordTimer);
+        this.wordTimer = window.setTimeout(() => {
+          // the page can be gone by now (a test's window closed before the count came due)
+          if (this.file !== f || typeof document === 'undefined') return;
+          const now = shown();
+          this.words = { f, t: f.t, view: f.review, text: now, n: this.words?.text === now ? this.words.n : count(now) };
+          this.updateStatus();
+        }, 300);
+      }
     }
     const lay = f.layout();
     const c = f.ed.caret();
-    const page = lay.pages.findIndex((p) => c.line >= p.first && c.line < p.end);
-    const words = this.words.n;
+    // (typing in a header or footer, a note, a text box or a table cell: the page it is on, not the body's caret's)
+    const b = f.box;
+    const boxPage = !b ? undefined : b.hf ? b.hf.page : b.cell ? lay.tables.get(b.id)?.rows[b.cell.r]?.page : lay.notes.get(b.id)?.page ?? lay.objects.find((o) => o.id === b.id)?.page;
+    const page = boxPage ?? lay.pages.findIndex((p) => c.line >= p.first && c.line < p.end);
+    const words = this.words!.n;
     const wordCount = `${words.toLocaleString()} word${words === 1 ? '' : 's'}`;
     // the views without pages have no page numbers to show
     const where = lay.pages.some((p) => p.section > 0) ? `  ·  Section ${(lay.pages[page]?.section ?? 0) + 1}` : '';

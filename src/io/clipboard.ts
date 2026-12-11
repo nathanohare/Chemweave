@@ -299,6 +299,32 @@ let lastCopy: string | null = null;
  */
 let writeRefused = false;
 if (typeof window !== 'undefined') for (const ev of ['blur', 'copy', 'cut']) window.addEventListener(ev, () => { writeRefused = false; }, true);
+/**
+ * After a refused copy, anything the page then writes to the clipboard itself (text a command
+ * copies, as Copy SMILES or a report's Copy, without forgetting the drawing first) is what Paste
+ * gives: each write the browser takes from then on ends the refusal. Set up at the first refusal.
+ */
+let watchedClipboard: object | null = null;
+/** copyDrawing is writing the drawing itself (not a later write by another command). */
+let ownWriting = 0;
+function watchLaterWrites(): void {
+  if (typeof navigator === 'undefined') return;
+  const c = navigator.clipboard as unknown as Record<string, unknown> | undefined;
+  if (!c || c === watchedClipboard) return;
+  watchedClipboard = c;
+  for (const k of ['write', 'writeText']) {
+    const f = c[k];
+    if (typeof f !== 'function') continue;
+    // (the drawing's own text, its SMILES or table, is not taken for it either: the clipboard holds another command's now)
+    const later = (...a: unknown[]): Promise<unknown> => {
+      const own = ownWriting > 0;
+      // (called at once, as the browser wants it while the key press still counts; a throw or a plain value is taken as a promise's)
+      return new Promise<unknown>((ok) => ok((f as (...b: unknown[]) => unknown).apply(c, a)))
+        .then((r) => { if (!own) { writeRefused = false; lastText = null; lastTableText = null; } return r; });
+    };
+    try { Object.defineProperty(c, k, { configurable: true, writable: true, value: later }); } catch { /* left as it is */ }
+  }
+}
 /** The drawing to paste in place of the clipboard's older content, after a refused copy. */
 const refusedCopy = (): Pasted | null => (writeRefused && lastCopy ? { kind: 'drawing', doc: ownDrawing(lastCopy) } : null);
 /**
@@ -691,6 +717,7 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   rememberCopiedPicture(canvas);
   // (on white, as the desktop app's bitmap is: ChemDraw shows a PNG's see-through parts as black)
   const png = canvasPng(canvas, '#ffffff');
+  ownWriting++;
   try {
     const formats: Record<string, Blob | Promise<Blob>> = { 'image/png': png };
     if (table) {
@@ -717,9 +744,10 @@ export async function copyDrawing(doc: Doc, sel: Selection | null, taken: (onCli
   } catch {
     // (the clipboard still holds what it had before: Paste here gives this drawing, not that)
     writeRefused = true;
+    watchLaterWrites();
     taken(false);
     return `${what} for pasting here. This browser would not take the picture.`;
-  }
+  } finally { ownWriting--; }
   writeRefused = false;
   taken(true);
   return table ? `${what} as a table and a picture.` : `${what}. Paste here for the drawing, or elsewhere for a picture.`;
@@ -831,7 +859,8 @@ export function forgetCopy(): void {
  */
 export async function copyImage(src: string, crop?: { l: number; t: number; r: number; b: number },
   /** How the picture is turned and flipped where it is shown (a Document's Arrange > Rotate): the copy is as it is seen. */ turn?: { rot: number; flipH: boolean; flipV: boolean } | null,
-  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number }): Promise<string> {
+  /** The size it is shown at (points): a picture shown stretched is turned as it is seen. */ shown?: { w: number; h: number },
+  /** Told the size in pixels of the picture put on the clipboard (made smaller past 16 megapixels, and rounded), to know it again when it is pasted back. */ sized?: (px: { w: number; h: number }) => void): Promise<string> {
   forgetCopy();
   const canvas = new Promise<HTMLCanvasElement>((resolve, reject) => {
     const img = new Image();
@@ -852,6 +881,7 @@ export async function copyImage(src: string, crop?: { l: number; t: number; r: n
       const box = s < 1 ? turnedPixels(Math.round(dw), Math.round(dh), turn?.rot ?? 0) : big;
       c.width = box.w;
       c.height = box.h;
+      sized?.({ w: c.width, h: c.height });
       const g = c.getContext('2d')!;
       g.setTransform(cs * (fh ? -1 : 1), sn * (fh ? -1 : 1), -sn * (fv ? -1 : 1), cs * (fv ? -1 : 1), c.width / 2, c.height / 2);
       g.drawImage(img, k.x, k.y, k.w, k.h, -dw / 2, -dh / 2, dw, dh);

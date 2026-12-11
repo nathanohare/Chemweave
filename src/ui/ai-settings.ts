@@ -1,4 +1,4 @@
-// Edit > Settings > AI Model: link (or unlink) an AI model of the person's own, with their own key.
+// Edit ▸ Settings ▸ AI and Online: link (or unlink) an AI model of the person's own, with their own key.
 
 import { isTauri } from '@tauri-apps/api/core';
 import { ask } from './ask';
