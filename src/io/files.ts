@@ -381,18 +381,26 @@ export function canSaveInPlace(ref: FileRef): boolean {
   return ref.kind !== 'none';
 }
 
+import { holdSaveQuestion } from './save-question';
+export { saveQuestionOpen, holdSaveQuestion } from './save-question';
+
 /** Before closing or replacing a drawing with unsaved changes: save them, throw them away, or stop. */
 export async function askSaveChanges(name: string): Promise<'save' | 'discard' | 'cancel'> {
-  if (desktop) {
-    const { message } = await import('@tauri-apps/plugin-dialog');
-    const r = await message(`Save changes to ${name} before closing it?`, {
-      title: 'Chemweave',
-      kind: 'warning',
-      buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
-    });
-    return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+  const release = holdSaveQuestion();
+  try {
+    if (desktop) {
+      const { message } = await import('@tauri-apps/plugin-dialog');
+      const r = await message(`Save changes to ${name} before closing it?`, {
+        title: 'Chemweave',
+        kind: 'warning',
+        buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
+      });
+      return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+    }
+    return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
+  } finally {
+    release();
   }
-  return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
 }
 
 /** Show an error in the system's style. */

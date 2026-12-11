@@ -9,7 +9,9 @@
 // gained one π bond, and only the new line is marked as forming. A whole bond is marked only when
 // the bond itself (its σ bond) goes or comes.
 
-import { Doc } from '../model';
+import { Doc, type Shape } from '../model';
+import { orbitalParts } from '../chem/orbitals';
+import { shapeBox } from '../objects';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
@@ -117,6 +119,7 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
     for (const b of doc.bonds.values()) if (atoms.has(b.a1) && atoms.has(b.a2)) out.addBond(b.a1, b.a2, b.order, b.display, structuredClone(b));
     for (const r of doc.arrows.values()) if (plan.arrows.includes(r.id) || (inside(r.tail.x, r.tail.y) && inside(r.head.x, r.head.y))) out.addArrow(structuredClone(r));
     for (const c of doc.captions.values()) if (!c.ph && !c.hidden && inside(c.x, c.y)) out.addCaption(structuredClone(c));
+    const take = new Set<number>();
     for (const s of doc.shapes.values()) {
       if (s.hidden) continue;
       const fill = s.kind === 'ring' && !!s.ring?.length && s.ring.every((a) => atoms.has(a));
@@ -128,8 +131,29 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       // its label, so without the sign it would show none.)
       const pinned = (p: NonNullable<typeof s.pin>) => (p.on === 'atom' ? atoms.has(p.ref[0]) : p.ref.length >= 2 && atoms.has(p.ref[0]) && atoms.has(p.ref[1]));
       const sign = s.kind === 'symbol' && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
-      if (fill || line || sign) out.addShape(structuredClone(s));
+      // chemistry brackets and orbitals (their lobes and spheres, drawn here or read from a file)
+      // on or among the structures, as the slide's picture of the scheme keeps them (coordinators
+      // #796, from #902); a bracket's other half and an orbital's other parts come too (below)
+      const chem = (s.kind === 'bracket' || !!s.orb || !!s.orbital) && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
+      if (fill || line || sign || chem) take.add(s.id);
     }
+    // (worked through until nothing more comes, as a ChemDraw orbital's lobes each meet the next)
+    const todo = [...take];
+    const add = (t: Shape) => { if (!t.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
+    while (todo.length) {
+      const s = doc.shapes.get(todo.pop()!)!;
+      if (s.kind === 'bracket' && s.bracketPair !== undefined) {
+        for (const t of doc.shapes.values()) if (t.kind === 'bracket' && t.bracketPair === s.bracketPair) add(t);
+      } else if (s.orb) {
+        // (only this orbital's parts: a group can hold several orbitals, one far from the scheme)
+        for (const t of orbitalParts(doc, s.id)) add(t);
+      } else if (s.orbital && s.grp !== undefined) {
+        // (a ChemDraw orbital's other parts: those in its group touching it, as an orbital's lobes
+        // meet at their atom, and not stuck to another atom)
+        for (const t of doc.shapes.values()) if (t.grp === s.grp && t.orbital && !t.orb && sameOrbital(s, t)) add(t);
+      }
+    }
+    for (const s of doc.shapes.values()) if (take.has(s.id)) out.addShape(structuredClone(s));
   });
   return out;
 }
@@ -207,4 +231,15 @@ export class SchemeClip {
   size(scale: number): { w: number; h: number } {
     return { w: Math.ceil((this.box.x2 - this.box.x1) * scale), h: Math.ceil((this.box.y2 - this.box.y1) * scale) };
   }
+}
+
+/**
+ * Two parts of a ChemDraw orbital in one group: touching (within a point, as turned), as an
+ * orbital's lobes meet at their atom, and not stuck to two different atoms.
+ */
+function sameOrbital(s: Shape, t: Shape): boolean {
+  const at = (x: Shape) => (x.pin?.on === 'atom' ? x.pin.ref[0] : undefined);
+  if (at(s) !== undefined && at(t) !== undefined && at(s) !== at(t)) return false;
+  const a = shapeBox(s), b = shapeBox(t);
+  return a.x1 - 1 <= b.x2 && b.x1 - 1 <= a.x2 && a.y1 - 1 <= b.y2 && b.y1 - 1 <= a.y2;
 }

@@ -282,6 +282,9 @@ describe('closing the window', () => {
     answers.push('discard', 'cancel');
     expect(await ws.closeAll()).toBe(false);
     expect(discarded).toEqual([]);
+    // (the window stays, so AutoSave goes on)
+    const q = await import('../src/io/files') as Record<string, unknown>;
+    expect((q.saveQuestionOpen as () => boolean)()).toBe(false);
   });
 
   it('Don\'t Save on every tab discards them once all are answered', async () => {
@@ -293,6 +296,12 @@ describe('closing the window', () => {
     answers.push('discard', 'discard');
     expect(await ws.closeAll()).toBe(true);
     expect(discarded).toEqual([a, b]);
+    // (AutoSave stays held while the window goes: a Don't Save is not undone by a save meanwhile)
+    const q = await import('../src/io/files') as Record<string, unknown>;
+    expect((q.saveQuestionOpen as () => boolean)()).toBe(true);
+    // (and goes on if the window doesn't close after all)
+    ws.cancelClose();
+    expect((q.saveQuestionOpen as () => boolean)()).toBe(false);
   });
 });
 
@@ -434,13 +443,13 @@ describe('high-severity app fixes (set app)', () => {
   });
 
   it('an SI compound\'s structure is kept as the molfile written for files, so its labels come back as labels', async () => {
-    const { keptMolfileDoc, molfileToKeep } = await import('../src/io/chem-formats');
+    const { keptMolfileDoc, molfileToKeep, drawingMolfileToKeep } = await import('../src/io/chem-formats');
     const { structureDoc, structureMolfile } = await import('../src/sheet/structure-doc');
     const { ACS_1996 } = await import('../src/style');
     const at = main.indexOf('molfileOf: (c) => {');
     expect(at).toBeGreaterThan(-1);
     const src = main.slice(at + 'molfileOf: '.length, main.indexOf('\n      },', at) + '\n      }'.length);
-    const molfileOf = run<(c: unknown) => { molblock: string | null; problem?: string }>(src, { structureMolfile, structureDoc, molfileToKeep, siStyleNow: () => ACS_1996 });
+    const molfileOf = run<(c: unknown) => { molblock: string | null; problem?: string }>(src, { structureMolfile, structureDoc, molfileToKeep, drawingMolfileToKeep, siStyleNow: () => ACS_1996 });
     // methyl acetate, CH3C(=O)OCH3 (IUPAC, Nomenclature of Organic Chemistry, 2013, P-65.6.3.2), its methoxy group drawn as the label OMe
     const L = 14.4, d = new Doc();
     d.edit('ester', () => {

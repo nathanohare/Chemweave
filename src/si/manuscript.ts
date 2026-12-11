@@ -11,7 +11,7 @@
 // manuscript's tables and sentences that differ from the SI's.
 
 import { bookmarksOf } from '../document/bookmarks';
-import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, type DocObject, type DocText, type SiFieldWhat } from '../document/document';
+import { COMPOUND, OBJECT_CHAR, fieldTexts, nextObjectId, usedObjects, type DocObject, type DocText, type SiFieldWhat } from '../document/document';
 import type { TableCell, TextRun } from '../model';
 import type { SiTarget } from './compile-doc';
 import { fieldKeys, printedName, valuesOf, type SiProject } from './project';
@@ -63,12 +63,21 @@ export interface SiUpdate {
   missing: number[];
 }
 
+/**
+ * The objects the document still uses, with their ids. A deleted table, note or field stays in the
+ * objects until the document is saved (pruneObjects): it is not checked, counted or renumbered.
+ */
+function liveObjects(t: DocText): [string, DocObject][] {
+  const used = usedObjects(t);
+  return Object.entries(t.objects).filter(([k]) => used.has(Number(k)));
+}
+
 /** Every SI label and page of the document (in the text, its tables and notes) as the SI now has it (compound IDs are the manuscript's own). */
 export function updateSiFields(t: DocText, view: SiView): SiUpdate {
   const objects = { ...t.objects };
   let changed = 0;
   const missing: number[] = [];
-  for (const [k, o] of Object.entries(t.objects)) {
+  for (const [k, o] of liveObjects(t)) {
     if (o.kind !== 'si' || o.what === 'id') continue;
     const text = siFieldText(o, view);
     if (text === null) { missing.push(Number(k)); continue; }
@@ -209,7 +218,7 @@ function mentionsIn(runs: readonly TextRun[], c: Ctx, scope: TypedScope = {}): M
 /** Every run list of the document that holds mentions: the text, each table cell, each note. */
 function allRuns(t: DocText): TextRun[][] {
   const out: TextRun[][] = [t.runs];
-  for (const o of Object.values(t.objects)) {
+  for (const [, o] of liveObjects(t)) {
     if (o.kind === 'table') for (const row of o.table.rows) for (const c of row) out.push(c.runs);
     if (o.kind === 'note') out.push(o.runs);
   }
@@ -475,13 +484,13 @@ export function checkAgainstSi(t: DocText, view: SiView): SiFinding[] {
     seenMissing.add('gone:' + o.key);
     out.push({ level: 'problem', key: o.key, id: o.text, what: 'field', manuscript: o.text, si: 'no longer in the SI', where: '', message: `${o.text} points at a compound that is no longer in the SI.` });
   };
-  for (const o of Object.values(t.objects)) if (o.kind === 'si') gone(o);
+  for (const [, o] of liveObjects(t)) if (o.kind === 'si') gone(o);
 
   // tables: a row with one SI compound and a yield, ee or dr column
   const paraOf = objectParas(t.runs);
   let tableNo = 0;
   let paraLines: string[] | null = null;
-  const tableIds = Object.entries(t.objects).filter(([, o]) => o.kind === 'table').map(([k]) => Number(k)).sort((a, b) => (paraOf.get(a) ?? 1e9) - (paraOf.get(b) ?? 1e9));
+  const tableIds = liveObjects(t).filter(([, o]) => o.kind === 'table').map(([k]) => Number(k)).sort((a, b) => (paraOf.get(a) ?? 1e9) - (paraOf.get(b) ?? 1e9));
   const inTables = new Set<string>();
   for (const tid of tableIds) {
     const o = t.objects[tid];

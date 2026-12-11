@@ -33,7 +33,7 @@ import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
-import { placeSpecies, readSpecies } from '../chem/species';
+import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { withoutDoctype } from './xml';
@@ -42,6 +42,7 @@ import { plainText } from '../richtext';
 import { arialWidth } from '../text-metrics';
 import { addChiralFlag, chiralPrefs, flagOwners, type ChiralFlag } from '../chem/chiral-flag';
 import { minOf, maxOf } from './min-max';
+import { atomCharge } from '../label-charge';
 
 // ---------------------------------------------------------------- the plain scene
 
@@ -1223,8 +1224,12 @@ export function readCmlFile(text: string): FScene | null {
   // (found from the namespaces the parsed file declares on its root or on a molecule, by a prefix or as the default
   // namespace, whichever quotes it writes them in: never from its text, where a comment could hold the words)
   const declares = (e: Element) => Array.from(e.attributes).some((x) => (x.name === 'xmlns' || x.name.startsWith('xmlns:')) && x.value.trim() === C4W_NS);
-  const c4w = declares(doc.documentElement) || below(doc, 'molecule').some(declares);
-  const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1.54, ...(c4w ? { yDown: true } : {}) };
+  // (decided for each molecule, from the nearest element declaring it, itself or one round it: a file
+  // holding plain CML molecules beside Chem4Word ones turns only the Chem4Word ones over)
+  // (a molecule's parts are read into it: one of them declaring it counts for the whole molecule)
+  const c4wAt = (e: Element): boolean => { for (let x: Element | null = e; x; x = x.parentElement) if (declares(x)) return true; return below(e, 'molecule').some(declares); };
+  const yDownOf = new Map<FMol, boolean>();
+  const scene: FScene = { mols: [], arrows: [], pluses: [], texts: [], unit: 1.54 };
   const inReaction = new Set<Element>();
   const byId = new Map<string, FAtom>();
   for (const r of below(doc, 'reaction')) {
@@ -1236,7 +1241,9 @@ export function readCmlFile(text: string): FScene | null {
             if (inReaction.has(m)) continue;
             for (const inner of below(m, 'molecule')) inReaction.add(inner);
             inReaction.add(m);
-            scene.mols.push({ ...cmlMolecule(m, false, byId), role });
+            const mol: FMol = { ...cmlMolecule(m, false, byId), role };
+            yDownOf.set(mol, c4wAt(m));
+            scene.mols.push(mol);
           }
         }
       }
@@ -1262,11 +1269,18 @@ export function readCmlFile(text: string): FScene | null {
       // count holds its parts' too, and each part carries its own, so only the rest, the molecule's own atoms, is added here)
       const own = (mol.leftOut ?? 0) - parts.reduce((t, p) => t + (p.leftOut ?? 0), 0);
       if (own > 0) scene.leftOut = (scene.leftOut ?? 0) + own;
+      kids(m, 'molecule').forEach((part, i) => yDownOf.set(parts[i], c4wAt(part)));
       scene.mols.push(...parts);
       continue;
     }
+    yDownOf.set(mol, c4wAt(m));
     scene.mols.push(mol);
   }
+  const drawn = scene.mols.filter((m) => m.atoms.length);
+  // every molecule Chem4Word's (or the file's root declares it): the whole scene is y downwards, its
+  // arrows and text too; only some: those are turned over here, into the file's usual y upwards
+  if (declares(doc.documentElement) || (drawn.length && drawn.every((m) => yDownOf.get(m)))) scene.yDown = true;
+  else for (const m of drawn) if (yDownOf.get(m)) for (const a of m.atoms) a.y = -a.y;
   return scene;
 }
 
@@ -1753,7 +1767,9 @@ export function engineMolfileOf(mol: string, style: DocStyle): string {
     // it is, which says it can't be read, rather than as the smaller structure that could be)
     const whole = readMolfile(mol, { keepSup: true });
     const d = whole && whole.bonds.length === declaredBonds(mol) ? keptMolfileDoc(mol, style) : null;
-    const m = d?.atoms.size ? toMolfile(d, d.atoms.keys(), '') : null;
+    // (with the drawn and/or stereo groups and the Rac or Rel flag, as every engine molfile for
+    // SMILES has them: a racemate is not one enantiomer to SI SMILES or the library's duplicates)
+    const m = d?.atoms.size ? toMolfile(d, d.atoms.keys(), '', { enhanced: true }) : null;
     if (m?.molblock && !m.unknownLabels.length) out = m.molblock;
   } catch { out = mol; }
   if (engineOfKept.size >= ENGINE_OF_KEPT_MOST) engineOfKept.delete(engineOfKept.keys().next().value!);
@@ -1796,6 +1812,53 @@ function declaredBonds(mol: string): number {
 export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['species'] = [], flagOwners?: MolfileOptions['flagOwners']): string {
   const v3000 = ids.length > 999 || doc.bonds.size > 999;
   return toMolfile(doc, ids, '', { species, v3000, files: true, ...(flagOwners ? { flagOwners } : {}) }).molblock;
+}
+
+/**
+ * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
+ * and the counterions typed as text beside them, so a counterion (BF4−) is kept with the cation and
+ * counted in the formula and analysis worked out from it. Only ions that balance the drawn
+ * structures' charge, nearest first, and none for a neutral drawing: other text that reads as
+ * chemistry (a compound number "IV", the compound's own name "EtOH", a solvent "CDCl3", a note
+ * such as "Na+" beside a neutral compound) is a note, not part of the compound.
+ */
+export function drawingMolfileToKeep(doc: Doc): string {
+  const ids = [...doc.atoms.keys()];
+  if (!ids.length) return molfileToKeep(doc, ids, []);
+  // (the charge as the kept molfile writes it, labels (NH3+, CO2-) and contracted groups and all: the
+  // ions taken balance what is written, not a count of our own that could differ from it)
+  const plain = molfileToKeep(doc, ids, []);
+  const left = (readMolfile(plain, { keepSup: true })?.atoms ?? []).reduce((q, a) => q + (a.charge || 0), 0);
+  if (!left) return plain;
+  // (nearest to a charged atom, not to the middle of the drawing: the ion typed beside the charged end of a
+  // large structure; any atom of a drawing whose charge is in a contracted group only)
+  const own = ids.map((id) => doc.atoms.get(id)!);
+  const signed = own.filter((a) => Math.sign(atomCharge(a)) === Math.sign(left) || (a.group && !a.charge));
+  const charged = signed.length ? signed : own;
+  const dist = (x: number, y: number) => minOf(charged.map((a) => Math.hypot(x - a.x, y - a.y)));
+  const near = allSpecies(doc)
+    .map((sp) => ({ sp, q: sp.graph.atoms.reduce((t, a) => t + a.charge, 0), d: dist(sp.x, sp.y) }))
+    .filter((x) => x.q && Math.sign(x.q) === -Math.sign(left) && Math.abs(x.q) <= Math.abs(left) && Number.isFinite(x.d))
+    .sort((a, b) => a.d - b.d);
+  const ions: ReturnType<typeof allSpecies> = [];
+  if (near.length <= 12) {
+    // (the set that balances the charge exactly with its farthest ion nearest, then least in all; none when no set
+    // does: a nearer Cl− beside Mg²⁺ with SO4²− typed further off is not taken alone to leave MgCl⁺)
+    let best = 0, bestMax = Infinity, bestSum = Infinity;
+    for (let mask = 1; mask < 1 << near.length; mask++) {
+      let q = left, far = 0, sum = 0;
+      for (let i = 0; i < near.length; i++) if (mask & (1 << i)) { q += near[i].q; far = Math.max(far, near[i].d); sum += near[i].d; }
+      if (!q && (far < bestMax || (far === bestMax && sum < bestSum))) { best = mask; bestMax = far; bestSum = sum; }
+    }
+    near.forEach((x, i) => { if (best & (1 << i)) ions.push(x.sp); });
+  } else {
+    // (many: nearest first, each that still fits, kept only if they balance it in the end)
+    let q = left;
+    const took: typeof ions = [];
+    for (const x of near) { if (Math.abs(q + x.q) < Math.abs(q)) { took.push(x.sp); q += x.q; } if (!q) break; }
+    if (!q) ions.push(...took);
+  }
+  return ions.length ? molfileToKeep(doc, ids, ions) : plain;
 }
 
 /** What sceneToDoc says about the file it drew. */
