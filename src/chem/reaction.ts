@@ -310,7 +310,9 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     // (a + sign next to another step's species, not to one of this step's, stays out too)
     const kept = [...out.reactants, ...out.products, ...more, ...after].map(find).filter((x): x is Item => !!x);
     const dropped = [...newIn, ...newOut].filter((ref) => !more.includes(ref) && !after.includes(ref)).map(find).filter((x): x is Item => !!x);
-    const near = (p: Item, xs: Item[]) => Math.min(...xs.map((x) => Math.hypot((x.box.x1 + x.box.x2 - p.box.x1 - p.box.x2) / 2, (x.box.y1 + x.box.y2 - p.box.y1 - p.box.y2) / 2)));
+    // (by the gap between their edges, so a wide species beside a narrow one isn't counted further off)
+    const gap = (p: Item, x: Item) => Math.hypot(Math.max(0, x.box.x1 - p.box.x2, p.box.x1 - x.box.x2), Math.max(0, x.box.y1 - p.box.y2, p.box.y1 - x.box.y2));
+    const near = (p: Item, xs: Item[]) => Math.min(...xs.map((x) => gap(p, x)));
     const ours = (ref: string) => { const p = find(ref); return !p || !dropped.length || near(p, kept) < near(p, dropped); };
     const plus = more.length || after.length ? added(now.plusses ?? []).filter(ours) : [];
     return {
@@ -341,6 +343,8 @@ function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, fi
     for (const a of arrows) {
       if (!isStepArrow(doc, a)) continue;
       const st = rolesOf(a, items, bond);
+      // (an arrow not yet a step, one with nothing at one end, claims nothing)
+      if (!isStep(st)) continue;
       per.by.set(a.id, [...st.reactants, ...st.products].map((ref) => find(ref) ?? ref));
     }
     speciesCache.set(items, per);

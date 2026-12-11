@@ -127,7 +127,11 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
     const reread = !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
     const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond, doc), species) : kept) : interpretArrow(r, items, bond);
-    if (isStep(roles)) steps.push({ arrow: r, roles });
+    if (isStep(roles)) {
+      steps.push({ arrow: r, roles });
+      // (text one step took is not another's too, so it isn't moved twice)
+      for (const ref of [...roles.above, ...roles.below]) species.add(ref);
+    }
   }
 
   // nodes: the starting materials of a step (with their + signs) are one node, its products another;
@@ -901,12 +905,14 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
       // (nor keep half heads or a retrosynthetic arrow's open (angle) head; a kind chosen by hand stays)
-      if (a.sweep && (r.equilibrium || r.shaftSpacing || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle))) {
+      const reset = !!a.sweep && (r.equilibrium || !!r.shaftSpacing || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle));
+      if (reset) {
         Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, headStyle: 'full', tailStyle: 'none', ...(r.headType === 'angle' ? { headType: 'solid' } : {}) });
       }
       // an arrow drawn backwards (its head at the tail end) keeps pointing the same way (its ends
       // swapped, so a head put at the head end above points the way the old one did)
-      if (r.headStyle === 'none' && r.tailStyle !== 'none') Object.assign(patch, { tail: a.head, head: a.tail, sweep: -a.sweep });
+      // (not one given a head at its head end just above: the planned ends run in reaction order)
+      if (!reset && r.headStyle === 'none' && r.tailStyle !== 'none') Object.assign(patch, { tail: a.head, head: a.tail, sweep: -a.sweep });
       doc.updateArrow(id, patch);
     }
     for (const id of plan.removed) doc.removeArrow(id);

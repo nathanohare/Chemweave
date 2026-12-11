@@ -13,7 +13,7 @@ import { elementSymbol } from '../src/chem/newman';
 import { orbitalParts, putOrbital, redrawOrbital } from '../src/chem/orbitals';
 import { Editor, withCompoundParts } from '../src/editor/editor';
 import { POINTS } from '../src/editor/arrange';
-import { newDiagram, putDiagram, refitDiagramStructures, refitDiagrams } from '../src/design/diagrams';
+import { heldLines, newDiagram, putDiagram, refitDiagramStructures, refitDiagrams } from '../src/design/diagrams';
 import { copiedIds, extractDrawing } from '../src/io/extract-drawing';
 import { insertDrawing, notCopied } from '../src/io/clipboard';
 import { makePin } from '../src/chem/pins';
@@ -503,6 +503,47 @@ describe('outside review of #796', () => {
     // (the next step reads B too)
     expect(interpretArrow(doc.arrows.get(two)!, items, L).reactants).toContain(ref);
     expect(rolesOf(doc.arrows.get(one)!, items, L, doc).products).toContain(ref);
+  });
+
+  it('Arrange Scheme to a cycle keeps a backward-drawn half-headed arrow pointing from reactant to product', () => {
+    const doc = new Doc();
+    const { arrow, firstAtom, nextAtom } = doc.edit('b', () => {
+      const ends: number[] = [];
+      for (let i = 0; i < 3; i++) { const a = doc.addAtom(i * 80 - 6, 0), b = doc.addAtom(i * 80 + 6, 0); doc.addBond(a.id, b.id); ends.push(a.id); }
+      // drawn backward: its head at the tail end, on the product (the second structure)
+      const arrow = doc.addArrow({ tail: { x: 68, y: 0 }, head: { x: 12, y: 0 }, headStyle: 'none', tailStyle: 'halfLeft', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 2 }).id;
+      return { arrow, firstAtom: ends[0], nextAtom: ends[1] };
+    });
+    const m = plainMeasure(doc);
+    const before = interpretArrow(doc.arrows.get(arrow)!, schemeItems(doc, m), doc.style.bondLength);
+    expect(before.reactants.length && before.products.length).toBeTruthy();
+    applyArrange(doc, m, planArrange(doc, m, { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() }, { kind: 'cycle' } as never)!);
+    const r = doc.arrows.get(arrow)!;
+    expect(r.sweep).not.toBe(0);
+    expect([r.headStyle, r.tailStyle]).toEqual(['full', 'none']);
+    // the head (at r.head) sits by the product, not the reactant
+    const at = (id: number) => doc.atoms.get(id)!;
+    const d = (p: { x: number; y: number }, id: number) => Math.hypot(p.x - at(id).x, p.y - at(id).y);
+    expect(d(r.head, nextAtom)).toBeLessThan(d(r.head, firstAtom));
+  });
+
+  it('a diagram item named with a huge range is read as holding no line', () => {
+    expect(heldLines({ name: 'Items 1-999999999' })).toBeNull();
+    expect(heldLines({ name: 'Items 2-4' })).toEqual([2, 3, 4]);
+  });
+
+  it('deleting a radical dot stuck to an atom that goes with it leaves a radical nearby alone', () => {
+    const doc = new Doc();
+    const { gone, stays, dot } = doc.edit('b', () => {
+      const gone = doc.addAtom(0, 0, 6, { radical: 'doublet' } as never).id;
+      const stays = doc.addAtom(8, 0, 6, { radical: 'doublet' } as never).id;
+      const dot = doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: -2, y1: -8, x2: 2, y2: -4, pin: makePin(doc, 'atom', [gone], { x: 0, y: -6 }) ?? undefined } as never).id;
+      return { gone, stays, dot };
+    });
+    const ed = editorOn(doc);
+    ed.sel = { atoms: new Set([gone]), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([dot]) };
+    ed.deleteSelection();
+    expect(doc.atoms.get(stays)!.radical).toBe('doublet');
   });
 });
 
