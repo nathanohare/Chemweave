@@ -4,6 +4,7 @@
 // spelling check knows chemistry words. The panel on the right shows the paragraph's formatting,
 // its style, the page and the figure picked, every value of which can be typed in.
 
+import { sameThumb } from '../io/picture-thumb';
 import { cssEscape, tickMenuItems } from './escape';
 import { dismissPopupMenu } from './popup-menu';
 import { chargeNote } from '../text/charge-digits';
@@ -42,7 +43,7 @@ import { editTabs } from './tabs-dialog';
 import { FontBox } from './font-box';
 import { WORD_HIGHLIGHTS } from '../io/docx-base';
 import { DocFind } from './doc-find';
-import { findAll, withoutDeleted } from '../document/find';
+import { findIn } from '../document/find';
 import { askLink, followLink, linkMenuLines, linkTip } from './links-ui';
 import { DocSiPanel, DocSiUI, type SiAccess } from './doc-si';
 import { bookmarkName, linkAtPoint, shownLinkAt } from '../links';
@@ -158,11 +159,15 @@ export interface DocModeHost {
   /** Something other than a drawing was copied (so a paste elsewhere doesn't fall back on an old drawing). */
   copiedOther?(): void;
   /** Put a picture (its image's URL) on the clipboard as a picture, for other programs and modes: only the part a crop leaves, turned and flipped as shown. */
-  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }, /** Told the size in pixels of the PNG put on the clipboard. */ sized?: (px: { w: number; h: number }) => void): Promise<string>;
+  copyPicture?(src: string, crop?: { l: number; t: number; r: number; b: number }, turn?: { rot: number; flipH: boolean; flipV: boolean } | null, shown?: { w: number; h: number }, /** Told the size in pixels of the PNG put on the clipboard, and its thumbnail. */ sized?: (px: { w: number; h: number; thumbs?: number[][] | null }) => void): Promise<string>;
+  /** The thumbnail of a pasted picture (pictureThumb in io/picture-thumb.ts), to tell it from the picture copied here when both are the same size. */
+  pastedThumb?(bytes: Uint8Array, mime: string): Promise<number[] | null>;
   /** The number of the last drawing put on the clipboard (see DocPaste.own). */
   lastCopyStamp?(): number;
   /** What a paste brings: a drawing (from ChemDraw or a drawing here), a picture, or text. */
   readPaste(e: ClipboardEvent | null): Promise<DocPaste>;
+  /** A drawing copied here that the browser would not put on the clipboard is what Paste gives (readPaste gives it), not the older copy still there. */
+  copyRefused?(): boolean;
   /** A name or SMILES as a drawing. */
   toStructure(text: string, style: DocStyle): Promise<{ contents: Contents; notes: string[] } | { error: string }>;
   /** Choose a picture file. */
@@ -285,6 +290,9 @@ const VIEW_COMMANDS: Record<string, DocViewKind> = {
 /** Our own copy of document text, figures and all, for pasting back into a document. */
 const OWN_KIND = 'chem-illustrator-document';
 
+/** Said when Keep Text Only meets a drawing with no text. */
+const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
+
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
   view: DocView;
@@ -392,7 +400,7 @@ export class DocumentMode {
     const q = this.navFound.q;
     const k = this.navHits;
     if (k && k.t === f.t && k.q === q) return k.hits;
-    const hits = withoutDeleted(f.t.runs, findAll(f.ed.text, q));
+    const hits = findIn(f.t.runs, f.ed.text, q);
     this.navHits = { t: f.t, q, hits };
     return hits;
   }
@@ -401,7 +409,7 @@ export class DocumentMode {
   /** The own clipboard type as the last copy made here wrote it (the same text pasted back is that copy, taken as it is). */
   private clipJson: string | null = null;
   /** The pixel size of a picture copied here on its own (it goes out as a PNG): pasted back, it is the copy above. */
-  private clipPicture: { w: number; h: number } | null = null;
+  private clipPicture: { w: number; h: number; thumbs?: number[][] | null } | null = null;
   /** A figure copied or cut on its own (as a drawing, for ChemDraw and Word): which copy that was, so pasting it back here brings the figure whole (its frame, picture and look). */
   private clipFigure: { stamp: number; clip: OwnCopy } | null = null;
   /** Review > New Comment: comments beside the page. */
@@ -2347,10 +2355,21 @@ export class DocumentMode {
       // (with its Picture Format settings worked in, a shape cut too: what the shape hides is not copied)
       const copyPicture = this.host.copyPicture;
       // (known again by the size of the PNG actually made, which is smaller past 16 megapixels and rounded)
-      let made: { w: number; h: number } | null = null;
+      let made: { w: number; h: number; thumbs?: number[][] | null } | null = null;
       void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => { this.clipPicture = made ?? px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
+  }
+
+  /**
+   * Is a pasted picture the same size as the one copied here also that picture? A picture of the same
+   * size is often another (a screenshot, the same camera): its thumbnail must match too. Without a
+   * thumbnail on either side (no canvas), the size alone says so, as before.
+   */
+  private async samePicture(cp: { thumbs?: number[][] | null }, gp: { bytes: Uint8Array; mime: string }): Promise<boolean> {
+    if (!cp.thumbs?.length || !this.host.pastedThumb) return true;
+    const got = await this.host.pastedThumb(gp.bytes, gp.mime);
+    return !got || cp.thumbs.some((t) => sameThumb(t, got));
   }
 
   /** Paste (from the text field's paste event, or from a menu with null). */
@@ -2361,16 +2380,18 @@ export class DocumentMode {
     if (!f) return;
     const plain = this.plainPaste;
     this.plainPaste = false;
+    // (a figure copied or cut here that the browser would not put on the clipboard: that, from readPaste, not this document's older copy the clipboard still holds)
+    const refusedCopy = !!this.host.copyRefused?.(), refused = !plain && refusedCopy;
     // our own copy (with figures and fields): in the event in a browser, else the last copy made here
     let own: OwnCopy | null = null;
-    try {
+    if (!refused) try {
       const j = e?.clipboardData?.getData('application/x-' + OWN_KIND);
       // (written by another window, another program or a page: its text checked first)
       if (j) own = j === this.clipJson ? JSON.parse(j) : checkedOwn(JSON.parse(j));
     } catch { own = null; }
     const html = e?.clipboardData?.getData('text/html') ?? '';
     const text0 = e?.clipboardData?.getData('text/plain') ?? '';
-    if (!own && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
+    if (!own && !refused && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
     if (f.box && !f.box.cell) {
       // into a text box: text only (figures go in the page's text); from Paste ▾, as the clipboard has it
       const box = f.box;
@@ -2381,19 +2402,30 @@ export class DocumentMode {
       const r = h ? htmlToRich(h) : null;
       if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
       else if (t) box.ed.pastePlain(t);
+      else if (refusedCopy && read?.drawing) this.host.flash(NO_TEXT_IN_DRAWING);
       return;
     }
     if (own && !plain) { this.pasteOwn(own); return; }
     const got = await this.host.readPaste(e);
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
+    // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
+    // the clipboard means now, and it has no text; the older text still there is not pasted in its place)
+    if (plain && refusedCopy && got.drawing && !got.text) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     // from a menu (no paste event): the clipboard's text is still what was copied here last
-    if (!e && !plain && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
+    if (!e && !plain && !refused && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;
     // the picture copied here last (copied as a PNG): the copy, with its crop, look and chart
     const cp = this.clipPicture, gp = got.picture;
     const gs = gp && cp && !plain && this.clip ? imageSize(gp.bytes, gp.mime) : null;
-    if (gs && gs.w === cp!.w && gs.h === cp!.h) { this.pasteOwn(this.clip!); this.caretAfterPaste(); return; }
+    const clip = this.clip;
+    if (gs && clip && gs.w === cp!.w && gs.h === cp!.h) {
+      const same = await this.samePicture(cp!, gp!);
+      // (another document shown while the picture was read: the paste goes nowhere rather than into it)
+      if (this.file !== f) return;
+      // (the copy as it was when the paste began, not one made while the picture was read)
+      if (same && this.clipPicture === cp) { this.pasteOwn(clip); this.caretAfterPaste(); return; }
+    }
     // (Keep Text Only: a structure or picture copied with its text pastes as the text)
     // a figure copied or cut here on its own, still what the clipboard holds: the figure itself, with its frame, picture and look
     const cf = this.clipFigure;
@@ -5256,7 +5288,7 @@ export class DocumentMode {
     const tick = (on: boolean) => (on ? '✓' : '');
     const set = (v: 'all' | 'editing' | 'none') => () => this.setOriginalPictures(v);
     popupMenu(x, y, [
-      ['Revert to Picture', () => { if (this.inPlace) { this.host.flash('Press Done (or Cancel) first, then Revert to Picture.'); return; } const f = this.file; const at = f ? objectOffsets(f.t.runs).get(id) : undefined; if (!f || at === undefined) return; this.stopBox(); f.ed.select(at, at + 1); this.revertToPicture(); }, !this.inPlace, ''],
+      ['Revert to Picture', () => { if (this.inPlace) { this.host.flash('Press Apply (or Cancel) first, then Revert to Picture.'); return; } const f = this.file; const at = f ? objectOffsets(f.t.runs).get(id) : undefined; if (!f || at === undefined) return; this.stopBox(); f.ed.select(at, at + 1); this.revertToPicture(); }, !this.inPlace, ''],
       null,
       ['Show All', set('all'), true, tick(this.originalPictures === 'all')],
       ['Show When Editing', set('editing'), true, tick(this.originalPictures === 'editing')],
