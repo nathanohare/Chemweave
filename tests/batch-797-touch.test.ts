@@ -61,4 +61,22 @@ describe('a palm touch before the first pen event', () => {
     expect(reached).toEqual(['lostpointercapture:pen']);
     el.remove();
   });
+
+  it('a later finger lifting during a pen stroke does not end it (#797 review)', () => {
+    const el = document.createElement('div');
+    document.body.append(el);
+    installPenAndTouch({ overlay: el, view: { ox: 0, oy: 0, scale: 1 }, requestScene: () => {}, abandonPress: () => {} });
+    const reached: string[] = [];
+    for (const t of ['pointerdown', 'pointermove', 'pointerup', 'lostpointercapture']) el.addEventListener(t, (e) => reached.push(`${t}:${(e as PointerEvent).pointerType}`));
+    const ev = (type: string, id: number, kind: string, x: number) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: kind, clientX: x, clientY: 100, bubbles: true, cancelable: true }));
+    ev('pointerdown', 3, 'pen', 300);
+    reached.length = 0;
+    ev('pointerdown', 4, 'touch', 100); // a finger after the pen is seen: touch.ts captures it
+    ev('pointerup', 4, 'touch', 100);
+    ev('lostpointercapture', 4, 'touch', 100);
+    ev('pointerup', 3, 'pen', 320);
+    expect(reached).toEqual(['pointerup:pen']);
+    el.remove();
+  });
 });
+

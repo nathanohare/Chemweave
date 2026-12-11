@@ -8435,6 +8435,7 @@ export class Editor {
     else if (was?.hideCharge && was.charge && signsShown(doc, was) !== was.charge) {
       doc.updateAtom(id, { hideCharge: undefined });
       for (const x of ownSymbols(doc, was, CHARGE_SIGNS)) doc.removeShape(x.id);
+      radicalIonsToDots(doc, was);
     }
     if (!t) { doc.updateAtom(id, { label: null, z: 6, fileLabel: false }); return; }
     const z = elementNumber(t);
@@ -10966,12 +10967,17 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   // whatever charge it left (an anion made neutral, −2 made −1), and taking it away gives the
   // charge it took back
   const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
-  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign;
+  // (not an atom a sign deleted with this one has just taken to 0: that charge is gone already; #797 review)
+  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign && !(going && a.charge === 0);
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
   // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
   const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
-  if (!owner) return;
+  if (!owner) {
+    // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
+    if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });
+    return;
+  }
   const charge = owner.charge - sign;
   // (other signs of this atom deleted with it, `going`: the charge keeps its look until the last
   // of them goes, which settles it, so each takes its own one off; #797 review)
@@ -10993,7 +10999,17 @@ export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<n
   // and a radical-ion symbol left becomes a plain radical dot, as the + and − keys make it; #797 review)
   if (shown !== charge) {
     if (charge) for (const x of ownSymbols(doc, owner, CHARGE_SIGNS)) doc.removeShape(x.id);
-    for (const x of ownSymbols(doc, owner, RADICAL_IONS)) doc.updateShape(x.id, { symbol: 'Electron' });
+    radicalIonsToDots(doc, owner);
+  }
+}
+
+/** The atom's radical-ion symbols (•+, •−) made plain radical dots at one point, as the + and − keys make them. */
+function radicalIonsToDots(doc: Doc, a: Atom): void {
+  for (const s of ownSymbols(doc, a, RADICAL_IONS)) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [a.id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
   }
 }
 

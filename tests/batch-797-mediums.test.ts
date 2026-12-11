@@ -235,7 +235,12 @@ describe('outside review of #797', () => {
     doc.edit('Delete', () => removeShapeAndCharge(doc, minus));
     expect(doc.atoms.get(id)!.charge).toBe(-2);
     expect(doc.atoms.get(id)!.hideCharge).toBeFalsy();
-    expect(doc.shapes.get(ion)?.symbol).toBe('Electron');
+    // (a plain dot at one point, stuck to its atom, as the + and − keys make it)
+    expect(doc.shapes.has(ion)).toBe(false);
+    const dots = [...doc.shapes.values()].filter((s) => s.symbol === 'Electron');
+    expect(dots).toHaveLength(1);
+    expect([dots[0].x2, dots[0].y2]).toEqual([dots[0].x1, dots[0].y1]);
+    expect(dots[0].pin?.ref).toEqual([id]);
   });
 
   it('Clean Up bends O=S=O when the S carries a label that is just its symbol (styled, or from a file)', () => {
@@ -284,6 +289,23 @@ describe('outside review of #797', () => {
       doc.updateAtom(a.id, { label: 'N', charge: 2, hideCharge: true, radical: 'doublet' });
       id = a.id;
       for (const x of [91, 103]) signs.push(doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: x, y1: 89, x2: x + 6, y2: 95 } as never).id);
+    });
+    const going = new Set(signs);
+    doc.edit('Delete', () => { for (const s of going) removeShapeAndCharge(doc, s, going); });
+    expect(doc.atoms.get(id)!.charge).toBe(0);
+    expect(doc.atoms.get(id)!.radical).toBeFalsy();
+  });
+
+  it('a ⊕ and a •+ deleted together from a +1 atom (signs showing more than the charge) leave it 0, not −1 (#797 review)', () => {
+    const doc = new Doc();
+    let id = 0;
+    const signs: number[] = [];
+    doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100, 7);
+      doc.updateAtom(a.id, { label: 'N', charge: 1, hideCharge: true, radical: 'doublet' });
+      id = a.id;
+      signs.push(doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: 103, y1: 89, x2: 109, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: 106, y: 92 }) ?? undefined } as never).id);
+      signs.push(doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: 91, y1: 89, x2: 97, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: 94, y: 92 }) ?? undefined } as never).id);
     });
     const going = new Set(signs);
     doc.edit('Delete', () => { for (const s of going) removeShapeAndCharge(doc, s, going); });

@@ -1361,13 +1361,15 @@ function itemCandidates(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<
  * `seed` with every structure of `rest` that is a counter-ion of it, taken in turn until no more
  * join (so the second Na+ of Na2SO4 joins once the sulfate has). Returns the atoms and what was left.
  */
-function withCounterIons(doc: Doc, seed: Set<number>, rest: Set<number>[]): { atoms: Set<number>; left: Set<number>[] } {
+function withCounterIons(doc: Doc, seed: Set<number>, rest: Set<number>[], listed?: ReadonlySet<number>): { atoms: Set<number>; left: Set<number>[] } {
   const atoms = new Set(seed);
   let left = rest;
+  // (an ion the frame lists is the item's however far it lies, so a double salt is never split; #797 review)
+  const kept = (more: Set<number>) => !!listed && [...more].some((a) => listed.has(a)) && [...more].some((a) => !!doc.atoms.get(a)?.charge);
   for (let grew = true; grew && left.length; ) {
     grew = false;
     left = left.filter((more) => {
-      if (!saltPartner(doc, atoms, more)) return true;
+      if (!saltPartner(doc, atoms, more) && !kept(more)) return true;
       for (const a of more) atoms.add(a);
       grew = true;
       return false;
@@ -1387,7 +1389,7 @@ function holders(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>
   const listed = new Set(frame?.frame?.atoms ?? []);
   for (const [line, found] of itemCandidates(doc, slots, structures, take, frame)) {
     const first = found.find((atoms) => [...atoms].some((a) => listed.has(a))) ?? found[0];
-    held.set(line, withCounterIons(doc, first, found.filter((atoms) => atoms !== first)).atoms);
+    held.set(line, withCounterIons(doc, first, found.filter((atoms) => atoms !== first), listed).atoms);
   }
   return held;
 }
@@ -1414,9 +1416,15 @@ export function saltPartner(doc: Doc, had: Set<number>, more: Set<number>): bool
     for (const id of atoms) { const p = doc.atoms.get(id); if (p) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y); } }
     return { x1, y1, x2, y2 };
   };
-  const p = box(had), q = box(more);
-  const gap = Math.hypot(Math.max(0, p.x1 - q.x2, q.x1 - p.x2), Math.max(0, p.y1 - q.y2, q.y1 - p.y2));
-  return gap <= 1.5 * doc.style.bondLength;
+  // (measured from its nearest atom, not the box round all of `had`: a molecule lying between two
+  // far ions of a salt is not beside either; #797 review)
+  const q = box(more);
+  const reach = 1.5 * doc.style.bondLength;
+  for (const id of had) {
+    const p = doc.atoms.get(id);
+    if (p && Math.hypot(Math.max(0, q.x1 - p.x, p.x - q.x2), Math.max(0, q.y1 - p.y, p.y - q.y2)) <= reach) return true;
+  }
+  return false;
 }
 
 /** One atom of each fragment among `atoms` (a frame keeps one per fragment, so every part of a salt moves with it). */
@@ -1797,15 +1805,13 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     // (merged per item: a counter-ion moved into an item that already holds its partner joins it; #797 review)
     const held = new Map<number, Set<number>>(heldThen.map(([line, atoms]) => [line, new Set(atoms)]));
     const listedNow = new Set(frame.frame!.atoms);
-    const all = structures;
     for (const [line, moved] of itemCandidates(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved, frame, (other) => before.has('s' + other.id))) {
       const had = held.get(line);
       const joined = had ? withCounterIons(doc, had, moved) : null;
       if (joined && !joined.left.length) { held.set(line, joined.atoms); continue; }
-      // (a structure moved into an item takes its place, as before, with its counter-ions)
+      // (a structure moved into an item takes its place, as before, with its own counter-ions only)
       const first = moved.find((atoms) => [...atoms].some((a) => listedNow.has(a))) ?? moved[0];
-      const hadParts = had ? all.filter((atoms) => [...atoms].some((a) => had.has(a))) : [];
-      held.set(line, withCounterIons(doc, first, [...moved.filter((atoms) => atoms !== first), ...hadParts]).atoms);
+      held.set(line, withCounterIons(doc, first, moved.filter((atoms) => atoms !== first)).atoms);
     }
     const spaces: NonNullable<DiagramData['figs']> = {};
     for (const [line, atoms] of held) {

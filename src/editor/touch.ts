@@ -100,6 +100,8 @@ export function installPenAndTouch(h: TouchHost): void {
     }
     take(e);
     el.setPointerCapture?.(e.pointerId);
+    // (a touch this handles itself: its lost capture, when it lifts, is not the pen's; #797 review)
+    takenBack.add(e.pointerId);
     if (given !== null) {
       // a second finger: the first one's press was the start of a pinch, not a drawing
       const g = given;

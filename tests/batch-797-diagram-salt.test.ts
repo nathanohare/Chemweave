@@ -209,5 +209,33 @@ describe('a salt held in a diagram item (#797 review)', () => {
     expect(doc.shapes.get(frame)!.frame!.atoms).not.toContain(c);
     expect(doc.shapes.get(other)!.frame!.atoms).toEqual([c]);
   });
+
+  it('does not hold a neutral molecule lying between the two far ions of a salt', () => {
+    const { doc, frame, m } = setUp();
+    doc.beforeCommit = undefined;
+    let mol = 0;
+    const ions = doc.edit('Draw', () => {
+      // (a salt still charged as drawn so far: Mg2+ and one Cl−, far apart)
+      const ids = [ion(doc, m.x - 40, m.y, 12, 'Mg', 2), ion(doc, m.x + 40, m.y, 17, 'Cl', -1)];
+      mol = doc.addAtom(m.x - 6, m.y + 8, 6).id;
+      doc.addBond(mol, doc.addAtom(m.x + 6, m.y + 8, 8).id, 1);
+      return ids;
+    });
+    const held = new Set(diagramContents(doc, doc.shapes.get(frame)!));
+    expect(ions.every((a) => held.has(a))).toBe(true);
+    expect(held.has(mol)).toBe(false);
+  });
+
+  it('keeps every listed ion of a double salt, however far apart they lie', () => {
+    const { doc, frame, m } = setUp();
+    doc.beforeCommit = undefined;
+    // K2Mg(SO4)2 as six ions, drawn as Mg, one sulfate (as S 2−), then the far K+ and second sulfate
+    const ids = doc.edit('Draw', () => [
+      ion(doc, m.x, m.y, 12, 'Mg', 2), ion(doc, m.x + 14, m.y, 16, 'S', -2),
+      ion(doc, m.x - 45, m.y, 19, 'K', 1), ion(doc, m.x + 45, m.y, 19, 'K', 1), ion(doc, m.x - 45, m.y + 20, 16, 'S', -2),
+    ]);
+    doc.edit('Anchor', () => { const f = doc.shapes.get(frame)!; doc.updateShape(frame, { frame: { ...f.frame!, atoms: ids } }); });
+    expect(new Set(diagramContents(doc, doc.shapes.get(frame)!))).toEqual(new Set(ids));
+  });
 });
 
