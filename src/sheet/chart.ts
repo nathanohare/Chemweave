@@ -283,8 +283,10 @@ export function sameChartData(a: Chart, b: Chart, fitOf: (f: Series['fit']) => s
   if (kindOf(a.kind) !== kindOf(b.kind) || a.series.length !== b.series.length) return false;
   const norm = (t: string | undefined) => (t ?? '').replace(/^=/, '').replace(/'/g, '').toUpperCase();
   // (and the same category levels: an outer level added or taken away in Excel is Excel's edit)
+  // (levels only where the kind shows them: an x-y chart and a histogram have none)
+  const levels = (c: Chart, s: Series) => (isXY(c.kind) || c.kind === 'histogram' ? undefined : levelsInUse(s));
   return a.series.every((s, i) => norm(s.y) === norm(b.series[i].y) && norm(s.x) === norm(b.series[i].x) && norm(s.size) === norm(b.series[i].size) && fitOf(s.fit) === fitOf(b.series[i].fit)
-    && norm(levelsInUse(s)) === norm(levelsInUse(b.series[i])));
+    && norm(levels(a, s)) === norm(levels(b, b.series[i])));
 }
 
 /**
@@ -444,6 +446,56 @@ export function outerLevelRefs(wb: Workbook, s: Series, home: Sheet): string[] |
   return out.length ? out : null;
 }
 
+/** The most outer category labels a series keeps, over all its levels. */
+export const MAX_LEVEL_LABELS = 1_000_000;
+
+/**
+ * The labels of an outer category level (a reference), each a group's where it starts and '' where
+ * the group before goes on (a blank cell), with the groups worked out over every row (or column),
+ * before the hidden ones and those left out (`leaveOut`) are taken away: a group whose first row is
+ * hidden is still that group, its label on its first row that is shown.
+ */
+function levelLabels(wb: Workbook, f: string, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): string[] {
+  const all = (refValues(wb, f, home, true) ?? []).map(cellLabel);
+  const kept = refKept(wb, f, home, showHidden, leaveOut);
+  if (!kept || kept.length !== all.length) return (refValues(wb, f, home, showHidden, leaveOut) ?? []).map(cellLabel);
+  const out: string[] = [];
+  // (the row each row's group starts on: -1 before any label)
+  let group = -1, last = -2;
+  all.forEach((t, i) => {
+    if (t) group = i;
+    if (!kept[i]) return;
+    out.push(group !== last && group >= 0 ? all[group] : '');
+    last = group;
+  });
+  return out;
+}
+
+/** For each value of a reference, read as refValues reads it with every cell shown, whether refValues keeps it (null: it doesn't read). */
+function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden = false, leaveOut?: Map<Sheet, Set<number>>): boolean[] | null {
+  const parts = unionParts(text);
+  if (parts) {
+    const out: boolean[] = [];
+    for (const part of parts) {
+      const got = refKept(wb, part, home, showHidden, leaveOut);
+      if (!got) return null;
+      out.push(...got);
+    }
+    return out;
+  }
+  const got = readRef(wb, text, home);
+  if (!got) return null;
+  const { sheet: s, range: r } = got;
+  const out: boolean[] = [];
+  const r2 = Math.min(r.r2, Math.max(s.lastRow, r.r1)), c2 = Math.min(r.c2, Math.max(s.lastCol, r.c1));
+  const out2 = leaveOut?.get(s);
+  for (let row = r.r1; row <= r2; row++) {
+    const rowKept = (showHidden || !s.hiddenRows.has(row)) && !out2?.has(row);
+    for (let col = r.c1; col <= c2; col++) out.push(rowKept && (showHidden || !s.hiddenCols.has(col)));
+  }
+  return out;
+}
+
 /** The series of a chart with their numbers read from the sheets. */
 export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
   const palette = chartPalette(chart);
@@ -456,8 +508,10 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     let name = s.name ?? '';
     if (nameIsRef(s)) name = (refValues(wb, name, home, true) ?? []).map(cellLabel).join(' ');
     const d: SeriesData = { name: name || `Series ${i + 1}`, xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
-    const outer = xv && !isXY(chart.kind) ? outerLevelRefs(wb, s, home) : null;
-    if (outer) d.levels = outer.map((f) => { const v = (refValues(wb, f, home, chart.showHidden, leaveOut) ?? []).map(cellLabel); return cats.map((_, j) => v[j] ?? ''); });
+    // (no more levels than leave MAX_LEVEL_LABELS labels in all: a block as wide as the sheet over
+    // many categories would take up all memory)
+    const outer = xv && cats.length && !isXY(chart.kind) ? outerLevelRefs(wb, s, home)?.slice(0, Math.floor(MAX_LEVEL_LABELS / cats.length)) : null;
+    if (outer?.length) d.levels = outer.map((f) => { const v = levelLabels(wb, f, home, chart.showHidden, leaveOut); return cats.map((_, j) => v[j] ?? ''); });
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];
       d.sizes = ys.map((_, j) => (s.size ? sz[j] ?? NaN : 1));

@@ -824,7 +824,11 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
  * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture.
  */
 export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
-  const part = extractDrawing(doc, sel);
+  return partSvg(extractDrawing(doc, sel));
+}
+
+/** drawingSvg of a drawing already taken out of the document. */
+function partSvg(part: Doc): string | null {
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
   if (only?.kind === 'picture' && only.src && /^data:image\/svg\+xml/.test(only.src) && !only.rot && !only.crop && !only.flipH && !only.flipV && !only.fx) {
@@ -851,7 +855,8 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
   // shows them too; only pictures with effects are drawn from a decoded copy, a plain crop is cut from the data itself)
   const withFx = [...part.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
   if (withFx.length) await fxPicturesReady(withFx);
-  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  // (all from the drawing as it was taken out, not as it is after the wait: what was checked is what goes)
+  if (!holdsCroppedPicture(part)) { const svg = partSvg(part); return svg ? { svg, cropped: false, missed: 0 } : null; }
   const pic = recordPicture(part);
   return pic ? { ...(await pictureSvgToShare(pic)), cropped: true } : null;
 }

@@ -367,7 +367,10 @@ describe('opening files made by Word', () => {
       `<w:p><w:r><w:t xml:space="preserve">Scheme </w:t></w:r>${seq('SEQ Scheme \\* roman', 'iv')}</w:p>` +
       `<w:p><w:r><w:t xml:space="preserve">again </w:t></w:r>${seq('SEQ Figure \\c', '5')}</w:p>`,
     ));
-    expect(Object.values(doc.objects).filter((o) => o.kind === 'seq')).toEqual([]);
+    // (kept as Word had them, showing that text, and still counting in their sequences: #1147 review)
+    expect(Object.values(doc.objects).filter((o) => o.kind === 'seq')).toEqual([
+      { kind: 'seq', name: 'Table', switches: '\\* ALPHABETIC', text: 'C' }, { kind: 'seq', name: 'Scheme', switches: '\\* roman', text: 'iv' }, { kind: 'seq', name: 'Figure', switches: '\\c', text: '5' },
+    ]);
     expect(documentPlainText(doc)).toBe('Table C\nScheme iv\nagain 5');
   });
 

@@ -53,13 +53,18 @@ export async function addChart(pkg: Package, from: string, dir: string, n: numbe
   return { rid: pkg.relate(from, ex ? REL_CHARTEX : REL_CHART, relative(from, path)), print: chartPrintXml(body, sized.w, sized.h) };
 }
 
-/** A cache's point count: a whole number from 0 to 100000. */
-function pointCount(v: string | null | undefined, pts: Element[]): number {
+/** A cache's point count: a whole number from 0 to 100000 (the points past that left out, and counted in `cut`). */
+function pointCount(v: string | null | undefined, pts: Element[], cut?: { values: number }): number {
   const n = Math.floor(Number(v));
   // (at least as many as the points' own places say: a count missing, damaged or too small loses none)
-  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < 100000 ? Math.max(m, i + 1) : m; }, 0));
-  return Math.max(0, Math.min(100000, counted));
+  const counted = Math.max(v !== null && v !== undefined && v.trim() !== '' && Number.isFinite(n) ? n : 0, pts.reduce((m, p) => { const i = Number(p.getAttribute('idx')); return Number.isInteger(i) && i >= 0 && i < MAX_POINTS ? Math.max(m, i + 1) : m; }, 0));
+  // (a count past the most kept: the points there are left out, so the reader can say so)
+  if (cut && counted > MAX_POINTS) cut.values += counted - MAX_POINTS;
+  return Math.max(0, Math.min(MAX_POINTS, counted));
 }
+
+/** The most points a cache keeps. */
+const MAX_POINTS = 100_000;
 
 /** The numbers and labels a chart part cached beside each of its references. */
 export function cachesOf(doc: Document, cut?: { values: number }): { ref: string; values: string[] }[] {
@@ -78,7 +83,7 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
     const lvl = kids(dim, 'lvl')[0];
     if (!f || !lvl) continue;
     const pts = kids(lvl, 'pt');
-    const count = pointCount(lvl.getAttribute('ptCount'), pts);
+    const count = pointCount(lvl.getAttribute('ptCount'), pts, cut);
     if (!room(count)) continue;
     const values: string[] = Array(count).fill('');
     const text = dim.localName === 'strDim';
@@ -101,7 +106,7 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
       const cache = kids(el, tag === 'numRef' ? 'numCache' : 'strCache')[0];
       if (!f || !cache) continue;
       const pts = kids(cache, 'pt');
-      const count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts);
+      const count = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), pts, cut);
       if (!room(count)) continue;
       const values: string[] = Array(count).fill('');
       for (const pt of pts) {
@@ -119,7 +124,7 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
-    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')));
+    const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')), cut);
     const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length, n);
     if (!block) continue;
     lvls.forEach((lvl, li) => {

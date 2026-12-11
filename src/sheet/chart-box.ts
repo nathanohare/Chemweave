@@ -151,15 +151,20 @@ export const MAX_BOX_SLOTS = 1_000_000;
 /** The most empty cells a box read from caches keeps besides its values (in rows before a value, and before it in its row). */
 export const MAX_BOX_PADDING = 1_000_000;
 
-/** Where a sheet's cells go in a box: each column and row to its new place (NaN: off the sheet). */
-interface Moves { col: (c: number) => number; row: (r: number) => number }
+/**
+ * Where a sheet's cells go in a box: each column and row to its new place (NaN: off the sheet, or
+ * nowhere). `start`: the number starts a range of them, so one before all the data goes to the data's first.
+ */
+interface Moves { col: (c: number, start?: boolean) => number; row: (r: number, start?: boolean) => number }
 
 /**
  * Spans of columns or rows (`spans`, any order) closed up from `base`: each run of used ones keeps
  * its order, with one empty one between runs. Numbers past the last run keep their distance from it;
- * numbers in a gap go to the gap's one; numbers before the first run to its first.
+ * numbers in a gap go to the gap's one; numbers before the first run go nowhere (NaN), as they hold
+ * nothing and every place before the first run's is taken, but a range starting there (`start`)
+ * starts at the first run's first.
  */
-function squeeze(spans: [number, number][], base: number): { at: (n: number) => number; end: number } {
+function squeeze(spans: [number, number][], base: number): { at: (n: number, start?: boolean) => number; end: number } {
   const merged: [number, number][] = [];
   for (const [a, z] of [...spans].sort((x, y) => x[0] - y[0])) {
     const last = merged[merged.length - 1];
@@ -169,9 +174,9 @@ function squeeze(spans: [number, number][], base: number): { at: (n: number) => 
   const to: number[] = [];
   let next = base;
   for (const [a, z] of merged) { to.push(next); next += z - a + 2; }
-  const at = (n: number): number => {
+  const at = (n: number, start = false): number => {
     if (!merged.length) return n;
-    if (n < merged[0][0]) return to[0];
+    if (n < merged[0][0]) return start ? to[0] : NaN;
     // (the last run starting at or before n)
     let lo = 0, hi = merged.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (merged[mid][0] <= n) lo = mid; else hi = mid - 1; }
@@ -225,7 +230,8 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   const bySheet = new Map<string, (typeof blocks)[number][]>();
   for (const b of blocks) {
     const key = b.sheet.toLowerCase();
-    bySheet.set(key, [...(bySheet.get(key) ?? []), b]);
+    const list = bySheet.get(key);
+    if (list) list.push(b); else bySheet.set(key, [b]);
   }
   // where each sheet's cells go, first as they are: the first sheet's where they are; each other's
   // where they are when that is clear of the sheets before (a column apart), else in the first clear
@@ -236,7 +242,7 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const taken: [number, number][] = [];
     const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
     for (const [key, bs] of bySheet) {
-      const left = Math.min(...bs.map((b) => b.c1)), right = Math.max(...bs.map((b) => b.c2));
+      const left = bs.reduce((m, b) => Math.min(m, b.c1), Infinity), right = bs.reduce((m, b) => Math.max(m, b.c2), -Infinity);
       const w = right - left;
       const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
       if (at === undefined) { out.set(key, null); continue; }
@@ -265,22 +271,27 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     const cells: string[][] = [];
     let slots = 0, values = 0, lost = 0;
     const put = (r: number, c: number, t: string) => {
+      // (an empty value fills nothing: its cell stays empty)
+      if (!t) return;
       if (!(r >= 0 && r < MAX_ROWS && c >= 0 && c < MAX_COLS)) { lost++; return; }
       const row = cells[r];
-      const fresh = c >= (row?.length ?? 0);
+      // (a value counts when it fills an empty cell, one made as padding before it too; a cell
+      // already filled keeps its value: nothing more is kept)
+      if (row?.[c]) return;
       // (the empty rows made before this one, and the cells this row grows by)
       const need = Math.max(0, r - cells.length) + Math.max(0, c + 1 - (row?.length ?? 0));
-      if (fresh && (values + 1 > MAX_BOX_SLOTS || slots + need - values - 1 > padding)) { lost++; return; }
+      if (values + 1 > MAX_BOX_SLOTS || slots + need - values - 1 > padding) { lost++; return; }
       slots += need;
-      if (fresh) values++;
+      values++;
       while (cells.length <= r) cells.push([]);
       const at = cells[r];
       while (at.length <= c) at.push('');
-      if (!at[c]) at[c] = t;
+      at[c] = t;
     };
     for (const b of blocks) {
       const mv = moves.get(b.sheet.toLowerCase());
-      if (!mv) continue;
+      // (a sheet with no room: its values are left out, and counted)
+      if (!mv) { lost += b.values.filter((v, k) => { const [r, c] = cellOf(b, k); return v !== '' && r <= b.r2 && c <= b.c2; }).length; continue; }
       b.values.forEach((v, k) => {
         const [r, c] = cellOf(b, k);
         if (r <= b.r2 && c <= b.c2) put(mv.row(r), mv.col(c), v);
@@ -306,13 +317,14 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
       const key = (r.sheet ?? name).toLowerCase();
       if (!moves.has(key)) return r;
-      // (a sheet with no room, or a reference with no cache that would go off the sheet, has no cells)
+      // (a sheet with no room, or a reference with no cache that would go off the sheet or lies
+      // before all the data, where other data now is, has no cells)
       const mv = moves.get(key);
-      const to = (x: CellRef, wholeCol: boolean): CellRef | null => {
-        const cc = mv ? mv.col(x.col) : NaN, rr = wholeCol || !mv ? x.row : mv.row(x.row);
+      const to = (x: CellRef, wholeCol: boolean, start: boolean): CellRef | null => {
+        const cc = mv ? mv.col(x.col, start) : NaN, rr = wholeCol || !mv ? x.row : mv.row(x.row, start);
         return cc >= 0 && cc < MAX_COLS && rr >= 0 && rr < MAX_ROWS ? { ...x, col: cc, row: rr } : null;
       };
-      const a = to(r.a, r.kind === 'cols'), b = r.b ? to(r.b, r.kind === 'cols') : null;
+      const a = to(r.a, r.kind === 'cols', !!r.b), b = r.b ? to(r.b, r.kind === 'cols', false) : null;
       if (!a || (r.b && !b)) return { ...r, broken: true };
       return { ...r, ...(r.sheet !== undefined ? { sheet: name } : {}), a, ...(b ? { b } : {}) };
     }));

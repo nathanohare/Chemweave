@@ -1299,7 +1299,8 @@ class DocxWriter {
     const shown = this.shown.get(id) ?? '';
     if (o.kind === 'seq') {
       const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
-      return field(rPr, ` SEQ ${xml(name)} \\* ARABIC \\* CHARFORMAT `, shown);
+      // (one kept as Word had it: its own switches, so Word's Update Field gives what it gave)
+      return field(rPr, ` SEQ ${xml(name)} ${o.switches !== undefined ? `${xml(o.switches)} ` : '\\* ARABIC \\* CHARFORMAT '}`, shown);
     }
     // hidden text kept from a Word file, as it was; a field kept from Word with the result it showed (none: no result)
     if (o.kind === 'field' && o.code === 'hidden') return run(this.runProps(r, st, { cs: this.charStyleOf(r), vanish: true }), o.text ?? '');
@@ -2017,9 +2018,13 @@ class DocxWriter {
       if (sec.linked) return;
       const key: HfKey = type === 'default' || asDefault ? kind : `${type}${kind === 'header' ? 'Header' : 'Footer'}`;
       const name = `${kind}${this.hfParts[kind] + 1}.xml`;
-      const body = hf.bodies?.[key];
-      // (a first page that is only without its number, not one of its own: the other pages' text there)
-      const zones = type === 'first' && !hf.firstPage && !hf.first ? hf[kind] : zonesFor(hf, key);
+      // (a first page that is only without its number, not one of its own (Different First Page off):
+      // the other pages' text there, plain or not, whatever first page header was kept from before;
+      // only for this section's own first page, not one asked for by a linked section after it,
+      // which shows this section's first page header and footer as they are)
+      const numberOnly = type === 'first' && !hf.firstPage && hasTitlePg(hf);
+      const body = hf.bodies?.[numberOnly ? kind : key];
+      const zones = numberOnly ? hf[kind] : zonesFor(hf, key);
       let xmlText = body ? await this.hfBodyXml(`word/${name}`, kind, body, pg)
         : this.headerFooter(kind, numbered, hf, fullW, pg, zones, numbersFor(hf, key));
       // a blank one in a section after the first (not linked to the one before) is written as an

@@ -8,7 +8,7 @@
 // \titlepg, \facingp, \chpgn, \field, \bkmkstart).
 
 import { describe, it, expect } from 'vitest';
-import { captionRuns, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
+import { captionRuns, documentPlainText, newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
 import { blankRef } from '../src/document/references';
 import { readRtf, writeRtf } from '../src/io/rtf';
 import type { ParaStyle, TextRun } from '../src/model';
@@ -359,9 +359,12 @@ describe('RTF contents, figures, index and authorities as fields', () => {
     const f = (instr: string, shown: string) => `{\\field{\\*\\fldinst{ ${instr} }}{\\fldrslt{${shown}}}}`;
     const src = `{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard Table ${f('SEQ Table \\\\* ALPHABETIC', 'C')}\\par\\pard again ${f('SEQ Figure \\\\c', '5')}\\par\\pard Figure ${f('SEQ Figure \\\\* ARABIC', '1')}\\par}`;
     const back = readRtf(bytes(src)).doc;
-    // (only the arabic one is a caption number of this program's own)
-    expect(Object.values(back.objects).filter((o) => o.kind === 'seq')).toEqual([{ kind: 'seq', name: 'Figure' }]);
-    expect(plain(back.runs).split('\n').slice(0, 2)).toEqual(['Table C', 'again 5']);
+    // (only the arabic one is a caption number of this program's own; the others are kept as Word had
+    // them, showing that text and still counting in their sequences: #1147 review)
+    expect(Object.values(back.objects).filter((o) => o.kind === 'seq')).toEqual([
+      { kind: 'seq', name: 'Table', switches: '\\* ALPHABETIC', text: 'C' }, { kind: 'seq', name: 'Figure', switches: '\\c', text: '5' }, { kind: 'seq', name: 'Figure' },
+    ]);
+    expect(documentPlainText(back).split('\n').slice(0, 3)).toEqual(['Table C', 'again 5', 'Figure 1']);
   });
 
   it('writes caption numbers as SEQ fields and the Caption style in the stylesheet, read back as caption numbers (#1119)', async () => {

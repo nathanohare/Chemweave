@@ -155,6 +155,17 @@ function measure(ctx: Ctx, text: string, o: TextOpts): number {
   return w;
 }
 
+/** Text cut short with an ellipsis to fit `room` pixels ('' when not even one letter fits). */
+function fitText(ctx: Ctx, s: string, room: number, o: TextOpts): string {
+  if (measure(ctx, s, o) <= room) return s;
+  let fits = 0, over = s.length;
+  while (over - fits > 1) {
+    const n = (fits + over) >> 1;
+    if (measure(ctx, s.slice(0, n) + '…', o) <= room) fits = n; else over = n;
+  }
+  return fits ? s.slice(0, fits) + '…' : '';
+}
+
 /** Draw text with its baseline at y (for upward text, x is the baseline). Returns its width. */
 function text(ctx: Ctx, s: string, x: number, y: number, o: TextOpts): number {
   if (!s) return 0;
@@ -937,7 +948,8 @@ export function drawChart(ctx: Ctx, chart: Chart, data0: SeriesData[], w: number
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), valAt(t), plot.y + plot.h + tickFs * 1.2, { ...tick, align: 'center' });
     labelCats(ctx, cats.slice(0, ncat), (j) => catAt(j), plot.h / Math.max(1, ncat), tickFs * 1.3, (l, p) => text(ctx, l, plot.x - 6, p + tickFs * 0.35, { ...tick, align: 'right' }));
     let at = plot.x - 6 - Math.min(leftW, w * 0.35);
-    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, t, at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
+    // (each in its own column, cut short to its width: a long label would run off the chart's left edge)
+    outer.forEach((l, k) => { at -= 8; labelGroups(l, catAt, () => tickFs * 1.3, (t, p) => text(ctx, fitText(ctx, t, outerW[k], tick), at, p + tickFs * 0.35, { ...tick, align: 'right' })); at -= outerW[k]; });
   } else {
     for (const t of vAxis.ticks) text(ctx, vAxis.label(t), plot.x - 6, valAt(t) + tickFs * 0.35, { ...tick, align: 'right' });
     if (v2Axis) for (const t of v2Axis.ticks) text(ctx, v2Axis.label(t), plot.x + plot.w + 6, Y(v2Axis.frac(t)) + tickFs * 0.35, tick);
