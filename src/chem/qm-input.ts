@@ -5,6 +5,8 @@
 // written from each program's published input description.
 
 import { SYMBOLS } from './elements';
+import { isotopesOf, nuclideMass } from './analysis';
+import { isotopeMassOf } from '../si/isotope-masses';
 import type { Model3d } from './model3d-build';
 
 export type QmProgram = 'gaussian' | 'orca';
@@ -75,11 +77,46 @@ export function chargeAndMultiplicity(m: Model3d): { charge: number; multiplicit
   return { charge, multiplicity: ok ? kept : lowest };
 }
 
-/** The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z turned back). */
-export function cartesianLines(m: Model3d, conf: number): string[] {
+/**
+ * The conformer's atoms as "El  x  y  z" lines (Å), in a right-handed frame (OpenChemLib's y and z
+ * turned back). An atom labeled with an isotope is written the way each program takes it: Gaussian's
+ * "C(Iso=13)" (Gaussian 16 manual, Molecule Specification, Iso), ORCA's "M = 13.0033548" after the
+ * coordinates, the nuclide's mass in u (ORCA 6.1 manual, 2.2.3 Special definitions); a plain XYZ
+ * file has no way to say it, so its lines are plain.
+ */
+export function cartesianLines(m: Model3d, conf: number, program: 'gaussian' | 'orca' | 'xyz' = 'xyz'): string[] {
   const xyz = m.conformers[conf].xyz;
   const f = (v: number) => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).padStart(12);
-  return m.atoms.map((a, i) => `${(SYMBOLS[a.z] || 'X').padEnd(2)} ${f(xyz[3 * i])} ${f(-xyz[3 * i + 1])} ${f(-xyz[3 * i + 2])}`);
+  return m.atoms.map((a, i) => {
+    const el = SYMBOLS[a.z] || 'X';
+    // (a natural isotope goes to Gaussian by its mass number, which it looks up itself; a
+    // radionuclide, 14C or 36Cl, by its mass, as its table may not hold it, since Gaussian uses
+    // integers as mass numbers and other values as the mass (Gaussian 16 manual, Molecule
+    // Specification, Iso); a radionuclide outside nuclideMass's list takes its mass from the full
+    // table of nuclide masses. One in neither table is written plain in both programs, so the two
+    // files agree, and qmUnwrittenIsotopes names it)
+    const u = isotopeMass(a.mass, el);
+    const iso = u === undefined ? undefined : isotopesOf(`[${a.mass}${el}]`) ? String(a.mass) : String(u);
+    const name = program === 'gaussian' && iso !== undefined ? `${el}(Iso=${iso})` : el;
+    const line = `${name.padEnd(2)} ${f(xyz[3 * i])} ${f(-xyz[3 * i + 1])} ${f(-xyz[3 * i + 2])}`;
+    return program === 'orca' && u !== undefined ? `${line} M = ${u}` : line;
+  });
+}
+
+/** The mass (u) a QM input gives an atom labeled with mass number `a`, or undefined when it has none (no label, or a nuclide in neither table). */
+function isotopeMass(a: number | undefined, el: string): number | undefined {
+  if (!a) return undefined;
+  return nuclideMass(`[${a}${el}]`) ?? isotopeMassOf(el, a) ?? undefined;
+}
+
+/** The isotope labels, as "36Cl", that a Gaussian or ORCA input can't carry, so they are written as plain atoms. */
+export function qmUnwrittenIsotopes(m: Model3d): string[] {
+  const out = new Set<string>();
+  for (const a of m.atoms) {
+    const el = SYMBOLS[a.z] || 'X';
+    if (a.mass && isotopeMass(a.mass, el) === undefined) out.add(`${a.mass}${el}`);
+  }
+  return [...out];
 }
 
 /** An XYZ file of the conformer (atom count, a comment line, then the atoms). */
@@ -101,7 +138,7 @@ export function gaussianInput(m: Model3d, conf: number, o: QmOptions, chk = 'con
     title,
     '',
     `${o.charge} ${o.multiplicity}`,
-    ...cartesianLines(m, conf),
+    ...cartesianLines(m, conf, 'gaussian'),
     '',
     '',
   ].join('\n');
@@ -123,7 +160,7 @@ export function orcaInput(m: Model3d, conf: number, o: QmOptions): string {
     `%maxcore ${perCore}`,
     '',
     `* xyz ${o.charge} ${o.multiplicity}`,
-    ...cartesianLines(m, conf),
+    ...cartesianLines(m, conf, 'orca'),
     '*',
     '',
   ];

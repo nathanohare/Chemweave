@@ -2823,13 +2823,15 @@ function conformerTools(molblock: string): ConformerTools {
       const zip: FileType = { description: `${what} files (zip)`, extension: 'zip', mime: 'application/zip' };
       const single = files.length === 1;
       const target = await saveFileDialog(single ? files[0].name : files[0].name.replace(/_conf\d+\.\w+$/, '') + `_${ext}.zip`, single ? one : zip).catch(async (e) => { await showError(String(e)); return null; });
-      if (!target) return;
+      if (!target) return null;
       try {
         if (single) await writeFile(target.ref, target.name, files[0].text, one);
         else await writeFile(target.ref, target.name, zipSync(Object.fromEntries(files.map((f) => [f.name, new TextEncoder().encode(f.text)]))), zip);
         flash(`Saved ${target.name}.`);
+        return target.name;
       } catch (e) {
         await showError(`Could not save ${target.name}: ${String(e)}`);
+        return null;
       }
     },
   };
@@ -3706,9 +3708,17 @@ const namer = new StructureNamer(new URL('pyodide/', document.baseURI).href, new
 const nameTools: NameTools = {
   graph: (molblock) => chem.namerGraph(molblock),
   propose: (graph) => namer.propose(graph),
-  read: async (name) => { const r = await names.read(name); return r.ok ? r.smiles : null; },
+  // (a reader that failed, rather than a name that didn't read back, is thrown, so nameOf doesn't keep
+  // "none" for the structure and the next try reads it afresh)
+  read: async (name) => {
+    const r = await names.read(name);
+    if (r.failed) throw new Error(r.message);
+    return r.ok ? r.smiles : null;
+  },
   canonical: (smiles) => chem.canonical(smiles),
 };
+/** Structures, by SMILES, whose automatic naming failed this session (see nameForPanel). */
+const autoNameFailed = new Set<string>();
 /** Each structure's systematic name this session, by SMILES, for the Analysis panel. */
 const nameStates = new Map<string, NameState>();
 /** The names being worked out now, by SMILES. */
@@ -3745,7 +3755,10 @@ function nameOf(smiles: string, molblock: string): Promise<NameState> {
 async function nameForPanel(smiles: string, molblock: string): Promise<void> {
   const p = nameOf(smiles, molblock);
   scheduleAnalysis(true);
-  await p.catch((e) => flash((e as Error).message));
+  // (a structure whose naming failed, the name reader or namer having failed, isn't named
+  // automatically again this session, so a reader that fails every time doesn't start it over and
+  // over; Structure to Name still tries it)
+  await p.catch((e) => { autoNameFailed.add(smiles); flash((e as Error).message); });
   scheduleAnalysis(true);
 }
 
@@ -3831,6 +3844,8 @@ async function nameToMolfile(name: string): Promise<{ mb: string; attach: number
   const r = await names.read(name);
   namesReady = true;
   if (!chem.ready) return { error: engineDownText() };
+  // (the name reader itself failed: the name wasn't read at all, so it isn't sent to PubChem, and the reason is shown)
+  if (r.failed) return { error: `${r.message.trim().replace(/([^.])$/, '$1.')} Try again.` };
   if (!r.ok) {
     const why = r.message.trim().replace(/([^.])$/, '$1.');
     const failed = (more: string): NameError => ({ ...unreadableName(name, why), details: `${why}${more ? ' ' + more : ''}` });
@@ -17262,7 +17277,9 @@ const analysisHost: AnalysisSettingsHost = {
 let namerTimer = 0;
 function startNamerSoon(): void {
   if (namerTimer || namer.ready) return;
-  namerTimer = window.setTimeout(() => { namer.start().then(() => scheduleAnalysis(true), () => { /* stays unnamed; tried again next session */ }); }, 3000);
+  // (the timer is cleared once the namer has started, so if it stops later, a later analysis starts
+  // it again; one that couldn't start stays unnamed and is tried again next session)
+  namerTimer = window.setTimeout(() => { namer.start().then(() => { namerTimer = 0; scheduleAnalysis(true); }, () => { /* stays unnamed; tried again next session */ }); }, 3000);
 }
 /** What PubChem had on each structure looked up this session, by SMILES. */
 const pubchemStates = new Map<string, PubChemState>();
@@ -17733,7 +17750,7 @@ async function runAnalysis(force: boolean): Promise<void> {
   // (a structure with a group that could be anything, written as a wildcard atom, has no one compound to look up or name)
   const anyGroup = (i: number) => !!results[i].partial || !!exports[i].generic.length;
   if (prefs.autoPubchem) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !pubchemStates.has(r.smiles)) void lookUpOnPubChem(r.smiles); });
-  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
+  if (namer.ready && nameShown) results.forEach((r, i) => { if (!r.error && r.smiles && !polymers[i] && !anyGroup(i) && !nameStates.has(r.smiles) && !autoNameFailed.has(r.smiles)) void nameForPanel(r.smiles, exports[i].molblock); });
   saySelection(results);
   // the ribbon's Analysis box: the first structure's formula (and how many more), weight, exact mass and m/z
   const firstAt = results.findIndex((r) => !r.error && r.formula);

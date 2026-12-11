@@ -20,7 +20,7 @@ import { ask } from './ask';
 import { infoIcon, setInfo } from './info-tip';
 import { DEFAULT_SEARCH, type SearchOptions } from '../chem/conformer-rank';
 import { KCAL_PER_HARTREE, refineWithXtb, XTB_SOLVENTS, xtbMultiplicity, type XtbOptions, type XtbRunner } from '../chem/xtb';
-import { chargeAndMultiplicity, qmInput, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
+import { chargeAndMultiplicity, qmInput, qmUnwrittenIsotopes, xyzFile, QM_METHODS, methodFor, type QmOptions, type QmProgram } from '../chem/qm-input';
 
 /** What the conformer tiers need from the app. */
 export interface ConformerTools {
@@ -35,7 +35,8 @@ export interface ConformerTools {
   /** Settings kept between sessions. */
   prefs: { xtb: XtbOptions; qm: Partial<QmOptions>; save(): void };
   /** Save these input files (one file, or several in a zip). */
-  saveFiles(files: { name: string; text: string }[], ext: string): Promise<void>;
+  /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
+  saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
 }
 
 export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
@@ -874,7 +875,10 @@ export class Viewer3d {
       const f = qmInput(m, i, { ...o, title }, name);
       return { name: `${name}.${f.ext}`, text: f.text };
     });
-    await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+    const saved = await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+    // (a label neither table of nuclide masses has is written as a plain atom: said once saved)
+    const plain = qmUnwrittenIsotopes(m);
+    if (saved && plain.length) this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.`);
   }
 
   private async copyMol(): Promise<void> {
@@ -896,7 +900,7 @@ function shade(hex: string, k: number): string {
   return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`;
 }
 
-/** A conformer as a V2000 molfile with 3-D coordinates (Å), hydrogens included. */
+/** A conformer as a V2000 molfile with 3-D coordinates (Å), hydrogens included, with its charges and isotope labels. */
 export function molfile3d(m: Model3d, conf: number, name = ''): string {
   const xyz = m.conformers[conf].xyz;
   const f = (v: number) => v.toFixed(4).padStart(10);
@@ -912,6 +916,12 @@ export function molfile3d(m: Model3d, conf: number, name = ''): string {
   for (let k = 0; k < charged.length; k += 8) {
     const part = charged.slice(k, k + 8);
     lines.push(`M  CHG${i3(part.length)}${part.map(([i, c]) => ` ${i3(i + 1)} ${i3(c)}`).join('')}`);
+  }
+  // (isotope labels, ¹³C or D, as M  ISO lines: the mass number of each labeled atom)
+  const labeled = m.atoms.map((a, i) => [i, a.mass ?? 0] as const).filter(([, u]) => u);
+  for (let k = 0; k < labeled.length; k += 8) {
+    const part = labeled.slice(k, k + 8);
+    lines.push(`M  ISO${i3(part.length)}${part.map(([i, u]) => ` ${i3(i + 1)} ${i3(u)}`).join('')}`);
   }
   lines.push('M  END', '');
   return lines.join('\n');

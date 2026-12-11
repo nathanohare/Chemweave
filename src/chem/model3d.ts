@@ -53,7 +53,10 @@ export class Model3dBuilder {
           if (cb) { this.others.delete(m.id); cb(m); }
         }
       };
-      this.worker.onerror = (e) => reject(new Error('The 3-D model builder failed: ' + (e.message || 'unknown error')));
+      // (after it has started too: the calls waiting on it get the reason, and the next one starts it afresh)
+      // (only this worker's: a late error from one already ended doesn't end the one in its place)
+      const w = this.worker;
+      w.onerror = (e) => { if (this.worker === w) this.halt('The 3-D model builder failed: ' + (e.message || 'unknown error')); };
       this.send({ type: 'init', resources: this.resourcesUrl });
     });
     // let a later call try again after a failure
@@ -101,17 +104,22 @@ export class Model3dBuilder {
 
   /** Stop whatever the worker is doing (a long search): it is started afresh when next needed, and calls waiting get 'stopped'. */
   stop(): void {
+    this.halt('stopped');
+  }
+
+  /** Ends the worker; a start under way and every call waiting get `message`. */
+  private halt(message: string): void {
     // (a call waiting for the worker to start would otherwise wait for ever)
-    this.failStart?.(new Error('stopped'));
+    this.failStart?.(new Error(message));
     this.failStart = null;
     this.worker?.terminate();
     this.worker = null;
     this.started = null;
-    for (const [id, cb] of this.pending) cb({ type: 'build', id, model: null, message: 'stopped' });
+    for (const [id, cb] of this.pending) cb({ type: 'build', id, model: null, message });
     this.pending.clear();
-    for (const [, cb] of this.poses) cb({ problem: 'build', message: 'stopped' });
+    for (const [, cb] of this.poses) cb({ problem: 'build', message });
     this.poses.clear();
-    for (const [id, cb] of this.others) cb({ type: 'scan', id, result: null, message: 'stopped' });
+    for (const [id, cb] of this.others) cb({ type: 'scan', id, result: null, message });
     this.others.clear();
     this.progress.clear();
   }
