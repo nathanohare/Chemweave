@@ -517,7 +517,7 @@ function refKept(wb: Workbook, text: string | undefined, home: Sheet, showHidden
 export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
   const palette = chartPalette(chart);
   // (outer labels read for the whole chart, all its series together: MAX_LEVEL_LABELS)
-  let budget = MAX_LEVEL_LABELS;
+  let budget = MAX_LEVEL_LABELS, chars = 0;
   return chart.series.map((s, i) => {
     const yv = refValues(wb, s.y, home, chart.showHidden, leaveOut) ?? [];
     const xv = s.x ? refValues(wb, s.x, home, chart.showHidden, leaveOut) ?? [] : null;
@@ -534,7 +534,19 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     const per = refs?.length ? Math.max(1, cats.length, levelCells(wb, refs[0], home)) : 1;
     const outer = refs?.slice(0, Math.floor(budget / per));
     if (outer?.length) budget -= outer.length * per;
-    if (outer?.length) d.levels = outer.map((f) => { const v = levelLabels(wb, f, home, chart.showHidden, leaveOut); return cats.map((_, j) => v[j] ?? ''); });
+    // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
+    // written out in full for each when the chart is saved; the levels past it left off)
+    if (outer?.length) {
+      const levels: string[][] = [];
+      for (const f of outer) {
+        const v = levelLabels(wb, f, home, chart.showHidden, leaveOut);
+        const row = cats.map((_, j) => v[j] ?? '');
+        for (const t of row) chars += t.length;
+        if (chars > MAX_LEVEL_CHARS) break;
+        levels.push(row);
+      }
+      if (levels.length) d.levels = levels;
+    }
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];
       d.sizes = ys.map((_, j) => (s.size ? sz[j] ?? NaN : 1));

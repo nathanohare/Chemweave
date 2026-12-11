@@ -1,0 +1,5 @@
+Fixed: Document: opening a Word file with a shape of its own geometry whose curve turns thousands of times, or gives a number hundreds of digits long, no longer hangs the program; such a curve is drawn as one turn, and a shape too big to read is left out and said so.
+Fixed: Document: a group of Word's shapes rotated or flipped as a whole opens with its lines, connectors and drawn outlines turned and flipped with it, and its boxes where the group puts them, as its pictures already were.
+Fixed: Spreadsheet, Document and Slides: a chart's outer category labels are kept to a total length, so a sheet of very long labels can't make saving the chart write hundreds of millions of characters.
+Fixed: Spreadsheet, Document and Slides: a chart plotted by rows whose categories come from a square block of cells (two levels of two categories, say) keeps its inner labels and outer groups the right way round when the file is opened and saved again.
+Fixed: Document: a figure laid out while its picture was still loading is laid out again once the picture has loaded, so it no longer stays at a small placeholder size until the next edit.

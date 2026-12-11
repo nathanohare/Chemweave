@@ -5,7 +5,7 @@
 
 import { Package, PackageReader, kids, NS, REL } from './ooxml';
 import { applyColorMods, themeColorHex } from './dml-color';
-import { chartXml, readChartXml, levelBlock, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
+import { chartXml, readChartXml, levelBlock, seriesAcross, CT_CHART, REL_CHART, CT_CHARTEX, REL_CHARTEX, CX_NS, addChartExStyle } from './xlsx-chart';
 import { writeXlsx, textInput, type XlsxPictures } from './xlsx';
 import { ChartBox, boxBook, boxData, boxFromCaches, PX_PER_PT } from '../sheet/chart-box';
 import { newChartId, isChartEx, type Chart } from '../sheet/chart';
@@ -127,7 +127,7 @@ export function cachesOf(doc: Document, cut?: { values: number }): { ref: string
     const cache = kids(el, 'multiLvlStrCache')[0];
     const lvls = kids(cache, 'lvl');
     const n = pointCount(kids(cache, 'ptCount')[0]?.getAttribute('val'), lvls.flatMap((l) => kids(l, 'pt')), cut);
-    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length, n);
+    const block = levelBlock(kids(el, 'f')[0]?.textContent ?? '', lvls.length, n, seriesAcross(el));
     if (!block) continue;
     lvls.forEach((lvl, li) => {
       if (li >= block.levels || !room(n)) return;

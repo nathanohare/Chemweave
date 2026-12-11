@@ -9447,6 +9447,8 @@ onImageReady(() => {
     renderer.repaintAll();
     editor.requestScene();
     slideList.refreshAll();
+    // (a document's figure laid out while its picture loaded was measured without it: laid out again)
+    if (figures.takeLoadingSeen()) docMode?.fontsChanged();
   }, 60);
 });
 

@@ -60,8 +60,16 @@ function presetPath(geom: Element, prst: string, w: number, h: number): WordPath
 /** A number of a custom geometry's point (a guide's name, not worked out here, is null). */
 function num(v: string | null): number | null {
   if (v === null || !/^-?\d+(\.\d+)?$/.test(v.trim())) return null;
-  return Number(v);
+  // (a number too big to be a number, hundreds of digits in a damaged or hostile file, is not read either)
+  const n = Number(v);
+  return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : null;
 }
+
+/** The largest coordinate or angle read (ST_Coordinate's limit, ECMA-376 Part 1, 20.1.10.16): past it the shape is not read. */
+const MAX_COORD = 27273042316900;
+
+/** The most Bézier points one shape's paths are read to: past it the shape is not read, so a hostile file can't fill memory. */
+export const MAX_PATH_POINTS = 100000;
 
 /**
  * A custom geometry's paths (a:custGeom's a:pathLst, ECMA-376 Part 1, 20.1.9.15) in its box
@@ -71,6 +79,8 @@ function num(v: string | null): number | null {
  */
 function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: number }): WordPath[] | null {
   const out: WordPath[] = [];
+  // (the points of the paths done, for MAX_PATH_POINTS)
+  let total = 0;
   for (const path of kids(kid(geom, 'pathLst'), 'path')) {
     const pw = num(path.getAttribute('w')) || emu.w, ph = num(path.getAttribute('h')) || emu.h;
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
@@ -80,7 +90,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
       const x = num(el?.getAttribute('x') ?? null), y = num(el?.getAttribute('y') ?? null);
       return x === null || y === null ? null : { x: x * sx, y: y * sy };
     };
-    const done = () => { if (cur && cur.pts.length >= 4) out.push(cur); cur = null; };
+    const done = () => { if (cur && cur.pts.length >= 4) { out.push(cur); total += cur.pts.length; } cur = null; };
     for (const step of kids(path)) {
       const ps = kids(step, 'pt').map(pt);
       if (ps.some((p) => !p)) return null;
@@ -100,7 +110,8 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         const wr = num(step.getAttribute('wR')), hr = num(step.getAttribute('hR')), st = num(step.getAttribute('stAng')), sw = num(step.getAttribute('swAng'));
         if (wr === null || hr === null || st === null || sw === null) return null;
         const rx = wr * sx, ry = hr * sy;
-        const a0 = (st / 60000) * (Math.PI / 180), da = (sw / 60000) * (Math.PI / 180);
+        // (a sweep of more than a whole turn draws the same ellipse: taken as one turn, so the parts below stay few)
+        const a0 = (st / 60000) * (Math.PI / 180), da = (Math.max(-21600000, Math.min(21600000, sw)) / 60000) * (Math.PI / 180);
         const cx = last.x - rx * Math.cos(a0), cy = last.y - ry * Math.sin(a0);
         const parts = Math.max(1, Math.ceil(Math.abs(da) / (Math.PI / 2)));
         const d = da / parts, k = (4 / 3) * Math.tan(d / 4);
@@ -118,6 +129,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         c.closed = true;
         done();
       }
+      if (total + c.pts.length > MAX_PATH_POINTS) return null;
     }
     done();
   }
@@ -127,9 +139,10 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
 /**
  * The paths of a Word shape's outline (its spPr) `w` × `h` points big, flipped and turned as its
  * a:xfrm says (about its middle, ECMA-376 Part 1, 20.1.7.6): a line's or connector's, or a custom
- * geometry's. Null for any other shape, or one not read here.
+ * geometry's. Null for any other shape, or one not read here. `group`: the turn and flips of the
+ * Word group it is in, done after its own, about its middle (where the group puts it is the caller's).
  */
-export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: { w: number; h: number }): WordPath[] | null {
+export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: { w: number; h: number }, group?: { rot?: number; flipH?: boolean; flipV?: boolean }): WordPath[] | null {
   const prst = kid(spPr, 'prstGeom');
   const cust = kid(spPr, 'custGeom');
   let paths: WordPath[] | null = null;
@@ -147,5 +160,12 @@ export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: 
     const x = (flipH ? w - p.x : p.x) - cx, y = (flipV ? h - p.y : p.y) - cy;
     return { x: cx + x * cos - y * sin, y: cy + x * sin + y * cos };
   };
-  return paths.map((p) => ({ ...p, pts: p.pts.map(place) }));
+  // (the group's turn about the shape's own middle: with the middle moved where the group turns it, the same as turning the group)
+  const ga = ((group?.rot ?? 0) * Math.PI) / 180, gcos = Math.cos(ga), gsin = Math.sin(ga);
+  const inGroup = (p: Vec): Vec => {
+    const x = (group?.flipH ? -1 : 1) * (p.x - cx), y = (group?.flipV ? -1 : 1) * (p.y - cy);
+    return { x: cx + x * gcos - y * gsin, y: cy + x * gsin + y * gcos };
+  };
+  const all = group && (group.rot || group.flipH || group.flipV) ? (p: Vec) => inGroup(place(p)) : place;
+  return paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
 }
