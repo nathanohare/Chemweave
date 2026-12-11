@@ -2927,7 +2927,7 @@ class CdxmlWriter {
     const worked = (r: Arrow): StepRoles => {
       if (!linked) {
         items ??= schemeItems(doc, plainMeasure(doc));
-        const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength) }));
+        const all = [...doc.arrows.values()].filter((a) => isStepArrow(doc, a)).map((a) => ({ arrow: a, roles: rolesOf(a, items!, doc.style.bondLength, doc) }));
         linkRows(all, items, doc.style.bondLength);
         linked = new Map(all.map((x) => [x.arrow.id, x.roles]));
       }
@@ -2940,7 +2940,15 @@ class CdxmlWriter {
       const old = stepOf.get(e);
       const o = this.orig<Arrow>('r', r.id);
       // a step from the file whose roles weren't changed stays exactly as ChemDraw wrote it
-      if (old && o && r.step && deepEqual(r.step, o.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
+      // (and that reads no more now: a starting material or product drawn in line since is saved too)
+      // (only for one added to what the file's step names, so a file's step is never rewritten otherwise)
+      const grew = (st: StepRoles) => {
+        items ??= schemeItems(doc, plainMeasure(doc));
+        const now = rolesOf(r, items, doc.style.bondLength, doc);
+        const had = new Set([...st.reactants, ...st.products]), has = new Set([...now.reactants, ...now.products]);
+        return [...had].every((x) => has.has(x)) && [...has].some((x) => !had.has(x));
+      };
+      if (old && o && r.step && deepEqual(r.step, o.step) && !grew(r.step)) { this.fixStepArrow(old, e); this.fillAtomMap(old, r.step); continue; }
       if (!r.step && !rewriting && !old) continue;
       const roles = worked(r);
       if (!isStep(roles) && !r.step) {

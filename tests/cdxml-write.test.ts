@@ -126,6 +126,17 @@ function has(xml: string, tag: string, id: string): boolean {
 }
 
 describe('saving a file that was opened', () => {
+  it("saves a structure drawn in line with a file's reaction step since as one of its products (#796)", () => {
+    const doc = open();
+    const L = doc.style.bondLength;
+    const first = doc.edit('draw', () => { const a = doc.addAtom(215, 105, 6), b = doc.addAtom(215 + L, 105, 6); doc.addBond(a.id, b.id); return a.id; });
+    const out = writeCdxml(doc);
+    const products = attr(out, 'step', '51', 'ReactionStepProducts');
+    expect(products, 'the new structure is named as the step\'s product').toBeTruthy();
+    expect(attr(out, 'step', '51', 'ReactionStepReactants')).toBe('10');
+    void first;
+  });
+
   it('gives back the same bytes when nothing changed', () => {
     expect(writeCdxml(open())).toBe(FILE);
   });

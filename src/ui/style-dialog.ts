@@ -372,6 +372,8 @@ export function editDrawingStyle(o: StyleDialogOptions): Promise<StyleChoice | n
     labelSize.addEventListener('input', syncDependentRatios);
     labelSize.addEventListener('change', syncDependentRatios);
     const showColor = (c: TiedCtl) => {
+      // (the color is in no field: the settings window reads it here to see that it changed)
+      c.color.dataset.state = c.colorValue ?? '';
       c.color.replaceChildren(colourButton(new Doc(), c.colorValue, (v) => { c.colorValue = v && v.toLowerCase() !== '#000000' ? v.toLowerCase() : undefined; showColor(c); c.color.dispatchEvent(new Event('input', { bubbles: true })); }, { autoLabel: 'Automatic', autoSwatch: '#000000' }));
     };
     const showTiedHints = () => {

@@ -80,6 +80,18 @@ const parseCdxml = (cdxml: string): Element => {
   return new DOMParser().parseFromString(text, 'application/xml').documentElement;
 };
 
+/**
+ * A node's charge: its own, or, for an abbreviation (OTf⁻, BF₄⁻ drawn as one label), that of the atoms
+ * of the fragment inside it, where ChemDraw keeps it (src/io/cdxml.ts reads it the same way).
+ */
+function nodeCharge(n: Element, depth = 0): number {
+  if (n.hasAttribute('Charge')) return Number(n.getAttribute('Charge')) || 0;
+  if (depth > 4) return 0;
+  let sum = 0;
+  for (const f of kids(n)) if (f.tagName === 'fragment') for (const a of kids(f)) if (a.tagName === 'n' && a.getAttribute('NodeType') !== 'ExternalConnectionPoint') sum += nodeCharge(a, depth + 1);
+  return sum;
+}
+
 /** The structures of a drawing with their places, each with the ID label nearest below or beside it. */
 export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'molfileOf'>): Structure[] {
   const root = parseCdxml(cdxml);
@@ -93,7 +105,7 @@ export function drawingStructures(cdxml: string, tools: Pick<StructureTools, 'mo
       if (!box || !nodes.length) continue;
       const molblock = molOf([el], tools);
       if (!molblock) continue;
-      const charge = nodes.reduce((n, a) => n + (Number(a.getAttribute('Charge') ?? 0) || 0), 0);
+      const charge = nodes.reduce((n, a) => n + nodeCharge(a), 0);
       structures.push({ molblock, frags: [el], box, label: '', charge, atoms: nodes.length });
     } else if (el.tagName === 't') {
       const text = textOf(el), box = boxOf(el);
