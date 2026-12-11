@@ -578,6 +578,8 @@ describe('outside review of #844', () => {
     const kept = tables.flatMap((t) => t.table.rows.flat()).filter((c) => c.runs.some((r) => r.obj !== undefined)).length;
     // (each table alone fits: 4 copies of 8 million characters; all 12 together, 48 copies, do not)
     expect(kept).toBeLessThan(24);
+    // (a table met after the budget is spent still keeps its first row)
+    expect(tables.every((t) => t.table.rows.length === 1 && t.table.rows[0].some((c) => c.runs.some((r) => r.obj !== undefined)))).toBe(true);
     expect(warnings.join(' ')).toMatch(/too much text/);
   });
 

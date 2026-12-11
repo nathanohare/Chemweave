@@ -881,7 +881,8 @@ class OdtReader {
     // (the budget is the whole document's, so many tables each repeating a big cell stay bounded too)
     for (const r of rowEls.slice(0, last + 1)) {
       if (rows.length >= rowsWithin(widest)) { this.warnings.add(LONG_TABLE_NOTE); break; }
-      if (this.tableRoom <= 0) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
+      // (each table keeps its first row, as a later table met after the budget is spent would otherwise be left empty)
+      if (this.tableRoom <= 0 && rows.length) { this.warnings.add(LONG_TEXT_TABLE_NOTE); break; }
       const row: TableCell[] = [];
       let rowWeight = 0;
       for (const c of kids(r.el)) {
