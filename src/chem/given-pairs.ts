@@ -5,6 +5,7 @@
 import { hasImplicitH, implicitHydrogens, isMetal, lowestValence } from './elements';
 import { groupFormula } from './group-formula';
 import { L_LIGAND_NAMES, NICKNAMES, kekulize, parseSmiles, tokenize, type MiniGraph } from './labels';
+import { givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 
 /**
  * A formula's graph with each neutral ligand written in it (dppe, en, cod, PPh3) given to its
@@ -96,25 +97,37 @@ export function givenPairs(g: MiniGraph, body: string, opts: { files?: boolean; 
   if (opts.files) {
     d.bonds = d.bonds.map((b) => (dative(b) ? { a: given.has(b.a) ? b.a : b.b, b: given.has(b.a) ? b.b : b.a, order: 9 } : b));
     // a chelating ligand (en, dppe, bpy, dme) gives its metal a lone pair from each end, where the
-    // label joins it once: the file gets a coordination bond from its other donor atom too (no
-    // hydrogens change: a lone pair given takes none); review of PR #1083
-    // (any listed ligand with two or more atoms of the giving atom's element: en, dppe, bpy, dme,
-    // Xantphos's two P, dtbbpy; the element as in the free molecule, from the ligand's SMILES)
-    const chelates = new Set(names.filter((n) => { const z = new Map<number, number>(); for (const a of parseSmiles(NICKNAMES[n]).atoms) if (LONE_PAIR.has(a.z)) z.set(a.z, (z.get(a.z) ?? 0) + 1); return [...z.values()].some((k) => k > 1); }).map((n) => groupFormula(parseSmiles(NICKNAMES[n]), 0)));
-    if (chelates.size && opts.chelates !== false) {
+    // label joins it once: the file gets a coordination bond from its other donor atoms too (no
+    // hydrogens change: a lone pair given takes none); review of PR #1083. Which atoms, as the
+    // ligand's own drawing on a metal bonds it (ligand-bonding.ts: both P of dppe, the P and N of
+    // PHOX, one N of pyrazine), so a text box, a label's file and Expand Label agree; for a listed
+    // name with no drawing, as before, the other atoms of the giving atom's element (review of #1146)
+    const byFormula = new Map(names.map((n) => [groupFormula(parseSmiles(NICKNAMES[n]), 0), n]));
+    if (byFormula.size && opts.chelates !== false) {
+      const sum = (j: number) => bonds.reduce((t, b) => t + (b.a === j || b.b === j ? (metal(other(b, j)) ? 0 : b.order) : 0), d.atoms[j].hCount ?? 0);
       for (const i of [...given]) {
         const m = bonds.map((b) => (b.a === i || b.b === i ? other(b, i) : -1)).find((n) => n >= 0 && metal(n));
         if (m === undefined) continue;
         const part = ligandPart(i);
         const at = new Map(part.map((x, k) => [x, k]));
         const sub: MiniGraph = { atoms: part.map((x) => ({ ...d.atoms[x] })), bonds: g.bonds.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) };
-        if (!chelates.has(groupFormula(sub, 0))) continue;
-        // (the other atoms of its element that keep a lone pair: the en's second N, the dppe's second P)
-        for (const j of part) {
-          if (j === i || given.has(j) || g.atoms[j].z !== g.atoms[i].z || bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)))) continue;
-          d.bonds.push({ a: j, b: m, order: 9 });
-          given.add(j);
+        const name = byFormula.get(groupFormula(sub, 0));
+        if (!name) continue;
+        const how = ligandBonding(name);
+        const free = (j: number) => !given.has(j) && !bonds.some((b) => (b.a === j || b.b === j) && metal(other(b, j)));
+        let more: number[];
+        if (how) {
+          const adj = part.map((): number[] => []);
+          for (const b of bonds) if (at.has(b.a) && at.has(b.b)) { adj[at.get(b.a)!].push(at.get(b.b)!); adj[at.get(b.b)!].push(at.get(b.a)!); }
+          const got = moreDonors(how, adj, at.get(i)!, (k) => g.atoms[part[k]].z, (k) => free(part[k]) && givesLonePair(g.atoms[part[k]].z, g.atoms[part[k]].charge, sum(part[k]), how.x));
+          more = (got ?? []).map((k) => part[k]);
+        } else {
+          const z = new Map<number, number>();
+          for (const a of parseSmiles(NICKNAMES[name]).atoms) if (LONE_PAIR.has(a.z)) z.set(a.z, (z.get(a.z) ?? 0) + 1);
+          // (the other atoms of its element that keep a lone pair: the en's second N, the dme's second O)
+          more = (z.get(g.atoms[i].z) ?? 0) > 1 ? part.filter((j) => j !== i && g.atoms[j].z === g.atoms[i].z && free(j)) : [];
         }
+        for (const j of more) { d.bonds.push({ a: j, b: m, order: 9 }); given.add(j); }
       }
     }
   } else d.bonds = d.bonds.filter((b) => !dative(b));

@@ -13,9 +13,8 @@ import { elementNumber, hasImplicitH, implicitHydrogens, isMetal } from './eleme
 import { graphSmiles } from './group-smiles';
 import { groupFormula } from './label-tip';
 import { givenPairs } from './given-pairs';
-import { givesLonePair, ligandBonding } from './expand';
-import { ligandByAbbr } from './ligands';
-import { L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniBond, type MiniGraph } from './labels';
+import { ligandBonding } from './ligand-bonding';
+import { L_LIGAND_NAMES, NICKNAMES, kekulize, labelGraph, labelOverValent, parseSmiles, tokenize, type MiniGraph } from './labels';
 import { SPECIES_BY_NAME, type SpeciesEntry, type SpeciesKind } from './species-list';
 import { arrowTexts } from './arrow-text';
 import { isStepArrow, itemFinder, plainMeasure, ROLE_LIMITS, schemeItems, type Item } from './reaction';
@@ -279,22 +278,20 @@ function readFormula(body: string, written: number): Species | null {
 /** Elements whose atom gives a metal a lone pair (groups 15 to 17), as given-pairs.ts counts them. */
 const LONE_PAIR_Z = new Set([7, 8, 9, 15, 16, 17, 33, 34, 35, 51, 52, 53]);
 
-/** Alkene ligands, bonded side-on, that have no drawing of their own to say so (ligandBonding). */
-const ALKENE_LIGANDS = new Set(['cod', 'COD', 'nbd', 'NBD', 'dba', 'coe', 'COE', 'C2H4']);
+/** An alkene ligand, bonded side-on, that has no drawing of its own to say so (ligandBonding): dba, whose first atom is its carbonyl O. */
+const ALKENE_LIGANDS = new Set(['dba']);
 
 /**
- * A metal formula as drawn (Species.drawn): each neutral ligand's lone pair given to its metal kept
- * as a coordination bond, from the atoms its name's drawing bonds to a metal (ligandBonding): one
- * for DMAP, DABCO or dioxane, however many N or O they have; both P and the N of a PNP pincer; the
- * P and N of PHOX. A ligand's other donor atoms are bonded only where the ligand has exactly as many
- * atoms of each such element that can give a pair (givesLonePair), so bipyrimidine, whose four N
- * can't be told apart, keeps the one. A π ligand (cod, dba, nbd: a bond from one atom would misstate
- * it; only carbon monoxide's C is a lone-pair donor) is left free beside the metal, as before.
- * Undefined, so the formula is drawn as its salt and free ligands, when nothing is left bonded or a
- * ligand holds a metal of its own written apart (dppf's iron, which would be left as a lone ion).
+ * A metal formula as drawn (Species.drawn): each neutral ligand's lone pairs given to its metal kept
+ * as coordination bonds, from the atoms its drawing bonds to a metal (givenPairs with files, as a
+ * label's file has them: one N of pyrazine, both P and the N of a PNP pincer). A π ligand's bond
+ * (cod, nbd, dba: a bond from one atom would misstate it; only carbon monoxide's C is a lone-pair
+ * donor) is left out, so it is drawn free beside the metal, as before. Undefined, so the formula is
+ * drawn as its salt and free ligands, when nothing is left bonded or a ligand holds a metal of its
+ * own written apart (dppf's iron, which would be left as a lone ion).
  */
 function drawnComplex(g: MiniGraph, body: string): MiniGraph | undefined {
-  const d = givenPairs(g, body, { files: true, chelates: false });
+  const d = givenPairs(g, body, { files: true });
   if (!d) return undefined;
   const metal = (i: number) => isMetal(d.atoms[i].z) && !d.atoms[i].dummy;
   // each ligand's atoms: joined without passing a metal
@@ -303,35 +300,16 @@ function drawnComplex(g: MiniGraph, body: string): MiniGraph | undefined {
   for (const b of d.bonds) if (b.order !== 9 && !metal(b.a) && !metal(b.b)) part[find(b.a)] = find(b.b);
   const names = new Map<string, string>();
   for (const t of tokenize(body)) if (t.kind === 'nick' && L_LIGAND_NAMES.has(t.text) && NICKNAMES[t.text]) names.set(groupFormula(parseSmiles(NICKNAMES[t.text]), 0), t.text);
-  const given = new Map<number, number[]>();
-  d.bonds.forEach((b, k) => { if (b.order === 9) { const r = find(b.a); const l = given.get(r); if (l) l.push(k); else given.set(r, [k]); } });
-  const drop = new Set<number>();
-  const more: MiniBond[] = [];
-  for (const [r, ks] of given) {
-    const atoms = d.atoms.map((_, i) => i).filter((i) => !metal(i) && find(i) === r);
+  const sideOn = new Set<number>();
+  for (const b of d.bonds) {
+    if (b.order !== 9 || sideOn.has(find(b.a))) continue;
+    const atoms = d.atoms.map((_, i) => i).filter((i) => !metal(i) && find(i) === find(b.a));
     const at = new Map(atoms.map((x, k) => [x, k]));
-    const inside = d.bonds.filter((b) => b.order !== 9 && at.has(b.a) && at.has(b.b));
-    const name = names.get(groupFormula({ atoms: atoms.map((x) => d.atoms[x]), bonds: inside.map((b) => ({ ...b, a: at.get(b.a)!, b: at.get(b.b)! })) }, 0));
-    const how = name ? ligandBonding(name) : null;
-    const carbonOnly = ks.some((k) => { const a = d.atoms[d.bonds[k].a]; return !LONE_PAIR_Z.has(a.z) && !(a.z === 6 && a.charge === -1); });
-    if ((name && (ALKENE_LIGANDS.has(name) || how?.pi)) || carbonOnly) { for (const k of ks) drop.add(k); continue; }
-    if (!how || how.donors.length <= ks.length) continue;
-    // (the donors the drawing has besides the ones given, each element's atoms taken only when exactly as many can give a pair)
-    const want = [...how.donors];
-    let ok = true;
-    for (const k of ks) { const j = want.indexOf(d.atoms[d.bonds[k].a].z); if (j < 0) ok = false; else want.splice(j, 1); }
-    const lib = name ? ligandByAbbr(name) : undefined;
-    const sum = (i: number) => inside.reduce((t, b) => t + (b.a === i || b.b === i ? b.order : 0), 0) + (d.atoms[i].hCount ?? 0);
-    const taken = new Set(ks.map((k) => d.bonds[k].a));
-    const extra: number[] = [];
-    for (const z of new Set(want)) {
-      const c = atoms.filter((i) => !taken.has(i) && d.atoms[i].z === z && givesLonePair(z, d.atoms[i].charge, sum(i), lib?.x ?? 0));
-      if (c.length !== want.filter((x) => x === z).length) ok = false;
-      extra.push(...c);
-    }
-    if (ok) for (const j of extra) more.push({ a: j, b: d.bonds[ks[0]].b, order: 9 });
+    const name = names.get(groupFormula({ atoms: atoms.map((x) => d.atoms[x]), bonds: d.bonds.filter((e) => e.order !== 9 && at.has(e.a) && at.has(e.b)).map((e) => ({ ...e, a: at.get(e.a)!, b: at.get(e.b)! })) }, 0));
+    if (name && (ALKENE_LIGANDS.has(name) || ligandBonding(name)?.pi)) sideOn.add(find(b.a));
   }
-  d.bonds = [...d.bonds.filter((_, k) => !drop.has(k)), ...more];
+  // (and any other bond from a carbon that isn't carbon monoxide's)
+  d.bonds = d.bonds.filter((b) => b.order !== 9 || (!sideOn.has(find(b.a)) && (LONE_PAIR_Z.has(d.atoms[b.a].z) || (d.atoms[b.a].z === 6 && d.atoms[b.a].charge === -1))));
   if (!d.bonds.some((b) => b.order === 9)) return undefined;
   const bonded = new Set(d.bonds.flatMap((b) => [b.a, b.b]));
   if (d.atoms.some((_, i) => metal(i) && !bonded.has(i)) && d.atoms.filter((_, i) => metal(i)).length > 1) return undefined;
@@ -504,13 +482,15 @@ export function speciesSmiles(sp: Species): string {
   return sp.drawn && ringClosures(sp.drawn) <= 99 ? graphSmilesOf(sp.drawn) : graphSmilesOf(sp.graph);
 }
 
-/** How many ring-closure numbers a graph's SMILES needs: its bonds less those of a tree through each molecule. */
+/** How many ring-closure numbers a graph's SMILES needs, at most, in one molecule (each is written on its own): its rings. */
 function ringClosures(g: MiniGraph): number {
   const part = g.atoms.map((_, i) => i);
   const find = (i: number): number => (part[i] === i ? i : (part[i] = find(part[i])));
-  let joins = 0;
-  for (const b of g.bonds) { const p = find(b.a), q = find(b.b); if (p !== q) { part[p] = q; joins++; } }
-  return g.bonds.length - joins;
+  const closing: number[] = [];
+  for (const b of g.bonds) { const p = find(b.a), q = find(b.b); if (p !== q) part[p] = q; else closing.push(b.a); }
+  const rings = new Map<number, number>();
+  for (const a of closing) rings.set(find(a), (rings.get(find(a)) ?? 0) + 1);
+  return Math.max(0, ...rings.values());
 }
 
 /** A graph's SMILES, molecules joined by dots. */

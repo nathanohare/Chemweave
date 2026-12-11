@@ -6,20 +6,12 @@
 import type { Doc, Atom, Bond, BondDisplay } from '../model';
 import { isMetalAtom, outsideValence } from '../model';
 import { Vec, dist, angleOf, DEG } from '../geom';
-import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, lowestValence, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
-import { DONOR_ELEMENTS, NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, sameDonorAtoms, type MiniGraph } from './labels';
+import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, negativeChargeSite, v2000LineMass, valenceOfBonds } from './elements';
+import { NICKNAMES, atomLabelGraph, isGenericLabel, labelGraph, nameStandsForGroup, sameDonorAtoms, type MiniGraph } from './labels';
 import { templateById, atomPlacements, crowdingOf, placeTemplate, freePlacement, type Template, type TemplateAtom, type TemplateBond, type TemplateShape, type TemplateHapto, type TemplateVariable } from './templates';
 import { ligandByAbbr } from './ligands';
+import { LIGAND_TEMPLATE, givesLonePair, ligandBonding, moreDonors } from './ligand-bonding';
 import { v2000Lines } from './engine-guard';
-
-/** Ligand abbreviations with a template, by the label written on the drawing. */
-// (no prototype: a label such as "constructor" names no template)
-const LIGAND_TEMPLATE: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
-  PPh3: 'pph3', PCy3: 'pcy3', PtBu3: 'ptbu3', 'P(t-Bu)3': 'ptbu3', XPhos: 'xphos', SPhos: 'sphos',
-  dppe: 'dppe', dppp: 'dppp', dppf: 'dppf', BINAP: 'binap', Xantphos: 'xantphos', IMes: 'imes', IPr: 'ipr',
-  CO: 'co', MeCN: 'mecn', NCMe: 'mecn', py: 'py', bpy: 'bipy', bipy: 'bipy', phen: 'phen', TMEDA: 'tmeda', tmeda: 'tmeda',
-  en: 'en', acac: 'acac', Cp: 'cp', 'Cp*': 'cpstar', C6H6: 'benzene', COD: 'cod', cod: 'cod',
-});
 
 /** The metal a label hangs from, when its only bond is to one. */
 function metalOf(doc: Doc, a: Atom): Atom | null {
@@ -433,8 +425,9 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
     // A chelate's label on a metal over a group other than the one its name stands for, with the
     // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor atoms,
     // not one: each other donor gets a dative bond to the metal (chelateDonors)
-    // (only for a label bonded by a plain single or dative bond: a partial or ionic one stays what it was)
-    if (isMetalAtom(nb) && a.label && rest.order === 1 && (rest.display === 'solid' || rest.display === 'dative') && !nameStandsForGroup(a) && sameDonorAtoms(a)) {
+    // (only for a label bonded by a single bond, drawn plain, wedged, bold or as a dative arrow: a
+    // partial, ionic, hydrogen or wavy one stays what it was)
+    if (isMetalAtom(nb) && a.label && rest.order === 1 && !['ionic', 'hydrogen', 'wavy', 'wavyWedge'].includes(rest.display) && !nameStandsForGroup(a) && sameDonorAtoms(a)) {
       for (const i of chelateDonors(a.label, raw, f, ids)) doc.addBond(ids[i], nb.id, 1, 'dative', extra);
     }
   } else {
@@ -446,60 +439,22 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
 }
 
 /**
- * How a ligand's drawing on a metal bonds it: the elements of the atoms bonded to the metal (dppe
- * P and P, PHOX P and N, MeCN N), and whether it is bonded side-on (a π ligand: cod, Cp). Null for a
- * name with no drawing.
- */
-export function ligandBonding(label: string): { donors: number[]; pi: boolean } | null {
-  const lib = ligandByAbbr(label);
-  const t = templateById(LIGAND_TEMPLATE[label] ?? lib?.tpl ?? '');
-  const m = t ? t.atoms.findIndex((x) => x[4] === 'M') : -1;
-  if (!t || m < 0) return null;
-  const donors = t.bonds.filter((b) => b[0] === m || b[1] === m).map((b) => elementNumber(t.atoms[b[0] === m ? b[1] : b[0]][2]) ?? 0);
-  return { donors, pi: !!lib?.hapto || !!t.hapto?.length };
-}
-
-/**
- * Whether an atom of a ligand can give its metal a lone pair as drawn (`sum`, its bond orders, an
- * aromatic one 1.5): not past its lowest valence (a P=O phosphorus, an N⁺), and, for a ligand that
- * also shares a bond (`x`, acac, 8-hydroxyquinolinate), not one that still carries an H (the OH of
- * 8-hydroxyquinoline, whose H would have to go).
- */
-export function givesLonePair(z: number, charge: number, sum: number, x: number): boolean {
-  const low = lowestValence(z, charge);
-  return !charge && low !== undefined && sum <= low + 1e-6 && (!x || !hasImplicitH(z) || sum >= low - 1e-6);
-}
-
-/**
  * The atoms of an expanded chelate's group, besides the one bonded to the metal already (`f`), that
- * give the metal the rest of its lone pairs: by the elements of the donor atoms its name's drawing
- * bonds to the metal (ligandBonding: dppe two P, PHOX a P and an N, acac two O), each element's
- * atoms in the group that can give one (givesLonePair) taken only when there are exactly as many as
- * are wanted, so a non-binding ether or acetal O (Xantphos, SEGPHOS, DIOP) never gets one. None for
- * a chelate with more than one X (salen, whose phenolate O would need its H taken off), a carbon
- * donor (a PCP pincer's aryl C) or a π ligand, nor when the group's atoms can't tell which bind
- * (Tp's six N for three sites): left as before, bonded by the one atom.
+ * give the metal the rest of its lone pairs, as its name's drawing bonds them (moreDonors: the same
+ * elements, each as many bonds from the others as in the drawing, each able to give a pair), so a
+ * non-binding ether O (Xantphos, SEGPHOS, DIOP) never gets one. None for a chelate with more than
+ * one X (salen, whose phenolate O would need its H taken off), a carbon donor (a PCP pincer's aryl
+ * C) or a π ligand: left as before, bonded by the one atom.
  */
 function chelateDonors(label: string, raw: RawMol, f: number, ids: number[]): number[] {
   const lib = ligandByAbbr(label);
   const how = lib && !lib.hapto && lib.x <= 1 && lib.l + lib.x > 1 ? ligandBonding(label) : null;
-  if (!how || how.pi) return [];
-  const want = [...how.donors];
-  if (want.some((z) => !DONOR_ELEMENTS.has(z))) return [];
-  // (the atom already bonded is one of them)
-  const fz = elementNumber(raw.atoms[f]?.sym ?? '') ?? 0;
-  const k = want.indexOf(fz);
-  if (k < 0) return [];
-  want.splice(k, 1);
+  if (!how) return [];
+  const adj = raw.atoms.map((): number[] => []);
+  for (const [u, v] of raw.bonds) if (ids[u] >= 0 && ids[v] >= 0 && u !== v) { adj[u].push(v); adj[v].push(u); }
   const sum = (i: number) => raw.bonds.reduce((t, [u, v, o]) => t + (u === i || v === i ? (o === 4 ? 1.5 : o) : 0), 0);
-  const out: number[] = [];
-  for (const z of new Set(want)) {
-    const n = want.filter((x) => x === z).length;
-    const atoms = raw.atoms.map((_, i) => i).filter((i) => i !== f && ids[i] >= 0 && elementNumber(raw.atoms[i].sym) === z && givesLonePair(z, raw.atoms[i].chg, sum(i), lib!.x));
-    if (atoms.length !== n) return [];
-    out.push(...atoms);
-  }
-  return out;
+  const z = (i: number) => elementNumber(raw.atoms[i].sym) ?? 0;
+  return moreDonors(how, adj, f, z, (i) => ids[i] >= 0 && givesLonePair(z(i), raw.atoms[i].chg, sum(i), lib!.x)) ?? [];
 }
 
 /** `n` directions (radians) spread round an atom away from the bonds it has (`taken`, radians). */

@@ -2259,8 +2259,8 @@ function groupForm(g: MiniGraph): { kind: string[]; nb: { to: number; order: num
   return { kind, nb };
 }
 
-/** The most atoms a group may have to be compared atom by atom (a larger one is compared by its make-up alone). */
-const SAME_GROUP_ATOMS = 300;
+/** The most rounds of refining atom classes (a long chain would take as many as it has atoms; the atom-by-atom match after them is exact all the same). */
+const SAME_GROUP_ROUNDS = 64;
 
 /**
  * Whether two groups are the same structure, however either is written (groupForm): the same atoms
@@ -2272,19 +2272,13 @@ function sameGroup(p: MiniGraph, q: MiniGraph): boolean {
   if (n !== q.atoms.length || p.bonds.length !== q.bonds.length) return false;
   if (!n) return true;
   const P = groupForm(p), Q = groupForm(q);
-  // (a group larger than SAME_GROUP_ATOMS is compared by its make-up alone: its atoms and bonds as
-  // described, without refining, which over a long chain would take as many rounds as it has atoms)
-  if (n > SAME_GROUP_ATOMS) {
-    const bag = (f: typeof P) => [...f.kind].sort().join(',') + '|' + f.nb.flatMap((l, i) => l.map((e) => `${f.kind[i]}${e.ring && e.order !== 3 ? 'r' : e.order}${f.kind[e.to]}`)).sort().join(',');
-    return bag(P) === bag(Q);
-  }
   const bondKey = (e: { order: number; ring: boolean }) => (e.ring && e.order !== 3 ? 'r' : String(e.order));
   // each atom's class, refined by its neighbours' classes until it no longer splits (the same names in both groups)
   const ids = new Map<string, number>();
   const intern = (k: string) => { let v = ids.get(k); if (v === undefined) ids.set(k, v = ids.size); return v; };
   let cp = P.kind.map(intern), cq = Q.kind.map(intern);
   const count = (c: number[]) => new Set(c).size;
-  for (let round = 0; round < n; round++) {
+  for (let round = 0; round < Math.min(n, SAME_GROUP_ROUNDS); round++) {
     const next = (c: number[], f: typeof P) => c.map((x, i) => intern(`${x}:${f.nb[i].map((e) => `${bondKey(e)}${c[e.to]}`).sort().join(',')}`));
     const np = next(cp, P), nq = next(cq, Q);
     const settled = count(np) === count(cp) && count(nq) === count(cq);

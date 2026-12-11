@@ -3,9 +3,15 @@
 // Recommendations, P-29.6 and P-31.1.4); chelating phosphines (dppe, Xantphos), salen and the
 // nitrile, carbonyl and cod complexes as classed in Hartwig, Organotransition Metal Chemistry
 // (University Science Books, 2010), ch. 2 and 4, and Green, J. Organomet. Chem. 1995, 500, 127.
+// Donor atoms: pyrazine and 1,4-dioxane bond one metal by one N or O (and bridge two, one each),
+// 2,2'-bipyrimidine chelates by one N of each ring, and dba binds Pd(0) by its C=C, not its C=O
+// (Hartwig, as above, ch. 2); PNP pincers bond by both P and the pyridine N (Gunanathan and Milstein,
+// Chem. Rev. 2014, 114, 12024); PHOX by its P and its oxazoline N (Helmchen and Pfaltz, Acc. Chem.
+// Res. 2000, 33, 336); a phosphine oxide's P(V) keeps no lone pair to give.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
-import { nameStandsForGroup } from '../src/chem/labels';
+import { addNicknames, labelGraph, nameStandsForGroup, removeNickname } from '../src/chem/labels';
+import { givenPairs } from '../src/chem/given-pairs';
 import { Doc } from '../src/model';
 import { expandWithMolblock } from '../src/chem/expand';
 import { readSpecies, speciesSmiles } from '../src/chem/species';
@@ -46,8 +52,8 @@ describe('Expand Label of a contracted chelate over another group with the same 
     });
     expect(nameStandsForGroup(lab)).toBe(false);
     // *–P(CH3)2–CH2–CH2–P(CH3)2, the * standing for the metal
-    const mb = molfile([['*', 0, 0], ['P', 1, 0], ['C', 1.5, -0.87], ['C', 1.5, 0.87], ['C', 2, 0.87], ['C', 2, 1.87], ['P', 1, 2], ['C', 0.5, 2.87], ['C', 0, 2]],
-      [[1, 2, 1], [2, 3, 1], [2, 4, 1], [4, 5, 1], [5, 6, 1], [6, 7, 1], [7, 8, 1], [7, 9, 1]]);
+    const mb = molfile([['*', 0, 0], ['P', 1, 0], ['C', 1.5, -0.87], ['C', 2, 0], ['C', 1.5, 0.87], ['C', 1.5, 1.87], ['P', 1, 2.5], ['C', 0.5, 3.37], ['C', 0, 2.5]],
+      [[1, 2, 1], [2, 3, 1], [2, 4, 1], [2, 5, 1], [5, 6, 1], [6, 7, 1], [7, 8, 1], [7, 9, 1]]);
     doc.edit('Expand Label', () => { expandWithMolblock(doc, lab.id, mb); });
     const toPd = [...doc.bonds.values()].filter((b) => b.a1 === pd.id || b.a2 === pd.id);
     const donors = toPd.map((b) => doc.atoms.get(b.a1 === pd.id ? b.a2 : b.a1)!.z);
@@ -74,6 +80,25 @@ describe('Expand Label of a contracted chelate over another group with the same 
   });
   it('a salen (two X sites) over a methyl salen keeps its one bond: its phenolate O would need its H taken off', () => {
     expect(expanded('salen', 'Oc1ccc(C)cc1C=NCCN=Cc1ccccc1O')).toEqual(['8']);
+  });
+  it('keeps the chelate on a bold or wedged single bond, but not on an ionic one', () => {
+    const on = (display: 'bold' | 'ionic') => {
+      const doc = new Doc();
+      let pd!: ReturnType<Doc['addAtom']>, lab!: ReturnType<Doc['addAtom']>;
+      doc.edit('e', () => {
+        pd = doc.addAtom(0, 0, 46);
+        lab = doc.addAtom(40, 0, 6, { label: 'dppe', group: 'P(C)(C)CCP(C)C' });
+        doc.addBond(pd.id, lab.id, 1, display);
+      });
+      doc.edit('Expand Label', () => { expandWithMolblock(doc, lab.id, smilesMolblock(RDKit, '*P(C)(C)CCP(C)C')!); });
+      return [...doc.bonds.values()].filter((b) => b.a1 === pd.id || b.a2 === pd.id).length;
+    };
+    expect(on('bold')).toBe(2);
+    expect(on('ionic')).toBe(1);
+  });
+  it('never bonds a phosphine oxide P, which has no lone pair left', () => {
+    // dppe monoxide under dppe: the P=O phosphorus is P(V)
+    expect(expanded('dppe', 'P(C)(C)CCP(=O)(C)C')).toEqual(['15']);
   });
 });
 
@@ -117,8 +142,8 @@ describe('Expand Label on a text box with a metal salt and neutral ligands in br
     // each a monodentate L ligand here (one M–N or M–O bond in its drawing)
     expect(donors('PdCl2(pyz)2')).toEqual([7, 7]);
     expect(donors('PdCl2(dioxane)2')).toEqual([8, 8]);
-    // (bipyrimidine's four N can't be told apart by element: bonded by the one)
-    expect(donors('PdCl2(bpm)')).toEqual([7]);
+    // (2,2'-bipyrimidine chelates by two N, one in each ring, closing a five-membered ring with the metal)
+    expect(donors('PdCl2(bpm)')).toEqual([7, 7]);
   });
   it('leaves dba free rather than bonding its carbonyl O (it binds by its C=C)', () => {
     expect(donors('Pd(dba)2')).toEqual([]);
@@ -128,8 +153,43 @@ describe('Expand Label on a text box with a metal salt and neutral ligands in br
     expect(donors('PdCl2(iPr-PHOX)')).toEqual([7, 15]);
   });
   it('draws a complex with more rings than SMILES ring numbers reach as its parts, so it can still be expanded', () => {
+    // (33 PPh3, 99 rings: still drawn as the complex)
+    expect(speciesSmiles(readSpecies('Pd(PPh3)33')!)).toContain('<-');
     const smi = speciesSmiles(readSpecies('Pd(PPh3)34')!);
     expect(smi).not.toMatch(/%\d{3}/);
     expect(smilesMolblock(RDKit, smi)).toBeTruthy();
+  });
+});
+
+describe('a label on a metal written as a formula gets the same coordination bonds in its file as the text box', () => {
+  const fileDonors = (text: string) => {
+    const g = givenPairs(labelGraph(text, 0)!, text, { files: true })!;
+    return g.bonds.filter((b) => b.order === 9).map((b) => g.atoms[b.a].z).sort((x, y) => x - y);
+  };
+  it('one N of each pyrazine; both P and the N of a PNP pincer; the P and N of PHOX', () => {
+    expect(fileDonors('PdCl2(pyz)2')).toEqual([7, 7]);
+    expect(fileDonors('PdCl2(iPr-PNP)')).toEqual([7, 15, 15]);
+    expect(fileDonors('PdCl2(iPr-PHOX)')).toEqual([7, 15]);
+    // (a ligand with no drawing of its own keeps the old rule: both N of en)
+    expect(fileDonors('PtCl2(en)')).toEqual([7, 7]);
+  });
+});
+
+describe('a contracted label over a group of more than 300 atoms', () => {
+  it('is still compared atom by atom: a chain joined at its second carbon is not the chain joined at its end', () => {
+    const label = '(CH2)300CH3';
+    expect(nameStandsForGroup({ label, group: 'C'.repeat(301) })).toBe(true);
+    expect(nameStandsForGroup({ label, group: `C(C)${'C'.repeat(299)}` })).toBe(false);
+  });
+  it('tells apart a three-armed alkyl joined at the end of one arm or another (the same atoms and bonds)', () => {
+    // arms of 99, 100 and 101 carbons on one carbon: 301 atoms either way
+    const arm = (n: number) => 'C'.repeat(n);
+    const byFirst = `${arm(99)}C(${arm(100)})${arm(101)}`;
+    const bySecond = `${arm(100)}C(${arm(99)})${arm(101)}`;
+    addNicknames({ Zarm: byFirst });
+    try {
+      expect(nameStandsForGroup({ label: 'Zarm', group: byFirst })).toBe(true);
+      expect(nameStandsForGroup({ label: 'Zarm', group: bySecond })).toBe(false);
+    } finally { removeNickname('Zarm'); }
   });
 });
