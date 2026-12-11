@@ -132,8 +132,15 @@ const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
  * under the window's backdrop): a line at the foot of the window, gone after a while.
  */
 export function sayInTopWindow(text: string, root: ParentNode = document, ms = 5000): void {
-  const d = modalWindows(root).pop();
-  if (!d) return;
+  const d = topModalWindow(root);
+  if (d) sayInWindow(d, text, ms);
+}
+/** The modal window on top, if one is open. */
+export function topModalWindow(root: ParentNode = document): Element | undefined {
+  return modalWindows(root).pop();
+}
+/** Say something in window `d` (one found by topModalWindow), as sayInTopWindow does. */
+export function sayInWindow(d: Element, text: string, ms = 5000): void {
   let note = [...d.children].find((c) => c.classList.contains('window-note'));
   if (!note) {
     note = document.createElement('div');
