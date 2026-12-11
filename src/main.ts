@@ -1488,6 +1488,8 @@ async function cut(): Promise<void> {
   // (with every part of a compound object in it, a diagram's structures and their linked text
   // too: what Delete takes, so nothing is deleted that wasn't copied; coordinators #796, from #350)
   const s = withCompoundParts(doc, editor.sel);
+  // (and what Shift+clicks said about it: a bond taken out stays when its atoms are deleted; #1133)
+  const notes = editor.selectionNotes();
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
@@ -1507,7 +1509,7 @@ async function cut(): Promise<void> {
   }
   if (here.left()) return;
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
-  editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
+  editor.selectWithNotes({ atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) }, notes);
   editor.deleteSelection(true);
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
