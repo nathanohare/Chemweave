@@ -704,7 +704,8 @@ export function levelBlock(f: string, levels: number, points: number, /** The se
   // can't tell; across the columns when only that way fits)
   // (a square block can be either: it runs the way the series' values do, as Excel lays out the
   // categories of a chart plotted by rows across the columns, when that is known)
-  const down = rows === cols && across !== undefined ? !across : !(cols === points && rows === levels && rows !== cols) && !(rows < points && cols >= points);
+  // (and so does a block whose counts can't tell, its point count missing)
+  const down = (rows === cols || !points) && across !== undefined ? !across : !(cols === points && rows === levels && rows !== cols) && !(rows < points && cols >= points);
   const name = (c: number) => { let t = ''; for (let n = c + 1; n > 0; n = Math.floor((n - 1) / 26)) t = String.fromCharCode(65 + ((n - 1) % 26)) + t; return t; };
   const n = Math.max(1, Math.min(levels, down ? cols : rows));
   return {
@@ -853,6 +854,9 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
   }
   // labels in several levels (c:multiLvlStrRef): each level's column or row read again, the
   // innermost first, an outer level's points only where a group starts (a label given)
+  // (one budget for the whole chart part, all its series together, as a chart here reads them: a crafted chart
+  // of many series sharing long labels doesn't get it again for each)
+  let labels = 0, chars = 0;
   for (const el of Array.from(doc.getElementsByTagNameNS(C_NS, 'multiLvlStrRef'))) {
     const f = kid(el, 'f')?.textContent?.trim();
     const cache = kid(el, 'multiLvlStrCache');
@@ -864,7 +868,6 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     // (read a level at a time, and no more than MAX_LEVEL_LABELS labels in all, as a chart here shows: a crafted cache
     // with thousands of levels over a tall block is left as it was rather than read into memory whole; nor more than
     // MAX_LEVEL_CHARS characters: many cells of one long shared text would be written out in full for each)
-    let labels = 0, chars = 0;
     for (let li = 0; li < block.levels; li++) {
       const v = valuesOf(block.ref(li), true);
       if (!v || (labels += v.length) > MAX_LEVEL_LABELS) break;

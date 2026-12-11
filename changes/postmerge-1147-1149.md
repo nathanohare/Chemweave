@@ -3,3 +3,4 @@ Fixed: Document: a group of Word's shapes rotated or flipped as a whole opens wi
 Fixed: Spreadsheet, Document and Slides: a chart's outer category labels are kept to a total length, so a sheet of very long labels can't make saving the chart write hundreds of millions of characters.
 Fixed: Spreadsheet, Document and Slides: a chart plotted by rows whose categories come from a square block of cells (two levels of two categories, say) keeps its inner labels and outer groups the right way round when the file is opened and saved again.
 Fixed: Document: a figure laid out while its picture was still loading is laid out again once the picture has loaded, so it no longer stays at a small placeholder size until the next edit.
+Fixed: Canvas and Files: opening a ChemDraw file whose curved arrow has a huge or endless angle no longer hangs the program; the arc is drawn as at most one whole turn.

@@ -23,7 +23,9 @@ function lineTo(pts: Vec[], to: Vec): void {
 function adjust(geom: Element | null, name: string, dflt: number): number {
   const gd = kids(kid(geom, 'avLst'), 'gd').find((g) => g.getAttribute('name') === name);
   const m = /^val\s+(-?\d+)$/.exec(gd?.getAttribute('fmla')?.trim() ?? '');
-  return m ? Number(m[1]) / 100000 : dflt;
+  // (a number too big to be one, in a damaged or hostile file, is the default; a connector's bend stays near its box)
+  const v = m ? Number(m[1]) / 100000 : dflt;
+  return Number.isFinite(v) ? Math.max(-10, Math.min(10, v)) : dflt;
 }
 
 /**
@@ -71,6 +73,12 @@ const MAX_COORD = 27273042316900;
 /** The most Bézier points one shape's paths are read to: past it the shape is not read, so a hostile file can't fill memory. */
 export const MAX_PATH_POINTS = 100000;
 
+/** The most paths one shape is read to (each becomes a figure of its own). */
+export const MAX_PATHS = 500;
+
+/** The farthest from its box, in points, a shape's point may be: past it the shape is not read. */
+const MAX_REACH = 1e6;
+
 /**
  * A custom geometry's paths (a:custGeom's a:pathLst, ECMA-376 Part 1, 20.1.9.15) in its box
  * `w` × `h` points; `emu` is the box in the shape's own units, which a path without its own w and
@@ -110,8 +118,10 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         const wr = num(step.getAttribute('wR')), hr = num(step.getAttribute('hR')), st = num(step.getAttribute('stAng')), sw = num(step.getAttribute('swAng'));
         if (wr === null || hr === null || st === null || sw === null) return null;
         const rx = wr * sx, ry = hr * sy;
-        // (a sweep of more than a whole turn draws the same ellipse: taken as one turn, so the parts below stay few)
-        const a0 = (st / 60000) * (Math.PI / 180), da = (Math.max(-21600000, Math.min(21600000, sw)) / 60000) * (Math.PI / 180);
+        // (a sweep of more than a whole turn draws the same ellipse: one turn and what is left over, so the
+        // parts below stay few and the arc still ends where the file has it)
+        const turns = Math.abs(sw) > 21600000 ? Math.sign(sw) * (21600000 + (Math.abs(sw) % 21600000)) : sw;
+        const a0 = (st / 60000) * (Math.PI / 180), da = (turns / 60000) * (Math.PI / 180);
         const cx = last.x - rx * Math.cos(a0), cy = last.y - ry * Math.sin(a0);
         const parts = Math.max(1, Math.ceil(Math.abs(da) / (Math.PI / 2)));
         const d = da / parts, k = (4 / 3) * Math.tan(d / 4);
@@ -129,7 +139,7 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
         c.closed = true;
         done();
       }
-      if (total + c.pts.length > MAX_PATH_POINTS) return null;
+      if (total + ((cur as WordPath | null)?.pts.length ?? 0) > MAX_PATH_POINTS || out.length > MAX_PATHS) return null;
     }
     done();
   }
@@ -154,7 +164,8 @@ export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: 
   const xf = kid(spPr, 'xfrm');
   const flipH = xf?.getAttribute('flipH') === '1' || xf?.getAttribute('flipH') === 'true';
   const flipV = xf?.getAttribute('flipV') === '1' || xf?.getAttribute('flipV') === 'true';
-  const rot = ((Number(xf?.getAttribute('rot')) || 0) / 60000) * (Math.PI / 180);
+  const rotIn = Number(xf?.getAttribute('rot'));
+  const rot = ((Number.isFinite(rotIn) ? rotIn % 21600000 : 0) / 60000) * (Math.PI / 180);
   const cx = w / 2, cy = h / 2, cos = Math.cos(rot), sin = Math.sin(rot);
   const place = (p: Vec): Vec => {
     const x = (flipH ? w - p.x : p.x) - cx, y = (flipV ? h - p.y : p.y) - cy;
@@ -167,5 +178,8 @@ export function wordShapePaths(spPr: Element | null, w: number, h: number, emu: 
     return { x: cx + x * gcos - y * gsin, y: cy + x * gsin + y * gcos };
   };
   const all = group && (group.rot || group.flipH || group.flipV) ? (p: Vec) => inGroup(place(p)) : place;
-  return paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
+  const out = paths.map((p) => ({ ...p, pts: p.pts.map(all) }));
+  // (points far off the shape, from a path whose own size is tiny or whose numbers are huge, leave it unread)
+  const reach = MAX_REACH + Math.abs(w) + Math.abs(h);
+  return out.every((p) => p.pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y) && Math.abs(q.x) <= reach && Math.abs(q.y) <= reach)) ? out : null;
 }

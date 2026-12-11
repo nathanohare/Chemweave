@@ -12,6 +12,8 @@
 import { describe, it, expect } from 'vitest';
 import { zipSync, strToU8 } from 'fflate';
 import { wordShapePaths } from '../src/io/word-shape-path';
+import { pathPoints } from '../src/arrow-path';
+import { ellipseArcPoints } from '../src/objects';
 import { readDocx } from '../src/io/docx';
 import { Workbook } from '../src/sheet/workbook';
 import { chartData, MAX_LEVEL_CHARS, type Chart } from '../src/sheet/chart';
@@ -36,8 +38,24 @@ describe('a Word freeform arc with a hostile sweep (#1149 outside review, after 
     expect(paths?.[0].pts.length).toBeLessThanOrEqual(13);
   });
 
-  it('leaves a shape whose sweep has hundreds of digits unread rather than never finishing', () => {
-    expect(wordShapePaths(freeform(arc('1' + '0'.repeat(310))), 40, 40, { w: 40 * EMU, h: 40 * EMU })).toBeNull();
+  it('keeps where an arc of more than a turn ends, so the path goes on from there', () => {
+    // (540 degrees from 0, on a circle about (20, 20): it ends at 180 degrees, (0, 20))
+    const pts = wordShapePaths(freeform(arc(String(540 * 60000))), 40, 40, { w: 40 * EMU, h: 40 * EMU })![0].pts;
+    expect(pts[pts.length - 1].x).toBeCloseTo(0, 3);
+    expect(pts[pts.length - 1].y).toBeCloseTo(20, 3);
+  });
+
+  it('leaves a shape turned by a number too big to be one unread, rather than with no place', () => {
+    const sp = freeform(arc('5400000'));
+    sp.getElementsByTagNameNS(A, 'xfrm')[0].setAttribute('rot', '9'.repeat(400));
+    const got = wordShapePaths(sp, 40, 40, { w: 40 * EMU, h: 40 * EMU });
+    expect(got === null || got.every((p) => p.pts.every((q) => Number.isFinite(q.x) && Number.isFinite(q.y)))).toBe(true);
+  });
+
+  it('leaves a shape whose points land far off it (a path of a tiny size) unread', () => {
+    const sp = freeform(`<a:lnTo><a:pt x="0" y="${40 * EMU}"/></a:lnTo>`);
+    sp.getElementsByTagNameNS(A, 'path')[0].setAttribute('w', '1');
+    expect(wordShapePaths(sp, 40, 40, { w: 40 * EMU, h: 40 * EMU })).toBeNull();
   });
 
   it('leaves a shape with more than MAX_PATH_POINTS points unread', () => {
@@ -78,7 +96,18 @@ type Drawing = Extract<DocObject, { kind: 'drawing' }>;
 type Box = Extract<DocObject, { kind: 'textbox' }>;
 const onPage = (o: Drawing, p: { x: number; y: number }) => ({ x: o.float!.x - o.frame!.x + p.x, y: o.float!.y - o.frame!.y + p.y });
 
-describe('a Word group flipped as a whole (#1149 outside review, after merge)', () => {
+const turned = flipped.replace('<a:xfrm flipH="1">', '<a:xfrm rot="5400000">');
+
+describe('a Word group turned or flipped as a whole (#1149 outside review, after merge)', () => {
+  it('turns its connectors with it a quarter turn about its middle', async () => {
+    const { doc } = await readDocx(wordFile(turned));
+    const arrow = Object.values(doc.objects).find((o): o is Drawing => o.kind === 'drawing' && o.contents.arrows.length === 1)!;
+    const a = arrow.contents.arrows[0];
+    // ((100, 20) to (200, 20) turned 90 degrees clockwise about (150, 50): (180, 0) to (180, 100))
+    expect(onPage(arrow, a.tail)).toEqual({ x: expect.closeTo(180, 1), y: expect.closeTo(0, 1) });
+    expect(onPage(arrow, a.head)).toEqual({ x: expect.closeTo(180, 1), y: expect.closeTo(100, 1) });
+  });
+
   it('flips its connectors with it, as it does its pictures', async () => {
     const { doc } = await readDocx(wordFile(flipped));
     const arrow = Object.values(doc.objects).find((o): o is Drawing => o.kind === 'drawing' && o.contents.arrows.length === 1)!;
@@ -93,6 +122,19 @@ describe('a Word group flipped as a whole (#1149 outside review, after merge)', 
     const b = Object.values(doc.objects).find((o): o is Box => o.kind === 'textbox')!;
     // (the box at 0 to 100 of 300 comes to 200 to 300)
     expect(b.float!.x).toBeCloseTo(200, 1);
+  });
+});
+
+describe('a ChemDraw arc arrow with a hostile angle (parallel path of the Word arc, #1149 review)', () => {
+  it('draws a circular arc of a thousand turns in no more than a turn\'s pieces', () => {
+    const pts = pathPoints({ tail: { x: 0, y: 0 }, head: { x: 10, y: 0 }, sweep: 2000 * 2 * Math.PI } as never);
+    expect(pts.length).toBeLessThanOrEqual(13);
+  });
+
+  it('draws an arc of an ellipse of a thousand turns in no more than a turn\'s pieces', () => {
+    const got = ellipseArcPoints({ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 10 }, { x: 20, y: 0 }, { x: 0, y: 10 }, 360 * 1000);
+    expect(got).not.toBeNull();
+    expect(got!.length).toBeLessThanOrEqual(13);
   });
 });
 
