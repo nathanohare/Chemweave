@@ -23,6 +23,7 @@ import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
 import { stereoSense } from './stereo';
+import { layerByDepth } from './crossing';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -614,11 +615,18 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
     const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
     const mirrored = (id: number) => add(ends[0], apply(flip, sub(placed(id), ends[0])));
     if (!clashes(mirrored)) {
+      // (an atom drawn in perspective, a chair's or a 3-D template's, has its depth turned over too, as
+      // Flip does (turnDepthsOver): mirrored on the page with its depth kept, its stereocentre would invert)
+      const deep: number[] = [];
       for (const id of moving) {
-        const q = mirrored(id), h = doc.atoms.get(id)!.hDot;
-        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}) });
+        const a = doc.atoms.get(id)!, q = mirrored(id), h = a.hDot;
+        const depth = a.depth === undefined ? undefined : -a.depth;
+        if (depth !== undefined) deep.push(id);
+        doc.updateAtom(id, { x: q.x, y: q.y, ...(h ? { hDot: h === 'dot' ? 'dash' : 'dot' } : {}),
+          ...(depth !== undefined ? { depth, ...(a.xyz ? { xyz: [q.x, q.y, -depth] as [number, number, number] } : {}) } : {}) });
       }
       for (const b of marked) doc.updateBond(b.id, { display: turnedOverWedge(b.display) });
+      if (deep.length) layerByDepth(doc, deep);
       return compose(flip, turnLin(ang));
     }
   }

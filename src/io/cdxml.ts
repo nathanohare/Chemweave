@@ -609,8 +609,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
           if (typeof g.label === 'string') groupName = g.label;
         }
         // (the group holds its own atoms' charges, BF4− as [B-](F)(F)(F)F, as Contract Label keeps them: a charge
-        // read for the node that is just theirs, the inner fragment's added up, is not the label's own as well)
-        if (extra.group && extra.charge) {
+        // read for the node from its inner fragment, added up, that is just theirs is not the label's own as well;
+        // one the node gives itself, Charge, is)
+        if (extra.group && extra.charge && !n.hasAttribute('Charge')) {
           const gg = atomLabelGraph({ group: extra.group });
           if (gg && gg.atoms.reduce((q, m) => q + (m.charge ?? 0), 0) === extra.charge) extra.charge = 0;
         }

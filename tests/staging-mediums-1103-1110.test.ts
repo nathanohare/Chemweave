@@ -225,3 +225,117 @@ describe('Copy Reaction as RXN ▸ the drawing edited while the engine reads it'
     expect(/molblockV3000: \(\) => toMolfile\(doc/.test(body)).toBe(false);
   });
 });
+
+describe('Outside review of the fixes ▸ a contracted label with its own charge as well', () => {
+  it('keeps the charge the label is given on top of its group after a CDXML round trip', async () => {
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const { readCdxml } = await import('../src/io/cdxml');
+    // tetrafluoroborate, BF4−, charge −1 (PubChem CID 26255), given a further −1 of its own (a made-up
+    // case: the label's charge and its group's are added, as Contract Label keeps them apart)
+    const doc = new Doc();
+    doc.edit('d', () => doc.addAtom(0, 0, 5, { label: 'BF4', group: '[B-](F)(F)(F)F', charge: -1 }));
+    const text = writeCdxml(doc);
+    expect(text).toMatch(/Charge="-1"/);
+    const a = [...readCdxml(text).doc.atoms.values()].find((x) => x.group)!;
+    expect(a.charge ?? 0).toBe(-1);
+  });
+});
+
+describe('Outside review of the fixes ▸ a hidden figure with nothing picked', () => {
+  const hidden = () => {
+    const doc = new Doc();
+    let ids: number[] = [], cap = 0, out = 0;
+    doc.edit('m', () => {
+      const c1 = doc.addAtom(0, 0, 6).id, c2 = doc.addAtom(20, 0, 6).id;
+      doc.addBond(c1, c2, 1);
+      ids = [c1, c2];
+      out = doc.addAtom(200, 200, 8).id;
+      // (water, H2O, written as text in the figure)
+      cap = doc.addCaption({ x: 10, y: 10, runs: [{ text: 'H2O' }], justify: 'left' } as never).id;
+      doc.addShape({ kind: 'rect', x1: -10, y1: -10, x2: 50, y2: 30, energy: {} as never, hidden: true, frame: { atoms: [c1], captions: [cap], arrows: [], shapes: [], padX: 4, padY: 4, fit: false } } as never);
+    });
+    return { doc, ids, cap, out };
+  };
+  it('Copy As and Export take every structure but the hidden figure', async () => {
+    const m = await import('../src/editor/frames') as { drawnAtomIds?: (d: Doc) => number[] };
+    const { doc, out } = hidden();
+    expect(typeof m.drawnAtomIds).toBe('function');
+    expect(m.drawnAtomIds!(doc)).toEqual([out]);
+  });
+  it('the text of the hidden figure is not read as a species', async () => {
+    const { captionReading } = await import('../src/chem/species');
+    const { doc, cap } = hidden();
+    expect(captionReading(doc, doc.captions.get(cap)!).species).toBeNull();
+    // (the same text outside a hidden figure is read as water)
+    const d2 = new Doc();
+    const c2 = d2.edit('m', () => d2.addCaption({ x: 10, y: 10, runs: [{ text: 'H2O' }], justify: 'left' } as never).id);
+    expect(captionReading(d2, d2.captions.get(c2)!).species).not.toBeNull();
+  });
+});
+
+describe('Outside review of the fixes ▸ a Newman projection group charged inside its label', () => {
+  it('keeps the group, with its charge, as SMILES the label stands for', async () => {
+    const m = await import('../src/chem/newman') as { chargedGroupSmiles?: (mol: unknown, a: number, from: number) => string | undefined; groupLabel: (mol: unknown, a: number, from: number) => string };
+    const { atomLabelGraph } = await import('../src/chem/labels');
+    // N-methylethylammonium, CH3CH2NH2+CH3: an N with four bonds is N+ (IUPAC 2013 Recommendations,
+    // P-73.1.1, ammonium cations); H atoms drawn
+    const atoms = [{ z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 7, charge: 1 }, { z: 6, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }];
+    const bonds = [[0, 1], [1, 2], [2, 3], [1, 4], [1, 5], [2, 6], [2, 7], [3, 8], [3, 9], [3, 10]].map(([a, b]) => ({ a, b, order: 1 }));
+    const mol = { atoms, bonds };
+    expect(m.groupLabel(mol, 1, 0)).toBe('CH2NH2+CH3');
+    expect(typeof m.chargedGroupSmiles).toBe('function');
+    const g = atomLabelGraph({ label: m.groupLabel(mol, 1, 0), group: m.chargedGroupSmiles!(mol, 1, 0) })!;
+    expect(g.atoms.map((x) => [x.z, x.charge ?? 0])).toEqual([[6, 0], [7, 1], [6, 0]]);
+    // (a charge of two: [NH3+2])
+    const two = { atoms: [{ z: 6, charge: 0 }, { z: 7, charge: 2 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }], bonds: [[0, 1], [1, 2], [1, 3], [1, 4]].map(([a, b]) => ({ a, b, order: 1 })) };
+    expect(atomLabelGraph({ group: m.chargedGroupSmiles!(two, 1, 0) })!.atoms.map((x) => x.charge ?? 0)).toEqual([2]);
+    // (an uncharged group needs none)
+    expect(m.chargedGroupSmiles!({ atoms: atoms.map((a) => ({ ...a, charge: 0 })), bonds }, 1, 0)).toBeUndefined();
+  });
+});
+
+describe('Outside review of the fixes ▸ Draw Next Intermediate with a structure drawn in perspective', () => {
+  it('turns its depths over when it mirrors it, so its stereocenter is kept', () => {
+    // the Diels–Alder reaction of buta-1,3-diene and a dienophile whose substituent is drawn toward the
+    // reader by depth, as a 3-D template places it (Clayden, Greeves and Warren, Organic Chemistry, 2nd edn, ch. 34)
+    let mirrored = 0;
+    for (const shift of [-0.6, -0.3, 0, 0.3, 0.6]) {
+      const doc = new Doc();
+      const L = doc.style.bondLength;
+      const corner = (k: number, out = 0) => ({ x: 200 + (L + out) * Math.cos(((90 + 60 * k) * Math.PI) / 180), y: 200 + (L + out) * Math.sin(((90 + 60 * k) * Math.PI) / 180) });
+      let c: number[] = [], e: number[] = [], s = 0;
+      doc.edit('build', () => {
+        c = [0, 1, 2, 3].map((k) => { const p = corner(k); return doc.addAtom(p.x, p.y, 6).id; });
+        doc.addBond(c[0], c[1], 2); doc.addBond(c[1], c[2], 1); doc.addBond(c[2], c[3], 2);
+        e = [5, 4].map((k) => { const p = corner(k, 1.4 * L); return doc.addAtom(p.x + shift * L, p.y, 6, { depth: 0 }).id; });
+        doc.addBond(e[0], e[1], 2);
+        const p = doc.atoms.get(e[0])!;
+        s = doc.addAtom(p.x - 0.9 * L, p.y + 0.4 * L, 6, { depth: 0.5 * L }).id;
+        doc.addBond(e[0], s, 1);
+      });
+      const side = (d: { atoms: Map<number, { x: number; y: number }> }) => {
+        const a = d.atoms.get(e[0])!, b = d.atoms.get(e[1])!, q = d.atoms.get(s)!;
+        return Math.sign((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x));
+      };
+      const depth = (d: typeof doc) => Math.sign(d.atoms.get(s)!.depth! - d.atoms.get(e[0])!.depth!);
+      const before = side(doc) * depth(doc);
+      const bond = (a: number, b: number): PushEnd => ({ kind: 'bond', id: doc.bondBetween(a, b)!.id });
+      pushTo(doc, bond(c[0], c[1]), bond(c[1], c[2]));
+      pushTo(doc, bond(c[2], c[3]), { kind: 'gap', a1: c[3], a2: e[1] });
+      pushTo(doc, bond(e[0], e[1]), { kind: 'gap', a1: e[0], a2: c[0] });
+      const out = productDrawing(doc, readPushes(doc, plainMeasure(doc), pushArrowsOf(doc, doc.arrows.keys())));
+      expect(out, `${shift}`).not.toBeNull();
+      if (side(out!) !== side(doc)) mirrored++;
+      expect(side(out!) * depth(out!), `${shift}`).toBe(before);
+    }
+    expect(mirrored).toBeGreaterThan(0);
+  });
+});
+
+describe('Outside review of the fixes ▸ an RXN file pasted with spaces before it', () => {
+  it('is read', async () => {
+    const { parseRxn, rxnBlockV3000 } = await import('../src/chem/reaction-io');
+    const mol = ['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 1 0 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 C 0 0 0 0', 'M  V30 END ATOM', 'M  V30 END CTAB', 'M  END', ''].join('\n');
+    expect(parseRxn('  ' + rxnBlockV3000({ reactants: [mol], products: [mol], agents: [] }))?.reactants.length).toBe(1);
+  });
+});

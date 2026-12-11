@@ -130,7 +130,7 @@ import { GLOW_TRANSPARENCY } from './render/shape-fx';
 import { Workspace, Tab, MODE_NAMES, counted, drawingCounts, type SaveHow } from './workspace';
 import { LiveLink, siTabProblem, frontProblem, windowBusy, prefsFromWindow, prefsAfterStart, DEFAULT_LIVE, type LivePrefs, type LiveTab, type LiveDrawing, type LiveHost, type LiveWindowState } from './live/link';
 import { withoutHidden } from './live/visible';
-import { figureHeld } from './editor/frames';
+import { drawnAtomIds } from './editor/frames';
 import { AutoSaveClock } from './keep/autosave';
 import { sameStamp, holderText, savedOverCheck } from './keep/shared';
 import type { FileStamp } from './keep/recovery';
@@ -5010,9 +5010,8 @@ function chemistryInSelection(): { atoms: number[]; species: PlacedSpecies[] } {
   const chosen = selectedSpecies();
   const lone = chosen.length ? null : loneAtomStructure();
   const any = editor.sel.atoms.size > 0 || chosen.length > 0 || !!lone;
-  // (with nothing picked, every structure but a hidden figure's, which isn't drawn: figureHeld)
-  const hiddenHeld = figureHeld(doc).hidden.atoms;
-  const atoms = [...(lone ?? (any ? editor.sel.atoms : [...doc.atoms.keys()].filter((id) => !hiddenHeld.has(id))))];
+  // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds)
+  const atoms = [...(lone ?? (any ? editor.sel.atoms : drawnAtomIds(doc)))];
   const caps = new Set<Caption>(any ? [...chosen, ...groupedIons(doc, atoms, editor.measure())] : [...chemicalCaptions(doc, editor.measure()).keys()].map((id) => doc.captions.get(id)!));
   return { atoms, species: placeSpecies(doc, caps, editor.measure()) };
 }
@@ -5644,7 +5643,8 @@ function copiedText(text: string, done: string): Promise<boolean> {
 
 /** Copy the selected structures (or all of them) as molfile text. */
 function copyMolfile(): Promise<void> {
-  const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : doc.atoms.keys()))];
+  // (with nothing picked, every structure but a hidden figure's, which isn't drawn: drawnAtomIds, as chemistryInSelection)
+  const atoms = [...(loneAtomStructure() ?? (editor.sel.atoms.size ? editor.sel.atoms : drawnAtomIds(doc)))];
   // no structure: nothing copied, and it says why rather than copying an empty molfile (review F316)
   if (!atoms.length) { flash(WHY.copy); return Promise.resolve(); }
   // (as Save As MOL writes it: labels, dative bonds, hapto bonds, enhanced stereo and the chiral flag kept)

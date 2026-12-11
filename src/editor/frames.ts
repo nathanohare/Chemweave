@@ -136,6 +136,12 @@ export function figureHeld(doc: Doc): { hidden: FigureParts; locked: FigureParts
   heldMemo.set(doc, { version: doc.version, held });
   return held;
 }
+/** Every atom of the drawing but a hidden figure's, which isn't drawn: the structures a command with nothing picked works on (Copy As, Copy SMILES, Export). */
+export function drawnAtomIds(doc: Doc): number[] {
+  const held = figureHeld(doc).hidden.atoms;
+  return [...doc.atoms.keys()].filter((id) => !held.has(id));
+}
+
 const heldMemo = new WeakMap<Doc, { version: number; held: { hidden: FigureParts; locked: FigureParts } }>();
 
 function figureHeldNow(doc: Doc): { hidden: FigureParts; locked: FigureParts } {

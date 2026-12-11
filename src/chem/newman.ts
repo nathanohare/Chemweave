@@ -29,6 +29,8 @@ export interface NewmanGroup {
   ring?: number;
   /** Bond order from the atom to this group when not a single bond (2 for =O or =CH2, 3 for ≡N). */
   order?: number;
+  /** The group as SMILES from the atom where it joins, for a charged group written as a condensed formula (CH2NH2+CH3), whose label alone can't be read back. */
+  group?: string;
 }
 
 export interface NewmanView {
@@ -136,8 +138,13 @@ export function newmanView(mol: NewmanMol, xyz: number[], front: number, back: n
   const pf = at(xyz, front), pb = at(xyz, back);
   const k = norm3(sub3(pb, pf));
   const ring = ringThrough(mol, front, back, nb);
+  const labelled = (drawn: string | null, a: number, centre: number): { label: string; group?: string } => {
+    if (drawn !== null) return { label: drawn };
+    const group = chargedGroupSmiles(mol, a, centre, nb);
+    return { label: groupLabel(mol, a, centre, nb), ...(group ? { group } : {}) };
+  };
   const groups = (centre: number, other: number): NewmanGroup[] => nb[centre].filter((n) => n.atom !== other).map((n) => ({
-    atom: n.atom, angle: 0, label: opts.drawn?.(n.atom) ?? groupLabel(mol, n.atom, centre, nb),
+    atom: n.atom, angle: 0, ...labelled(opts.drawn?.(n.atom) ?? null, n.atom, centre),
     size: groupSize(mol, n.atom, centre, nb), ...(ring && ring.includes(n.atom) ? { ring: ring.indexOf(n.atom) } : {}),
     ...(n.order !== 1 ? { order: n.order } : {}),
   }));
@@ -313,6 +320,34 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
     text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
   }
   return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
+}
+
+/**
+ * A charged group that groupLabel writes as a condensed formula (NH2+CH3, NH3²⁺), as SMILES from the
+ * atom where it joins ([NH2+][CH3]): a label reads a charge only at its end and only as a sign
+ * after the H count, so a charge inside the label or of two or more is kept by the SMILES instead
+ * (as Contract Label keeps a group). Undefined for a group without a charge, one written by its
+ * known name, or one ending in R, which stays the generic group it was.
+ */
+export function chargedGroupSmiles(mol: NewmanMol, a: number, from: number, nb = neighbours(mol)): string | undefined {
+  if (mol.atoms[a].z === 1 || isPhenyl(mol, a, from, nb)) return undefined;
+  const atoms = groupAtoms(mol, a, from, nb);
+  if (!atoms || KNOWN[shapeKey(mol, a, from, nb)] || KNOWN[benzylKey(mol, a, from, nb)]) return undefined;
+  const one = (x: number) => {
+    const c = mol.atoms[x].charge ?? 0, h = hCount(mol, x, nb);
+    return '[' + elementSymbol(mol.atoms[x].z) + (h ? 'H' + (h > 1 ? h : '') : '') + (c ? (c > 0 ? '+' : '-') + (Math.abs(c) > 1 ? Math.abs(c) : '') : '') + ']';
+  };
+  const chain = [a];
+  let prev = from, cur = a;
+  for (let i = 0; i < 3; i++) {
+    const next = heavy(mol, cur, nb, prev);
+    if (!next.length) break;
+    if (next.length > 1 || next[0].order !== 1) return undefined;
+    prev = cur; cur = next[0].atom; chain.push(cur);
+  }
+  if (heavy(mol, cur, nb, prev).length) return undefined;
+  if (!chain.some((x) => mol.atoms[x].charge)) return undefined;
+  return chain.map(one).join('');
 }
 
 /** CH2 joined to a benzene ring: written Bn. */

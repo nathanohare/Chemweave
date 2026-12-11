@@ -2799,11 +2799,11 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
+    const held = figureHeld(doc).hidden.atoms;
     const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => doc.atoms.get(id) ?? []), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2)))
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
       : (() => {
-        // (not the structures of a hidden figure, which aren't drawn: figureHeld)
-        const held = figureHeld(doc).hidden.atoms;
         return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
           : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
       })();

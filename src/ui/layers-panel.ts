@@ -12,7 +12,7 @@ import type { Caption, Doc, OleMark, Shape } from '../model';
 import { plainText } from '../richtext';
 import { shapeOrder } from '../objects';
 import { usesStacking } from '../editor/stacking';
-import { isFigureFrame } from '../editor/frames';
+import { figureHeld, isFigureFrame } from '../editor/frames';
 import { energyDrawn } from '../design/energy';
 import { geoDef } from '../design/geo';
 import { foldIntoInfo } from './info-tip';
@@ -204,7 +204,9 @@ export class LayersPanel {
       rows.push(row);
     }
     // structures, top to bottom as they sit on the slide
-    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length)
+    // (not a hidden figure's, an energy diagram's or a Newman projection's, which isn't drawn: figureHeld)
+    const held = figureHeld(doc).hidden.atoms;
+    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id)))
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
     frags.forEach((f, i) => {
       // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)

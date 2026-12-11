@@ -376,7 +376,7 @@ export function rxnV2000Counts(counts: string): { nr: number; np: number; na: nu
 /** The molfiles of an RXN file (V2000, or V3000 as rxnBlockV3000 writes it), or null when it can't be read. */
 export function parseRxn(text: string): ReactionParts<string> | null {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  let i = lines.findIndex((l) => l.startsWith('$RXN'));
+  let i = lines.findIndex((l) => l.trimStart().startsWith('$RXN'));
   if (i < 0) return null;
   if (lines[i].includes('V3000')) return parseRxnV3000(lines, i);
   const counts = rxnV2000Counts(lines[i + 4] ?? '');
