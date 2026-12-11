@@ -216,7 +216,7 @@ describe('flipping a curved arrow stuck to a structure (batch #818)', () => {
       const tail = { x: 0, y: 8 };
       const r = doc.addArrow({
         tail, head: { x: -20, y: 20 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid',
-        noGo: false, equilibrium: false, sweep: 60, headLength: 6, headWidth: 1.5,
+        noGo: false, equilibrium: false, sweep: Math.PI / 3, headLength: 6, headWidth: 1.5,
       }).id;
       doc.updateArrow(r, { pin: { tail: makePin(doc, 'atom', [b], tail)! } });
       return { r };
@@ -226,7 +226,8 @@ describe('flipping a curved arrow stuck to a structure (batch #818)', () => {
     // turned over left to right about x = 0, where the stuck end is
     doc.edit('Flip Horizontal', () => transform(doc, snap, (p) => ({ x: -p.x, y: p.y }), true));
     const now = doc.arrows.get(r)!;
-    expect(now.sweep).toBe(-60);
+    // an arrow's sweep is in radians and is kept under one whole turn
+    expect(now.sweep).toBeCloseTo(-Math.PI / 3, 12);
     expect(now.head.x).toBeCloseTo(20, 9);
     expect(now.tail.x).toBeCloseTo(0, 9);
     expect(now.tail.y).toBeCloseTo(8, 9);

@@ -1214,6 +1214,9 @@ export class DocumentMode {
     void this.siUi.update(false, false, true).then(() => this.siPanel.refresh());
   }
 
+  /** figures.loadTick when each document was last laid out for its figures' pictures (show). */
+  private loadSeen = new WeakMap<DocFile, number>();
+
   show(tab: Tab | null): void {
     if (this.tab && this.tab !== tab) { this.leave(); this.figureOffer.leave(); }
     this.tab?.document?.endBox();
@@ -1232,6 +1235,10 @@ export class DocumentMode {
       return;
     }
     f.listener = (kind) => this.changed(kind);
+    // a picture in a figure loaded while this document wasn't shown: its figures measured again
+    // (counted from when it was made if never shown; only a document with figures is measured again)
+    if (this.figuresStale(f)) f.relayout();
+    this.loadSeen.set(f, figures.loadTick);
     // the SI changed while this document wasn't shown (or it was just opened): its labels and pages follow it now
     if (f.t.siLink && this.siSeen.get(f) !== this.siTick) {
       this.siSeen.set(f, this.siTick);
@@ -1311,9 +1318,19 @@ export class DocumentMode {
     if (this.file && !this.inPlace) this.ta.focus({ preventScroll: true });
   }
 
+  /**
+   * A picture in a figure loaded since the document was last laid out (while it wasn't showing, or a
+   * canvas beside it had the keys), so its figures need measuring again; counted from when it was made if never shown.
+   */
+  figuresStale(f: DocFile | null = this.file): boolean {
+    if (!f) return false;
+    return (this.loadSeen.get(f) ?? f.figuresTick) !== figures.loadTick && Object.values(f.t.objects).some((o) => o.kind === 'drawing');
+  }
+
   /** Fonts finished loading: measure again. */
   fontsChanged(): void {
     this.file?.relayout();
+    if (this.file) this.loadSeen.set(this.file, figures.loadTick);
     this.sizeSpaces();
     this.redraw();
   }

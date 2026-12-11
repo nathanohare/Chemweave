@@ -62,7 +62,7 @@ function presetPath(geom: Element, prst: string, w: number, h: number): WordPath
 
 /** A number of a custom geometry's point (a guide's name, not worked out here, is null). */
 function num(v: string | null): number | null {
-  if (v === null || !/^-?\d+(\.\d+)?$/.test(v.trim())) return null;
+  if (v === null || !/^[+-]?\d+(\.\d+)?$/.test(v.trim())) return null;
   // (a number too big to be a number, hundreds of digits in a damaged or hostile file, is not read either)
   const n = Number(v);
   return Number.isFinite(n) && Math.abs(n) <= MAX_COORD ? n : null;
@@ -91,7 +91,10 @@ function customPaths(geom: Element, w: number, h: number, emu: { w: number; h: n
   // (the points of the paths done, for MAX_PATH_POINTS)
   let total = 0;
   for (const path of kids(kid(geom, 'pathLst'), 'path')) {
-    const pw = num(path.getAttribute('w')) || emu.w, ph = num(path.getAttribute('h')) || emu.h;
+    // (a size given that can't be read, too big to be a number, or less than none: the shape isn't read (none is the shape's own size, as the default), rather than drawn at the wrong scale)
+    const wIn = path.getAttribute('w'), hIn = path.getAttribute('h');
+    if ((wIn !== null && !((num(wIn) ?? -1) >= 0)) || (hIn !== null && !((num(hIn) ?? -1) >= 0))) return null;
+    const pw = num(wIn) || emu.w, ph = num(hIn) || emu.h;
     const sx = pw > 0 ? w / pw : 0, sy = ph > 0 ? h / ph : 0;
     const filled = path.getAttribute('fill') !== 'none';
     let cur: WordPath | null = null;

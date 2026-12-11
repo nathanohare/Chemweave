@@ -9512,8 +9512,8 @@ onImageReady(() => {
     editor.requestScene();
     slideList.refreshAll();
     // (a document's figure laid out while its picture loaded was measured without it: laid out again)
-    // (kept for later when no document shows: it is laid out when one does, or before it is printed)
-    if (docActive() && figures.takeLoadingSeen()) docMode?.fontsChanged();
+    // (a document not showing then is laid out again when it is shown: DocMode.show, by figures.loadTick)
+    if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
   }, 60);
 });
 
@@ -11157,6 +11157,7 @@ function finishCellStructure(keep: boolean): void {
   if (siTab) siMode?.refresh();
   if (!result && sheet) sheetMode?.focus();
   if (!result && words) docMode?.focus();
+  if (words) docFiguresCatchUp();
 }
 
 /** A cell's drawing area: 6 × 4 in, then 9 × 6 in, then the whole window (Bigger steps through them, then back). */
@@ -15182,6 +15183,15 @@ function setSplitSide(drawing: boolean): void {
   scheduleAnalysis(true);
   if (drawing) editor.onToolChange(editor.toolName);
   else setHint(ws.active.mode === 'sheet' ? SHEET_HINT : DOC_HINT);
+  if (!drawing) docFiguresCatchUp();
+}
+
+/**
+ * A figure's picture that loaded while the canvas beside the document (or a figure drawn in place) had the keys:
+ * the document laid out again once it has them back, by whichever way they come back.
+ */
+function docFiguresCatchUp(): void {
+  if (docActive() && docMode?.figuresStale()) docMode.fontsChanged();
 }
 
 /** Show a tab (its tab clicked): a canvas live beside a document or sheet gets the keys there instead of showing alone. */
@@ -15282,7 +15292,7 @@ function closeSplit(keepMain = false): void {
   analysisKey = '';
   scheduleAnalysis(true);
   if (sheet) { setHint(SHEET_HINT); sheetMode?.focus(); }
-  if (words) { setHint(DOC_HINT); docMode?.focus(); }
+  if (words) { setHint(DOC_HINT); docMode?.focus(); docFiguresCatchUp(); }
   resize();
   renderer.repaintAll();
   mainResized();

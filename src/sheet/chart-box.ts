@@ -338,7 +338,9 @@ export function sameBoxData(a: ChartBox, b: ChartBox): boolean {
   if (da.length !== db.length) return false;
   const same = (x: number[], y: number[]) => x.length === y.length && x.every((v, i) => (Number.isNaN(v) && Number.isNaN(y[i])) || Math.abs(v - y[i]) <= 1e-9 * Math.max(1, Math.abs(v)));
   // (the outer category levels too: labels changed in Word or PowerPoint are theirs to show)
-  const levels = (l: string[][] | undefined) => (l ?? []).map((x) => x.join('\u0001')).join('\u0002');
+  // (a level with no labels the same however long: one left out past the budget is saved with none, and comes
+  // back from Word or PowerPoint as a blank for each category)
+  const levels = (l: string[][] | undefined) => (l ?? []).map((x) => (x.some(Boolean) ? x.join('\u0001') : '')).join('\u0002');
   return da.every((s, i) => same(s.ys, db[i].ys) && (!isXY(a.chart.kind) || same(s.xs, db[i].xs)) && same(s.sizes ?? [], db[i].sizes ?? []) && s.cats.join('\u0001') === db[i].cats.join('\u0001') && levels(s.levels) === levels(db[i].levels));
 }
 

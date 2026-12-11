@@ -532,20 +532,25 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     // hidden and filtered ones too, not only the categories shown)
     const refs = xv && cats.length && showsLevels(chart.kind) ? outerLevelRefs(wb, s, home) : null;
     const per = refs?.length ? Math.max(1, cats.length, levelCells(wb, refs[0], home)) : 1;
-    const outer = refs?.slice(0, Math.floor(budget / per));
-    if (outer?.length) budget -= outer.length * per;
+    // (levels past the budget are kept without their labels, as those past the characters' below)
+    const room = Math.floor(budget / per);
+    const outer = refs?.slice(0, MAX_OUTER_LEVELS);
+    if (outer?.length) budget -= Math.min(room, outer.length) * per;
     // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
-    // written out in full for each when the chart is saved; the levels past it left off)
+    // written out in full for each when the chart is saved; a level past it kept without its labels, so the
+    // chart keeps its levels and saves them, only their text left out; and counted only when kept)
     if (outer?.length) {
-      const levels: string[][] = [];
-      for (const f of outer) {
+      d.levels = outer.map((f, li) => {
+        // (kept as an empty level, which draws and saves as a level with no labels: not a blank for each
+        // category, which over many levels of a tall block would take the memory the budget keeps)
+        if (li >= room) return [];
         const v = levelLabels(wb, f, home, chart.showHidden, leaveOut);
         const row = cats.map((_, j) => v[j] ?? '');
-        for (const t of row) chars += t.length;
-        if (chars > MAX_LEVEL_CHARS) break;
-        levels.push(row);
-      }
-      if (levels.length) d.levels = levels;
+        const n = row.reduce((t, x) => t + x.length, 0);
+        if (chars + n > MAX_LEVEL_CHARS) return [];
+        chars += n;
+        return row;
+      });
     }
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];
