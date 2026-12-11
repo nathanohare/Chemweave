@@ -220,7 +220,7 @@ const STATE = rx(`^(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,4}?(?:${STATE_WORDS}))\\b
 const STATE_IN_TEXT = rx(`\\bas\\s+(?:an?\\s+)?(?P<state>(?:[A-Za-z][\\w-]*\\s+){0,5}?(?:${STATE_WORDS})(?:/(?:${STATE_WORDS}|crystal))?)\\b\\s*(?:\\((?P<inside>[^()]*)\\))?`, 'i');
 const YIELD_WORD = rx('^(?:Yield|Isolated\\s+yield)\\b\\s*[:=]?\\s*(?P<inside>[\\d(].*?)[.;]?\\s*$', 'i');
 const MASS = rx('(?P<v>\\d+(?:\\.\\d+)?)\\s*(?P<u>mg|g|µg|μg|kg)\\b');
-const PERCENT = rx('(?P<sign>[>≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
+const PERCENT = rx('(?P<sign>[<>≤≥]\\s*)?(?P<v>\\d+(?:\\.\\d+)?)\\s*%(?!\\s*(?:ee|de|e\\.e\\.))');
 const LABEL_BEFORE = rx("(?:^|[.;]\\s+)(?P<label>[A-Za-z][A-Za-z ,'′-]{1,40}):\\s*$");
 const unitOf = (u: string): string => (u === 'μg' ? 'µg' : u);
 
@@ -550,9 +550,12 @@ export function parseYield(text: string): [Values, string, boolean] {
 }
 
 export function parseMp(text: string): Values {
-  const m = search(rx('(?P<v>\\d+(?:\\.\\d+)?(?:\\s*[-–—]\\s*\\d+(?:\\.\\d+)?)?)\\s*°?\\s*C?'), text);
+  // (a melting point below zero keeps its sign, "-20 °C" or "−20 to −15 °C": written with a true minus sign;
+  // the match starts at the first number or the sign before it, so a range's own dash is never taken for one)
+  const m = search(rx('(?P<s1>[-−–]\\s?)?(?P<lo>\\d+(?:\\.\\d+)?)(?:\\s*(?:[-–—]|to)\\s*(?P<s2>[-−–])?\\s*(?P<hi>\\d+(?:\\.\\d+)?))?\\s*°?\\s*C?'), text);
   if (!m) return {};
-  const value: Values = { value: sub(rx('\\s*[-—]\\s*'), '–', m.group('v')!).replaceAll(' – ', '–') };
+  const minus = (sign: string | null | undefined) => (sign ? '−' : '');
+  const value: Values = { value: minus(m.group('s1')) + m.group('lo')! + (m.group('hi') ? '–' + minus(m.group('s2')) + m.group('hi')! : '') };
   const [inside] = paren(lstrip(text.slice(m.end), ' .,;'), 0);
   if (inside && !/\d/.test(inside)) value.solvent = strip(inside);
   return value;
@@ -798,6 +801,9 @@ function parseItem(kind: string, pieceIn: string, into: ImportedCompound, labelI
     const labeled = saysLabeled(into.name, piece), natural: string[] = [], kept: string[] = [];
     if ('hrms' in values) return false;          // (a second HRMS: kept as text)
     let f: string;
+    // (electron ionization with no adduct printed gives the radical cation, M⁺•: an empty adduct would be read as
+    // [M+H]+, printed so and with a protonated calculated mass beside an EI measurement)
+    if (!value.adduct && /^\s*EI(?![a-z])/i.test(value.ionization ?? '') && !/^\s*EI\s*[-−]/i.test(value.ionization ?? '')) value.adduct = '[M]+•';
     if (!value.adduct && formula && '+-−'.includes(formula.slice(-1))) {
       // Only the ion's formula, no adduct: a salt's cation is [M]+ with M charged; anything else was protonated (or took Na).
       const sign = '-−'.includes(formula.slice(-1)) ? '−' : '+';

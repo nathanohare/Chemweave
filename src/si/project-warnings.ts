@@ -93,6 +93,12 @@ function schemeTexts(k: SiScheme, where: string): TextPlace[] {
   return out;
 }
 
+/** The captions of the figures a text places, one a line ("" when none). */
+function figureCaptions(t: string, figs: Json): string {
+  const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
+  return [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim()).join('\n');
+}
+
 /** Every stored text that is not a compound's own, in document order. */
 export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
   const out: TextPlace[] = [];
@@ -100,7 +106,12 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
     const t = await p.readFrontText(key);
     if (!t) continue;
     out.push({ kind: 'front', owner: key, where, text: t });
-    if (key === 'general') out.push(...(await tableTexts(p, 'general', 'front', t, where)));
+    if (key === 'general') {
+      out.push(...(await tableTexts(p, 'general', 'front', t, where)));
+      // (its figures' captions, as a Custom section's below: a reference cited only there is cited)
+      const caps = figureCaptions(t, await p.ownerFigures('general'));
+      if (caps) out.push({ kind: 'front', owner: 'general', where: `${where} ▸ figure caption`, text: caps });
+    }
   }
   for (const s of p.sections) {
     if (s.type === 'text') {
@@ -108,10 +119,13 @@ export async function otherTexts(p: SiProject): Promise<TextPlace[]> {
       out.push({ kind: 'section', owner: s.id, where: s.name, text: t });
       out.push(...(await tableTexts(p, s.id, s.folder, t, s.name)));
       // (the figures' captions, kept by the figures: object-captions.ts)
-      const figs = isObj(s.data.figures) ? s.data.figures : {};
-      const used = new Set(parseMarkup(t).map((q) => q.figure).filter((f): f is string => !!f && Object.hasOwn(figs, f)));
-      const caps = [...used].map((f) => storedCaption(figs[f]) ?? '').filter((c) => c.trim());
-      if (caps.length) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps.join('\n') });
+      const caps = figureCaptions(t, isObj(s.data.figures) ? s.data.figures : {});
+      if (caps) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ figure caption`, text: caps });
+    }
+    // an X-ray section's own captions, of its picture and of its table (the ones written: not the automatic ones)
+    if (s.type === 'xray') {
+      const caps = [text(s.data.caption), text(s.data.table_caption)].filter((c) => c.trim());
+      if (caps.length) out.push({ kind: 'section', owner: s.id, where: `${s.name} ▸ caption`, text: caps.join('\n') });
     }
     if (s.type !== 'data') continue;
     for (const gp of p.generalProcedures(s)) {

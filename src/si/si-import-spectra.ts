@@ -23,6 +23,7 @@ import { drawingLabels, drawingStructures, type StructureTools } from './si-impo
 import { linePlain, toLines, type DocObject } from './si-import-read';
 import type { PdfPages } from './si-import-pdf';
 import { guarded, notAfter } from '../regex-behind';
+import { twoD } from './spectrum-2d';
 
 // a nucleus or another spectrum type named in a header or title
 // (the mass number in plain or superscript digits: "1H NMR" or "¹H NMR")
@@ -47,12 +48,14 @@ export const newSpectrum = (kind: ImportedSpectrum['kind'], data: Uint8Array, ty
 
 /** The spectrum type a header or title names ('' if none). */
 export function typeFromText(text: string): string {
+  // ("2D NMR" is not a nucleus ²D; "1D NOESY" is a 1-D proton experiment: the file-name guess's list, twoD)
+  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*NMR\b/i.test(text)) return '2D NMR';
   const m = NUCLEUS.exec(text);
   if (m) {
     const nucleus = `${plainDigits(m.groups!.mass)}${m.groups!.el}`;
     return OWN_TYPES.includes(nucleus) ? nucleus : 'Other NMR';
   }
-  if (TWO_D.test(text)) return '2D NMR';
+  if (TWO_D.test(text)) return twoD(text) ? '2D NMR' : '1H';
   if (HPLC.test(text)) return 'HPLC/SFC';
   if (IR.test(text)) return 'IR';
   return '';

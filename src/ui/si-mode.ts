@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { dropFailureReason, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
@@ -6280,7 +6281,7 @@ export class SiMode {
    * What was done (`changed`: whether anything was), or an Error saying why nothing was (or, when
    * it failed part way and couldn't be taken back, that part of it was saved).
    */
-  async liveChange(tab: Tab, op: SiChange, args: Json, who: string): Promise<{ done: string; changed: boolean }> {
+  async liveChange(tab: Tab, op: SiChange, args: Json, who: string, windowBusy?: () => string | null): Promise<{ done: string; changed: boolean }> {
     const p = tab.si;
     if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
     const front = (): boolean => this.tab === tab && this.project === p;
@@ -6292,7 +6293,7 @@ export class SiMode {
     const label = changeLabel(op, args, who);
     const j = journalOf(p.folder);
     let plan: Planned | null = null;
-    let wrote = false;
+    let wrote = false, tried = false;
     let step: UndoStep | null = null;
     let failed: unknown = null;
     try {
@@ -6303,9 +6304,15 @@ export class SiMode {
         if (again) throw new LiveSiError(again);
         const ids = p.idReport();
         const labels = await computeLabels(p, {}, ids).catch(() => null);
+        // (and again after the labels are worked out, the last wait before writing: a window opened, another
+        // tab brought forward or typing started meanwhile would have the change land under it)
+        if (!front()) throw new LiveSiError(`"${tab.name}" is no longer the tab in front.`);
+        const late = this.typingWhy() ?? windowBusy?.() ?? null;
+        if (late) throw new LiveSiError(late);
         const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
         plan = planned;
         if (!planned.write) return;
+        tried = true;
         // (whether a file was changed, not whether one was tried: a first write that failed changed nothing)
         const before = j?.written;
         step = j?.openStep ?? null;
@@ -6322,6 +6329,12 @@ export class SiMode {
     }
     const done = plan as Planned | null;
     if (failed && !wrote) {
+      // (a write that failed may have changed the compound in memory before its file was refused: read back
+      // from the files, so what shows, and what a later save writes, is what was saved)
+      if (tried) {
+        try { await this.queued(p, () => p.reload()); } catch { /* shown as it was; the error below is said */ }
+        this.afterLiveChange(p, null, true);
+      }
       if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));
       throw failed;
     }
@@ -6332,8 +6345,9 @@ export class SiMode {
         // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
         const mine = step as UndoStep | null;
         back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
-        if (back) await p.reload();
       } catch { back = false; }
+      // (read back whether or not it was taken back: the part that failed may be in memory only)
+      try { await this.queued(p, () => p.reload()); } catch { /* shown as it was */ }
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
       throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
@@ -7656,6 +7670,9 @@ export class SiMode {
   private async pasteSpectrumNow(c: SiCompound, e?: ClipboardEvent, keys?: { moved: boolean; stop: () => void }): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    // (the project as it is now: Undo, or another change read back from the files, while the spectrum is read or its
+    // kind is asked replaces the compound in memory, and this one, `c`, would then be saved over it as it was)
+    const rev = p.revision;
     // (read at once: a paste event's data is only there while the event is being handled, not after the saves on their way are waited for)
     const reading = this.clipboard(e);
     await this.commitAll();
@@ -7702,6 +7719,7 @@ export class SiMode {
     const m = main;
     let saved = false;
     let back = 0;
+    if (p.revision !== rev || this.project !== p || !p.compounds.includes(c)) { this.host.flash('The SI project changed while the spectrum was read (Undo, or a change from outside). Nothing was pasted: paste it again.', 7000); return; }
     await this.act(async () => {
       const def = ALL_FIELDS.get('spectra')!;
       // (a page without the field: adding it brings back the spectra kept from when it was taken off, as adding back
@@ -7906,34 +7924,6 @@ function withColumn(shown: string[], k: string, all: string[]): string[] {
 function shortRef(r: Json): string {
   const a = Array.isArray(r.authors) && r.authors.length ? String(r.authors[0]).split(',')[0] : '';
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
-}
-
-/**
- * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
- * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
- * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number).
- * COSY, HSQC, HMBC, HMQC and HETCOR are 2-D whatever is next to them ("1d_HSQC" is compound 1d's);
- * the others are 1-D with a capital "1D" just before or after them ("1D NOESY", "NOESY_1D"); a lowercase
- * 1d is a compound's number, so "1d_NOESY" and "1d tocsy" are 2-D (the maintainer: 1-D is assumed, so
- * a file name seldom says it, and a 1d there is far likelier a compound).
- */
-function twoD(name: string): boolean {
-  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
-  // (also run on from a nucleus: "15NHMBC")
-  const kinds = /(^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))((?:g|ed|me|dqf)?(cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor))(?=[^a-z0-9]|$)/gi;
-  // (a name that says 2D is 2-D whatever else it says: "2D NOESY of 1d")
-  if (/(?:^|[^A-Za-z0-9])2D(?:[^A-Za-z]|$)/.test(name)) return true;
-  for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
-    // (COSY, HSQC, HMBC, HMQC and HETCOR have no 1-D form)
-    if (/^(?:cosy|hsqc(?:ad)?|hmbc|hmqc|hetcor)$/i.test(m[3])) return true;
-    // (a capital 1D right before or after it, "1D NOESY", "3a_1D_1H_NOESY", "NOESY_1D": a 1-D experiment;
-    // never the end of a number, "11d_NOESY")
-    const start = m.index + m[1].length, end = start + m[2].length;
-    // (only a capital "1D" marks a 1-D experiment: a lowercase 1d is a compound's number, as with 2d)
-    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*(?:1[Hh][\s_-]*)?$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
-    if (!oneD) return true;
-  }
-  return false;
 }
 
 /** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number); "3a_29Si{1H}.pdf" a ²⁹Si one (Other NMR). */

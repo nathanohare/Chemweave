@@ -136,7 +136,9 @@ export function parsePeakLists(text: string): MeasuredList[] {
   // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
   const t = plainDigits(text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
-    .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'));
+    .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'))
+    // (a heading with a space after its mass number, "1 H NMR", "13 C{1H} NMR", as Import SI reads it)
+    .replace(/\b(\d{1,3}) ([A-Z][a-z]?)(?=(?:\s*\{[^}]*\})?\s*NMR\b)/g, '$1$2');
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")

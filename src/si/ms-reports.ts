@@ -1099,7 +1099,8 @@ export function readTableText(text: string): ReportData {
   const numeric = rows.filter((r) => r.length && r.every((c) => cellNumber(c, comma) !== null)).length;
   if (delimited || (numeric >= 3 && numeric >= 0.5 * rows.length)) {
     const d = tableValues(rows, comma, 'peak list');
-    if (d && d.mz.length) return d;
+    // (a table of calculated values only stays one, as readXlsx keeps it)
+    if (d && (d.mz.length || d.calculated.length)) return d;
   }
   return parseReportText(text, 'text report');
 }
@@ -1194,12 +1195,16 @@ export function xlsxRows(content: Uint8Array, maxRows = 100000, rowCounts?: numb
 export function readXlsx(content: Uint8Array): ReportData {
   let sheets: string[][][];
   try { sheets = xlsxRows(content); } catch (e) { if (e instanceof ReportReadError) throw e; throw new ReportReadError('This Excel file could not be read (it may be damaged).'); }
-  let best: ReportData | null = null;
+  let best: ReportData | null = null, calcOnly: ReportData | null = null;
   for (const rows of sheets) {
     const d = tableValues(rows, false, 'Excel file');
     if (d && d.mz.length && (!best || d.mz.length > best.mz.length)) best = d;
+    else if (d && !d.mz.length && d.calculated.length) calcOnly ??= d;
   }
   if (best) return best;
+  // (a table of calculated values only, under its header, gives no found m/z: read again as running text,
+  // its lone header would not count as one and the calculated value would be taken for a found one)
+  if (calcOnly) return calcOnly;
   return parseReportText(sheets.flatMap((rows) => rows.map((r) => r.join('  '))).join('\n'), 'Excel file');
 }
 
