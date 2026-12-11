@@ -126,3 +126,57 @@ describe('Labels ▸ a dative bond and a charged group read from a file', () => 
     expect(g.atoms.reduce((q, a) => q + (a.charge ?? 0), 0)).toBe(-1);
   });
 });
+
+describe('RXN V3000 files from another program', () => {
+  // ammonia to ammonium, NH3 + H+ → NH4+ (textbook); the product's atom line wrapped mid-line, its charge on the
+  // next line (BIOVIA CTfile Formats, V3000: a line ending in "-" goes on to the next, the text joined as written)
+  const RXN = [
+    '$RXN V3000', '', '  OtherProgram', '',
+    'M  V30 COUNTS 1 1',
+    'M  V30 BEGIN REACTANT', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 1 0 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 N 0 0 0 0', 'M  V30 END ATOM', 'M  V30 END CTAB', 'M  V30 END REACTANT',
+    'M  V30 BEGIN PRODUCT', 'M  V30 BEGIN CTAB', 'M  V30 COUNTS 1 0 0 0 0', 'M  V30 BEGIN ATOM', 'M  V30 1 N 0 0 0 0-', 'M  V30  CHG=1', 'M  V30 END ATOM', 'M  V30 END CTAB', 'M  V30 END PRODUCT',
+    'M  END', '',
+  ].join('\n');
+  it('keeps the space that starts a wrapped line, so a charge on it is read', async () => {
+    const { parseRxn } = await import('../src/chem/reaction-io');
+    const { readMolfile } = await import('../src/io/chem-formats');
+    const parts = parseRxn(RXN)!;
+    expect(readMolfile(parts.products[0])!.atoms[0].charge).toBe(1);
+  });
+  it('does not name Chemweave as the program that wrote its molecules', async () => {
+    const { parseRxn } = await import('../src/chem/reaction-io');
+    const parts = parseRxn(RXN)!;
+    expect(parts.reactants[0].split('\n')[1]).not.toContain('Chemweave');
+  });
+});
+
+describe('Paste ▸ an RXN V3000 file from another program with and/or stereo groups', () => {
+  it('is told apart from one Chemweave wrote, whose groups are numbered across the reaction', async () => {
+    const m = await import(/* @vite-ignore */ ['..', 'src', 'chem', 'reaction-io'].join('/')) as { rxnWrittenHere?: (t: string) => boolean; rxnBlockV3000: (p: { reactants: string[]; products: string[]; agents: string[] }) => string };
+    expect(typeof m.rxnWrittenHere).toBe('function');
+    expect(m.rxnWrittenHere!(m.rxnBlockV3000({ reactants: [], products: [], agents: [] }))).toBe(true);
+    expect(m.rxnWrittenHere!('$RXN V3000\n\n  OtherProgram\n\nM  V30 COUNTS 0 0\nM  END\n')).toBe(false);
+  });
+});
+
+describe('Newman Projection ▸ a charged group written out', () => {
+  it('keeps its charge: the ammonium group of an ethylammonium ion is NH3+', async () => {
+    const { groupLabel } = await import('../src/chem/newman');
+    // ethylammonium, CH3CH2NH3+ (PubChem CID 11723), H atoms drawn
+    const atoms = [{ z: 6, charge: 0 }, { z: 6, charge: 0 }, { z: 7, charge: 1 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }, { z: 1, charge: 0 }];
+    const bonds = [{ a: 0, b: 1, order: 1 }, { a: 1, b: 2, order: 1 }, { a: 2, b: 3, order: 1 }, { a: 2, b: 4, order: 1 }, { a: 2, b: 5, order: 1 }];
+    expect(groupLabel({ atoms, bonds }, 2, 1)).toBe('NH3+');
+  });
+});
+
+describe('Copy Reaction as RXN ▸ the drawing edited while the engine reads it', () => {
+  it('writes each species\' V3000 molfile before waiting on the engine, not from the drawing as it is after', async () => {
+    const fs = await import('node:fs');
+    const src = fs.readFileSync('src/main.ts', 'utf8');
+    const at = src.indexOf('async function stepSpecies(');
+    const body = src.slice(at, src.indexOf('\n}\n', at));
+    expect(body.indexOf('await chem.analyze')).toBeGreaterThan(0);
+    // (no molfile written from `doc` once the engine has been waited on, as a function called later would)
+    expect(/molblockV3000: \(\) => toMolfile\(doc/.test(body)).toBe(false);
+  });
+});

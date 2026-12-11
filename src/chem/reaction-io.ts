@@ -306,6 +306,17 @@ export function rxnBlockV3000(parts: ReactionParts<string>, name = ''): string {
     ...block('REACTANT', parts.reactants), ...block('PRODUCT', parts.products), ...block('AGENT', parts.agents), 'M  END', ''].join('\n');
 }
 
+/**
+ * Whether an RXN file was written by Chemweave (its program line, the third, as rxnBlock and rxnBlockV3000 write
+ * it): only then are its species' and/or stereo groups numbered across the reaction, a group spanning two species
+ * one group. Another program's numbers each species' groups from 1 on their own, as a molfile does.
+ */
+export function rxnWrittenHere(text: string): boolean {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const at = lines.findIndex((l) => l.startsWith('$RXN'));
+  return at >= 0 && lines[at + 2]?.trim() === 'Chemweave';
+}
+
 /** A V3000 line's text after "M  V30" (any spaces after it allowed), or null for a line that isn't one. */
 const v30 = (l: string): string | null => (l.startsWith('M  V30 ') ? l.slice(7).trimStart() : null);
 /** A V3000 keyword line's words, one space apart ("BEGIN REACTANT"). */
@@ -335,9 +346,15 @@ function parseRxnV3000(lines: string[], at: number): ReactionParts<string> | nul
       let j = i;
       while (j < lines.length && v30Words(lines[j]) !== 'END CTAB') j++;
       if (j >= lines.length) return null;
-      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more spaces)
-      const ctab = lines.slice(i, j + 1).map((l) => { const t = v30(l); return t === null ? l : 'M  V30 ' + t; });
-      into.push(['', '  Chemweave', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
+      // (each line as "M  V30 " and its text, so the molfile reader takes lines written with more spaces; a line
+      // going on from one ending in "-" keeps its text as written, as its leading space may part two words)
+      const ctab = lines.slice(i, j + 1).map((l, k, all) => {
+        const t = v30(l);
+        if (t === null) return l;
+        return k > 0 && all[k - 1].trimEnd().endsWith('-') && l.startsWith('M  V30 ') ? l : 'M  V30 ' + t;
+      });
+      // (the program line left blank: the molecule was written by another program, not Chemweave)
+      into.push(['', '', '', '  0  0  0     0  0            999 V3000', ...ctab, 'M  END', ''].join('\n'));
       i = j;
     }
   }

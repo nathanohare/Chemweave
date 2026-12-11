@@ -299,8 +299,10 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
   const known = KNOWN[key] ?? (atoms ? KNOWN[benzylKey(mol, a, from, nb)] : undefined);
   if (known && atoms) return known[0];
   // in a ring through the bond, or anything else: the atom and its hydrogens (CH2), then the rest if it is a short unbranched chain
+  // (with each atom's charge, as the known groups write theirs, CO2−: NH3+, O−; an atom's charge is never dropped)
+  const q = (x: number) => { const c = mol.atoms[x].charge ?? 0; return c ? (Math.abs(c) > 1 ? String(Math.abs(c)) : '') + (c > 0 ? '+' : '−') : ''; };
   const el = elementSymbol(mol.atoms[a].z), h = hCount(mol, a, nb);
-  const head = el + (h ? 'H' + (h > 1 ? h : '') : '');
+  const head = el + (h ? 'H' + (h > 1 ? h : '') : '') + q(a);
   if (!atoms) return head;
   let text = head, prev = from, cur = a;
   for (let i = 0; i < 3; i++) {
@@ -309,7 +311,7 @@ export function groupLabel(mol: NewmanMol, a: number, from: number, nb = neighbo
     if (next.length > 1 || next[0].order !== 1) break;
     prev = cur; cur = next[0].atom;
     const hh = hCount(mol, cur, nb);
-    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '');
+    text += elementSymbol(mol.atoms[cur].z) + (hh ? 'H' + (hh > 1 ? hh : '') : '') + q(cur);
   }
   return heavy(mol, cur, nb, prev).length ? text + 'R' : text;
 }
