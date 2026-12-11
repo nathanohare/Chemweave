@@ -8,6 +8,7 @@ import { Renderer } from '../src/render/renderer';
 import { chordPoint } from '../src/objects';
 import { cleanUpMoves } from '../src/chem/cleanup';
 import { linearOrders, lonePairBent } from '../src/chem/chemgeom';
+import { makePin } from '../src/chem/pins';
 import { Editor, removeShapeAndCharge } from '../src/editor/editor';
 import { arcCenter, angleOf, fromAngle, add, sub } from '../src/geom';
 
@@ -201,3 +202,55 @@ describe('chart arrows found once for each state of the drawing (#797, from #606
     expect(arrows.filter((a) => chartArrow(doc, a))).toEqual([arrows[0]]);
   });
 });
+
+describe('outside review of #797', () => {
+  it('two charge signs deleted together each take their own charge off (−3 shown by two ⊖, both deleted, is −1)', () => {
+    const doc = new Doc();
+    let id = 0;
+    const signs: number[] = [];
+    doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100, 8);
+      doc.updateAtom(a.id, { label: 'O', charge: -3, hideCharge: true });
+      id = a.id;
+      for (const x of [91, 103]) signs.push(doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: x, y1: 89, x2: x + 6, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: x + 3, y: 92 }) ?? undefined } as never).id);
+    });
+    const going = new Set(signs);
+    doc.edit('Delete', () => { for (const s of going) removeShapeAndCharge(doc, s, going); });
+    const a = doc.atoms.get(id)!;
+    expect(a.charge).toBe(-1);
+    // (no sign left to show it: the label does)
+    expect(a.hideCharge).toBeFalsy();
+  });
+
+  it('a radical-ion sign left after a ⊖ is deleted becomes a plain radical dot, so the charge is not shown twice', () => {
+    const doc = new Doc();
+    let id = 0, minus = 0, ion = 0;
+    doc.edit('Build', () => {
+      const a = doc.addAtom(100, 100, 8);
+      doc.updateAtom(a.id, { label: 'O', charge: -3, hideCharge: true, radical: 'doublet' });
+      id = a.id;
+      minus = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: 103, y1: 89, x2: 109, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: 106, y: 92 }) ?? undefined } as never).id;
+      ion = doc.addShape({ kind: 'symbol', symbol: 'RadicalAnion', x1: 91, y1: 89, x2: 97, y2: 95, pin: makePin(doc, 'atom', [a.id], { x: 94, y: 92 }) ?? undefined } as never).id;
+    });
+    doc.edit('Delete', () => removeShapeAndCharge(doc, minus));
+    expect(doc.atoms.get(id)!.charge).toBe(-2);
+    expect(doc.atoms.get(id)!.hideCharge).toBeFalsy();
+    expect(doc.shapes.get(ion)?.symbol).toBe('Electron');
+  });
+
+  it('Clean Up bends O=S=O when the S carries a label that is just its symbol (styled, or from a file)', () => {
+    const doc = new Doc();
+    const ids = doc.edit('d', () => {
+      const c = doc.addAtom(0, 0, 16, { label: 'S' } as never), o1 = doc.addAtom(-14, 3, 8), o2 = doc.addAtom(14, 3, 8);
+      doc.addBond(c.id, o1.id, 2); doc.addBond(c.id, o2.id, 2);
+      return [c.id, o1.id, o2.id];
+    });
+    expect(doc.atoms.get(ids[0])!.label).toBe('S');
+    doc.edit('Clean Up', () => { for (const [id, p] of cleanUpMoves(doc, [new Set(ids)])) doc.updateAtom(id, { x: p.x, y: p.y }); });
+    const [c, a, b] = ids.map((id) => doc.atoms.get(id)!);
+    const u = { x: a.x - c.x, y: a.y - c.y }, v = { x: b.x - c.x, y: b.y - c.y };
+    const deg = (Math.acos((u.x * v.x + u.y * v.y) / Math.hypot(u.x, u.y) / Math.hypot(v.x, v.y)) * 180) / Math.PI;
+    expect(deg).toBeCloseTo(120, 0);
+  });
+});
+

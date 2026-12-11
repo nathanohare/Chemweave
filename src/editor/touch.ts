@@ -104,6 +104,8 @@ export function installPenAndTouch(h: TouchHost): void {
       given = null;
       h.abandonPress();
       fingers.set(g.id, g.at);
+      // (its lost capture, when it lifts, is not the end of a later pen stroke either; #797 review)
+      takenBack.add(g.id);
     }
     fingers.set(e.pointerId, p);
     if (fingers.size >= 2) startGesture();

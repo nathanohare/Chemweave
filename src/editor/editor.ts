@@ -6080,7 +6080,7 @@ export class Editor {
     doc.edit('Delete', () => {
       // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
       // there, rather than taking one from an atom nearby that stays)
-      for (const id of s.shapes) removeShapeAndCharge(doc, id);
+      for (const id of s.shapes) removeShapeAndCharge(doc, id, s.shapes);
       for (const id of s.bonds) this.removeBondAndOrphans(id);
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
@@ -6137,7 +6137,7 @@ export class Editor {
       // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
       const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
       if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
-      for (const id of whole.shapes) removeShapeAndCharge(doc, id);
+      for (const id of whole.shapes) removeShapeAndCharge(doc, id, whole.shapes);
       for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
       for (const id of whole.atoms) doc.removeAtom(id);
       for (const id of whole.captions) doc.removeCaption(id);
@@ -10939,7 +10939,7 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
  * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
  */
-export function removeShapeAndCharge(doc: Doc, id: number): void {
+export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<number>): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
@@ -10973,6 +10973,12 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
   if (!owner) return;
   const charge = owner.charge - sign;
+  // (other signs of this atom deleted with it, `going`: the charge keeps its look until the last
+  // of them goes, which settles it, so each takes its own one off; #797 review)
+  if (going && ownSymbols(doc, owner, [...CHARGE_SIGNS, ...RADICAL_IONS]).some((x) => going.has(x.id))) {
+    doc.updateAtom(owner.id, { charge });
+    return;
+  }
   // (the atom's own signs and dots: a neighbour's, nearer it, show the neighbour's)
   // the charge stays hidden only while the signs left show all of it: one ⊖ left for a −2 would
   // say −1, so the label shows the charge instead (coordinators #797, from #606)
@@ -10980,8 +10986,12 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   // the radical goes too, unless another dot or radical-ion symbol still shows one
   const dots = ion && !ownSymbols(doc, owner, [...RADICAL_IONS, 'Electron']).length;
   doc.updateAtom(owner.id, { charge, hideCharge: charge && shown === charge ? true : undefined, ...(dots ? { radical: undefined } : {}) });
-  // (and the circled signs left go, so the charge is not shown twice, in the label and by a sign; #797 review)
-  if (charge && shown !== charge) for (const x of ownSymbols(doc, owner, CHARGE_SIGNS)) doc.removeShape(x.id);
+  // (and the circled signs left go, so the charge is not shown twice, in the label and by a sign,
+  // and a radical-ion symbol left becomes a plain radical dot, as the + and − keys make it; #797 review)
+  if (shown !== charge) {
+    for (const x of ownSymbols(doc, owner, CHARGE_SIGNS)) doc.removeShape(x.id);
+    for (const x of ownSymbols(doc, owner, RADICAL_IONS)) doc.updateShape(x.id, { symbol: 'Electron' });
+  }
 }
 
 /** The charge an atom's own circled signs and radical-ion symbols show, added up. */

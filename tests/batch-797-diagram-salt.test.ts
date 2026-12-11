@@ -1,6 +1,7 @@
 // A salt (two fragments) held in a diagram item (coordinators #797, from #669)
 import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
+import { makePin } from '../src/chem/pins';
 import { POINTS } from '../src/editor/arrange';
 import { applyDiagramStructures, diagramContents, newDiagram, putDiagram, readDiagramStructures, refitDiagramStructures, refitDiagrams } from '../src/design/diagrams';
 
@@ -71,4 +72,39 @@ describe('a salt held in a diagram item', () => {
     const gap = (doc.atoms.get(na)!.x - doc.atoms.get(o)!.x);
     expect(gap).toBeCloseTo(20, 1);
   });
+
+  it("a neutral molecule lying in an item beside its structure is not the item's, and clearing the item leaves it (#797 outside review)", () => {
+    const { doc, frame, m } = setUp();
+    let first = 0, other = 0;
+    doc.edit('Draw', () => {
+      first = doc.addAtom(m.x - 6, m.y, 6).id;
+      doc.addBond(first, doc.addAtom(m.x + 6, m.y, 8).id, 1);
+    });
+    doc.beforeCommit = undefined;
+    doc.edit('Free', () => { other = doc.addAtom(m.x + 2, m.y + 4, 7).id; doc.addBond(other, doc.addAtom(m.x + 10, m.y + 4, 6).id, 1); });
+    expect(diagramContents(doc, doc.shapes.get(frame)!)).not.toContain(other);
+    doc.edit('Clear', () => applyDiagramStructures(doc, frame, {}, POINTS));
+    expect(doc.atoms.has(first)).toBe(false);
+    expect(doc.atoms.has(other)).toBe(true);
+  });
+
+  it("a salt's circled charge goes with its structure: read out with it, and removed with it when the item is cleared (#797 outside review)", () => {
+    const { doc, frame, m } = setUp();
+    let sign = 0;
+    doc.edit('Draw', () => {
+      const c = doc.addAtom(m.x - 20, m.y, 6).id;
+      const o = doc.addAtom(m.x - 6, m.y, 8).id;
+      doc.addBond(c, o, 1);
+      doc.updateAtom(o, { charge: -1, hideCharge: true });
+      sign = doc.addShape({ kind: 'symbol', symbol: 'CircleMinus', x1: m.x - 9, y1: m.y - 12, x2: m.x - 3, y2: m.y - 6, pin: makePin(doc, 'atom', [o], { x: m.x - 6, y: m.y - 9 }) ?? undefined } as never).id;
+      const na = doc.addAtom(m.x + 14, m.y, 11).id;
+      doc.updateAtom(na, { label: 'Na', charge: 1 });
+    });
+    const read = readDiagramStructures(doc, frame, POINTS);
+    expect(read['2'].shapes.map((s) => s.symbol)).toEqual(['CircleMinus']);
+    doc.edit('Clear', () => applyDiagramStructures(doc, frame, {}, POINTS));
+    expect(doc.atoms.size).toBe(0);
+    expect(doc.shapes.has(sign)).toBe(false);
+  });
 });
+
