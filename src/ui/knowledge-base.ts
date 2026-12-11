@@ -112,8 +112,11 @@ function solventColumn(t: KbTable): KbColumn | undefined {
   const multiPerNucleus = shiftCols.filter((c) => c.shift === '1H').length > 1 || shiftCols.filter((c) => c.shift === '13C').length > 1;
   // (two shift columns of one nucleus are one per solvent only when the first column doesn't list
   // NMR solvents: "Solvent, 1H observed, 1H literature" is a row per solvent)
-  const firstNamesSolvents = !!t.columns[0] && t.rows.some((r) => isNmrSolventName(r?.[t.columns[0].key]));
-  const perSolvent = (multiPerNucleus && !firstNamesSolvents) || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label));
+  // (a first column of NMR solvents is a row per solvent: its shift columns are impurities, "13C
+  // C5D5N" pyridine's, even when they name solvents; the rows are read only under a Solvent heading)
+  const first = t.columns[0];
+  const firstNamesSolvents = !!first && isSolventHeading(first.label) && t.rows.some((r) => isNmrSolventName(r?.[first.key]));
+  const perSolvent = !firstNamesSolvents && (multiPerNucleus || shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label)));
   const isSolCol = (c: KbColumn) => !c.shift && !c.hidden && !c.picture && c.filter !== 'present' && isSolventHeading(c.label);
   // (the best such column, so a later Medium column never overrides an earlier Solvent one)
   return bestSolventHeading(t, (c, k) => isSolCol(c) && (k > 0 || !perSolvent))?.col;

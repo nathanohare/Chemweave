@@ -164,6 +164,39 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     expect(matchSolvent(['CDCl3/水'], 'CDCl3')).toBe(null);
   });
 
+  it('outside round 2: columns per solvent beside a later Solvent column, peaks named by column, formulas and mixtures', () => {
+    // (acetone 1H: 2.17 in CDCl3, 2.09 in DMSO-d6; 13C carbonyl 207.07 in CDCl3: Gottlieb, Kotlyar,
+    // Nudelman, J. Org. Chem. 1997, 62, 7512)
+    const perSolventBesideSolvent = JSON.stringify([{
+      id: 'user-per-solvent', title: 'Example per solvent',
+      columns: [{ key: 'n', label: 'Compound' }, { key: 's', label: 'Solvent' }, { key: 'c', label: '1H CDCl3', shift: '1H' }, { key: 'd', label: '1H DMSO-d6', shift: '1H' }],
+      rows: [{ n: 'Acetone', s: 'CDCl3', c: '2.17', d: '2.09' }],
+    }]);
+    expect(importedPeaks(perSolventBesideSolvent, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2.17]);
+    expect(importedPeaks(perSolventBesideSolvent, 'C6D6', '1H')).toEqual([]);
+    // (a row per NMR solvent: each peak is named after the impurity its column names)
+    const transposed = JSON.stringify([{
+      id: 'user-transposed', title: 'Example transposed',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'a', label: '13C Acetone', shift: '13C' }],
+      rows: [{ s: 'CDCl3', a: '207.07' }],
+    }]);
+    expect(importedPeaks(transposed, 'CDCl3', '13C')).toEqual([{ name: 'Acetone', shift: 207.07 }]);
+    // (a Formula column is never the solvent column, so every compound's row is read)
+    const withFormula = JSON.stringify([{
+      id: 'user-formula', title: 'Example formula',
+      columns: [{ key: 'n', label: 'Compound' }, { key: 'f', label: 'Formula' }, { key: 'h', label: '13C', shift: '13C' }],
+      rows: [{ n: 'Pyridine-d5', f: 'C5D5N', h: '1.00' }, { n: 'Acetone', f: 'C3H6O', h: '2.00' }],
+    }]);
+    expect(importedPeaks(withFormula, 'pyridine-d5', '13C').map((p) => p.shift)).toEqual([1, 2]);
+    // (a mixture in the Solvent column is never this solvent)
+    const mixture = JSON.stringify([{
+      id: 'user-mixture', title: 'Example mixture',
+      columns: [{ key: 'n', label: 'Compound' }, { key: 's', label: 'Solvent' }, { key: 'h', label: '1H', shift: '1H' }],
+      rows: [{ n: 'Acetone', s: 'CDCl3/水', h: '1.00' }, { n: 'Acetone', s: 'CDCl3', h: '2.00' }],
+    }]);
+    expect(importedPeaks(mixture, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2]);
+  });
+
   it('matches solvent names in any script, and keeps names that differ only by a sign apart', () => {
     expect(matchSolvent(['重水', 'D2O'], '重水')).toBe('重水');
     expect(matchSolvent(['(+)-A', '(-)-A'], '(-)-A')).toBe('(-)-A');
