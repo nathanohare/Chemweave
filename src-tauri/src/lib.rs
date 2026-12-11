@@ -59,6 +59,7 @@ fn read_text_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 #[tauri::command(async)]
 fn write_text_file(app: tauri::AppHandle, path: String, contents: String) -> Result<(), String> {
     ai::guard_key_file(&app, &path)?;
+    folders::not_through_project_link(std::path::Path::new(&path))?;
     write_bytes(&path, contents.as_bytes())
 }
 
@@ -244,6 +245,7 @@ fn write_binary_file(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) ->
         .ok_or("no file name given")?;
     let path = percent_decode(raw)?;
     ai::guard_key_file(&app, &path)?;
+    folders::not_through_project_link(std::path::Path::new(&path))?;
     write_bytes(&path, bytes)
 }
 

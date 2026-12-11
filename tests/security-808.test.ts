@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+//
+// Security mediums, coordinators batch #808 (picked up from the other account): values from a file
+// written into copied HTML, a link with a space before another program's address, and SI snapshots
+// that follow links or grow past what can be made.
+
+import { describe, expect, it, vi, afterEach } from 'vitest';
+import type { TableData } from '../src/model';
+import { emptyTable } from '../src/table';
+import { tableHtml } from '../src/io/table-clip';
+import { applyTableTag } from '../src/io/cdxml-table';
+import { runsHtml, richToHtml } from '../src/text/html';
+import { followLink, setLinkHost } from '../src/ui/links-ui';
+import type { FolderEntry } from '../src/si/folder';
+
+afterEach(() => vi.restoreAllMocks());
+
+const HOSTILE = 'red;}</style><img src=x onerror=alert(1)>"';
+
+/** Every style attribute in some HTML, and whether the HTML has an element other than the expected ones. */
+function styles(html: string): string[] {
+  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
+  expect(doc.querySelector('img, script, style')).toBeNull();
+  return [...doc.querySelectorAll('[style]')].map((e) => e.getAttribute('style')!);
+}
+
+describe('a table from a file copied as HTML (#808, from #742)', () => {
+  it('writes no alignment, fill or size into a style attribute that isn\'t one', () => {
+    const t: TableData = emptyTable(1, 2, 10);
+    t.rows[0][0] = { runs: [{ text: 'a' }], fill: HOSTILE, align: HOSTILE as never, paras: [{ align: HOSTILE as never }, {}] };
+    t.rows[0][1] = { runs: [{ text: 'b\nc' }], paras: [{ align: HOSTILE as never }, {}] };
+    t.align = [HOSTILE as never, 'right'];
+    t.size = HOSTILE as never;
+    for (const s of styles(tableHtml(t))) {
+      expect(s).not.toContain('onerror');
+      expect(s).not.toMatch(/red;|NaN/);
+    }
+  });
+
+  it('keeps a table tag\'s alignments and fills only when they are alignments and colors', () => {
+    const t = emptyTable(1, 2, 10);
+    const lines = { lines: 'grid' as const, head: 0 };
+    const out = applyTableTag(t, { v: 1, head: 0, lines: 'grid', align: [HOSTILE, 'left'], fills: [[0, 0, HOSTILE], [0, 1, '#ffcc00']] } as never, lines);
+    expect(out.align).toBeUndefined();
+    expect(out.rows[0][0].fill).toBeUndefined();
+    expect(out.rows[0][1].fill).toBe('#ffcc00');
+    expect(applyTableTag(t, { v: 1, head: 0, lines: 'grid', align: ['center', 'right'] } as never, lines).align).toEqual(['center', 'right']);
+  });
+
+  it('writes a run\'s colors and a paragraph\'s alignment only when they are ones (the same writer, for text)', () => {
+    const html = runsHtml([{ text: 'x', color: HOSTILE, highlight: HOSTILE, underline: true, ucolor: HOSTILE }]);
+    for (const s of styles(html)) expect(s).not.toContain('onerror');
+    const para = richToHtml({ runs: [{ text: 'a\nb' }], paras: [{ align: HOSTILE as never }, {}] });
+    for (const s of styles(para)) expect(s).not.toContain('onerror');
+    expect(runsHtml([{ text: 'x', color: '#336699' }])).toContain('color:#336699');
+  });
+});
+
+describe('a link with spaces or invisible characters before another program\'s address (#808, from #908)', () => {
+  it('is not followed, as the same address without them isn\'t', async () => {
+    const flash = vi.fn();
+    const openHere = vi.fn(async () => true);
+    setLinkHost({ goTo: () => false, flash, openHere });
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    for (const link of [' ms-msdt:/id x', '\tsearch-ms:query=x', '\u200bms-msdt:/id x', '\u202ems-msdt:x', 'file:ms-msdt:/id x', 'file:ms-msdt%3A/id']) await followLink(link);
+    expect(openHere).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalled();
+    expect(flash).toHaveBeenCalledTimes(6);
+  });
+});
+
+describe('a web link with a space before it (#808)', () => {
+  it('still opens as a web page, not refused as another program\'s address', async () => {
+    const flash = vi.fn();
+    setLinkHost({ goTo: () => false, flash });
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    await followLink(' https://example.org/');
+    expect(flash).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith('https://example.org/', '_blank', 'noopener');
+  });
+});
+
+describe('a pen\'s swatch in the table borders menu (#808)', () => {
+  it('draws only a color that is one', async () => {
+    const { penSwatch } = await import('../src/ui/doc-tables-ui');
+    const svg = penSwatch({ style: 'single', w: 1, color: '"/><img src=x onerror=alert(1)>' } as never);
+    expect(svg).not.toContain('onerror');
+    expect(svg).toContain('stroke="#000000"');
+  });
+});
+
+describe('Save Snapshot (#808, from #585)', () => {
+  /** A project folder of listed entries, read as one byte each unless sized. */
+  function project(tree: Record<string, FolderEntry[]>) {
+    const written = new Map<string, Uint8Array>();
+    const read: string[] = [];
+    const folder = {
+      where: '/data/Example SI',
+      entries: async (rel: string) => tree[rel] ?? [],
+      readBytes: async (rel: string) => { read.push(rel); return new Uint8Array(1); },
+      exists: async (rel: string) => written.has(rel),
+      writeBytes: async (rel: string, b: Uint8Array) => { written.set(rel, b); },
+    };
+    return { p: { readOnly: false, folder } as never, written, read };
+  }
+
+  it('leaves out links to files and folders elsewhere, as packing does', async () => {
+    const { snapshotFiles } = await import('../src/si/snapshot');
+    const { p } = project({
+      '': [{ name: 'project.json', folder: false }, { name: 'data', folder: true, link: true }, { name: 'notes.txt', folder: false, link: true }, { name: 'sections', folder: true }],
+      sections: [{ name: 'a.md', folder: false }],
+      data: [{ name: 'outside.txt', folder: false }],
+    });
+    expect(await snapshotFiles(p)).toEqual(['project.json', 'sections/a.md']);
+  });
+
+  it('leaves out a portable copy\'s data folder, the AI keys and Office owner files, as packing does', async () => {
+    const { snapshotFiles } = await import('../src/si/snapshot');
+    const { p } = project({
+      '': [{ name: 'project.json', folder: false }, { name: 'Chemweave Data', folder: true, appData: true }, { name: 'AI-Keys.json.bak', folder: false }, { name: '~$report.docx', folder: false }],
+      'Chemweave Data': [{ name: 'settings.json', folder: false }],
+    });
+    expect(await snapshotFiles(p)).toEqual(['project.json']);
+  });
+
+  it('is refused, before anything is read, for a project past the size it can be made at', async () => {
+    const { saveSnapshot, SNAPSHOT_MAX_BYTES } = await import('../src/si/snapshot');
+    const { p, written, read } = project({ '': [{ name: 'project.json', folder: false }, { name: 'raw.dat', folder: false, size: SNAPSHOT_MAX_BYTES + 1 }] });
+    await expect(saveSnapshot(p, 'x')).rejects.toThrow(/too large for a snapshot/);
+    expect(read).toEqual([]);
+    expect(written.size).toBe(0);
+  });
+
+  it('is refused for a project of more files than a project file may hold', async () => {
+    const { saveSnapshot, SNAPSHOT_MAX_FILES } = await import('../src/si/snapshot');
+    const many = Array.from({ length: SNAPSHOT_MAX_FILES + 1 }, (_, i): FolderEntry => ({ name: `f${i}.txt`, folder: false, size: 1 }));
+    const { p, written, read } = project({ '': many });
+    await expect(saveSnapshot(p, 'x')).rejects.toThrow(/too large for a snapshot/);
+    expect(read).toEqual([]);
+    expect(written.size).toBe(0);
+  });
+});

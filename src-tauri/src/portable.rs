@@ -72,6 +72,18 @@ pub(crate) fn find(home: &Path) -> Option<Portable> {
     Some(Portable { folder, writable })
 }
 
+/// Whether `dir` is a portable copy's data folder, this copy's or another's: named as one, with the
+/// app's own files in it (its Kept folder, settings or AI keys). Never part of a project that is
+/// shared, as it holds the person's settings and keys (a Zotero key in Kept/library/zotero.json).
+/// (coordinators #808, from #686)
+pub fn looks_like_data_folder(dir: &Path) -> bool {
+    let named = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        let n = n.trim_end_matches(['.', ' ']);
+        n.eq_ignore_ascii_case(FOLDER) || n.eq_ignore_ascii_case(OLD_FOLDER)
+    });
+    named && (dir.join("Kept").is_dir() || dir.join("settings.json").is_file() || std::fs::read_dir(dir).is_ok_and(|mut r| r.any(|e| e.is_ok_and(|e| crate::ai::is_key_file_name(&e.file_name().to_string_lossy())))))
+}
+
 /// The copy an update left behind: Windows lets a running program be renamed but not replaced,
 /// so the old one steps aside as "Chemweave.exe.old" and is deleted the next time.
 fn old_copy(exe: &Path) -> PathBuf {

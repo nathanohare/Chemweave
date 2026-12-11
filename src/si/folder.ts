@@ -30,7 +30,11 @@ export interface SiFolder {
 }
 
 /** One file or folder directly inside a folder: its size in bytes and when it last changed (ms since 1970) when known. */
-export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number }
+/**
+ * `link`: a link (or junction) to another place; `appData`: a portable copy's data folder (its
+ * settings and keys). The project's own copies (snapshots, packing) never take either.
+ */
+export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
 
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);

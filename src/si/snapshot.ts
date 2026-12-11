@@ -16,19 +16,44 @@ const STORED = /\.(pdf|png|jpe?g|gif|zip|docx|xlsx|pptx|7z|gz|mp4|tif?f|webp)$/i
 const join = (...parts: string[]): string => parts.filter(Boolean).join('/');
 const pad = (n: number): string => String(n).padStart(2, '0');
 
+/**
+ * The most files and bytes a snapshot holds: as many files as an SI project file may hold when it
+ * is opened (si_file.rs MAX_ENTRIES, folders counted too), and what can be zipped in memory at once
+ * (the files and the zip are held together, then written in one piece). A project past
+ * either is not snapshotted, rather than written as a zip that can't be made or opened.
+ * (coordinators #808, from #585)
+ */
+export const SNAPSHOT_MAX_FILES = 200_000;
+export const SNAPSHOT_MAX_BYTES = 1024 ** 3;
+
 /** Every file of the project that goes in a snapshot, as paths from the project folder. */
 export async function snapshotFiles(p: SiProject): Promise<string[]> {
+  return (await snapshotList(p)).files;
+}
+
+/**
+ * The snapshot's files with their size together. Links (to a file or folder elsewhere) and a
+ * portable copy's data folder are left out, as when a project is packed into a file: they are not the project's own, and a linked
+ * folder listed as a file would stop the snapshot. The walk stops once past the file limit.
+ */
+async function snapshotList(p: SiProject): Promise<{ files: string[]; bytes: number; count: number }> {
   const out: string[] = [];
+  let bytes = 0, count = 0;
   const walk = async (rel: string): Promise<void> => {
     for (const e of await p.folder.entries(rel)) {
+      if (count > SNAPSHOT_MAX_FILES) return;
       if (!rel && (SKIP_TOP.has(e.name) || (!e.folder && isSnapshotDocx(e.name)))) continue;
-      if (e.name.startsWith('.tmp-') || e.name.startsWith('.')) continue;
+      if (e.name.startsWith('.tmp-') || e.name.startsWith('.') || e.link || e.appData) continue;
+      // (Office's owner files, and the AI keys by any of their names, as packing leaves them out)
+      if (e.name.startsWith('~$') || /^ai-keys\.json/i.test(e.name)) continue;
       const path = join(rel, e.name);
-      if (e.folder) await walk(path); else out.push(path);
+      count++;
+      if (e.folder) await walk(path);
+      else { out.push(path); bytes += Math.max(0, e.size ?? 0); }
     }
   };
   await walk('');
-  return out.sort();
+  return { files: out.sort(), bytes, count };
 }
 
 /**
@@ -42,10 +67,17 @@ export async function saveSnapshot(p: SiProject, label = '', now = new Date()): 
   const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
   const name = label.trim() ? `${stamp}_${slugify(label, 40)}` : stamp;
   const top = p.folder.where.replace(/\\/g, '/').replace(/\/+$/, '').split('/').pop() || 'SI project';
+  const { files, bytes: listed, count } = await snapshotList(p);
+  const tooBig = () => new SiProjectError(`This project is too large for a snapshot (more than ${SNAPSHOT_MAX_FILES.toLocaleString('en-US')} files and folders, or ${SNAPSHOT_MAX_BYTES / 1024 ** 3} GB). To keep a copy of it, copy the project folder in your file manager, or move large data files out of the project.`);
+  if (count > SNAPSHOT_MAX_FILES || listed > SNAPSHOT_MAX_BYTES) throw tooBig();
   const tree: Zippable = {};
-  for (const f of await snapshotFiles(p)) {
+  let read = 0;
+  for (const f of files) {
     const bytes = await p.folder.readBytes(f);
     if (!bytes) continue;
+    // (a size the listing didn't give, or a file grown since: counted as read)
+    read += bytes.length;
+    if (read > SNAPSHOT_MAX_BYTES) throw tooBig();
     tree[`${top}/${f}`] = [bytes, { level: STORED.test(f) ? 0 : 6 }];
   }
   const zip = zipSync(tree, { mtime: now });

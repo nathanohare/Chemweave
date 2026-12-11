@@ -16,7 +16,8 @@ export const cssFamily = (t: string): string => `'${cssString(t)}'`;
  * quote, a semicolon or url( in it, is null, so it can't end the attribute or add a rule.
  */
 export function safeColor(v: string | undefined | null): string | null {
-  if (!v) return null;
+  // (a value from a file may be no string at all)
+  if (!v || typeof v !== 'string') return null;
   const t = v.trim();
   return /^(#[0-9a-f]{3,8}|[a-z]+|(rgb|hsl)a?\([\d.,%\s]+\))$/i.test(t) ? t : null;
 }
