@@ -54,11 +54,12 @@ describe('Import SI into a compound page that has only the program\'s defaults',
     const hrms = valuesOf(mine).hrms as Json;
     expect(hrms.found).toBe('122.0730');
     expect(hrms.ionization).toBe('EI');
-    expect(hrms.adduct ?? '').toBe('');
+    // (an empty adduct is read as [M+H]+: an EI result with none printed is the radical cation)
+    expect(hrms.adduct).toBe('[M]+•');
     // (the same as a compound page the import makes itself)
     const fresh = await newProject();
     const again = await A.applyPlan(fresh, I.analyse(ei), 'si.docx');
-    expect((valuesOf(fresh.compound(again.created[0])).hrms as Json).adduct ?? '').toBe('');
+    expect((valuesOf(fresh.compound(again.created[0])).hrms as Json).adduct).toBe('[M]+•');
   });
   it('writes an imported ee over the HPLC the page was given, and leaves the method empty when none is given', async () => {
     const withMethod = [para('**1-Methoxy-4-methylbenzene (5a).** Colorless oil (49.5 mg, 81%). 94% ee by SFC (Chiralpak AD-H, 10% iPrOH/hexanes, 1.0 mL/min, 254 nm).')];

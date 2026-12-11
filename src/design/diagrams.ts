@@ -1229,7 +1229,8 @@ export function heldLines(s: Pick<Shape, 'name'>): number[] | null {
   const m = /^Items? (\d+)(?:-(\d+))?$/.exec(s.name ?? '');
   if (!m) return null;
   const a = Number(m[1]), b = m[2] ? Number(m[2]) : a;
-  return b >= a ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : null;
+  // (a range far past any diagram's text, from a damaged or hostile file, is read as none)
+  return b >= a && b - a < 10000 ? Array.from({ length: b - a + 1 }, (_, i) => a + i) : null;
 }
 
 /**

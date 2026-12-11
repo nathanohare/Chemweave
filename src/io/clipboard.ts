@@ -164,7 +164,8 @@ export function insertDrawing(doc: Doc, src: Doc, center: Vec, label = 'Paste', 
       maps.captions.set(cid, nc.id);
       sel.captions.add(nc.id);
     }
-    for (const s of src.shapes.values()) {
+    // (numbered in the copy's order: an orbital's parts are told apart by their order, coordinators #796)
+    for (const s of [...src.shapes.values()].sort((a, b) => a.id - b.id)) {
       const { id: sid, ...rest } = structuredClone(s);
       // a ring fill sits on the new copies of its ring's atoms
       const ring = rest.ring?.map((a) => ids.get(a));

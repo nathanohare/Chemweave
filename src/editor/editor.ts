@@ -91,6 +91,8 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { withCompoundParts } from './compound-parts';
+export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
@@ -6035,7 +6037,12 @@ export class Editor {
     }
   }
 
-  deleteSelection(): void {
+  /**
+   * Delete the selection, with every part of the compound objects in it (withCompoundParts).
+   * `asIs`: the selection already holds those parts, less any left in place on purpose (Cut keeps
+   * what it couldn't copy), so it is deleted just as it is.
+   */
+  deleteSelection(asIs = false): void {
     // a curved arrow's join that was pressed: Delete takes out just that join
     const a = this.activePoint();
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
@@ -6043,11 +6050,11 @@ export class Editor {
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
-    const s = this.sel;
+    const picked = this.sel, s = asIs ? picked : withCompoundParts(doc, picked);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
     const kept = new Set<number>();
-    if (this.selNotes?.sel === s) {
+    if (this.selNotes?.sel === picked) {
       for (const id of this.selNotes.out) {
         const b = doc.bonds.get(id);
         if (!b || s.bonds.has(id)) continue;
@@ -6055,11 +6062,13 @@ export class Editor {
       }
     }
     doc.edit('Delete', () => {
+      // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
+      // there, rather than taking one from an atom nearby that stays)
+      for (const id of s.shapes) removeShapeAndCharge(doc, id);
       for (const id of s.bonds) this.removeBondAndOrphans(id);
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
-      for (const id of s.shapes) removeShapeAndCharge(doc, id);
     });
     this.sel = emptySel();
     this.changed();
@@ -6108,7 +6117,16 @@ export class Editor {
     else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
-    else removeShapeAndCharge(doc, h.id);
+    else {
+      // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
+      const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
+      if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
+      for (const id of whole.shapes) removeShapeAndCharge(doc, id);
+      for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
+      for (const id of whole.atoms) doc.removeAtom(id);
+      for (const id of whole.captions) doc.removeCaption(id);
+      for (const id of whole.arrows) doc.removeArrow(id);
+    }
   }
 
   /** Remove a bond and any bare carbon left on its own. */
@@ -6922,7 +6940,7 @@ export class Editor {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
     if (!r || !isStepArrow(this.doc, r)) return null;
-    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength);
+    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength, this.doc);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
     if (roles.manual || roles.reactants.length || !roles.products.length) return roles;
@@ -10913,7 +10931,8 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
     // radical isn't kept.)
     const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
+    // (a dot stuck to an atom that is gone takes no radical from another atom nearby)
+    const owner = s.pin?.on === 'atom' ? pinned : [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
     if (owner?.radical === 'doublet' && !radicalDotsOf(doc, owner).length && !radicalIonsOf(doc, owner).length) doc.updateAtom(owner.id, { radical: undefined });
     return;
   }
@@ -10930,7 +10949,8 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
   const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign;
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
-  const owner = pinned ? (showsCharge(pinned) || leftNeutral(pinned) ? pinned : undefined)
+  // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
+  const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
   if (!owner) return;
   const charge = owner.charge - sign;
