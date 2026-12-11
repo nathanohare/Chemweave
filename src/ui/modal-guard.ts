@@ -16,6 +16,7 @@
 // It works by wrapping HTMLDialogElement.showModal once, at start-up, so no window can miss it.
 
 import { watchOutsideClick } from './outside-click';
+import { windowOpened } from './window-open';
 
 /** Makes a title strip for a modal window (the desktop app with its own title bar sets it). */
 type StripMaker = () => HTMLElement;
@@ -190,6 +191,7 @@ export function installModalGuard(): void {
       watchers.set(d, mo);
     }
     layout();
+    windowOpened(d);
   };
   window.addEventListener('resize', layout);
   layout();

@@ -162,11 +162,13 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     const before = common((r) => r.tags);
     const typed = parseTags(got.tags);
     const t = Date.now();
+    // (the new collection's id is made once: a change made again on the library, after a move that failed, gives it the same one)
+    let newColId: string | undefined;
     lib.change((l) => {
       let collections = l.collections;
       let made: string | null = null;
       if (got.newcol?.trim()) {
-        made = newId('k', l.collections.map((c) => c.id));
+        made = newColId ??= newId('k', l.collections.map((c) => c.id));
         collections = [...collections, { id: made, name: got.newcol.trim(), kind: 'references', modified: t, ...(show.collection && show.collection !== '-' ? { parent: show.collection } : {}) }];
       }
       const ids = new Set(p.map((r) => r.id));
@@ -200,11 +202,13 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
     ], { ok: 'Apply', note: 'Make a collection, rename one, move it inside another, or delete it.' });
     if (!got) return;
     const t = Date.now();
+    // (made once, as above)
+    let madeId: string | undefined;
     lib.change((l) => {
       const id = got.pick;
       if (!id) {
         if (!got.name.trim()) return l;
-        return { ...l, collections: [...l.collections, { id: newId('k', l.collections.map((c) => c.id)), name: got.name.trim(), kind: 'references', modified: t, ...(got.parent && got.parent !== KEEP ? { parent: got.parent } : {}) }] };
+        return { ...l, collections: [...l.collections, { id: madeId ??= newId('k', l.collections.map((c) => c.id)), name: got.name.trim(), kind: 'references', modified: t, ...(got.parent && got.parent !== KEEP ? { parent: got.parent } : {}) }] };
       }
       if (got.delete === 'true') {
         const gone = collectionAndInside(l, id);
@@ -274,7 +278,9 @@ function libraryPanel(lib: Library, host: LibraryRefsHost, show: Show, ctx: Hold
       const changes = await fetchZotero(link, host.get);
       // brought into the library as it is now: edits made while Zotero was being read stay
       let r!: ZoteroSync;
-      lib.change((now) => { r = applyZotero(now, changes, link); return r.lib; });
+      // (the library synced last owns the collections saved before libraries were recorded: none known, none is taken for this one's)
+      const lastLibrary = had ? had.library : null;
+      lib.change((now) => { r = applyZotero(now, changes, link, Date.now(), lastLibrary); return r.lib; });
       // the library is saved before Zotero's version is moved on: should saving fail (or the app stop
       // first), the next sync brings the same changes again rather than skipping them
       await lib.saveNow();

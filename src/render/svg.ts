@@ -57,7 +57,8 @@ export async function cropPicturesForSvg(items: Item[], pixels: (src: string) =>
     if (it.kind !== 'image' || !c || !(c.l > 0 || c.t > 0 || c.r > 0 || c.b > 0)) { out.push(it); continue; }
     const px = await pixels(it.src).catch(() => null);
     // (cut to the part shown, unturned and unflipped: the picture keeps its own turn, flip and corners)
-    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px) : null;
+    // (at the picture's own resolution, not the 300 dpi a metafile's pictures are kept to: a 600 dpi figure stays 600 dpi)
+    const got = px ? placed({ ...it, rot: 0, flipH: false, flipV: false, radius: 0 }, px, Infinity) : null;
     if (!got) { missed++; continue; }
     const png = rgbaToPng(got.pixels.rgba instanceof Uint8Array ? got.pixels.rgba : new Uint8Array(got.pixels.rgba.buffer, got.pixels.rgba.byteOffset, got.pixels.rgba.length), got.pixels.w, got.pixels.h);
     let bin = '';

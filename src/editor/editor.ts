@@ -73,7 +73,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -3042,14 +3042,18 @@ export class Editor {
     const h = this.hitTest(d.start);
     let from = h?.kind === 'atom' ? doc.atoms.get(h.id) : undefined;
     if (from && (from.multi || ring.includes(from.id))) return;
+    const made = !from;
     from ??= doc.addAtom(d.start.x, d.start.y);
     const at = doc.centreOf({ multi: ring })!;
     const pt = doc.addAtom(at.x, at.y, 0, { multi: ring.slice(), ringOf: ring.slice(), variable: true, ...(from.s && from.s !== 1 ? { s: from.s } : {}) });
     doc.addBond(from.id, pt.id, 1, 'solid', from.s && from.s !== 1 ? { s: from.s } : {});
     this.lastEdited = from.id;
     this.sel = emptySel();
-    // (with its two ends, as a clicked bond is picked: a drag straight after moves it)
-    this.addToSel({ kind: 'bond', id: doc.adj.get(pt.id)![0] });
+    // (a new bond is picked with its two ends, as a clicked bond is: a drag straight after moves
+    // it. From an atom that was there before, just the new point is picked, which Delete takes away
+    // with its bond: never that atom, with its other bonds or on its own; coordinators #1131, from #1089)
+    if (made) this.addToSel({ kind: 'bond', id: doc.adj.get(pt.id)![0] });
+    else this.sel.atoms.add(pt.id);
   }
 
   /**
@@ -5450,6 +5454,18 @@ export class Editor {
   private notes(): { own: Set<number>; out: Set<number> } {
     if (this.selNotes?.sel !== this.sel) this.selNotes = { sel: this.sel, own: new Set(), out: new Set() };
     return this.selNotes;
+  }
+
+  /** A copy of what clicks said about the selection now (selNotes), to give a rebuilt selection with selectWithNotes. */
+  selectionNotes(): { own: Set<number>; out: Set<number> } | null {
+    const n = this.selNotes;
+    return n && n.sel === this.sel ? { own: new Set(n.own), out: new Set(n.out) } : null;
+  }
+
+  /** Select `sel`, a rebuilt copy of a selection, with what clicks said about that one (Cut's delete keeps a Shift+click's bond). */
+  selectWithNotes(sel: Selection, notes: { own: Set<number>; out: Set<number> } | null): void {
+    this.sel = sel;
+    this.selNotes = notes ? { sel, own: new Set(notes.own), out: new Set(notes.out) } : null;
   }
 
   /** Whether no selected bond but `bond` holds atom `a`. */
@@ -10870,10 +10886,6 @@ function sameHit(a: Hit, b: Hit): boolean {
 
 export { MERGE_FRACTION, atomAt };
 
-/** The symbols that show a charge of one: circled, or a + or − moved off a label. */
-const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
-/** The radical cation and anion symbols. */
-const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
 
 /**
  * Give an atom a charge, inside an edit. A charge of one goes in a circle (a ⊕ or ⊖ symbol at
@@ -11089,7 +11101,13 @@ function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
     const a = doc.atoms.get(id);
     // a ring-fusion H-Dot (toward you) is an H-Dash (away) in the mirror image, and back
     if (a?.hDot) doc.updateAtom(id, { hDot: turnedHDot(a.hDot) });
-    if (!a || a.depth === undefined) continue;
+    if (!a) continue;
+    // (an atom with a 3-D place but no depth, which the flip mirrored side to side, is turned over
+    // too, or its handedness would be the mirror image's; coordinators #1133, from #1094)
+    if (a.depth === undefined) {
+      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], a.xyz[2] ? -a.xyz[2] : 0] });
+      continue;
+    }
     const depth = -a.depth;
     doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
     turned.push(id);

@@ -21,7 +21,8 @@ describe('the welcome card', () => {
   });
 
   it('is dismissed when the periodic table opens, including before the startup timer fires', () => {
-    expect(main).toMatch(/new PeriodicTable\([^]*?periodicTableInvoked = true;[^]*?if \(!welcomeCard\.hidden\) \$\('#welcome-close'\)\.click\(\);/);
+    // (put away, not closed: the desktop app shows it again at the next start; coordinators #1015)
+    expect(main).toMatch(/new PeriodicTable\([^]*?periodicTableInvoked = true;[^]*?welcomeAside\?\.\(\);/);
     // only the welcome card is skipped: the Start view still shows (its branch comes first)
     expect(body).toMatch(/\{ showStartView\(\); return; \}\n(?:\s*\/\/.*\n)*\s*if \(periodicTableInvoked\) return;/);
   });
