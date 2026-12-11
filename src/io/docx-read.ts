@@ -451,6 +451,13 @@ class DocxReader {
     this.firstHf = hf;
     this.blocks(kids(body));
     // (comments on a point in empty paragraphs, with no text anywhere to put them on)
+    // (in a document of empty paragraphs only: on the first paragraph's mark, its break, as a comment on just that break)
+    if (this.cmtNext.length && this.out.length > 1 && this.out.every((p) => !p.runs.length && !p.table)) {
+      const first = this.out[0];
+      first.mark = { ...first.mark, cmt: cmtString([...new Set([...cmtIds(first.mark.cmt), ...this.cmtNext])]) };
+      for (const id of this.cmtNext) this.cmtCarried.add(id);
+      this.cmtNext = [];
+    }
     if (this.cmtNext.length) { this.warn('cmtLost'); this.cmtNext = []; }
     this.trackedOthers(root);
     this.resolveRefs();
@@ -772,7 +779,9 @@ class DocxReader {
           break;
         }
         case 'shd': {
-          const fill = this.a(c, 'fill');
+          // (w:val nil or none: no shading at all, whatever its fill says)
+          const val = this.a(c);
+          const fill = val === 'nil' || val === 'none' ? undefined : this.a(c, 'fill');
           out.shade = fill && /^[0-9a-f]{6}$/i.test(fill) ? `#${fill.toLowerCase()}` : null;
           break;
         }
@@ -3858,7 +3867,7 @@ class DocxReader {
           const outerShaded = this.cellShaded;
           this.cellShaded = outerShaded || styleShades || (!!fill && /^[0-9a-f]{6}$/i.test(fill) && fill.toLowerCase() !== 'ffffff');
           try { cell = vm === 'continue' ? { runs: [] } : this.textCell(tc, paraLook); } finally { this.cellRoom = outerRoom; this.cellShaded = outerShaded; }
-          if (fill && /^[0-9a-f]{6}$/i.test(fill) && (fill.toLowerCase() !== 'ffffff' || styleShades)) cell.fill = `#${fill.toLowerCase()}`;
+          if (fill && /^[0-9a-f]{6}$/i.test(fill) && (fill.toLowerCase() !== 'ffffff' || styleShades || outerShaded)) cell.fill = `#${fill.toLowerCase()}`;
           const va = this.a(kid(tcPr, 'vAlign'));
           if (va === 'center' || va === 'bottom') cell.valign = va;
           const mar = readMargins(kid(tcPr, 'tcMar'), this.a.bind(this));

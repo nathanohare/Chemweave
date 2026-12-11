@@ -898,6 +898,8 @@ class OdtReader {
         const fit = Math.max(1, Math.min(times, 1 + Math.floor(Math.max(0, room - text) / copy)));
         if (fit < times) this.warnings.add(LONG_TEXT_TABLE_NOTE);
         for (let i = 0; i < fit; i++) row.push(i ? this.cloneCell(cell) : cell);
+        // (the copies left out kept as empty cells, so the cells after them stay in their own columns)
+        for (let i = fit; i < times; i++) row.push({ runs: [{ text: '' }] });
         room -= text + (fit - 1) * copy;
         rowWeight += fit * copy;
       }
@@ -931,13 +933,13 @@ class OdtReader {
 
   /** Deep-copy a repeated table cell, reserving fresh ids for any objects it holds. */
   private cloneCell(cell: TableCell): TableCell {
-    const copy = structuredClone(cell);
+    const copy = shareCopy(cell);
     const rebind = (runs: TextRun[]) => {
       for (const r of runs) {
         if (r.obj === undefined) continue;
         const orig = this.b.objects[r.obj];
         if (!orig) continue;
-        const cloned = structuredClone(orig);
+        const cloned = shareCopy(orig);
         if ('runs' in cloned && Array.isArray(cloned.runs)) rebind(cloned.runs);
         else if (cloned.kind === 'table') {
           for (const row of cloned.table.rows) for (const c of row) rebind(c.runs);
@@ -974,6 +976,21 @@ class OdtReader {
     return w;
   }
 
+}
+
+/**
+ * A copy of plain data whose objects and arrays are new but whose strings are the same ones: a
+ * picture's data, which may be many megabytes, is shared by every copy of a repeated cell, never
+ * copied (strings can't be changed, so the copies stay apart).
+ */
+function shareCopy<T>(v: T, depth = 0): T {
+  if (!v || typeof v !== 'object') return v;
+  if (depth > 64) return structuredClone(v);
+  if (Array.isArray(v)) return v.map((x) => shareCopy(x, depth + 1)) as T;
+  if (Object.getPrototypeOf(v) !== Object.prototype) return structuredClone(v);
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) Object.defineProperty(out, k, { value: shareCopy(x, depth + 1), enumerable: true, writable: true, configurable: true });
+  return out as T;
 }
 
 /** The most text (as characters of its cells' data) a table read here holds, every repeated copy counted. */

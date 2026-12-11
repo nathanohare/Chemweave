@@ -9,3 +9,4 @@ Fixed: Files: opening an RTF file keeps paragraph formatting inside the group it
 Fixed: Files: saving a table as RTF or OpenDocument (.odt) keeps the alignment of its columns and cells, such as right-aligned numbers.
 Fixed: Files: saving a list with an emoji bullet, an emoji in its numbers or a very long number text as RTF writes the list so other programs read it correctly.
 Fixed: Files: opening an OpenDocument (.odt) file whose picture has a name such as "constructor" no longer stops with an error.
+Fixed: Files: opening an OpenDocument (.odt) table too large to open in full keeps the cells after a shortened repeated cell in their own columns.

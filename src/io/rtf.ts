@@ -288,6 +288,8 @@ class RtfReader {
   private stack: CharState[] = [];
   private ps: ParaState = {};
   private psStack: ParaState[] = [];
+  /** Where in psStack the saved states in a table cell (intbl) are, lowest first: what a row's end clears. */
+  private intblAt: number[] = [];
   /** How deep the stylesheet's group is (its entries are the groups just inside it). */
   private sheetDepth = -1;
   private defaultFont = 0;
@@ -370,11 +372,21 @@ class RtfReader {
     const s = this.src;
     while (this.i < s.length) {
       const c = s[this.i];
-      if (c === '{') { this.stack.push({ ...this.st }); this.psStack.push(clonePs(this.ps)); this.i++; this.groupOpened(); }
+      if (c === '{') {
+        this.stack.push({ ...this.st });
+        if (this.ps.intbl) this.intblAt.push(this.psStack.length);
+        this.psStack.push(clonePs(this.ps));
+        this.i++;
+        this.groupOpened();
+      }
       else if (c === '}') {
         this.groupClosing();
         this.st = this.stack.pop() ?? this.st;
+        // (the root group's end keeps the last paragraph's settings, for a last paragraph the file ends without \par)
+        const inner = this.ps;
         this.ps = this.psStack.pop() ?? this.ps;
+        if (!this.psStack.length) this.ps = inner;
+        if (this.intblAt.length && this.intblAt[this.intblAt.length - 1] >= this.psStack.length) this.intblAt.pop();
         this.i++;
         if (this.pendingText) { const t = this.pendingText; this.pendingText = ''; this.chars(t); }
       }
@@ -1338,7 +1350,9 @@ class RtfReader {
     this.row = [];
     // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
     this.ps.intbl = undefined;
-    for (const p of this.psStack) p.intbl = undefined;
+    // (only those saved in a cell: each row's end costs no more however deep the groups are)
+    for (const k of this.intblAt) { const p = this.psStack[k]; if (p) p.intbl = undefined; }
+    this.intblAt.length = 0;
   }
 
   /** In a header's or footer's table cell (\\intbl in \\header...): its text is the cell's. */
@@ -1733,7 +1747,11 @@ class RtfWriter {
         // the text of the level: its length, then its characters, each number's place one of \'00 to \'08;
         // \levelnumbers: where each of those places is in the text (counting the length as 0, so the first character is 1)
         let len = 0, body = '';
-        d.text.split('%').forEach((part, k) => {
+        const parts = d.text.split('%');
+        // (room kept for the number places still to come, so a long literal text never pushes them out)
+        const ahead: number[] = [];
+        for (let k = parts.length - 1, c = 0; k >= 0; k--) { ahead[k] = c; if (k > 0 && /^[1-9]/.test(parts[k])) c++; }
+        parts.forEach((part, k) => {
           if (len >= MAX) return;
           let rest = part;
           if (k > 0 && /^[1-9]/.test(part)) {
@@ -1741,8 +1759,8 @@ class RtfWriter {
             len++;
             nums += `\\'${hex2(len)}`;
             rest = part.slice(1);
-          } else if (k > 0) { body += '%'; len++; }
-          rest = upTo(rest, MAX - len);
+          } else if (k > 0) { if (len + 1 + ahead[k] > MAX) return; body += '%'; len++; }
+          rest = upTo(rest, MAX - len - Math.min(ahead[k], MAX - len));
           body += rtfText(rest);
           len += rest.length;
         });

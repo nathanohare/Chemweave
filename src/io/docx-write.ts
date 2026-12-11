@@ -640,7 +640,7 @@ class DocxWriter {
         // Word joins two tables with nothing between them into one: an empty paragraph keeps them
         // apart. Two floating tables are placed apart and stay two tables, as Word writes them (a label sheet's).
         if (lastWasTable && !(lastFloats && only.table.float)) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align)));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], await this.docTable(main, only.table, ps.align ?? styleOf(t, ps).align))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = !!only.table.float;
@@ -651,7 +651,7 @@ class DocxWriter {
       const table = only?.kind === 'drawing' ? soleTable(only.contents) : null;
       if (table) {
         if (lastWasTable) out.push('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>');
-        out.push(this.cmtRound(runs[0], this.table(runs[0].obj!, table, ps.align ?? styleOf(t, ps).align)));
+        out.push(this.cmtCarried(this.cmtRound(runs[0], this.table(runs[0].obj!, table, ps.align ?? styleOf(t, ps).align))));
         lastContent = { at: out.length - 1, table: true };
         lastWasTable = true;
         lastFloats = false;
@@ -677,17 +677,18 @@ class DocxWriter {
         let part: TextRun[] = [];
         // the paragraph's index entries and marked citations go with its first part
         let own = ps;
-        const partPara = async () => { const x = await this.paragraph(main, own, part, listNum); own = { ...ps, xe: undefined, ta: undefined, ...(ps.list ? { cont: true } : {}) }; return x; };
+        // (break-only comments: those carried here go at the first part's text, the paragraph's own after its last part's; cmtAt)
+        const partPara = async (last: boolean) => { const x = await this.paragraph(main, own, part, listNum, -1, '', false, { at: p, own: last }); own = { ...ps, xe: undefined, ta: undefined, ...(ps.list ? { cont: true } : {}) }; return x; };
         for (const r of runs) {
           if (!isBib(r)) { part.push(r); continue; }
-          if (part.some((x) => x.text)) out.push(await partPara());
+          if (part.some((x) => x.text)) out.push(await partPara(false));
           part = [];
           const o = t.objects[r.obj!];
           // (with the comments on it round it, as a table's: their character counted, so they close here)
           out.push(this.cmtRound(r, o?.kind === 'toc' ? this.contents(o.levels, ps, o.look, !o.noLinks) : o?.kind === 'tof' ? this.figureList(o.name, ps)
             : o?.kind === 'index' ? this.indexField(o, ps) : o?.kind === 'toa' ? this.toaField(o, ps) : this.bibliography(r.obj!, ps)));
         }
-        if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara());
+        if (part.some((x) => x.text) || own.xe || own.ta) out.push(await partPara(true));
         lastContent = { at: out.length - 1, table: false };
         flushBreak();
         close();
@@ -711,6 +712,12 @@ class DocxWriter {
       const ids = this.cmtCarry.splice(0), at = lastContent.at;
       if (lastContent.table) out[at] = cmtWrap(out[at], ids.map((id) => this.cmtStart(id)).join(''), ids.map((id) => this.cmtEnd(id)).join(''));
       else { const end = out[at].lastIndexOf('</w:p>'); if (end >= 0) out[at] = out[at].slice(0, end) + ids.map((id) => this.cmtZero(id)).join('') + out[at].slice(end); }
+    }
+    // (a document with no text: in its first paragraph, on whose break the reader puts them back)
+    if (this.cmtCarry.length && !lastContent) {
+      const at = out.findIndex((x) => x.startsWith('<w:p>') || x.startsWith('<w:p '));
+      const end = at >= 0 ? out[at].lastIndexOf('</w:p>') : -1;
+      if (end >= 0) out[at] = out[at].slice(0, end) + this.cmtCarry.splice(0).map((id) => this.cmtZero(id)).join('') + out[at].slice(end);
     }
     // comments still open (on a table, say) close in a paragraph of their own
     const left = [...this.cmtOpen].map((id) => this.cmtEnd(id)).join('') + this.cmtCarry.splice(0).map((id) => this.cmtZero(id)).join('');
@@ -817,6 +824,13 @@ class DocxWriter {
     return out;
   }
 
+  /** A table's Word XML with the break-only comments carried to it round it (cmtCarry): Word reading the file puts them on the table. */
+  private cmtCarried(tbl: string): string {
+    if (!this.cmtCarry.length) return tbl;
+    const ids = this.cmtCarry.splice(0);
+    return cmtWrap(tbl, ids.map((id) => this.cmtStart(id)).join(''), ids.map((id) => this.cmtEnd(id)).join(''));
+  }
+
   /** A table's Word XML with the comments on the whole table round its text: from its first paragraph to its last. */
   private cmtRound(r: TextRun, tbl: string): string {
     return cmtWrap(tbl, this.cmtBefore(r), this.cmtAfter(r));
@@ -917,7 +931,7 @@ class DocxWriter {
     }
   }
 
-  private async paragraph(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false): Promise<string> {
+  private async paragraph(main: string, ps: ParaStyle, runs: TextRun[], listNum: number, index = -1, sectXml = '', bodyOnly = false, cmtAt: { at: number; own: boolean } = { at: index, own: true }): Promise<string> {
     const t = this.t;
     // a heading the contents lists: the bookmark its line links to, round it (as Word's _Toc ones)
     if (index >= 0 && !bodyOnly && this.tocTargets.has(index) && !ps.marks?.includes(tocMark(index))) ps = { ...ps, marks: [...(ps.marks ?? []), tocMark(index)] };
@@ -1059,7 +1073,7 @@ class DocxWriter {
       const move = this.moveEdges.get(r);
       if (move?.before) out.push(move.before);
       if (move?.after) moveEnds.push(move.after);
-      if (index >= 0 && r.text && this.cmtCarry.length) out.push(this.cmtCarry.splice(0).map((id) => this.cmtZero(id)).join(''));
+      if (cmtAt.at >= 0 && r.text && this.cmtCarry.length) out.push(this.cmtCarry.splice(0).map((id) => this.cmtZero(id)).join(''));
       out.push(this.cmtBefore(r));
       if (r.obj === undefined) { out.push(this.tracked(r.rev, this.textRuns(r, st, runs), r), this.cmtAfter(r), ...moveEnds.splice(0)); continue; }
       const o = this.t.objects[r.obj];
@@ -1093,7 +1107,7 @@ class DocxWriter {
     linkTo(undefined);
     for (const m of marks) out.push(`<w:bookmarkEnd w:id="${m.id}"/>`);
     // (a break-only comment at the paragraph's end, after its text; with none, carried on: cmtCarry)
-    if (index >= 0) { if (runs.some((r) => r.text)) out.push(this.cmtBreakXml(index)); else this.carryBreak(index); }
+    if (cmtAt.at >= 0 && cmtAt.own) { if (runs.some((r) => r.text)) out.push(this.cmtBreakXml(cmtAt.at)); else this.carryBreak(cmtAt.at); }
     // a line after a line break: just its runs, to go in the paragraph before it
     if (bodyOnly) return out.join('');
     return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${colBreak}${out.join('')}</w:p>`;

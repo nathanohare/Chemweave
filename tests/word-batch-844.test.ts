@@ -6,7 +6,7 @@
 // whitespace, RTF stylesheet/group paragraph scoping, RTF/ODT table alignment, and RTF
 // \leveltext UTF-16 length counting. All test files are built here in code.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { zipSync, unzipSync, strToU8, strFromU8 } from 'fflate';
 import { readDocx, writeDocx, type DocxDeps } from '../src/io/docx';
 import { readOdt, writeOdt, zipFiles } from '../src/io/odt';
@@ -501,5 +501,141 @@ describe('review of #844', () => {
     const o2 = readOdt(await writeOdt(o1)).doc;
     expect(aligns(o1)).toEqual(want);
     expect(aligns(o2)).toEqual(want);
+  });
+});
+
+describe('outside review of #844', () => {
+  const N = runStyleOf(newDocument().styles.Normal);
+  const P = paraFromStyle(newDocument().styles.Normal, {});
+  const tableOf = (texts: string[][]): TableData => ({ cols: texts[0].map(() => 80), head: 0, lines: 'grid', rows: texts.map((r) => r.map((x) => ({ runs: [{ text: x }] }))) });
+  const tableIn = (d: DocText) => Object.values(d.objects).find((o) => o.kind === 'table') as Extract<DocObject, { kind: 'table' }> | undefined;
+  const cellText = (c: { runs: { text: string }[] }) => c.runs.map((r) => r.text).join('');
+  const docXml = (b: Uint8Array) => strFromU8(unzipSync(b)['word/document.xml']);
+  const commented = (d: DocText) => d.runs.filter((r) => r.cmt).map((r) => r.text);
+  const cmt = { 0: { author: 'Researcher', date: '2026-01-05T10:00:00Z', text: 'Check transition' } };
+  async function docxTwice(t: DocText) {
+    const s1 = await writeDocx(t, deps);
+    const d1 = (await readDocx(s1)).doc;
+    const s2 = await writeDocx(d1, deps);
+    const d2 = (await readDocx(s2)).doc;
+    return { x1: docXml(s1), x2: docXml(s2), d1, d2 };
+  }
+
+  // ---- MEDIUM 1: a row's end costs the same however deep the groups round it
+  it('reads many rows inside very deeply nested groups in bounded time', () => {
+    const D = 20000, R = 10000;
+    const src = '{\\rtf1\\ansi' + '{'.repeat(D) + '\\trowd\\cellx1000' + '\\pard\\intbl a\\cell\\row'.repeat(R) + '}'.repeat(D) + '}';
+    const t0 = performance.now();
+    const { doc } = readRtf(rtfBytes(src));
+    const ms = performance.now() - t0;
+    expect(tableIn(doc)!.table.rows.length).toBe(R);
+    // (scanning every saved group state at each \row took several seconds here)
+    expect(ms).toBeLessThan(1500);
+  }, 30000);
+
+  it('still ends a row in the groups round its \\row after the fix', () => {
+    const src = '{\\rtf1\\ansi\\trowd\\cellx2000\\pard\\intbl{{a\\cell{\\row}}}after\\par}';
+    const { doc } = readRtf(rtfBytes(src));
+    expect(tableIn(doc)!.table.rows).toHaveLength(1);
+    expect(doc.runs.map((r) => r.text).join('')).toContain('after');
+  });
+
+  // ---- MEDIUM 2: repeated cells share their pictures' data, never copy it
+  const BIG = (() => { const b = new Uint8Array(3_000_000); b.set(PNG_BYTES); return b; })();
+  const bigPic = '<draw:frame text:anchor-type="as-char" svg:width="20pt" svg:height="10pt"><draw:image xlink:href="Pictures/big.png"/></draw:frame>';
+
+  it('shares a repeated picture\'s data between the copies of an ODT cell instead of copying it', () => {
+    const spy = vi.spyOn(globalThis, 'structuredClone');
+    try {
+      const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="4"/><table:table-row><table:table-cell table:number-columns-repeated="4"><text:p>${bigPic}</text:p></table:table-cell></table:table-row></table:table>`;
+      const { doc } = readOdt(odtFile(body, { 'Pictures/big.png': BIG }));
+      const row = tableIn(doc)!.table.rows[0];
+      const ids = row.map((c) => c.runs.find((r) => r.obj !== undefined)?.obj);
+      expect(new Set(ids).size).toBe(4);
+      const srcs = ids.map((id) => (doc.objects[id!] as Extract<DocObject, { kind: 'picture' }>).src);
+      expect(srcs.every((s) => s === srcs[0] && s.length > 1_000_000)).toBe(true);
+      const big = (v: unknown, d = 0): boolean => typeof v === 'string' ? v.length > 1_000_000 : !!v && typeof v === 'object' && d < 8 && Object.values(v).some((x) => big(x, d + 1));
+      expect(spy.mock.calls.filter((c) => big(c[0]))).toHaveLength(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  it('keeps later ODT cells in their own columns when the text budget cuts a repeated cell', () => {
+    const SIX = (() => { const b = new Uint8Array(6_000_000); b.set(PNG_BYTES); return b; })();
+    const body = `<table:table table:name="T1"><table:table-column table:number-columns-repeated="13"/><table:table-row><table:table-cell table:number-columns-repeated="12"><text:p>${bigPic}</text:p></table:table-cell><table:table-cell><text:p>Last</text:p></table:table-cell></table:table-row></table:table>`;
+    const { doc, warnings } = readOdt(odtFile(body, { 'Pictures/big.png': SIX }));
+    const row = tableIn(doc)!.table.rows[0];
+    expect(warnings.join(' ')).toMatch(/too much text/);
+    expect(row).toHaveLength(13);
+    expect(cellText(row[12])).toBe('Last');
+  });
+
+  // ---- low (incomplete fix): white fill on a nested table's cell inside a shaded cell
+  it('keeps a white fill on a nested table cell inside a shaded outer cell', async () => {
+    const inner = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="1000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="FFFFFF"/></w:tcPr><w:p><w:r><w:t>Inner</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+    const tbl = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
+      + `<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="D9E2F3"/></w:tcPr>${inner}<w:p/></w:tc></w:tr></w:tbl><w:p/>`;
+    const { doc } = await readDocx(docxFile(tbl));
+    const outer = Object.values(doc.objects).filter((o): o is Extract<DocObject, { kind: 'table' }> => o.kind === 'table');
+    const fills = outer.map((o) => o.table.rows[0][0].fill).sort();
+    expect(fills).toEqual(['#d9e2f3', '#ffffff']);
+  });
+
+  it('reads w:shd w:val="nil" with a white fill as no paragraph shading in a shaded cell', async () => {
+    const tbl = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid>'
+      + '<w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="D9E2F3"/></w:tcPr>'
+      + '<w:p><w:pPr><w:shd w:val="nil" w:fill="FFFFFF"/></w:pPr><w:r><w:t>Clear</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>';
+    const { doc } = await readDocx(docxFile(tbl));
+    expect(tableIn(doc)!.table.rows[0][0].paras?.[0]?.shade ?? null).toBeNull();
+  });
+
+  // ---- low (incomplete fix): break-only comment in a document with no text
+  it('keeps a comment on the only paragraph break of an all-empty document, adding no paragraph', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: '\n', cmt: '0' }], paras: [P, P], comments: cmt };
+    const { x1, x2, d1, d2 } = await docxTwice(t);
+    expect((x1.match(/<w:p[ >/]/g) ?? []).length).toBe(2);
+    expect(Object.values(d1.comments ?? {}).map((c) => c.text)).toEqual(['Check transition']);
+    expect(commented(d1)).toEqual(['\n']);
+    expect(d1.paras).toHaveLength(2);
+    expect(x2).toBe(x1);
+    expect(commented(d2)).toEqual(['\n']);
+  });
+
+  // ---- low: break-only comments and a paragraph holding a contents list and text
+  it('writes a break-only comment on a paragraph holding a contents list and text at that paragraph\'s text', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: 'Intro' }, { ...N, obj: 1, text: OBJECT_CHAR }, { ...N, text: 'Outro' }, { ...N, text: '\n', cmt: '0' }, { ...N, text: 'Next' }], paras: [P, P], objects: { 1: { kind: 'toc', levels: 2 } }, comments: cmt };
+    const { d1 } = await docxTwice(t);
+    expect(Object.values(d1.comments ?? {}).map((c) => c.text)).toEqual(['Check transition']);
+    expect(commented(d1)).toEqual(['o']);
+  });
+
+  it('puts a carried break-only comment on the text of a following paragraph holding a contents list', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: '\n', cmt: '0' }, { ...N, text: 'Intro' }, { ...N, obj: 1, text: OBJECT_CHAR }, { ...N, text: '\nNext' }], paras: [P, P, P], objects: { 1: { kind: 'toc', levels: 2 } }, comments: cmt };
+    const { d1 } = await docxTwice(t);
+    expect(commented(d1)).toEqual(['I']);
+  });
+
+  it('puts a carried break-only comment on a following table, as Word reading the file does', async () => {
+    const t: DocText = { ...newDocument(), runs: [{ ...N, text: '\n', cmt: '0' }, { ...N, obj: 1, text: OBJECT_CHAR }, { ...N, text: '\nAfter' }], paras: [P, P, P], objects: { 1: { kind: 'table', table: tableOf([['a', 'b']]) } }, comments: cmt };
+    const { x1, x2, d1, d2 } = await docxTwice(t);
+    expect(commented(d1)).toEqual([OBJECT_CHAR]);
+    expect(x2).toBe(x1);
+    expect(commented(d2)).toEqual([OBJECT_CHAR]);
+  });
+
+  // ---- low: RTF's last paragraph, ended by the file's end, keeps its alignment
+  it('keeps the alignment of a last RTF paragraph with a bookmark and no closing \\par', () => {
+    const src = '{\\rtf1\\ansi\\pard\\qc Centered{\\*\\bkmkstart mark}{\\*\\bkmkend mark}}';
+    const { doc } = readRtf(rtfBytes(src));
+    expect(doc.runs.map((r) => r.text).join('')).toContain('Centered');
+    expect(doc.paras[doc.paras.length - 1].align).toBe('center');
+  });
+
+  // ---- low: a list level's number kept when its literal text is too long
+  it('keeps the number placeholder of an RTF list level whose literal prefix is 255 characters or more', async () => {
+    const d = newDocument();
+    const scheme = ownSchemeId([{ fmt: 'decimal', text: `${'x'.repeat(300)}%1.` }])!;
+    const t: DocText = { ...d, runs: [{ ...N, text: 'Numbered' }], paras: [paraFromStyle(d.styles.Normal, { list: 'number', scheme })] };
+    const out = asLatin1(await writeRtf(t));
+    expect(out).toContain(`{\\leveltext\\'ff${'x'.repeat(254)}\\'00;}{\\levelnumbers\\'ff;}`);
   });
 });
