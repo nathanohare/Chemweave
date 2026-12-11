@@ -6,8 +6,8 @@
 import { FloatBox } from './float-box';
 import { paintSlide } from '../deck/slide-view';
 import { onImageReady } from '../render/images';
-import { compareDecks, type SlideChange, type SlideView } from '../deck/compare';
-import type { Deck, Slide } from '../deck/deck';
+import { compareDecks, stable, type SlideChange, type SlideView } from '../deck/compare';
+import { isBuiltinLayout, layoutDef, type Deck, type Slide } from '../deck/deck';
 
 export interface SlideCompareHost {
   /** The deck showing now (Accept works only on the deck being compared). */
@@ -19,7 +19,10 @@ export interface SlideCompareHost {
 
 /** A deck's slides as compared. */
 export function viewsOf(d: Deck): SlideView[] {
-  return d.slides.map((s, i) => ({ layout: s.layout, contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics } }));
+  // (a layout of the deck's own by what it is, not its id: each deck numbers its own u1, u2…, and
+  // Accept brings another version's u1 in under a new id when this deck's u1 is another layout)
+  const layout = (id: string) => (isBuiltinLayout(id) ? id : `own:${stable({ ...layoutDef(d.master, id), id: '' })}`);
+  return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';

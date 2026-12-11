@@ -39,6 +39,21 @@ describe('structures: flat square-planar centres and charges on labels', () => {
     expect(slideDifferences(ptcl2(trans), ptcl2(trans, 3, true))).toEqual([]);
   });
 
+  it('a tetrahedral or octahedral metal drawn flat in another ligand order is not a change', () => {
+    // [ZnCl2Br2]2- is tetrahedral (d10 Zn(II)), with no cis and trans; [CoCl2(NH3)4]+ is octahedral,
+    // its flat drawing saying nothing of which ligands are cis (Miessler, Fischer and Tarr, Inorganic
+    // Chemistry, 5th ed., Pearson 2014, §9.3)
+    const flat = (z: number, ligands: number[]) => view((d) => {
+      const m = d.addAtom(300, 300, z);
+      ligands.forEach((lz, i) => {
+        const t = (2 * i * Math.PI) / ligands.length;
+        d.addBond(m.id, d.addAtom(300 + 30 * Math.cos(t), 300 + 30 * Math.sin(t), lz).id, 1);
+      });
+    });
+    expect(slideDifferences(flat(30, [17, 17, 35, 35]), flat(30, [17, 35, 17, 35]))).toEqual([]);
+    expect(slideDifferences(flat(27, [17, 17, 7, 7, 7, 7]), flat(27, [17, 7, 7, 17, 7, 7]))).toEqual([]);
+  });
+
   it('a carbon drawn as a cross with plain bonds is no stereo: CCl2F2 drawn either way is the same', () => {
     // (dichlorodifluoromethane is tetrahedral, with no stereoisomers; Clayden, Greeves and Warren,
     // Organic Chemistry, 2nd ed., OUP 2012, ch. 14)

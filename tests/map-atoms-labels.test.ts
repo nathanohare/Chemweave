@@ -585,3 +585,50 @@ describe('Map Atoms: which written labels pair as the same atom', () => {
     expect(twins('NO2', 'NHBoc')).toBe(false);
   });
 });
+
+describe('Map Atoms: an acid or alcohol label pairs with its ester only when no exact label is there', () => {
+  it('keeps an unchanged monomethyl malonate (HO2C–CH2–CO2Me) atom for atom, not the acid with the ester', arial(() => {
+    // Monomethyl malonate, the acid and the ester written as labels, drawn the same on both sides (a
+    // step that leaves it unchanged): each label is its own partner (malonic acid half ester,
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 25)
+    const half = (x: number): Mol => [[[x, 100, 6, { label: 'HO2C' }], [x + W, 100 - L / 2, 6], [x + 2 * W, 100, 6, { label: 'CO2Me' }]], [[0, 1], [1, 2]]];
+    const { sm, products: [p], map } = reaction(half(0), [half(140)], 70);
+    for (let i = 0; i < 3; i++) expect(map.numbers.get(p[i]), `atom ${i}`).toBe(map.numbers.get(sm[i]));
+    // and with a longer chain, HO2C–(CH2)3–CO2Me (monomethyl glutarate)
+    const glut = (x: number): Mol => [[[x, 100, 6, { label: 'HO2C' }], [x + W, 100 - L / 2, 6], [x + 2 * W, 100, 6], [x + 3 * W, 100 - L / 2, 6], [x + 4 * W, 100, 6, { label: 'CO2Me' }]],
+      [[0, 1], [1, 2], [2, 3], [3, 4]]];
+    const g = reaction(glut(0), [glut(160)], 80);
+    for (let i = 0; i < 5; i++) expect(g.map.numbers.get(g.products[0][i]), `glutarate atom ${i}`).toBe(g.map.numbers.get(g.sm[i]));
+  }));
+
+  it('pairs oxalic acid written HO2C–CO2H with dimethyl oxalate written MeO2C–CO2Me', arial(() => {
+    // Fischer esterification of oxalic acid to dimethyl oxalate (Clayden, Greeves and Warren,
+    // Organic Chemistry, 2nd ed., OUP 2012, ch. 10): both carbons written as labels on both sides
+    const { sm, products: [p], map } = reaction(
+      [[[0, 100, 6, { label: 'HO2C' }], [W, 100 - L / 2, 6, { label: 'CO2H' }]], [[0, 1]]],
+      [[[[140, 100, 6, { label: 'MeO2C' }], [140 + W, 100 - L / 2, 6, { label: 'CO2Me' }]], [[0, 1]]]], 70);
+    expect(map.numbers.get(sm[0])).toBeDefined();
+    expect(map.numbers.get(sm[1])).toBeDefined();
+    expect(new Set([map.numbers.get(p[0]), map.numbers.get(p[1])])).toEqual(new Set([map.numbers.get(sm[0]), map.numbers.get(sm[1])]));
+  }));
+});
+
+describe('Map Atoms: a carbonyl ligand written with its mass', () => {
+  it('reads a carbonyl ligand written 18OC on a metal as bonded through its carbon, its oxygen ¹⁸O', arial(() => {
+    // a terminal carbonyl is bonded to the metal through carbon (Miessler, Fischer and Tarr,
+    // Inorganic Chemistry, 5th ed., Pearson 2014, §13.3.1), whatever the oxygen's mass: C¹⁸O is
+    // used to follow carbonyl exchange (Crabtree, The Organometallic Chemistry of the Transition
+    // Metals, 6th ed., Wiley 2014, §4.1)
+    const k = kindOf({ z: 6, label: '18OC' }, 1, true);
+    expect(k.attach).toBe('6');
+    expect(k.key).not.toBe(kindOf({ z: 6, label: 'OC' }, 1, true).key);
+    const ni = (x: number, drawn: boolean): Mol => [[
+      [x, 100, 28],
+      ...(drawn ? [[x - L, 100, 6], [x - 2 * L, 100, 8, { isotope: 18 }]] as Spec[] : [[x - L, 100, 6, { label: '18OC' }]] as Spec[]),
+      [x + L, 100, 15, { label: 'PPh3' }], [x, 100 - L, 15, { label: 'PPh3' }], [x, 100 + L, 15, { label: 'PPh3' }],
+    ], drawn ? [[0, 1], [1, 2, 3], [0, 3], [0, 4], [0, 5]] : [[0, 1], [0, 2], [0, 3], [0, 4]]];
+    const { sm, products: [p], map } = reaction(ni(20, false), [ni(160 + 2 * L, true)], 80);
+    expect(map.numbers.get(sm[1])).toBeDefined();
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+  }));
+});

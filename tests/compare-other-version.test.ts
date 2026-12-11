@@ -4,7 +4,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { Doc } from '../src/model';
-import { Deck, defaultMaster, layoutDef } from '../src/deck/deck';
+import { Deck, defaultMaster, layoutDef, slideBackground } from '../src/deck/deck';
+import { solid } from '../src/deck/background';
 import { writePptx, type PptxOptions } from '../src/io/pptx-write';
 import { readPptx } from '../src/io/pptx-read';
 import { blankRef } from '../src/document/references';
@@ -110,5 +111,44 @@ describe('pasting slides with a layout of their own, again and from this deck', 
     expect(here.slides[1].layout).toBe('u1');
     expect(here.master.layouts?.length).toBe(1);
     expect(layoutDef(here.master, here.slides[1].layout).boxes[0].y).toBe(0.4);
+  });
+});
+
+describe('pasting slides with a layout of their own: Keep Source Formatting and template artwork', () => {
+  /** A deck of one slide with its own layout u1 (a title look or not), on a master with these backgrounds. */
+  const deckWith = (name: string, titleLook: boolean, background: string, titleBackground: string): Deck => {
+    const d = Deck.blank(new Doc());
+    const master = {
+      ...defaultMaster(), background, titleSlide: { background: titleBackground, titleColor: '#000000', textColor: '#000000' },
+      layouts: [{ id: 'u1', name, titleLook, boxes: [{ ph: 'title' as const, x: 0.1, y: 0.1, w: 0.8, h: 0.15, justify: 'center' as const }] }],
+    };
+    d.load([d.makeSlide('u1', undefined, '', {}, master)], d.size, master);
+    return d;
+  };
+
+  it('Keep Source Formatting keeps the background it had, against the layout it comes in under', () => {
+    // their u1 is not a title look: its slide shows their master's background; this deck's u1 is a
+    // title look with that same color, and the layout the slide comes in under (u2) is not
+    const there = deckWith('Plain', false, '#112233', '#445566');
+    const here = deckWith('Section', true, '#ffffff', '#112233');
+    here.pasteSlides(there.copySlides([0]), true, 0);
+    const s = here.slides[1];
+    expect(s.layout).not.toBe('u1');
+    expect(slideBackground(here.master, s.layout, s.background)).toEqual(solid('#112233'));
+  });
+
+  it('a layout pasted under a new id brings its template artwork when this deck has the same template', () => {
+    const art = (layer: boolean) => ({ size: { w: 960, h: 540 }, ...(layer ? { layouts: { u1: { contents: new Doc().contents(), xml: ['<p:sp/>'], rels: [] } } } : {}) });
+    const there = deckWith('Banner', false, '#ffffff', '#ffffff');
+    const here = deckWith('Quote', true, '#ffffff', '#ffffff');
+    there.master.art = art(true);
+    here.master.art = art(false);
+    there.master.art.size = here.master.art.size = { ...here.size };
+    here.pasteSlides(there.copySlides([0]), false, 0);
+    const id = here.slides[1].layout;
+    expect(id).not.toBe('u1');
+    expect(here.master.art?.layouts?.[id]?.xml).toEqual(['<p:sp/>']);
+    // (and this deck's own u1 has none)
+    expect(here.master.art?.layouts?.u1).toBeUndefined();
   });
 });

@@ -72,19 +72,27 @@ const KINDS = new Map<string, AtomKind>();
 export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1, toMetal = false): AtomKind {
   // (a carbonyl ligand on a metal, written OC when it sits left of the metal, is bonded through its
   // carbon, as CO is: M–C≡O, never a methoxy)
-  const carbonyl = toMetal && !a.group && !!a.label && isCarbonylLabel(a.label.trim());
+  // (with a mass written before it, 13CO on its carbon, 18OC on its oxygen)
+  const text = a.label?.trim() ?? '';
+  const pre = MASS.exec(text);
+  const carbonyl = toMetal && !a.group && !!text && isCarbonylLabel(pre ? text.slice(pre[1].length) : text);
+  const oMass = carbonyl && pre && text.slice(pre[1].length) === 'OC' ? massOf(pre[1]) : 0;
   // (with the nicknames' version: a label read by a nickname is read again once the nicknames change)
   const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}|${degree}|${carbonyl ? 'M' : ''}`;
   let k = KINDS.get(id);
   if (!k) {
-    k = kindNow(carbonyl ? { ...a, label: 'CO' } : a, degree);
+    k = kindNow(carbonyl ? { ...a, label: pre && !oMass ? text : 'CO' } : a, degree, oMass);
     if (KINDS.size > 2000) KINDS.clear();
     KINDS.set(id, k);
   }
   return k;
 }
 
-function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree: number): AtomKind {
+/** A mass written before a label (13 or ¹³) as a number. */
+const massOf = (m: string) => Number([...m].map((c) => (SUPERSCRIPT.includes(c) ? String(SUPERSCRIPT.indexOf(c)) : c)).join(''));
+
+/** `oMass`: a CO label's oxygen is of this mass (a carbonyl ligand written 18OC on a metal). */
+function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree: number, oMass = 0): AtomKind {
   let iso = a.isotope || 0;
   // (counts written as subscripts, SiMe₃, read as SiMe3)
   const orig = a.label?.trim().replace(/[₀-₉]/g, (d) => String(d.charCodeAt(0) - 0x2080));
@@ -100,7 +108,8 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, 
     label = label.slice(mass[1].length);
   }
   // (a contracted label stands for the group it keeps, not for what its name means now)
-  const g = atomLabelGraph({ label, group: a.group }, degree);
+  const read = atomLabelGraph({ label, group: a.group }, degree);
+  const g = oMass && read ? { ...read, atoms: read.atoms.map((x) => (x.z === 8 ? { ...x, iso: oMass } : x)) } : read;
   const at = g?.atoms[0];
   // (the mass goes with the element written right after it: in ¹⁸O2N the bonds meet the nitrogen, and the ¹⁸O are its oxygens)
   const massZ = mass ? elementNumber(/^[A-Z][a-z]?/.exec(label)?.[0] ?? '') : undefined;

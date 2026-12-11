@@ -60,7 +60,7 @@ describe('videos in the slide show (#873)', () => {
 });
 
 describe('videos in the slide show, shown again (#873)', () => {
-  it('a slide shown again plays from the same blob: URL, made once for the show and let go when it stops', () => {
+  it('a slide\'s video lets its blob: URL go when the slide is left, and makes another when it is shown again', () => {
     const d = Deck.blank(new Doc());
     d.attach();
     d.setLayout('blank' as never);
@@ -85,9 +85,53 @@ describe('videos in the slide show, shown again (#873)', () => {
       p.show(0);
       p.show(1);
       expect(host.querySelector('video')).toBeNull();
+      // (left: its copy of the file is not kept for the rest of the show)
+      expect(revoked).toEqual(['blob:test/0']);
       p.show(0);
-      expect(host.querySelector('video')!.getAttribute('src')).toBe('blob:test/0');
-      expect(made).toEqual(['blob:test/0']);
+      expect(host.querySelector('video')!.getAttribute('src')).toBe('blob:test/1');
+      expect(made).toEqual(['blob:test/0', 'blob:test/1']);
+      p.stop();
+      expect(revoked).toEqual(['blob:test/0', 'blob:test/1']);
+      host.remove();
+    } finally {
+      U.createObjectURL = was.c;
+      U.revokeObjectURL = was.r;
+    }
+  });
+});
+
+describe('a sound playing across slides in the slide show (#873)', () => {
+  it('keeps its blob: URL while it plays on the next slide, and lets it go when the show stops', () => {
+    vi.useFakeTimers();
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.setLayout('blank' as never);
+    d.addSlide('blank');
+    const made: string[] = [], revoked: string[] = [];
+    const U = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+    const was = { c: U.createObjectURL, r: U.revokeObjectURL };
+    U.createObjectURL = () => { const u = `blob:test/${made.length}`; made.push(u); return u; };
+    U.revokeObjectURL = (u: string) => { revoked.push(u); };
+    const playing = new WeakSet<object>();
+    const paused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'paused');
+    Object.defineProperty(HTMLMediaElement.prototype, 'paused', { configurable: true, get() { return !playing.has(this); } });
+    try {
+      const canvas = document.createElement('canvas');
+      const host = document.createElement('div');
+      host.append(canvas);
+      document.body.append(host);
+      HTMLMediaElement.prototype.play = function () { playing.add(this); return Promise.resolve(); };
+      HTMLMediaElement.prototype.pause = function () { playing.delete(this); };
+      const doc = d.docOf(0);
+      doc.edit('sound', () => doc.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 40, y2: 40, src: 'data:image/png;base64,AAAA', px: { w: 1, h: 1 }, video: { src: 'data:audio/mpeg;base64,AAAA', audio: true, across: true } } as never));
+      (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 1;
+      const p = new Player(canvas, d);
+      p.resize(960, 540, 1);
+      p.show(0);
+      expect(host.querySelector('audio')!.getAttribute('src')).toBe('blob:test/0');
+      p.next();
+      vi.advanceTimersByTime(100);
+      expect(host.querySelector('audio')!.paused).toBe(false);
       expect(revoked).toEqual([]);
       p.stop();
       expect(revoked).toEqual(['blob:test/0']);
@@ -95,6 +139,8 @@ describe('videos in the slide show, shown again (#873)', () => {
     } finally {
       U.createObjectURL = was.c;
       U.revokeObjectURL = was.r;
+      if (paused) Object.defineProperty(HTMLMediaElement.prototype, 'paused', paused);
+      vi.useRealTimers();
     }
   });
 });
@@ -150,6 +196,17 @@ describe('Header and Footer > Apply with a date (#965)', () => {
     expect(shown(back.master, back, 1)).toBe('Draft date');
     expect(shown(back.master, back, 0)).toBe('10/22/2026');
   });
+
+  it('keeps a slide\'s own form of date through a PowerPoint file while it shows fixed date text', async () => {
+    const d = three();
+    d.setHeaderFooter({ ...d.master, dateFormat: 'datetime4', dateFixed: 'Draft date' }, { number: false, footer: false, date: true }, [1]);
+    expect(d.slides[1].hf?.dateFormat).toBe('datetime4');
+    const back = readPptx(await save(d));
+    expect(shown(back.master, back, 1)).toBe('Draft date');
+    // (Update Automatically again: the slide's own form, not the master's)
+    expect(back.slides[1].hf?.dateFormat).toBe('datetime4');
+    expect(dateText({ dateFormat: back.slides[1].hf?.dateFormat }, new Date(2026, 9, 22))).toBe('October 22, 2026');
+  });
 });
 
 describe('ending a slide show (#919)', () => {
@@ -189,6 +246,17 @@ describe('right-to-left text in a printed SVG (#962)', () => {
     expect(el[0]).toContain('unicode-bidi="bidi-override"');
     expect(el[0]).toContain('direction="ltr"');
     expect(el[0]).toContain('x="10"');
+  });
+
+  it('keeps Hebrew points after the letter they go with', () => {
+    // "shalom" pointed: shin with qamats and shin dot, lamed, vav with holam, final mem. Turned round
+    // for display, each point stays after its base letter (UAX #9, rule L3; points are nonspacing
+    // marks, general category Mn, in the Unicode Character Database)
+    const shin = '\u05E9\u05B8\u05C1', lamed = '\u05DC', vav = '\u05D5\u05B9', mem = '\u05DD';
+    const text = shin + lamed + vav + mem;
+    const item: Item = { kind: 'text', text, x: 10, y: 20, size: 12, family: 'Arial', bold: false, italic: false, color: '#000000', widths: [...text].map(() => 6), rtl: true };
+    const el = /<text[^>]*>([^<]*)<\/text>/.exec(itemsToSvg([item], { x1: 0, y1: 0, x2: 200, y2: 100 }))!;
+    expect(el[1]).toBe(`\u202D${mem}${vav}${lamed}${shin}\u202C`);
   });
 
   it('leaves left-to-right text as it was', () => {

@@ -5,15 +5,23 @@
 // to insert, a slide only in this one is one to delete, and a matched slide that differs lists
 // what differs: its title, text, structures, pictures, charts, shapes, layout and notes.
 
-import { isMetalAtom, type Contents, type Caption, type Atom, type Bond, type Shape, type Arrow } from '../model';
+import type { Contents, Caption, Atom, Bond, Shape, Arrow } from '../model';
 import type { Anim, AnimTarget, Transition } from './animation';
 import type { Background } from './background';
+import type { SlideHF } from './deck';
+
+/**
+ * Metals whose four-coordinate complexes are square planar, as d8 ions: Ni(II), Pd(II), Pt(II),
+ * Rh(I), Ir(I), Au(III) (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Pearson 2014,
+ * §9.3.2 and §10.6). A tetrahedral Ni(II) complex drawn flat in another order still reads as changed.
+ */
+const SQUARE_PLANAR = new Set([28, 45, 46, 77, 78, 79]);
 
 /** A slide as compared: its layout, what is on it, and its speaker notes. */
 export interface SlideView {
   layout: string; contents: Contents; notes: string;
   /** Its transition, animations, whether it is hidden in the slide show, its own background and whether it hides the background graphics (not given: not compared). */
-  show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean; background?: Background; hideGraphics?: boolean };
+  show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean; background?: Background; hideGraphics?: boolean; hf?: SlideHF };
 }
 
 export type SlideChange =
@@ -298,12 +306,14 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         const over = [...round].reverse().map((t) => t.replace(/:([wh])$/, (_, m: string) => (m === 'w' ? ':h' : ':w')));
         return `${sig.get(id)}@${[round, over].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)].join(','))).sort()[0]}`;
       };
-      // a metal with four or more bonds and no wedge or hash of its own, drawn flat (square-planar
-      // cis- and trans-PtCl2(NH3)2): its neighbours as they go round it, so cis and trans differ, the
-      // same turned or flipped over (a carbon drawn as a cross is a tetrahedral centre, its plain bonds no stereo)
+      // a metal known to be square planar with four ligands (d8 Ni, Pd, Pt, Rh, Ir, Au) and no wedge
+      // or hash of its own, drawn flat (cis- and trans-PtCl2(NH3)2): its neighbours as they go round
+      // it, so cis and trans differ, the same turned or flipped over. Any other metal drawn flat, a
+      // tetrahedral [ZnCl2Br2]2- or an octahedral complex, has no geometry read from the drawing, as a
+      // carbon drawn as a cross is a tetrahedral centre, its plain bonds no stereo
       const planar = frag.filter((x) => {
         const ring = around.get(x.id) ?? [];
-        return ring.length >= 4 && isMetalAtom(x) && !ring.some((b) => b.a1 === x.id && stereo(b)) && new Set(ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1))).size > 1;
+        return ring.length === 4 && SQUARE_PLANAR.has(x.z) && !ring.some((b) => b.a1 === x.id && stereo(b)) && new Set(ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1))).size > 1;
       }).map((x) => `sq${goRound(x.id)}`);
       const turns = [...flat].map(goRound).concat([...poly].map((id) => `${sig.get(id)}@${ligands(id)}`), planar).sort().join(';');
       // a double bond's two sides: the substituents on the same side of it (cis) or opposite sides (trans), when each end has substituents that differ
@@ -352,7 +362,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
 }
 
 /** Text for a value that does not depend on the order its fields were put in (so two decks that stored the same thing differently agree). */
-function stable(v: unknown): string {
+export function stable(v: unknown): string {
   return JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : p > q ? 1 : 0))) : x));
 }
 
@@ -478,6 +488,8 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     // (its own background, or none: the master's)
     if (stable(a.show.background ?? null) !== stable(b.show.background ?? null)) out.push('Background changed');
     if (!!a.show.hideGraphics !== !!b.show.hideGraphics) out.push(b.show.hideGraphics ? 'Background graphics hidden' : 'Background graphics shown');
+    // (the slide's own header and footer: its number, footer and date shown or not, its footer text and date)
+    if (stable(a.show.hf ?? null) !== stable(b.show.hf ?? null)) out.push('Header & Footer changed');
   }
   return out;
 }

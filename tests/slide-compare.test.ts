@@ -154,3 +154,35 @@ describe('accepting changes', () => {
     pane.close();
   });
 });
+
+describe('layouts of a deck\'s own, and a slide\'s own header and footer', () => {
+  /** A deck of one slide with its own layout u1, named `name`, its title box at `y`, and these notes. */
+  const withLayout = (name: string, y: number, notes: string): Deck => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    const master = { ...d.master, layouts: [{ id: 'u1', name, boxes: [{ ph: 'title' as const, x: 0.1, y, w: 0.8, h: 0.15, justify: 'center' as const }] }] };
+    d.load([d.makeSlide('u1', undefined, notes, {}, master)], d.size, master);
+    return d;
+  };
+
+  it('lists a layout of its own that differs under the same id, and finds nothing more once it is accepted', () => {
+    const a = withLayout('Quote', 0.1, 'mine'), b = withLayout('Big Number', 0.6, 'theirs');
+    const before = slideDifferences(viewsOf(a)[0], viewsOf(b)[0]);
+    expect(before).toContain('Layout changed');
+    expect(a.replaceSlide(0, { ...b.copySlides([0]), version: true })).toBe(true);
+    // (the accepted slide is the other version's, layout and all: comparing again finds no change)
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([]);
+  });
+
+  it('finds nothing for two decks whose own layout is the same under the same id', () => {
+    const a = withLayout('Quote', 0.1, 'n'), b = withLayout('Quote', 0.1, 'n');
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([]);
+  });
+
+  it('lists a slide\'s own header and footer (Apply in Header & Footer) as a change', () => {
+    const a = deckOf([{ title: 'A' }, { title: 'B' }]);
+    const b = deckOf([{ title: 'A' }, { title: 'B' }]);
+    b.slides[1].hf = { number: true, date: true, dateFixed: '1 January 2020' };
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([expect.objectContaining({ kind: 'changed', mine: 1, details: ['Header & Footer changed'] })]);
+  });
+});

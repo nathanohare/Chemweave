@@ -1168,6 +1168,9 @@ class Reader {
     else if (ftrText === null && typeof tags[TAG.slideFooterText] === 'string') own.footerText = tags[TAG.slideFooterText];
     // a date of its own: another form of today's date, or fixed text other than the master's (Header & Footer > Apply; #965)
     const dt = kids(s.tree, 'sp').find((sp) => phOf(sp)?.type === 'dt');
+    const dateTag = ((): { dateFormat?: unknown; dateFixed?: unknown } => {
+      try { return typeof tags[TAG.slideDate] === 'string' ? JSON.parse(tags[TAG.slideDate]) ?? {} : {}; } catch { return {}; }
+    })();
     if (dt) {
       const fld = dt.getElementsByTagNameNS(NS.a, 'fld')[0];
       if (fld) {
@@ -1177,14 +1180,13 @@ class Reader {
       } else {
         const t = this.plain(dt).trim();
         if (t && t !== (m.dateFixed?.trim() ?? '')) own.dateFixed = t;
+        // (a fixed date showing, saved here with the slide's own form of today's date: kept in the tag)
+        if (typeof dateTag.dateFormat === 'string') own.dateFormat = safeDateFormat(dateTag.dateFormat);
       }
-    } else if (typeof tags[TAG.slideDate] === 'string') {
+    } else {
       // (one not showing, saved here)
-      try {
-        const v = JSON.parse(tags[TAG.slideDate]) as { dateFormat?: unknown; dateFixed?: unknown };
-        if (typeof v.dateFormat === 'string') own.dateFormat = safeDateFormat(v.dateFormat);
-        if (typeof v.dateFixed === 'string') own.dateFixed = v.dateFixed;
-      } catch { /* none */ }
+      if (typeof dateTag.dateFormat === 'string') own.dateFormat = safeDateFormat(dateTag.dateFormat);
+      if (typeof dateTag.dateFixed === 'string') own.dateFixed = dateTag.dateFixed;
     }
     const hf = Object.keys(own).length ? own : undefined;
     // a canvas slide saved here

@@ -1033,9 +1033,10 @@ export class Player {
   }
 
   /**
-   * Each video or sound's file as a URL to play it from, made once for the show: a file kept in
-   * the drawing as a data: URL plays from a blob: URL (see playableUrl), which a slide shown again,
-   * or a sound playing across slides, goes on using; all are let go when the show stops.
+   * Each video or sound's file as a URL to play it from: a file kept in the drawing as a data: URL
+   * plays from a blob: URL (see playableUrl), made once while it plays, which a sound playing across
+   * slides goes on using; each is let go when nothing plays it any more (see videos), and all when
+   * the show stops.
    */
   private urls = new Map<string, { url: string; done: () => void }>();
   private playable(src: string): string {
@@ -1095,6 +1096,10 @@ export class Player {
     }
     // a sound carried over that has finished is let go
     this.carried = this.carried.filter((v) => { if (!v.el.paused) return true; this.drop(v); return false; });
+    // and the blob: URLs of files nothing plays now, nor will on this slide (a big video's copy is
+    // not kept for the whole show: shown again, it is made again)
+    const using = new Set([...this.vids.values(), ...this.carried].map((v) => v.media.src).concat(spots.map((x) => x.media.src)));
+    for (const [src, u] of this.urls) if (!using.has(src)) { u.done(); this.urls.delete(src); }
     if (!host || !spots.length) return;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     for (const s of spots) {

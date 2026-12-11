@@ -176,9 +176,19 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
    * other side (the chain turned end to end). Two esters (CO2Me and CO2Et), or OMe and OAc, are
    * other groups, as before.
    */
+  // (only for a label with more of its kind on its own side than on the other, and a partner with
+  // more on its: an unchanged HO2C–CH2–CO2Me keeps each label with its own, never acid with ester)
+  const tally = (sc: MScene) => {
+    const n = new Map<string, number>();
+    for (const k of sc.nodes.keys()) { const key = info(k)?.key; if (key) n.set(key, (n.get(key) ?? 0) + 1); }
+    return n;
+  };
+  const countA = tally(A), countB = tally(B);
+  const spare = (key: string, own: Map<string, number>, other: Map<string, number>) => (own.get(key) ?? 0) > (other.get(key) ?? 0);
   const twin = (x: string, y: string) => {
     const p = info(x), q = info(y);
     if (!p?.attach || !q?.attach || p.key === q.key || !p.key.startsWith('group:') || !q.key.startsWith('group:')) return 0;
+    if (!spare(p.key, countA, countB) || !spare(q.key, countB, countA)) return 0;
     return p.attach === q.attach && !!p.written && !!q.written && (!!p.main || !!q.main) && p.core === q.core && !!p.bare !== !!q.bare ? 2 : 0;
   };
   const same = (x: string, y: string) => samePairing(info(x), info(y)) || twin(x, y) > 0;
@@ -215,6 +225,11 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
     for (const key of keys) {
       const list = by.get(key);
       if (list) lists.push(list);
+    }
+    // (an acid's ester or an alcohol's ether, see twin: kept under the atom its bonds meet; from either side)
+    if (i.key.startsWith('group:') && i.attach) {
+      const other = by.get(`g:${i.attach}`)?.filter((y) => (A.nodes.has(x) ? twin(x, y) : twin(y, x)) > 0);
+      if (other?.length) lists.push(other);
     }
     return lists;
   };
@@ -299,7 +314,6 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   const m: NodeMap = sameElement(doc, forced);
   const used = new Set(m.values());
   grow(m, used);
-  const empty: string[] = [];
   /** The most bonds a starting material's pairing can keep: every one, with its order. */
   const allKept = (atoms: string[]) => {
     let n = 0;
@@ -341,12 +355,14 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       // likeliest first (the animation's pair, then atoms most alike), as many as time allows
       let tries: [string, string][] = [];
       for (const x of seeds) {
-        const [first = empty, second = empty] = bucketsFor(byKindB, x);
-        let i = 0, j = 0;
-        // Merge the disjoint buckets to keep the original drawing order.
-        while (i < first.length || j < second.length) {
-          const y = j === second.length || (i < first.length && orderB.get(first[i])! < orderB.get(second[j])!)
-            ? first[i++] : second[j++];
+        // Merge the disjoint buckets (each in drawing order) to keep the original drawing order.
+        const lists = bucketsFor(byKindB, x);
+        const at = lists.map(() => 0);
+        for (;;) {
+          let k = -1;
+          for (let l = 0; l < lists.length; l++) if (at[l] < lists[l].length && (k < 0 || orderB.get(lists[l][at[l]])! < orderB.get(lists[k][at[k]])!)) k = l;
+          if (k < 0) break;
+          const y = lists[k][at[k]++];
           if (!used.has(y)) tries.push([x, y]);
         }
       }
