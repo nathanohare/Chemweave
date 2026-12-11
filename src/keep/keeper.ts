@@ -5,7 +5,7 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { Workspace, Tab, SaveHow } from '../workspace';
-import { type FileRef, stampOf, readRef, readPath, pathExists, fileMissing, baseName, extensionOf, withExtension } from '../io/files';
+import { type FileRef, stampOf, readRef, readPath, pathExists, fileMissing, baseName, extensionOf, withExtension, saveQuestionOpen } from '../io/files';
 import { samePath } from '../io/same-path';
 import { keepStore, type KeepStore } from './store';
 import { Recovery, BEAT_MS, type Copyable, type Session } from './recovery';
@@ -58,8 +58,12 @@ function versionKey(ref: FileRef, name: string): string | null {
   return null;
 }
 
-/** A modal window is open (one opened with showModal(); tool windows opened with show() stay open beside the work). */
+/**
+ * A modal window is open (one opened with showModal(); tool windows opened with show() stay open
+ * beside the work), or the system's Save Changes question, which no dialog element shows.
+ */
 function modalOpen(): boolean {
+  if (saveQuestionOpen()) return true;
   for (const d of document.querySelectorAll('dialog[open]')) {
     // (src/ui/modal-guard.ts marks every modal window; :modal where the browser knows it)
     if (d.classList.contains('is-modal')) return true;
