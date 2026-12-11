@@ -146,6 +146,9 @@ export function freshBox(b: ChartBox): ChartBox {
   return { ...structuredClone(b), chart: { ...structuredClone(b.chart), id: newChartId() } };
 }
 
+/** The most cells a box read from a file's caches keeps, empty ones before a value in its row too. */
+export const MAX_BOX_SLOTS = 1_000_000;
+
 /**
  * A box from a chart and the numbers and labels Word, PowerPoint or Excel cached beside its
  * references: each cached value is put back in its cell, so the chart reads the same data. A
@@ -178,22 +181,42 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
     if (!was) span.set(key, { left: b.c1, right: b.c2 });
     else { was.left = Math.min(was.left, b.c1); was.right = Math.max(was.right, b.c2); }
   }
-  const shift = new Map<string, number>();
-  const taken: [number, number][] = [];
-  const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
-  for (const [key, { left, right }] of span) {
-    const w = right - left;
-    const at = !taken.length || clear(left, right) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
-    if (at === undefined) { shift.set(key, NaN); continue; }
-    shift.set(key, at - left);
-    taken.push([at, at + w]);
-  }
+  // (`compact`: every sheet in the first clear columns from the left, the first one too, for data far
+  // to the right that would make a grid too big to keep)
+  const place = (compact: boolean): Map<string, number> => {
+    const shift = new Map<string, number>();
+    const taken: [number, number][] = [];
+    const clear = (a: number, z: number) => z < MAX_COLS && taken.every(([l, r]) => z < l - 1 || a > r + 1);
+    for (const [key, { left, right }] of span) {
+      const w = right - left;
+      const at = !compact && (!taken.length || clear(left, right)) ? left : [0, ...taken.map(([, r]) => r + 2)].sort((x, y) => x - y).find((a) => clear(a, a + w));
+      if (at === undefined) { shift.set(key, NaN); continue; }
+      shift.set(key, at - left);
+      taken.push([at, at + w]);
+    }
+    return shift;
+  };
+  // (the cells kept, empty ones before a value in its row too: at most a few rows each as wide as the
+  // sheet, so a long block far to the right, which pads every row out to its column, is moved left)
+  const slots = (shift: Map<string, number>): number => blocks.reduce((n, b) => {
+    const by = shift.get(b.sheet.toLowerCase())!;
+    return Number.isNaN(by) ? n : n + Math.min(b.r2 - b.r1 + 1, b.values.length) * (b.c2 + by + 1);
+  }, 0);
+  let shift = place(false);
+  let moved = false;
+  if (slots(shift) > MAX_BOX_SLOTS) { shift = place(true); moved = true; }
   const cells: string[][] = [];
+  // (and never more than that, whatever is left: a value that would pass it is not put back)
+  let room = MAX_BOX_SLOTS;
   const put = (r: number, c: number, t: string) => {
-    while (cells.length <= r) cells.push([]);
     const row = cells[r];
-    while (row.length <= c) row.push('');
-    if (!row[c]) row[c] = t;
+    const need = Math.max(0, r + 1 - cells.length) + Math.max(0, c + 1 - (row?.length ?? 0));
+    if (need > room) return;
+    room -= need;
+    while (cells.length <= r) cells.push([]);
+    const at = cells[r];
+    while (at.length <= c) at.push('');
+    if (!at[c]) at[c] = t;
   };
   for (const b of blocks) {
     const by = shift.get(b.sheet.toLowerCase())!;
@@ -210,10 +233,10 @@ export function boxFromCaches(chart: Chart, caches: { ref: string; values: strin
   for (const row of cells) for (let i = 0; i < row.length; i++) row[i] ??= '';
   const name = sheetName ?? 'Sheet1';
   let c = chart;
-  if (shift.size > 1) {
+  if (shift.size > 1 || moved) {
     c = mapChartRefs(c, (f) => mapRefs(f, (r) => {
       const by = r.sheet !== undefined ? shift.get(r.sheet.toLowerCase()) : undefined;
-      if (by === undefined || r.sheet!.toLowerCase() === name.toLowerCase()) return r;
+      if (by === undefined || (r.sheet!.toLowerCase() === name.toLowerCase() && by === 0)) return r;
       // (a sheet with no room, or a reference with no cache that would go off the sheet, has no cells)
       const off = (col: number) => Number.isNaN(by) || col + by < 0 || col + by >= MAX_COLS;
       if (off(r.a.col) || (r.b && off(r.b.col))) return { ...r, broken: true };

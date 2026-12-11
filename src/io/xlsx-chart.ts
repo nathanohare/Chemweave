@@ -105,6 +105,15 @@ function strRef(f: string, values: string[]): string {
   return `<c:strRef><c:f>${xml(ref(f))}</c:f><c:strCache><c:ptCount val="${values.length}"/>${pts}</c:strCache></c:strRef>`;
 }
 
+/**
+ * Category labels in several levels (c:multiLvlStrRef, ECMA-376 part 1, 21.2.2.115), with their
+ * cache (21.2.2.116): the innermost level first, an outer level's label only where its group starts.
+ */
+function multiLvlStrRef(f: string, inner: string[], outer: string[][]): string {
+  const lvl = (vals: string[], all: boolean) => `<c:lvl>${vals.map((x, i) => (all || x !== '' ? `<c:pt idx="${i}"><c:v>${xml(x)}</c:v></c:pt>` : '')).join('')}</c:lvl>`;
+  return `<c:multiLvlStrRef><c:f>${xml(ref(f))}</c:f><c:multiLvlStrCache><c:ptCount val="${inner.length}"/>${lvl(inner, true)}${outer.map((o) => lvl(o, false)).join('')}</c:multiLvlStrCache></c:multiLvlStrRef>`;
+}
+
 // Excel's trendline for each fit: a first-order decay is its exponential and a Hammett line its
 // straight line; the other chemistry fits have none (our own copy of the chart keeps them).
 const FIT_TYPE: Record<FitKind, [string, number?] | null> = {
@@ -201,7 +210,8 @@ function serXml(c: Chart, s: Series, i: number, d: SeriesData | undefined, kind:
   const errs = sticks ? sticksXml(color, s.lineWidth ?? 1.5) : s.errors && !pie && !radar ? errBarsXml(s.errors, scatter || bubble) : '';
   const xs = d?.xs ?? [], ys = d?.ys ?? [];
   const catNumbers = s.x && d ? d.cats.every((t) => t === '' || Number.isFinite(Number(t))) : false;
-  const cat = s.x ? (scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
+  // (labels in several levels go back as such, while the categories are still the block's innermost level: chartData)
+  const cat = s.x ? (!scatter && !bubble && s.xLevels && d?.levels?.length ? multiLvlStrRef(s.xLevels, d.cats, d.levels) : scatter || bubble || catNumbers ? numRef(s.x, xs) : strRef(s.x, d?.cats ?? [])) : '';
   const head = `${v('idx', i)}${v('order', i)}${name}${sp}`;
   if (bubble) {
     const sizes = `<c:bubbleSize>${numRef(s.size, d?.sizes ?? ys.map(() => 1))}</c:bubbleSize>`;
@@ -575,11 +585,13 @@ function readSeries(ser: Element, kind: ChartKind, lost: Set<string>, scatterSty
   const xy = kind === 'scatter' || kind === 'bubble';
   const xEl = kid(ser, xy ? 'xVal' : 'cat');
   const yEl = kid(ser, xy ? 'yVal' : 'val');
-  // (labels in several levels: the innermost level's column or row, the labels the chart shows on its axis)
+  // (labels in several levels: the innermost level's column or row, the labels the chart shows next to its axis)
   const multi = kid(xEl, 'multiLvlStrRef');
   const multiCache = kid(multi, 'multiLvlStrCache');
   const inner = multi ? levelBlock(kid(multi, 'f')?.textContent ?? '', Math.max(1, kids(multiCache, 'lvl').length), Number(kid(multiCache, 'ptCount')?.getAttribute('val') ?? 0) || 0)?.ref(0) : undefined;
   s.x = withEq(kid(xEl, 'numRef', 'f')?.textContent ?? kid(xEl, 'strRef', 'f')?.textContent ?? inner);
+  // (and the whole block, so the outer levels are shown and saved back too)
+  if (inner && s.x === withEq(inner)) s.xLevels = withEq(kid(multi, 'f')?.textContent ?? undefined);
   s.y = withEq(kid(yEl, 'numRef', 'f')?.textContent) ?? '';
   if (kind === 'bubble') s.size = withEq(kid(ser, 'bubbleSize', 'numRef', 'f')?.textContent);
   const sp = kid(ser, 'spPr');

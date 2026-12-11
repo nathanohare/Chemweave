@@ -1,0 +1,7 @@
+Fixed: Document: in an RTF file, index entries and marked citations are saved with their paragraphs, so Word's Update Field keeps the index and the table of authorities, and they come back when the file is opened here. Fixes #1119.
+Fixed: Document: in an RTF file, caption numbers are saved as Word's caption number fields and the Caption style is named, so Word's Update Field keeps the table of figures, and the numbers come back as caption numbers when the file is opened here. Fixes #1119.
+Fixed: Document: a deleted or inserted word tracked in a plain RTF header or footer stays a tracked change on opening, so Accept All and Reject All treat it as they should. Fixes #1119.
+Fixed: Document: an RTF file with a blank first-page header or footer opens with page 1 blank, not showing the other pages' header. Fixes #1119.
+Fixed: Spreadsheet, Document and Slides: a chart whose data in a Word, PowerPoint or Excel file sits far to the right over many rows opens without using up memory. Fixes #1121.
+Fixed: Spreadsheet, Document and Slides: charts with category labels in two or more columns show the outer groups under the category labels and save them back to Excel, Word and PowerPoint, where before only the innermost labels were kept. Fixes #1121.
+Fixed: Copy and paste: a drawing edited for Word or PowerPoint, with a picture that has its background removed or another picture effect, shows that picture as on screen in Word and PowerPoint, not the whole original photo. Fixes #1120.

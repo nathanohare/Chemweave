@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { ChartBox, boxData, boxFromCaches, newChartBox, sameBoxData, sheetCells, sizedBox } from '../src/sheet/chart-box';
+import { ChartBox, MAX_BOX_SLOTS, boxData, boxFromCaches, newChartBox, sameBoxData, sheetCells, sizedBox } from '../src/sheet/chart-box';
 import { Workbook } from '../src/sheet/workbook';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
 import { newDocument, objectRun, paraFromStyle, runStyleOf, type DocText } from '../src/document/document';
@@ -112,6 +112,22 @@ describe('a chart with its own data', () => {
     ]);
     expect(boxData(left).map((d) => d.ys)).toEqual([[1, 2, 3], [7, 8, 9]]);
     expect(left.chart.series[1].y).toBe('=Sheet1!$A$2:$A$4');
+  });
+
+  it('keeps a long block far to the right without padding every row out to its column (#1121)', () => {
+    const b = newChartBox('line');
+    const chart = { ...b.chart, series: [{ ...b.chart.series[0], name: undefined, x: '=Sheet1!$XFC$1:$XFC$100', y: '=Sheet1!$XFD$1:$XFD$100' }] };
+    const xs = Array.from({ length: 100 }, (_, i) => `p${i}`), ys = Array.from({ length: 100 }, (_, i) => String(i));
+    const back = boxFromCaches(chart, [{ ref: 'Sheet1!$XFC$1:$XFC$100', values: xs }, { ref: 'Sheet1!$XFD$1:$XFD$100', values: ys }]);
+    // (100 rows padded out to column XFD would be 1,638,400 cells: the data moves to the left instead)
+    expect(back.cells.reduce((n, r) => n + r.length, 0)).toBeLessThanOrEqual(MAX_BOX_SLOTS);
+    expect(back.cells.reduce((n, r) => n + r.length, 0)).toBe(200);
+    expect(boxData(back)[0].ys).toEqual(ys.map(Number));
+    expect(boxData(back)[0].cats).toEqual(xs);
+    expect(back.chart.series[0].y).toBe('=Sheet1!$B$1:$B$100');
+    // a block as wide as the sheet over many rows is cut short rather than filling memory
+    const wide = boxFromCaches(chart, [{ ref: 'Sheet1!$A$1:$XFD$200', values: Array.from({ length: 200 * 16384 }, () => '1') }]);
+    expect(wide.cells.reduce((n, r) => n + r.length, 0)).toBeLessThanOrEqual(MAX_BOX_SLOTS);
   });
 
   it('puts back a block written bottom to top, and every cell of a block', () => {

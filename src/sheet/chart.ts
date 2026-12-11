@@ -62,6 +62,13 @@ export interface Series {
   nameText?: boolean;
   /** X values (scatter) or category labels, as a reference; unset: 1, 2, 3… */
   x?: string;
+  /**
+   * Category labels in several levels (an Excel, Word or PowerPoint chart's c:multiLvlStrRef): the
+   * whole block, as a reference, whose last column (or last row) is `x`, the innermost level; the
+   * columns (or rows) before it are the outer levels, shown under the categories as groups and saved
+   * back. Not used once `x` is changed by hand to anything but its last column or row.
+   */
+  xLevels?: string;
   /** The numbers, as a reference ("=Sheet1!$B$2:$B$9"). */
   y: string;
   color?: string;
@@ -369,6 +376,11 @@ export interface SeriesData {
   xs: number[];
   /** Category labels for other charts. */
   cats: string[];
+  /**
+   * The outer levels of category labels in several levels (Series.xLevels), the next one out first:
+   * each a label for each category, '' where the group before goes on.
+   */
+  levels?: string[][];
   /** The numbers (NaN where a cell isn't a number: a gap). */
   ys: number[];
   plus?: number[];
@@ -394,6 +406,23 @@ export function chartPalette(chart: Pick<Chart, 'palette' | 'themePalette'>): st
   return (CHART_PALETTES[chart.palette ?? 'office'] ?? CHART_PALETTES.office).colors;
 }
 
+/**
+ * The references of a series' outer category levels (Series.xLevels), the next one out first: each
+ * outer column of the block when `x` is its last column, each outer row when `x` is its last row;
+ * null when it has none, or `x` no longer is the block's innermost level.
+ */
+export function outerLevelRefs(wb: Workbook, s: Series, home: Sheet): string[] | null {
+  if (!s.xLevels || !s.x || unionParts(s.xLevels) || unionParts(s.x)) return null;
+  const block = readRef(wb, s.xLevels, home), inner = readRef(wb, s.x, home);
+  if (!block || !inner || block.sheet !== inner.sheet) return null;
+  const b = block.range, x = inner.range;
+  const at = (r1: number, c1: number, r2: number, c2: number) => `=${quoteSheet(block.sheet.name)}!$${colName(c1)}$${r1 + 1}:$${colName(c2)}$${r2 + 1}`;
+  const out: string[] = [];
+  if (b.c1 < b.c2 && x.c1 === b.c2 && x.c2 === b.c2 && x.r1 === b.r1 && x.r2 === b.r2) for (let c = b.c2 - 1; c >= b.c1; c--) out.push(at(b.r1, c, b.r2, c));
+  else if (b.r1 < b.r2 && x.r1 === b.r2 && x.r2 === b.r2 && x.c1 === b.c1 && x.c2 === b.c2) for (let r = b.r2 - 1; r >= b.r1; r--) out.push(at(r, b.c1, r, b.c2));
+  return out.length ? out : null;
+}
+
 /** The series of a chart with their numbers read from the sheets. */
 export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Map<Sheet, Set<number>>): SeriesData[] {
   const palette = chartPalette(chart);
@@ -406,6 +435,8 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     let name = s.name ?? '';
     if (nameIsRef(s)) name = (refValues(wb, name, home, true) ?? []).map(cellLabel).join(' ');
     const d: SeriesData = { name: name || `Series ${i + 1}`, xs, cats, ys, color: s.color ?? s.themeColor ?? palette[i % palette.length], index: i };
+    const outer = xv && !isXY(chart.kind) ? outerLevelRefs(wb, s, home) : null;
+    if (outer) d.levels = outer.map((f) => { const v = (refValues(wb, f, home, chart.showHidden, leaveOut) ?? []).map(cellLabel); return cats.map((_, j) => v[j] ?? ''); });
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];
       d.sizes = ys.map((_, j) => (s.size ? sz[j] ?? NaN : 1));
@@ -523,6 +554,7 @@ export function mapChartRefs(c: Chart, fn: (formula: string) => string): Chart {
       ...s,
       ...(s.name !== undefined ? { name: s.nameText ? s.name : m(s.name) } : {}),
       x: m(s.x),
+      ...(s.xLevels ? { xLevels: m(s.xLevels) } : {}),
       y: m(s.y)!,
       ...(s.size ? { size: m(s.size) } : {}),
       ...(s.errors ? { errors: { ...s.errors, plus: m(s.errors.plus), minus: m(s.errors.minus) } } : {}),

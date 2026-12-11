@@ -6,7 +6,7 @@
 
 import * as rt from '../richtext';
 import { acceptUnkept, parseRev, revText } from '../document/revisions';
-import type { Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
+import type { AuthorityMark, IndexMark, Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { PageNumFormat } from '../document/document';
 import { fieldTexts, styleOf, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
@@ -26,7 +26,7 @@ import { linkFromTarget, officeTarget } from '../links';
 import { bibliography } from '../document/references';
 import { LIST_SCHEMES, ListCounter, formatNumber, listInfo, ownSchemeId, schemeOf, type NumFormat } from '../text/paragraphs';
 import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../document/toc';
-import { INDEX_INDENT, authorities, indexInstr, indexItems, toaInstr, toaItems, type ListItem } from '../document/index-toa';
+import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
 import type { FieldObj } from '../document/fields';
@@ -145,6 +145,8 @@ interface Field {
   inst: string; depth: number; link?: string; outer: Field | null;
   /** A page number field in a header or footer: the field (in the look of its result's text), not its text. */
   page?: { code: 'page' | 'numpages'; placed: boolean };
+  /** A caption's or a compound's number (a SEQ field): the number, as this program's own, in the look of its result's text. */
+  seq?: { name: string; placed: boolean };
 }
 
 /** One level of a list in the list table (\listlevel): its number format (\levelnfc), start (\levelstartat) and text. */
@@ -304,6 +306,9 @@ class RtfReader {
   private normalSize: number | undefined;
   /** Bookmarks (\bkmkstart) met in the paragraph being read. */
   private marks: string[] = [];
+  /** Index entries and marked citations (XE and TA fields) met in the body paragraph being read. */
+  private xe: IndexMark[] = [];
+  private ta: AuthorityMark[] = [];
   private bkmkName = '';
   /** The text of a list item's number (\listtext) when its list isn't in the list table, put in the text. */
   private listText = '';
@@ -374,7 +379,7 @@ class RtfReader {
     }
     // (input that stops inside a note or a text box keeps what was read of it)
     while (this.note) this.endNote();
-    if (this.marks.length && this.b.hasText) this.par();
+    if ((this.marks.length || this.xe.length || this.ta.length) && this.b.hasText) this.par();
     this.flushTable();
     const page = { ...this.b.doc.page, ...this.page };
     const hf = this.headerFooter();
@@ -418,6 +423,15 @@ class RtfReader {
     if (this.field && this.stack.length === this.field.depth) {
       // (a page number field with no result text: in the look round it)
       if (this.field.page && !this.field.page.placed) this.pageField(this.field.page.code);
+      // (a caption number with no result text: in the look round it)
+      if (this.field.seq && !this.field.seq.placed) this.place({ kind: 'seq', name: this.field.seq.name }, this.look());
+      // an index entry or a marked citation (Word's XE and TA fields, as written here and by Word): kept on its body paragraph, as docx-read keeps them
+      const ins = this.field.inst.trim();
+      if (!this.note && !this.ps.intbl && /^(XE|TA)\b/i.test(ins)) {
+        const xe = /^XE\b/i.test(ins) ? parseXe(ins) : null, ta = xe ? null : parseTa(ins);
+        if (xe) this.xe.push(xe);
+        if (ta) this.ta.push(ta);
+      }
       this.field = this.field.outer;
     }
     if (this.shape && this.stack.length === this.shape.depth) this.shapes.pop();
@@ -484,6 +498,8 @@ class RtfReader {
     if (this.st.hidden) return;
     const pg = this.field?.page;
     if (pg) { if (!pg.placed && t.trim()) { pg.placed = true; this.pageField(pg.code); } return; }
+    const sq = this.field?.seq;
+    if (sq) { if (!sq.placed && t.trim()) { sq.placed = true; this.place({ kind: 'seq', name: sq.name }, this.look()); } return; }
     this.sectJust = false;
     const look = this.look();
     if (this.note && !this.hfCell()) { this.flushHfTable(); this.note.runs.push({ ...look, text: t }); return; }
@@ -564,6 +580,8 @@ class RtfReader {
     this.flushTable();
     const ps = this.paraStyle(true);
     if (this.marks.length) { ps.marks = this.marks; this.marks = []; }
+    if (this.xe.length) { ps.xe = this.xe; this.xe = []; }
+    if (this.ta.length) { ps.ta = this.ta; this.ta = []; }
     this.b.endPara(ps);
     this.soft = soft;
   }
@@ -621,6 +639,10 @@ class RtfReader {
           return;
         }
         if (this.field) this.field.link = hyperlinkOf(this.field.inst) ?? this.field.outer?.link;
+        // a caption's or a compound's number (SEQ, as docx-read reads Word's): this program's own number, not the text it showed;
+        // one that starts again (\r, \s) or is hidden (\h) keeps its text
+        const sq = this.field ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
+        if (sq && !/\\[hrs]\b/i.test(sq[3])) this.field!.seq = { name: sq[1] ?? sq[2], placed: false };
         return;
       }
       // the page number in a header or footer, the old way (RTF 1.9.1, Special Characters: \chpgn)
@@ -1076,7 +1098,8 @@ class RtfReader {
       const own: [string, string, string] = ['', '', ''];
       let field = false;
       for (const r of runsOf[p]) {
-        if (r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color !== '#000000')) return null;
+        // (a tracked insertion or deletion keeps its paragraphs, so Accept and Reject still see it)
+        if (r.rev || r.bold || r.italic || r.underline || r.strike || r.sub || r.sup || r.smallCaps || r.allCaps || r.highlight || r.link || (r.color && r.color !== '#000000')) return null;
         if (r.obj !== undefined) {
           if (!this.pageFields.has(r.obj) || page) return null;
           field = true;
@@ -1135,7 +1158,8 @@ class RtfReader {
       }
       const fb = got.get(`first${Kind}`);
       // (Different First Page without the first page's own header or footer: a blank one there, as Word shows it)
-      if (!fb && this.titlePg && b && !bodyEmpty(b)) firstUsed = true;
+      // (and with an empty one of its own, which is how a blank first-page header is written: Word shows none there)
+      if (this.titlePg && b && !bodyEmpty(b)) firstUsed = true;
       if (fb && this.titlePg) {
         const p = this.plainHf(fb, kind === 'footer');
         if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
@@ -1538,12 +1562,14 @@ class RtfWriter {
     const out = [`{\\s0${ns > 0 ? `\\fs${Math.round(ns * 2)}` : ''} Normal;}`];
     for (let n = 1; n <= 9; n++) if (this.t.styles[headingId(n)]) out.push(`{\\s${n}\\outlinelevel${n - 1} heading ${n};}`);
     if (this.t.styles.Title) out.push('{\\s15 Title;}');
+    // (Word's name for its Caption style, which a table of figures without a label lists: TOC \\t "Caption,1")
+    if (this.t.styles.Caption) out.push('{\\s16 caption;}');
     return `{\\stylesheet${out.join('')}}`;
   }
 
   private styleNum(ps: ParaStyle): number {
     const h = /^Heading(\d)$/.exec(ps.style ?? '');
-    return h ? Number(h[1]) : ps.style === 'Title' ? 15 : 0;
+    return h ? Number(h[1]) : ps.style === 'Title' ? 15 : ps.style === 'Caption' && this.t.styles.Caption ? 16 : 0;
   }
 
   /**
@@ -1750,6 +1776,11 @@ class RtfWriter {
       const text = fmt && /^\d+$/.test(raw) ? formatNumber(Number(raw), fmt) : raw;
       return this.field(o.code === 'page' ? ` PAGE ${this.pageSwitch()}` : ' NUMPAGES ', this.run({ ...r, obj: undefined, text }));
     }
+    // a caption's or a compound's number: Word's SEQ field as docx-write writes it, the number shown here as its result (a table of figures counts them)
+    if (o.kind === 'seq') {
+      const name = /\s/.test(o.name) ? `"${o.name}"` : o.name;
+      return this.field(` SEQ ${name} \\* ARABIC \\* CHARFORMAT `, this.run({ ...r, obj: undefined, text: shown ?? '' }));
+    }
     if (shown !== undefined && o.kind !== 'note') return this.run({ ...r, obj: undefined, text: shown });
     // (another field in a header or footer: what it shows on the first page)
     if (o.kind === 'field') return this.run({ ...r, obj: undefined, text: hfFieldText(o, this.t, '1', 1) });
@@ -1888,7 +1919,9 @@ class RtfWriter {
     const named = this.namedMarks(ps, own);
     const lead = li.no ? `{\\*\\pn${ps.list === 'bullet' ? '\\pnlvlblt' : '\\pnlvlbody\\pndec'}}{\\listtext ${rtfText(li.marker!)}\\tab}` : '';
     const props = this.paraProps(ps.list ? { ...ps, indent: ps.indent ?? 18 * ((ps.level ?? 0) + 1), firstLine: ps.firstLine ?? -18 } : ps, inTable, li.no, box);
-    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
+    // index entries and marked citations: Word's XE and TA fields, with no result, as docx-write writes them (so Update Field finds them for an INDEX or a TOA)
+    const marks = [...(ps.xe ?? []).map((m) => this.field(xeInstr(m), '')), ...(ps.ta ?? []).map((m) => this.field(taInstr(m), ''))].join('');
+    return props + named.map((m) => `{\\*\\bkmkstart ${rtfText(m)}}`).join('') + lead + marks + await this.runs(rs) + named.map((m) => `{\\*\\bkmkend ${rtfText(m)}}`).join('');
   }
 
   /** A paragraph's bookmarks to write: each name once in the file; an old contents' _Toc mark no link goes to, or one now another heading's (not `own`), left out. */

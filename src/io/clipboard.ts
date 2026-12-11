@@ -576,6 +576,10 @@ function objectSize(emf: Uint8Array): Uint8Array {
  * whole, so the cropped-away part would reach whoever gets the document (as takeForExport, picture-embed.ts).
  */
 export async function embeddedPicture(doc: Doc, cdxml: string): Promise<Uint8Array> {
+  // (a picture with effects, a mask or a removed background among them, is drawn from a decoded copy, and is the whole
+  // original until its image has decoded: wait for it, as drawingSvgToShare does, so the picture Word shows is the one on screen)
+  const withFx = [...doc.shapes.values()].filter((s) => s.kind === 'picture' && hasFx(s.fx));
+  if (withFx.length) await fxPicturesReady(withFx);
   const pic = recordPicture(doc);
   if (!pic) return new Uint8Array();
   const emf = await pictureEmfWithPictures(pic);
