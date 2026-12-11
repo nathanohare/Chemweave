@@ -16,7 +16,7 @@ import type { ParaStyle, TextRun } from '../model';
 import * as rt from '../richtext';
 import { fitParas, paraCount } from '../text/paragraphs';
 import { innerObjects, nextObjectId, type DocObject, type DocText } from './document';
-import { changesIn, countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
+import { countChanges, decideEverywhere, parseRev, revText, revisionDate } from './revisions';
 import { findDuplicate, newRefId, normaliseDoi, type Reference } from './references';
 
 export type CompareLevel = 'word' | 'char';
@@ -82,7 +82,9 @@ function objectKeys(t: DocText): Map<number, string> {
     open.add(id);
     const plain = o.kind === 'cite' ? { kind: 'cite', refs: o.refs.map((r) => refs.get(r) ?? r) } : o;
     // (each object's keys in one order: a run whose changes were accepted is rebuilt, its keys in another order than the same run never changed)
-    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'fmt' || name === 'cmt' ? undefined : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}`
+    // (a text's runs without their tracked changes and comments, joined again: a reviewer's deletion of part of a run splits it, and the object is still the same one)
+    const key = JSON.stringify(plain, (name, v) => (name === 'rev' || name === 'fmt' || name === 'cmt' ? undefined
+      : name === 'runs' && Array.isArray(v) ? rt.normalizeRuns((v as TextRun[]).map(({ rev: _r, fmt: _f, cmt: _c, ...r }) => r as TextRun)) : name === 'obj' && typeof v === 'number' ? `#${keyOf(v)}`
       : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v));
     open.delete(id);
     // (a long key, a table holding pictures with their data, is stood for by its hash: the keys are compared again and again)
@@ -235,6 +237,48 @@ function joinReferences(base: Reference[], other: Reference[]): { refs: Referenc
   return { refs, map };
 }
 
+/**
+ * The runs `base` with the tracked insertions and deletions of `other` put on the characters that
+ * have none in `base` (the two hold the same characters: they matched but for their tracked changes).
+ * The same array when nothing is taken, or when they don't line up.
+ */
+function runsWithTracked(base: TextRun[], other: TextRun[]): TextRun[] {
+  if (!other.some((r) => r.rev)) return base;
+  const marks: (string | undefined)[] = [];
+  for (const r of other) for (let i = 0; i < r.text.length; i++) marks.push(r.rev);
+  if (marks.length !== base.reduce((n, r) => n + r.text.length, 0)) return base;
+  let at = 0, any = false;
+  const out: TextRun[] = [];
+  for (const r of base) {
+    for (let i = 0; i < r.text.length; i++) {
+      const rev = r.rev ?? marks[at++];
+      if (rev !== r.rev) any = true;
+      out.push({ ...r, text: r.text[i], ...(rev ? { rev } : {}) });
+    }
+  }
+  return any ? rt.normalizeRuns(out) : base;
+}
+
+/** An object of the base with the other's tracked changes inside it (see runsWithTracked); the same object when there are none to take. */
+function withTrackedFrom(base: DocObject, other: DocObject): DocObject {
+  if ((base.kind === 'note' || base.kind === 'textbox') && other.kind === base.kind) {
+    const runs = runsWithTracked(base.runs, other.runs);
+    return runs === base.runs ? base : { ...base, runs };
+  }
+  if (base.kind === 'table' && other.kind === 'table') {
+    let any = false;
+    const rows = base.table.rows.map((row, i) => row.map((cell, j) => {
+      const o = other.table.rows[i]?.[j];
+      const runs = o ? runsWithTracked(cell.runs, o.runs) : cell.runs;
+      if (runs === cell.runs) return cell;
+      any = true;
+      return { ...cell, runs };
+    }));
+    return any ? { ...base, table: { ...base.table, rows } } : base;
+  }
+  return base;
+}
+
 /** Builds the result: characters from either document, objects from the other copied in with new ids. */
 class Builder {
   cells: Cell[] = [];
@@ -274,6 +318,9 @@ class Builder {
     this.matched.set(oid, bid);
     const a = this.other.objects[oid], b = this.objects[bid];
     if (!a || !b) return;
+    // (they match but for tracked changes: the other's tracked changes inside, a reviewer's deletion in a table cell, note or text box, are kept)
+    const merged = withTrackedFrom(b, a);
+    if (merged !== b) this.objects[bid] = merged;
     const ia = innerObjects(a), ib = innerObjects(b);
     if (ia.length === ib.length) ia.forEach((x, i) => this.pairIds(x, ib[i]));
   }
@@ -341,7 +388,7 @@ export function compareDocuments(original: DocText, revised: DocText, opts: Comp
   const { runs, paras } = out.text([A, B], B.paras[B.paras.length - 1] ?? {});
   const doc: DocText = { ...B, runs, paras, objects: out.objects, track: undefined };
   if (refs.length) doc.references = refs;
-  return { doc, changes: changesIn(runs).length };
+  return { doc, changes: countChanges(doc) };
 }
 
 /** A document as the text before any of its tracked changes (its base), with what each change did there. */
@@ -416,5 +463,5 @@ export function combineDocuments(original: DocText, revised: DocText, opts: Comp
   const { runs, paras } = out.text([original, revised], original.paras[original.paras.length - 1] ?? {});
   const doc: DocText = { ...original, runs, paras, objects: out.objects };
   if (refs.length) doc.references = refs;
-  return { doc, changes: changesIn(runs).length };
+  return { doc, changes: countChanges(doc) };
 }

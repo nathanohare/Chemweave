@@ -2348,7 +2348,8 @@ export class DocumentMode {
       const copyPicture = this.host.copyPicture;
       // (known again by the size of the PNG actually made, which is smaller past 16 megapixels and rounded)
       let made: { w: number; h: number } | null = null;
-      void (hasFx(lone.fx) ? fxSrcAsync(lone) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => { this.clipPicture = made ?? px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
+      // (strict: never the picture without them, which would hold what a shape cut or removed background hides)
+      void (hasFx(lone.fx) ? fxSrcAsync(lone, true) : Promise.resolve(fresh ?? lone.src)).then((src) => copyPicture(src ?? lone.src, lone.crop, turn, { w: lone.w, h: lone.h }, (got) => { made = got; })).then((m) => { this.clipPicture = made ?? px; this.host.flash(m); }, (err) => this.host.flash('Could not copy the picture: ' + String(err)));
     }
     if (cut) ed.replaceSelection([], undefined, 'cut');
   }

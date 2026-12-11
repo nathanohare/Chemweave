@@ -6,7 +6,7 @@
 import { preferredStyle, setPreferredStyle } from '../document/cite-styles';
 import { duplicateFinder, type Reference } from '../document/references';
 import {
-  applyRefList, collectionAndInside, collectionsOf, newId, parseTags, tagsOf, type LibraryData, type LibReference,
+  applyRefList, restoreRefs, collectionAndInside, collectionsOf, newId, parseTags, tagsOf, type LibraryData, type LibReference,
 } from '../library/library';
 import { pdfFileName, type Library } from '../library/library-store';
 import { applyZotero, fetchZotero, zoteroLibrary, type WebGet, type ZoteroLink, type ZoteroSync } from '../library/online';
@@ -83,6 +83,12 @@ export function libraryHolder(lib: Library, host: LibraryRefsHost): RefHolder {
     note: () => 'References you add, kept between sessions and shared by every file. Copy them into a document or presentation to cite them there.',
     refs: () => now().references,
     setRefs: (_label, refs) => lib.change((l) => applyRefList(l, refs)),
+    // the library has no Undo of its own: the References window's Undo Delete puts them back whole
+    keepForUndo: (ids) => {
+      const want = new Set(ids);
+      const gone = now().references.flatMap((ref, at) => (want.has(ref.id) ? [{ ref, at }] : []));
+      return () => lib.change((l) => restoreRefs(l, gone));
+    },
     citeStyle: () => preferredStyle().style,
     citeOptions: () => preferredStyle().options,
     setStyle: (style, options) => { setPreferredStyle(style, options); host.styleChanged(); },

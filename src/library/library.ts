@@ -364,6 +364,22 @@ export function applyRefList(lib: LibraryData, refs: Reference[], now = Date.now
   return { ...lib, references: next, deleted };
 }
 
+/**
+ * The library with references deleted from it put back whole (tags, collections, PDF and all), each
+ * where it was in the list. Their deleted marks are taken away and they count as changed now, so a
+ * copy saved elsewhere while they were gone doesn't delete them again. One still there is left as it is.
+ */
+export function restoreRefs(lib: LibraryData, gone: { ref: LibReference; at: number }[], now = Date.now()): LibraryData {
+  const have = new Set(lib.references.map((r) => r.id));
+  const back = gone.filter((g) => !have.has(g.ref.id)).sort((a, b) => a.at - b.at);
+  if (!back.length) return lib;
+  const references = [...lib.references];
+  for (const g of back) references.splice(Math.min(g.at, references.length), 0, { ...g.ref, modified: Math.max(now, g.ref.modified) });
+  const deleted = { ...lib.deleted };
+  for (const g of back) delete deleted[g.ref.id];
+  return { ...lib, references, deleted };
+}
+
 // ---------------------------------------------------------------- compounds
 
 /** Text to find a compound by: its number, names, formula, CAS number, tags and notes. */

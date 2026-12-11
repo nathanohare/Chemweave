@@ -240,3 +240,31 @@ describe('References window buttons', () => {
     expect(rule![1]).toMatch(/cursor:\s*default/);
   });
 });
+
+describe('#521/#955: Fill in from Crossref does not mix two articles', () => {
+  const fillIn = async (start: Reference, got: Reference) => {
+    document.body.replaceChildren();
+    const out = editReference(start, 'Edit Reference', citeFormat('acs'), async () => got);
+    const d = document.querySelector<HTMLDialogElement>('dialog.ref-edit')!;
+    const doi = [...d.querySelectorAll<HTMLInputElement>('input')].find((i) => i.value === start.doi)!;
+    doi.value = got.doi;
+    [...d.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === 'Fill in from Crossref')!.click();
+    await tick(5);
+    d.querySelector('form')!.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    return (await out)!;
+  };
+  it('clears the volume, issue and pages the new DOI\'s record leaves empty', async () => {
+    const old = ref('a', 'Old article', { doi: '10.1000/old1', volume: '12', issue: '3', pages: '100–105' });
+    const fresh = ref('x', 'New article', { doi: '10.1000/new2', journal: 'J. Next', volume: '', issue: '', pages: '' });
+    const r = await fillIn(old, fresh);
+    expect(r.title).toBe('New article');
+    expect(r.volume ?? '').toBe('');
+    expect(r.issue ?? '').toBe('');
+    expect(r.pages ?? '').toBe('');
+  });
+  it('keeps what was typed when the same DOI is looked up again', async () => {
+    const own = ref('a', 'Same article', { doi: '10.1000/same', pages: '7–9' });
+    const r = await fillIn(own, ref('x', 'Same article', { doi: '10.1000/SAME', pages: '' }));
+    expect(r.pages).toBe('7–9');
+  });
+});

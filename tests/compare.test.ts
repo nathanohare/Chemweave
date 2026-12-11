@@ -101,4 +101,27 @@ describe('combine', () => {
     const ben: DocText = { ...doc(''), runs: [{ text: 'A ' }, { text: 'new ', rev: Y }, { text: 'idea' }], paras: [{}] };
     expect(rt.plainText(combineDocuments(ann, ben, opts).doc.runs)).toBe('A new idea');
   });
+
+  // #872: an object holding only a reviewer's tracked deletions matched the original's and was kept as the original's
+  it('keeps a reviewer\'s tracked deletions inside a table, a note and a text box, and counts them', () => {
+    const BD = 'del|Ben|2026-10-21T10:00:00Z';
+    const make = (cell: TextRun[], note: TextRun[], box: TextRun[]): DocText => ({
+      ...doc(''), runs: [{ text: 'See' }, { text: OBJECT_CHAR, obj: 1 }, { text: OBJECT_CHAR, obj: 2 }, { text: OBJECT_CHAR, obj: 3 }], paras: [{}],
+      objects: {
+        1: { kind: 'table', table: { cols: [50], rows: [[{ runs: cell }]], head: 0, lines: 'acs' } },
+        2: { kind: 'note', runs: note },
+        3: { kind: 'textbox', runs: box, w: 100, float: { x: 0, y: 0, wrap: 'square' } } as never,
+      },
+    });
+    const ann = make([{ text: 'dry THF' }], [{ text: 'at 0 °C' }], [{ text: 'crude' }]);
+    const ben = make([{ text: 'dry ', rev: BD }, { text: 'THF' }], [{ text: 'at ' }, { text: '0 °C', rev: BD }], [{ text: 'crude', rev: BD }]);
+    const { doc: d, changes } = combineDocuments(ann, ben, opts);
+    const o = d.objects as Record<number, { table?: { rows: { runs: TextRun[] }[][] }; runs?: TextRun[] }>;
+    const objs = Object.values(o);
+    const tableRuns = objs.find((x) => x.table)!.table!.rows[0][0].runs;
+    expect(changesIn(tableRuns).map((c) => `${c.author}:${c.kind}:${c.text}`)).toEqual(['Ben:del:dry ']);
+    const texts = objs.filter((x) => x.runs).flatMap((x) => changesIn(x.runs!).map((c) => `${c.author}:${c.kind}:${c.text}`)).sort();
+    expect(texts).toEqual(['Ben:del:0 °C', 'Ben:del:crude']);
+    expect(changes).toBe(3);
+  });
 });
