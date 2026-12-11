@@ -543,11 +543,11 @@ export function freeSpot(w: number, h: number, area: Box, taken: Box[], gap = 8,
 export function workArea(work: Box, leftPanes: readonly Box[], rightPanes: readonly Box[], least: { w: number; h: number } = { w: 0, h: 0 }): Box {
   let { left, top, right, bottom } = work;
   const width = right - left, height = bottom - top;
-  // (a pane that would leave the canvas less than this share of the area, or less than `least`, the room a
-  // toolbox needs, as the slide list along the top of a short window, is covered instead: a toolbox pushed past
-  // it would run off the window or over the status bar)
+  // (a pane that would leave the canvas less than `least`, the room the toolbox being placed needs, as the slide
+  // list along the top of a short window, is covered instead: a toolbox pushed past it would run off the window or
+  // over the status bar. With no toolbox to measure, a pane is covered when it would leave less than this share)
   const ROOM = 0.4;
-  const roomH = Math.max(ROOM * height, least.h), roomW = Math.max(ROOM * width, least.w);
+  const roomH = least.h > 0 ? least.h : ROOM * height, roomW = least.w > 0 ? least.w : ROOM * width;
   for (const p of leftPanes) {
     const pw = p.right - p.left, ph = p.bottom - p.top;
     if (pw <= 0 || ph <= 0) continue;
@@ -666,7 +666,7 @@ export class Toolboxes {
 
   /** Put a floating toolbox at the top right of the drawing (where the side panel starts). */
   private toCorner(f: HTMLElement): void {
-    const w = this.workRect();
+    const w = this.workRect(f);
     const id = [...this.frames].find(([, g]) => g === f)?.[0];
     const left = id ? this.hooks.get().places[id]?.corner === 'left' : false;
     f.style.left = `${left ? Math.round(w.left + 6) : Math.max(w.left, Math.round(w.right - f.offsetWidth - 6))}px`;
@@ -691,7 +691,7 @@ export class Toolboxes {
     if (!f?.isConnected) return;
     const r = f.getBoundingClientRect();
     const taken = [...this.frames.entries()].filter(([k, g]) => k !== id && g.isConnected && g.classList.contains('floating')).map(([, g]) => g.getBoundingClientRect());
-    const { x, y } = freeSpot(r.width, r.height, this.workRect(), taken);
+    const { x, y } = freeSpot(r.width, r.height, this.workRect(f), taken);
     this.place(id, { x, y });
   }
 
@@ -952,8 +952,12 @@ export class Toolboxes {
     window.addEventListener('pointercancel', up);
   }
 
-  /** The open canvas area inside `work`, clear of visible side panes (a corner-anchored toolbox stays clear of them). */
-  private workRect(): DOMRect {
+  /**
+   * The open canvas area inside `work`, clear of visible side panes (a corner-anchored toolbox stays clear of them).
+   * `f`: the toolbox being placed; a pane is covered rather than avoided when the room beside or below it is too
+   * small for that toolbox's title and a row of its tools.
+   */
+  private workRect(f?: HTMLElement): DOMRect {
     const w = this.hooks.work().getBoundingClientRect();
     const boxes = (ids: readonly string[]): Box[] => ids.flatMap((id) => {
       const el = document.getElementById(id);
@@ -962,14 +966,16 @@ export class Toolboxes {
     const left = boxes(['slide-list', 'slide-outline', 'design-lib']);
     const right = boxes(['chart-pane', 'master-panel']);
     if (!left.length && !right.length) return w;
-    // (height for the floating toolboxes' headers, to drag them by, and a row of their tools; widths are left
-    // to the share alone, so one wide panel doesn't make another cover a pane it fits beside)
-    let h = 0;
-    for (const f of this.frames.values()) {
-      if (!f.classList.contains('floating') || !f.offsetWidth) continue;
-      h = Math.max(h, (f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0) + 48);
+    // (the toolbox's own header, to drag it by, and a row of its tools at their size now, Touch Mode and
+    // Toolbox Button Size included; its own width, so it goes beside a pane it fits beside)
+    const least = { w: 0, h: 0 };
+    if (f?.offsetWidth) {
+      const head = f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0;
+      const row = f.querySelector<HTMLElement>(':scope > .tb-body button')?.offsetHeight || 40;
+      least.h = head + row + 8;
+      least.w = f.offsetWidth + 12;
     }
-    const a = workArea(w, left, right, { w: 0, h });
+    const a = workArea(w, left, right, least);
     return new DOMRect(a.left, a.top, a.right - a.left, a.bottom - a.top);
   }
 

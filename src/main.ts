@@ -20124,9 +20124,12 @@ function scrollMainTools(): void {
   const dock = box.parentElement!;
   const across = dock.classList.contains('dock-h');
   const floating = box.classList.contains('floating');
-  // floating, the box ends above the window's foot (it scrolls from there)
-  if (floating) box.style.maxHeight = `${Math.max(120, Math.round(innerHeight - Math.max(0, box.getBoundingClientRect().top) - 8))}px`;
-  else box.style.removeProperty('max-height');
+  // floating, the box ends above the status bar (it scrolls from there): the toolboxes' own rule sets that
+  // height, so the two never undo each other as the window is drawn or resized
+  if (floating) {
+    if (toolboxesBuilt) toolboxes.keepOnScreen();
+    if (!box.style.maxHeight) box.style.maxHeight = `${Math.max(120, Math.round(innerHeight - Math.max(0, box.getBoundingClientRect().top) - 8))}px`;
+  } else box.style.removeProperty('max-height');
   let scrolls = false;
   if (!box.classList.contains('collapsed') && !across) {
     const own = box.offsetHeight - body.clientHeight + body.scrollHeight;
