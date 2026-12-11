@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import * as aromatic from '../src/chem/aromatic';
 import * as labels from '../src/chem/labels';
+import * as molfile from '../src/chem/molfile';
 import { rNumberDigits } from '../src/chem/r-numbers';
 import { moleculeSignature } from '../src/chem/template-choices';
 import type { Template } from '../src/chem/templates';
@@ -68,5 +69,82 @@ describe('template choices tell rings of different sizes apart', () => {
     const doc = new Doc();
     const choice = { pl: { origin: { x: 0, y: 0 }, scale: 14.4, angle: 0, mirror: false }, existing: new Map<number, number>() };
     expect(moleculeSignature(doc, decalin, choice)).not.toBe(moleculeSignature(doc, bicyclopentyl, choice));
+  });
+});
+
+describe('Expand Label in place keeps the hydrogens the engine states on Al', () => {
+  // The molfile valence field (atom line columns 49-51, "vvv") gives an atom's valence with its
+  // hydrogens (BIOVIA, CTfile Formats); aluminium has no implicit-hydrogen rule there.
+  const atomLine = (x: number, sym: string, vvv: number) => `${x.toFixed(4).padStart(10)}${'0.0000'.padStart(10)}${'0.0000'.padStart(10)} ${sym.padEnd(3)} 0  0  0  0  0${String(vvv).padStart(3)}  0  0  0  0  0  0`;
+  const molblock = ['', '  test', '', '  2  1  0  0  0  0  0  0  0  0999 V2000', atomLine(0, 'Al', 2), atomLine(1.5, 'C', 0), '  1  2  1  0', 'M  END'].join('\n');
+  it('draws the H of an [AlH]C group bridging two atoms', async () => {
+    const { expandInPlace } = await import('../src/chem/expand');
+    const doc = new Doc();
+    let al = 0;
+    doc.edit('d', () => {
+      const a = doc.addAtom(0, 0, 13, { label: 'AlHMe', group: '[AlH]C' });
+      const l = doc.addAtom(-14, 8, 6), r = doc.addAtom(14, 8, 6);
+      doc.addBond(l.id, a.id); doc.addBond(a.id, r.id);
+      al = a.id;
+    });
+    doc.edit('e', () => { expandInPlace(doc, al, molblock); });
+    expect(doc.neighbors(al).filter((n) => n.z === 1).length).toBe(1);
+  });
+});
+
+describe('text boxes written to a molfile mark only a chain C=C "cis or trans"', () => {
+  // 2-Methylbut-2-ene, Me2C=CHCH3, has no E/Z isomers (two methyls on one end), and benzene's
+  // ring bonds have none (IUPAC Gold Book, "cis, trans"). But-2-ene has both (Clayden, Organic Chemistry, 2nd ed., ch. 17).
+  const c = (hCount: number): labels.MiniAtom => ({ z: 6, charge: 0, aromatic: false, dummy: false, hCount });
+  const stereoOf = (graph: labels.MiniGraph) => {
+    const doc = new Doc();
+    const mb = molfile.toMolfile(doc, [], '', { species: [{ graph, x: 0, y: 0 }] }).molblock;
+    return mb.split('\n').filter((l) => /^ {0,2}\d+ {0,2}\d+ {2}2 /.test(l)).map((l) => Number(l.slice(9, 12)));
+  };
+  it('writes no "either" for 2-methylbut-2-ene or benzene, and keeps it for but-2-ene', () => {
+    expect(stereoOf({ atoms: [c(0), c(3), c(3), c(1), c(3)], bonds: [{ a: 0, b: 1, order: 1 }, { a: 0, b: 2, order: 1 }, { a: 0, b: 3, order: 2 }, { a: 3, b: 4, order: 1 }] })).toEqual([0]);
+    expect(stereoOf({ atoms: Array.from({ length: 6 }, () => c(1)), bonds: Array.from({ length: 6 }, (_, i) => ({ a: i, b: (i + 1) % 6, order: i % 2 ? 1 : 2 })) })).toEqual([0, 0, 0]);
+    expect(stereoOf({ atoms: [c(3), c(1), c(1), c(3)], bonds: [{ a: 0, b: 1, order: 1 }, { a: 1, b: 2, order: 2 }, { a: 2, b: 3, order: 1 }] })).toEqual([3]);
+  });
+});
+
+describe('a label inside a group joins at the character its bond meets', () => {
+  // F–CH2CH2–Cl drawn with the middle as one label, the Cl bond meeting its second C (ChemDraw's
+  // BeginAttach, a character index): 1-chloro-2-fluoroethane, FCH2CH2Cl, not 1-chloro-1-fluoroethane.
+  it('puts F and Cl on different carbons of CH2CH2', async () => {
+    const { groupGraph } = await import('../src/chem/group-smiles');
+    const doc = new Doc();
+    const ids = new Set<number>();
+    let f = 0;
+    doc.edit('d', () => {
+      const fa = doc.addAtom(0, 0, 9), lab = doc.addAtom(14, 0, 6, { label: 'CH2CH2' }), cl = doc.addAtom(40, 0, 17);
+      doc.addBond(fa.id, lab.id);
+      doc.addBond(lab.id, cl.id, 1, 'solid', { beginAttach: 3 });
+      for (const a of [fa, lab, cl]) ids.add(a.id);
+      f = fa.id;
+    });
+    const g = groupGraph(doc, ids, f)!;
+    const zOf = (i: number) => g.atoms[i].z;
+    const carbonsOf = (z: number) => g.bonds.filter((b) => zOf(b.a) === z || zOf(b.b) === z).map((b) => (zOf(b.a) === z ? b.b : b.a));
+    expect(carbonsOf(9)).toHaveLength(1);
+    expect(carbonsOf(17)).toHaveLength(1);
+    expect(carbonsOf(9)[0]).not.toBe(carbonsOf(17)[0]);
+  });
+});
+
+describe('Expand Label leaves a two-bond label whose bonds meet different atoms', () => {
+  // As above, the Cl bond meets the second C of CH2CH2 (a group CC kept from the file): drawing
+  // both bonds on the first carbon would make 1-chloro-1-fluoroethane instead.
+  it('offers no in-place expansion that would put both bonds on its first carbon', async () => {
+    const { inPlaceSmiles } = await import('../src/chem/expand');
+    const doc = new Doc();
+    let lab = 0;
+    doc.edit('d', () => {
+      const fa = doc.addAtom(0, 0, 9), l = doc.addAtom(14, 0, 6, { label: 'CH2CH2', group: 'CC' }), cl = doc.addAtom(40, 0, 17);
+      doc.addBond(fa.id, l.id);
+      doc.addBond(l.id, cl.id, 1, 'solid', { beginAttach: 3 });
+      lab = l.id;
+    });
+    expect(inPlaceSmiles(doc, doc.atoms.get(lab)!)).toBeNull();
   });
 });

@@ -4,7 +4,7 @@
 import { outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
-import { atomLabelGraph, kekulize, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
 
@@ -17,6 +17,16 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   const index = new Map<number, number>();
   const orderOf = (b: Bond) => b.order === 4 || (b.order === 1.5 && !aromaticBondInRing(doc, b.id)) ? 1 : b.order;
   const order = [start, ...[...ids].filter((id) => id !== start)];
+  // Labels inside the group read from their text: a bond that meets another of a label's
+  // characters (ChemDraw's BeginAttach and EndAttach) joins that atom, as the molfile writer joins
+  // it (F–CH2CH2–Cl has F and Cl on different carbons); otherwise the label's first atom.
+  const labelAt = new Map<number, { base: number; label: string; ext: number; n: number }>();
+  const endOf = (id: number, b: Bond): number => {
+    const L = labelAt.get(id);
+    const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i) : null;
+    return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
+  };
   for (const id of order) {
     const a = doc.atoms.get(id);
     if (!a || a.attach) return null;
@@ -30,6 +40,12 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       const lg = atomLabelGraph(a, inner);
       if (!lg) return null;
       const base = g.atoms.length;
+      // (also one with its group kept from the file, where that group is the label read as written)
+      const w = labelGraph(a.label, inner);
+      const asWritten = !!w && w.atoms.length === lg.atoms.length && w.bonds.length === lg.bonds.length
+        && w.atoms.every((wa, k) => wa.z === lg.atoms[k].z && !!wa.dummy === !!lg.atoms[k].dummy)
+        && w.bonds.every((wb, k) => wb.a === lg.bonds[k].a && wb.b === lg.bonds[k].b && wb.order === lg.bonds[k].order);
+      if (asWritten && lg.atoms.length > 1) labelAt.set(id, { base, label: a.label, ext: inner, n: lg.atoms.length });
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));
       g.bonds.push(...lg.bonds.map((b) => ({ a: b.a + base, b: b.b + base, order: b.order })));
       // the label's own charge and mass number (kept apart from its text: NH3 with a +, a ¹³CH3)
@@ -60,7 +76,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   }
   for (const b of doc.bonds.values()) {
     if (!ids.has(b.a1) || !ids.has(b.a2) || outsideValence(b)) continue;
-    g.bonds.push({ a: index.get(b.a1)!, b: index.get(b.a2)!, order: orderOf(b) });
+    g.bonds.push({ a: endOf(b.a1, b), b: endOf(b.a2, b), order: orderOf(b) });
   }
   return g;
 }

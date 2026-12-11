@@ -442,6 +442,54 @@ export function haptoJoins(doc: Doc, ex: Pick<MolExport, 'map'>): [number, numbe
 /** Group 13 elements (B, Al, Ga, In, Tl), which the chemistry engine gives no fourth bond as a dative one. */
 const ATE = new Set([5, 13, 31, 49, 81]);
 
+/**
+ * Which double bonds of a label's or text box's atoms are written "cis or trans" (3): a chain
+ * C=C, C=N or N=N with something besides hydrogen on each end, not in a ring, not cumulated, and
+ * without two of the same end group on one end (CH=CMe2). `deg` counts each atom's bonds to the
+ * rest of the structure (none for a text box); the label's own bonds are added here.
+ */
+function eitherDoubles(g: MiniGraph, outer: readonly number[]): boolean[] {
+  const deg = [...outer];
+  const doubles = g.atoms.map(() => 0);
+  for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
+  // (a C=C, C=N or N=N with something besides hydrogen on each end; not cumulated, N=C=O or N3)
+  const ends = (k: number) => deg[k] >= 2 && (g.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && (g.atoms[k].z === 6 || g.atoms[k].z === 7);
+  // (a ring only where the group has one: fewer bonds than atoms is a tree)
+  const adjG = g.atoms.map(() => [] as number[]);
+  g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
+  // (a ring of fewer than eight atoms: a C=C in one has no cis or trans to give, but one in a larger
+  // ring has, as cyclooctene's and COD's: trans-cyclooctene is the smallest stable trans ring alkene)
+  const inRing = (gb: { a: number; b: number }) => {
+    if (g.bonds.length < g.atoms.length) return false;
+    const dist = new Map([[gb.a, 0]]), queue = [gb.a];
+    for (let q = 0; q < queue.length; q++) {
+      const x = queue[q];
+      if (dist.get(x)! >= 6) break;
+      for (const i of adjG[x]) {
+        const o = g.bonds[i];
+        if (o === gb) continue;
+        const y = o.a === x ? o.b : o.a;
+        if (dist.has(y)) continue;
+        if (y === gb.b) return true;
+        dist.set(y, dist.get(x)! + 1);
+        queue.push(y);
+      }
+    }
+    return false;
+  };
+  // (and not where one end holds two of the same end group, the CMe2 of CH=CMe2, two terminal
+  // atoms of one element with the same hydrogens: there is no cis or trans to it)
+  const twin = (k: number, other: number): boolean => {
+    const subs = adjG[k].map((i) => g.bonds[i]).filter((o) => o.a !== other && o.b !== other).map((o) => (o.a === k ? o.b : o.a));
+    if (subs.length !== 2) return false;
+    const [p, r] = subs.map((n) => g.atoms[n]);
+    // (R groups and other generic atoms aren't the same group unless both are the same name)
+    if ((p.dummy || r.dummy) && !(p.dummy && r.dummy && p.generic !== undefined && p.generic === r.generic)) return false;
+    return deg[subs[0]] === 1 && deg[subs[1]] === 1 && p.z === r.z && (p.hCount ?? 0) === (r.hCount ?? 0) && (p.charge ?? 0) === (r.charge ?? 0) && (p.iso ?? 0) === (r.iso ?? 0);
+  };
+  return g.bonds.map((gb) => gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb) && !twin(gb.a, gb.b) && !twin(gb.b, gb.a));
+}
+
 export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: MolfileOptions = {}): MolExport {
   // a ring's middle, where a metal is bonded (η⁵), is not an atom: it and its bonds are left out
   const ids = [...atomIds].filter((id) => doc.atoms.has(id) && !doc.atoms.get(id)!.multi);
@@ -682,8 +730,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       map.push(k === 0 ? owner : -1);
       if (owner < 0 || g.atoms.length > 1) inLabel.push(base + k);
     });
-    // (positions are made up, so double bonds are written as either cis or trans)
-    for (const b of kb) bonds.push({ a: base + b.a, b: base + b.b, order: b.order === 1.5 ? 4 : b.order, stereo: b.order === 2 ? 3 : 0 });
+    // (positions are made up, so a chain double bond is written as either cis or trans, by the rule
+    // the label path uses: not one in a ring, as a Kekulé benzene's, nor CH=CMe2's)
+    const either = eitherDoubles({ atoms: g.atoms, bonds: kb }, g.atoms.map(() => 0));
+    kb.forEach((b, i) => bonds.push({ a: base + b.a, b: base + b.b, order: b.order === 1.5 ? 4 : b.order, stereo: either[i] ? 3 : 0 }));
     for (const b of coord) bonds.push({ a: base + b.a, b: base + b.b, order: 9, stereo: 0 });
   };
   for (const id of ids) {
@@ -827,41 +877,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       const k = endOf(id, xb) - base;
       deg[k >= 0 && k < g.atoms.length ? k : 0]++;
     }
-    const doubles = g.atoms.map(() => 0);
-    for (const gb of g.bonds) { deg[gb.a]++; deg[gb.b]++; if (gb.order === 2) { doubles[gb.a]++; doubles[gb.b]++; } }
-    // (a C=C, C=N or N=N with something besides hydrogen on each end; not cumulated, N=C=O or N3)
-    const ends = (k: number) => deg[k] >= 2 && (g!.atoms[k].hCount ?? 0) <= 1 && doubles[k] === 1 && (g!.atoms[k].z === 6 || g!.atoms[k].z === 7);
-    // (a ring only where the group has one: fewer bonds than atoms is a tree)
-    const adjG = g.atoms.map(() => [] as number[]);
-    g.bonds.forEach((gb, i) => { adjG[gb.a].push(i); adjG[gb.b].push(i); });
-    const inRing = (gb: { a: number; b: number }) => {
-      if (g!.bonds.length < g!.atoms.length) return false;
-      const seen = new Set([gb.a]), todo = [gb.a];
-      while (todo.length) {
-        const x = todo.pop()!;
-        for (const i of adjG[x]) {
-          const o = g!.bonds[i];
-          if (o === gb) continue;
-          const y = o.a === x ? o.b : o.a;
-          if (!seen.has(y)) { if (y === gb.b) return true; seen.add(y); todo.push(y); }
-        }
-      }
-      return false;
-    };
-    // (and not where one end holds two of the same end group, the CMe2 of CH=CMe2, two terminal
-    // atoms of one element with the same hydrogens: there is no cis or trans to it)
-    const twin = (k: number, other: number): boolean => {
-      const subs = adjG[k].map((i) => g!.bonds[i]).filter((o) => o.a !== other && o.b !== other).map((o) => (o.a === k ? o.b : o.a));
-      if (subs.length !== 2) return false;
-      const [p, r] = subs.map((n) => g!.atoms[n]);
-      // (R groups and other generic atoms aren't the same group unless both are the same name)
-      if ((p.dummy || r.dummy) && !(p.dummy && r.dummy && p.generic !== undefined && p.generic === r.generic)) return false;
-      return deg[subs[0]] === 1 && deg[subs[1]] === 1 && p.z === r.z && (p.hCount ?? 0) === (r.hCount ?? 0) && (p.charge ?? 0) === (r.charge ?? 0) && (p.iso ?? 0) === (r.iso ?? 0);
-    };
-    for (const gb of g.bonds) {
-      const either = gb.order === 2 && ends(gb.a) && ends(gb.b) && !inRing(gb) && !twin(gb.a, gb.b) && !twin(gb.b, gb.a);
-      bonds.push({ a: base + gb.a, b: base + gb.b, order: gb.order === 1.5 ? 4 : gb.order, stereo: either ? 3 : 0 });
-    }
+    const either = eitherDoubles(g, deg);
+    g.bonds.forEach((gb, i) => bonds.push({ a: base + gb.a, b: base + gb.b, order: gb.order === 1.5 ? 4 : gb.order, stereo: either[i] ? 3 : 0 }));
   }
   // For a file, each multicentre point whose atoms are all written (a ring's middle for a hapto
   // bond, a variable attachment) is a "*" atom at its place, and its bonds multicentre bonds from it
