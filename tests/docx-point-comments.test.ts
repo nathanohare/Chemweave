@@ -153,11 +153,12 @@ describe('a Word comment on a point: outside review', () => {
     expect(doc.comments?.[0]).toBeDefined();
   });
 
-  it('in a file with no text at all: left out, and the warning does not say it was kept', async () => {
+  // (kept since the outside review of #844: on the first paragraph's break, as a comment on just that break, which saves back as it was)
+  it('in a file with no text at all: kept on the first paragraph break, and the warning does not say it was left out', async () => {
     const { doc, warnings } = await readDocx(wordFile(para(point(0)) + para('')));
-    expect(doc.comments?.[0]).toBeUndefined();
-    expect(warnings.join(' ')).not.toMatch(/kept on the text next to it/);
-    expect(warnings.join(' ')).toMatch(/empty paragraphs? .*left out/i);
+    expect(doc.comments?.[0]).toBeDefined();
+    expect(doc.runs.filter((r) => r.cmt).map((r) => r.text)).toEqual(['\n']);
+    expect(warnings.join(' ')).not.toMatch(/empty paragraphs? .*left out/i);
   });
 
   it('in an empty first paragraph before a table: kept on the table, not lost in its first cell', async () => {

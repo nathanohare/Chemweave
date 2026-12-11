@@ -30,6 +30,7 @@ import { TOC_INDENT, captionSwitch, tocEntries, tocMark, tofEntries } from '../d
 import { INDEX_INDENT, authorities, indexInstr, indexItems, parseTa, parseXe, taInstr, toaInstr, toaItems, xeInstr, type ListItem } from '../document/index-toa';
 import { bodyEmpty, bodyFromZones, hfFieldText, plainLook, withoutPageFields, zonesAsBody, zonesFor } from '../document/hf-bodies';
 import { defaultHeaderFooter, flatRuns, type HeaderFooter, type HfBody, type HfKey, type HfZones, type NumberPlace } from '../document/document';
+import { docCellAlign } from '../document/doc-layout';
 import { seqShowsOther, type FieldObj } from '../document/fields';
 
 const TWIP = 20;
@@ -78,6 +79,7 @@ interface ParaState {
   /** \\lsN and \\ilvlN: the list (by its override's number) and the level the paragraph is in. */
   ls?: number; ilvl?: number;
 }
+const clonePs = (p: ParaState): ParaState => (p.tabs ? { ...p, tabs: [...p.tabs] } : { ...p });
 
 /** Destinations whose text isn't the document's. */
 const SKIP = new Set(['info', 'xmlnstbl', 'sp', 'rsidtbl', 'generator', 'themedata', 'colorschememapping', 'latentstyles', 'datastore', 'mmathPr', 'pgdsctbl', 'filetbl', 'object', 'nonshppict', 'bkmkstart', 'bkmkend', 'annotation', 'atnid', 'atnauthor', 'pntext', 'pntxta', 'pntxtb', 'listtext', 'wgrffmtfilter', 'docvar', 'userprops', 'fchars', 'lchars', 'falt', 'panose', 'template', 'operator']);
@@ -285,6 +287,11 @@ class RtfReader {
   private st: CharState = { uc: 1, dest: 'text' };
   private stack: CharState[] = [];
   private ps: ParaState = {};
+  private psStack: ParaState[] = [];
+  /** Where in psStack the saved states in a table cell (intbl) are, lowest first: what a row's end clears. */
+  private intblAt: number[] = [];
+  /** How deep the stylesheet's group is (its entries are the groups just inside it). */
+  private sheetDepth = -1;
   private defaultFont = 0;
   private page: Partial<DocText['page']> = {};
   /** \deftab: the default tab stops apart (points), when not 0.5 in. */
@@ -365,10 +372,21 @@ class RtfReader {
     const s = this.src;
     while (this.i < s.length) {
       const c = s[this.i];
-      if (c === '{') { this.stack.push({ ...this.st }); this.i++; this.groupOpened(); }
+      if (c === '{') {
+        this.stack.push({ ...this.st });
+        if (this.ps.intbl) this.intblAt.push(this.psStack.length);
+        this.psStack.push(clonePs(this.ps));
+        this.i++;
+        this.groupOpened();
+      }
       else if (c === '}') {
         this.groupClosing();
         this.st = this.stack.pop() ?? this.st;
+        // (the root group's end keeps the last paragraph's settings, for a last paragraph the file ends without \par)
+        const inner = this.ps;
+        this.ps = this.psStack.pop() ?? this.ps;
+        if (!this.psStack.length) this.ps = inner;
+        if (this.intblAt.length && this.intblAt[this.intblAt.length - 1] >= this.psStack.length) this.intblAt.pop();
         this.i++;
         if (this.pendingText) { const t = this.pendingText; this.pendingText = ''; this.chars(t); }
       }
@@ -455,9 +473,13 @@ class RtfReader {
     if (d === 'bkmk' && parent !== 'bkmk') { const nm = this.bkmkName.trim(); if (nm && !this.marks.includes(nm)) this.marks.push(nm); }
     if (d === 'listtxt' && parent !== 'listtxt') this.pendingText = this.listText;
     if (d === 'colortbl') return;
-    if (d === 'stylesheet' && parent === 'stylesheet' && this.name) {
-      this.styles.set(this.styleNum, this.name.replace(/;\s*$/, '').trim());
-      if (this.curStyleAlign) this.styleAlign.set(this.styleNum, this.curStyleAlign);
+    // (a style's entry ends at its own group's end, not at a group inside it)
+    if (d === 'stylesheet' && parent === 'stylesheet' && this.stack.length === this.sheetDepth + 1) {
+      const name = this.name.replace(/;\s*$/, '').trim();
+      if (name) {
+        this.styles.set(this.styleNum, name);
+        if (this.curStyleAlign) this.styleAlign.set(this.styleNum, this.curStyleAlign);
+      }
       this.name = ''; this.curStyleAlign = undefined; this.styleNum = 0;
     }
     if (d === 'pict' && parent !== 'pict') this.endPicture();
@@ -481,7 +503,8 @@ class RtfReader {
   }
 
   private endFont(): void {
-    this.fonts.set(this.fontNum, this.name.replace(/;\s*$/, '').trim());
+    const name = this.name.replace(/;\s*$/, '').trim();
+    if (name) this.fonts.set(this.fontNum, name);
     this.name = '';
   }
 
@@ -550,6 +573,8 @@ class RtfReader {
     const look = this.look();
     if (this.note && !this.hfCell()) { this.flushHfTable(); this.note.runs.push({ ...look, text: t }); return; }
     if (this.ps.intbl) { this.cell.runs.push({ ...look, text: t }); return; }
+    // (spaces between a row's cells, each in a group of its own, are not a paragraph before the table)
+    if (this.row.length && !t.trim()) return;
     this.flushTable();
     this.b.text(t, look);
   }
@@ -633,6 +658,15 @@ class RtfReader {
     this.soft = soft;
   }
 
+  private setOuterList(kind: 'bullet' | 'number', keepExisting = false): void {
+    // {\*\pn ...} marks the enclosing text paragraph's list kind, which survives its group closing
+    for (let k = this.stack.length - 1; k >= 0; k--) {
+      if (this.stack[k].dest === 'skip') continue;
+      if (this.stack[k].dest === 'text' && (!keepExisting || !this.psStack[k].list)) this.psStack[k].list = kind;
+      return;
+    }
+  }
+
   private word(w: string, n: number | null): void {
     const st = this.st;
     const on = n !== 0;
@@ -640,15 +674,25 @@ class RtfReader {
     if (st.dest === 'skip') {
       if (w === 'bin') this.skipBin(n);
       else if (w === 'u') this.skipFallback(st.uc);
-      else if (w === 'pnlvlblt') this.ps.list = 'bullet';
-      else if (w === 'pnlvlbody' || w === 'pndec') this.ps.list ??= 'number';
+      else if (w === 'pnlvlblt') this.setOuterList('bullet');
+      else if (w === 'pnlvlbody' || w === 'pndec') this.setOuterList('number', true);
       return;
     }
     if (st.dest === 'bkmk') return;
     // a style's own alignment in the stylesheet, kept for the paragraphs that name it
     // Normal's font and size (style 0, the one a paragraph with no \\sN has), which a plain header's text is shown in
-    if (st.dest === 'stylesheet' && this.styleNum === 0 && (w === 'f' || w === 'fs')) { if (w === 'f') this.normalFont = n ?? 0; else if (n !== null && n > 0) this.normalSize = n / 2; return; }
-    if (st.dest === 'stylesheet' && (w === 'ql' || w === 'qc' || w === 'qr' || w === 'qj')) { this.curStyleAlign = ({ ql: 'left', qc: 'center', qr: 'right', qj: 'justify' } as const)[w]; return; }
+    if (st.dest === 'stylesheet') {
+      if (w === 's') this.styleNum = n ?? 0;
+      else if (this.styleNum === 0 && w === 'f') this.normalFont = n ?? 0;
+      else if (this.styleNum === 0 && w === 'fs' && n !== null && n > 0) this.normalSize = n / 2;
+      else if (w === 'ql' || w === 'qc' || w === 'qr' || w === 'qj') this.curStyleAlign = ({ ql: 'left', qc: 'center', qr: 'right', qj: 'justify' } as const)[w];
+      else if (w === 'uc') st.uc = n ?? 1;
+      else if (w === 'u') { const code = (n ?? 0) < 0 ? (n ?? 0) + 65536 : n ?? 0; this.chars(String.fromCharCode(code)); this.skipFallback(st.uc); }
+      else if (w === 'bin') this.skipBin(n);
+      else if (SKIP.has(w)) st.dest = 'skip';
+      else if (SYMBOLS[w] !== undefined) this.chars(SYMBOLS[w]);
+      return;
+    }
     if (st.dest === 'listtbl') { this.listWord(w, n); return; }
     if (st.dest === 'shpbody') { this.shapeWord(w, n); return; }
     // a shape property (RTF 1.9.1, Drawing Object Properties: {\sp{\sn name}{\sv value}}): only a picture's cropping is read
@@ -669,7 +713,7 @@ class RtfReader {
       case 'ilvl': if (st.dest === 'text') this.ps.ilvl = n ?? 0; return;
       case 'fonttbl': st.dest = 'fonttbl'; return;
       case 'colortbl': st.dest = 'colortbl'; return;
-      case 'stylesheet': st.dest = 'stylesheet'; return;
+      case 'stylesheet': st.dest = 'stylesheet'; this.sheetDepth = this.stack.length; return;
       case 'pict': st.dest = 'pict'; this.pict = { hex: '', bins: [] }; return;
       case 'field': this.field = { inst: '', depth: this.stack.length, outer: this.field }; return;
       case 'fldinst': st.dest = 'fldinst'; return;
@@ -707,7 +751,7 @@ class RtfReader {
         if (this.note || this.ps.intbl || this.sec.hfs.has(key)) { st.dest = 'skip'; return; }
         // (a table of the body's before it ends there: a table in the header is the header's)
         this.flushTable();
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft, paras: [], hf: key, marks: this.marks });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [], hf: key, marks: this.marks });
         this.ps = {};
         this.soft = false;
         this.marks = [];
@@ -747,7 +791,7 @@ class RtfReader {
       case 'tb': this.ps.tabKind = undefined; this.ps.tabLeader = undefined; return;
       case 'footnote': {
         // the note's text, kept apart; its mark (\chftn) is already in the text
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft, paras: [] });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, paras: [] });
         st.dest = 'text';
         return;
       }
@@ -757,12 +801,12 @@ class RtfReader {
       case 'ansicpg': this.cp = n ?? 1252; return;
       case 'fcharset': if (st.dest === 'fonttbl' && n !== null && CHARSET_CP[n]) this.fontCp.set(this.fontNum, CHARSET_CP[n]); return;
       case 'f':
-        if (st.dest === 'fonttbl') { if (this.name) this.endFont(); this.fontNum = n ?? 0; } else st.font = n ?? 0;
+        if (st.dest === 'fonttbl') { if (this.name.trim()) this.endFont(); else this.name = ''; this.fontNum = n ?? 0; } else st.font = n ?? 0;
         return;
       case 'red': if (st.dest === 'colortbl') (this.rgb ??= [0, 0, 0])[0] = n ?? 0; return;
       case 'green': if (st.dest === 'colortbl') (this.rgb ??= [0, 0, 0])[1] = n ?? 0; return;
       case 'blue': if (st.dest === 'colortbl') (this.rgb ??= [0, 0, 0])[2] = n ?? 0; return;
-      case 's': if (st.dest === 'stylesheet') this.styleNum = n ?? 0; else this.ps.style = n ?? 0; return;
+      case 's': this.ps.style = n ?? 0; return;
       case 'outlinelevel': this.ps.outline = n ?? 0; return;
       case 'b': st.bold = on || undefined; return;
       case 'i': st.italic = on || undefined; return;
@@ -1034,7 +1078,7 @@ class RtfReader {
       case 'shprslt': this.st.dest = sh.hadText ? 'skip' : 'text'; return;
       case 'shptxt':
         sh.hadText = true;
-        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: { ...this.ps }, soft: this.soft, box: true, paras: [] });
+        this.notes.push({ runs: [], depth: this.stack.length, end: false, ps: clonePs(this.ps), soft: this.soft, box: true, paras: [] });
         // (the box's own paragraphs: nothing carried in from the one the shape is in)
         this.ps = {};
         this.soft = false;
@@ -1304,7 +1348,11 @@ class RtfReader {
     this.rows.push(this.row);
     this.rowMerges.push(this.cellMerge);
     this.row = [];
+    // (the row is over in the groups round this one too: a \\row in a group of its own, {\\row}, ends it there)
     this.ps.intbl = undefined;
+    // (only those saved in a cell: each row's end costs no more however deep the groups are)
+    for (const k of this.intblAt) { const p = this.psStack[k]; if (p) p.intbl = undefined; }
+    this.intblAt.length = 0;
   }
 
   /** In a header's or footer's table cell (\\intbl in \\header...): its text is the cell's. */
@@ -1683,28 +1731,38 @@ class RtfWriter {
   listTable(): string {
     if (!this.lists.length) return '';
     const hex2 = (v: number) => v.toString(16).padStart(2, '0');
+    // (a level's text is at most 255 UTF-16 units, its length one byte: a longer one is cut, never through an emoji)
+    const MAX = 255;
+    const upTo = (s: string, n: number) => { const cut = s.slice(0, Math.max(0, n)); return /[\uD800-\uDBFF]$/.test(cut) && cut.length < s.length ? cut.slice(0, -1) : cut; };
     const level = (l: ListInst, i: number): string => {
       const seen = l.levels.get(i);
       const kind = seen?.kind ?? l.kind;
       let nfc = 23, text: string, nums = '';
       if (kind === 'bullet') {
-        text = `\\'01${rtfText(seen?.bullet ?? '•')}`;
+        const b = upTo(seen?.bullet ?? '•', MAX);
+        text = `\\'${hex2(b.length)}${rtfText(b)}`;
       } else {
         const d = schemeOf(l.scheme).levels[i];
         nfc = FORMAT_NFC[d.fmt];
         // the text of the level: its length, then its characters, each number's place one of \'00 to \'08;
         // \levelnumbers: where each of those places is in the text (counting the length as 0, so the first character is 1)
         let len = 0, body = '';
-        d.text.split('%').forEach((part, k) => {
+        const parts = d.text.split('%');
+        // (room kept for the number places still to come, so a long literal text never pushes them out)
+        const ahead: number[] = [];
+        for (let k = parts.length - 1, c = 0; k >= 0; k--) { ahead[k] = c; if (k > 0 && /^[1-9]/.test(parts[k])) c++; }
+        parts.forEach((part, k) => {
+          if (len >= MAX) return;
           let rest = part;
           if (k > 0 && /^[1-9]/.test(part)) {
             body += `\\'0${Number(part[0]) - 1}`;
             len++;
             nums += `\\'${hex2(len)}`;
             rest = part.slice(1);
-          } else if (k > 0) { body += '%'; len++; }
+          } else if (k > 0) { if (len + 1 + ahead[k] > MAX) return; body += '%'; len++; }
+          rest = upTo(rest, MAX - len - Math.min(ahead[k], MAX - len));
           body += rtfText(rest);
-          len += [...rest].length;
+          len += rest.length;
         });
         text = `\\'${hex2(len)}${body}`;
       }
@@ -2083,7 +2141,8 @@ class RtfWriter {
       for (let c = 0; c < tb.cols.length; c++) {
         const cell = row[c] ?? { runs: [{ text: '' }] };
         const paras = splitParagraphs(cell.runs);
-        const ps = fitParas(cell.paras, paras.length);
+        const ca = docCellAlign(tb, r, c);
+        const ps = fitParas(cell.paras, paras.length).map((p) => ({ ...p, align: p.align ?? ca }));
         const at = this.listing(ps);
         const was = this.inCell;
         this.inCell = true;
