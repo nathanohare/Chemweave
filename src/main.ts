@@ -10109,7 +10109,8 @@ async function labCalculator(): Promise<void> {
   const last = lastAnalysis;
   const picked = editor.sel.atoms;
   const rIdx = last && last.shown === doc.contentsKey
-    ? last.results.findIndex((x, i) => !x.error && !x.partial && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
+    // (and not a polymer, (C2H4)n, whose mw is its end groups' only)
+    ? last.results.findIndex((x, i) => !x.error && !x.partial && !x.polymer && x.mw > 0 && (!picked.size || [...picked].some((id) => last.frags[i].has(id))))
     : -1;
   const r = rIdx >= 0 && last ? last.results[rIdx] : undefined;
   const anchor = canvasRibbon.el.querySelector<HTMLElement>('button.cr-calc');
@@ -17244,7 +17245,7 @@ async function editLabCalc(id: string | null): Promise<void> {
   changeAnalysisPrefs((q) => placeCalc(q, got));
 }
 /** The structure last analysed, for previews of lab calculations and descriptors. */
-const analysisSample = () => lastAnalysis?.results.find((r) => !r.error && !r.partial && r.mw > 0) ?? null;
+const analysisSample = () => lastAnalysis?.results.find((r) => !r.error && !r.partial && !r.polymer && r.mw > 0) ?? null;
 /** Settings ▸ Analysis works on the same settings as the panel's Customize, so the two always agree. */
 const analysisHost: AnalysisSettingsHost = {
   prefs: analysisPrefs,
@@ -17747,7 +17748,8 @@ async function runAnalysis(force: boolean): Promise<void> {
     simple: boxRow(prefs.ribbon.simple),
   } : null);
   if (labCalcPane) {
-    const usable = first && !first.partial && first.mw > 0;
+    // (not a polymer, whose mw is its end groups' only)
+    const usable = first && !polymers[firstAt] && !first.partial && first.mw > 0;
     const pic = usable ? fragmentPicture(frags[firstAt], exports[firstAt]?.molblock) : undefined;
     labCalcPane.setStructure(usable ? { mw: first.mw, label: first.formula, ...(pic ? { picture: pic } : {}), ...(first.smiles ? { key: first.smiles } : {}) } : null);
   }
