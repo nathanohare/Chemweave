@@ -1111,7 +1111,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const ang = a.getAttribute('AngularSize');
     if (ang !== null && Number(ang) !== 0) {
       // CDXML angles run anticlockwise (y up); ours run with y down.
-      sweep = -Number(ang) * DEG;
+      // (just under a whole turn either way at most, the most a circle's arc through two points can be: a huge or
+      // endless angle in a damaged or hostile file is read as that)
+      sweep = -Math.max(-359.9, Math.min(359.9, Number(ang) || 0)) * DEG;
       const c = pts(a.getAttribute('Center3D'));
       if (c.length >= 2) {
         const a0 = Math.atan2(tail[1] - c[1], tail[0] - c[0]);

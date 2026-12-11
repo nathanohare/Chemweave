@@ -9473,6 +9473,9 @@ onImageReady(() => {
     renderer.repaintAll();
     editor.requestScene();
     slideList.refreshAll();
+    // (a document's figure laid out while its picture loaded was measured without it: laid out again)
+    // (kept for later when no document shows: it is laid out when one does, or before it is printed)
+    if (docActive() && figures.takeLoadingSeen()) docMode?.fontsChanged();
   }, 60);
 });
 
@@ -10334,6 +10337,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen, figures as shapes and text so they stay sharp
+    // (a figure laid out while its picture loaded, the picture there now: laid out again first, not at its placeholder size)
+    if (figures.takeLoadingSeen()) docMode?.fontsChanged();
     pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
@@ -10436,6 +10441,7 @@ async function printNow(): Promise<void> {
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen
+    if (figures.takeLoadingSeen()) docMode?.fontsChanged();
     const pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
     if (!pages.length) return;
     printPages({ pages: pages.map(pageSvgOf), w: pages[0].w, h: pages[0].h });

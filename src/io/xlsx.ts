@@ -909,6 +909,11 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
   let imageNo = 0, drawingNo = 0, tableNo = 0, chartNo = 0, notesNo = 0, pivotNo = 0, vmlNo = 0;
   // embedded objects kept from the file read (their parts are numbered across the workbook)
   const oleState: OleWriteState = { embedNo: 0, mediaNo: 0 };
+  // ChemDraw objects built for cells, by the structure's drawing (structurePrint: the same drawing in
+  // several cells or sheets, also one read back from a file once per cell, is built once, with any
+  // photos encoded into its EMF); each structure's print is worked out once
+  const chemdrawFor = new Map<string, { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null>();
+  const printOf = new Map<number, string>();
   const pivotCaches: string[] = [];
   let anyDynamic = false;
   // (whether any cell still points at a rich value: none, and the rich values' parts aren't written)
@@ -1198,25 +1203,37 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
         };
         // the structure as a ChemDraw object over the cell (Settings ▸ General ▸ Save structures in
         // Excel files as), unless one Excel had there is kept (changed in ChemDraw from Excel)
-        const asObject = cell?.structure && deps.chemdrawObjects && deps.chemdraw && cell.structure.contents.atoms.length && !s.ole?.some((o) => keptHere(o, false))
-          ? await (async () => { try { return await deps.chemdraw!(cell.structure!, book.drawingStyle); } catch { return null; } })() : null;
-        if (asObject && cell?.structure) {
-          const m = s.mergeAt(r, c);
-          const r2 = m?.r2 ?? r, c2 = m?.c2 ?? c;
-          const x = cols.start(c), y = rows.start(r);
-          const w = cols.start(c2 + 1) - x, h = rows.start(r2 + 1) - y;
-          // (none in a hidden or very small cell, as for a picture: its size would come out below zero)
-          if (w > 2 && h > 2) {
-            // the object at the structure's own shape, fitted in the cell (or merged block) and centred
-            const k = Math.min(1, (w - 2) / Math.max(1, asObject.w / 0.75), (h - 2) / Math.max(1, asObject.h / 0.75));
-            const ow = (asObject.w / 0.75) * k, oh = (asObject.h / 0.75) * k;
-            const ox = x + (w - ow) / 2, oy = y + (h - oh) / 2;
-            const f = cols.at(ox, c), fr = rows.at(oy, r), t = cols.at(ox + ow, c), tr = rows.at(oy + oh, r);
-            const prog = chemdrawProg();
-            made.push(structureOle(cellName(r, c), prog, chemdrawObject(asObject.cdx, prog, { emf: asObject.emf, w: asObject.w, h: asObject.h }, [[OLE_CELL_STREAM, new TextEncoder().encode(cellName(r, c))]]), { bytes: asObject.emf, ext: 'emf', type: 'image/x-emf' },
-              { col: f.i, colOff: f.off, row: fr.i, rowOff: fr.off }, { col: t.i, colOff: t.off, row: tr.i, rowOff: tr.off }, { w: ow * 0.75, h: oh * 0.75 }));
-            if (entry) entry.cdx = bytesHash(asObject.cdx);
+        const objBox = cell?.structure && deps.chemdrawObjects && deps.chemdraw && cell.structure.contents.atoms.length && !s.ole?.some((o) => keptHere(o, false))
+          ? (() => {
+            const m = s.mergeAt(r, c);
+            const r2 = m?.r2 ?? r, c2 = m?.c2 ?? c;
+            const x = cols.start(c), y = rows.start(r);
+            const w = cols.start(c2 + 1) - x, h = rows.start(r2 + 1) - y;
+            // (none in a hidden or very small cell, as for a picture: its size would come out below zero)
+            return w > 2 && h > 2 ? { x, y, w, h } : null;
+          })() : null;
+        let asObject: { cdx: Uint8Array; emf: Uint8Array; w: number; h: number } | null = null;
+        if (objBox && cell?.structure) {
+          let print = printOf.get(cell.structure.id);
+          if (print === undefined) printOf.set(cell.structure.id, print = structurePrint(cell.structure.contents));
+          const cached = chemdrawFor.get(print);
+          if (cached !== undefined) asObject = cached;
+          else {
+            try { asObject = (await deps.chemdraw!(cell.structure, book.drawingStyle)) ?? null; } catch { asObject = null; }
+            chemdrawFor.set(print, asObject);
           }
+        }
+        if (asObject && objBox) {
+          const { x, y, w, h } = objBox;
+          // the object at the structure's own shape, fitted in the cell (or merged block) and centered
+          const k = Math.min(1, (w - 2) / Math.max(1, asObject.w / 0.75), (h - 2) / Math.max(1, asObject.h / 0.75));
+          const ow = (asObject.w / 0.75) * k, oh = (asObject.h / 0.75) * k;
+          const ox = x + (w - ow) / 2, oy = y + (h - oh) / 2;
+          const f = cols.at(ox, c), fr = rows.at(oy, r), t = cols.at(ox + ow, c), tr = rows.at(oy + oh, r);
+          const prog = chemdrawProg();
+          made.push(structureOle(cellName(r, c), prog, chemdrawObject(asObject.cdx, prog, { emf: asObject.emf, w: asObject.w, h: asObject.h }, [[OLE_CELL_STREAM, new TextEncoder().encode(cellName(r, c))]]), { bytes: asObject.emf, ext: 'emf', type: 'image/x-emf' },
+            { col: f.i, colOff: f.off, row: fr.i, rowOff: fr.off }, { col: t.i, colOff: t.off, row: tr.i, rowOff: tr.off }, { w: ow * 0.75, h: oh * 0.75 }));
+          if (entry) entry.cdx = bytesHash(asObject.cdx);
         } else if (cell?.structure && !s.ole?.some((o) => keptHere(o, true))) {
           // the structure's picture, over the cell (or merged block); not under its own object kept
           // there, changed in ChemDraw from Excel (review F2-R05, F2b-R06)

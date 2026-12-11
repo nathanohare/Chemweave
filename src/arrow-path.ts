@@ -24,9 +24,10 @@ export function bezFrom(tail: Vec, head: Vec, pts: Vec[]): Vec[] {
 export function pathPoints(r: Path): Vec[] {
   const bz = bezPoints(r);
   if (bz) return bz;
-  if (!r.sweep) return [r.tail, add(r.tail, mul(sub(r.head, r.tail), 1 / 3)), add(r.tail, mul(sub(r.head, r.tail), 2 / 3)), r.head];
+  // (and one that is no number, from a damaged file, as straight too; no more than a whole turn's pieces below)
+  if (!r.sweep || !Number.isFinite(r.sweep)) return [r.tail, add(r.tail, mul(sub(r.head, r.tail), 1 / 3)), add(r.tail, mul(sub(r.head, r.tail), 2 / 3)), r.head];
   const { center, radius } = arcCenter(r.tail, r.head, r.sweep);
-  const m = Math.max(1, Math.ceil(Math.abs(r.sweep) / (90 * DEG) - 1e-9));
+  const m = Math.min(8, Math.max(1, Math.ceil(Math.abs(r.sweep) / (90 * DEG) - 1e-9)));
   const th = r.sweep / m, k = (4 / 3) * Math.tan(th / 4);
   const a0 = angleOf(sub(r.tail, center));
   const out: Vec[] = [r.tail];
