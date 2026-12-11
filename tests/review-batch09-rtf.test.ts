@@ -66,7 +66,8 @@ describe('RTF line breaks and sections (F128, F595)', () => {
     const src = String.raw`{\rtf1\ansi\pard End of part one\sect\sectd\pard Part two\par}`;
     const { doc: d } = readRtf(bytes(src));
     expect(rt.plainText(d.runs)).toBe('End of part one\nPart two');
-    expect(d.paras[1].pageBreak).toBe(true);
+    // (a section of its own, starting on a new page, batch #991)
+    expect(d.paras[1].section?.kind).toBe('nextPage');
   });
 
   it('starts no new page for a continuous section (\\sbknone)', () => {
@@ -74,6 +75,7 @@ describe('RTF line breaks and sections (F128, F595)', () => {
     const { doc: d } = readRtf(bytes(src));
     expect(rt.plainText(d.runs)).toBe('One\nTwo');
     expect(d.paras[1]?.pageBreak).toBeUndefined();
+    expect(d.paras[1]?.section?.kind).toBe('continuous');
   });
 });
 

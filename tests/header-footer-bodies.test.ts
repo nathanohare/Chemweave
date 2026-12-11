@@ -8,7 +8,7 @@ import { describe, it, expect } from 'vitest';
 import { unzipSync, strFromU8 } from 'fflate';
 import { newDocument, paraFromStyle, runStyleOf, type DocObject, type DocText, type HeaderFooter } from '../src/document/document';
 import { DocLayouter } from '../src/document/doc-layout';
-import { headerFooterText } from '../src/document/doc-paint';
+import { drawHeaderFooter, headerFooterText } from '../src/document/doc-paint';
 import { bodyFromZones, hfKeyFor, insertInZone, numbersFor, zonesFor } from '../src/document/hf-bodies';
 import { documentMeasure } from '../src/text/font-measure';
 import { writeDocx, readDocx, type DocxDeps } from '../src/io/docx';
@@ -146,5 +146,21 @@ describe('headers with pictures, tables and fields', () => {
     expect(rt.plainText(hb!.runs)).toContain('Group meeting');
     // and they are laid out
     expect(layouter().layout(doc).hfs.length).toBeGreaterThan(0);
+  });
+});
+
+describe('#872: plain header and footer text in a font whose name has a number', () => {
+  it('measures and draws it with the font name quoted (Source Serif 4 is no valid CSS font unquoted)', () => {
+    const d = pagesDoc(1, { header: ['Draft', '', ''], numbers: 'footer-right' });
+    const t: DocText = { ...d, styles: { ...d.styles, Normal: { ...d.styles.Normal, font: 'Source Serif 4' } } };
+    const parts = headerFooterText(t, '1');
+    expect(parts.length).toBe(2);
+    for (const p of parts) expect(p.font.startsWith('"Source Serif 4"')).toBe(true);
+    const fonts: string[] = [];
+    const ctx = { set font(f: string) { fonts.push(f); }, fillStyle: '', fillText() {} } as unknown as CanvasRenderingContext2D;
+    const lay = layouter().layout(t);
+    drawHeaderFooter(ctx, t, lay.pages[0]);
+    expect(fonts.length).toBe(2);
+    for (const f of fonts) expect(f).toContain('"Source Serif 4"');
   });
 });

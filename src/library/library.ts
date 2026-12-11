@@ -4,7 +4,7 @@
 // the same folder (OneDrive, a lab drive) can both change it: each save merges what is on disk
 // with what changed here, item by item, the newer change winning (see mergeLibraries).
 
-import { cleanRef, newRefId, type Reference } from '../document/references';
+import { cleanRef, findDuplicate, newRefId, type Reference } from '../document/references';
 import type { Contents } from '../model';
 
 /** A reference in the library: a file's reference plus what only the library keeps. */
@@ -365,6 +365,24 @@ export function applyRefList(lib: LibraryData, refs: Reference[], now = Date.now
   const deleted = { ...lib.deleted };
   for (const r of lib.references) if (!kept.has(r.id)) deleted[r.id] = now;
   return { ...lib, references: next, deleted };
+}
+
+/**
+ * The library with references deleted from it put back whole (tags, collections, PDF and all), each
+ * where it was in the list. Their deleted marks are taken away and they count as changed now, so a
+ * copy saved elsewhere while they were gone doesn't delete them again. One still there (by its id, or
+ * the same reference by DOI or title and year) is left as it is.
+ */
+export function restoreRefs(lib: LibraryData, gone: { ref: LibReference; at: number }[], now = Date.now()): LibraryData {
+  const have = new Set(lib.references.map((r) => r.id));
+  // (one put back meanwhile under another id, the same DOI or title pasted in again, is there already)
+  const back = gone.filter((g) => !have.has(g.ref.id) && !findDuplicate(lib.references, g.ref)).sort((a, b) => a.at - b.at);
+  if (!back.length) return lib;
+  const references = [...lib.references];
+  for (const g of back) references.splice(Math.min(g.at, references.length), 0, { ...g.ref, modified: Math.max(now, g.ref.modified) });
+  const deleted = { ...lib.deleted };
+  for (const g of back) delete deleted[g.ref.id];
+  return { ...lib, references, deleted };
 }
 
 // ---------------------------------------------------------------- compounds

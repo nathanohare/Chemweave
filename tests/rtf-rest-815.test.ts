@@ -355,12 +355,16 @@ describe('ODT: what it leaves out, said', () => {
     const { writeOdt, ODT_TABLES_NOTE, ODT_HF_NOTE } = await import('../src/io/odt');
     const d = newDocument();
     const n = runStyleOf(d.styles.Normal);
-    const t = doc({ runs: [objectRun(1, n)], paras: [paraFromStyle(d.styles.Normal, {})], objects: { 1: { kind: 'toc', levels: 3 } } });
+    // (the document's own header is saved, on the master page, batch #991; a later section's own is not)
+    const t = doc({ runs: [objectRun(1, n), { ...n, text: '\nPart two' }], paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', hf: { ...d.hf, header: ['', 'Part two', ''] } } })], objects: { 1: { kind: 'toc', levels: 3 } } });
     t.hf = { ...t.hf, header: ['', 'Example Lab', ''] };
     const warned: string[] = [];
     await writeOdt(t, { warn: (w) => warned.push(w) });
     expect(warned).toContain(ODT_TABLES_NOTE);
     expect(warned).toContain(ODT_HF_NOTE);
+    const own: string[] = [];
+    await writeOdt({ ...t, paras: [t.paras[0], { ...t.paras[1], section: undefined }] }, { warn: (w) => own.push(w) });
+    expect(own).not.toContain(ODT_HF_NOTE);
     // (a document with neither: not said)
     const plainDoc = doc();
     plainDoc.hf = { ...plainDoc.hf, header: ['', '', ''], footer: ['', '', ''] };
