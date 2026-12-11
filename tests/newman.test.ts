@@ -178,6 +178,25 @@ describe('a projection on the page', () => {
     expect(stale).toEqual([frame]);
   }, 60000);
 
+  it('is reported stale only by a change to its own structure, not again by an edit elsewhere (coordinators #932)', () => {
+    const { doc, frame, front } = placed();
+    doc.edit('Make N', () => doc.updateAtom(front, { z: 7 }));
+    let stale: number[] = [];
+    doc.edit('check', () => { stale = refitNewman(doc, new Map([['a' + front, null]])); });
+    expect(stale).toEqual([frame]);
+    // a bond drawn in another structure while the recalculation waits: not reported again, so the
+    // recalculation isn't folded into that unrelated step
+    let other = 0;
+    doc.edit('Draw', () => { other = doc.addBond(doc.addAtom(900, 900, 6).id, doc.addAtom(914, 900, 6).id, 1).id; });
+    doc.edit('check', () => { stale = refitNewman(doc, new Map([['b' + other, null]])); });
+    expect(stale).toEqual([]);
+    // a bond of its own structure changed: reported
+    const own = [...doc.bonds.values()].find((b) => b.a1 === front || b.a2 === front)!;
+    doc.edit('Order', () => doc.updateBond(own.id, { order: own.order }));
+    doc.edit('check', () => { stale = refitNewman(doc, new Map([['b' + own.id, { ...own }]])); });
+    expect(stale).toEqual([frame]);
+  }, 60000);
+
   it('lets go of a bond that is gone', () => {
     const { doc, frame, front, back } = placed();
     const bond = [...doc.bonds.values()].find((b) => (b.a1 === front && b.a2 === back) || (b.a1 === back && b.a2 === front))!;

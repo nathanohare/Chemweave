@@ -1062,10 +1062,17 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     for (const f of figs) readFragment(f);
   };
 
-  /** The text of a label ChemDraw made from a cell's text: a fragment of one labelled node. */
+  /**
+   * The text of a label ChemDraw made from a cell's text: a fragment of one labelled node that
+   * stands for a group (Pd(OAc)2, THF: NodeType Fragment, Nickname and the like). A lone atom of
+   * an element (no NodeType, or Element), such as the Na+ of a salt drawn in the cell, is a
+   * structure, kept as one (coordinators #932).
+   */
   const labelText = (frag: Element): Element | null => {
     const nodes = kids(frag).filter((k) => k.nodeName === 'n');
     if (nodes.length !== 1 || kids(frag).some((k) => k.nodeName === 'b')) return null;
+    const type = nodes[0].getAttribute('NodeType');
+    if (type === null || type === 'Element') return null;
     return kids(nodes[0]).find((k) => k.nodeName === 't') ?? null;
   };
 

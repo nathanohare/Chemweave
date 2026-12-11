@@ -92,6 +92,24 @@ describe('a salt in a table cell (#932, from #905)', () => {
     // the cell's room is the whole salt's
     expect(s.table!.rows[1][1].fig!.w).toBeGreaterThan(34);
   });
+
+  // sodium acetate-style salt: the Na+ is a lone atom of an element in the cell, not a reagent label
+  it('keeps the lone ion an atom through a CDXML save and reopen, not cell text', async () => {
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const { readCdxml } = await import('../src/io/cdxml');
+    const doc = new Doc();
+    const t = { ...emptyTable(2, 2, 10), align: ['center', 'center'] as ('center')[] };
+    const lay = layoutOf(t);
+    doc.edit('build', () => { doc.addShape({ kind: 'table', x1: 0, y1: 0, x2: lay.width, y2: lay.height, table: t }); });
+    const cell = { x: (lay.xs[1] + lay.xs[2]) / 2, y: (lay.ys[1] + lay.ys[2]) / 2 };
+    let o = 0;
+    change(doc, () => { const c = doc.addAtom(cell.x - 7, cell.y, 6).id; o = doc.addAtom(cell.x + 7, cell.y, 8, { charge: -1 }).id; doc.addBond(c, o, 1); });
+    change(doc, () => { const na = doc.addAtom(doc.atoms.get(o)!.x + 20, doc.atoms.get(o)!.y, 11).id; doc.updateAtom(na, { label: 'Na', charge: 1 }); });
+    const back = readCdxml(writeCdxml(doc)).doc;
+    expect([...back.atoms.values()].map((a) => a.z).sort((a, b) => a - b)).toEqual([6, 8, 11]);
+    const tb = [...back.shapes.values()].find((x) => x.kind === 'table')!;
+    expect(tb.table!.rows[1][1].runs.map((r) => r.text).join('')).toBe('');
+  });
 });
 
 describe('fusing a chiral 3-D template (#932, from #911)', () => {
@@ -158,6 +176,45 @@ describe('fusing a chiral 3-D template (#932, from #911)', () => {
       expect(n).toBeGreaterThan(0);
     }
   });
+
+  // The frame a ring is read in says whether it is the template's own handedness or the mirror
+  // image: the fusion's mirror choice rests on it. A chair turned off the textbook lattice, read as
+  // a shadow in page coordinates (y down), and the lattice chair, each checked against the picture.
+  it('knows the handedness of every frame a ring is read in, the shadow\'s too', async () => {
+    const { readRing, shadowFrame } = await import('../src/chem/fuse3d');
+    type V = [number, number, number];
+    const det = (u: V, v: V, w: V) => u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+    const d3 = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    // cyclohexane's chair: bonds 14.4 long, every ring angle 111°, the atoms 2.213 above and below
+    // the mean plane in turn (C–C–C 111°: Eliel, Wilen and Mander, Stereochemistry of Organic Compounds, 1994)
+    const doc = new Doc();
+    let ids: number[] = [];
+    doc.bulk(() => { ids = placeTemplate(doc, templateById('chair')!, freePlacement({ x: 100, y: 100 }, 14.4)); });
+    const r = 13.7029, h = 2.213;
+    const chair: V[] = [0, 1, 2, 3, 4, 5].map((k) => [r * Math.cos((k * Math.PI) / 3), r * Math.sin((k * Math.PI) / 3), k % 2 ? -h : h]);
+    const turn = (p: V, ax: number, ay: number): V => {
+      const [x, y, z] = p;
+      const y1 = y * Math.cos(ax) - z * Math.sin(ax), z1 = y * Math.sin(ax) + z * Math.cos(ax);
+      return [x * Math.cos(ay) + z1 * Math.sin(ay), y1, -x * Math.sin(ay) + z1 * Math.cos(ay)];
+    };
+    let n = 0;
+    const drawn = ids.map((i) => { const a = doc.atoms.get(i)!; return [a.x, a.y, a.depth ?? 0] as V; });
+    for (const [ax, ay, read] of [[0, 0, readRing], [0.35, 0.2, shadowFrame], [-0.3, 0.45, shadowFrame], [1.1, 0.3, shadowFrame]] as const) {
+      const pts = (read === readRing ? drawn : chair.map((p) => turn(p, ax, ay))).map(([x, y]) => ({ x, y }));
+      const fr = read(pts)!;
+      expect(fr, `turn ${ax} ${ay}`).toBeTruthy();
+      // the picture as seen: right, up the page, towards the reader
+      const seen = fr.P.map((v, k): V => [pts[k].x, -pts[k].y, fr.depth(v)]);
+      for (const [i, j, k] of [[1, 2, 3], [2, 3, 4], [3, 4, 5]]) {
+        const own = Math.sign(det(d3(fr.P[i], fr.P[0]), d3(fr.P[j], fr.P[0]), d3(fr.P[k], fr.P[0])));
+        const pic = Math.sign(det(d3(seen[i], seen[0]), d3(seen[j], seen[0]), d3(seen[k], seen[0])));
+        if (!own || !pic) continue;
+        n += 1;
+        expect(own * ((fr as { hand?: number }).hand ?? 1), `turn ${ax} ${ay}, atoms ${i} ${j} ${k}`).toBe(pic);
+      }
+    }
+    expect(n).toBeGreaterThan(4);
+  });
 });
 
 describe('Clean Up Cycle on four species near a rectangle\'s corners (#932, from #911)', () => {
@@ -176,6 +233,19 @@ describe('Clean Up Cycle on four species near a rectangle\'s corners (#932, from
     const e = fitEllipse(pts)!;
     expect(e.rx).toBeCloseTo(300, 3);
     expect(e.ry).toBeCloseTo(40, 3);
+  });
+
+  // points near the corners of a wide, short rectangle that a tall ellipse (half-widths 100 and
+  // 260) passes through: its top and bottom would be far above and below every species
+  it('fits no curve taller or wider than twice the points\' own spread that way', async () => {
+    const { fitEllipse } = await import('../src/chem/cycle-path');
+    const ts = [0.15, 0.25, -0.15, -0.25, Math.PI + 0.15, Math.PI + 0.25, Math.PI - 0.15, Math.PI - 0.25];
+    const pts = ts.map((t) => ({ x: 100 * Math.cos(t), y: 260 * Math.sin(t) }));
+    const e = fitEllipse(pts)!;
+    const hy = (Math.max(...pts.map((p) => p.y)) - Math.min(...pts.map((p) => p.y))) / 2;
+    const hx = (Math.max(...pts.map((p) => p.x)) - Math.min(...pts.map((p) => p.x))) / 2;
+    expect(e.ry).toBeLessThanOrEqual(2 * hy);
+    expect(e.rx).toBeLessThanOrEqual(2 * hx);
   });
 
   it('gives no curve for points nearly in a line, rather than a huge circle', async () => {

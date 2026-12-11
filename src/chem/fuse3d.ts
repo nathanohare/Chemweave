@@ -76,6 +76,17 @@ export interface RingFrame {
   page: (v: V3) => Vec;
   /** How far a point (3-D, drawing units) lies towards the reader. */
   depth: (v: V3) => number;
+  /**
+   * The frame's handedness: +1 when its 3-D (page right, page up, towards the reader) is the
+   * template's own, −1 when it is the mirror image (a shadow read in page coordinates, y down).
+   */
+  hand: 1 | -1;
+}
+
+/** The handedness of the oblique projection's frame (page up, towards the reader). */
+function obliqueHand(mirror: boolean): 1 | -1 {
+  const { A } = vocab(mirror);
+  return dot3(cross3(A[0], A[1]), towardsReader(mirror)) < 0 ? -1 : 1;
 }
 
 /** The direction the oblique projection drops: towards the reader (y runs away from them). */
@@ -144,7 +155,7 @@ export function latticeRing(pts: Vec[]): RingFrame | null {
         for (let k = 0; k < n - 1; k++) P.push(add3(P[k], mul3(T[kinds[k][0]], kinds[k][1] * L)));
         if (dist3(add3(P[n - 1], mul3(T[kinds[n - 1][0]], kinds[n - 1][1] * L)), P[0]) > 0.2 * L) continue;
         const kr = towardsReader(mirror);
-        return { P, len: L, page: pageOf(mirror, Math.cos(th), Math.sin(th)), depth: (v) => dot3(v, kr) };
+        return { P, len: L, page: pageOf(mirror, Math.cos(th), Math.sin(th)), depth: (v) => dot3(v, kr), hand: obliqueHand(mirror) };
       }
     }
   }
@@ -187,9 +198,15 @@ export function readRing(pts: Vec[], flat: boolean[] = []): RingFrame | null {
   }
   const obl = obliqueRing(pts, flat);
   if (obl) return obl;
+  return shadowFrame(pts, flat);
+}
+
+/** A ring read as the shadow of a real ring, in page coordinates; or null. */
+export function shadowFrame(pts: Vec[], flat: boolean[] = []): RingFrame | null {
   const lift = shadowLift(pts, flat);
   if (!lift) return null;
-  return { P: pts.map((p, k): V3 => [p.x, p.y, lift.z[k]]), len: lift.len, page: (v) => ({ x: v[0], y: v[1] }), depth: (v) => v[2] };
+  // (x right, y down the page, z towards the reader: the mirror image of the template's frame)
+  return { P: pts.map((p, k): V3 => [p.x, p.y, lift.z[k]]), len: lift.len, page: (v) => ({ x: v[0], y: v[1] }), depth: (v) => v[2], hand: -1 };
 }
 
 /** Drawn flat: every bond the same length and every angle that of a regular polygon. */
@@ -247,7 +264,7 @@ function obliqueRing(pts: Vec[], flat: boolean[]): RingFrame | null {
       const P = Q.map((q, k): V3 => add3(q, mul3(kd, lift.z[k])));
       const cr = Math.cos(th), sr = Math.sin(th);
       const kr = towardsReader(mirror);
-      return { P, len: lift.len, page: pageOf(mirror, cr, sr), depth: (v) => dot3(v, kr) };
+      return { P, len: lift.len, page: pageOf(mirror, cr, sr), depth: (v) => dot3(v, kr), hand: obliqueHand(mirror) };
     }
   }
   return null;
@@ -671,9 +688,10 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
   const usable = (s: { atom?: number; full: boolean }) => !s.full && (s.atom === undefined || isStub(doc, s.atom));
   // (the mirror image only for a template that is its own mirror image: a chiral one's would be
   // the enantiomer under the template's name, an L-sugar for the D; coordinators #932, from #911)
-  // (the frame read depth-inverted, sgn −1, makes the unmirrored fit the mirror image by the depths
-  // stored: then the mirrored fit is the template's own molecule)
-  for (const mirror of templateChiral(t, T3) ? [sgn < 0] : [false, true]) {
+  // (a frame that is itself a mirror image, hand −1, as a shadow read in page coordinates is, or
+  // read depth-inverted, sgn −1, makes the unmirrored fit the mirror image by the depths stored:
+  // then the mirrored fit is the template's own molecule)
+  for (const mirror of templateChiral(t, T3) ? [sgn * fr.hand < 0] : [false, true]) {
     const src = T3.map(([x, y, z]): V3 => [x * k, y * k, (mirror ? -z : z) * k]);
     t.bonds.forEach(([i, j], m) => {
       if (!rb.has(m) || tAdj[i].length !== 2 || tAdj[j].length !== 2) return;

@@ -87,14 +87,17 @@ export function fitEllipse(pts: Vec[], w: number[] = []): Ellipse | null {
   // three points: a circle-like fit with the same half-widths isn't enough to fix four numbers
   const s = pts.length >= 4 ? solve(4) : null;
   // (an ellipse far bigger than the points' spread is the fit going wild on points nearly at a
-  // rectangle's corners: the circle is used then; a long one that stays within it is kept;
-  // coordinators #932, from #911)
+  // rectangle's corners: the circle is used then; a long one that stays within it is kept.
+  // Each half-width against the points' own half-span that way, so a tall ellipse over a wide,
+  // short set of points is refused too, not only one too big overall; coordinators #932, from #911)
+  const span = (k: 'x' | 'y') => (Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]))) / (2 * scale);
+  const hx = Math.max(span('x'), 0.05), hy = Math.max(span('y'), 0.05);
   const sane = (q: number[]) => {
     const [a, b, c, d] = q;
     const kk = 1 + c * c / (4 * a) + d * d / (4 * b);
     if (!(kk > 0)) return false;
     const rx = Math.sqrt(kk / a), ry = Math.sqrt(kk / b);
-    return Math.max(rx, ry) <= 3;
+    return Math.max(rx, ry) <= 3 && rx <= 2 * hx && ry <= 2 * hy;
   };
   let A: number, B: number, C: number, D: number;
   if (s && s[0] > 0 && s[1] > 0 && sane(s)) [A, B, C, D] = s;
