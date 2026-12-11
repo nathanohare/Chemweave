@@ -37,11 +37,12 @@ struct Walk<'a> {
     out: Vec<serde_json::Value>,
     /// False once something was left out (too many files or entries, folders below the depth limit, or a folder or entry that could not be read).
     complete: bool,
+    skip_devices: bool,
 }
 
 impl<'a> Walk<'a> {
     fn new(extensions: &'a [String], sub: bool) -> Self {
-        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), complete: true }
+        Walk { extensions, sub, max_files: MAX_FILES, max_seen: MAX_SEEN, max_depth: MAX_DEPTH, seen: 0, out: Vec::new(), complete: true, skip_devices: cfg!(windows) }
     }
 
     /// List one folder, then (with `sub`) those inside it. False means stop everything (a limit was reached).
@@ -64,7 +65,7 @@ impl<'a> Walk<'a> {
                 return false;
             }
             let name = e.file_name().to_string_lossy().into_owned();
-            if skipped(&name) {
+            if skipped(&name) || (self.skip_devices && crate::windows_device_path(&name)) {
                 continue;
             }
             // (a link to a folder is not followed, so a folder that holds itself can't loop)
@@ -363,11 +364,17 @@ pub fn si_remove_lock(path: String) -> Result<(), String> {
 /// read to know whether it changed or is too large.
 #[tauri::command]
 pub fn si_list_dir(path: String) -> Result<serde_json::Value, String> {
-    let dir = PathBuf::from(&path);
-    let entries = std::fs::read_dir(&dir).map_err(|e| format!("Could not read the folder {path}: {e}"))?;
+    si_list_dir_entries(Path::new(&path), cfg!(windows))
+}
+
+fn si_list_dir_entries(dir: &Path, skip_devices: bool) -> Result<serde_json::Value, String> {
+    let entries = std::fs::read_dir(dir).map_err(|e| format!("Could not read the folder {}: {e}", dir.display()))?;
     let mut out = Vec::new();
     for e in entries.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
+        if skip_devices && crate::windows_device_path(&name) {
+            continue;
+        }
         // (a link to a folder is a folder, said to be a link: the project's own copies don't follow it;
         // coordinators #808, from #585)
         let link = e.file_type().map(|t| t.is_symlink()).unwrap_or(false);
@@ -725,5 +732,29 @@ mod tests {
         si_remove_trash(s(&root.join("trash").join("t2"))).unwrap();
         assert!(outside.join("keep").join("data.txt").exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_windows_device_names_when_listing() {
+        let root = std::env::temp_dir().join(format!("ci-list-dev-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("NUL")).unwrap();
+        std::fs::write(root.join("a.txt"), "ok").unwrap();
+        std::fs::write(root.join("aux.txt"), "dev").unwrap();
+        std::fs::write(root.join("CON"), "dev").unwrap();
+        std::fs::write(root.join("NUL").join("b.txt"), "in-dev").unwrap();
+        let filtered = si_list_dir_entries(&root, true).unwrap();
+        let names: Vec<&str> = filtered.as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["a.txt"]);
+        let all = si_list_dir_entries(&root, false).unwrap();
+        assert_eq!(all.as_array().unwrap().len(), 4);
+        let exts = vec!["txt".to_string()];
+        let mut w = Walk::new(&exts, true);
+        w.skip_devices = true;
+        w.run(&root, 0);
+        let walked: Vec<String> = w.out.iter().map(|f| Path::new(f["path"].as_str().unwrap()).file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(walked, vec!["a.txt"]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

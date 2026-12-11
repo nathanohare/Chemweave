@@ -282,8 +282,15 @@ fn percent_decode(s: &str) -> Result<String, String> {
 /// The temporary file's name is its own for each save (saves run on several threads now, and two to
 /// one path must not write the same file).
 fn write_bytes(path: &str, bytes: &[u8]) -> Result<(), String> {
+    write_bytes_checked(path, bytes, cfg!(windows))
+}
+
+fn write_bytes_checked(path: &str, bytes: &[u8], refuse_devices: bool) -> Result<(), String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(1);
+    if refuse_devices && windows_device_path(path) {
+        return Err(format!("Could not save {path}: it is not an ordinary file (it may be a pipe or a device)."));
+    }
     let target = PathBuf::from(path);
     let tmp = temp_beside(&target, NEXT.fetch_add(1, Ordering::Relaxed));
     // (a rename a sync program or antivirus holds up for a moment is tried again)
@@ -754,6 +761,14 @@ mod tests {
         assert_eq!(percent_decode("C%3A%5CUsers%5Cn%C3%BC%5CTalk%201.pptx").unwrap(), "C:\\Users\\nü\\Talk 1.pptx");
         assert_eq!(percent_decode("plain.pptx").unwrap(), "plain.pptx");
         assert!(percent_decode("bad%zz").is_err());
+    }
+
+    #[test]
+    fn refuses_writing_to_windows_device_paths() {
+        for p in ["CON", r"C:\Users\jdoe\NUL.txt", r"\\.\pipe\x", r"C:\x\CLOCK$", "COM1:"] {
+            let e = super::write_bytes_checked(p, b"x", true).unwrap_err();
+            assert!(e.contains("not an ordinary file"), "{p}: {e}");
+        }
     }
 }
 

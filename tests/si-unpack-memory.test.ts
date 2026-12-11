@@ -60,7 +60,7 @@ describe('opening a project file in memory (web version)', () => {
     expect(entryPath('C:/x.txt')).toBeNull();
     expect(entryPath('a\\b.txt')).toBe('a/b.txt');
     expect(entryPath('folder/')).toBeNull();
-    expect(entryPath('./x')).toBeNull();
+    expect(entryPath('./x')).toBe('x'); // (stays in the folder: kept, as the desktop app keeps it)
   });
 
   it('refuses a file that is not a zip, or holds no project', () => {

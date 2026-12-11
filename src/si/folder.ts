@@ -146,6 +146,8 @@ export class MemoryFolder implements SiFolder {
   beforeChange: ((rel: string) => Promise<void>) | null = null;
   /** The hidden files the project file it was opened from held (not the app's own): saving keeps these, and no other hidden file (as the desktop app's KEPT_HIDDEN, si_file.rs). */
   keptHidden = new Set<string>();
+  /** Files given another name when a project file was unpacked ("sections/aux.cdxml → sections/_aux.cdxml"). */
+  renamed: string[] = [];
   constructor(readonly where = 'memory') {}
   private async ask(rel: string): Promise<void> { if (this.beforeChange && !unguarded(rel)) await this.beforeChange(rel); }
 
