@@ -95,7 +95,7 @@ import { isCurved } from './objects';
 import { captionPlaces, fragmentRuns, fragmentUnchanged } from './chem/fragments';
 import { engineDownText as engineDownTextOf, lookUpProblem, analysisDownText, showEngineDown } from './chem/engine-down';
 import { mapNotes } from './morph/atom-map-note';
-import { smilesMolfile, speciesMolfiles, toMolfile, type MolExport } from './chem/molfile';
+import { smilesMolfile, speciesMolfiles, toMolfile, haptoJoins, type MolExport } from './chem/molfile';
 import { smilesToCopy } from './chem/copy-smiles';
 import { nicknameFinder } from './chem/nickname-names';
 import { clipboardChemistryText, molfileOrSmiles } from './chem/text-molfile';
@@ -17142,17 +17142,21 @@ async function fragmentAt(p: { x: number; y: number }, q: { x: number; y: number
   ex.map.forEach((id, i) => { if (id >= 0) index.set(id, i); });
   const cuts = bonds.map((b) => [index.get(b.a1), index.get(b.a2)] as [number | undefined, number | undefined])
     .filter((c): c is [number, number] => c[0] !== undefined && c[1] !== undefined);
+  // (a line across only hapto bonds, to a ring's or allyl's middle, or a variable attachment's, which aren't broken here, draws nothing)
+  if (!cuts.length) { flash('Hapto bonds (to the middle of a ring or allyl) and variable attachments aren’t broken by Mass Fragmentation. Draw the line across bonds between atoms.', 6000); return; }
   const here = sameDrawing('The fragments');
   // (where the broken bonds' atoms are: the dashed line is drawn where they were)
   const cutPlaces = () => bonds.map((b) => [b.a1, b.a2].map((id) => { const a = doc.atoms.get(id); return a ? `${a.x},${a.y}` : ''; }).join(';')).join('|');
   const cutWas = cutPlaces();
-  const res = await chem.fragments(ex.molblock, cuts).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  // (a hapto complex stays whole: its rings with their metal)
+  const joins = haptoJoins(doc, ex);
+  const res = await chem.fragments(ex.molblock, cuts, joins).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
   if (here.left()) return;
   if ('error' in res) { flash(res.error, 8000); return; }
   // (the structure may have been edited while the engine worked: its atoms and bonds are the ones the pieces were worked out for)
   // (and still the same chemistry: an element or charge changed keeps the ids, so the molfile is compared too;
   // other atoms may have moved, but not a broken bond's, which the line was drawn across)
-  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
+  if ([...frag].some((id) => !doc.atoms.has(id)) || bonds.some((b) => !doc.bonds.has(b.id)) || !fragmentUnchanged(doc, first.a1, frag, ex.molblock) || JSON.stringify(haptoJoins(doc, ex)) !== JSON.stringify(joins) || cutPlaces() !== cutWas) { flash('The fragments were not drawn: the structure was changed while they were being found. Try again.', 6000); return; }
   const size = doc.style.captionSize;
   const font = doc.style.captionFont;
   const pieces = res.map((r) => {
@@ -17498,7 +17502,7 @@ async function weighed(atoms: Set<number>, groups?: RepeatGroup[]): Promise<{ r:
 }
 
 /** A structure's molfile for the chemistry engine, and the repeat groups left to count by arithmetic. */
-type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[] };
+type AnalysisExport = MolExport & { left: RepeatGroup[]; moved?: Map<number, [number, number]>; names: string[]; groups: RepeatGroup[]; joins: [number, number][] };
 
 /**
  * A structure as the Analysis panel and Attach Descriptors weigh it: its ion text boxes in, and
@@ -17510,14 +17514,16 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
   const species = { species: placeSpecies(doc, ions, editor.measure()) };
   const names = genericNames(f);
   const x = expandNumbered(doc, f, groups);
-  if (!x) return { ...toMolfile(doc, f, '', species), left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups };
+  // (with what holds each hapto complex together, from the drawing the molfile was written from, so
+  // a metal copied by a drawn-out unit is joined to its own rings: molfile.ts haptoJoins)
+  if (!x) { const e0 = toMolfile(doc, f, '', species); return { ...e0, left: groups.filter((g) => g.inner.some((id) => f.has(id))), names, groups, joins: haptoJoins(doc, e0) }; }
   const ex = toMolfile(x.doc, x.ids, '', species);
   // a crossing bond the drawing-out moved (a chain's far end, now from its last unit), by the
   // molfile's atom indices, so a bracket beside it is cut where the bond now is
   const at = new Map(ex.map.map((id, k) => [id, k]));
   const moved = new Map<number, [number, number]>();
   for (const [bond, [p, q]] of x.moved) { const i = at.get(p), j = at.get(q); if (i !== undefined && j !== undefined) moved.set(bond, [i, j]); }
-  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups };
+  return { ...ex, map: ex.map.map((id) => (x.copies.has(id) ? -1 : id)), left: x.left, moved, names, groups, joins: haptoJoins(x.doc, ex) };
 }
 
 /**
@@ -17529,7 +17535,8 @@ function analysisExport(f: Set<number>, ions: Caption[], groups: RepeatGroup[]):
 async function withUnits(ex: AnalysisExport, r: FragmentResult, stale: () => boolean = () => false): Promise<ReturnType<typeof withRepeats> | null> {
   if (ex.names.length) r = { ...r, partial: true };
   // (counted, and checked, as the command line counts: src/cli/ops.ts `structures`)
-  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts) => chem.fragments(mb, cuts), stale);
+  // (a hapto complex in a unit weighed whole, its rings with their metal, as Mass Fragmentation does)
+  return withLeftUnits(doc, ex.groups, ex, r, (mb, cuts, joins) => chem.fragments(mb, cuts, joins), stale);
 }
 
 /** A structure's checked systematic name for its descriptors (the namer starts if need be), or null when it has none. */

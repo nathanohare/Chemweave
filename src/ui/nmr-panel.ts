@@ -355,7 +355,7 @@ export function measuredOverlay(r: CheckEntry, nuc: CheckNucleus, sf: number): M
     ...res.rows.filter((m) => m.pattern && m.status !== 'off' && m.peak !== null).map((m) => ({ ppm: list.peaks[m.peak!].value, text: `${list.peaks[m.peak!].mult} vs ${pred[m.row]?.mult ?? '?'}`, sev: 'info' as const })),
   ];
   return nuc === '1H'
-    ? { spec: { sf, lines: measuredLines(list, sf), groups: [] }, links, marks }
+    ? { spec: { sf, lines: measuredLines(list, sf, undefined, list.peaks.some((p) => p.n !== undefined) ? res.matched : undefined), groups: [] }, links, marks }
     : { sticks: list.peaks.map((p) => ({ shift: p.value, n: p.n ?? 1 })), links, marks };
 }
 
