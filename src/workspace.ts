@@ -31,7 +31,7 @@ import { isXls, isOds, excelLimitNote } from './io/sheet-sniff';
 import { DOC_OPEN_ONLY, documentSaveNote, isOtherDocument } from './io/doc-sniff';
 import { adoptSaved } from './io/document-file';
 import {
-  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges,
+  FileRef, FileHandle, FileType, CDXML, CDX, CDS, MOL, RXN, MRV, KET, CML, CDJSON, CHEM_EXCHANGE, PPTX, SLIDES_OPEN_ONLY, XLSX, XLSM, SHEET_OPEN_ONLY, CSV, SDF, DOCX, RTF, ODT, CHEMSI, TABLE_TEXT_EXTENSIONS, openBytesDialog, readOpenedPath, saveFileDialog, writeFile, canSaveInPlace, askSaveChanges, holdSaveQuestion,
   showError, withExtension, extensionOf, baseName, readPath, pathExists, stampOf,
 } from './io/files';
 import type { FileStamp } from './keep/recovery';
@@ -1172,44 +1172,66 @@ export class Workspace {
   async closeAll(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
-    // (what each tab answered Don't Save had then: changed again while the window waits, it is asked about again)
-    const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}|${t.mode === 'si' ? this.hooks.si?.changes?.(t) ?? '' : ''}`;
-    const marks = new Map<Tab, string>();
-    // (a cell whose typing a data validation alert holds is answered first: going to another tab to ask
-    // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
-    if (this.heldTyping()) return false;
-    const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
-    paneLeave();
-    for (;;) {
-      for (const t of [...this.tabs]) {
-        if (!t.dirty || t.windowOf || discard.includes(t)) continue;
-        this.activate(t);
-        const answer = await askSaveChanges(t.name);
-        if (answer === 'cancel') return false;
-        if (answer === 'save' && !(await this.save(t))) return false;
-        if (answer === 'discard') { discard.push(t); marks.set(t, mark(t)); }
-      }
-      // a save still being written (AutoSave's, or one started just before) is finished before the
-      // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
-      await this.finishWrites();
-      // (the window can still be worked in meanwhile: a change made then is asked about too, not
-      // closed unsaved with its recovery copy deleted)
-      // (what is half done in the tab showing, a freeform or SI text still being typed, counted first)
-      this.hooks.closing?.(this.active);
-      // (and the split screen canvas beside it: a caption still being typed there)
+    // (AutoSave waits until every tab is answered: a Don't Save already given isn't undone by an
+    // AutoSave while a later tab's question or Save As dialog is open)
+    // (and, once every tab is answered, it stays held while the window closes: a Don't Save
+    // isn't undone by an AutoSave while saves being written are finished and the app cleans up)
+    // (a close asked again, after one that didn't go through, holds it once)
+    this.cancelClose();
+    const release = holdSaveQuestion();
+    let closing = false;
+    try {
+      // (what each tab answered Don't Save had then: changed again while the window waits, it is asked about again)
+      const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}|${t.mode === 'si' ? this.hooks.si?.changes?.(t) ?? '' : ''}`;
+      const marks = new Map<Tab, string>();
+      // (a cell whose typing a data validation alert holds is answered first: going to another tab to ask
+      // about it would drop that typing; and a caption being typed in the split screen canvas is finished there)
+      if (this.heldTyping()) return false;
+      const paneLeave = () => { if (this.pane && this.pane !== this.active && this.tabs.includes(this.pane)) { this.hooks.paneLeave?.(this.pane); this.noteChange(this.pane); } };
       paneLeave();
-      if (this.active.mode === 'si' && this.hooks.si) await this.hooks.si.flush(this.active);
-      this.noteChange(this.active);
-      for (let i = discard.length - 1; i >= 0; i--) {
-        const t = discard[i];
-        if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) discard.splice(i, 1);
+      for (;;) {
+        for (const t of [...this.tabs]) {
+          if (!t.dirty || t.windowOf || discard.includes(t)) continue;
+          this.activate(t);
+          const answer = await askSaveChanges(t.name);
+          if (answer === 'cancel') return false;
+          if (answer === 'save' && !(await this.save(t))) return false;
+          if (answer === 'discard') { discard.push(t); marks.set(t, mark(t)); }
+        }
+        // a save still being written (AutoSave's, or one started just before) is finished before the
+        // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
+        await this.finishWrites();
+        // (the window can still be worked in meanwhile: a change made then is asked about too, not
+        // closed unsaved with its recovery copy deleted)
+        // (what is half done in the tab showing, a freeform or SI text still being typed, counted first)
+        this.hooks.closing?.(this.active);
+        // (and the split screen canvas beside it: a caption still being typed there)
+        paneLeave();
+        if (this.active.mode === 'si' && this.hooks.si) await this.hooks.si.flush(this.active);
+        this.noteChange(this.active);
+        for (let i = discard.length - 1; i >= 0; i--) {
+          const t = discard[i];
+          if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) discard.splice(i, 1);
+        }
+        // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
+        if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
+        if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
       }
-      // (a cell whose typing a data validation alert still holds: never closed unanswered, as it isn't in the workbook yet)
-      if (!discard.includes(this.mainOf(this.active)) && this.heldTyping()) return false;
-      if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
-    }
-    for (const t of discard) this.hooks.si?.discarded(t);
+      for (const t of discard) this.hooks.si?.discarded(t);
+      closing = true;
+      this.closingHold = release;
+    } finally { if (!closing) release(); }
     return true;
+  }
+
+  /** The hold on AutoSave a `closeAll` answered for every tab keeps while the window closes. */
+  private closingHold: (() => void) | null = null;
+
+  /** The window did not close after all (closing it failed): AutoSave goes on. */
+  cancelClose(): void {
+    const release = this.closingHold;
+    this.closingHold = null;
+    release?.();
   }
 
   /**
