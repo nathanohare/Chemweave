@@ -33,7 +33,7 @@ import { statedHLabel } from '../chem/hydrogen-count';
 import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, v3000Ctab, v3000Molfile, type CtabExtra, type MAtom, type MBond, type MolExport, type MolfileOptions, type MSgroup } from '../chem/molfile';
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
-import { placeSpecies, readSpecies } from '../chem/species';
+import { allSpecies, placeSpecies, readSpecies } from '../chem/species';
 import { givenPairs } from '../chem/given-pairs';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { withoutDoctype } from './xml';
@@ -1753,7 +1753,9 @@ export function engineMolfileOf(mol: string, style: DocStyle): string {
     // it is, which says it can't be read, rather than as the smaller structure that could be)
     const whole = readMolfile(mol, { keepSup: true });
     const d = whole && whole.bonds.length === declaredBonds(mol) ? keptMolfileDoc(mol, style) : null;
-    const m = d?.atoms.size ? toMolfile(d, d.atoms.keys(), '') : null;
+    // (with the drawn and/or stereo groups and the Rac or Rel flag, as every engine molfile for
+    // SMILES has them: a racemate is not one enantiomer to SI SMILES or the library's duplicates)
+    const m = d?.atoms.size ? toMolfile(d, d.atoms.keys(), '', { enhanced: true }) : null;
     if (m?.molblock && !m.unknownLabels.length) out = m.molblock;
   } catch { out = mol; }
   if (engineOfKept.size >= ENGINE_OF_KEPT_MOST) engineOfKept.delete(engineOfKept.keys().next().value!);
@@ -1796,6 +1798,15 @@ function declaredBonds(mol: string): number {
 export function molfileToKeep(doc: Doc, ids: number[], species: MolfileOptions['species'] = [], flagOwners?: MolfileOptions['flagOwners']): string {
   const v3000 = ids.length > 999 || doc.bonds.size > 999;
   return toMolfile(doc, ids, '', { species, v3000, files: true, ...(flagOwners ? { flagOwners } : {}) }).molblock;
+}
+
+/**
+ * A whole drawing as the molfile kept for files (an SI compound's structure.mol): its structures
+ * and its text boxes read as chemistry, so a counterion typed as text (BF4−) is kept with the cation
+ * and counted in the formula and analysis worked out from it.
+ */
+export function drawingMolfileToKeep(doc: Doc): string {
+  return molfileToKeep(doc, [...doc.atoms.keys()], allSpecies(doc));
 }
 
 /** What sceneToDoc says about the file it drew. */

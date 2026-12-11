@@ -122,7 +122,7 @@ import { dirName, joinPath, trimEndSep } from './io/path-name';
 import { askLink, followLink, setLinkHost, type LinkPlace } from './ui/links-ui';
 import type { LigandLibraryWindow } from './ui/ligand-library';
 import { SHOW_JUMPS, jumpOutsideShow, SHOW_TOOLS, cellOfLink, keyOfLink, linkSpans, normalizeLink, removeLink, setLink, slideOfLink } from './links';
-import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, type FileType } from './io/files';
+import { type FileRef, type FileHandle, openFileDialog, openManyBytesDialog, openBytesDialog, CSV, openAnyBytesDialog, stampOf, readStamped, readRef, saveFileDialog, writeFile, showError, baseName, readPath, withExtension, setEmbeddedWriter, fileMissing, KEYMAP_FILE, SETTINGS_FILE, MOL, PDF, SDF, PICTURE, SVG, TIFF, EMF, EPS, PPTX, SLIDES_OPEN_ONLY, DOCX, PICTURE_EXTENSIONS, CHEMSI, pickFilePath, pathExists, saveQuestionOpen, type FileType } from './io/files';
 import { writeTiff } from './render/tiff';
 import { itemsToEps } from './render/eps';
 import { GLOW_TRANSPARENCY } from './render/shape-fx';
@@ -355,7 +355,7 @@ import type { SiFolder as SiFolderT, MemoryFolder as MemoryFolderT } from './si/
 import type { SiFiles as SiFilesT, SiWorking as SiWorkingT, SiSource as SiSourceT, ChangeCounter as ChangeCounterT } from './si/packed';
 import type { SnapshotKeeper as SnapshotKeeperT } from './si/snapshot-docx';
 import type { SiAccess } from './ui/doc-si';
-import { addMolfile, addQueryCounts, countQueries, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToKeep, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
+import { addMolfile, addQueryCounts, countQueries, drawingMolfileToKeep, engineMolfileOf, keptMolfileDoc, molfileNote, molfileToSave, queryNotes, readMolfile, type MolNoteSource, type QueryCounts } from './io/chem-formats';
 import { askLabelClash, askStereoGroups } from './ui/stereo-group-ask';
 import { cellName, colOf, rowOf } from './sheet/refs';
 import { checkDrawings, type PlacedDrawing } from './ui/mode-problems';
@@ -11239,7 +11239,8 @@ function loadSiMode(): Promise<SiMode> {
         const m = structureMolfile(c, siStyleNow());
         if (!m.molblock) return m;
         const d = structureDoc(c, siStyleNow());
-        return { molblock: molfileToKeep(d, [...d.atoms.keys()]) };
+        // (its text boxes too: a counterion typed as text, BF4−, is part of the compound)
+        return { molblock: drawingMolfileToKeep(d) };
       },
       pictureOf: (mol) => {
         const d = keptMolfileDoc(mol, siStyleNow());
@@ -11963,6 +11964,9 @@ async function saveSiFileAs(tab: Tab): Promise<boolean> {
 // delay), and at least every few minutes while they keep coming
 const siAutoClock = new AutoSaveClock();
 setInterval(() => {
+  // (not while the Save Changes question is open, the system's own dialog on the desktop: a save
+  // now would keep the changes the person may be about to answer Don't Save for)
+  if (saveQuestionOpen()) return;
   const tabs = ws.tabs.filter((t) => t.si && (siFileStates.has(t.si) || siWebStates.has(t.si)));
   if (!tabs.length) return;
   const due = siAutoClock.due(tabs.map((t) => {
@@ -15510,8 +15514,9 @@ const restartHooks: RestartHooks = {
     return p ? siTabOf(p) ?? null : null;
   },
   // (an SI project's AutoSave is held off by its own state)
-  paused: (t) => keeper.isPaused(t) || !!(t.si && siFileStates.get(t.si)?.autoPaused),
-  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
+  // (a project open from the browser's files as well as the desktop's)
+  paused: (t) => keeper.isPaused(t) || !!(t.si && (siFileStates.get(t.si) ?? siWebStates.get(t.si))?.autoPaused),
+  pause: (t) => { keeper.pause(t); const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; if (st) st.autoPaused = true; },
   secure: () => keeper.copyNow(),
   kept: (t) => keeper.recovery.copied(t.id, ws.token(t)),
   adopt: (t, file, data, token) => keeper.adopt(t, file, data, token),

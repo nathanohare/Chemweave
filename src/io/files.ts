@@ -373,18 +373,34 @@ export function canSaveInPlace(ref: FileRef): boolean {
   return ref.kind !== 'none';
 }
 
+/** How many Save Changes questions are open (the system's own dialog, which no dialog element shows). */
+let saveQuestions = 0;
+
+/**
+ * A Save Changes question is open: AutoSave waits, or it would save the changes the person may
+ * answer Don't Save for.
+ */
+export function saveQuestionOpen(): boolean {
+  return saveQuestions > 0;
+}
+
 /** Before closing or replacing a drawing with unsaved changes: save them, throw them away, or stop. */
 export async function askSaveChanges(name: string): Promise<'save' | 'discard' | 'cancel'> {
-  if (desktop) {
-    const { message } = await import('@tauri-apps/plugin-dialog');
-    const r = await message(`Save changes to ${name} before closing it?`, {
-      title: 'Chemweave',
-      kind: 'warning',
-      buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
-    });
-    return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+  saveQuestions++;
+  try {
+    if (desktop) {
+      const { message } = await import('@tauri-apps/plugin-dialog');
+      const r = await message(`Save changes to ${name} before closing it?`, {
+        title: 'Chemweave',
+        kind: 'warning',
+        buttons: { yes: 'Save', no: "Don't Save", cancel: 'Cancel' },
+      });
+      return r === 'Save' || r === 'Yes' ? 'save' : r === "Don't Save" || r === 'No' ? 'discard' : 'cancel';
+    }
+    return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
+  } finally {
+    saveQuestions--;
   }
-  return window.confirm(`${name} has unsaved changes. Close it without saving?`) ? 'discard' : 'cancel';
 }
 
 /** Show an error in the system's style. */

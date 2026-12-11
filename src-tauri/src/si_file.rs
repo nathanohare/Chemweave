@@ -161,6 +161,13 @@ pub(crate) fn unpack(file: &Path, into: &Path) -> Result<PathBuf, String> {
     project_in(into).ok_or_else(|| format!("{} is not an SI project file: it has no {PROJECT_FILE}.", file.display()))
 }
 
+/// A file the app (or the system) keeps in a project folder for itself, never part of the
+/// project: the .lock saying who has it open, the keeper's .~lock. and .~sweep. files, a save
+/// being written (….saving, .….saving-…), and macOS's .DS_Store.
+fn app_file(name: &str) -> bool {
+    name == ".lock" || name == ".DS_Store" || name.starts_with(".~lock.") || name.starts_with(".~sweep.") || name.ends_with(".saving") || (name.starts_with('.') && name.contains(".saving-"))
+}
+
 /// Where the project's own folder is in a folder a project file was unpacked into: the folder
 /// itself, or the one folder inside it that holds the project.json (a zip of the folder).
 fn project_in(into: &Path) -> Option<PathBuf> {
@@ -179,8 +186,10 @@ fn project_of_working(working: &Path) -> Option<PathBuf> {
 }
 
 /// The project folder's files, as paths from it ("/" between folders), sorted, leaving out
-/// hidden files (the .lock, files being written), Office's owner files (~$…), and the top
-/// folders named in `skip` (build/, Chemweave's own working files, always).
+/// the app's own hidden files (the .lock, files being written: app_file), Office's owner files
+/// (~$…), and the top folders named in `skip` (build/, Chemweave's own working files, always).
+/// Other hidden files and folders, such as a hand-made project's or another program's, are kept:
+/// `unpack` opened them, and the save writes over the file it came from.
 fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, String> {
     let mut out = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
@@ -189,7 +198,7 @@ fn files_of(root: &Path, skip: &[String]) -> Result<Vec<(String, PathBuf)>, Stri
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             // (nor the AI keys, kept by the app itself: a portable copy's data folder may be in the project)
-            if name.starts_with('.') || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
+            if app_file(&name) || name.starts_with("~$") || crate::ai::is_key_file_name(&name) {
                 continue;
             }
             if rel.is_empty() && (name == "build" || skip.iter().any(|s| s == &name)) {
@@ -705,6 +714,27 @@ mod tests {
         unpack(&file, &out2).unwrap();
         assert_eq!(std::fs::read_to_string(out2.join("project.json")).unwrap(), r#"{"title":"Changed"}"#);
         assert!(out2.join("snapshots/a.zip").is_file());
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn keeps_hidden_files_that_are_not_the_apps() {
+        let base = tmp("hidden");
+        let p = base.join("Example SI");
+        std::fs::create_dir_all(p.join(".notes")).unwrap();
+        std::fs::write(p.join("project.json"), br#"{"title":"Example SI"}"#).unwrap();
+        // (a hand-made project's hidden file and folder: kept)
+        std::fs::write(p.join(".settings"), "kept").unwrap();
+        std::fs::write(p.join(".notes/a.txt"), "kept").unwrap();
+        // (the app's own: left out)
+        std::fs::write(p.join(".lock"), "someone").unwrap();
+        std::fs::write(p.join(".DS_Store"), "finder").unwrap();
+        std::fs::write(p.join("project.json.12-3.saving"), "half").unwrap();
+        let file = base.join("Example SI.chemsi");
+        pack(&p, &file, &[]).unwrap();
+        let mut zip = ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+        let names: Vec<String> = (0..zip.len()).map(|i| zip.by_index(i).unwrap().name().unwrap().to_string()).collect();
+        assert_eq!(names, vec![".notes/a.txt", ".settings", "project.json"]);
         std::fs::remove_dir_all(&base).unwrap();
     }
 
