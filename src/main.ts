@@ -146,6 +146,7 @@ import { pictureFormat } from './ui/picture-dialog';
 import { fxPng, fxPicturesReady, type FxPicture } from './render/picture-fx';
 import { drawSlidePage, recordSlide, paintSlide, drawDrawing, SURROUND, type SlidePage } from './deck/slide-view';
 import { escapeAction, sameView, type InPlace, type PlaceView } from './ui/in-place';
+import { blockWindowInput } from './ui/window-guard';
 import { writePdf, jpegInfo, PdfPage, PdfImage, type PdfAttachment } from './io/pdf';
 import { embedDrawingOf, snapshotOf, takeForExport } from './io/picture-embed';
 import { PDF_FILE_NAME, drawingInPicture, emfWithDrawing, fitsInside, pngWithDrawing, svgWithDrawing } from './io/picture-drawing';
@@ -11965,22 +11966,34 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
   if (!file) return how === 'autosaved' ? false : saveSiFileAs(tab);
   if (p.readOnly && !to) { if (how === 'saved') flash('This SI project is open read-only: File ▸ Save As saves a copy.', 6000); return false; }
   if (!to && !st.counter.dirty && how === 'autosaved') return true;
+  if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the working copy first
     await siMode?.saved(p).catch(() => {});
+    // (an AutoSave already running when the Save Changes question opened or Don't Save was chosen stops before writing)
+    if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
     const packed = await import('./si/packed');
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && !to) {
       const now = await stampOf({ kind: 'path', path: file });
-      // (a recovered project with no stamp of its file: it may have changed since, so asked once, as for a change seen)
-      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now), unknown = seen === 'unknown';
-      if (seen) {
+      const missing = now ? undefined : await fileMissing(file);
+      // (a recovered project with no stamp of its file, or one whose stamp couldn't be read while it
+      // may still be there: it may have changed since, so asked once, as for a change seen; a file
+      // gone pauses AutoSave rather than recreating it, while saving by hand recreates it)
+      const seen = savedOverCheck(st.stamp, !!st.stampUnknown, now, missing), unknown = seen === 'unknown';
+      if (seen === 'missing') {
         if (how === 'autosaved') {
-          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since these changes were recovered, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          if (!st.autoPaused) flash(`${baseName(file)} is no longer on disk, so AutoSave stopped for it. Save (Ctrl+S) recreates it, or File ▸ Save As saves it elsewhere.`, 10000);
           st.autoPaused = true;
           return false;
         }
-        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since these changes were recovered. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
+      } else if (seen) {
+        if (how === 'autosaved') {
+          if (!st.autoPaused) flash(unknown ? `${baseName(file)} may have been changed somewhere else since it was opened or recovered here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.` : `${baseName(file)} was changed somewhere else since it was opened here, so AutoSave stopped for it. Save (Ctrl+S) to choose what to keep.`, 10000);
+          st.autoPaused = true;
+          return false;
+        }
+        const pick = await askChoice('SI Project Changed Elsewhere', unknown ? `${baseName(file)} may have been saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened or recovered here. Saving now replaces anything saved there with yours.` : `${baseName(file)} was saved somewhere else (another computer, or OneDrive bringing someone's changes) since it was opened here. Saving now replaces those changes with yours.`, [
           { value: 'copy', label: 'Save As…', primary: true },
           { value: 'replace', label: 'Replace It' },
           { value: 'cancel', label: 'Cancel' },
@@ -11992,6 +12005,7 @@ async function saveSiFile(tab: Tab, how: SaveHow, fresh = false, to?: string): P
     const changes = st.counter.changes;
     try {
       const skip = packed.packSkips((await st.counter.entries('')).map((e) => e.name));
+      if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
       await (await siFiles()).pack(st.working.root, file, skip);
     } catch (e) {
       const msg = `${baseName(file)} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
@@ -12357,12 +12371,14 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
   while (st.saving) await st.saving.catch(() => false);
   // (AutoSave paused while the browser was asked, by Reload Project's question say: nothing is saved)
   if (how === 'autosaved' && st.autoPaused) return !st.counter.dirty;
+  if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
   // (a save waited for may have been a Save As: a plain save goes where the project saves to now)
   if (!asked) { ref = st.ref; name = siWebSaveName(tab, st); }
   const fresh = asked;
   const run = (async (): Promise<boolean | 'save-as'> => {
     // what is being typed is written to the project first
     await siMode?.saved(p).catch(() => {});
+    if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
     // changed elsewhere since it was opened or saved here (OneDrive brought someone else's save, say)?
     if (!fresh && ref.kind === 'handle') {
       const now = await stampOf(ref);
@@ -12386,7 +12402,9 @@ async function saveSiWeb(tab: Tab, how: SaveHow, as: boolean): Promise<boolean> 
     const changes = st.counter.changes;
     try {
       if (how === 'saved' && st.folder.files.size > 300) { flash(`Saving ${name}…`, 15000); await new Promise((r) => setTimeout(r, 50)); }
-      await writeFile(ref, name, await packWeb(st), CHEMSI);
+      const data = await packWeb(st);
+      if (how === 'autosaved' && (st.discarded || saveQuestionOpen())) return false;
+      await writeFile(ref, name, data, CHEMSI);
     } catch (e) {
       const msg = `${name} could not be saved: ${e instanceof Error ? e.message : String(e)}`;
       if (how === 'autosaved') { if (!st.autoPaused) flash(`${msg}. AutoSave stopped for it; your changes are kept, and Save (Ctrl+S) tries again.`, 10000); st.autoPaused = true; }
@@ -15702,6 +15720,8 @@ const restartHooks: RestartHooks = {
 
 /** The app is closing for an update, its tabs kept: the window closes without asking about unsaved changes. */
 let closingForUpdate = false;
+/** Lifts the input block put up while preparing for an update restart (called if keeping tabs fails). */
+let unblockUpdate: (() => void) | null = null;
 /** When the tabs were last kept for an update (the names of that attempt's copies come from it). */
 let restartMade: number | null = null;
 /** The tabs kept over an update are open again (with when they were kept), or there were none: the safety nets start then. */
@@ -15738,23 +15758,35 @@ const updates = new UpdateUI({
   // as when the window closes: the recovery copies and lock files aren't needed
   closing: async () => {
     restartMade = null;
-    finishTab();
-    await siSavedAll();
-    // (an SI project's save under way finishes first: it decides whether its working copy stays)
-    await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
-    // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
-    const { keepForRestart } = await import('./keep/restart');
-    const agreed = new Set(updates.unkeptAgreed);
-    const made = restartMade = Date.now();
-    const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
-    if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
-    closingForUpdate = true;
-    await keeper.end(); await diagnostics.end(); await releaseSiProjects();
+    // (stop edits immediately so nothing typed while tabs are copied is missed by the restart copy)
+    unblockUpdate?.();
+    unblockUpdate = blockWindowInput(window, document, 'dialog.update-restart');
+    try {
+      finishTab();
+      await siSavedAll();
+      await ws.finishWrites();
+      // (an SI project's save under way finishes first: it decides whether its working copy stays)
+      await Promise.all(ws.tabs.map((t) => (t.si ? siFileStates.get(t.si)?.saving : null)).filter((p) => p).map((p) => p!.catch(() => false)));
+      // every tab, unsaved changes and all, is kept for the start after the update; the files on disk aren't touched
+      const { keepForRestart } = await import('./keep/restart');
+      const agreed = new Set(updates.unkeptAgreed);
+      const made = restartMade = Date.now();
+      const lost = (await keepForRestart(ws, keepStore(), restartHooks, made)).filter((n) => !agreed.has(n));
+      if (lost.length) throw new Error(`the unsaved changes to ${lost.join(', ')} couldn’t be kept for the restart. Save ${lost.length === 1 ? 'it' : 'them'}, then install again`);
+      closingForUpdate = true;
+      await keeper.end(); await diagnostics.end(); await releaseSiProjects();
+    } catch (err) {
+      unblockUpdate?.();
+      unblockUpdate = null;
+      throw err;
+    }
   },
   // (only what this attempt kept goes: copies an earlier restart couldn't open stay)
   keepFailed: () => {
     // (the window closes asking about unsaved work again)
     closingForUpdate = false;
+    unblockUpdate?.();
+    unblockUpdate = null;
     const made = restartMade;
     restartMade = null;
     if (made !== null) void import('./keep/restart').then(({ forgetRestart }) => forgetRestart(keepStore(), made)).catch(() => {});
@@ -17204,37 +17236,52 @@ function revealStylePanel(focus = false): void {
 
 // Unsaved work: ask before the window closes.
 if (isTauri()) {
+  let windowClosing = false;
   getCurrentWindow().onCloseRequested(async (e) => {
     // closing for an update: every tab was kept, and comes back at the next start (and settings changed just now are written)
     // (a save being written, such as AutoSave's, is finished first, as when closing normally)
     if (closingForUpdate) { await ws.finishWrites(); await flushSettings().catch(() => {}); return; }
-    // (a slide show running, as on a Mac's ⌘Q: it ends first, so the question about unsaved work can be seen)
-    if (shows) await Promise.all([shows.presenter.finish(), shows.presenterView.finish()]);
-    finishTab();
-    // (an SI project saves as it is typed in: what was typed last is written before the window goes)
-    await siSavedAll();
-    if (!(await ws.closeAll())) {
-      // (a project "Don't Save" was answered for before a later tab's Cancel is kept as it was: its changes still count)
-      for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
-      e.preventDefault();
-      // (a Mac quit that is waiting for this answer is called off)
-      void invoke('quit_cancelled').catch(() => {});
-    }
-    // closing normally: the recovery copies and lock files aren't needed
-    else try {
-      // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
-      await flushSettings().catch(() => {});
-      await keeper.end();
-      await diagnostics.end();
-      // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
-      // (none of a project whose changes Don't Save threw away)
-      await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
-      await releaseSiProjects();
-    } catch (err) {
-      // (the window stays after all: AutoSave goes on, and a project Don't Save was answered for counts its changes again)
-      ws.cancelClose();
-      for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
-      throw err;
+    // (a second close request while the first is still asking or finishing up: ignore it so the first decides)
+    if (windowClosing) { e.preventDefault(); return; }
+    windowClosing = true;
+    let closing = false;
+    try {
+      // (a slide show running, as on a Mac's ⌘Q: it ends first, so the question about unsaved work can be seen)
+      if (shows) await Promise.all([shows.presenter.finish(), shows.presenterView.finish()]);
+      finishTab();
+      // (an SI project saves as it is typed in: what was typed last is written before the window goes)
+      await siSavedAll();
+      if (!(await ws.closeAll())) {
+        // (a project "Don't Save" was answered for before a later tab's Cancel is kept as it was: its changes still count)
+        for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
+        e.preventDefault();
+        // (a Mac quit that is waiting for this answer is called off)
+        void invoke('quit_cancelled').catch(() => {});
+      }
+      // closing normally: the recovery copies and lock files aren't needed
+      else {
+        // (block further edits while settings, recovery copies and SI snapshots finish so nothing typed now is lost unasked)
+        const unblock = blockWindowInput();
+        try {
+          // (a setting changed just now, such as the file just saved going on File ▸ Recent, is written before the window goes)
+          await flushSettings().catch(() => {});
+          await keeper.end();
+          await diagnostics.end();
+          // (each SI project's Word snapshot, if it changed: waited for a while, then the window goes anyway)
+          // (none of a project whose changes Don't Save threw away)
+          await siSnapshots?.closingAll(ws.tabs.flatMap((t) => (t.si ? [t.si] : [])), SI_QUIT_SNAPSHOT_MS, (p) => !(siFileStates.get(p) ?? siWebStates.get(p))?.discarded).catch(() => {});
+          await releaseSiProjects();
+          closing = true;
+        } catch (err) {
+          // (the window stays after all: input and AutoSave go on, and a project Don't Save was answered for counts its changes again)
+          unblock();
+          ws.cancelClose();
+          for (const t of ws.tabs) if (t.si) { const st = siFileStates.get(t.si) ?? siWebStates.get(t.si); if (st) st.discarded = false; }
+          throw err;
+        }
+      }
+    } finally {
+      if (!closing) windowClosing = false;
     }
   }).catch(() => {});
 } else {

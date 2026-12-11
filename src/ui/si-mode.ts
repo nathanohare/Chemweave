@@ -3317,14 +3317,14 @@ export class SiMode {
       })());
       top.append(name, title, up, down, rm);
       const textLab = el('div', 'si-gp-label', 'Procedure');
-      const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
+      const textBox = new SiRichBox('', { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.writeGpText(id, v), false, undefined, () => textBox) }, true, 'The procedure as it prints under its heading: To a solution of {starting material} in…');
       this.boxes.push(textBox);
       textBox.el.dataset.src = gpSrc(s.id, id);
       // (text that couldn't be read stays locked: typing into the empty box would save over the file)
       textBox.load(p.readGpText(s, id));
       const sentLab = el('div', 'si-gp-label', 'Compound sentence');
       addInfo(sentLab, 'What each compound made by this procedure prints at the start of its procedure. {GP} is this procedure’s name; {scale}, {yield}, {product} and {purification} come from the compound’s fields; other {placeholders} are typed on the compound.');
-      const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
+      const sentence = new SiRichBox(partText(gp.sentence), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (v) => void this.act(() => p.updateGeneralProcedure(id, { sentence: v }), false, undefined, () => sentence) }, false, 'Prepared according to {GP} from {starting material} ({scale}).');
       this.boxes.push(sentence);
       // (who uses it: one line at the bottom, cut short with "…" when long; View Compounds lists them all)
       const foot = el('div', 'si-gp-foot');
@@ -6065,7 +6065,7 @@ export class SiMode {
 
   private textBox(body: HTMLElement, c: SiCompound, key: string, placeholder = ''): void {
     const p = this.project!;
-    const box = new SiRichBox(p.compoundText(c, key), { label: this.label, mentionable: this.mentionable, changed: (t) => void this.act(() => p.writeCompoundText(c, key, t), false, c, () => box) }, true, placeholder);
+    const box = new SiRichBox(p.compoundText(c, key), { label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => p.writeCompoundText(c, key, t), false, c, () => box) }, true, placeholder);
     this.boxes.push(box);
     body.append(box.el);
   }
@@ -6108,7 +6108,7 @@ export class SiMode {
       const cell = el('label', 'si-part si-gp-part');
       cell.append(el('span', 'si-plabel', name));
       const box = new SiRichBox(partText(vals[stored]), {
-        label: this.label, mentionable: this.mentionable,
+        label: this.label, mentionable: this.mentionable, refused: (m) => this.host.flash(m),
         // (from the compound as it is when saved: the other boxes' values typed since the page was drawn are kept)
         changed: (t) => void this.act(() => {
           const now = valuesOf(c).procedure;
@@ -6157,7 +6157,7 @@ export class SiMode {
       sel.value = nuc;
       sel.setAttribute('aria-label', 'Nucleus');
       sel.addEventListener('change', () => void this.act(() => { r.nucleus = sel.value; return save(); }, false, c));
-      const box = new SiRichBox(partText(r.text), { label: this.label, changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
+      const box = new SiRichBox(partText(r.text), { label: this.label, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => { if (p.readOnly) return save(); r.text = t; return save(); }, false, c, () => box) }, false, `${nucleusLabel(nuc || '1H')} NMR (400 MHz, CDCl₃) δ …`);
       this.boxes.push(box);
       const rm = el('button', 'si-mini', '✕');
       rm.type = 'button';
@@ -6175,7 +6175,7 @@ export class SiMode {
     const value = (v && typeof v === 'object' && !Array.isArray(v) ? v : { text: '', refs: [] }) as Json;
     const refs = Array.isArray(value.refs) ? (value.refs as string[]) : [];
     const live = (): Json => { const now = valuesOf(c).references; return (now && typeof now === 'object' && !Array.isArray(now) ? now : value) as Json; };
-    const box = new SiRichBox(partText(value.text), { label: this.label, changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
+    const box = new SiRichBox(partText(value.text), { label: this.label, refused: (m) => this.host.flash(m), changed: (t) => void this.act(() => p.setValue(c, 'references', { ...live(), text: t }), false, c, () => box) }, false);
     this.boxes.push(box);
     body.append(box.el);
     const chips = el('div', 'si-chips');
@@ -6364,12 +6364,14 @@ export class SiMode {
       const mine = step as UndoStep | null;
       // (read back whether or not it was taken back, in the same turn of the queue, so nothing waiting
       // behind runs between the two with the part that failed in memory)
-      await this.readBack(p, async () => {
+      const read = await this.readBack(p, async () => {
         try { back = !!j && !!mine && await p.whileSure(() => j.takeBack(mine)); } catch { back = false; }
       });
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
-      throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
+      // (the project not read back: the caller is told too, as the page may not match the files and it is read-only now)
+      const stale = read ? '' : ' The project could not be read back from its files, so the page may not match the files; it is read-only in Chemweave until it is closed and opened again.';
+      throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back.${stale} ${why}` : `The change failed partway through, and part of it was saved.${read ? ' Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it.' : ''}${stale} ${why}`));
     }
     if (!done?.write) return { done: inTab(done?.said ?? 'Nothing was changed.'), changed: false };
     this.afterLiveChange(p, done, false);
@@ -6400,8 +6402,9 @@ export class SiMode {
    * The project read again from its files after a Live Link change failed. If that fails too, what is in
    * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
    */
-  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<void> {
-    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) { this.readBackFailed(p, e); }
+  /** False when the project couldn't be read again (it is read-only now, said by readBackFailed). */
+  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<boolean> {
+    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); return true; } catch (e) { this.readBackFailed(p, e); return false; }
   }
 
   private readBackFailed(p: SiProject, e: unknown): void {

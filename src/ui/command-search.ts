@@ -3,7 +3,7 @@
 // the buttons on the ribbon showing, and the drawing tools, with their keys; then the pages of
 // Settings and the sections of the User Guide.
 
-import { plainScripts } from '../text/plain-scripts';
+import { hasScripts, plainScripts, scriptsRegExp } from '../text/plain-scripts';
 
 export interface CommandItem {
   /** Unique, e.g. "cmd:save" or "tool:bond-wedge". */
@@ -28,13 +28,18 @@ const COMMON = new Set(['cmd:new', 'cmd:open', 'cmd:save', 'cmd:save-as', 'cmd:p
   'cmd:select-all', 'cmd:find', 'cmd:clean-up', 'cmd:name-to-structure', 'cmd:export-picture', 'cmd:export-pdf', 'cmd:insert-picture',
   'cmd:insert-table', 'cmd:check-structure', 'cmd:new-slide', 'cmd:hotkeys', 'cmd:preferences']);
 
-/** The words of a name or a search, with subscripts as plain digits (ch3 finds CH₃). */
-const words = (s: string) => plainScripts(s.toLowerCase())
+const normDashes = (s: string) => s
   // (counter-clockwise or counter clockwise, also while it is being typed: counter-cl, counter cl)
-  .replace(/\bcounter[\s\-‐‑–—]*(?=c)/g, 'counter')
+  .replace(/\bcounter[\s\-‐‑–—−]*(?=c)/g, 'counter')
   // (anti-clockwise or anti clockwise, the British way, read as anticlockwise)
-  .replace(/\banti[\s\-‐‑–—]*(?=cl)/g, 'anti')
-  .replace(/[…'’]/g, '').split(/[^a-z0-9α-ω+#]+/).filter(Boolean);
+  .replace(/\banti[\s\-‐‑–—−]*(?=cl)/g, 'anti')
+  .replace(/[…'’]/g, '');
+/** The words of a name or a search, with subscripts as plain digits (ch3 finds CH₃). */
+const words = (s: string) => normDashes(plainScripts(s.toLowerCase())).split(/[^a-z0-9α-ω+#]+/).filter(Boolean);
+/** Words keeping subscript/superscript digits and signs so a script search doesn't fold ² into ₂. */
+const rawWords = (s: string) => normDashes(s.toLowerCase()).split(/[^a-z0-9α-ω+#₀-₉⁰¹²³⁴-⁹⁺₊⁻₋]+/).filter(Boolean);
+const stickyStarts = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s); };
+const stickyEquals = (re: RegExp, s: string) => { re.lastIndex = 0; return re.test(s) && re.lastIndex === s.length; };
 /** British spellings typed into the search find the commands, which are spelt the American way. */
 const US: [RegExp, string][] = [[/colour/g, 'color'], [/centre/g, 'center'], [/^grey/, 'gray'], [/^anticlockwise$/, 'counterclockwise'], [/^cw$/, 'clockwise'], [/^ccw$/, 'counterclockwise'], [/(behavi|favo|neighb)our/, '$1or'],
   [/^(analy|recogni|organi|customi|optimi|normali|minimi|maximi|summari|visuali|categori|randomi)s(e|ed|es|ing|ation)$/, '$1z$2'], [/^(label|cancel|model)led$/, '$1ed'], [/^maths$/, 'math']];
@@ -106,21 +111,44 @@ export function formerNames(label: string): string {
  * what was typed come first. Null when it doesn't match.
  */
 export function matchScore(item: Pick<CommandItem, 'label' | 'place' | 'more'> & { id?: string }, query: string): number | null {
-  const q = words(query).map(american);
-  if (!q.length) return 0;
+  const qRaw = rawWords(query);
+  if (!qRaw.length) return 0;
   const name = words(item.label), joined = plainScripts(item.label.toLowerCase());
   const other = [...words(item.place), ...words(item.more ?? ''), ...words(formerNames(item.label))];
+  const rawName = rawWords(item.label), rawJoined = item.label.toLowerCase();
+  const rawOther = [...rawWords(item.place), ...rawWords(item.more ?? ''), ...rawWords(formerNames(item.label))];
   let score = 0;
-  for (const w of q) {
-    if (name.includes(w)) score += 5;
-    else if (name.some((n) => n.startsWith(w))) score += 4;
-    else if (joined.includes(w)) score += 2;
-    else if (other.some((n) => n.startsWith(w))) score += 1;
-    else return null;
+  for (const raw of qRaw) {
+    if (hasScripts(raw)) {
+      const pre = scriptsRegExp(raw, 'uy', true), any = scriptsRegExp(raw, 'u', true);
+      if (!pre || !any) return null;
+      if (rawName.some((n) => stickyEquals(pre, n))) score += 5;
+      else if (rawName.some((n) => stickyStarts(pre, n))) score += 4;
+      else if (any.test(rawJoined)) score += 2;
+      else if (rawOther.some((n) => stickyStarts(pre, n))) score += 1;
+      else return null;
+    } else {
+      const w = american(raw);
+      if (name.includes(w)) score += 5;
+      else if (name.some((n) => n.startsWith(w))) score += 4;
+      else if (joined.includes(w)) score += 2;
+      else if (other.some((n) => n.startsWith(w))) score += 1;
+      else return null;
+    }
   }
-  const typed = plainScripts(query.trim().toLowerCase()).replace(/[…'’]/g, '');
-  if (joined.replace(/[…'’]/g, '') === typed) score += 10;
-  else if (joined.startsWith(typed)) score += 4;
+  const rawTyped = query.trim().toLowerCase().replace(/[…'’]/g, '');
+  if (hasScripts(rawTyped)) {
+    const pre = scriptsRegExp(rawTyped, 'uy', true);
+    const rawLabel = rawJoined.replace(/[…'’]/g, '');
+    if (pre) {
+      if (stickyEquals(pre, rawLabel)) score += 10;
+      else if (stickyStarts(pre, rawLabel)) score += 4;
+    }
+  } else {
+    const typed = plainScripts(rawTyped);
+    if (joined.replace(/[…'’]/g, '') === typed) score += 10;
+    else if (joined.startsWith(typed)) score += 4;
+  }
   // the everyday commands before the rarer ones that share a word ("Copy" before "Copy as InChI")
   if (COMMON.has(item.id ?? '')) score += 2;
   // a command that does it comes before a page of Settings, and that before reading about it
@@ -132,7 +160,7 @@ export function matchScore(item: Pick<CommandItem, 'label' | 'place' | 'more'> &
 
 /** The matches, best first; with nothing typed, the ones used lately first and then the rest in order. */
 export function searchCommands<T extends Pick<CommandItem, 'id' | 'label' | 'place' | 'more'>>(items: T[], query: string, recent: string[] = [], max = 60): T[] {
-  if (!words(query).length) {
+  if (!rawWords(query).length) {
     const rank = (t: T) => { const i = recent.indexOf(t.id); return i < 0 ? recent.length : i; };
     return items.map((t, i) => ({ t, i })).sort((a, b) => rank(a.t) - rank(b.t) || a.i - b.i).slice(0, max).map((x) => x.t);
   }

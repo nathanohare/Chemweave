@@ -368,7 +368,8 @@ describe('SI Live Link: failed read-back after a failed assistant write', () => 
     }, host, new LiveSession());
     expect(got.error).toMatch(/partial writes were rolled back/);
     expect(got.error).toMatch(/page may not match the files/);
-    expect(flashes.some((m) => m.includes('page may not match the files'))).toBe(true);
+    // (and the project is read-only, so nothing in memory is saved over the files)
+    expect(p.readOnly).toBe(true);
     void b;
   });
 });

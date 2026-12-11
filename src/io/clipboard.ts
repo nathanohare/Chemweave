@@ -1403,6 +1403,9 @@ async function webDrawing(items?: ClipboardItems, damaged?: { text: string }): P
 
 /** The clipboard's plain text, ignoring any drawing on it (Paste SMILES). */
 export async function readClipboardText(): Promise<string> {
+  // (after a drawing copied here that the browser would not put on the clipboard, the clipboard
+  // still holds older text from before the copy: never return that stale text)
+  if (copyWasRefused()) return '';
   if (nativeClipboard) {
     const res = await invoke<ArrayBuffer>('clipboard_read', { names: ['CF_UNICODETEXT'] });
     const [item] = unpackFormats(new Uint8Array(res));

@@ -14,7 +14,7 @@ import type { FileStamp } from './recovery';
 import type { KeepStore } from './store';
 import { getText, getChecked, putText, keyPart } from './store';
 import { sameStamp } from './shared';
-import { readPath, pathExists, stampOf, baseName, extensionOf, type FileRef } from '../io/files';
+import { readPath, fileMissing, stampOf, baseName, extensionOf, type FileRef } from '../io/files';
 import { samePath } from '../io/same-path';
 
 /** The place in the keep folder (the desktop app's keep.rs must list it too: tests/keep-roots.test.ts). */
@@ -145,6 +145,8 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
   const lost: string[] = [];
   const tabs: RestartTab[] = [];
   const at = new Map<Tab, number>();
+  const seenToken = new Map<Tab, number>();
+  const failedCopy = new Set<Tab>();
   const live = ws.pane ?? ws.active;
   const liveView = canvasView(live) ? hooks.liveView() : null;
   // (each restart's copies have names of their own, so an earlier list's copies are never written over)
@@ -154,27 +156,38 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
     const z = hooks.zoomOf?.(t) ?? keptZoom(t);
     if (z) e.zoom = z;
   };
-  for (const [place, t] of ws.tabs.entries()) {
-    if (t.windowOf) continue;
+  const copyTab = async (t: Tab, e: RestartTab, slot: number): Promise<boolean> => {
+    try {
+      const tok = ws.token(t);
+      const c = await ws.copyOf(t);
+      const file = `${stem}-${slot}.${(extensionOf(c.name) || 'bin').toLowerCase()}`;
+      await store.put(`${FOLDER}/${file}`, c.data);
+      e.copy = file;
+      if (!t.dirty) e.clean = true;
+      else delete e.clean;
+      seenToken.set(t, tok);
+      failedCopy.delete(t);
+      return true;
+    } catch {
+      failedCopy.add(t);
+      if (t.dirty && !lost.includes(t.name)) lost.push(t.name);
+      return false;
+    }
+  };
+  const addMainTab = async (place: number, t: Tab): Promise<void> => {
+    if (t.windowOf || at.has(t)) return;
     // a new tab nothing was done in (a file opened from Word for editing comes back only if changed, without its link);
     // one without a file that isn't new (a dropped file) comes back from a copy
-    if (!t.dirty && t.ref.kind !== 'path' && t.mode !== 'si' && (t.fresh || t.ref.kind === 'embedded')) continue;
+    if (!t.dirty && t.ref.kind !== 'path' && t.mode !== 'si' && (t.fresh || t.ref.kind === 'embedded')) return;
     const e: RestartTab = { name: t.name, mode: t.mode, path: t.ref.kind === 'path' ? t.ref.path : null, stamp: t.ref.kind === 'path' ? t.stamp : null, place };
     if (t.mode === 'si') {
       const si = hooks.siOf?.(t) ?? null;
-      if (!si || (!si.file && !si.working)) { if (t.dirty) lost.push(t.name); continue; }
+      if (!si || (!si.file && !si.working)) { if (t.dirty && !lost.includes(t.name)) lost.push(t.name); return; }
       e.si = si;
     } else if (t.dirty || t.ref.kind !== 'path') {
-      try {
-        const c = await ws.copyOf(t);
-        const file = `${stem}-${tabs.length}.${(extensionOf(c.name) || 'bin').toLowerCase()}`;
-        await store.put(`${FOLDER}/${file}`, c.data);
-        e.copy = file;
-        if (!t.dirty) e.clean = true;
-      } catch {
-        if (t.dirty) lost.push(t.name);
-        continue;
-      }
+      if (!(await copyTab(t, e, tabs.length))) return;
+    } else {
+      seenToken.set(t, ws.token(t));
     }
     if (typeof t.autoSave === 'boolean') e.autoSave = t.autoSave;
     if (hooks.paused?.(t)) e.paused = true;
@@ -190,6 +203,25 @@ export async function keepForRestart(ws: Workspace, store: KeepStore, hooks: Res
     if (slide > 0) e.slide = slide;
     at.set(t, tabs.length);
     tabs.push(e);
+  };
+  for (const [place, t] of ws.tabs.entries()) await addMainTab(place, t);
+  // (a tab changed while another was being copied: re-copy it, or copy a previously skipped tab that became dirty)
+  for (let pass = 0; pass < 3; pass++) {
+    for (const t of ws.tabs) if (t.mode !== 'si') ws.noteChange(t);
+    let changed = false;
+    for (const [place, t] of ws.tabs.entries()) {
+      if (t.windowOf || t.mode === 'si' || failedCopy.has(t)) continue;
+      const idx = at.get(t);
+      if (idx === undefined) {
+        if (t.dirty) { changed = true; await addMainTab(place, t); }
+        continue;
+      }
+      if (ws.token(t) !== seenToken.get(t) || (t.dirty && !tabs[idx].copy)) {
+        changed = true;
+        await copyTab(t, tabs[idx], idx);
+      }
+    }
+    if (!changed) break;
   }
   // other windows of a document or workbook (View ▸ New Window): opened again from their file's tab, then put back in their place
   for (const [place, t] of ws.tabs.entries()) {
@@ -425,7 +457,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
    * stamp for) waits for a Save by hand.
    */
   const guard = async (t: Tab, path: string, stamp: FileStamp | null, name: string) => {
-    const gone = !(await pathExists(path).catch(() => true));
+    const gone = await fileMissing(path);
     if (gone) moved.push(name);
     if (gone || !stamp || !sameStamp(await stampOf({ kind: 'path', path }), stamp)) hooks.pause?.(t);
   };
@@ -445,7 +477,7 @@ export async function reopenAfterRestart(ws: Workspace, store: KeepStore, hooks:
           // (a file the person opened meanwhile: this copy opens beside it, unsaved, without its file)
           const taken = !!e.path && !!isOpen(e.path);
           const ref: FileRef = e.path && !taken ? { kind: 'path', path: e.path } : { kind: 'none' };
-          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null }) : null;
+          const t = bytes ? await ws.openAs(bytes, e.copy, { name: e.name, ref, dirty: !e.clean, stamp: ref.kind === 'path' ? e.stamp : null, stampUnknown: ref.kind === 'path' && !e.stamp }) : null;
           if (!t) { failed.push(i); continue; }
           got(i, t);
           if (taken) separate.push(e.name);

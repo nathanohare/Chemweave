@@ -492,6 +492,15 @@ export function shiftSpans(spans: readonly SourceSpan[], start: number, end: num
   const put = end - start + delta;
   let given = false;
   for (const s of spans) {
+    // an empty span right at the insertion point (a custom text whose characters were all deleted)
+    // is the one edited when it is `into`, and otherwise stays before or moves after the text put in
+    if (start === end && s.start === start && s.end === start) {
+      if (into && s.src === into && !given && !spans.some((x) => x.src === into && x.start < start && start < x.end)) {
+        given = true;
+        out.push({ ...s, start, end: start + Math.max(0, put) });
+      } else out.push(given ? { ...s, start: s.start + delta, end: s.end + delta } : s);
+      continue;
+    }
     if (s.end <= start && !(into && s.src === into && s.end === start && start === end && !spans.some((x) => x.src === into && x.start < start && start < x.end))) { out.push(s); continue; }
     // (an empty stretch of custom text typed at is the one edited: it takes the text in, not moved past it)
     if (s.start >= end && !(into && s.src === into && s.start === end && (s.end > end || s.end === s.start) && start === end && !spans.some((x) => x !== s && x.src === into && x.end === start))) {

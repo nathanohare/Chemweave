@@ -2413,6 +2413,9 @@ export class DocumentMode {
     if (!own && !refused && this.clip && text0 && text0.replace(/\r\n?/g, '\n') === this.clip.text) own = this.clip;
     if (f.box && !f.box.cell) {
       // into a text box: text only (figures go in the page's text); from Paste ▾, as the clipboard has it
+      // (after a drawing copied here that the browser would not take: that drawing is what Paste means,
+      // and it has no text, so the older text still on the clipboard is not pasted into the text box)
+      if (refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
       const box = f.box;
       const read = e ? null : await this.host.readPaste(null);
       if (f.box !== box) return;
@@ -2421,16 +2424,15 @@ export class DocumentMode {
       const r = h ? htmlToRich(h) : null;
       if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
       else if (t) box.ed.pastePlain(t);
-      else if (refusedCopy && read?.drawing) this.host.flash(NO_TEXT_IN_DRAWING);
       return;
     }
+    // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
+    // the clipboard means now, and it has no text; the older text still there is not pasted in its place)
+    if (plain && refusedCopy) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     if (own && !plain) { this.pasteOwn(own); return; }
     const got = await this.host.readPaste(e);
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
-    // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
-    // the clipboard means now, and it has no text; the older text still there is not pasted in its place)
-    if (plain && refusedCopy && got.drawing && !got.text) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     // from a menu (no paste event): the clipboard's text is still what was copied here last
     if (!e && !plain && !refused && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;

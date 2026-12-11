@@ -6,6 +6,7 @@
 // "@" offers the project's compounds to mention.
 
 import { startsAsCdxml } from '../io/cdxml-sniff';
+import { copyWasRefused } from '../io/clipboard';
 import { popupHost } from './popup-host';
 import { cleanPastedHtml, hasFormatting } from './si-paste-html';
 import { checkSpelling, formatTyped, spellingMenu } from './si-spell';
@@ -275,10 +276,16 @@ export class SiRichBox {
       const plain = raw.replace(/\uFFFC/g, '');
       const html = e.clipboardData?.getData('text/html') ?? '';
       // a drawing or picture: a figure where the caret is (when the box's text can hold one)
-      if (multiline && this.host.pasteObject && ((!raw.trim() && !html.trim()) || startsAsCdxml(plain) || this.host.holdsObject?.(e) === true)) {
+      const refused = copyWasRefused();
+      if (multiline && this.host.pasteObject && (refused || (!raw.trim() && !html.trim()) || startsAsCdxml(plain) || this.host.holdsObject?.(e) === true)) {
         const sel = getSelection();
         const at = sel && sel.rangeCount && el.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
         this.host.pasteObject(e, (p) => this.place(at, p));
+        return;
+      }
+      // (after a drawing copied here that the browser would not put on the clipboard, never paste older clipboard text)
+      if (refused) {
+        this.host.refused?.('There is no text to paste: the drawing copied last has none.');
         return;
       }
       const clean = html ? cleanPastedHtml(html, multiline) : '';

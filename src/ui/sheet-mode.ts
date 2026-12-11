@@ -2514,8 +2514,8 @@ export class SheetMode {
     const R = { ...v.sel.range };
     const read = await this.readBlock(null);
     if (!read) return;
-    const { block, fromClip } = read;
-    if (!block) { this.host.flash('Copy some cells first: Paste Special pastes cells.'); return; }
+    const { got, block, fromClip } = read;
+    if (!block) { this.host.flash(got.drawing ? 'Paste Special pastes cells: the clipboard holds a drawing.' : 'Copy some cells first: Paste Special pastes cells.'); return; }
     if (block.rows * block.cols > MAX_PASTE_CELLS) { this.host.flash('That is too many cells to paste at once.'); return; }
     if (fromClip && this.clip!.cut) { this.host.flash('Paste Special works on copied cells: copy them (Ctrl+C) rather than cut them.', 6000); return; }
     const at = { row: R.r1, col: R.c1 };

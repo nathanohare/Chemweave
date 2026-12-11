@@ -163,13 +163,17 @@ async function lookAt(folder: SiFolder, name: string, known: Known | null): Prom
  * Compile the whole project and write its snapshot; the file's name, or 'theirs' when the file
  * there was saved in another program (it is left as it is). Throws when it can't be written.
  */
-export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null): Promise<Known | 'theirs'> {
+export async function writeSnapshotDocx(p: SiProject, host: Pick<SnapshotHost, 'compileHost' | 'docx'>, known: Known | null = null, stop?: () => boolean): Promise<Known | 'theirs' | 'stopped'> {
   const folder = snapshotFolder(p);
   const name = snapshotDocxName(p.title);
+  if (stop?.()) return 'stopped';
   if ((await lookAt(folder, name, known)) === 'theirs') return 'theirs';
+  if (stop?.()) return 'stopped';
   // (the flags on the SI page as comments on their text: the snapshot is to go on working from)
   const got = await compileSi(p, host.compileHost(p), undefined, { flagComments: true });
+  if (stop?.()) return 'stopped';
   const bytes = await host.docx(got.doc, p);
+  if (stop?.()) return 'stopped';
   // (the project may have become read-only meanwhile; the folder asks it again as it writes)
   if (p.readOnly) throw new Error('the project is open read-only');
   await folder.writeBytes(name, bytes);
@@ -188,6 +192,7 @@ interface State {
   /** The snapshot being made, and the change it has. */
   running: Promise<SnapshotOutcome> | null;
   runningGen: number;
+  runningWhy: SnapshotWhy;
   /** A failure (or a file changed elsewhere) was said: not again until a snapshot is written. */
   said: boolean;
   known: Known | null;
@@ -245,7 +250,7 @@ export class SnapshotKeeper {
   private state(p: SiProject): State {
     let s = this.states.get(p);
     if (!s) {
-      s = { gen: 0, done: 0, timer: null, waiting: null, want: 'timer', running: null, runningGen: 0, said: false, known: null, closed: false, discard: false };
+      s = { gen: 0, done: 0, timer: null, waiting: null, want: 'timer', running: null, runningGen: 0, runningWhy: 'timer', said: false, known: null, closed: false, discard: false };
       this.states.set(p, s);
     }
     return s;
@@ -292,8 +297,13 @@ export class SnapshotKeeper {
       if (STRENGTH[why] > STRENGTH[s.want]) s.want = why;
       return s.waiting;
     }
-    // (the one being made has every change so far: it is the answer)
-    if (s.running && (why === 'timer' || s.gen === s.runningGen)) return why === 'timer' ? Promise.resolve('skipped') : s.running;
+    // (the one being made has every change so far: it is the answer; promoting its reason so
+    // closing() or saveNow() joining a timer run is not stopped by saveQuestionOpen)
+    if (s.running && (why === 'timer' || s.gen === s.runningGen)) {
+      if (why === 'timer') return Promise.resolve('skipped');
+      if (STRENGTH[why] > STRENGTH[s.runningWhy]) s.runningWhy = why;
+      return s.running;
+    }
     s.want = why;
     const run = this.chain.then(() => this.make(p, s));
     s.waiting = run;
@@ -318,16 +328,23 @@ export class SnapshotKeeper {
     let done!: (o: SnapshotOutcome) => void;
     s.running = new Promise<SnapshotOutcome>((r) => { done = r; });
     s.runningGen = -1;
+    s.runningWhy = why;
     let out: SnapshotOutcome = 'failed';
     try {
+      // (a timer's snapshot stops before writing if Don't Save was chosen or the Save Changes question
+      // opened meanwhile; once closing() or saveNow() joins it, s.runningWhy is no longer 'timer')
+      const stop = () => s.discard || (s.runningWhy === 'timer' && saveQuestionOpen());
       // (what was saved last is in the folder before it is read; a timer's leaves what is being typed alone)
       await this.host.saved(p, why !== 'timer');
+      if (stop()) { out = 'skipped'; return out; }
       const gen = s.gen;
       s.runningGen = gen;
-      const got = await writeSnapshotDocx(p, { compileHost: (q) => this.keeping(this.host.compileHost(q)), docx: (d, q) => this.host.docx(d, q) }, s.known);
-      if (got === 'theirs') {
+      const got = await writeSnapshotDocx(p, { compileHost: (q) => this.keeping(this.host.compileHost(q)), docx: (d, q) => this.host.docx(d, q) }, s.known, stop);
+      if (got === 'stopped') {
+        out = 'skipped';
+      } else if (got === 'theirs') {
         out = 'theirs';
-        if (!s.said || why === 'manual') this.host.flash(`“${snapshotDocxName(p.title)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
+        if (!s.said || s.runningWhy === 'manual') this.host.flash(`“${snapshotDocxName(p.title)}” ${placeOf(p)} was saved in another program since, so it was not replaced. Rename or move it to keep those changes; the Word snapshot is then saved again.`, 10000);
         s.said = true;
       } else {
         out = 'written';
@@ -337,7 +354,7 @@ export class SnapshotKeeper {
       }
     } catch (e) {
       out = p.readOnly ? 'read-only' : 'failed';
-      if (out === 'failed' && (!s.said || why === 'manual')) {
+      if (out === 'failed' && (!s.said || s.runningWhy === 'manual')) {
         this.host.flash(`The Word snapshot of “${p.title}” could not be saved: ${e instanceof Error ? e.message : String(e)}`, 8000);
         s.said = true;
       }
@@ -345,7 +362,7 @@ export class SnapshotKeeper {
       s.running = null;
       done(out);
       // (changes made while it was being made: the next one comes at the timer's next turn)
-      if (s.gen !== s.done && out !== 'theirs' && out !== 'read-only') this.arm(p, s);
+      if (!s.closed && !s.discard && s.gen !== s.done && out !== 'theirs' && out !== 'read-only') this.arm(p, s);
     }
     return out;
   }
@@ -378,7 +395,9 @@ export class SnapshotKeeper {
         if (s.gen !== s.done && !p.readOnly) this.dueOnOpen.add(snapshotFolder(p).where);
         return 'up-to-date';
       }
-      return s.gen !== s.done || s.waiting || s.running ? await this.snapshot(p, 'close') : 'up-to-date';
+      let out: SnapshotOutcome = s.gen !== s.done || s.waiting || s.running ? await this.snapshot(p, 'close') : 'up-to-date';
+      if (out === 'skipped' && s.gen !== s.done && !s.discard && !p.readOnly) out = await this.snapshot(p, 'close');
+      return out;
     } finally {
       if (this.states.get(p) === s) this.states.delete(p);
       // (no project open: the pages kept go)
