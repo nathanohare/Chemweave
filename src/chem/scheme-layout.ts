@@ -225,12 +225,12 @@ export interface SchemePlan {
 interface Step { arrow: Arrow; roles: StepRoles; plain?: boolean }
 
 /** The roles Clean Up Reaction works with: chosen by hand, or worked out again from where things are now. */
-function rolesFor(r: Arrow, items: Item[], bond: number): StepRoles {
+function rolesFor(r: Arrow, items: Item[], bond: number, doc: Doc): StepRoles {
   if (r.step?.manual) return r.step;
   const got = interpretArrow(r, items, bond);
   if (isStep(got) || !r.step) return got;
   // the stored roles, less what has since moved out of line with the arrow
-  return rolesOf(r, items, bond);
+  return rolesOf(r, items, bond, doc);
 }
 
 /** Captions that label a structure (its compound number, say): short text just below it. */
@@ -292,7 +292,7 @@ function arrowTexts(items: Item[], doc: Doc, bond: number): Map<string, Set<stri
       }
     }
     if (r.step?.manual || (!isReactionArrow(r) && !isSequenceArrow(r)) || chartArrow(doc, r.id)) continue;
-    const { above, below } = rolesOf(r, items, bond);
+    const { above, below } = rolesOf(r, items, bond, doc);
     for (const ref of [...above, ...below]) note(read, ref, [...above, ...below]);
   }
   // (an ID label tied to a structure stays its label, whatever an arrow reads it as)
@@ -353,7 +353,7 @@ function planIn(doc: Doc, m: Measure, arrowIds?: Iterable<number>): SchemePlan |
     // (curved arrows, arcs or Bézier curves, as round a catalytic cycle, are laid out by Chemistry > Reactions and Schemes > Arrange Scheme)
     // (nor is an arrow of a chart drawn in a frame: an energy diagram's, an MO diagram's axis)
     if ((ids && !ids.has(r.id)) || r.sweep || r.bez?.length || chartArrow(doc, r.id)) continue;
-    if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond) });
+    if (isReactionArrow(r)) all.push({ arrow: r, roles: rolesFor(r, items, bond, doc) });
     // a resonance or retrosynthetic arrow: lined up with the structures it joins, but not a step
     else if (isSequenceArrow(r)) all.push({ arrow: r, roles: interpretArrow(r, items, bond), plain: true });
   }

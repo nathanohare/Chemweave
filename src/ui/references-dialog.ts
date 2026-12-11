@@ -153,14 +153,24 @@ export function editReference(start: Reference, title: string, style: CiteStyle 
     form.addEventListener('input', () => sync());
     sync();
 
+    // the article the boxes were filled from (its DOI): a lookup of another article clears what that one leaves empty
+    const doiKey = (x: string) => { const v = x.trim().toLowerCase(); const i = v.indexOf('10.'); return i >= 0 ? v.slice(i) : v; };
+    let filledFrom = doiKey(start.doi ?? '');
     const lookupNow = async () => {
       status.textContent = 'Looking the DOI up on Crossref…';
       fill.disabled = true;
       try {
         const got = await lookup(doi.value);
+        const from = doiKey(got.doi || doi.value);
+        // (only when the boxes held another article's details: what was typed on a reference with no DOI is kept)
+        const other = !!filledFrom && from !== filledFrom;
         type.value = got.type;
         authors.value = got.authors.join('\n');
-        for (const k of ['title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'] as const) if (got[k]) inputs.get(k)!.value = got[k];
+        for (const k of ['title', 'journal', 'year', 'volume', 'issue', 'pages', 'doi', 'url', 'publisher'] as const) {
+          if (got[k]) inputs.get(k)!.value = got[k];
+          else if (other && k !== 'doi') inputs.get(k)!.value = '';
+        }
+        filledFrom = from;
         status.textContent = 'Filled in from Crossref: check the details, then click Save.';
         sync();
       } catch (e) {
@@ -389,6 +399,12 @@ export interface RefHolder {
   refs(): Reference[];
   /** Change the list as one undo step in that file. */
   setRefs(label: string, refs: Reference[]): void;
+  /**
+   * A group with no Undo of its own (your library): keep the references about to be deleted whole
+   * (tags, collections, PDF); the function given back puts them back (the window's Undo Delete),
+   * and says whether any was put back (none: all of them are there again already).
+   */
+  keepForUndo?(ids: string[]): () => boolean;
   /** The style chosen for this file, if one has been. */
   citeStyle(): CiteStyle | undefined;
   citeOptions(): Partial<CiteFormat> | undefined;
@@ -460,6 +476,9 @@ const splitKey = (k: string) => { const i = k.indexOf('\u0000'); return { holder
  * (Copy To, drag a row onto another file's name, or Ctrl+C and Ctrl+V); each copy is the file's
  * own, and a reference a file has already (the same DOI, or title and year) is not added twice.
  */
+/** The library Deletes the References window keeps to undo (Undo Delete). */
+const UNDO_DELETES = 20;
+
 export class ReferencesDialog {
   private d: HTMLDialogElement | null = null;
   private body!: HTMLTableSectionElement;
@@ -473,6 +492,12 @@ export class ReferencesDialog {
   private search!: HTMLInputElement;
   private editButton!: HTMLButtonElement;
   private deleteButton!: HTMLButtonElement;
+  private undoButton!: HTMLButtonElement;
+  /**
+   * Each Delete that took references from groups with no Undo of their own (your library), the
+   * latest last: Undo Delete puts back the latest one's (at most UNDO_DELETES are kept).
+   */
+  private undoDeletes: (() => boolean)[] = [];
   /** The group's own controls (see RefHolder.panel), under the style. */
   private extra!: HTMLElement;
   private panels = new Map<string, { el: HTMLElement; update(): void }>();
@@ -525,6 +550,7 @@ export class ReferencesDialog {
       else if (mod && e.key.toLowerCase() === 'c') { e.preventDefault(); this.copy(); }
       else if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); this.paste(); }
       else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); this.pickAll(); }
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === 'z' && this.undoDeletes.length) { e.preventDefault(); this.undoLastDelete(); }
     });
     this.styleSel = el('select', { id: 'refs-style' });
     for (const [k, p] of Object.entries(CITE_PRESETS)) this.styleSel.add(new Option(`${p.name} (${p.journals})`, k));
@@ -613,11 +639,12 @@ export class ReferencesDialog {
         el('span', { className: 'refs-edit' },
           this.copyTo,
           (this.editButton = button('Edit…', 'Change the reference selected (or double-click it)', () => void this.edit())),
-          (this.deleteButton = button('Delete…', 'Delete the selected references', () => void this.remove())))),
+          (this.deleteButton = button('Delete…', 'Delete the selected references', () => void this.remove())),
+          (this.undoButton = button('Undo Delete', 'Bring back the references just deleted from My Library, with their tags, collections and PDFs (Ctrl+Z)', () => this.undoLastDelete())))),
     );
     d.addEventListener('close', () => {
       if (this.searchTimer) { clearTimeout(this.searchTimer); this.searchTimer = null; }
-      d.remove(); this.d = null; this.panels.clear(); this.closed?.(); this.closed = null;
+      d.remove(); this.d = null; this.panels.clear(); this.undoDeletes = []; this.closed?.(); this.closed = null;
     });
     addCloseX(d, d.querySelector<HTMLElement>('.refs-head')!);
     document.body.append(d);
@@ -702,6 +729,7 @@ export class ReferencesDialog {
     this.copyTo.disabled = !this.selected.size || !others.length;
     this.copyTo.title = !this.selected.size ? 'Select references to copy.' : !others.length ? 'There is no other destination.' : 'Copy the selected references into another open file.';
     this.editButton.disabled = this.deleteButton.disabled = !this.selected.size;
+    this.undoButton.hidden = !this.undoDeletes.length;
     this.editButton.title = this.selected.size ? 'Change the reference selected (or double-click it)' : 'Select a reference to edit.';
     this.deleteButton.title = this.selected.size ? 'Delete the selected references' : 'Select references to delete.';
   }
@@ -1007,18 +1035,40 @@ export class ReferencesDialog {
       if (note) notes.push(`In ${h.name}: ${note}`);
     }
     const one = picked.length === 1 ? this.current() : null;
+    const it = picked.length === 1 ? 'it' : 'them';
+    const holders = [...byFile.keys()].map((k) => this.holder(k)).filter((h): h is RefHolder => !!h);
+    const own = holders.filter((h) => !h.keepForUndo).length;
+    const back = [
+      own ? `Undo in ${own > 1 ? 'each file' : 'the file'} brings ${it} back.` : '',
+      holders.some((h) => h.keepForUndo) ? `Undo Delete in this window brings ${it} back to My Library, with tags, collections and PDF.` : '',
+    ].filter(Boolean).join(' ');
     const ok = await ask(picked.length === 1 ? 'Delete Reference' : 'Delete References', [], {
       ok: 'Delete',
-      note: `Delete ${one ? shortLabel(one.r) : `${picked.length} references`}${byFile.size > 1 ? ` from ${byFile.size} files` : ''}? ${notes.join(' ')} Undo in ${byFile.size > 1 ? 'each file' : 'the file'} brings ${picked.length === 1 ? 'it' : 'them'} back.`,
+      note: `Delete ${one ? shortLabel(one.r) : `${picked.length} references`}${byFile.size > 1 ? ` from ${byFile.size} files` : ''}? ${notes.join(' ')} ${back}`.replace(/ {2,}/g, ' '),
     });
     if (!ok) return;
+    const restores: (() => boolean)[] = [];
     for (const [key, ids] of byFile) {
       const h = this.holder(key);
       if (!h) continue;
       const gone = h.refs().filter((x) => ids.has(x.id));
+      if (h.keepForUndo && gone.length) restores.push(h.keepForUndo(gone.map((x) => x.id)));
       h.setRefs(gone.length === 1 ? `Delete reference ${shortLabel(gone[0])}` : `Delete ${gone.length} references`, h.refs().filter((x) => !ids.has(x.id)));
     }
+    if (restores.length) {
+      this.undoDeletes.push(() => restores.map((f) => f()).some(Boolean));
+      if (this.undoDeletes.length > UNDO_DELETES) this.undoDeletes.shift();
+    }
     this.selected.clear();
+    this.fill();
+  }
+
+  /**
+   * Undo Delete: put back what the latest Delete took from your library (one whose references
+   * are all there again already, pasted back or synced, is passed over for the one before).
+   */
+  private undoLastDelete(): void {
+    for (let f = this.undoDeletes.pop(); f; f = this.undoDeletes.pop()) if (f()) break;
     this.fill();
   }
 }

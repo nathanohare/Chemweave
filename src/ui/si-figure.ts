@@ -76,7 +76,7 @@ export class SiFigureEditor {
         changed: (v) => {
           if (host.project.readOnly) { host.flash('This SI project is open read-only.'); return; }
           if (!host.captionStep) { void this.save({ [CAPTION_KEY]: v }); return; }
-          void host.captionStep(() => this.save({ [CAPTION_KEY]: v })).catch((err: unknown) => {
+          void host.captionStep(() => this.save({ [CAPTION_KEY]: v }).then(() => {})).catch((err: unknown) => {
             host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
             this.captionBox?.unsaved();
           });
@@ -154,12 +154,14 @@ export class SiFigureEditor {
   }
 
   /** Change the figure's entry in section.json (a value of undefined takes it out). */
-  private save(change: Json): Promise<void> {
-    this.pending = this.pending.then(() => this.saveNow(change)).then(() => {}, () => {});
-    return this.pending;
+  // (whether it was saved: a failed save has said so in a flash already)
+  private save(change: Json): Promise<boolean> {
+    const done = this.pending.then(() => this.saveNow(change));
+    this.pending = done.then(() => {}, () => {});
+    return done.catch(() => false);
   }
 
-  private async saveNow(change: Json): Promise<void> {
+  private async saveNow(change: Json): Promise<boolean> {
     const s = this.host.section;
     const caption = change[CAPTION_KEY];
     try {
@@ -177,15 +179,16 @@ export class SiFigureEditor {
     } catch (err) {
       this.host.flash(`The figure could not be saved: ${err instanceof Error ? err.message : String(err)}`);
       if (typeof caption === 'string') this.captionBox?.unsaved();
-      return;
+      return false;
     }
-    if (typeof caption === 'string') { this.host.captionChanged?.(this.id, caption); return; }
+    if (typeof caption === 'string') { this.host.captionChanged?.(this.id, caption); return true; }
     this.paint();
     this.host.chosen(this);
+    return true;
   }
 
   /** A width typed in cm; 0 clears it (the picture's own size), also an older project's "width_cm", which the figure falls back to. */
-  setWidth(cm: number): Promise<void> { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }); }
+  setWidth(cm: number): Promise<void> { return this.save(cm > 0 ? { width: Math.round(cm * 100) / 100 } : { width: undefined, width_cm: undefined }).then(() => {}); }
 
   async command(cmd: string): Promise<void> {
     let rel: string | null = null;
@@ -198,8 +201,9 @@ export class SiFigureEditor {
     // (a new picture: the old one's crop and rotation go with it, and an older project's edited copy to the Trash)
     if (!rel) return;
     const was = pictureEditOf(this.entry);
-    await this.save({ file: rel, [EDIT_KEY]: undefined });
-    if (was?.copy && rel !== was.copy) {
+    // (only once the new picture is saved: a failed save leaves the entry pointing at that copy)
+    const saved = await this.save({ file: rel, [EDIT_KEY]: undefined });
+    if (saved && was?.copy && rel !== was.copy) {
       try { await this.host.project.removeEditedCopy(this.host.section, this.id, was.copy, was.original); } catch { /* left where it is */ }
     }
   }

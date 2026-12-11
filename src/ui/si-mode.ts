@@ -7,6 +7,7 @@
 // Structures are drawn with the drawing tools (Edit Structure); compounds go to and come from
 // the Compound Library; references come from My Library.
 
+import { twoD } from '../si/spectrum-2d';
 import { textBlockName } from '../si/front-layout';
 import { dropFailureReason, markFilesTaken } from './window-drop';
 import { chargeDigitEdits, chargeNote } from '../text/charge-digits';
@@ -2527,9 +2528,8 @@ export class SiMode {
     if (!p) return null;
     try {
       await this.saved(p);
-      const j = journalOf(p.folder);
-      const make = async (): Promise<SiCompound> => { const made = await p.addCompound(sectionId); await p.setStructure(made, molfile); return made; };
-      const c = await (j ? j.step('Add from Canvas', make) : make());
+      // (in the project's queue with every other change, as one step of Undo: never while Undo reads the project again)
+      const c = await this.change(p, 'Add from Canvas', async (): Promise<SiCompound> => { const made = await p.addCompound(sectionId); await p.setStructure(made, molfile); return made; });
       this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return { id: c.id, label: displayId(p.idReport(), c.id) };
@@ -2542,12 +2542,17 @@ export class SiMode {
   /** Put a Canvas structure on an existing compound page (its structure before is replaced). */
   async replaceFromCanvas(tab: Tab, compoundId: string, molfile: string): Promise<boolean> {
     const p = tab.si;
-    const c = p?.compounds.find((x) => x.id === compoundId);
-    if (!p || !c) return false;
+    if (!p || !p.compounds.some((x) => x.id === compoundId)) return false;
     try {
       await this.saved(p);
-      const j = journalOf(p.folder);
-      await (j ? j.step('Replace Structure', () => p.setStructure(c, molfile)) : p.setStructure(c, molfile));
+      // (in the project's queue, as every change is, with the compound found again in its turn: one held from
+      // before the wait may be about to be read again, after a failed change or Undo)
+      const c = await this.change(p, 'Replace Structure', async (): Promise<SiCompound> => {
+        const now = p.compounds.find((x) => x.id === compoundId);
+        if (!now) throw new SiProjectError('The compound is no longer in the SI project, so its structure was not replaced.');
+        await p.setStructure(now, molfile);
+        return now;
+      });
       this.forgetStructure(c, p);
       if (this.tab === tab) { this.shownKey = ''; this.refresh(); }
       return true;
@@ -6280,7 +6285,7 @@ export class SiMode {
    * What was done (`changed`: whether anything was), or an Error saying why nothing was (or, when
    * it failed part way and couldn't be taken back, that part of it was saved).
    */
-  async liveChange(tab: Tab, op: SiChange, args: Json, who: string): Promise<{ done: string; changed: boolean }> {
+  async liveChange(tab: Tab, op: SiChange, args: Json, who: string, windowBusy?: () => string | null): Promise<{ done: string; changed: boolean }> {
     const p = tab.si;
     if (!p) throw new Error(`"${tab.name}" is not an SI Project.`);
     const front = (): boolean => this.tab === tab && this.project === p;
@@ -6292,7 +6297,7 @@ export class SiMode {
     const label = changeLabel(op, args, who);
     const j = journalOf(p.folder);
     let plan: Planned | null = null;
-    let wrote = false;
+    let wrote = false, tried = false, readAlready = false;
     let step: UndoStep | null = null;
     let failed: unknown = null;
     try {
@@ -6303,9 +6308,15 @@ export class SiMode {
         if (again) throw new LiveSiError(again);
         const ids = p.idReport();
         const labels = await computeLabels(p, {}, ids).catch(() => null);
+        // (and again after the labels are worked out, the last wait before writing: a window opened, another
+        // tab brought forward or typing started meanwhile would have the change land under it)
+        if (!front()) throw new LiveSiError(`"${tab.name}" is no longer the tab in front.`);
+        const late = this.typingWhy() ?? windowBusy?.() ?? null;
+        if (late) throw new LiveSiError(late);
         const planned = planChange(op, { p, ids, objects: labels ? new Set(labels.byId.keys()) : null }, args, who);
         plan = planned;
         if (!planned.write) return;
+        tried = true;
         // (whether a file was changed, not whether one was tried: a first write that failed changed nothing)
         const before = j?.written;
         step = j?.openStep ?? null;
@@ -6313,6 +6324,14 @@ export class SiMode {
           await planned.write();
           // (the found m/z kept in step with the instrument's report files, as the page's box keeps it)
           if (planned.hrms && await this.syncFound(planned.hrms)) await p.saveCompound(planned.hrms);
+        } catch (e) {
+          // (what is in memory may now differ from the files until they are read again below: a change
+          // already waiting behind this one (a box left, a box ticked) is refused, not saved with it)
+          p.revision++;
+          // (and when nothing was written, read back now, in this same turn: a change asked for meanwhile, which
+          // finds the compound again in its turn (a structure from the Canvas), never meets the refused value)
+          if (j && j.written === before) { readAlready = true; try { await p.reload(); } catch (r) { this.readBackFailed(p, r); } }
+          throw e;
         } finally {
           wrote = !j || j.written !== before;
         }
@@ -6322,18 +6341,26 @@ export class SiMode {
     }
     const done = plan as Planned | null;
     if (failed && !wrote) {
+      // (a write that failed may have changed the compound in memory before its file was refused: read back
+      // from the files, so what shows, and what a later save writes, is what was saved)
+      if (tried) {
+        // (read back already, in the failing write's own turn of the queue, when nothing was written)
+        if (!(readAlready as boolean)) await this.readBack(p);
+        this.afterLiveChange(p, null, true);
+      }
       if (failed instanceof LiveSiError || failed instanceof SiProjectError) throw new Error(inTab(`Nothing was saved. ${failed.message}`));
       throw failed;
     }
     if (failed) {
       // (part written: taken back whole, as Undo would, leaving nothing to Redo; else said)
       let back = false;
-      try {
-        // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
-        const mine = step as UndoStep | null;
-        back = !!j && !!mine && await this.queued(p, () => p.whileSure(() => j.takeBack(mine)));
-        if (back) await p.reload();
-      } catch { back = false; }
+      // (this change's own step: the one before may have the same name, such as "Set Yield (Claude Code)")
+      const mine = step as UndoStep | null;
+      // (read back whether or not it was taken back, in the same turn of the queue, so nothing waiting
+      // behind runs between the two with the part that failed in memory)
+      await this.readBack(p, async () => {
+        try { back = !!j && !!mine && await p.whileSure(() => j.takeBack(mine)); } catch { back = false; }
+      });
       this.afterLiveChange(p, done, true);
       const why = failed instanceof Error ? failed.message : String(failed);
       throw new Error(inTab(back ? `Nothing was saved: the change failed partway through, and partial writes were rolled back. ${why}` : `The change failed partway through, and part of it was saved. Use Edit ▸ Undo (Ctrl+Z) in Chemweave to revert it. ${why}`));
@@ -6361,6 +6388,18 @@ export class SiMode {
       try { this.refresh(); } catch (e) { console.error('SI page could not be drawn', e); }
     }
     this.host.changed();
+  }
+
+  /**
+   * The project read again from its files after a Live Link change failed. If that fails too, what is in
+   * memory (perhaps the refused value) is never saved: the project is read-only from then on, said.
+   */
+  private async readBack(p: SiProject, first?: () => Promise<void>): Promise<void> {
+    try { await this.queued(p, async () => { await first?.(); await p.reload(); }); } catch (e) { this.readBackFailed(p, e); }
+  }
+
+  private readBackFailed(p: SiProject, e: unknown): void {
+    p.stopSaving(`A change failed, and Chemweave could not read the project again from its files (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what was saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`);
   }
 
   /** `f` in a project's queue: after the changes on their way, before any made later. */
@@ -7063,7 +7102,8 @@ export class SiMode {
         const before = hrmsOf();
         const got = await p.whileSure(() => (redo ? j.redo() : j.undo()));
         if (got !== null) {
-          try { await p.reload(); } catch (e) { this.host.flash(`The project could not be read again: ${e instanceof Error ? e.message : String(e)}`, 8000); }
+          // (files put back but not read again: what is in memory is not saved over them, as after a Live Link change, readBack)
+          try { await p.reload(); } catch (e) { p.stopSaving(`${redo ? 'Redo' : 'Undo'} put files back, but Chemweave could not read the project again from them (${e instanceof Error ? e.message : String(e)}), so what it shows may not be what is saved. So that it isn't saved over them, it is read-only here now. To keep a copy, use File ▸ Save As; to go on editing, close it and open it again.`); }
           // (a found m/z the step put back isn't filled again from the reports at once: Ctrl+Z goes on past a fill to the change that caused it)
           const k = this.kept(p);
           k.undone.clear();
@@ -7609,16 +7649,37 @@ export class SiMode {
   private editStructure(c: SiCompound): void {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const rev = p.revision;
     void p.readStructure(c).then((mol) => {
       const contents = mol ? this.host.contentsOf(mol) : null;
       this.host.editStructure(contents, `${this.idOf(c)} ${compoundName(c) || 'Structure'}`.trim(), (got) => {
-        if (!got) return;
+        if (!got || !this.sameCompound(p, c, rev, 'structure')) return;
         if (!got.atoms.length) { this.host.flash('Nothing was drawn, so the structure was left unchanged.'); return; }
         const m = this.host.molfileOf(got);
         if (!m.molblock) { this.host.flash(m.problem ?? 'The drawing could not be read as a structure.'); return; }
-        void this.act(async () => { await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
+        void this.act(async () => { this.stillIn(p, c); await p.setStructure(c, m.molblock!); this.forgetStructure(c); });
       });
     });
+  }
+
+  /**
+   * Whether a compound is still the one a change was started on (its project open and unchanged
+   * since `rev`): a change waiting on the clipboard, a question or a window is refused, said, when
+   * Undo or a change from outside read the project again meanwhile (it would go to a compound no
+   * longer in the project, or over what the reload brought in).
+   */
+  private sameCompound(p: SiProject, c: SiCompound, rev: number, what: string): boolean {
+    if (this.project === p && p.revision === rev && p.compounds.includes(c)) return true;
+    if (this.project === p) this.host.flash(`The SI project changed meanwhile (Undo, or a change from outside). The ${what} was not put in: do it again.`, 7000);
+    return false;
+  }
+
+  /**
+   * In its turn in the queue, a change to a compound checks it is still in the project: a reload that
+   * ended after the change was asked for put new compounds in, and the old one's change is refused.
+   */
+  private stillIn(p: SiProject, c: SiCompound): void {
+    if (!p.compounds.includes(c)) throw new SiProjectError(READ_AGAIN);
   }
 
   /** The clipboard read (or a paste event's), with a message when it can't be. */
@@ -7656,6 +7717,9 @@ export class SiMode {
   private async pasteSpectrumNow(c: SiCompound, e?: ClipboardEvent, keys?: { moved: boolean; stop: () => void }): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    // (the project as it is now: Undo, or another change read back from the files, while the spectrum is read or its
+    // kind is asked replaces the compound in memory, and this one, `c`, would then be saved over it as it was)
+    const rev = p.revision;
     // (read at once: a paste event's data is only there while the event is being handled, not after the saves on their way are waited for)
     const reading = this.clipboard(e);
     await this.commitAll();
@@ -7702,6 +7766,7 @@ export class SiMode {
     const m = main;
     let saved = false;
     let back = 0;
+    if (p.revision !== rev || this.project !== p || !p.compounds.includes(c)) { this.host.flash('The SI project changed while the spectrum was read (Undo, or a change from outside). Nothing was pasted: paste it again.', 7000); return; }
     await this.act(async () => {
       const def = ALL_FIELDS.get('spectra')!;
       // (a page without the field: adding it brings back the spectra kept from when it was taken off, as adding back
@@ -7739,6 +7804,7 @@ export class SiMode {
   private async pasteStructure(c: SiCompound, e?: ClipboardEvent): Promise<void> {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
+    const rev = p.revision;
     const got = await this.clipboard(e);
     if (!got) return;
     let molblock: string | null = null;
@@ -7755,8 +7821,9 @@ export class SiMode {
       const go = await askChoice('Paste Structure', `Replace ${this.idOf(c)}’s structure with the copied structure? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go') return;
     }
+    if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = molblock;
-    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); });
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); });
   }
 
   /** Structure from Name or SMILES (structure-from-name.ts, as Document mode asks it), in the SI's drawing style; null when cancelled or not read (said). */
@@ -7776,6 +7843,7 @@ export class SiMode {
     const p = this.project!;
     if (p.readOnly) { this.host.flash('This SI project is open read-only.'); return; }
     await this.commitAll();
+    const rev = p.revision;
     const got = await this.fromName(`It becomes ${this.idOf(c)}’s structure.`);
     if (!got || this.project !== p) return;
     const m = this.host.molfileOf(got.contents);
@@ -7784,9 +7852,10 @@ export class SiMode {
       const go = await askChoice('Structure from Name', `Replace ${this.idOf(c)}’s structure with this one? (Use Edit ▸ Undo to restore it.)`, [{ value: 'go', label: 'Replace', primary: true }, { value: 'no', label: 'Cancel' }], 'no');
       if (go !== 'go' || this.project !== p) return;
     }
+    if (!this.sameCompound(p, c, rev, 'structure')) return;
     const mol = m.molblock;
     let done = false;
-    await this.act(async () => { await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
+    await this.act(async () => { this.stillIn(p, c); await p.setStructure(c, mol); this.forgetStructure(c); done = true; }, true, undefined, undefined, 'Structure from Name');
     // (the name reader's notes once the structure is in, never when it couldn't be saved)
     if (done) this.nameNotes(got.notes);
   }
@@ -7906,34 +7975,6 @@ function withColumn(shown: string[], k: string, all: string[]): string[] {
 function shortRef(r: Json): string {
   const a = Array.isArray(r.authors) && r.authors.length ? String(r.authors[0]).split(',')[0] : '';
   return [a && (Array.isArray(r.authors) && r.authors.length > 1 ? `${a} et al.` : a), partText(r.journal), partText(r.year)].filter(Boolean).join(', ') || partText(r.title) || partText(r.doi);
-}
-
-/**
- * Whether a file name names a 2-D NMR experiment: COSY, HSQC, HMBC, HMQC, NOESY, ROESY, TOCSY,
- * HOESY, DOSY, INADEQUATE or HETCOR (with g, ed, me or dqf before it, or AD after HSQC: gCOSY,
- * edHSQC, HSQCAD, dqfCOSY), or "2D NMR" with a capital D (2d alone is a compound's number).
- * COSY, HSQC, HMBC, HMQC and HETCOR are 2-D whatever is next to them ("1d_HSQC" is compound 1d's);
- * the others are 1-D with a capital "1D" just before or after them ("1D NOESY", "NOESY_1D"); a lowercase
- * 1d is a compound's number, so "1d_NOESY" and "1d tocsy" are 2-D (the maintainer: 1-D is assumed, so
- * a file name seldom says it, and a 1d there is far likelier a compound).
- */
-function twoD(name: string): boolean {
-  if (/(?:^|[^A-Za-z0-9])2D[\s_-]*(?:NMR|nmr|Nmr)/.test(name)) return true;
-  // (also run on from a nucleus: "15NHMBC")
-  const kinds = /(^|[^a-z0-9]|\d(?:h|c|n|f|p|b|si|se|sn|pt))((?:g|ed|me|dqf)?(cosy|hsqc(?:ad)?|hmbc|hmqc|noesy|roesy|tocsy|hoesy|dosy|inadequate|hetcor))(?=[^a-z0-9]|$)/gi;
-  // (a name that says 2D is 2-D whatever else it says: "2D NOESY of 1d")
-  if (/(?:^|[^A-Za-z0-9])2D(?:[^A-Za-z]|$)/.test(name)) return true;
-  for (let m = kinds.exec(name); m; m = kinds.exec(name)) {
-    // (COSY, HSQC, HMBC, HMQC and HETCOR have no 1-D form)
-    if (/^(?:cosy|hsqc(?:ad)?|hmbc|hmqc|hetcor)$/i.test(m[3])) return true;
-    // (a capital 1D right before or after it, "1D NOESY", "3a_1D_1H_NOESY", "NOESY_1D": a 1-D experiment;
-    // never the end of a number, "11d_NOESY")
-    const start = m.index + m[1].length, end = start + m[2].length;
-    // (only a capital "1D" marks a 1-D experiment: a lowercase 1d is a compound's number, as with 2d)
-    const oneD = /(?:^|[^A-Za-z0-9])1D[\s_-]*(?:1[Hh][\s_-]*)?$/.test(name.slice(0, start)) || /^[\s_-]*1D(?:[^A-Za-z0-9]|$)/.test(name.slice(end));
-    if (!oneD) return true;
-  }
-  return false;
 }
 
 /** "2b_13C.pdf" is a ¹³C NMR spectrum; "2h_IR.pdf" an IR one (2h a compound's number); "3a_29Si{1H}.pdf" a ²⁹Si one (Other NMR). */

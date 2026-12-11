@@ -23,6 +23,7 @@ import type { Template } from '../chem/templates';
 import type { Contents } from '../model';
 import { ICONS } from '../icons';
 import { dragPress } from './drag-press';
+import { windowOpened } from './window-open';
 
 /** A structure picture in a table cell, in pixels. */
 const PIC = 48;
@@ -352,6 +353,7 @@ export class KnowledgeBaseWindow {
     this.showList();
     this.showTable();
     d.show();
+    windowOpened(d);
     this.search.focus();
     if (query) this.searchChanged();
   }

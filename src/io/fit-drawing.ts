@@ -60,6 +60,10 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
     if (Math.abs(size - to.captionSize) < 0.01) delete out.size;
     return out;
   };
+  // (a shape's text keeps a size of its own as its own: with none it takes the slide master's body
+  // size on a slide, not the caption size, so a size dropped for being the caption size would
+  // change it; coordinators #1133, from #1094. Text with no size of its own is as captions' is)
+  const shapeRun = (r: TextRun): TextRun => (r.size === undefined ? run(r) : { ...r, size: r.size * k });
   const len = (v: number | undefined) => (v === undefined ? undefined : v * k);
   const para = (p: ParaStyle): ParaStyle => ({ ...p, spaceBefore: len(p.spaceBefore), spaceAfter: len(p.spaceAfter), indent: len(p.indent) });
   // what is stuck to a structure stays stuck: where it was put and the lengths it is measured in grow with it
@@ -131,8 +135,8 @@ export function fitPasted(src: Doc, to: DocStyle, bondLength?: number): void {
         x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, radius: len(s.radius), shadowSize: len(s.shadowSize), hashSpacing: len(s.hashSpacing),
         ...(s.poly ? { poly: s.poly.map(at) } : {}),
         ...(outlined || s.lineWidth !== undefined ? { lineWidth: lw } : {}),
-        // its text as captions' text is
-        ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(run), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
+        // its text as captions' text is, keeping its size as its own (shapeRun)
+        ...(s.text ? { text: { ...s.text, runs: s.text.runs.map(shapeRun), ...(s.text.paras ? { paras: s.text.paras.map(para) } : {}) } } : {}),
         ...(s.pin ? { pin: scalePin(s.pin) } : {}),
         // its effects and pattern, measured in points, grow or shrink with it as its box does
         shadowBlur: len(s.shadowBlur), softEdge: len(s.softEdge), patternSize: len(s.patternSize),

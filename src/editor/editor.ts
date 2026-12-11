@@ -73,7 +73,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -91,6 +91,8 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { withCompoundParts } from './compound-parts';
+export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
@@ -3040,14 +3042,18 @@ export class Editor {
     const h = this.hitTest(d.start);
     let from = h?.kind === 'atom' ? doc.atoms.get(h.id) : undefined;
     if (from && (from.multi || ring.includes(from.id))) return;
+    const made = !from;
     from ??= doc.addAtom(d.start.x, d.start.y);
     const at = doc.centreOf({ multi: ring })!;
     const pt = doc.addAtom(at.x, at.y, 0, { multi: ring.slice(), ringOf: ring.slice(), variable: true, ...(from.s && from.s !== 1 ? { s: from.s } : {}) });
     doc.addBond(from.id, pt.id, 1, 'solid', from.s && from.s !== 1 ? { s: from.s } : {});
     this.lastEdited = from.id;
     this.sel = emptySel();
-    // (with its two ends, as a clicked bond is picked: a drag straight after moves it)
-    this.addToSel({ kind: 'bond', id: doc.adj.get(pt.id)![0] });
+    // (a new bond is picked with its two ends, as a clicked bond is: a drag straight after moves
+    // it. From an atom that was there before, just the new point is picked, which Delete takes away
+    // with its bond: never that atom, with its other bonds or on its own; coordinators #1131, from #1089)
+    if (made) this.addToSel({ kind: 'bond', id: doc.adj.get(pt.id)![0] });
+    else this.sel.atoms.add(pt.id);
   }
 
   /**
@@ -3289,7 +3295,8 @@ export class Editor {
 
   /** Which way a curved arrow bends: towards the side the pointer swung out to, else to the left. */
   private bendSide(d: Drag, end: Vec): number {
-    return this.swing(d, d.start, end) ?? 1;
+    // (from where the arrow starts: a Shift-drag from an arrow branches from its nearest end or middle; #797 review)
+    return this.swing(d, this.branchStart(d), end) ?? 1;
   }
 
   /**
@@ -3301,6 +3308,14 @@ export class Editor {
     let most = 0;
     for (const q of d.path ?? []) { const o = dot(sub(q, a), n); if (Math.abs(o) > Math.abs(most)) most = o; }
     return Math.abs(most) > this.tol(4) ? (most > 0 ? -1 : 1) : undefined;
+  }
+
+  /** The point of the pointer's path farthest from the line from a to b (where it swung out to). */
+  private swingPoint(d: Drag, a: Vec, b: Vec): Vec | null {
+    const n = perp(norm(sub(b, a)));
+    let most = 0, at: Vec | null = null;
+    for (const q of d.path ?? []) { const o = Math.abs(dot(sub(q, a), n)); if (o > most) { most = o; at = q; } }
+    return at;
   }
 
   /**
@@ -3327,7 +3342,18 @@ export class Editor {
     const a = from.kind === 'point' ? from.p : d.start;
     // (swing gives the sign of the sweep that bulges towards the pointer; pushArrow's side is the
     // side the arrow bulges to, +1 being perp of the line from start to end: the other way round)
-    const swung = this.swing(d, a, p);
+    // (whether it swung is measured against the pointer's own line, so a straight drag never counts;
+    // which side, against the line the arrow will take, from its snapped tail to its snapped head, since
+    // the pointer stops anywhere on the target; coordinators #797, from #606, and its review)
+    let swung = this.swing(d, a, p);
+    if (swung !== undefined) {
+      const line = pushArrow(doc, m, from, to, { s: !!t.style.s });
+      const far = this.swingPoint(d, a, p);
+      if (line && far) {
+        const o = dot(sub(far, line.tail), perp(norm(sub(line.head, line.tail))));
+        if (Number.isFinite(o) && o !== 0) swung = o > 0 ? -1 : 1;
+      }
+    }
     return pushArrow(doc, m, from, to, { side: swung === undefined ? undefined : -swung, s: !!t.style.s });
   }
 
@@ -5431,6 +5457,18 @@ export class Editor {
     return this.selNotes;
   }
 
+  /** A copy of what clicks said about the selection now (selNotes), to give a rebuilt selection with selectWithNotes. */
+  selectionNotes(): { own: Set<number>; out: Set<number> } | null {
+    const n = this.selNotes;
+    return n && n.sel === this.sel ? { own: new Set(n.own), out: new Set(n.out) } : null;
+  }
+
+  /** Select `sel`, a rebuilt copy of a selection, with what clicks said about that one (Cut's delete keeps a Shift+click's bond). */
+  selectWithNotes(sel: Selection, notes: { own: Set<number>; out: Set<number> } | null): void {
+    this.sel = sel;
+    this.selNotes = notes ? { sel, own: new Set(notes.own), out: new Set(notes.out) } : null;
+  }
+
   /** Whether no selected bond but `bond` holds atom `a`. */
   private heldByNoOtherBond(a: number, bond: number): boolean {
     return ![...(this.doc.adj.get(a) ?? [])].some((x) => x !== bond && this.sel.bonds.has(x));
@@ -6032,7 +6070,12 @@ export class Editor {
     }
   }
 
-  deleteSelection(): void {
+  /**
+   * Delete the selection, with every part of the compound objects in it (withCompoundParts).
+   * `asIs`: the selection already holds those parts, less any left in place on purpose (Cut keeps
+   * what it couldn't copy), so it is deleted just as it is.
+   */
+  deleteSelection(asIs = false): void {
     // a curved arrow's join that was pressed: Delete takes out just that join
     const a = this.activePoint();
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
@@ -6040,11 +6083,11 @@ export class Editor {
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
-    const s = this.sel;
+    const picked = this.sel, s = asIs ? picked : withCompoundParts(doc, picked);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
     const kept = new Set<number>();
-    if (this.selNotes?.sel === s) {
+    if (this.selNotes?.sel === picked) {
       for (const id of this.selNotes.out) {
         const b = doc.bonds.get(id);
         if (!b || s.bonds.has(id)) continue;
@@ -6052,11 +6095,13 @@ export class Editor {
       }
     }
     doc.edit('Delete', () => {
+      // (shapes first: a charge sign or radical dot finds the atom it is stuck to while it is still
+      // there, rather than taking one from an atom nearby that stays)
+      for (const id of s.shapes) removeShapeAndCharge(doc, id, s.shapes);
       for (const id of s.bonds) this.removeBondAndOrphans(id);
       for (const id of s.atoms) if (!kept.has(id)) doc.removeAtom(id);
       for (const id of s.captions) doc.removeCaption(id);
       for (const id of s.arrows) doc.removeArrow(id);
-      for (const id of s.shapes) removeShapeAndCharge(doc, id);
     });
     this.sel = emptySel();
     this.changed();
@@ -6105,7 +6150,16 @@ export class Editor {
     else if (h.kind === 'bond') this.removeBondAndOrphans(h.id);
     else if (h.kind === 'caption') doc.removeCaption(h.id);
     else if (h.kind === 'arrow') doc.removeArrow(h.id);
-    else removeShapeAndCharge(doc, h.id);
+    else {
+      // (an energy diagram, plate or other compound object erased by its frame goes whole, as Delete takes it)
+      const whole = withCompoundParts(doc, { atoms: new Set(), bonds: new Set(), captions: new Set(), arrows: new Set(), shapes: new Set([h.id]) });
+      if (whole.shapes.size === 1 && !whole.atoms.size && !whole.captions.size && !whole.arrows.size) { removeShapeAndCharge(doc, h.id); return; }
+      for (const id of whole.shapes) removeShapeAndCharge(doc, id, whole.shapes);
+      for (const id of whole.bonds) if (doc.bonds.has(id)) doc.removeBond(id);
+      for (const id of whole.atoms) doc.removeAtom(id);
+      for (const id of whole.captions) doc.removeCaption(id);
+      for (const id of whole.arrows) doc.removeArrow(id);
+    }
   }
 
   /** Remove a bond and any bare carbon left on its own. */
@@ -6919,7 +6973,7 @@ export class Editor {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
     if (!r || !isStepArrow(this.doc, r)) return null;
-    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength);
+    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength, this.doc);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
     if (roles.manual || roles.reactants.length || !roles.products.length) return roles;
@@ -8403,6 +8457,12 @@ export class Editor {
     // cation's or anion's •+ or •− shows the charge too)
     const was = doc.atoms.get(id);
     if (was?.hideCharge && was.charge && !circledChargesOf(doc, was).length && !radicalIonsOf(doc, was).length) doc.updateAtom(id, { charge: 0, hideCharge: undefined });
+    // (signs left that show only part of the charge, one ⊖ for a −2: the label shows the charge; #797 review)
+    else if (was?.hideCharge && was.charge && signsShown(doc, was) !== was.charge) {
+      doc.updateAtom(id, { hideCharge: undefined });
+      for (const x of ownSymbols(doc, was, CHARGE_SIGNS)) doc.removeShape(x.id);
+      radicalIonsToDots(doc, was);
+    }
     if (!t) { doc.updateAtom(id, { label: null, z: 6, fileLabel: false }); return; }
     const z = elementNumber(t);
     // (a group only where it is one of the program's own nicknames, and on an atom with one bond
@@ -10836,10 +10896,6 @@ function sameHit(a: Hit, b: Hit): boolean {
 
 export { MERGE_FRACTION, atomAt };
 
-/** The symbols that show a charge of one: circled, or a + or − moved off a label. */
-const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
-/** The radical cation and anion symbols. */
-const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
 
 /**
  * Give an atom a charge, inside an edit. A charge of one goes in a circle (a ⊕ or ⊖ symbol at
@@ -10906,7 +10962,7 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
  * an atom's charge takes that charge with it, so the atom gets its hydrogens back as it should
  * (deleting the + of an OH⁺ leaves O, not an OH with a hidden charge).
  */
-export function removeShapeAndCharge(doc: Doc, id: number): void {
+export function removeShapeAndCharge(doc: Doc, id: number, going?: ReadonlySet<number>): void {
   const s = doc.shapes.get(id);
   const sign = s?.kind === 'symbol' ? ({ Plus: 1, CirclePlus: 1, Minus: -1, CircleMinus: -1, RadicalCation: 1, RadicalAnion: -1 } as Record<string, number>)[s.symbol ?? ''] : undefined;
   doc.removeShape(id);
@@ -10917,7 +10973,8 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
     // radical isn't kept.)
     const pinned = s.pin?.on === 'atom' ? doc.atoms.get(s.pin.ref[0]) : undefined;
     const c = { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 };
-    const owner = pinned ?? [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
+    // (a dot stuck to an atom that is gone takes no radical from another atom nearby)
+    const owner = s.pin?.on === 'atom' ? pinned : [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].filter((a) => a.radical === 'doublet').sort((p, q) => dist(p, c) - dist(q, c))[0];
     if (owner?.radical === 'doublet' && !radicalDotsOf(doc, owner).length && !radicalIonsOf(doc, owner).length) doc.updateAtom(owner.id, { radical: undefined });
     return;
   }
@@ -10932,17 +10989,55 @@ export function removeShapeAndCharge(doc: Doc, id: number): void {
   // whatever charge it left (an anion made neutral, −2 made −1), and taking it away gives the
   // charge it took back
   const showsCharge = (a: Atom) => !!a.hideCharge && Math.sign(a.charge) === sign;
-  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign;
+  // (not an atom a sign deleted with this one has just taken to 0: that charge is gone already; #797 review)
+  const leftNeutral = (a: Atom) => ion && !!a.radical && Math.sign(a.charge) !== sign && !(going && a.charge === 0);
   const near = [...doc.atomsNear(c, 0.8 * doc.style.bondLength)].sort((p, q) => dist(p, c) - dist(q, c));
-  const owner = pinned ? (showsCharge(pinned) || leftNeutral(pinned) ? pinned : undefined)
+  // (a sign stuck to an atom that is gone takes no charge from another atom nearby)
+  const owner = s.pin?.on === 'atom' ? (pinned && (showsCharge(pinned) || leftNeutral(pinned)) ? pinned : undefined)
     : near.find((a) => showsCharge(a) && (!ion || !!a.radical)) ?? near.find(leftNeutral);
-  if (!owner) return;
+  if (!owner) {
+    // (its charge already taken by a sign deleted with it: its radical goes when nothing staying shows one)
+    if (going && ion && pinned?.radical && pinned.charge === 0 && ownSymbols(doc, pinned, [...RADICAL_IONS, 'Electron']).every((x) => going.has(x.id))) doc.updateAtom(pinned.id, { radical: undefined });
+    return;
+  }
   const charge = owner.charge - sign;
+  // (other signs of this atom deleted with it, `going`: the charge keeps its look until the last
+  // of them goes, which settles it, so each takes its own one off; #797 review)
+  // (a radical ion's radical goes now when no dot or radical-ion symbol is left that is staying, and
+  // a charge taken to 0 is not left hidden, so the order the signs go in does not matter)
+  if (going && ownSymbols(doc, owner, [...CHARGE_SIGNS, ...RADICAL_IONS]).some((x) => going.has(x.id))) {
+    const lastDot = ion && !ownSymbols(doc, owner, RADICAL_IONS).length && ownSymbols(doc, owner, ['Electron']).every((x) => going.has(x.id));
+    doc.updateAtom(owner.id, { charge, hideCharge: charge ? owner.hideCharge : undefined, ...(lastDot ? { radical: undefined } : {}) });
+    return;
+  }
   // (the atom's own signs and dots: a neighbour's, nearer it, show the neighbour's)
-  const left = ownSymbols(doc, owner, CHARGE_SIGNS).length + ownSymbols(doc, owner, RADICAL_IONS).length;
+  // the charge stays hidden only while the signs left show all of it: one ⊖ left for a −2 would
+  // say −1, so the label shows the charge instead (coordinators #797, from #606)
+  const shown = signsShown(doc, owner);
   // the radical goes too, unless another dot or radical-ion symbol still shows one
   const dots = ion && !ownSymbols(doc, owner, [...RADICAL_IONS, 'Electron']).length;
-  doc.updateAtom(owner.id, { charge, hideCharge: charge && left ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+  doc.updateAtom(owner.id, { charge, hideCharge: charge && shown === charge ? true : undefined, ...(dots ? { radical: undefined } : {}) });
+  // (and the circled signs left go, so the charge is not shown twice, in the label and by a sign,
+  // and a radical-ion symbol left becomes a plain radical dot, as the + and − keys make it; #797 review)
+  if (shown !== charge) {
+    if (charge) for (const x of ownSymbols(doc, owner, CHARGE_SIGNS)) doc.removeShape(x.id);
+    radicalIonsToDots(doc, owner);
+  }
+}
+
+/** The atom's radical-ion symbols (•+, •−) made plain radical dots at one point, as the + and − keys make them. */
+function radicalIonsToDots(doc: Doc, a: Atom): void {
+  for (const s of ownSymbols(doc, a, RADICAL_IONS)) {
+    doc.removeShape(s.id);
+    const dot = { x: s.x1, y: s.y1 };
+    const pin = s.pin ? makePin(doc, 'atom', [a.id], dot) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: dot.x, y1: dot.y, x2: dot.x, y2: dot.y, ...(s.color ? { color: s.color } : {}), ...(pin ? { pin } : {}) });
+  }
+}
+
+/** The charge an atom's own circled signs and radical-ion symbols show, added up. */
+export function signsShown(doc: Doc, a: Atom): number {
+  return ownSymbols(doc, a, [...CHARGE_SIGNS, ...RADICAL_IONS]).reduce((t, x) => t + (/Plus|Cation/.test(x.symbol ?? '') ? 1 : -1), 0);
 }
 
 /**
@@ -11016,7 +11111,13 @@ function turnDepthsOver(doc: Doc, ids: Iterable<number>): void {
     const a = doc.atoms.get(id);
     // a ring-fusion H-Dot (toward you) is an H-Dash (away) in the mirror image, and back
     if (a?.hDot) doc.updateAtom(id, { hDot: turnedHDot(a.hDot) });
-    if (!a || a.depth === undefined) continue;
+    if (!a) continue;
+    // (an atom with a 3-D place but no depth, which the flip mirrored side to side, is turned over
+    // too, or its handedness would be the mirror image's; coordinators #1133, from #1094)
+    if (a.depth === undefined) {
+      if (a.xyz) doc.updateAtom(id, { xyz: [a.xyz[0], a.xyz[1], a.xyz[2] ? -a.xyz[2] : 0] });
+      continue;
+    }
     const depth = -a.depth;
     doc.updateAtom(id, { depth, ...(a.xyz ? { xyz: [a.x, a.y, -depth] as [number, number, number] } : {}) });
     turned.push(id);

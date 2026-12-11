@@ -4,6 +4,7 @@
 // with absolute references ($A$1:$B$9), and the sheet's name when the cells are on another sheet.
 
 import { dragPress } from './drag-press';
+import { windowOpened } from './window-open';
 import { addInfo } from './info-tip';
 import type { Range } from '../sheet/refs';
 import { colName, quoteSheet } from '../sheet/refs';
@@ -244,6 +245,7 @@ export class ToolWindow {
   show(): void {
     document.body.append(this.d);
     this.d.show();
+    windowOpened(this.d);
     const first = this.form.querySelector<HTMLInputElement>('input:not([type=checkbox]):not([type=radio]), select');
     first?.focus();
     first?.select?.();

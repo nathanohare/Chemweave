@@ -7,6 +7,7 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { compareDecks, matchSlides, slideDifferences } from '../src/deck/compare';
 import { SlideComparePane, viewsOf } from '../src/ui/slide-compare';
+import { solid } from '../src/deck/background';
 
 /** A deck of Title and Content slides with these titles (and body text, when given). */
 function deckOf(slides: { title: string; body?: string; atoms?: number }[], attach = false): Deck {
@@ -62,6 +63,19 @@ describe('matching slides', () => {
     const b = deckOf([{ title: 'A' }, { title: 'C' }]);
     const c = compareDecks(viewsOf(a), viewsOf(b));
     expect(c).toEqual([expect.objectContaining({ kind: 'deleted', mine: 1, title: 'B' })]);
+  });
+});
+
+describe('backgrounds', () => {
+  it('lists a slide\'s own background and hidden background graphics as changes', () => {
+    const a = deckOf([{ title: 'A' }, { title: 'B' }]);
+    const b = deckOf([{ title: 'A' }, { title: 'B' }]);
+    b.setBackground(solid('#203040'), [1]);
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([expect.objectContaining({ kind: 'changed', mine: 1, details: ['Background changed'] })]);
+    const c = deckOf([{ title: 'A' }, { title: 'B' }]);
+    c.setBackground(undefined, [0], true);
+    expect(slideDifferences(viewsOf(a)[0], viewsOf(c)[0])).toEqual(['Background graphics hidden']);
+    expect(slideDifferences(viewsOf(c)[0], viewsOf(a)[0])).toEqual(['Background graphics shown']);
   });
 });
 
@@ -138,5 +152,75 @@ describe('accepting changes', () => {
     expect(titles(a)).toEqual(titles(b));
     expect(states()).toEqual(['accepted', 'accepted']);
     pane.close();
+  });
+});
+
+describe('layouts of a deck\'s own, and a slide\'s own header and footer', () => {
+  /** A deck of one slide with its own layout u1, named `name`, its title box at `y`, and these notes. */
+  const withLayout = (name: string, y: number, notes: string): Deck => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    const master = { ...d.master, layouts: [{ id: 'u1', name, boxes: [{ ph: 'title' as const, x: 0.1, y, w: 0.8, h: 0.15, justify: 'center' as const }] }] };
+    d.load([d.makeSlide('u1', undefined, notes, {}, master)], d.size, master);
+    return d;
+  };
+
+  it('lists a layout of its own that differs under the same id, and finds nothing more once it is accepted', () => {
+    const a = withLayout('Quote', 0.1, 'mine'), b = withLayout('Big Number', 0.6, 'theirs');
+    const before = slideDifferences(viewsOf(a)[0], viewsOf(b)[0]);
+    expect(before).toContain('Layout changed');
+    expect(a.replaceSlide(0, { ...b.copySlides([0]), version: true })).toBe(true);
+    // (the accepted slide is the other version's, layout and all: comparing again finds no change)
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([]);
+  });
+
+  it('finds nothing for two decks whose own layout is the same under the same id', () => {
+    const a = withLayout('Quote', 0.1, 'n'), b = withLayout('Quote', 0.1, 'n');
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([]);
+  });
+
+  it('lists a slide\'s own header and footer (Apply in Header & Footer) as a change', () => {
+    const a = deckOf([{ title: 'A' }, { title: 'B' }]);
+    const b = deckOf([{ title: 'A' }, { title: 'B' }]);
+    b.slides[1].hf = { number: true, date: true, dateFixed: '1 January 2020' };
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([expect.objectContaining({ kind: 'changed', mine: 1, details: ['Header & Footer changed'] })]);
+  });
+});
+
+describe('comparing a deck with many slides on one layout of its own', () => {
+  it('reads each layout of the deck\'s own once, not once a slide', () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    // (a layout that counts how often it is read: a layout can hold large pictures, so its key is built once)
+    let reads = 0;
+    const def = { id: 'u1', boxes: [{ ph: 'title' as const, x: 0.1, y: 0.1, w: 0.8, h: 0.15, justify: 'center' as const }] } as { id: string; name: string; boxes: unknown[] };
+    Object.defineProperty(def, 'name', { enumerable: true, get: () => { reads++; return 'Quote'; } });
+    const master = { ...d.master, layouts: [def as never] };
+    d.load([0, 1, 2, 3].map((i) => d.makeSlide('u1', undefined, `n${i}`, {}, master)), d.size, master);
+    reads = 0;
+    const views = viewsOf(d);
+    expect(views).toHaveLength(4);
+    expect(new Set(views.map((v) => v.layout)).size).toBe(1);
+    expect(reads).toBe(1);
+  });
+});
+
+describe('a layout pasted under the id of one deleted here', () => {
+  it('does not show the deleted layout\'s template artwork', () => {
+    // this deck once had its own layout u1 with template artwork; the layout is gone, its artwork left
+    const a = Deck.blank(new Doc());
+    a.attach();
+    const stale = { contents: new Doc().contents(), xml: ['<p:sp>Old Logo</p:sp>'], rels: [] };
+    const master = { ...a.master, art: { size: a.size, layouts: { u1: stale } } };
+    a.load([a.makeSlide('title-content', undefined, '', {}, master)], a.size, master);
+    // the other deck's own layout u1, with no artwork of its own
+    const b = Deck.blank(new Doc());
+    b.attach();
+    const theirs = { ...b.master, layouts: [{ id: 'u1', name: 'Quote', boxes: [{ ph: 'title' as const, x: 0.1, y: 0.1, w: 0.8, h: 0.15, justify: 'center' as const }] }] };
+    b.load([b.makeSlide('u1', undefined, '', {}, theirs)], b.size, theirs);
+    expect(a.pasteSlides(b.copySlides([0]))).toBe(1);
+    const id = a.slides[1].layout;
+    expect(a.master.layouts?.some((l) => l.id === id)).toBe(true);
+    expect(a.master.art?.layouts?.[id]).toBeUndefined();
   });
 });
