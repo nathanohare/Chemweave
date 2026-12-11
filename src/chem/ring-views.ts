@@ -890,6 +890,30 @@ export function depthCentres(doc: Doc, atoms: Set<number>): Set<number> {
   return out;
 }
 
+/**
+ * Wedges, at the atoms' drawn places, that show the configuration a chair, boat or other ring
+ * drawn in perspective shows by its shape (its atoms' depths): what a file for another program
+ * carries, as other programs read a configuration only from wedges and hashes (coordinators #388).
+ * Empty for structures with no ring drawn in perspective.
+ */
+export function drawnDepthWedges(doc: Doc, atoms: Set<number>): Map<number, { display: BondDisplay; a1: number; a2: number }> {
+  if (onHexGrid(doc, atoms)) return new Map();
+  const rings: number[][] = [];
+  const done = new Set<string>();
+  for (const id of atoms) for (const bid of doc.adj.get(id) ?? []) {
+    if (doc.bonds.get(bid)!.order !== 1 || outsideValence(doc.bonds.get(bid)!)) continue;
+    for (const r of ringsThroughBond(doc, bid, 6, (e) => !outsideValence(e))) {
+      const key = [...r].sort((x, y) => x - y).join(',');
+      if (r.length !== 6 || done.has(key)) continue;
+      done.add(key);
+      if (!ringBonds(doc, r).every((x) => doc.bonds.get(x)!.order === 1) || nearlyHexagon(doc, r)) continue;
+      const f = fitView(doc, { ring: r, subs: [] });
+      if (f.view !== 'flat' && f.misfit < FITS) rings.push(r);
+    }
+  }
+  return rings.length ? depthWedges(doc, rings, null) : new Map();
+}
+
 /** Was this bond drawn wavy by a chair or boat (and is it still as it drew it)? */
 export const wavyFromShape = (b: Bond): boolean => b.display === 'wavy' && shapeWavies.has(b);
 

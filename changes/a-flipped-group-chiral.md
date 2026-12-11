@@ -1,0 +1,1 @@
+Changed: Slides: opening a PowerPoint deck where a structure with wedges or hashes is flipped, on its own or by the groups it is in, now warns that the slide shows it mirrored, which for a chiral structure is the other enantiomer; it comes in as the slide shows it.

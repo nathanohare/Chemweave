@@ -738,7 +738,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
       // looks of ours that ChemDraw 25 can't keep (it draws the nearest it has): our tag holds them,
       // while ChemDraw's words are still the ones written beside it
       const look = bondLookOf(kids(b).find((k) => k.nodeName === 'objecttag' && k.getAttribute('Name') === BOND_LOOK_TAG)?.getAttribute('Value'));
-      if (look.display && ord === '1' && disp === (look.display === 'wavyWedge' ? 'Wavy' : 'Dash')) display = look.display;
+      if (look.display && look.display !== 'solid' && ord === '1' && disp === (look.display === 'wavyWedge' ? 'Wavy' : 'Dash')) display = look.display;
+      // (a wedge written only for other programs, for a chair's configuration: plain here, coordinators #388)
+      // (only while the file still has the word written: a wedge another program put there is its own)
+      else if (look.display === 'solid' && look.as && ord === '1' && disp === look.as) { display = 'solid'; swap = false; }
       let line2: Bond['line2'];
       // (ChemDraw saves a double bond with a dashed second line as its dashed aromatic bond, Order 1.5)
       if (d2 === 'Dash' && (ord === '2' || (ord === '1.5' && look.line2 === 'dash'))) { order = 2; line2 = 'dash'; }
@@ -2542,12 +2545,13 @@ function ringFromTag(n: Element, nodeIds: Map<string, number>): number[] | null 
  * wedge, Display2 Dash for a dashed second line, a plain double bond for the others), and used
  * only while those words stand.
  */
-function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge'; line2?: 'dash' | 'bold' | 'hash' } {
+function bondLookOf(json: string | null | undefined): { display?: 'hydrogen' | 'ionic' | 'wavyWedge' | 'solid'; as?: string; line2?: 'dash' | 'bold' | 'hash' } {
   if (!json) return {};
   try {
-    const v = JSON.parse(json) as { display?: unknown; line2?: unknown };
+    const v = JSON.parse(json) as { display?: unknown; line2?: unknown; as?: unknown };
     return {
-      ...(v.display === 'hydrogen' || v.display === 'ionic' || v.display === 'wavyWedge' ? { display: v.display } : {}),
+      ...(v.display === 'solid' && typeof v.as === 'string' && /^(Wedge|WedgedHash)(Begin|End)$/.test(v.as) ? { as: v.as } : {}),
+      ...(v.display === 'hydrogen' || v.display === 'ionic' || v.display === 'wavyWedge' || v.display === 'solid' ? { display: v.display } : {}),
       ...(v.line2 === 'dash' || v.line2 === 'bold' || v.line2 === 'hash' ? { line2: v.line2 } : {}),
     };
   } catch { return {}; }

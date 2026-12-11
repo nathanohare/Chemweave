@@ -1,0 +1,1 @@
+Fixed: Files: a structure drawn with chairs or other rings in perspective, which shows its configuration by its shape, now saves to CDXML and CDX (and copies to ChemDraw) with wedges and hashes for it, so other programs read the same stereochemistry; Chemweave opens the file again with the chairs drawn plain, as before.

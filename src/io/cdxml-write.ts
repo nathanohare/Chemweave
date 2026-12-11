@@ -9,7 +9,7 @@
 import { chartPictureNow } from '../render/chart-box-paint';
 import { cdxmlRootAt } from './cdxml-sniff';
 import { guidesText } from '../editor/guides';
-import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep } from '../model';
+import { CdxmlSource, keptKey, Doc, Atom, Bond, Caption, Arrow, Shape, TextRun, Entity, Kind, StepRoles, enhancedText, CHIRAL_FLAGS, fileOrderShown, flagTextSize, outsideValence, type HighlightStyle, type MorphStep, type BondDisplay } from '../model';
 import { interpretArrow, isStepArrow, linkRows, isStep, plainMeasure, rolesOf, schemeItems, type Item } from '../chem/reaction';
 import { SYMBOLS, valenceOfBonds } from '../chem/elements';
 import { labelBonds, labelSpec, layoutLabel, labelDir, labelGraph, tokenize, isGenericLabel, Measure, MiniGraph, kekulize, labelLook, labelPieces } from '../chem/labels';
@@ -26,6 +26,7 @@ import { runsForChemDraw, TEXT_TAG } from '../text/chemdraw-text';
 import { ATTACH_TAG, CHEM_TAG, IGNORE_TAG, RESULTS_TAG, attachTag } from '../editor/attached';
 import { captionSpecies } from '../chem/species';
 import { atomStereoText, bondStereoText, StereoPlacer, PlacedLabel } from '../chem/stereo';
+import { drawnDepthWedges } from '../chem/ring-views';
 import { dataUrl, fromDataUrl, rasterPng } from '../render/images';
 import { itemsToEmf } from '../render/emf';
 import { crystalItems } from '../design/xray';
@@ -743,13 +744,17 @@ class CdxmlWriter {
     let wrote = false;
     if (e.parentElement !== target) { target.appendChild(e); wrote = true; }
     if (this.doc.source?.loaded?.has(b) && !b.showStereo && !b.stereoLabel && this.untouched(this.doc.atoms.get(b.a1)!) && this.untouched(this.doc.atoms.get(b.a2)!)) {
+      // (a file saved before chairs gave wedges gets them now)
+      if (this.depthWedgeOn(e, b)) wrote = true;
       if (wrote) this.changed = true;
       return wrote;
     }
     if (!sameExcept(b, o, [])) {
       this.patchBond(e, b, o);
+      this.depthWedgeOn(e, b);
       wrote = true;
-    } else {
+    } else if (this.depthWedgeOn(e, b)) wrote = true;
+    if (sameExcept(b, o, [])) {
       const p = this.doc.atoms.get(b.a1)!, q = this.doc.atoms.get(b.a2)!;
       if ((this.connectivityChanged(p) || this.connectivityChanged(q)) && e.hasAttribute('BondCircularOrdering')) {
         e.removeAttribute('BondCircularOrdering');
@@ -1659,6 +1664,7 @@ class CdxmlWriter {
   private buildBond(b: Bond): Element {
     const e = this.el('b', { id: b.id });
     this.patchBond(e, b);
+    this.depthWedgeOn(e, b);
     return e;
   }
 
@@ -1694,6 +1700,47 @@ class CdxmlWriter {
       changed = true;
     }
     return changed;
+  }
+
+  /** The wedges rings drawn in perspective give the file (drawnDepthWedges), found once for the whole drawing. */
+  private depthWedgeMap: Map<number, { display: BondDisplay; a1: number; a2: number }> | null = null;
+  private depthWedge(bondId: number): { display: BondDisplay; a1: number; a2: number } | undefined {
+    if (!this.depthWedgeMap) {
+      this.depthWedgeMap = new Map();
+      const doc = this.doc;
+      // (only structures with depths: most have none, and are passed over at once)
+      const seen = new Set<number>();
+      for (const a of doc.atoms.values()) {
+        if (a.depth === undefined || seen.has(a.id)) continue;
+        const f = doc.fragmentOf(a.id);
+        for (const id of f) seen.add(id);
+        for (const [k, v] of drawnDepthWedges(doc, f)) this.depthWedgeMap.set(k, v);
+      }
+    }
+    return this.depthWedgeMap.get(bondId);
+  }
+
+  /**
+   * A plain bond of a ring drawn in perspective (a chair) that shows a configuration by its shape:
+   * other programs read configurations only from wedges, so the file gives them one, and our tag
+   * (with the word written) says it is drawn plain here; a wedge written so before, no longer
+   * wanted (the depths changed), is taken off (coordinators #388, the maintainer's choice). True
+   * when the element changed.
+   */
+  private depthWedgeOn(e: Element, b: Bond): boolean {
+    const dw = b.display === 'solid' && b.order === 1 ? this.depthWedge(b.id) : undefined;
+    const want = dw ? `${dw.display === 'wedge' ? 'Wedge' : 'WedgedHash'}${dw.a1 === b.a1 ? 'Begin' : 'End'}` : null;
+    const tag = kids(e).find((c) => c.nodeName === 'objecttag' && c.getAttribute('Name') === BOND_LOOK_TAG);
+    let had: string | null = null;
+    try { const v = JSON.parse(tag?.getAttribute('Value') ?? 'null'); if (v?.display === 'solid' && typeof v.as === 'string') had = v.as; } catch { /* not ours */ }
+    if (want === null && had === null) return false;
+    if (want !== null && had === want && e.getAttribute('Display') === want) return false;
+    if (tag && (want !== null || had !== null)) e.removeChild(tag);
+    if (want !== null) {
+      e.setAttribute('Display', want);
+      e.appendChild(this.el('objecttag', { TagType: 'String', Name: BOND_LOOK_TAG, Value: JSON.stringify({ display: 'solid', as: want }), Visible: 'no' }));
+    } else if (b.display === 'solid' && e.getAttribute('Display') === had) e.removeAttribute('Display');
+    return true;
   }
 
   private patchBond(e: Element, b: Bond, o?: Bond | null): void {
