@@ -278,12 +278,12 @@ describe('Cut on a curved arrow with one of its joins pressed (#932, from #972)'
     del.ed.deleteSelection();
     expect(del.doc.arrows.has(del.id)).toBe(true);
     const cut = make();
-    cut.ed.deleteSelection({ whole: true });
+    cut.ed.deleteSelection({ asIs: true, whole: true });
     expect(cut.doc.arrows.has(cut.id)).toBe(false);
     // and Cut asks for the whole selection to go
     const { readFileSync } = await import('node:fs');
     const main = readFileSync('src/main.ts', 'utf8');
     const body = main.slice(main.indexOf('async function cut('), main.indexOf('async function cut(') + 3000);
-    expect(body).toMatch(/deleteSelection\(\{ whole: true \}\)/);
+    expect(body).toMatch(/deleteSelection\(\{[^}]*\bwhole: true[^}]*\}\)/);
   });
 });
