@@ -632,3 +632,44 @@ describe('Map Atoms: a carbonyl ligand written with its mass', () => {
     expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
   }));
 });
+
+describe('Map Atoms: an exact label partner beats an acid–ester twin when growing from a pair', () => {
+  it('pairs the unchanged ester with an ester, not an acid with it, when one acid of a methyl hydrogen methanetricarboxylate is esterified', arial(() => {
+    // HC(CO2H)2(CO2Me) to HC(CO2H)(CO2Me)2: one carboxylic acid esterified (Fischer esterification,
+    // Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP 2012, ch. 10), the centre paired
+    // by hand. The ester already there stays an ester; only an acid becomes the new ester
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 100, 6], [0, 100 - L, 6, { label: 'CO2H' }], [W, 100 + L / 2, 6, { label: 'CO2H' }], [-W, 100 + L / 2, 6, { label: 'CO2Me' }]],
+        [[0, 1], [0, 2], [0, 3]]);
+      // (the product's esters drawn before its acid, so the first one looked at is an ester)
+      b = mol(doc, [[200, 100, 6], [200, 100 - L, 6, { label: 'CO2Me' }], [200 - W, 100 + L / 2, 6, { label: 'CO2Me' }], [200 + W, 100 + L / 2, 6, { label: 'CO2H' }]],
+        [[0, 1], [0, 2], [0, 3]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const m = chemMap(doc, sceneOf(doc, a, r), sceneOf(doc, b, r), new Map(), new Map([[String(a[0]), String(b[0])]]));
+    expect([String(b[1]), String(b[2])]).toContain(m.get(String(a[3])));
+    expect([String(a[1]), String(a[2])].map((k) => m.get(k))).toContain(String(b[3]));
+  }));
+
+  it('keeps an unchanged HO2C–CH2–CO2Me beside acetic acid esterified to methyl acetate, each label with its own', arial(() => {
+    // monomethyl malonate unchanged (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed., OUP
+    // 2012, ch. 25) beside the Fischer esterification of acetic acid to methyl acetate (ch. 10): the
+    // step has more acids on the left and more esters on the right, but the malonate's own labels
+    // still pair with themselves, its CH2 paired by hand
+    const doc = new Doc();
+    let a: number[] = [], b: number[] = [], acoh: number[] = [], acome: number[] = [];
+    doc.edit('Build', () => {
+      a = mol(doc, [[0, 100, 6], [W, 100 - L / 2, 6, { label: 'CO2Me' }], [-W, 100 - L / 2, 6, { label: 'HO2C' }]], [[0, 1], [0, 2]]);
+      acoh = mol(doc, [[0, 160, 6], [W, 160 - L / 2, 6, { label: 'CO2H' }]], [[0, 1]]);
+      // (the product's ester drawn before its acid)
+      b = mol(doc, [[200, 100, 6], [200 + W, 100 - L / 2, 6, { label: 'CO2Me' }], [200 - W, 100 - L / 2, 6, { label: 'HO2C' }]], [[0, 1], [0, 2]]);
+      acome = mol(doc, [[200, 160, 6], [200 + W, 160 - L / 2, 6, { label: 'CO2Me' }]], [[0, 1]]);
+    });
+    const r = new Renderer(noCanvas, noCanvas);
+    const m = chemMap(doc, sceneOf(doc, [...a, ...acoh], r), sceneOf(doc, [...b, ...acome], r), new Map(), new Map([[String(a[0]), String(b[0])]]));
+    expect(m.get(String(a[1]))).toBe(String(b[1]));
+    expect(m.get(String(a[2]))).toBe(String(b[2]));
+  }));
+});

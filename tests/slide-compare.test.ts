@@ -186,3 +186,41 @@ describe('layouts of a deck\'s own, and a slide\'s own header and footer', () =>
     expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([expect.objectContaining({ kind: 'changed', mine: 1, details: ['Header & Footer changed'] })]);
   });
 });
+
+describe('comparing a deck with many slides on one layout of its own', () => {
+  it('reads each layout of the deck\'s own once, not once a slide', () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    // (a layout that counts how often it is read: a layout can hold large pictures, so its key is built once)
+    let reads = 0;
+    const def = { id: 'u1', boxes: [{ ph: 'title' as const, x: 0.1, y: 0.1, w: 0.8, h: 0.15, justify: 'center' as const }] } as { id: string; name: string; boxes: unknown[] };
+    Object.defineProperty(def, 'name', { enumerable: true, get: () => { reads++; return 'Quote'; } });
+    const master = { ...d.master, layouts: [def as never] };
+    d.load([0, 1, 2, 3].map((i) => d.makeSlide('u1', undefined, `n${i}`, {}, master)), d.size, master);
+    reads = 0;
+    const views = viewsOf(d);
+    expect(views).toHaveLength(4);
+    expect(new Set(views.map((v) => v.layout)).size).toBe(1);
+    expect(reads).toBe(1);
+  });
+});
+
+describe('a layout pasted under the id of one deleted here', () => {
+  it('does not show the deleted layout\'s template artwork', () => {
+    // this deck once had its own layout u1 with template artwork; the layout is gone, its artwork left
+    const a = Deck.blank(new Doc());
+    a.attach();
+    const stale = { contents: new Doc().contents(), xml: ['<p:sp>Old Logo</p:sp>'], rels: [] };
+    const master = { ...a.master, art: { size: a.size, layouts: { u1: stale } } };
+    a.load([a.makeSlide('title-content', undefined, '', {}, master)], a.size, master);
+    // the other deck's own layout u1, with no artwork of its own
+    const b = Deck.blank(new Doc());
+    b.attach();
+    const theirs = { ...b.master, layouts: [{ id: 'u1', name: 'Quote', boxes: [{ ph: 'title' as const, x: 0.1, y: 0.1, w: 0.8, h: 0.15, justify: 'center' as const }] }] };
+    b.load([b.makeSlide('u1', undefined, '', {}, theirs)], b.size, theirs);
+    expect(a.pasteSlides(b.copySlides([0]))).toBe(1);
+    const id = a.slides[1].layout;
+    expect(a.master.layouts?.some((l) => l.id === id)).toBe(true);
+    expect(a.master.art?.layouts?.[id]).toBeUndefined();
+  });
+});

@@ -266,3 +266,48 @@ describe('right-to-left text in a printed SVG (#962)', () => {
     expect(svg).not.toContain('bidi-override');
   });
 });
+
+describe('a camera move on a slide with a video', () => {
+  it('keeps the video\'s blob: URL through the move and uses it again after, rather than making the file again', () => {
+    const d = Deck.blank(new Doc());
+    d.attach();
+    d.setLayout('blank' as never);
+    const made: string[] = [], revoked: string[] = [];
+    const U = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+    const was = { c: U.createObjectURL, r: U.revokeObjectURL };
+    U.createObjectURL = () => { const u = `blob:test/${made.length}`; made.push(u); return u; };
+    U.revokeObjectURL = (u: string) => { revoked.push(u); };
+    try {
+      const canvas = document.createElement('canvas');
+      const host = document.createElement('div');
+      host.append(canvas);
+      document.body.append(host);
+      HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+      HTMLMediaElement.prototype.pause = noop;
+      const doc = d.docOf(0);
+      doc.edit('video', () => doc.addShape({ kind: 'picture', x1: 10, y1: 10, x2: 200, y2: 120, src: 'data:image/png;base64,AAAA', px: { w: 1, h: 1 }, video: { src: 'data:video/mp4;base64,AAAA' } } as never));
+      (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = () => 1;
+      const p = new Player(canvas, d);
+      p.resize(960, 540, 1);
+      p.show(0);
+      expect(made).toEqual(['blob:test/0']);
+      // (a camera move under way, as a canvas slide's view flies from one place to the next)
+      const priv = p as unknown as { moving: unknown; paintOn(ctx: CanvasRenderingContext2D): void };
+      priv.moving = { kind: 'fly', from: 0, to: 0, t0: performance.now(), dur: 100 };
+      priv.paintOn(ctx2d as CanvasRenderingContext2D);
+      priv.paintOn(ctx2d as CanvasRenderingContext2D);
+      expect(revoked).toEqual([]);
+      // the move ends: the video is shown again from the same copy of its file
+      priv.moving = { kind: 'fly', from: 0, to: 0, t0: performance.now() - 1e6, dur: 0.1 };
+      priv.paintOn(ctx2d as CanvasRenderingContext2D);
+      expect(host.querySelector('video')!.getAttribute('src')).toBe('blob:test/0');
+      expect(made).toEqual(['blob:test/0']);
+      p.stop();
+      expect(revoked).toEqual(['blob:test/0']);
+      host.remove();
+    } finally {
+      U.createObjectURL = was.c;
+      U.revokeObjectURL = was.r;
+    }
+  });
+});

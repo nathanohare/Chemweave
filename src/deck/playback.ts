@@ -1083,7 +1083,7 @@ export class Player {
    * part of its file between its trims, at its volume, faded in and out, round and round unless
    * it plays once.
    */
-  private videos(on: boolean, carry = false): void {
+  private videos(on: boolean, carry = false, release = true): void {
     const host = this.canvas.parentElement;
     const spots = on && host ? [...this.current.videoSpots(this.done, this.idleFired()), ...this.current.hiddenSpots].filter((x) => !(this.noNarration && x.media.narration)) : [];
     const keep = new Set(spots.map((s) => s.id));
@@ -1099,7 +1099,8 @@ export class Player {
     // and the blob: URLs of files nothing plays now, nor will on this slide (a big video's copy is
     // not kept for the whole show: shown again, it is made again)
     const using = new Set([...this.vids.values(), ...this.carried].map((v) => v.media.src).concat(spots.map((x) => x.media.src)));
-    for (const [src, u] of this.urls) if (!using.has(src)) { u.done(); this.urls.delete(src); }
+    // (not during a camera move on the slide: its videos are hidden while it flies, then shown again)
+    if (release) for (const [src, u] of this.urls) if (!using.has(src)) { u.done(); this.urls.delete(src); }
     if (!host || !spots.length) return;
     if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
     for (const s of spots) {
@@ -1979,7 +1980,7 @@ export class Player {
         this.idle();
         return;
       }
-      this.videos(false);
+      this.videos(false, false, false);
       this.drawNow(ctx, -1, this.firedAt(now));
       return;
     }

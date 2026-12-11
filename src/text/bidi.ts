@@ -232,8 +232,20 @@ export function shapeArabic(chars: string[], widths: number[]): { chars: string[
   return { chars: out, widths: ws };
 }
 
-/** Brackets and the like, which turn round in right-to-left text. */
-const MIRROR: Record<string, string> = { '(': ')', ')': '(', '[': ']', ']': '[', '{': '}', '}': '{', '<': '>', '>': '<', '«': '»', '»': '«', '‹': '›', '›': '‹' };
+/**
+ * Brackets and the like, which turn round in right-to-left text: pairs from the Unicode Character
+ * Database's BidiMirroring.txt (brackets, guillemets, and the relations whose sense would reverse,
+ * less-than or equal, element of, subset of).
+ */
+const MIRROR: Record<string, string> = (() => {
+  const pairs = [
+    '()', '[]', '{}', '<>', '«»', '‹›', '⁅⁆', '⁽⁾', '₍₎', '〈〉', '⟨⟩', '〈〉', '《》', '「」', '『』', '【】', '〔〕', '（）', '［］', '｛｝', '＜＞',
+    '≤≥', '≦≧', '≨≩', '≪≫', '≮≯', '≰≱', '≲≳', '≶≷', '≺≻', '≼≽', '⊂⊃', '⊄⊅', '⊆⊇', '⊊⊋', '⊏⊐', '⊑⊒', '∈∋', '∉∌', '∊∍', '⊢⊣', '⋖⋗', '⋘⋙', '⋚⋛',
+  ];
+  const m: Record<string, string> = {};
+  for (const [a, b] of pairs.map((p) => [...p])) { m[a] = b; m[b] = a; }
+  return m;
+})();
 
 /**
  * A piece of text in the order its characters are seen, left to right, as a canvas draws it with the

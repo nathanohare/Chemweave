@@ -21,7 +21,14 @@ export interface SlideCompareHost {
 export function viewsOf(d: Deck): SlideView[] {
   // (a layout of the deck's own by what it is, not its id: each deck numbers its own u1, u2…, and
   // Accept brings another version's u1 in under a new id when this deck's u1 is another layout)
-  const layout = (id: string) => (isBuiltinLayout(id) ? id : `own:${stable({ ...layoutDef(d.master, id), id: '' })}`);
+  // (built once a layout, not once a slide: a layout can hold large pictures)
+  const keys = new Map<string, string>();
+  const layout = (id: string) => {
+    if (isBuiltinLayout(id)) return id;
+    let key = keys.get(id);
+    if (key === undefined) keys.set(id, (key = `own:${stable({ ...layoutDef(d.master, id), id: '' })}`));
+    return key;
+  };
   return d.slides.map((s, i) => ({ layout: layout(s.layout), contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics, hf: s.hf } }));
 }
 

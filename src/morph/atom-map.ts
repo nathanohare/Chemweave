@@ -285,9 +285,14 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
       for (const y of B.nbr.get(b) ?? []) {
         if (used.has(y)) continue;
         let best: string | null = null, bestScore = -1;
+        // (an acid or ester twin only where no label exactly like y is left beside a: an unchanged
+        // ester stays with its ester even when the step as a whole has an acid to spare)
+        const exactLeft = (A.nbr.get(a) ?? []).some((x) => !m.has(x) && exact(x, y) > 0 && !!info(x)?.key.startsWith('group:'));
         for (const x of A.nbr.get(a) ?? []) {
           if (m.has(x) || !same(x, y)) continue;
-          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + twin(x, y);
+          const tw = twin(x, y);
+          if (tw && exactLeft) continue;
+          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + tw;
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;

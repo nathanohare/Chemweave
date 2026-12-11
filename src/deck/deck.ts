@@ -2577,14 +2577,17 @@ export class Deck {
     const master: Master | undefined = added.length ? { ...this.master, layouts: [...(this.master.layouts ?? []).map(copyLayout), ...added] } : undefined;
     // (a PowerPoint template's artwork of an added layout comes with it, under its id here, when
     // this deck has the same template's art: the same size, theme and color map its colors go through)
+    // (artwork left here under an added layout's id belongs to a layout deleted since, never to it)
     const ours = this.master.art, theirs = from.master.art;
-    if (master && ours && theirs?.layouts && sameData(ours.size, theirs.size) && sameData(ours.theme ?? null, theirs.theme ?? null) && sameData(ours.clrMap ?? null, theirs.clrMap ?? null)) {
+    if (master && ours) {
+      const same = !!theirs?.layouts && sameData(ours.size, theirs.size) && sameData(ours.theme ?? null, theirs.theme ?? null) && sameData(ours.clrMap ?? null, theirs.clrMap ?? null);
       const layers = { ...(ours.layouts ?? {}) };
       let copied = false;
       for (const def of added) {
         const src = [...renamed].find(([, to]) => to === def.id)?.[0] ?? def.id;
-        const layer = theirs.layouts[src];
-        if (layer && !layers[def.id]) { layers[def.id] = structuredClone(layer); copied = true; }
+        const layer = same ? theirs!.layouts![src] : undefined;
+        if (layer) { layers[def.id] = structuredClone(layer); copied = true; }
+        else if (layers[def.id]) { delete layers[def.id]; copied = true; }
       }
       if (copied) master.art = { ...ours, layouts: layers };
     }
