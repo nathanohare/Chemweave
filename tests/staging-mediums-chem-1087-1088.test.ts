@@ -74,6 +74,20 @@ describe('Lock Structures ▸ other Sketch strokes over a locked structure', () 
     expect([doc.atoms.size, doc.bonds.size]).toEqual([n, m]);
     expect(said.length).toBeGreaterThan(0);
   });
+  it('a chain whose ink stops short of a locked atom, but whose bonds squared to a bond long would reach it, changes nothing', () => {
+    const { doc, L, sk } = setUp();
+    const n = doc.atoms.size, m = doc.bonds.size;
+    // (a zigzag of four short strokes at ±30°, ending over a bond short of the locked atom at (200, 200): squared to
+    // four whole bonds it ends on that atom)
+    const s = 0.65 * L, c30 = Math.cos(Math.PI / 6), x0 = 200 - 4 * L * c30;
+    const corners = [0, 1, 2, 3, 4].map((i) => ({ x: x0 + i * s * c30, y: 200 - (i % 2) * s * 0.5 }));
+    const ink = corners.slice(1).flatMap((q, j) => Array.from({ length: 10 }, (_, i) => ({ x: corners[j].x + (q.x - corners[j].x) * i / 10, y: corners[j].y + (q.y - corners[j].y) * i / 10 }))).concat([corners[4]]);
+    sk.stroke(ink);
+    const locked = [...doc.atoms.values()].filter((x) => x.x === 200 && x.y === 200)[0];
+    expect(doc.neighbors(locked.id).length).toBe(1);
+    expect(doc.bonds.size - m).toBe(0);
+    expect(doc.atoms.size - n).toBe(0);
+  });
   it('a circle round a lone locked atom draws no ring over it', () => {
     const doc = new Doc();
     const L = doc.style.bondLength;

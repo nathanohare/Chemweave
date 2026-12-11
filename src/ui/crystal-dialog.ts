@@ -509,7 +509,7 @@ export function askCrystal(editing: PlateData | null, L: number, opts: CrystalOp
  * second region's are then left out. A heavy hydrogen (D) is counted as H here, as it was before (left as it
  * was: whether to show D separately is for the maintainer to decide).
  */
-export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]): string {
+export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?: readonly number[] }[]): string {
   const grouped = (p: string | undefined): p is string => !!p && p !== '0';
   const old = atoms.some((a) => grouped(a.part) && a.occ === undefined);
   const firstPart = Math.min(...atoms.map((a) => (grouped(a.part) ? Number(a.part) : NaN)).filter((x) => Number.isFinite(x) && x > 0));
@@ -523,12 +523,31 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]):
   // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
   // only some of its sites shared keeps their shares; one disordered about a special position, a
   // negative part, holds both its orientations already, each half there)
-  // (only where it can be told apart from a site shared within the molecule: one disorder part at most,
-  // and the atoms outside a part all equally there)
+  // (only where it can be told apart from a site shared within the molecule: the atoms outside a disorder part
+  // all equally there, a disorder region weighed by its parts' shares added up, and no two of the atoms outside a
+  // part that are alternatives of one another, two atoms of one element (not H) closer than any bond between
+  // them can be, 1.15 Å (N≡N, 1.10 Å, is the shortest: CRC Handbook, bond lengths), as a molecule disordered
+  // over two orientations with no disorder-group column is, each orientation half there)
   const special = atoms.some((a) => Number(a.part) < 0);
-  const parts = new Set(atoms.filter((a) => grouped(a.part)).map((a) => a.part));
-  const plain = new Set(atoms.filter((a) => !grouped(a.part)).map((a) => weight(a).toFixed(2)));
-  const top = !special && parts.size <= 1 && plain.size <= 1 ? atoms.reduce((m, a) => Math.max(m, weight(a)), 0) : 1;
+  const plain = atoms.filter((a) => !grouped(a.part));
+  const looks = new Set(plain.map((a) => weight(a).toFixed(2)));
+  const partTop = new Map<string, number>();
+  for (const a of atoms) if (grouped(a.part)) partTop.set(a.part, Math.max(partTop.get(a.part) ?? 0, weight(a)));
+  const region = [...partTop.values()].reduce((m, w) => m + w, 0);
+  const shared = plain.filter((a) => weight(a) < 1 && a.el !== 'H' && a.el !== 'D');
+  const placed = shared.every((a) => a.xyz && a.xyz.length >= 3 && a.xyz.slice(0, 3).every(Number.isFinite));
+  const overlaps = placed
+    ? shared.some((a, i) => shared.some((b, j) => j > i && b.el === a.el && Math.hypot(a.xyz![0] - b.xyz![0], a.xyz![1] - b.xyz![1], a.xyz![2] - b.xyz![2]) < 1.15))
+    : false;
+  let top = !special && !overlaps && looks.size <= 1 ? Math.min(1, Math.max(plain.length ? weight(plain[0]) : 0, region)) : 1;
+  // (with no positions to tell by, a molecule whose every count comes out exactly 1/share times over, all its
+  // atoms equally there, is taken for that many overlapping orientations of the molecule, not one part of it)
+  if (!placed && top > 0 && top < 1 && !partTop.size && plain.length) {
+    const c = new Map<string, number>();
+    for (const a of plain) { const e = a.el === 'D' ? 'H' : a.el; c.set(e, (c.get(e) ?? 0) + 1); }
+    const copies = Math.round(1 / top);
+    if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
+  }
   for (const a of atoms) {
     let w = weight(a);
     if (top > 0 && top < 1) w /= top;

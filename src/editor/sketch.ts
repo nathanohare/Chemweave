@@ -365,6 +365,8 @@ export class Sketcher {
     if (k.kind === 'tap') return;
     // (Lock Structures: ink passes through the structures, so a scribble or a chain over one changes nothing)
     if (k.kind !== 'loop' && this.touchesLocked(resample(pts, 0.1 * L))) { this.passLocked(); return; }
+    // (and a chain, once its bonds are squared to a bond long at whole 30° steps, would end on or by one: it would join it)
+    if (k.kind === 'line' && this.h.locked?.() && this.touchesLocked(resample(this.squared(k.vertices), 0.1 * L))) { this.passLocked(); return; }
     if (k.kind === 'scribble') this.erase(pts);
     else if (k.kind === 'loop') this.ring(pts, k);
     else this.chain(k.vertices);
@@ -501,6 +503,16 @@ export class Sketcher {
     this.h.done();
   }
 
+  /** Where a chain drawn on the empty page puts its atoms: each bond a bond long, at a whole 30° step (as chain() does). */
+  private squared(v: Vec[]): Vec[] {
+    const L = this.L, out: Vec[] = [v[0]];
+    for (let i = 1; i < v.length; i++) {
+      const ang = Math.round(angleOf(sub(v[i], v[i - 1])) / (30 * DEG)) * 30 * DEG;
+      out.push(add(out[i - 1], fromAngle(ang, L)));
+    }
+    return out;
+  }
+
   private chain(v: Vec[]): void {
     const doc = this.h.doc;
     let last: number | null = null;
@@ -527,7 +539,10 @@ export class Sketcher {
           if (diff > Math.PI) diff = 2 * Math.PI - diff;
           ang = diff < 35 * DEG ? auto : Math.round(ang / (15 * DEG)) * 15 * DEG;
         } else ang = Math.round(ang / (30 * DEG)) * 30 * DEG;
-        cur = bondTo(doc, cur, add(cur, fromAngle(ang, L)));
+        const to = add(cur, fromAngle(ang, L));
+        // (Lock Structures: a bond would never end on or by a locked atom, which bondTo would join; the chain stops there)
+        if (this.h.locked?.() && doc.atomsNear(to, 0.5 * L0).some((a) => a.id !== cur.id)) break;
+        cur = bondTo(doc, cur, to);
       }
       last = cur.id;
     });

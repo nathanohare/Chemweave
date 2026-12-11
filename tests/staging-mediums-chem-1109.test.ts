@@ -25,6 +25,33 @@ describe('Crystal Structure ▸ a molecule only partly there', () => {
   });
 });
 
+describe('Crystal Structure ▸ a disordered molecule partly there', () => {
+  // water, H2O (textbook formula)
+  it('counts a water disordered over two orientations with no disorder-group column once', () => {
+    // (each orientation half there, the two O sites 0.6 Å apart, closer than any bond between two O atoms;
+    // O–H 0.96 Å, H–O–H 104.5°, the textbook water geometry)
+    const one = (dx: number, flip: number) => [
+      { el: 'O', occ: 0.5, xyz: [dx, 0, 0] },
+      { el: 'H', occ: 0.5, xyz: [dx + 0.76, 0.59 * flip, 0] },
+      { el: 'H', occ: 0.5, xyz: [dx - 0.76, 0.59 * flip, 0] },
+    ];
+    expect(formulaOf([...one(0, 1), ...one(0.6, -1)])).toBe('H2O');
+    // (and with no positions kept: six atoms all half there, two of each, read as two orientations)
+    expect(formulaOf(['O', 'H', 'H', 'O', 'H', 'H'].map((el) => ({ el, occ: 0.5 })))).toBe('H2O');
+    // (one water half there, with positions, is still H2O)
+    expect(formulaOf(one(0, 1))).toBe('H2O');
+  });
+
+  it('counts a half-there water whose H atoms are split over two disorder parts whole', () => {
+    // (O at 0.5 outside a part; each H split over parts 1 and 2, a quarter each)
+    const atoms = [
+      { el: 'O', occ: 0.5 },
+      ...['1', '1', '2', '2'].map((part) => ({ el: 'H', part, occ: 0.25 })),
+    ];
+    expect(formulaOf(atoms)).toBe('H2O');
+  });
+});
+
 describe('Energy diagram ▸ absolute energies past a million', () => {
   it('is kept on reading it back', () => {
     // (an illustrative absolute energy in kJ/mol, of the size a molecule of a few dozen atoms has)
