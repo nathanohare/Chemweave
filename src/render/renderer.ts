@@ -1077,10 +1077,12 @@ export class Renderer {
     const warns: Rect[] = [];
     const checks = this.showWarnings ? this.checks : null;
     const runs = doc.onlyHighlights ? null : this.stackRuns(doc);
+    // (the structures drawn in a hidden figure go with it: figureHeld)
+    const heldAtoms = figureHeld(doc).hidden.atoms;
     if (!runs) {
       // the usual layers: shapes behind the structures (filled boxes first), then arrows and text
       this.drawShapeList(ctx, doc, shapes, vis);
-      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden), warns, checks)) return;
+      if (!this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks)) return;
       this.drawArrowList(ctx, doc, doc.arrows.values(), vis);
       this.drawCaptionList(ctx, doc, doc.captions.values(), vis, warns, checks);
     } else {
@@ -1089,7 +1091,7 @@ export class Renderer {
         if (run.kind === 'shape') this.drawShapeList(ctx, doc, run.shapes, vis);
         else if (run.kind === 'arrow') this.drawArrowList(ctx, doc, run.arrows, vis);
         else if (run.kind === 'caption') this.drawCaptionList(ctx, doc, run.captions, vis, warns, checks);
-        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden), warns, checks, run.atoms);
+        else this.drawStructures(ctx, doc, vis, doc.atomsIn(vis).filter((a) => run.atoms.has(a.id) && !a.ole?.hidden && !heldAtoms.has(a.id)), warns, checks, run.atoms);
       }
     }
     if (warns.length) this.drawWarnMarks(ctx, warns);
@@ -2813,9 +2815,14 @@ export class Renderer {
   private wholeHighlights(doc: Doc, layer?: ReadonlySet<number>): Map<string, HighlightGroup> {
     const got = layer ? this.layerCache.get(layer) : this.wholeCache.get(doc);
     if (got && got.version === doc.version && got.doc === doc) return got.groups;
+    // (not the structures of a hidden figure, which aren't drawn: figureHeld)
+    const held = figureHeld(doc).hidden.atoms;
     const groups = layer
-      ? this.highlightGroups(doc, [...layer].flatMap((id) => doc.atoms.get(id) ?? []), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2)))
-      : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+      ? this.highlightGroups(doc, [...layer].flatMap((id) => (held.has(id) ? [] : doc.atoms.get(id) ?? [])), [...doc.bonds.values()].filter((b) => layer.has(b.a1) && layer.has(b.a2) && !held.has(b.a1) && !held.has(b.a2)))
+      : (() => {
+        return held.size ? this.highlightGroups(doc, [...doc.atoms.values()].filter((a) => !held.has(a.id)), [...doc.bonds.values()].filter((b) => !held.has(b.a1) && !held.has(b.a2)))
+          : this.highlightGroups(doc, doc.atoms.values(), doc.bonds.values());
+      })();
     const e = { doc, version: doc.version, groups };
     if (layer) this.layerCache.set(layer, e);
     else this.wholeCache.set(doc, e);
