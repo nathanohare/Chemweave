@@ -8626,6 +8626,7 @@ const compoundHost = {
   fromText: async (text) => {
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);
     const d = structureDoc(r.contents, ACS_1996);
     const [s] = await structuresFor(d, [{ atoms: [...d.atoms.keys()] }]);
     if (!s) return { error: 'The structure couldn\'t be read.' };
@@ -8844,6 +8845,7 @@ const findHost = {
     if (!chem.ready) return { error: engineDownText() };
     const r = await textToStructure(text, ACS_1996);
     if ('error' in r) return r;
+    if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);
     const d = structureDoc(r.contents, ACS_1996);
     const [w] = await weighMolfiles([toMolfile(d, d.atoms.keys()).molblock]);
     return w?.smiles ?? { error: 'The structure couldn\'t be read.' };
