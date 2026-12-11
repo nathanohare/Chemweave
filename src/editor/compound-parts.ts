@@ -2,7 +2,7 @@
 // with it when it is cut, copied or deleted: Delete, the Eraser, Cut and Copy all use this, so what
 // is copied is what is deleted (coordinators #796, from #350).
 
-import { isDataFrame, type Doc, type Shape } from '../model';
+import { isDataFrame, type Doc, type Pin, type Shape } from '../model';
 import type { Selection } from './arrange';
 import { frameMembers } from './frames';
 import { diagramContents } from '../design/diagrams';
@@ -11,7 +11,8 @@ import { diagramContents } from '../design/diagrams';
  * The selection with every part of the compound objects in it: an energy diagram, TLC plate,
  * Newman projection, torsional energy chart, diagram or Smart Scheme is picked by its frame, and
  * goes as a whole (its parts left behind were loose pieces of a drawing no longer there). A
- * diagram's structures, found by where they sit in its items, come with the text linked to them.
+ * diagram's structures, found by where they sit in its items, and every structure's linked text
+ * and stuck marks and arrows come with them.
  * A plain frame drawn round things with Frame goes alone, as before.
  */
 export function withCompoundParts(doc: Doc, sel: Selection): Selection {
@@ -25,9 +26,15 @@ export function withCompoundParts(doc: Doc, sel: Selection): Selection {
     const mem = frameMembers(doc, f.frame!);
     // (a diagram's structures are found by where they sit in its items, as after opening a file,
     // with their ID labels, captions and descriptors)
-    const held = new Set<number>();
-    for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { held.add(x); mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
-    if (held.size) for (const c of doc.captions.values()) if (c.attach?.atoms.some((a) => held.has(a))) mem.captions.add(c.id);
+    for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
+    // (and what goes when its structures go: the text linked to them, and marks and arrows stuck
+    // to them, lone pairs, charges, orbitals, so a cut copies all it deletes)
+    if (mem.atoms.size) {
+      const on = (p: Pin | undefined) => !!p && p.ref.slice(0, p.on === 'atom' ? 1 : 2).every((x) => mem.atoms.has(x)) && p.ref.length > 0;
+      for (const c of doc.captions.values()) if (c.attach?.atoms.some((a) => mem.atoms.has(a))) mem.captions.add(c.id);
+      for (const s of doc.shapes.values()) if (on(s.pin)) mem.shapes.add(s.id);
+      for (const r of doc.arrows.values()) if (on(r.pin?.tail) || on(r.pin?.head)) mem.arrows.add(r.id);
+    }
     for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
       if (all[k].has(id)) continue;
       all[k].add(id);

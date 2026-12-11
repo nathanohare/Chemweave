@@ -283,13 +283,20 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
     const up = added(now.above), down = added(now.below);
     // and a starting material or product drawn in line since (a second reactant, "+ B", added to a
     // step opened from a file; coordinators #796, from #424), with the + signs between them
-    // (none another arrow's stored step names: in A -> B + C -> D, C is the next step's
-    // starting material, not this step's product; `doc` gives the other arrows)
-    const theirs = doc ? namedByOtherSteps(doc, r.id, find) : new Set<Item | string>();
-    const mine = (refs: string[]) => added(refs).filter((ref) => !theirs.has(find(ref) ?? ref));
-    const more = mine(now.reactants), after = mine(now.products);
+    // (none another step reads as its own: in A -> B + C -> D, C is the next step's starting
+    // material, not this step's product; `doc` gives the other arrows, read only when there is
+    // something new in line)
+    const newIn = added(now.reactants), newOut = added(now.products);
+    const theirs = doc && (newIn.length || newOut.length) ? otherStepsSpecies(doc, r.id, items, bond, find) : new Set<Item | string>();
+    const mine = (refs: string[]) => refs.filter((ref) => !theirs.has(find(ref) ?? ref));
+    const more = mine(newIn), after = mine(newOut);
     if (!up.length && !down.length && !more.length && !after.length) return out;
-    const plus = more.length || after.length ? mine(now.plusses ?? []) : [];
+    // (a + sign next to another step's species, not to one of this step's, stays out too)
+    const kept = [...out.reactants, ...out.products, ...more, ...after].map(find).filter((x): x is Item => !!x);
+    const dropped = [...newIn, ...newOut].filter((ref) => !more.includes(ref) && !after.includes(ref)).map(find).filter((x): x is Item => !!x);
+    const near = (p: Item, xs: Item[]) => Math.min(...xs.map((x) => Math.hypot((x.box.x1 + x.box.x2 - p.box.x1 - p.box.x2) / 2, (x.box.y1 + x.box.y2 - p.box.y1 - p.box.y2) / 2)));
+    const ours = (ref: string) => { const p = find(ref); return !p || !dropped.length || near(p, kept) < near(p, dropped); };
+    const plus = more.length || after.length ? added(now.plusses ?? []).filter(ours) : [];
     return {
       ...out,
       reactants: [...out.reactants, ...more], products: [...out.products, ...after],
@@ -303,13 +310,16 @@ export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepR
   return above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out;
 }
 
-/** What the stored steps of the drawing's other arrows name (as items, where found). */
-function namedByOtherSteps(doc: Doc, id: number, find: (ref: string) => Item | undefined): Set<Item | string> {
+/**
+ * The starting materials and products the drawing's other reaction steps read as theirs now (their
+ * stored roles less what has moved out of line, or worked out from where things are), as items where found.
+ */
+function otherStepsSpecies(doc: Doc, id: number, items: Item[], bond: number, find: (ref: string) => Item | undefined): Set<Item | string> {
   const out = new Set<Item | string>();
   for (const a of doc.arrows.values()) {
-    if (a.id === id || !a.step) continue;
-    const st = a.step;
-    for (const ref of [...st.reactants, ...st.products, ...st.above, ...st.below, ...(st.plusses ?? []), ...(st.inside ?? [])]) out.add(find(ref) ?? ref);
+    if (a.id === id || !isStepArrow(doc, a)) continue;
+    const st = rolesOf(a, items, bond);
+    for (const ref of [...st.reactants, ...st.products]) out.add(find(ref) ?? ref);
   }
   return out;
 }

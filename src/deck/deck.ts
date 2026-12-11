@@ -1106,7 +1106,8 @@ function copyItems(d: Doc, m: Master, layout: LayoutId, masterToo = true): void 
     const captions = new Map<number, number>(), arrows = new Map<number, number>(), shapes = new Map<number, number>();
     for (const x of c.captions) { const { id: _i, attach: _a, ...rest } = structuredClone(x); const id = d.addCaption(rest).id; captions.set(x.id, id); added.captions.add(id); }
     for (const x of c.arrows) { const { id: _i, from: _f, to: _t, ...rest } = structuredClone(x); const id = d.addArrow(rest).id; arrows.set(x.id, id); added.arrows.add(id); }
-    for (const x of c.shapes) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
+    // (shapes in id order: an orbital's parts are told apart by their order)
+    for (const x of [...c.shapes].sort((a, b) => a.id - b.id)) { const { id: _i, ...rest } = structuredClone(x); const id = d.addShape(rest).id; shapes.set(x.id, id); added.shapes.add(id); }
     // a diagram's frame (Smart Scheme, energy diagram) names the copies of its members, not the master's
     remapFrames(d, { atoms, captions, arrows, shapes });
     // and so does every other reference: a scheme arrow's roles, pins, a ring fill's atoms, crossings

@@ -11,6 +11,7 @@
 
 import { Doc, type Shape } from '../model';
 import { orbitalParts } from '../chem/orbitals';
+import { shapeBox } from '../objects';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
@@ -147,8 +148,8 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
         // (only this orbital's parts: a group can hold several orbitals, one far from the scheme)
         for (const t of orbitalParts(doc, s.id)) add(t);
       } else if (s.orbital && s.grp !== undefined) {
-        // (a ChemDraw orbital's other parts: those in its group stuck to the same atom, or, not
-        // stuck, touching it, as an orbital's lobes meet at their atom)
+        // (a ChemDraw orbital's other parts: those in its group touching it, as an orbital's lobes
+        // meet at their atom, and not stuck to another atom)
         for (const t of doc.shapes.values()) if (t.grp === s.grp && t.orbital && !t.orb && sameOrbital(s, t)) add(t);
       }
     }
@@ -232,10 +233,13 @@ export class SchemeClip {
   }
 }
 
-/** Two parts of a ChemDraw orbital in one group: stuck to the same atom, or, neither stuck, touching (within a point). */
+/**
+ * Two parts of a ChemDraw orbital in one group: touching (within a point, as turned), as an
+ * orbital's lobes meet at their atom, and not stuck to two different atoms.
+ */
 function sameOrbital(s: Shape, t: Shape): boolean {
-  if (s.pin?.on === 'atom' || t.pin?.on === 'atom') return s.pin?.on === 'atom' && t.pin?.on === 'atom' && s.pin.ref[0] === t.pin.ref[0];
-  const box = (x: Shape) => ({ x1: Math.min(x.x1, x.x2) - 1, y1: Math.min(x.y1, x.y2) - 1, x2: Math.max(x.x1, x.x2) + 1, y2: Math.max(x.y1, x.y2) + 1 });
-  const a = box(s), b = box(t);
-  return a.x1 <= b.x2 && b.x1 <= a.x2 && a.y1 <= b.y2 && b.y1 <= a.y2;
+  const at = (x: Shape) => (x.pin?.on === 'atom' ? x.pin.ref[0] : undefined);
+  if (at(s) !== undefined && at(t) !== undefined && at(s) !== at(t)) return false;
+  const a = shapeBox(s), b = shapeBox(t);
+  return a.x1 - 1 <= b.x2 && b.x1 - 1 <= a.x2 && a.y1 - 1 <= b.y2 && b.y1 - 1 <= a.y2;
 }

@@ -890,8 +890,9 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       ? {
         headStyle: backwards ? first.tailStyle : first.headStyle, tailStyle: backwards ? first.headStyle : first.tailStyle, headType: first.headType, line: first.line, headLength: first.headLength, headWidth: first.headWidth,
         ...(first.lineWidth ? { lineWidth: first.lineWidth } : {}), ...(first.color ? { color: first.color } : {}),
+        ...(first.equilibrium ? { equilibrium: true } : {}), ...(first.shaftSpacing ? { shaftSpacing: first.shaftSpacing } : {}),
         // (with a kind chosen by hand, as a double shaft set to Reaction, so it stays a reaction step)
-        ...(first.equilibrium ? { equilibrium: true } : {}), ...(first.shaftSpacing ? { shaftSpacing: first.shaftSpacing, ...(first.kind ? { kind: first.kind } : {}) } : {}),
+        ...(first.kind && !first.sweep && !first.bez?.length ? { kind: first.kind } : {}),
       }
       : { headLength: lw * 10, headWidth: lw * 2.5 };
     for (const [id, a] of plan.arrows) {
@@ -899,8 +900,12 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       // (a line or an arc as laid out: a Bézier curve the arrow had is left behind, or it would stay curved)
       const patch: Partial<Arrow> = { tail: a.tail, head: a.head, sweep: a.sweep, bez: undefined, ellipse: undefined, step: a.step && { ...a.step, ...(r.step?.manual ? { manual: true } : {}) } };
       // an arrow that becomes curved can't stay an equilibrium or retrosynthetic arrow's two shafts
-      if (a.sweep && (r.equilibrium || r.shaftSpacing)) Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, headStyle: 'full', tailStyle: 'none' });
-      // an arrow drawn backwards (its head at the tail end) keeps pointing the same way
+      // (nor keep half heads or a retrosynthetic arrow's open (angle) head, or a kind chosen for its straight look)
+      if (a.sweep && (r.equilibrium || r.shaftSpacing || r.kind || !['full', 'none'].includes(r.headStyle) || !['full', 'none'].includes(r.tailStyle))) {
+        Object.assign(patch, { equilibrium: false, shaftSpacing: undefined, kind: undefined, headStyle: 'full', tailStyle: 'none', ...(r.headType === 'angle' ? { headType: 'solid' } : {}) });
+      }
+      // an arrow drawn backwards (its head at the tail end) keeps pointing the same way (its ends
+      // swapped, so a head put at the head end above points the way the old one did)
       if (r.headStyle === 'none' && r.tailStyle !== 'none') Object.assign(patch, { tail: a.head, head: a.tail, sweep: -a.sweep });
       doc.updateArrow(id, patch);
     }
@@ -914,7 +919,7 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
         // (a curved or small arrow is never an equilibrium's two shafts, nor half-headed: one full
         // head, as an arrow turned curved gets)
         ...(a.small || a.sweep ? { equilibrium: false, shaftSpacing: undefined, kind: undefined } : {}),
-        ...(a.sweep && !a.small ? { headStyle: 'full' as const, tailStyle: 'none' as const } : {}),
+        ...(a.sweep && !a.small ? { headStyle: 'full' as const, tailStyle: 'none' as const, ...(first?.headType === 'angle' ? { headType: 'solid' as const } : {}) } : {}),
         tail: a.tail, head: a.head, sweep: a.sweep, ...(a.step ? { step: a.step } : {}), ...(owner !== undefined ? { reagentFor: owner } : {}),
       });
       ids.push(r.id);
