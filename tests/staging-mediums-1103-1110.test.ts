@@ -170,7 +170,7 @@ describe('Newman Projection ▸ a charged group written out', () => {
 });
 
 describe('Copy Reaction as RXN ▸ the drawing edited while the engine reads it', () => {
-  it('writes each species\' V3000 molfile before waiting on the engine, not from the drawing as it is after', async () => {
+  it('writes the V3000 molfile of each species before waiting on the engine, not from the drawing as it is after', async () => {
     const fs = await import('node:fs');
     const src = fs.readFileSync('src/main.ts', 'utf8');
     const at = src.indexOf('async function stepSpecies(');
