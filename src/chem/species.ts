@@ -7,6 +7,7 @@
 // A box set to Chemical also reads a group or atom written on its own (OH, CH3, NO2, CO2H, Cl)
 // as the radical or atom it stands for, which a box left to read itself keeps as text.
 
+import { figureHeld } from '../editor/frames';
 import { atomCharge } from '../label-charge';
 import type { Caption, Doc, StepRoles } from '../model';
 import { plainText } from '../richtext';
@@ -579,6 +580,8 @@ export function captionReading(doc: Doc, c: Caption, m?: Measure): CaptionReadin
   let r: CaptionReading;
   const forced = c.chem !== undefined;
   if (c.chem === false) r = { species: null, why: 'plain', forced };
+  // (the text of a hidden figure, an energy diagram's or a Newman projection's, isn't drawn: not read either, figureHeld)
+  else if (figureHeld(doc).hidden.captions.has(c.id)) r = { species: null, why: 'tied', forced };
   else if (!forced && !mayHold(c)) r = { species: null, why: 'tied', forced };
   else if (!forced && s.arrowText.has(c.id)) r = { species: null, why: 'arrow', forced };
   else {
