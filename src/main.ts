@@ -1754,7 +1754,7 @@ async function pasteChemistry(text: string, quiet = false): Promise<boolean> {
   if (!mb && (cx || !/\s/.test(text))) {
     mb = await chem.smilesToMol(text.trim()).catch((e: unknown) => {
       const msg = e instanceof Error ? e.message : String(e);
-      if (!quiet || /chemistry engine/.test(msg)) { told = true; flash(msg, 8000); }
+      if (!quiet || /chemistry engine|background worker/i.test(msg)) { told = true; flash(msg, 8000); }
       return null;
     });
   }
