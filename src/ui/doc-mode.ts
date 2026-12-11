@@ -290,6 +290,9 @@ const VIEW_COMMANDS: Record<string, DocViewKind> = {
 /** Our own copy of document text, figures and all, for pasting back into a document. */
 const OWN_KIND = 'chem-illustrator-document';
 
+/** Said when Keep Text Only meets a drawing with no text. */
+const NO_TEXT_IN_DRAWING = 'There is no text to paste: the drawing copied last has none.';
+
 export class DocumentMode {
   /** The pane being worked in: the document's view, or with View > Document > Split Window, the one clicked last. */
   view: DocView;
@@ -2378,7 +2381,7 @@ export class DocumentMode {
     const plain = this.plainPaste;
     this.plainPaste = false;
     // (a figure copied or cut here that the browser would not put on the clipboard: that, from readPaste, not this document's older copy the clipboard still holds)
-    const refused = !plain && !!this.host.copyRefused?.();
+    const refusedCopy = !!this.host.copyRefused?.(), refused = !plain && refusedCopy;
     // our own copy (with figures and fields): in the event in a browser, else the last copy made here
     let own: OwnCopy | null = null;
     if (!refused) try {
@@ -2399,12 +2402,16 @@ export class DocumentMode {
       const r = h ? htmlToRich(h) : null;
       if (r) box.ed.replaceSelection(rt.normalizeRuns(r.runs.map((x) => ({ ...x, obj: undefined }))), r.paras.length > 1 ? r.paras : undefined);
       else if (t) box.ed.pastePlain(t);
+      else if (refusedCopy && read?.drawing) this.host.flash(NO_TEXT_IN_DRAWING);
       return;
     }
     if (own && !plain) { this.pasteOwn(own); return; }
     const got = await this.host.readPaste(e);
     // (another document shown while the clipboard was read: the paste goes nowhere rather than into it)
     if (this.file !== f) return;
+    // (Keep Text Only after a drawing copied here that the browser would not take: that drawing is what
+    // the clipboard means now, and it has no text; the older text still there is not pasted in its place)
+    if (plain && refusedCopy && got.drawing && !got.text) { this.host.flash(NO_TEXT_IN_DRAWING); return; }
     // from a menu (no paste event): the clipboard's text is still what was copied here last
     if (!e && !plain && !refused && this.clip && got.text && got.text.replace(/\r\n?/g, '\n') === this.clip.text) { this.pasteOwn(this.clip); return; }
     const ed = f.textEd;

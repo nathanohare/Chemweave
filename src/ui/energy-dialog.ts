@@ -68,9 +68,9 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
   return /^ΔG/.test(quantity) ? 'G' : /^ΔH/.test(quantity) ? 'H' : 'E';
 }
 
-/** A number written with a decimal comma ("-1,5"), optionally signed with a plus, hyphen, minus sign or en dash. */
+/** A number written with a decimal comma ("-1,5", "1,5e-3"), optionally signed with a plus, hyphen, minus sign or en dash. */
 export function isDecimalCommaNumber(s: string): boolean {
-  return /^[+\-−–]?\d+,\d+$/.test(s);
+  return /^[+\-−–]?\d+,\d+(?:[eE][+\-−–]?\d+)?$/.test(s);
 }
 
 /** Text made only of digits, separators and spaces, optionally signed (plus, hyphen, minus sign, en dash). */

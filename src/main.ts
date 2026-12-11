@@ -6036,6 +6036,7 @@ const ws: Workspace = new Workspace(doc, {
   si: {
     // (a web project open read-only has nothing to save: a write it refused still counts as a change)
     dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly); },
+    changes: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return st ? st.counter.changes : 0; },
     save: (t, how) => saveSiFile(t, how),
     saveAs: (t) => saveSiFileAs(t),
     open: async (path) => { await openSiProject(false, path); },
@@ -6243,6 +6244,8 @@ function finishTab(): void {
   }
   finishCellStructure(true);
   finishTyping();
+  // a cell or formula bar value still being typed in a sheet goes into its cell, so the tab reads unsaved
+  if (ws.active.mode === 'sheet') (sheetMode as SheetMode | undefined)?.commitTyping();
 }
 
 /** Set the window up for a tab that has just come to the front. */

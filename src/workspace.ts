@@ -197,6 +197,8 @@ export interface WorkspaceHooks {
     flush(tab: Tab): Promise<void>;
     /** The person chose not to save a project's changes as it closes (so they aren't offered for recovery). */
     discarded(tab: Tab): void;
+    /** How many changes the project has had (it goes up with each one), to tell a change made since a question was answered. */
+    changes?(tab: Tab): number;
   };
 }
 
@@ -982,6 +984,9 @@ export class Workspace {
    */
   async openAs(bytes: Uint8Array, file: string, as: { name: string; ref: FileRef; dirty: boolean; stamp: FileStamp | null; replace?: Tab; still?: () => boolean; behind?: boolean }): Promise<Tab | null> {
     if (as.replace && !this.tabs.includes(as.replace)) return null;
+    // (a structure for a figure or cell is being drawn into it: refused before opening anything, since opening
+    // the copy brings a tab to the front, which would end that drawing into the tab being replaced)
+    if (as.replace && this.drawnOver(as.replace)) return null;
     // (`behind`: a tab replaced behind the one showing, as a file reloaded from disk, is opened
     // without coming to the front, so the tab showing is never left (its typing, Outline View or
     // notes kept as they are), and an untouched new tab showing stays open)
@@ -993,10 +998,19 @@ export class Workspace {
     // (reading took a while: the tab it was to replace is gone, or changed so that it mustn't be replaced)
     // (nor while a structure for a figure or cell is drawn in the split screen's canvas being replaced:
     // the app's document holds that structure then, and the canvas waits aside until Done or Cancel)
+    // another window of the document showing is left first, as on going to another tab: a cell or
+    // caption being typed there is put into the document, so `still` sees it and the edit is not
+    // put into the copy about to be dropped
+    const old0 = as.replace;
+    const shownWindow = !!old0 && this.tabs.includes(old0) && this.active !== t && this.active.windowOf === old0;
+    if (shownWindow) { this.hooks.leave(this.active); this.noteChange(this.active); this.noteChange(old0); }
+    // (and a split screen canvas being replaced: a caption still being typed in it is finished there first)
+    if (old0 && old0 === this.pane) { this.hooks.paneLeave?.(old0); this.noteChange(old0); }
     if (as.replace && (!this.tabs.includes(as.replace) || (as.still && !as.still()) || this.drawnOver(as.replace))) {
       const shown = this.active === t;
       this.drop(t);
       if (shown && this.tabs.includes(before)) this.activate(before);
+      if (shownWindow && this.tabs.includes(this.active)) this.hooks.enter(this.active, false);
       return null;
     }
     // a damaged drawing opened anyway is a new drawing, never its file: Save doesn't write over the original
@@ -1029,8 +1043,6 @@ export class Workspace {
       // the other windows of the document show the new copy (and save to its file)
       // (one of them showing is left first, as on going to another tab: Read Mode, Find and a cell
       // being typed in end on the old copy, so the new one shows afresh)
-      const shownWindow = this.active.windowOf === old;
-      if (shownWindow) this.hooks.leave(this.active);
       for (const w of this.tabs) {
         if (w.windowOf !== old) continue;
         Object.assign(w, { windowOf: t, document: t.document, book: t.book, stamp: t.stamp, sheetState: null });
@@ -1090,8 +1102,10 @@ export class Workspace {
       if (answer === 'cancel') return false;
       if (answer === 'save' && !(await this.save(tab))) return false;
       if (answer === 'discard') { this.hooks.si?.discarded(tab); break; }
-      this.hooks.closing?.(tab);
-      if (tab === this.active || tab === this.pane) this.noteChange(tab);
+      // (what was half done or typed while it saved is counted: only in this tab, when it shows; never another tab's figure)
+      if (tab === this.active) this.hooks.closing?.(tab);
+      if (tab.mode === 'si' && this.hooks.si) await this.hooks.si.flush(tab);
+      if (tab === this.active || tab === this.pane || tab.mode === 'si') this.noteChange(tab);
     }
     if (!this.tabs.includes(tab)) return true;
     this.drop(tab);
@@ -1130,7 +1144,7 @@ export class Workspace {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
     // (what each tab answered Don't Save had then: changed again while the window waits, it is asked about again)
-    const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}`;
+    const mark = (t: Tab) => `${t.changes}|${t.deck?.edits ?? ''}|${t.document?.edits ?? ''}|${t.book?.edits ?? ''}|${t.mode === 'si' ? this.hooks.si?.changes?.(t) ?? '' : ''}`;
     const marks = new Map<Tab, string>();
     for (;;) {
       for (const t of [...this.tabs]) {
@@ -1152,7 +1166,7 @@ export class Workspace {
       this.noteChange(this.active);
       for (let i = discard.length - 1; i >= 0; i--) {
         const t = discard[i];
-        if (t.mode !== 'si' && this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) discard.splice(i, 1);
+        if (this.tabs.includes(t) && t.dirty && marks.get(t) !== mark(t)) discard.splice(i, 1);
       }
       if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
     }

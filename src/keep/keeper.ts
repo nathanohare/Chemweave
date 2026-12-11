@@ -567,11 +567,11 @@ export class Keeper {
    */
   async reload(t: Tab, auto = false): Promise<boolean> {
     // (a structure for a figure or cell drawn while this canvas waits aside, beside the document or
-    // sheet: reloaded when it is next checked after Done or Cancel; asked for, it says why not)
+    // sheet: reloaded when it is next checked after Apply or Cancel; asked for, it says why not)
     const busy = () => {
       if (!this.ws.drawnOver?.(t)) return false;
       if (!auto) {
-        this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Done or Cancel) first. The change on disk is offered again then.`, 6000);
+        this.host.flash(`${t.name} was not reloaded: finish the structure being drawn (Apply or Cancel) first. The change on disk is offered again then.`, 6000);
         // (the notice that offered it is closed: offered again at the next check)
         this.told.delete(t.id);
       }
@@ -593,6 +593,8 @@ export class Keeper {
     }
     if (!bytes) { this.host.flash(`Couldn’t read ${t.name} again.`); return false; }
     const n = await this.ws.openAs(bytes, t.name, { name: t.name, ref, dirty: false, stamp, replace: t, still, behind: true });
+    // (refused because a structure was started while the file was read: said, and offered again, as above)
+    if (!n && busy()) { this.told.delete(t.id); return false; }
     return !!n;
   }
 
@@ -875,10 +877,10 @@ export class Keeper {
 
   private async restoreVersion(tab: Tab, key: string, v: Version): Promise<boolean> {
     if (!this.ws.tabs.includes(tab)) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Done or Cancel) first, then restore it.`, 6000); return false; }
+    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
     const i = await choose('Restore Version', `Replace the current contents of ${tab.name} with the version from ${when(v.at)}? The current state is saved as a version first, so this can be undone from Version History.`, ['Cancel', 'Restore'], 1);
     if (i !== 1) return false;
-    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Done or Cancel) first, then restore it.`, 6000); return false; }
+    if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
     const bytes = await this.versions.read(key, v);
     if (!bytes) { this.host.flash('That version couldn’t be read.'); return false; }
     const p = this.prefs;
@@ -896,7 +898,9 @@ export class Keeper {
         // Version History switched off: keep this one too, but leave every version kept before as it is
         const limits = p.versionsKeep > 0
           ? { keep: p.versionsKeep, days: p.versionsDays }
-          : { keep: kept.length + 1, days: 0 };
+          : { keep: Number.POSITIVE_INFINITY, days: 0 };
+        // (a structure started while the tab's contents were read: refused before keeping anything, so no version is pushed out)
+        if (this.ws.drawnOver?.(tab)) { this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000); return false; }
         await this.versions.add(key, now.data, 'restored', { ...limits, ext: extensionOf(now.name) });
       }
     } catch (e) {
@@ -907,7 +911,7 @@ export class Keeper {
     // (`behind`: another tab brought to the front while the version was read and the tab's contents
     // kept stays in front; the restored tab takes its place behind it, and the message names it)
     const t = await this.ws.openAs(bytes, withExtension(v.file, extensionOf(v.file) || extensionOf(tab.name)), { name: tab.name, ref: tab.ref, dirty: true, stamp: tab.stamp, replace: tab, behind: true });
-    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Done or Cancel) first, then restore it.`, 6000);
+    if (!t && this.ws.drawnOver?.(tab)) this.host.flash(`The version wasn’t restored: finish the structure being drawn (Apply or Cancel) first, then restore it.`, 6000);
     if (t) this.host.flash(`Restored ${t === this.ws.active ? 'the version' : `${t.name} to the version`} from ${when(v.at)}. ${this.autoOn(t) ? 'AutoSave saves it shortly.' : 'Save to keep it.'}`, 6000);
     return !!t;
   }

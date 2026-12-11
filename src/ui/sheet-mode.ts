@@ -369,6 +369,11 @@ export class SheetMode {
     this.view.refresh();
   }
 
+  /** A cell or formula bar value still being typed goes into the cell (before a save, or closing). */
+  commitTyping(): void {
+    if (this.tab?.book) this.view.commitEdit();
+  }
+
   /** Before another tab shows: finish typing and keep the selection and scroll. */
   leave(): void {
     const t = this.tab;
@@ -2527,6 +2532,8 @@ export class SheetMode {
     if (!read) return;
     const { got, fromClip, block } = read;
     if (!block && got.drawing) {
+      // (Paste Values or Paste Formatting: a drawing is neither, and never takes a cell's formula or value away)
+      if (what !== 'all') { this.host.flash(what === 'formats' ? 'There is no formatting to paste: the clipboard holds a drawing.' : 'There are no values to paste: the clipboard holds a drawing.'); return; }
       if (isBlankDrawing(got.drawing)) { this.host.flash('There is nothing to paste.'); return; }
       const m = s.mergeAt(at.r, at.c);
       const rr = m?.r1 ?? at.r, cc = m?.c1 ?? at.c;
