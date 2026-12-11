@@ -513,11 +513,14 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
    * none and every other carbon one (null when there is no such pattern). Null when it is too big
    * to work out here (left as before).
    */
-  const hapticSystem = (listed: number[], inner: (m: number) => Bond[]) => {
+  /** The usual valence of a ring atom in an η-bonded ligand (B, C, N, O, Si, P, S, Ge, As, Se, Sb, Te). */
+  const VALENCE: Record<number, number> = { 5: 3, 6: 4, 7: 3, 8: 2, 14: 4, 15: 3, 16: 2, 32: 4, 33: 3, 34: 2, 51: 3, 52: 2 };
+  const hapticSystem = (listed: number[], inner: (m: number) => Bond[], wide: boolean) => {
     const bonds = new Set<number>();
     for (const m of listed) for (const b of inner(m)) if (!kekule.has(b.id) && (b.order === 1 || b.order === 1.5 || b.order === 2)) bonds.add(b.id);
     const atomsOf = new Set(listed);
-    const stack = [...listed];
+    // (narrow: the listed atoms' own bonds only, their 1½ bonds out left to the ring systems after)
+    const stack = wide ? [...listed] : [];
     while (stack.length) {
       const m = stack.pop()!;
       for (const bid of doc.adj.get(m) ?? []) {
@@ -547,11 +550,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       }
       if (dbl) fixedDouble.add(m);
       // (a label that is the bare symbol, "N" as an imported file may have, brings no group)
-      const most = (x.label && x.label !== SYMBOLS[x.z]) || x.charge ? 0 : ({ 5: 3, 6: 4, 7: 3, 8: 2, 15: 3, 16: 2, 34: 2 } as Record<number, number>)[x.z] ?? 0;
+      // (a label is read for its hydrogens: a ring carbon labelled CH has room for a double bond;
+      // the bare symbol, "N" as an imported file may have, brings no group)
+      const h = x.label && x.label !== SYMBOLS[x.z] ? labelHydrogens(x.label, x.z) : 0;
+      const most = h === null || x.charge ? 0 : (VALENCE[x.z] ?? 0) - h;
       room.set(m, !dbl && used + 1 <= most);
     }
-    const needs = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && (!x.label || x.label === 'C') && !x.charge && !fixedDouble.has(m); };
+    const needs = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && !x.charge && !fixedDouble.has(m) && !!room.get(m); };
     const solve = (anion: number): Set<number> | null => {
+      // (an atom with a double bond out of the system already, a fulvene's ring C=CH2, is no anion)
+      if (fixedDouble.has(anion)) return null;
       const paired = new Set<number>([anion]);
       const chosen = new Set<number>();
       let steps = 0;
@@ -616,22 +624,28 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // fused benzo ring, the phenyl of an η³-benzyl), with one listed atom as the anion and the rest
     // Kekulé round it. A double bond the drawing has out of it (a Kekulé benzo ring's, at a fusion
     // carbon) is kept, and the atom it is on takes no other.
-    const sys = hapticSystem(c.multi, inner);
-    if (!sys) continue;
+    // (the whole π-system first; failing that, as for one too big to work out or two η-bonded
+    // ligands on one fused system, the listed atoms alone, the rest left to the ring systems after)
+    const systems = [hapticSystem(c.multi, inner, true), hapticSystem(c.multi, inner, false)];
     // the anion: the carbon that can go without a double bond (an end of an allyl, the CH of a Cp),
     // as before where one has no double or 1½ bond out of the ring; else any carbon (a fusion
     // carbon, a C1 beside one); else a ring N or P with two bonds (a Kekulé pyrrolyl's N)
-    const carbon = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && !x.label; };
-    const nOrP = (m: number) => { const x = doc.atoms.get(m)!; return (x.z === 7 || x.z === 15) && (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2; };
+    const carbon = (m: number) => { const x = doc.atoms.get(m)!; return x.z === 6 && (!x.label || x.label === 'C' || x.label === 'CH'); };
+    const nOrP = (m: number) => { const x = doc.atoms.get(m)!; return [7, 15, 33, 51].includes(x.z) && (!x.label || x.label === SYMBOLS[x.z]) && all(m).length === 2; };
     const listed = ends.length ? [...ends, ...c.multi.filter((m) => !ends.includes(m))] : c.multi;
     const tries = [...listed.filter((m) => plain(m) && carbon(m)), ...listed.filter((m) => !plain(m) && carbon(m)), ...listed.filter(nOrP)];
     let anion: number | undefined, doubles: Set<number> | null = null;
-    for (const m of tries) {
-      if (charged.has(m) || hapticValence.has(m)) continue;
-      doubles = sys.solve(m);
-      if (doubles) { anion = m; break; }
+    let sys: NonNullable<(typeof systems)[number]> | null = null;
+    for (const s of systems) {
+      if (!s) continue;
+      for (const m of tries) {
+        if (charged.has(m) || hapticValence.has(m)) continue;
+        doubles = s.solve(m);
+        if (doubles) { anion = m; break; }
+      }
+      if (doubles) { sys = s; break; }
     }
-    if (anion === undefined || !doubles) continue;
+    if (anion === undefined || !doubles || !sys) continue;
     // A file with hapto bonds shows the drawing as drawn, neutral and bonded through them (the
     // charges are the engine's only): the π-system written Kekulé, as for the engine, and the atom
     // that is the anion to the engine written with its valence (V3000 VAL=: 3 for a carbon, 2 for

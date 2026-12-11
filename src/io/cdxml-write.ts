@@ -142,7 +142,9 @@ export function writeCdxml(doc: Doc, opts: WriteOptions = {}): string {
   const text = w.write();
   // (the CDX properties kept from a CDX file go on to CDX and our own clipboard only)
   const out = opts.cdx || opts.own ? text : withoutCdxOnly(text);
-  lastKept.set(doc, { text: out, els: w.keptEls, kept: doc.kept });
+  // (a file saved, not a copy: only that is adopted. A kept element the clean-up took out after it
+  // was written, its atoms gone, is not in the file)
+  if (!opts.own && !opts.cdx) lastKept.set(doc, { text: out, els: w.keptEls.map((id) => (id && !out.includes(` id="${id}"`) ? undefined : id)), kept: doc.kept });
   return out;
 }
 
@@ -3129,15 +3131,15 @@ class CdxmlWriter {
     return false;
   }
 
+  /** For each of Doc.kept, its element's id in the file written (null: none), or undefined when left out. */
+  keptEls: (string | null | undefined)[] = [];
+
   /**
    * ChemDraw objects this program keeps but doesn't show (plain bracketed groups, chemical
    * properties), for a drawing written afresh (a copy): each one with its ids pointed at the
    * things written now. A name whose thing is gone is dropped, and the object too when nothing
    * it names is left. (A file saved in place still holds them where they were.)
    */
-  /** For each of Doc.kept, its element's id in the file written (null: none), or undefined when left out. */
-  keptEls: (string | null | undefined)[] = [];
-
   private writeKept(held: readonly string[], heldEls?: readonly (string | null)[]): void {
     // (the ones the file holds already, each copy once: the rest are written)
     const inFile = new Map<string, number[]>();

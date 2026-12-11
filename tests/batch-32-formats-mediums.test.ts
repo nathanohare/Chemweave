@@ -106,6 +106,18 @@ describe('η-bonded ligands in molfiles: the anion chosen over the whole π-syst
   });
 });
 
+describe('η-bonded rings the whole-system choice must not break', () => {
+  it('gives ferrocene with one ring carbon of each Cp labelled CH the formula C10H10Fe', () => {
+    // ferrocene, C10H10Fe (Elschenbroich, ch. 15)
+    const d = new Doc();
+    d.edit('a', () => {
+      const fe = d.addAtom(0, 0, 26).id;
+      for (const dy of [-30, 30]) { const r = pentagon(d, dy); circled(d, r); d.updateAtom(r[2], { label: 'CH' }); bondHapto(d, fe, r); }
+    });
+    expect(formulas(d)).toEqual(['C10H10Fe', 'C10H10Fe']);
+  });
+});
+
 describe('Chem4Word CML of a hapto complex', () => {
   it('writes ferrocene in its ionic form: Fe²⁺, each Cp⁻ Kekulé with one C⁻ and a hydrogen on every carbon', () => {
     // ferrocene, C10H10Fe, Fe²⁺ between two C5H5⁻ (Elschenbroich, ch. 15)
@@ -122,7 +134,7 @@ describe('Chem4Word CML of a hapto complex', () => {
     expect(carbons.filter((a) => /formalCharge="-1"/.test(a))).toHaveLength(2);
     expect(carbons.every((a) => /hydrogenCount="1"/.test(a))).toBe(true);
     expect(out).not.toMatch(/order="A"/);
-    // read back, the hydrogens come to C10H10Fe
+    // read back, all ten carbons are there
     const back = cml.readCml(out)!;
     expect(back.atoms.filter((a) => a.z === 6)).toHaveLength(10);
   });
@@ -152,6 +164,20 @@ describe('CDXML saved in place: ChemDraw objects kept with the drawing after Und
     const { doc } = readCdxml(FILE);
     const [a1] = [...doc.atoms.keys()];
     doc.edit('Paste', () => doc.addKept([{ xml: '<bracketedgroup id="7" BracketedObjectIDs="5"/>', refs: { 5: `a${a1}` } }]));
+    doc.edit('Delete', () => doc.removeAtom(a1));
+    const saved = writeCdxml(doc);
+    expect(saved).not.toMatch(/<bracketedgroup/);
+    adoptSaved(doc, saved);
+    doc.undo();
+    expect(writeCdxml(doc).match(/<bracketedgroup/g)).toHaveLength(1);
+  });
+
+  it('writes the file\'s own bracketed group again once Undo brings back the atom whose deletion took it out', async () => {
+    const { readCdxml } = await import('../src/io/cdxml');
+    const { writeCdxml } = await import('../src/io/cdxml-write');
+    const { adoptSaved } = await import('../src/io/document-file');
+    const { doc } = readCdxml(FILE.replace('</page>', '<bracketedgroup id="20" BracketedObjectIDs="1" BracketUsage="Unspecified"/></page>'));
+    const [a1] = [...doc.atoms.keys()];
     doc.edit('Delete', () => doc.removeAtom(a1));
     const saved = writeCdxml(doc);
     expect(saved).not.toMatch(/<bracketedgroup/);
