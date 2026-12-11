@@ -32,7 +32,7 @@ import { cutCorners, fillInk, patternClear, patternInk, ringShadowGroups, ringSh
 import { placeholderRect, isEmptyText } from '../deck/deck';
 import { imageFor } from './images';
 import { hasShapeFx, shapeFx, type ShapeFxPaints } from './shape-fx';
-import { fxCanvas, fxSideFor, fxSrcToShare, shapeDef, traceShape } from './picture-fx';
+import { fxCanvas, fxSideFor, fxSrcToShare, hidesPart, shapeDef, traceShape } from './picture-fx';
 import { layoutTable, drawTable, type TableLayout, type TablePart } from '../table';
 import type { TableData, TextRun } from '../model';
 import { repeatLabelPlace } from '../chem/polymer';
@@ -2250,7 +2250,8 @@ export class Renderer {
     }
     // (a picture with effects worked out at about the pixels it is drawn at here: screen, zoom, export)
     const tm = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-    const img = s.src && !s.chart && !s.math ? fxCanvas(s, tm ? fxSideFor(w, h, Math.hypot(tm.a, tm.b), s.crop) : undefined) ?? imageFor(s.src) : null;
+    // (one whose effects hide part of it is never drawn whole: a gray box while its copy with them can't be made, as the vector path leaves it out)
+    const img = s.src && !s.chart && !s.math ? fxCanvas(s, tm ? fxSideFor(w, h, Math.hypot(tm.a, tm.b), s.crop) : undefined) ?? (hidesPart(s.fx) ? null : imageFor(s.src)) : null;
     ctx.save();
     if (look?.shadow) {
       // canvas shadows ignore the zoom, so they are scaled by it here

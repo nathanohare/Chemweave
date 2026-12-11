@@ -844,6 +844,12 @@ function partSvg(part: Doc): string | null {
   return pic ? pictureSvg(pic) : null;
 }
 
+/** What a copy or a file says of the pictures left out of it (drawingSvgToShare's `missed`): '' when none were. */
+export function omittedNote(missed: number): string {
+  if (!missed) return '';
+  return `${missed === 1 ? 'One cropped picture' : `${missed} cropped pictures`} could not be read and ${missed === 1 ? 'was' : 'were'} omitted.`;
+}
+
 /**
  * drawingSvg for an SVG that leaves the app (Copy as SVG): cropped pictures cut down to the part
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't

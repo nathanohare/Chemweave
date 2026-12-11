@@ -692,7 +692,7 @@ class RtfReader {
         const sq = this.field && !this.note?.hf ? /^\s*SEQ\s+(?:"([^"]+)"|([^\s\\]+))(.*)$/i.exec(this.field.inst) : null;
         if (sq && !/\\h\b/i.test(sq[3])) {
           const name = sq[1] ?? sq[2];
-          const kept = /\\[rs]\b/i.test(sq[3]) || seqShowsOther(sq[3]);
+          const kept = /\\[rs](?![a-z])/i.test(sq[3]) || seqShowsOther(sq[3]);
           this.field!.seq = { name, placed: false, ...(kept ? { kept: { kind: 'seq' as const, name, switches: sq[3].trim(), text: '' } } : {}) };
         }
         return;

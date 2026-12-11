@@ -2692,7 +2692,7 @@ class DocxReader {
     // (one hidden (\h) keeps the text Word showed; one starting again (\r, \s), repeating the last number (\c), not in
     // arabic numbers or with a numeric picture is kept as Word had it, showing that text and still counting, as rtf.ts does)
     if (seq && !/\\h\b/i.test(seq[3])) {
-      const other = /\\[rs]\b/i.test(seq[3]) || seqShowsOther(seq[3]);
+      const other = /\\[rs](?![a-z])/i.test(seq[3]) || seqShowsOther(seq[3]);
       if (ctx.cell) return;
       const id = this.emitObject(ctx, { kind: 'seq', name: seq[1] ?? seq[2], ...(other ? { switches: seq[3].trim(), text: '' } : {}) }, f.props);
       if (id === null) return;

@@ -114,7 +114,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, omittedNote, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
@@ -5663,7 +5663,7 @@ async function copySvgOfSelection(): Promise<void> {
   if (!got) { flash(WHY.copy); return; }
   let svg = got.svg;
   if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
-  const left = got.missed ? ` ${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.` : '';
+  const left = got.missed ? ` ${omittedNote(got.missed)}` : '';
   return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -11191,10 +11191,12 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
-    const svg = d && (await drawingSvgToShare(d, null))?.svg;
+    const got = d ? await drawingSvgToShare(d, null) : null;
+    const svg = got?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
-    // (a structure in a cell has no picture command to name)
-    return copySvg(svg, null).then(flash);
+    // (a structure in a cell has no picture command to name; a picture left out of it is said, as the drawing's Copy as SVG does)
+    const left = got.missed ? ` ${omittedNote(got.missed)}` : '';
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -11391,7 +11393,7 @@ function loadSiMode(): Promise<SiMode> {
         // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
         // CDXML kept beside it to edit the drawing again keeps the whole drawing)
         if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => {
-          if (got?.missed) flash(`${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.`, 8000);
+          if (got?.missed) flash(omittedNote(got.missed), 8000);
           return files(got?.svg ?? null);
         });
         return files(drawingSvg(drawing, null));
@@ -13011,10 +13013,13 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = pickedFigureDoc();
-    const svg = d ? (await drawingSvgToShare(d, null))?.svg : pickedFigureSvg();
+    const got = d ? await drawingSvgToShare(d, null) : null;
+    const svg = d ? got?.svg : pickedFigureSvg();
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
-    return copySvg(svg, null).then(flash);
+    // (and says so when a picture was left out of it, as the drawing's Copy as SVG does)
+    const left = got?.missed ? ` ${omittedNote(got.missed)}` : '';
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'paste-smiles': async () => {
     let text = '';

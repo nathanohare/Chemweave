@@ -8,7 +8,7 @@ import { MAX_ROWS, MAX_COLS } from '../sheet/refs';
 import { dmlFraction } from './dml-color';
 import { xml, xmlAttr, hex6, kid, kids, type Package } from './ooxml';
 import type { Chart, ChartAxis, ChartKind, Series, SeriesData, SeriesFit, ErrorBars, MarkerShape, Bins, BoxOptions } from '../sheet/chart';
-import { MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
+import { MAX_LEVEL_CHARS, MAX_LEVEL_LABELS, nameIsRef, seenChartId, isChartEx, hasLevels, comboAs, onSecondAxis, titleMarkup, titleRunsOf, type TitleRun } from '../sheet/chart';
 import type { FitKind } from '../sheet/fit';
 import { textRuns } from '../render/chart-draw';
 
@@ -845,12 +845,16 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     if (!block) continue;
     const now: (string | null)[][] = [];
     // (read a level at a time, and no more than MAX_LEVEL_LABELS labels in all, as a chart here shows: a crafted cache
-    // with thousands of levels over a tall block is left as it was rather than read into memory whole)
-    let labels = 0;
+    // with thousands of levels over a tall block is left as it was rather than read into memory whole; nor more than
+    // MAX_LEVEL_CHARS characters: many cells of one long shared text would be written out in full for each)
+    let labels = 0, chars = 0;
     for (let li = 0; li < block.levels; li++) {
       const v = valuesOf(block.ref(li), true);
       if (!v || (labels += v.length) > MAX_LEVEL_LABELS) break;
-      now.push(v.map((x) => (x === null || x === '' ? null : String(x))));
+      const pts = v.map((x) => (x === null || x === '' ? null : String(x)));
+      for (const x of pts) if (x) chars += x.length;
+      if (chars > MAX_LEVEL_CHARS) break;
+      now.push(pts);
     }
     if (now.length !== block.levels) continue;
     const count = now[0].length;
