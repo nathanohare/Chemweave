@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
 import { labelAtomAt } from '../src/chem/labels';
 import { groupGraph } from '../src/chem/group-smiles';
-import { expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { expandSmiles, expandWithMolblock, oneBondSmiles } from '../src/chem/expand';
+import { toMolfile } from '../src/chem/molfile';
 import { writeMolFile } from '../src/io/chem-formats';
 
 describe('labelAtomAt reads bracketed and repeated labels as written', () => {
@@ -68,10 +69,22 @@ describe('the molfile writer joins a dative bond at the N of a bracketed label',
     expect(ptPartners(doc)).toEqual(['N']);
   });
 
-  // 2-chloroethylamine again, drawn with a plain line from Pt to the N: a line to a metal takes
-  // none of the N's valence (the N keeps its lone pair to give), so it still joins the N
-  it('bonds Pt to the N of (CH2)2NH2 drawn with a plain line, and of CH2NH2', () => {
-    for (const [label, at] of [['(CH2)2NH2', 6], ['CH2NH2', 3]] as const) {
+  // 2-chloroethylamine again, drawn with a plain line from Pt to the N: the amine's N gives Pt its
+  // lone pair (a σ-donor), so the line joins the N and takes none of its hydrogens. Exact masses
+  // from the IUPAC atomic masses (C 12, H 1.007825, N 14.003074, O 15.994915, Cl 34.968853,
+  // Pt 194.964791): Cl(CH2)2NH2 + Pt, C2H6ClNPt, 273.9837; ClCH2NH2 + Pt, CH4ClNPt, 259.9680.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let RDKit: any;
+  beforeAll(async () => { RDKit = await createRequire(import.meta.url)('@rdkit/rdkit')(); }, 30000);
+  const massOf = (mb: string): number => {
+    const mol = RDKit.get_mol(mb);
+    expect(mol).toBeTruthy();
+    const m = JSON.parse(mol.get_descriptors()).exactmw;
+    mol.delete();
+    return m;
+  };
+  it('bonds Pt to the N of (CH2)2NH2 drawn with a plain line, and of CH2NH2, keeping every hydrogen', () => {
+    for (const [label, at, mass] of [['(CH2)2NH2', 6, 273.9837], ['CH2NH2', 3, 259.968]] as const) {
       const doc = new Doc();
       doc.edit('d', () => {
         const cl = doc.addAtom(-14, 0, 17), l = doc.addAtom(14, 0, 6, { label }), pt = doc.addAtom(50, 0, 78);
@@ -79,7 +92,34 @@ describe('the molfile writer joins a dative bond at the N of a bracketed label',
         doc.addBond(l.id, pt.id, 1, 'solid', { beginAttach: at });
       });
       expect(ptPartners(doc)).toEqual(['N']);
+      expect(massOf(writeMolFile(doc).text)).toBeCloseTo(mass, 3);
+      expect(massOf(toMolfile(doc, [...doc.atoms.keys()]).molblock)).toBeCloseTo(mass, 3);
     }
+  });
+
+  // a metal's line to a later atom that gives no lone pair stays as before: the CH3 of OCH2CH3 (an
+  // ethoxide, Pt–O) and the F of CH2F (fluoromethyl, Pt–C) have no room, so the first atom takes it
+  it('keeps a metal line on the first atom where the later atom is no donor', () => {
+    for (const [label, at, partner] of [['OCH2CH3', 4, 'O'], ['CH2F', 3, 'C']] as const) {
+      const doc = new Doc();
+      doc.edit('d', () => {
+        const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label });
+        doc.addBond(pt.id, l.id, 1, 'solid', { endAttach: at });
+      });
+      expect(ptPartners(doc)).toEqual([partner]);
+    }
+  });
+
+  // H2NCH2CH2 on Pt by a line at its last CH2 (a 2-aminoethyl group, Pt–C, C2H6NPt, 239.0148): the
+  // bond is the carbon's own, not the N's lone pair, though the label starts with an amine N
+  it('writes a line to the last CH2 of NH2CH2CH2 as the carbon\'s own bond', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'NH2CH2CH2' });
+      doc.addBond(pt.id, l.id, 1, 'solid', { endAttach: 6 });
+    });
+    expect(ptPartners(doc)).toEqual(['C']);
+    expect(massOf(toMolfile(doc, [...doc.atoms.keys()]).molblock)).toBeCloseTo(239.0148, 3);
   });
 });
 
@@ -98,6 +138,24 @@ describe('a group that starts at a bracketed label refuses a join on a later ato
       lab = l.id;
     });
     expect(groupGraph(doc, ids, lab)).toBeNull();
+  });
+
+  // the same with a plain line from Pt to the N, the N's lone pair given, and with Pt in the group
+  it('refuses a group holding a plain metal line to a later donor N of a label', () => {
+    for (const inGroup of [false, true]) {
+      const doc = new Doc();
+      const ids = new Set<number>();
+      let lab = 0;
+      doc.edit('d', () => {
+        const cl = doc.addAtom(-14, 0, 17), l = doc.addAtom(14, 0, 6, { label: '(CH2)2NH2' }), pt = doc.addAtom(50, 0, 78);
+        doc.addBond(cl.id, l.id);
+        doc.addBond(l.id, pt.id, 1, 'solid', { beginAttach: 6 });
+        ids.add(l.id); ids.add(cl.id);
+        if (inGroup) ids.add(pt.id);
+        lab = inGroup ? cl.id : l.id;
+      });
+      expect(groupGraph(doc, ids, lab)).toBeNull();
+    }
   });
 });
 
@@ -137,46 +195,64 @@ describe('Expand Label on a label with one bond joins the atom its bond meets', 
     expect(oneBondSmiles(doc, doc.atoms.get(lab)!)).toBeNull();
   });
 
-  // ethylamine, CH3CH2NH2, here as an ethylamine ligand CH2CH2NH2 on Pt through its N: a line to a
-  // metal takes none of the N's valence (an amine is a σ-donor), so Expand Label keeps the bond on
-  // that N, as the writer does
-  it('joins a plain line from Pt at the later N it meets', () => {
-    const doc = new Doc();
-    let lab = 0;
-    doc.edit('d', () => {
-      const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH2CH2NH2' });
-      doc.addBond(pt.id, l.id, 1, 'solid', { endAttach: 6 });
-      lab = l.id;
-    });
+  // Expand Label as the app runs it: the SMILES the engine is asked for (expandSmiles), its molfile,
+  // then the label drawn out; the drawing's mass is the same before and after
+  const expandAll = (doc: Doc, lab: number): void => {
     const smiles = oneBondSmiles(doc, doc.atoms.get(lab)!);
     expect(smiles).not.toBeNull();
-    // the first atom (the one the bond joins) is an N
-    const mol = RDKit.get_mol(smiles);
-    const mb: string = mol.get_molblock();
+    const mol = RDKit.get_mol(expandSmiles(doc, lab, smiles!));
+    expect(mol).toBeTruthy();
+    const molblock = mol.get_molblock();
     mol.delete();
-    const first = mb.split('\n')[4].slice(31, 34).trim();
-    expect(first).toBe('N');
+    doc.edit('e', () => { expandWithMolblock(doc, lab, molblock); });
+  };
+  const engineMass = (doc: Doc): number => {
+    const mol = RDKit.get_mol(toMolfile(doc, [...doc.atoms.keys()]).molblock);
+    expect(mol).toBeTruthy();
+    const m = JSON.parse(mol.get_descriptors()).exactmw;
+    mol.delete();
+    return m;
+  };
+  const ptNeighbor = (doc: Doc, pt: number): number => {
+    const n = doc.neighbors(pt);
+    expect(n).toHaveLength(1);
+    return n[0].z;
+  };
+
+  // ethylamine, CH3CH2NH2, on Pt by a plain line at its N (an amine is a σ-donor through N):
+  // C2H7NPt, 240.0226 (IUPAC atomic masses: C 12, H 1.007825, N 14.003074, Pt 194.964791)
+  it('draws ethylamine out joined at its N for a plain line from Pt', () => {
+    const doc = new Doc();
+    let lab = 0, pt = 0;
+    doc.edit('d', () => {
+      const p = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH3CH2NH2' });
+      doc.addBond(p.id, l.id, 1, 'solid', { endAttach: 6 });
+      lab = l.id; pt = p.id;
+    });
     expect(ptPartners(doc)).toEqual(['N']);
+    expect(engineMass(doc)).toBeCloseTo(240.0226, 3);
+    expandAll(doc, lab);
+    expect(ptNeighbor(doc, pt)).toBe(7);
+    expect(engineMass(doc)).toBeCloseTo(240.0226, 3);
   });
 
-  // formaldehyde, CH2O, on a metal through its O (a carbonyl O is a σ-donor): written CH2=O,
-  // never as a methoxy group
-  it('draws formaldehyde, not methoxy, for CH2O on a dative bond at its O', () => {
-    const doc = new Doc();
-    let lab = 0;
-    doc.edit('d', () => {
-      const pt = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH2O' });
-      doc.addBond(pt.id, l.id, 1, 'dative', { endAttach: 3 });
-      lab = l.id;
-    });
-    const smiles = oneBondSmiles(doc, doc.atoms.get(lab)!);
-    expect(smiles).not.toBeNull();
-    const mol = RDKit.get_mol(smiles);
-    const donors = JSON.parse(mol.get_descriptors()).NumHBD;
-    const canon: string = mol.get_smiles();
-    mol.delete();
-    expect(donors).toBe(0);
-    expect(canon).toBe('C=O');
+  // formaldehyde, CH2O, on a metal through its O (a carbonyl O is a σ-donor; Miessler, Inorganic
+  // Chemistry, 5th ed., ch. 9): drawn out as H2C=O, never a methoxy group, by a dative arrow or a
+  // plain line at its O, and by a dative arrow with no character given. CH2OPt, 224.9754 (O 15.994915)
+  it('draws formaldehyde, not methoxy, for CH2O on a metal at its O', () => {
+    for (const [display, at] of [['dative', 3], ['solid', 3], ['dative', undefined]] as const) {
+      const doc = new Doc();
+      let lab = 0, pt = 0;
+      doc.edit('d', () => {
+        const p = doc.addAtom(0, 0, 78), l = doc.addAtom(20, 0, 6, { label: 'CH2O' });
+        doc.addBond(p.id, l.id, 1, display, at ? { endAttach: at } : {});
+        lab = l.id; pt = p.id;
+      });
+      expect(engineMass(doc)).toBeCloseTo(224.9754, 3);
+      expandAll(doc, lab);
+      expect(engineMass(doc)).toBeCloseTo(224.9754, 3);
+      if (at) expect(ptNeighbor(doc, pt)).toBe(8);
+    }
   });
 
   // a label with its own charge, joined by a dative bond at its later N, isn't drawn out from the

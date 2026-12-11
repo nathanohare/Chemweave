@@ -1,10 +1,10 @@
 // A drawn group written as SMILES, starting at the atom where it joins the rest of the
 // structure, for nicknames of the person's own and contracted labels.
 
-import { joinValence, outsideValence, type Atom, type Bond, type Doc } from '../model';
+import { joinValence, otherIsMetal, outsideValence, type Atom, type Bond, type Doc } from '../model';
 import { SYMBOLS, implicitHydrogens, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { labelCharge } from '../label-charge';
-import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
+import { atomLabelGraph, kekulize, labelAtomAt, labelGraph, labelJoinAt, readAsWritten, type MiniAtom, type MiniBond, type MiniGraph } from './labels';
 import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticBondInRing } from './aromatic';
 
@@ -24,7 +24,7 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
   const endOf = (id: number, b: Bond): number => {
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(doc, b)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, joinValence(b)) : null;
     return L && k !== null && k < L.n ? L.base + k : index.get(id)!;
   };
   for (const id of order) {
@@ -47,13 +47,18 @@ export function groupGraph(doc: Doc, ids: Set<number>, start: number): MiniGraph
       // (the group joins the rest at its first atom: a start label whose bond to the rest meets
       // another of its atoms can't be written from there, so it is refused, not joined wrongly; a
       // dative join too, the N of CH2NH2 on a metal, which would move the donor to the carbon)
-      if (id === start && labelAt.has(id)) {
+      // (and any label in it whose metal's line meets a later donor atom, the N of CH2NH2 on Pt: a
+      // lone pair given, which the group has no way to keep)
+      if (labelAt.has(id)) {
         for (const bid of doc.adj.get(id) ?? []) {
           const b = doc.bonds.get(bid)!;
-          if (ids.has(b.a1 === id ? b.a2 : b.a1)) continue;
           const at = b.a1 === id ? b.beginAttach : b.endAttach;
-          const k = at ? labelAtomAt(a.label, inner, at, joinValence(doc, b)) : null;
-          if (k !== null && k !== 0) return null;
+          if (!at) continue;
+          const inside = ids.has(b.a1 === id ? b.a2 : b.a1);
+          // (the label's valence with this bond: inner counts it already where it is in the group or the start's own)
+          const counted = !outsideValence(b) && (id === start || inside);
+          const j = labelJoinAt(a.label, inner + (counted ? 0 : joinValence(b)), at, joinValence(b), otherIsMetal(doc, b, id));
+          if (j.gives || (id === start && !inside && j.k !== null && j.k !== 0)) return null;
         }
       }
       g.atoms.push(...lg.atoms.map((m) => ({ ...m })));

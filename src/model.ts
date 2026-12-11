@@ -44,12 +44,17 @@ export function outsideValence(b: Pick<Bond, 'display' | 'order'>): boolean {
 
 /**
  * The valence a bond takes from a label's atom it joins, for finding which atom of the label that
- * is (labelAtomAt): none for a dative, hydrogen, ionic or partial bond, or a bond to a metal (a
- * donor's line to it, NH2 on Pt, as the molfile writer reads it), one for an aromatic one, else its order.
+ * is (labelAtomAt): none for a dative, hydrogen, ionic or partial bond, one for an aromatic one,
+ * else its order. (A metal's line to a donor atom of the label: labelJoinAt.)
  */
-export function joinValence(doc: { atoms: Map<number, Atom> }, b: Bond): number {
-  if (outsideValence(b) || isMetalAtom(doc.atoms.get(b.a1)) || isMetalAtom(doc.atoms.get(b.a2))) return 0;
+export function joinValence(b: Bond): number {
+  if (outsideValence(b)) return 0;
   return b.order === 1.5 ? 1 : b.order;
+}
+
+/** Is the atom at the other end of bond b from atom `id` a metal? */
+export function otherIsMetal(doc: { atoms: Map<number, Atom> }, b: Bond, id: number): boolean {
+  return isMetalAtom(doc.atoms.get(b.a1 === id ? b.a2 : b.a1));
 }
 
 /** A bond drawn narrow at a1 and wide at a2: a wedge, hashed, hollow or wavy wedge. */
