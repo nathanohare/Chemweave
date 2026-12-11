@@ -1,0 +1,1 @@
+Fixed: Energy Diagram and Diagram's From Name or SMILES…, Paste SMILES in a document, and reading or converting a SMILES file from the command line or MCP server now draw CXSMILES strings and say when parts a drawing cannot show (such as polymer brackets or link nodes) were left out.

@@ -1969,14 +1969,19 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
     return { error: 'There is no structure on the clipboard: copy one (or a SMILES or molfile) first.' };
   },
   async fromText(text) {
-    if (!/\s/.test(text.trim()) && /[=#()\[\]@]|^[BCNOPSFIclbrcnops0-9]+$/.test(text.trim())) {
-      const mb = await chem.smilesToMol(text.trim()).catch(() => null);
-      const c = mb ? molContents(mb, [], style()) : null;
-      if (c) return c;
+    // (asked of the engine even before it is ready: the request waits for it, so a SMILES typed
+    // early is still read as SMILES rather than sent to the name reader)
+    const mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s)).catch(() => null);
+    if (mb) {
+      const c = molContents(mb, [], style());
+      if (c) { const note = cxLeftOutNote(text); if (note) flash(note, 9000); return c; }
     }
     const got = await nameToMolfile(text);
     if ('error' in got) return { error: got.error };
-    return molContents(got.mb, got.attach, style()) ?? { error: 'The structure could not be drawn.' };
+    const c = molContents(got.mb, got.attach, style());
+    if (!c) return { error: 'The structure could not be drawn.' };
+    if (got.warnings.length) flash('Note: ' + got.warnings.join(' '), 9000);
+    return c;
   },
   thumb(contents, canvas) {
     const tmp = structureDoc(contents, style());
@@ -13022,6 +13027,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'paste-smiles': async () => {
+    const file = docMode?.file;
     let text = '';
     try {
       text = clipboardChemistryText(await readClipboardText());
@@ -13031,8 +13037,10 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     }
     if (!text) { flash('The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
+    if (!file || docMode?.file !== file || !docActive()) return;
     if ('error' in r) { flash(r.error, 8000); return; }
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
+    if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);
   },
   'name-to-structure': () => docMode.run('structure-from-name-doc'),
   // View > Document > New Window: the document in another tab too, with its own view and place
