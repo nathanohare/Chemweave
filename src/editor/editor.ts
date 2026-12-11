@@ -4289,7 +4289,7 @@ export class Editor {
    * select it. `linked: false` lets go of the structure. `amend`
    * joins the last undo step (a linked projection worked out again after its structure changed).
    */
-  putNewmanProjection(d: NewmanData, opts: { id?: number; mark?: string | null; linked?: boolean; amend?: boolean; page?: { w: number; h: number }; /** Where its middle goes (clicked with the pointer); left out, beside its structure. */ at?: Vec } = {}): number | null {
+  putNewmanProjection(d: NewmanData, opts: { id?: number; mark?: string | null; linked?: boolean; amend?: boolean | object; page?: { w: number; h: number }; /** Where its middle goes (clicked with the pointer); left out, beside its structure. */ at?: Vec } = {}): number | null {
     const doc = this.doc, m = this.fullMeasure(), L = doc.style.bondLength;
     const old = opts.id !== undefined ? doc.shapes.get(opts.id) : undefined;
     let frame: number | null = null;
@@ -4318,7 +4318,7 @@ export class Editor {
       if (!old) { this.sel = emptySel(); this.sel.shapes.add(frame); if (!opts.at) this.moveClear(opts.page); }
     };
     const label = old ? 'Edit Newman Projection' : 'Newman Projection';
-    if (opts.amend) doc.amend(label, run); else doc.edit(label, run);
+    if (opts.amend) doc.amend(label, run, typeof opts.amend === 'object' ? opts.amend : undefined); else doc.edit(label, run);
     if (frame !== null && !opts.amend) this.selectOnly({ kind: 'shape', id: frame });
     this.changed();
     return frame;
@@ -6031,9 +6031,10 @@ export class Editor {
     }
   }
 
-  deleteSelection(): void {
-    // a curved arrow's join that was pressed: Delete takes out just that join
-    const a = this.activePoint();
+  deleteSelection(opts: { whole?: boolean } = {}): void {
+    // a curved arrow's join that was pressed: Delete takes out just that join (Cut, which copied the
+    // whole arrow, takes the whole arrow: whole; coordinators #932, from #972)
+    const a = opts.whole ? null : this.activePoint();
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
     if (a && alone && a.i % 3 === 0 && this.removeBend(a.r.id, a.i)) return;
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
@@ -7779,7 +7780,9 @@ export class Editor {
         const sh = doc.shapes.get(id);
         if (!sh) continue;
         const p1 = at({ x: sh.x1, y: sh.y1 }), p2 = at({ x: sh.x2, y: sh.y2 });
-        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}) });
+        // (a rounded box's corners and a frame's gap round its contents grow with it too; coordinators #932, from #905)
+        doc.updateShape(id, { x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y, ...(sh.lineWidth !== undefined ? { lineWidth: sh.lineWidth * f } : {}), ...(sh.poly ? { poly: sh.poly.map(at) } : {}), ...(sh.pin ? { pin: mapPin(sh.pin, at, s.atoms) } : {}),
+          ...(sh.radius !== undefined || sh.rounded ? { radius: (sh.radius ?? 6 * doc.style.lineWidth) * f } : {}), ...(sh.frame ? { frame: { ...sh.frame, padX: sh.frame.padX * f, padY: sh.frame.padY * f } } : {}) });
       }
     });
     this.changed();

@@ -518,6 +518,75 @@ export function templateRingBonds(t: Template): Set<number> {
  * The geometrically sensible ways of fusing a 3-D template onto the bond `bondId`, best
  * first, or null when the bond's ring isn't drawn in perspective (then the flat ways apply).
  */
+/** Templates whose mirror image is another molecule (worked out once each). */
+const chiralMemo = new WeakMap<Template, boolean>();
+
+/**
+ * Is a template's molecule chiral, as its 3-D shape gives its configuration: is there no way of
+ * matching its atoms to themselves (element for element, bond for bond) that takes each centre's
+ * handedness to the mirror image's? Configurations only, not conformations: a cis-decalin or a
+ * twist-boat, chiral shapes of molecules that are not, are not; a β-D-glucose chair or a
+ * 5α-steroid is (their mirror images are the L-sugar, the ent-steroid). When there are too many
+ * ways to try, it is taken as not chiral (as before).
+ */
+export function templateChiral(t: Template, T3: V3[]): boolean {
+  const memo = chiralMemo.get(t);
+  if (memo !== undefined) return memo;
+  const n = T3.length;
+  const adj = t.atoms.map(() => [] as number[]);
+  const orderOf = new Map<string, number>();
+  for (const [i, j, order] of t.bonds) {
+    if (i < n && j < n && i !== j && !adj[i].includes(j)) { adj[i].push(j); adj[j].push(i); orderOf.set(`${Math.min(i, j)},${Math.max(i, j)}`, order); }
+  }
+  const bondOrder = (i: number, j: number) => orderOf.get(`${Math.min(i, j)},${Math.max(i, j)}`);
+  // (element, charge and the orders of its bonds: a ring's C=C tells its sides apart)
+  const label = (i: number) => `${t.atoms[i][2]}|${t.atoms[i][3] ?? 0}|${adj[i].map((j) => bondOrder(i, j)).sort().join(',')}`;
+  // the handedness of an atom with three or four bonds: its first three neighbours' directions, in this order
+  const det = (u: V3, v: V3, w: V3) => u[0] * (v[1] * w[2] - v[2] * w[1]) - u[1] * (v[0] * w[2] - v[2] * w[0]) + u[2] * (v[0] * w[1] - v[1] * w[0]);
+  const hand = (c: number, nb: number[]) => {
+    const d = (k: number): V3 => [T3[nb[k]][0] - T3[c][0], T3[nb[k]][1] - T3[c][1], T3[nb[k]][2] - T3[c][2]];
+    const x = det(d(0), d(1), d(2));
+    return Math.abs(x) < 1e-3 ? 0 : Math.sign(x);
+  };
+  // (an atom with a double bond, or in a ring drawn with a circle, is flat: no configuration of its own)
+  const flat = new Set<number>(t.circle?.flat() ?? []);
+  for (const [i, j, order] of t.bonds) if (order !== 1) { flat.add(i); flat.add(j); }
+  const centres = [...Array(n).keys()].filter((i) => !flat.has(i) && adj[i].length >= 3 && adj[i].length <= 4 && hand(i, adj[i]) !== 0);
+  if (!centres.length) { chiralMemo.set(t, false); return false; }
+  const order: number[] = [];
+  const seen = new Set<number>();
+  for (let s0 = 0; s0 < n; s0++) {
+    if (seen.has(s0)) continue;
+    seen.add(s0);
+    const q = [s0];
+    while (q.length) { const v = q.shift()!; order.push(v); for (const w of adj[v]) if (!seen.has(w)) { seen.add(w); q.push(w); } }
+  }
+  const map = new Array<number>(n).fill(-1), used = new Array<boolean>(n).fill(false);
+  let budget = 20000, same = false;
+  const go = (k: number): void => {
+    if (same || --budget < 0) return;
+    if (k === n) {
+      // the mirror image's handedness at each centre is the opposite of its own
+      if (centres.every((c) => hand(map[c], adj[c].slice(0, 3).map((x) => map[x])) === -hand(c, adj[c]))) same = true;
+      return;
+    }
+    const v = order[k];
+    for (let c = 0; c < n && !same; c++) {
+      if (used[c] || label(c) !== label(v)) continue;
+      let ok = true;
+      for (const w of adj[v]) if (map[w] >= 0 && (!adj[c].includes(map[w]) || bondOrder(c, map[w]) !== bondOrder(v, w))) { ok = false; break; }
+      if (!ok) continue;
+      map[v] = c; used[c] = true;
+      go(k + 1);
+      map[v] = -1; used[c] = false;
+    }
+  };
+  go(0);
+  const chiral = !same && budget >= 0;
+  chiralMemo.set(t, chiral);
+  return chiral;
+}
+
 export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | null {
   const T3 = template3d(t);
   const b = doc.bonds.get(bondId);
@@ -600,7 +669,11 @@ export function fusions3d(doc: Doc, t: Template, bondId: number): Fusion[] | nul
   const out: Fusion[] = [];
   const seen: Vec[][] = [];
   const usable = (s: { atom?: number; full: boolean }) => !s.full && (s.atom === undefined || isStub(doc, s.atom));
-  for (const mirror of [false, true]) {
+  // (the mirror image only for a template that is its own mirror image: a chiral one's would be
+  // the enantiomer under the template's name, an L-sugar for the D; coordinators #932, from #911)
+  // (the frame read depth-inverted, sgn −1, makes the unmirrored fit the mirror image by the depths
+  // stored: then the mirrored fit is the template's own molecule)
+  for (const mirror of templateChiral(t, T3) ? [sgn < 0] : [false, true]) {
     const src = T3.map(([x, y, z]): V3 => [x * k, y * k, (mirror ? -z : z) * k]);
     t.bonds.forEach(([i, j], m) => {
       if (!rb.has(m) || tAdj[i].length !== 2 || tAdj[j].length !== 2) return;

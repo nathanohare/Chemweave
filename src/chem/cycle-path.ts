@@ -86,8 +86,18 @@ export function fitEllipse(pts: Vec[], w: number[] = []): Ellipse | null {
   };
   // three points: a circle-like fit with the same half-widths isn't enough to fix four numbers
   const s = pts.length >= 4 ? solve(4) : null;
+  // (an ellipse far bigger than the points' spread is the fit going wild on points nearly at a
+  // rectangle's corners: the circle is used then; a long one that stays within it is kept;
+  // coordinators #932, from #911)
+  const sane = (q: number[]) => {
+    const [a, b, c, d] = q;
+    const kk = 1 + c * c / (4 * a) + d * d / (4 * b);
+    if (!(kk > 0)) return false;
+    const rx = Math.sqrt(kk / a), ry = Math.sqrt(kk / b);
+    return Math.max(rx, ry) <= 3;
+  };
   let A: number, B: number, C: number, D: number;
-  if (s && s[0] > 0 && s[1] > 0) [A, B, C, D] = s;
+  if (s && s[0] > 0 && s[1] > 0 && sane(s)) [A, B, C, D] = s;
   else {
     // fall back on a circle: A = B
     const circ = pts.map((p) => { const q = mul(sub(p, o), 1 / scale); return [q.x * q.x + q.y * q.y, q.x, q.y]; });
@@ -99,6 +109,8 @@ export function fitEllipse(pts: Vec[], w: number[] = []): Ellipse | null {
     }
     A = B = M[0][3] / M[0][0]; C = M[1][3] / M[1][1]; D = M[2][3] / M[2][2];
     if (!(A > 0)) return null;
+    // (points nearly in a line: the circle through them is as wild, so there is no curve)
+    if (!(1 + (C * C + D * D) / (4 * A) <= 9 * A)) return null;
   }
   const cx = -C / (2 * A), cy = -D / (2 * B);
   const k = 1 + A * cx * cx + B * cy * cy;

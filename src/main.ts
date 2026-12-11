@@ -1505,7 +1505,8 @@ async function cut(): Promise<void> {
   if (here.left()) return;
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
   editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
-  editor.deleteSelection();
+  // (what was copied goes: a whole curved arrow, even with one of its joins pressed)
+  editor.deleteSelection({ whole: true });
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
 
@@ -3368,9 +3369,13 @@ function redoWaitingNewman(): void {
   newmanLater.delete(doc.contentsKey);
   for (const id of ids) void redoNewman(id);
 }
+// the step whose edit made each projection stale: the recalculation joins that step only while it is still the last
+// (an Undo, or another edit, in between: a step of its own; coordinators #932, from #916)
+const newmanStep = new Map<number, object | undefined>();
 editor.onNewmanStale = (frames) => {
   const key = doc.contentsKey;
   for (const id of frames) {
+    newmanStep.set(id, doc.lastStep());
     clearTimeout(newmanRedo.get(id));
     newmanRedo.set(id, setTimeout(() => {
       newmanRedo.delete(id);
@@ -3381,6 +3386,9 @@ editor.onNewmanStale = (frames) => {
 };
 async function redoNewman(id: number): Promise<void> {
   const key = doc.contentsKey;
+  // (taken at once, so an early return leaves no stale entry; no step recorded: a step of its own, never the top one)
+  const step = newmanStep.get(id) ?? {};
+  newmanStep.delete(id);
   const d = doc.shapes.get(id)?.newman;
   if (!d?.link || structureKey(doc, doc.fragmentOf(d.link.front)) === d.link.key) return;
   const { front, back } = d.link;
@@ -3397,7 +3405,7 @@ async function redoNewman(id: number): Promise<void> {
     const shape = doc.shapes.get(id);
     if (!shape?.newman?.link || !doc.atoms.has(front) || !doc.atoms.has(back)) return;
     const choice: NewmanChoice = { reversed: false, kind: d.kind, source: d.source === 'drawn' ? 'drawn' : 'stable', index: 0, turn: d.turn, method, mark: !!d.mark, linked: true, ...lookChoice(d.look) };
-    editor.putNewmanProjection(newmanData(w, choice, conf, front, back, d.look), { id, mark: d.mark ? d.mark.color : null, amend: true });
+    editor.putNewmanProjection(newmanData(w, choice, conf, front, back, d.look), { id, mark: d.mark ? d.mark.color : null, amend: step });
   } catch (e) {
     flash(`The Newman projection couldn't be recalculated: ${(e as Error).message}`);
   }
