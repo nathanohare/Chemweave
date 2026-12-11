@@ -7346,8 +7346,11 @@ export class Editor {
     doc.edit('Aromatic Circles', () => {
       const n = circleRings(doc, bonds);
       if (n > 0) { msg = n === 1 ? 'Ring drawn with a circle.' : `${n} rings drawn with circles.`; return; }
-      const k = kekulize(doc, bonds);
-      msg = k > 0 ? (k === 1 ? 'Ring drawn with double bonds.' : `${k} rings drawn with double bonds.`) : k < 0 ? 'These rings can\'t be given alternating double bonds.' : null;
+      const failed = { rings: 0 };
+      const k = kekulize(doc, bonds, failed);
+      // (a ring system with no pattern keeps its circles while the others get double bonds)
+      const kept = failed.rings > 0 ? ` ${failed.rings === 1 ? 'One ring keeps its circle' : `${failed.rings} rings keep their circles`}: no alternating double bonds fit.` : '';
+      msg = k > 0 ? (k === 1 ? 'Ring drawn with double bonds.' : `${k} rings drawn with double bonds.`) + kept : k < 0 ? 'These rings can\'t be given alternating double bonds.' : null;
     });
     if (msg) this.changed();
     return msg;

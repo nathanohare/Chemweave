@@ -185,8 +185,26 @@ export function moleculeSignature(doc: Doc, t: Template, c: ChoiceLike): string 
     if (o === 2) { doublesAt.set(a, (doublesAt.get(a) ?? 0) + 1); doublesAt.set(b, (doublesAt.get(b) ?? 0) + 1); }
     if (o === 1.5) { doublesAt.set(a, (doublesAt.get(a) ?? 0) + 0.5); doublesAt.set(b, (doublesAt.get(b) ?? 0) + 0.5); }
   }
+  // The smallest ring through each bond (0 for none): neighbour hashing alone can't tell rings of
+  // one size from another, so decalin and bicyclopentyl, or spiro and fused rings, would look alike.
+  const ringOf = new Map<string, number>();
+  for (const [ka, [a, b]] of edges) {
+    const dist = new Map<number | string, number>([[a, 0]]);
+    const queue: (number | string)[] = [a];
+    for (let q = 0; q < queue.length && !dist.has(b); q++) {
+      const x = queue[q];
+      for (const [y] of nbrs.get(x) ?? []) {
+        if (dist.has(y) || (x === a && y === b)) continue;
+        dist.set(y, dist.get(x)! + 1);
+        queue.push(y);
+      }
+    }
+    ringOf.set(ka, dist.has(b) ? dist.get(b)! + 1 : 0);
+  }
+  const ringsAt = new Map<number | string, number[]>();
+  for (const [ka, [a, b]] of edges) for (const x of [a, b]) { const r = ringsAt.get(x) ?? []; r.push(ringOf.get(ka)!); ringsAt.set(x, r); }
   let cur = new Map<number | string, string>();
-  for (const [id, l] of label) cur.set(id, hash(`${l}|${Math.round(doublesAt.get(id) ?? 0)}`));
+  for (const [id, l] of label) cur.set(id, hash(`${l}|${Math.round(doublesAt.get(id) ?? 0)}|${(ringsAt.get(id) ?? []).sort((x, y) => x - y).join('.')}`));
   let classes = new Set(cur.values()).size;
   for (let round = 0; round < label.size; round++) {
     const next = new Map<number | string, string>();

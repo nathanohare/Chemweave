@@ -1077,8 +1077,8 @@ export function parseSmiles(smi: string): MiniGraph {
 /**
  * The bonds of a small graph with aromatic (1.5) bonds written as alternating single and
  * double bonds, as ChemDraw draws them. ChemDraw ranks groups for R/S with these, so a phenyl
- * written with 1.5 bonds can flip a stereo label. Aromatic bonds stay 1.5 if no alternating
- * pattern fits.
+ * written with 1.5 bonds can flip a stereo label. Each ring system is done on its own: the
+ * aromatic bonds of a system that no alternating pattern fits stay 1.5.
  */
 export function kekulize(g: MiniGraph): MiniBond[] {
   const arom = g.bonds.map((b, i) => (b.order === 1.5 ? i : -1)).filter((i) => i >= 0);
@@ -1101,9 +1101,29 @@ export function kekulize(g: MiniGraph): MiniBond[] {
     const n = degree[i] + (a.hCount ?? 0);
     return a.charge === 1 ? n === 3 : a.charge === 0 && !a.hCount && n < 3;
   };
-  const atoms = [...new Set(arom.flatMap((i) => [g.bonds[i].a, g.bonds[i].b]))].filter(needs);
-  const needed = new Set(atoms);
+  const all = [...new Set(arom.flatMap((i) => [g.bonds[i].a, g.bonds[i].b]))];
+  const needed = new Set(all.filter(needs));
+  // Each ring system (atoms joined by aromatic bonds) on its own, as the structure reader does: a
+  // system with no pattern keeps its 1.5 bonds, and the others still get theirs.
+  const sysOf = new Map<number, number>();
+  let systems = 0;
+  for (const start of all) {
+    if (sysOf.has(start)) continue;
+    const queue = [start];
+    sysOf.set(start, systems);
+    while (queue.length) {
+      const x = queue.pop()!;
+      for (const bi of arom) {
+        const b = g.bonds[bi];
+        const y = b.a === x ? b.b : b.b === x ? b.a : -1;
+        if (y >= 0 && !sysOf.has(y)) { sysOf.set(y, systems); queue.push(y); }
+      }
+    }
+    systems++;
+  }
   const mate = new Map<number, number>(); // atom → bond index of its double bond
+  const failedSys = new Set<number>();
+  let atoms: number[] = [];
   // (a search with a limit: a ring system with no Kekulé structure, in a nickname of the person's
   // own, would otherwise try every way round each ring before it, which takes for ever)
   let steps = 0;
@@ -1124,9 +1144,16 @@ export function kekulize(g: MiniGraph): MiniBond[] {
     }
     return false;
   };
-  if (!solve(0)) return g.bonds;
+  for (let k = 0; k < systems; k++) {
+    atoms = [...needed].filter((x) => sysOf.get(x) === k);
+    steps = 0;
+    if (solve(0)) continue;
+    failedSys.add(k);
+    for (const x of atoms) mate.delete(x);
+  }
+  if (failedSys.size === systems) return g.bonds;
   const doubles = new Set(mate.values());
-  return g.bonds.map((b, i) => (b.order === 1.5 ? { ...b, order: doubles.has(i) ? 2 : 1 } : b));
+  return g.bonds.map((b, i) => (b.order === 1.5 && !failedSys.has(sysOf.get(b.a)!) ? { ...b, order: doubles.has(i) ? 2 : 1 } : b));
 }
 
 /** For each bond, whether it is in a ring (not a bridge), by one iterative depth-first search. */
