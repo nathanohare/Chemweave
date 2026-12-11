@@ -30,7 +30,11 @@ export interface SiFolder {
 }
 
 /** One file or folder directly inside a folder: its size in bytes and when it last changed (ms since 1970) when known. */
-export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number }
+/**
+ * `link`: a link (or junction) to another place; `appData`: a portable copy's data folder (its
+ * settings and keys). The project's own copies (snapshots, packing) never take either.
+ */
+export interface FolderEntry { name: string; folder: boolean; size?: number; modified?: number; link?: boolean; appData?: boolean }
 
 /** Changes that are never held up: the lock itself, and Chemweave's own working files in build/. */
 const unguarded = (rel: string): boolean => /^(\.lock$|build(\/|$))/.test(rel);
@@ -214,8 +218,11 @@ export class DiskFolder implements SiFolder {
     // (one call for a file that is there; whether it is there is only asked when reading fails)
     const path = this.abs(rel);
     try {
-      return new Uint8Array(await this.invoke<ArrayBuffer>('read_binary_file', { path }));
+      // (never through a link below the project folder, to a file or folder elsewhere: not the
+      // project's own, and read as if it weren't there; coordinators #808)
+      return new Uint8Array(await this.invoke<ArrayBuffer>('si_read_file', { root: this.where, path }));
     } catch (e) {
+      if (/\(through a link\)/.test(String(e instanceof Error ? e.message : e))) return null;
       // "no such file" (os error 2; Windows' "no such folder" is 3) is not a failure
       if (/\(os error [23]\)/.test(String(e instanceof Error ? e.message : e))) return null;
       if (!(await this.exists(rel).catch(() => true))) return null;
@@ -259,6 +266,8 @@ export class DiskFolder implements SiFolder {
   async entries(rel: string): Promise<FolderEntry[]> {
     if (!(await this.exists(rel))) return [];
     const got = await this.invoke<FolderEntry[]>('si_list_dir', { path: this.abs(rel) });
+    // (every entry, links too: whether a folder is empty and which names are taken go by all of
+    // them; reading goes through readBytes, which never reads through a link; coordinators #808)
     return got.filter((e) => !e.name.startsWith('.')).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   }
   async removeTrash(rel: string): Promise<void> {

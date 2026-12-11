@@ -8,6 +8,7 @@ import type { Doc, Contents } from '../model';
 import type { DocStyle } from '../style';
 import { recordPicture, pictureSvg, pictureEmfWithPictures, type Picture } from '../render/picture';
 import type { TextMeasure } from '../render/renderer';
+import { fxDrawingReady } from '../render/fx-ready';
 import { FIGURE_MARGIN } from '../document/figures';
 import { structureDoc } from '../sheet/structure-doc';
 import { writeCdxml } from './cdxml-write';
@@ -57,6 +58,8 @@ export interface OfficePictureDeps {
 export function pptxOptionsWith(deps: OfficePictureDeps): PptxOptions {
   return {
     picture: async (d, want) => {
+      // (pictures with effects shown with them, not as the whole original still decoding: as embeddedPicture, clipboard.ts)
+      await fxDrawingReady(d);
       const pic = recordPicture(d, PPTX_PICTURE_MARGIN, undefined, deps.measure);
       if (!pic) return null;
       const png = await deps.png(d, pic, PPTX_FALLBACK_DPI);
@@ -78,6 +81,7 @@ export function docxDepsWith(deps: OfficePictureDeps, pages?: DocxDeps['pages'])
     ...(pages ? { pages } : {}),
     picture: async (contents, style, frame) => {
       const d = structureDoc(contents, style);
+      await fxDrawingReady(d);
       const drawn = recordPicture(d, FIGURE_MARGIN, undefined, deps.measure);
       // a figure: a picture of its whole area (an empty one is clear), never cutting off what reaches past it
       const fb = frame && { x1: frame.x, y1: frame.y, x2: frame.x + frame.w, y2: frame.y + frame.h };

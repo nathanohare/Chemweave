@@ -309,6 +309,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
   book.autoChem = false;
   const warnings: string[] = [];
   let pictures = 0, hiddenSheets = 0, cutRows = 0, cutCells = 0, cutCols = 0, cutLooks = 0, cutLookCols = 0, cutLookRows = 0, cutLookRowCells = 0, repeatBudget = REPEATED_CELLS;
+  // (cells and rows with formatting alone have a budget of their own, so they never cut the values after them)
+  let lookBudget = REPEATED_CELLS;
   book.build(() => {
     tables.forEach((t, si) => {
       const s = book.sheets[si];
@@ -372,13 +374,20 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         // same budget: a small file of 16,384-column rows would make billions of cells)
         // (and so do cells with a look alone, and a repeated row's cells once the budget hasn't room
         // for even one copy of it: its copies are counted below, but the first is always kept)
+        // (values from the values' budget, looks alone from the looks')
         const made = (x: (typeof read)[number]) => x.input !== undefined || (!!x.shown && x.cn <= 256);
-        if (rn === 1 || read.reduce((n, x) => n + (made(x) ? x.cn : 0), 0) > repeatBudget) {
+        const lookAlone = (x: (typeof read)[number]) => x.input === undefined && !!x.shown && x.cn <= 256;
+        // (a repeated row's values are charged for every copy below, so they are cut and charged here
+        // only when they themselves are more than the room left, not when only the looks are)
+        const valuesOver = rn === 1 || read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0) > repeatBudget;
+        if (valuesOver || read.reduce((n, x) => n + (lookAlone(x) ? x.cn : 0), 0) > lookBudget) {
           for (const x of read) {
             if (x.cn <= 1 || !made(x)) continue;
-            const keep = Math.min(x.cn, 1 + repeatBudget);
-            repeatBudget -= keep - 1;
-            if (keep < x.cn) { if (x.input !== undefined) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }
+            const value = x.input !== undefined;
+            if (value && !valuesOver) continue;
+            const keep = Math.min(x.cn, 1 + (value ? repeatBudget : lookBudget));
+            if (value) repeatBudget -= keep - 1; else lookBudget -= keep - 1;
+            if (keep < x.cn) { if (value) cutCols += x.cn - keep; else cutLookCols += x.cn - keep; x.cn = keep; }
           }
         }
         const perRow = read.reduce((n, x) => n + (x.input !== undefined ? x.cn : 0), 0);
@@ -402,8 +411,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
           if (tail && hidden && h === undefined) n = 0;
           if (!holds && n > 1) {
             const want = n;
-            n = Math.min(n, Math.max(1, repeatBudget));
-            repeatBudget = Math.max(0, repeatBudget - n);
+            n = Math.min(n, Math.max(1, lookBudget));
+            lookBudget = Math.max(0, lookBudget - n);
             cutLooks += want - n;
           }
           for (let k = 0; k < n; k++) {
@@ -424,8 +433,8 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
         let lookCopies = Math.min(copies, 1000);
         if (lookOnly.length && lookCopies > 1) {
           const want = lookCopies;
-          lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(repeatBudget / lookOnly.length)));
-          repeatBudget = Math.max(0, repeatBudget - lookCopies * lookOnly.length);
+          lookCopies = Math.min(lookCopies, Math.max(1, Math.floor(lookBudget / lookOnly.length)));
+          lookBudget = Math.max(0, lookBudget - lookCopies * lookOnly.length);
           // (what is left out is said, as for values)
           if (lookCopies < want) { cutLookRows += want - lookCopies; cutLookRowCells += (want - lookCopies) * lookOnly.length; }
         }
@@ -450,14 +459,17 @@ export function readOds(bytes: Uint8Array): { book: Workbook; warnings: string[]
       }
     });
   });
+  // (values and formatting alone each have a budget of their own, and each warning names its own)
+  const VALUES = `values the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`;
+  const LOOKS = `formatting alone that the file repeats is read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all, besides the cells with values.`;
   if (hiddenSheets) warnings.push(`${hiddenSheets} hidden sheet${hiddenSheets > 1 ? 's show' : ' shows'} here.`);
   if (pictures) warnings.push(`${pictures} picture${pictures > 1 ? 's' : ''}, chart${pictures > 1 ? 's' : ''} or shape${pictures > 1 ? 's were' : ' was'} left out.`);
-  if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  if (cutRows) warnings.push(`${cutRows.toLocaleString('en-US')} repeated row${cutRows > 1 ? 's' : ''} of values (${cutCells.toLocaleString('en-US')} cells) ${cutRows > 1 ? 'were' : 'was'} left out: ${VALUES}`);
   // (rows of formatting alone said apart from rows of values; review of PR #1085)
-  if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cells) ${cutLookRows > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
-  if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: rows the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
-  if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
-  if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: cells the file repeats are read up to ${REPEATED_CELLS.toLocaleString('en-US')} cells in all.`);
+  if (cutLookRows) warnings.push(`${cutLookRows.toLocaleString('en-US')} repeated row${cutLookRows > 1 ? 's' : ''} with formatting only (${cutLookRowCells.toLocaleString('en-US')} cells) ${cutLookRows > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
+  if (cutLooks) warnings.push(`Heights or hiding on ${cutLooks.toLocaleString('en-US')} empty row${cutLooks > 1 ? 's' : ''} ${cutLooks > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
+  if (cutCols) warnings.push(`${cutCols.toLocaleString('en-US')} repeated cell${cutCols > 1 ? 's' : ''} of values ${cutCols > 1 ? 'were' : 'was'} left out: ${VALUES}`);
+  if (cutLookCols) warnings.push(`${cutLookCols.toLocaleString('en-US')} repeated cell${cutLookCols > 1 ? 's' : ''} with formatting only ${cutLookCols > 1 ? 'were' : 'was'} left out: ${LOOKS}`);
   if (spacesCut) warnings.push(`${spacesCut.toLocaleString('en-US')} run${spacesCut > 1 ? 's' : ''} of spaces ${spacesCut > 1 ? 'were' : 'was'} shortened to fit a cell's 32,767 characters.`);
   warnings.push('.ods files open here but save as .xlsx.');
   return { book, warnings };

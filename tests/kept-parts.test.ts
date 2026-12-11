@@ -309,6 +309,32 @@ describe('other programs\u2019 data in Word files', () => {
     expect(tags(again.controls)).toEqual(ALL);
   });
 
+  it('keeps a content control round a paragraph or text that holds a text box out of the box, and writes it once (#758)', async () => {
+    // ECMA-376 Part 1, 17.5.2.29 (block-level sdt round a paragraph) and 17.5.2.31 (run-level sdt
+    // round a run): the text box's own paragraphs (w:txbxContent, 17.17.1.1) are not in the control
+    const boxRun = (n: number, text: string) => `<w:r><w:drawing><wp:anchor behindDoc="0" distT="0" distB="0" distL="0" distR="0" simplePos="0" locked="0" layoutInCell="1" allowOverlap="1" relativeHeight="${n}"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>`
+      + `<wp:extent cx="1270000" cy="635000"/><wp:wrapTopAndBottom/><wp:docPr id="${n}" name="Text Box ${n}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>`
+      + `<wps:txbx><w:txbxContent><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>`;
+    const WPS = 'xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+    const body = `<w:sdt><w:sdtPr><w:tag w:val="outer-block"/><w:id w:val="1"/></w:sdtPr><w:sdtContent><w:p><w:r><w:t xml:space="preserve">Lead </w:t></w:r>${boxRun(3, 'Boxed')}</w:p></w:sdtContent></w:sdt>`
+      + `<w:p><w:sdt><w:sdtPr><w:tag w:val="outer-inline"/><w:id w:val="2"/></w:sdtPr><w:sdtContent><w:r><w:t xml:space="preserve">Label </w:t></w:r>${boxRun(4, 'Inside')}</w:sdtContent></w:sdt></w:p>`;
+    const files: Record<string, string> = {
+      '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/></Types>',
+      '_rels/.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R}officeDocument" Target="word/document.xml"/></Relationships>`,
+      'word/document.xml': `<?xml version="1.0"?><w:document ${W} ${DML} ${WPS}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`,
+    };
+    const { doc } = await readDocx(zipSync(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, u8(v)]))), readDeps);
+    const boxes = Object.values(doc.objects).filter((o) => o.kind === 'textbox') as Extract<DocText['objects'][number], { kind: 'textbox' }>[];
+    expect(boxes).toHaveLength(2);
+    for (const b of boxes) {
+      expect(b.runs.some((r) => r.cc)).toBe(false);
+      expect((b.paras ?? []).some((p) => p.cc)).toBe(false);
+    }
+    const out = parts(await writeDocx(doc, deps, 't'))['word/document.xml'];
+    expect(out.match(/w:val="outer-block"/g)).toHaveLength(1);
+    expect(out.match(/w:val="outer-inline"/g)).toHaveLength(1);
+  });
+
   it('works out relationship targets between parts', () => {
     expect(relativeTarget('word/document.xml', 'customXml/item2.xml')).toBe('../customXml/item2.xml');
     expect(relativeTarget('customXml/item2.xml', 'customXml/itemProps2.xml')).toBe('itemProps2.xml');

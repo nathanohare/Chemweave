@@ -165,6 +165,27 @@ describe('a chart\'s title looks and axis titles changed in Excel', () => {
     expect(c.x.title).toBeUndefined();
     expect(c.y.title).toBe('Area');
   });
+  // (histogram and box and whisker axes go to Excel's newer chart part, radar's to the older one:
+  // their axis titles are written and read there too, so an edit made in Excel is Excel's)
+  for (const kind of ['histogram', 'box', 'radar'] as const) {
+    it(`an axis title retyped in Excel is taken from Excel on a ${kind} chart`, async () => {
+      const wb = squares();
+      wb.edit('c', () => {
+        const c = chartFromRange(wb.sheet, { r1: 0, c1: 0, r2: 4, c2: 1 }, kind);
+        c.x = { ...c.x, title: 'Side' };
+        c.y = { ...c.y, title: 'Area' };
+        wb.sheet.setCharts([c]);
+      });
+      const f = await saved(wb);
+      const part = Object.keys(f).find((k) => /^xl\/charts\/chart(Ex)?\d+\.xml$/.test(k) && text(f, k).includes('<a:t>Area</a:t>'))!;
+      expect(part).toBeDefined();
+      edit(f, part, (t) => t.replace('<a:t>Area</a:t>', '<a:t>Area (cm²)</a:t>'));
+      const c = (await reopen(f)).book.sheets[0].charts[0];
+      expect(c.kind).toBe(kind);
+      expect(c.y.title).toBe('Area (cm²)');
+      expect(c.x.title).toBe('Side');
+    });
+  }
 });
 
 describe('rules whose formulas use chemistry (coordinators #562)', () => {

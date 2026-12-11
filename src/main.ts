@@ -114,7 +114,7 @@ import { blankCycle, type CycleLook } from './chem/cycles';
 import { chargeNote } from './text/charge-digits';
 import { addChiralFlag, chiralPrefs, flagOwners, structureFlag, type ChiralFlag } from './chem/chiral-flag';
 import { pathKey, samePath } from './io/same-path';
-import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
+import { copyDrawing, copyDrawingTold, notCopied, copyImage, pastedPictureThumb, lastCopyStamp, markIfLastCopy, ownCopyStamp, copySvg, drawingSvg, drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote, SVG_NOT_READ, forgetCopy, looksLikeChemistry, extractDrawing, insertDrawing, isEmpty, nativeClipboard, readClipboardText, readNativeClipboard, readPasteEvent, pasteHoldsDrawing, mayHoldOwnDrawing, readWebClipboard, clipboardFormats, fitPasted, typicalBondLength, Pasted,
   nativeFirst, writeNativeFormats, looksLikeCdxml, cfHtml, fromCfHtml, CELLS_FORMAT, nativeClipboardDrawing, pasteDrawing, setWordObjects, setSmilesMaker, embeddedForWord, packFormats, refusedCopyDrawing, copyWasRefused } from './io/clipboard';
 import { copyForCut, CUT_KEPT_TEXT } from './editor/cut-guard';
 import { cdxToCdxml, cdxmlToCdx } from './io/cdx';
@@ -183,7 +183,7 @@ import { darkPaletteNamed, showDarkPage, type DarkPalette } from './dark-page';
 import { STYLE_PRESETS, applyStyle, presetNamed, restyleContents, sameLook, styleNamed, type StyleMode } from './drawing-styles';
 import { askCleanUpOption } from './ui/cleanup-picker';
 import { looksTangled, turnOption } from './chem/cleanup';
-import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
+import { recordPicture, pictureSvg, pictureEmf, pictureEmfWithPictures, pictureCanvas, canvasPng, holdsCroppedPicture, bitmapScale, dropUnreadFx, EXPORT_MAX_SIDE, EXPORT_MAX_PIXELS } from './render/picture';
 import { pngWithDpi } from './render/emf-read';
 import { whiteToClear } from './render/background';
 
@@ -5661,9 +5661,10 @@ async function copySvgOfSelection(): Promise<void> {
   const inside = keepDrawingInPictures ? writeCdxml(embedDrawingOf(doc, sel), { name: 'Clipboard.cdxml', textMeasure: measureText, own: true }) : null;
   const got = await drawingSvgToShare(doc, sel);
   if (!got) { flash(WHY.copy); return; }
+  if (!got.svg) { flash(SVG_NOT_READ, 8000); return; }
   let svg = got.svg;
   if (inside && !got.cropped && fitsInside(inside)) svg = svgWithDrawing(svg, inside);
-  const left = got.missed ? ` ${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.` : '';
+  const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
   return copySvg(svg).then((m) => flash(m + left, left ? 8000 : undefined), (err) => flash('Could not copy: ' + String(err)));
 }
 
@@ -10540,6 +10541,7 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
   let items: () => { items: Item[]; box: EmfBox };
   let png: (k: number) => HTMLCanvasElement;
   let snap: Doc | null = null;
+  let unmade = 0;
   if (deck) {
     const i = deck.index;
     // a canvas slide: the keyframe picked, as a slide of its own
@@ -10550,7 +10552,12 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     const page = clear ? { ...at.page, own: solid(CLEAR) } : at.page;
     ({ w, h } = deck.size);
     const slide = snapshotOf(at.doc);
-    items = () => ({ items: recordSlide(page, slide).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
+    // (as for a drawing below: a picture whose effects picture isn't there is left out of an SVG,
+    // and said, not written whole; the copy is the export's alone)
+    unmade = type === SVG ? dropUnreadFx(slide) : 0;
+    // (and the same for the master's, layout's and template artwork's pictures drawn behind it)
+    const layers = type === SVG ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;
+    items = () => ({ items: recordSlide(page, slide, layers).filter((it) => !(it.kind === 'path' && it.fill === CLEAR)), box: { x1: 0, y1: 0, x2: w, y2: h } });
     png = (k) => {
       const c = document.createElement('canvas');
       paintSlide(c, w, h, k, page, slide);
@@ -10562,8 +10569,12 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
     snap = taken.snap;
     inside = taken.inside;
     note = taken.note;
-    const pic = taken.pic;
-    if (!pic) { flash('There is nothing to export yet.'); return; }
+    // (an SVG is a file given to someone: a picture cut to a shape or with its background removed
+    // whose effects picture isn't there would be in it whole, so it is left out, and said; the
+    // copy is the SVG's alone)
+    unmade = type === SVG ? dropUnreadFx(snap) : 0;
+    const pic = unmade ? recordPicture(snap, 4) : taken.pic;
+    if (!pic) { flash(unmade ? 'Not exported: the picture could not be read. Try again once it shows.' : 'There is nothing to export yet.', unmade ? 8000 : undefined); return; }
     const b = pic.box;
     w = b.x2 - b.x1; h = b.y2 - b.y1;
     const back = clear ? [] : [{ kind: 'path' as const, segs: [{ k: 'M' as const, x: b.x1, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y1 }, { k: 'L' as const, x: b.x2, y: b.y2 }, { k: 'L' as const, x: b.x1, y: b.y2 }, { k: 'Z' as const }], fill: '#ffffff' }];
@@ -10584,7 +10595,8 @@ async function exportPicture(preset: { format?: string; dpi?: number; note?: str
       const cut = await cropPicturesForSvg(p.items, (src) => imagePixels(src));
       const text = itemsToSvg(cut.items, p.box);
       await writeFile(target.ref, target.name, inside ? svgWithDrawing(text, inside) : text, SVG);
-      if (cut.missed) note += ` without ${cut.missed === 1 ? 'one cropped picture' : `${cut.missed} cropped pictures`} that could not be read`;
+      const left = cut.missed + unmade;
+      if (left) note += ` without ${left === 1 ? 'one picture' : `${left} pictures`} that could not be read`;
     }
     else if (type === EMF) {
       const p = recorded!;
@@ -11191,10 +11203,13 @@ const SHEET_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = activeStructureDoc();
-    const svg = d && (await drawingSvgToShare(d, null))?.svg;
+    const got = d ? await drawingSvgToShare(d, null) : null;
+    if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
+    const svg = got?.svg;
     if (!svg) { flash('Select a cell with a structure in it, or right-click a chart for Copy as SVG.'); return; }
     // (a structure in a cell has no picture command to name)
-    return copySvg(svg, null).then(flash);
+    const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'name-to-structure': () => sheetMode.run('structure-from-name'),
   'zoom-in': () => sheetMode.view.setZoom(sheetMode.view.zoom * 1.25),
@@ -11391,7 +11406,7 @@ function loadSiMode(): Promise<SiMode> {
         // (the picture is a file given to someone, so a cropped picture in it is cut down to the part shown; the
         // CDXML kept beside it to edit the drawing again keeps the whole drawing)
         if (holdsCroppedPicture(drawing)) return drawingSvgToShare(drawing, null).then((got) => {
-          if (got?.missed) flash(`${got.missed === 1 ? 'One cropped picture' : `${got.missed} cropped pictures`} could not be read and ${got.missed === 1 ? 'was' : 'were'} omitted.`, 8000);
+          if (got?.missed) flash(missedPicturesNote(got.missed), 8000);
           return files(got?.svg ?? null);
         });
         return files(drawingSvg(drawing, null));
@@ -12952,22 +12967,16 @@ function pickedFigureDoc(): Doc | null {
   return o?.kind === 'drawing' ? structureDoc(o.contents, f!.t.drawingStyle) : null;
 }
 
-/** The structure, diagram or picture picked in the document, as SVG (a picture that isn't SVG goes inside one). */
-function pickedFigureSvg(): string | null {
-  const d = pickedFigureDoc();
-  if (d) return drawingSvg(d, null);
+/**
+ * The picture picked in the document, as SVG to give away (a picture that isn't SVG goes inside
+ * one; one cut to a shape or with its background removed as shown, documentPictureSvgToShare).
+ */
+function pickedPictureSvg(): Promise<{ svg: string; missed: number } | null> {
   const f = ws.active.document;
   const id = docMode?.pickedObject();
   const o = f && id !== null ? f.t.objects[id] : null;
-  if (o?.kind !== 'picture' || o.crop || o.rot) return null;
-  const k = o.scale ?? 1, w = +(o.w * k).toFixed(2), h = +(o.h * k).toFixed(2);
-  if (/^data:image\/svg\+xml/.test(o.src)) {
-    try {
-      return new TextDecoder().decode(fromDataUrl(o.src).bytes);
-    } catch { /* goes inside an SVG below */ }
-  }
-  const esc = o.src.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}"><image width="${w}" height="${h}" preserveAspectRatio="none" href="${esc}"/></svg>`;
+  if (o?.kind !== 'picture' || o.crop || o.rot) return Promise.resolve(null);
+  return documentPictureSvgToShare(o);
 }
 
 /** Menu commands that work differently while a document shows. */
@@ -13016,10 +13025,13 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
   },
   'copy-svg': async () => {
     const d = pickedFigureDoc();
-    const svg = d ? (await drawingSvgToShare(d, null))?.svg : pickedFigureSvg();
+    const got = d ? await drawingSvgToShare(d, null) : await pickedPictureSvg();
+    if (got && !got.svg && got.missed) { flash(SVG_NOT_READ, 8000); return; }
+    const svg = got?.svg;
     if (!svg) { flash('Click a structure, diagram or picture first, then Copy as SVG.'); return; }
     // (a Document has no command that saves a figure as a picture to name: Export Picture is the drawing's, slides' and designs')
-    return copySvg(svg, null).then(flash);
+    const left = got.missed ? ` ${missedPicturesNote(got.missed)}` : '';
+    return copySvg(svg, null).then((m) => flash(m + left, left ? 8000 : undefined));
   },
   'paste-smiles': async () => {
     let text = '';

@@ -352,8 +352,11 @@ function errorsKey(e: ErrorBars | undefined): string {
   return JSON.stringify([e.kind, e.kind === 'cells' ? null : +(e.value ?? (e.kind === 'percent' ? 5 : 1)).toPrecision(12), e.kind === 'cells' ? norm(e.plus) : '', minus, e.dir ?? '']);
 }
 
-/** The kinds of chart whose axes and their titles Excel is given as they are (xlsx-chart.ts axisXml). */
-const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'bar', 'area', 'bubble', 'combo']);
+/**
+ * The kinds of chart whose axes and their titles Excel is given as they are (xlsx-chart.ts axisXml;
+ * histograms and box and whisker charts in the newer chart part, chartExXml), and read back from it.
+ */
+const AXIS_TITLE_KINDS = new Set<Chart['kind']>(['scatter', 'line', 'column', 'bar', 'area', 'bubble', 'combo', 'radar', 'histogram', 'box']);
 
 /**
  * Our own copy of a chart with what was changed in Excel taken from Excel's: its title (its words,
@@ -515,6 +518,12 @@ export interface ModelSheet {
    * rows no longer hidden say it was cleared there.
    */
   filterHid?: true;
+  /**
+   * Its substructure conditions went to Excel with their mark (SUBSTRUCTURE_FILTER_MARK). A file saved
+   * before the mark gave Excel no column for them: there a column Excel has nothing for is not one
+   * cleared in Excel (filterHid tells that).
+   */
+  filterMarked?: true;
   /** Rows grown to fit (Excel is given them as set heights), with their heights in pixels: they keep fitting here. */
   autoRows?: [number, number][];
   /** Rows Excel had fitted itself (given back to it as set heights), with their heights in pixels: fitted rows again here. */
@@ -952,6 +961,7 @@ async function writeBook(book: Workbook, deps: XlsxPictures, opts: { macros?: bo
     const path = `xl/worksheets/sheet${si + 1}.xml`;
     const ms: ModelSheet = { name: s.name, id: si + 1, cells: [], defs: [...s.colDefs].map(([col, def]) => ({ col, def })), chemCols: [], filter: s.filter };
     if (s.filter && hidesRows(s, s.filter)) ms.filterHid = true;
+    if (s.filter && Object.values(s.filter.conditions).some((c) => c?.kind === 'substructure')) ms.filterMarked = true;
     if (s.condFormats.length) ms.condFormats = s.condFormats;
     // (a query table's part is in the file already)
     if (s.tables.length) ms.tables = s.tables.map(({ query: _query, ...t }) => t);
@@ -2099,6 +2109,8 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
   const ourTableIds = new Set<number>();
   // (PivotTables and data tables made or changed in Excel: their ids too, once every saved one is known)
   const foreignPivots: PivotTable[] = [];
+  // (each such PivotTable's sheet, and the id our copy gave it, which its PivotCharts point at)
+  const pivotWas = new Map<PivotTable, { s: Sheet; id: number }>();
   const foreignDataTables: DataTable[] = [];
   // (and, as for tables, a PivotTable or data table id our copy gives once only: a second saved
   // with an id already taken, on another sheet say, keeps what our copy says of it with a new id)
@@ -2422,7 +2434,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mine = ms.filter ? moveFilter(ms.filter, mover) : null;
         if (mine && afRange && sameRange(mine.range, afRange)) {
           const i = filters.findIndex((x) => x.s === s);
-          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = mine;
+          if (i >= 0 && filterAsExcel(mine, filters[i].f, filters[i].marked, !ms.filterMarked) && !clearedInExcel(s, ms, mine, filters[i].f, filters[i].marked)) filters[i].f = mine;
           else if (i >= 0) filters[i].f = withSubstructures(filters[i].f, mine, filters[i].marked);
         }
       }
@@ -2497,7 +2509,7 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
       if (!filters.some((f) => f.s === s)) {
         // (our filter where its rows are now, for which rows it hides)
         const tf = ms?.filter ? moveFilter(ms.filter, mover) ?? ms.filter : null;
-        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }, x.marked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
+        const ours = ms && tf ? tableFilters.find((x) => filterAsExcel(ms.filter!, { range: x.range, conditions: x.conditions }, x.marked, !ms.filterMarked) && !clearedInExcel(s, ms, tf, { range: x.range, conditions: x.conditions }, x.marked)) : undefined;
         const pick = ours ?? tableFilters.find((x) => x.set) ?? (ms ? undefined : tableFilters[0]);
         // (Excel's, with our substructure tests on the columns Excel still has them on)
         if (pick) filters.push({ s, f: ours && ms?.filter ? ms.filter : withSubstructures({ range: pick.range, conditions: pick.conditions }, tf, pick.marked) });
@@ -2532,10 +2544,14 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
         const mine = ms?.pivots?.find((p) => p.name === got.name);
         if (mine && samePivot(mine, got, s.name, pivotCacheItems(cacheDoc))) {
           const kept = { ...mine, last: mine.last ?? got.last };
-          if (ourPivotIds.has(mine.id)) foreignPivots.push(kept);
+          if (ourPivotIds.has(mine.id)) { foreignPivots.push(kept); pivotWas.set(kept, { s, id: mine.id }); }
           else { seenPivotId(mine.id); ourPivotIds.add(mine.id); }
           pivots.push(kept);
-        } else { pivots.push(got); foreignPivots.push(got); }
+        } else {
+          pivots.push(got); foreignPivots.push(got);
+          // (its old id, which its PivotCharts point at, is not given to another PivotTable read here)
+          if (mine) { pivotWas.set(got, { s, id: mine.id }); seenPivotId(mine.id); }
+        }
       }
       if (pivots.length) s.setPivots(pivots);
 
@@ -2795,6 +2811,20 @@ export async function readXlsx(bytes: Uint8Array, _deps?: Partial<XlsxPictures>)
     for (const sh of book.sheets) for (const v of sh.validations) { if (dvIds.has(v.id)) v.id = newValidationId(); dvIds.add(v.id); }
   }
   for (const p of foreignPivots) p.id = newPivotId();
+  // a PivotChart follows its PivotTable's new id: one on the PivotTable's own sheet (a copied sheet's
+  // chart of the copy's report), or on any sheet when no PivotTable keeps the id it pointed at (one
+  // changed in Excel), so it is not left charting another sheet's report, or none
+  if (pivotWas.size) {
+    const kept = new Set(book.sheets.flatMap((sh) => sh.pivots.filter((p) => !pivotWas.has(p)).map((p) => p.id)));
+    // (each sheet's own first, then the other sheets')
+    const to = new Map<Chart, number>();
+    for (const [p, { s, id }] of pivotWas) for (const c of s.charts) if (c.pivot === id && !to.has(c)) to.set(c, p.id);
+    for (const [p, { id }] of pivotWas) {
+      if (kept.has(id)) continue;
+      for (const sh of book.sheets) for (const c of sh.charts) if (c.pivot === id && !to.has(c)) to.set(c, p.id);
+    }
+    for (const [c, id] of to) c.pivot = id;
+  }
   for (const t of foreignDataTables) t.id = newDataTableId();
   for (const c of foreignCharts) c.id = newChartId();
   for (const t of foreignTiles) t.id = newTileId();
@@ -3080,8 +3110,12 @@ function clearedInExcel(s: Sheet, ms: ModelSheet, ours: Filter, excel: Filter, m
  * taken (it holds what Excel can't: a substructure, a test Excel's part can't say); a filter
  * changed in Excel is Excel's.
  */
-export function filterAsExcel(ours: Filter, excel: Filter, marked?: ReadonlySet<number>): boolean {
+export function filterAsExcel(ours: Filter, excel: Filter, marked?: ReadonlySet<number>, unmarked = false): boolean {
   if (!sameRange(ours.range, excel.range)) return false;
+  // (`unmarked`: a file saved before substructure conditions had their mark, which gave Excel no
+  // column for them: one Excel's copy has no column for says the same, as then; one cleared in Excel
+  // is told by the rows it hid being shown, clearedInExcel)
+  const unwritten = (c: string, cond: Condition | null) => unmarked && cond?.kind === 'substructure' && !marked?.has(Number(c)) && !(c in excel.conditions);
   const asRead = (f: Filter, own: boolean): string => {
     const out: string[] = [];
     // (a substructure column is written with its mark, SUBSTRUCTURE_FILTER_MARK, which reads as no
@@ -3089,6 +3123,7 @@ export function filterAsExcel(ours: Filter, excel: Filter, marked?: ReadonlySet<
     const entries: [string, Condition | null][] = Object.entries(f.conditions);
     if (!own) for (const c of marked ?? []) entries.push([String(c), null]);
     for (const [c, cond] of entries.sort(([a], [b]) => Number(a) - Number(b))) {
+      if (own && unwritten(c, cond)) continue;
       if (own ? cond?.kind === 'substructure' : cond === null) { out.push(`${c}:mark`); continue; }
       let back: Condition | null = cond;
       if (own && cond) {

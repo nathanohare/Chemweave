@@ -11,6 +11,7 @@
 import type { Justify, TableCell, TableData } from '../model';
 import { coveringCell, rowSpanOf } from '../table';
 import { kids } from './xml';
+import { safeColor } from '../render/css-string';
 
 export const TABLE_TAG = 'Chem Illustrator table';
 export const TABLE_PART_TAG = 'Chem Illustrator table part';
@@ -197,12 +198,14 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
   // table has one of its own above it; review F102)
   const shown = tag.head === fromBorders.head || (fromBorders.head === 0 && tag.head >= t.rows.length) || (!!borders && tag.head > 0 && ruledUnder(borders, tag.head - 1, joinedAcross(tag, tag.head - 1, t.cols.length)));
   if (tag.lines === fromBorders.lines && (tag.lines !== 'acs' || shown)) out.head = Math.min(tag.head, t.rows.length);
-  if (Array.isArray(tag.align) && tag.align.length === t.cols.length) out.align = tag.align;
+  // (only alignments and colors: a tag is text anyone can write into a file; coordinators #808, from #742)
+  const ALIGNS: unknown[] = ['left', 'center', 'right', 'justify'];
+  if (Array.isArray(tag.align) && tag.align.length === t.cols.length && tag.align.every((a) => ALIGNS.includes(a))) out.align = tag.align;
   if (typeof tag.lineW === 'number' && tag.lineW > 0 && tag.lineW < 20) out.lineW = tag.lineW;
-  if (typeof tag.size === 'number' && tag.size > 0) out.size = tag.size;
+  if (typeof tag.size === 'number' && Number.isFinite(tag.size) && tag.size > 0) out.size = tag.size;
   const rows = out.rows.map((row) => [...row]);
   for (const [r, c, s] of tag.spans ?? []) {
-    if (rows[r]?.[c] && s > 1 && c + s <= t.cols.length) rows[r][c] = { ...rows[r][c], span: s };
+    if (rows[r]?.[c] && typeof s === 'number' && Number.isInteger(s) && s > 1 && c + s <= t.cols.length) rows[r][c] = { ...rows[r][c], span: s };
   }
   for (const [r, c, a] of tag.cellAlign ?? []) {
     if (rows[r]?.[c] && (a === 'left' || a === 'center' || a === 'right' || a === 'justify')) rows[r][c] = { ...rows[r][c], align: a };
@@ -214,7 +217,8 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
     if (rows[r]?.[c] && typeof n === 'number' && n > 1 && r + n <= t.rows.length) rows[r][c] = { ...rows[r][c], rowSpan: Math.round(n) };
   }
   for (const [r, c, f] of Array.isArray(tag.fills) ? tag.fills : []) {
-    if (rows[r]?.[c] && typeof f === 'string' && f) rows[r][c] = { ...rows[r][c], fill: f };
+    const fill = typeof f === 'string' ? safeColor(f) : null;
+    if (rows[r]?.[c] && fill) rows[r][c] = { ...rows[r][c], fill };
   }
   if (typeof tag.style === 'string' && tag.style) out.style = tag.style;
   if (tag.look && typeof tag.look === 'object') {

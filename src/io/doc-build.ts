@@ -65,13 +65,17 @@ export class DocBuilder {
     return id;
   }
 
-  /** End the paragraph being read, with its formatting. */
-  endPara(ps: ParaStyle): void {
+  /**
+   * End the paragraph being read, with its formatting; `rev` is the tracked change in force at the
+   * paragraph mark itself (an RTF \par inside \deleted), never the one of the text before it.
+   */
+  endPara(ps: ParaStyle, rev?: string): void {
     const p = { ...ps };
     if (this.pendingBreak) { p.pageBreak = true; this.pendingBreak = false; }
     this.paras.push(p);
-    // (the line break takes the look of the text before it, not its link)
-    this.runs.push({ ...(this.runs.length ? rt.styleOf(this.runs[this.runs.length - 1]) : {}), obj: undefined, link: undefined, text: '\n' });
+    // (the line break takes the look of the text before it, not its link, tracked change, comment,
+    // content control or field: a paragraph mark after deleted text is not deleted with it)
+    this.runs.push({ ...(this.runs.length ? rt.lookOnly(rt.styleOf(this.runs[this.runs.length - 1])) : {}), ...(rev ? { rev } : {}), text: '\n' });
     this.length++;
     this.open = false;
   }
