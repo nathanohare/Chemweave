@@ -123,6 +123,12 @@ describe('after the outside review', () => {
     const tools = src.slice(src.indexOf('const nameTools: NameTools = {'));
     expect(tools.slice(0, tools.indexOf('};'))).toMatch(/if \(r\.failed\) throw/);
     const soon = src.slice(src.indexOf('function startNamerSoon('));
-    expect(soon.slice(0, soon.indexOf('\n}'))).toMatch(/setTimeout\(\(\) => \{ namerTimer = 0;/);
+    // (cleared once the namer has started, not after a failed start, which waits for the next session)
+    expect(soon.slice(0, soon.indexOf('\n}'))).toMatch(/namer\.start\(\)\.then\(\(\) => \{ namerTimer = 0;/);
+    // (a structure whose automatic naming failed isn't named automatically again, so a reader that
+    // fails every time doesn't loop)
+    const panel = src.slice(src.indexOf('async function nameForPanel('));
+    expect(panel.slice(0, panel.indexOf('\n}'))).toMatch(/autoNameFailed\.add\(smiles\)/);
+    expect(src).toMatch(/!nameStates\.has\(r\.smiles\) && !autoNameFailed\.has\(r\.smiles\)\) void nameForPanel\(/);
   });
 });

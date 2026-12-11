@@ -35,7 +35,8 @@ export interface ConformerTools {
   /** Settings kept between sessions. */
   prefs: { xtb: XtbOptions; qm: Partial<QmOptions>; save(): void };
   /** Save these input files (one file, or several in a zip). */
-  saveFiles(files: { name: string; text: string }[], ext: string): Promise<void>;
+  /** Saves the files (one, or several in a zip); the name saved as, or null when nothing was saved. */
+  saveFiles(files: { name: string; text: string }[], ext: string): Promise<string | null>;
 }
 
 export type Style3d = 'ball-stick' | 'sticks' | 'wire' | 'spacefill';
@@ -863,10 +864,10 @@ export class Viewer3d {
       const f = qmInput(m, i, { ...o, title }, name);
       return { name: `${name}.${f.ext}`, text: f.text };
     });
-    await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
-    // (a label neither table of nuclide masses has is written as a plain atom: say so)
+    const saved = await t.saveFiles(files, prog === 'gaussian' ? 'gjf' : 'inp');
+    // (a label neither table of nuclide masses has is written as a plain atom: said once saved)
     const plain = qmUnwrittenIsotopes(m);
-    if (plain.length) this.flash(`No mass is known for ${plain.join(', ')}: written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'} in the ${prog === 'gaussian' ? 'Gaussian' : 'ORCA'} input.`);
+    if (saved && plain.length) this.flash(`Saved ${saved}. No mass is known for ${plain.join(', ')}, so ${plain.length > 1 ? 'they are' : 'it is'} written as ${plain.length > 1 ? 'plain atoms' : 'a plain atom'}.`);
   }
 
   private async copyMol(): Promise<void> {

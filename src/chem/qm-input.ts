@@ -5,7 +5,7 @@
 // written from each program's published input description.
 
 import { SYMBOLS } from './elements';
-import { nuclideMass } from './analysis';
+import { isotopesOf, nuclideMass } from './analysis';
 import { isotopeMassOf } from '../si/isotope-masses';
 import type { Model3d } from './model3d-build';
 
@@ -71,12 +71,14 @@ export function cartesianLines(m: Model3d, conf: number, program: 'gaussian' | '
   const f = (v: number) => (Math.abs(v) < 5e-7 ? 0 : v).toFixed(6).padStart(12);
   return m.atoms.map((a, i) => {
     const el = SYMBOLS[a.z] || 'X';
-    // (a radionuclide outside nuclideMass's list, such as 36Cl or 99Tc, takes its mass from the full
-    // table of nuclide masses, and Gaussian is given that mass itself, which it takes as written, as
-    // it may not know the nuclide by its mass number; one in neither table is written plain in both
-    // programs, so the two files agree, and qmUnwrittenIsotopes names it)
+    // (a natural isotope goes to Gaussian by its mass number, which it looks up itself; a
+    // radionuclide, 14C or 36Cl, by its mass, as its table may not hold it, since Gaussian uses
+    // integers as mass numbers and other values as the mass (Gaussian 16 manual, Molecule
+    // Specification, Iso); a radionuclide outside nuclideMass's list takes its mass from the full
+    // table of nuclide masses. One in neither table is written plain in both programs, so the two
+    // files agree, and qmUnwrittenIsotopes names it)
     const u = isotopeMass(a.mass, el);
-    const iso = u === undefined ? undefined : nuclideMass(`[${a.mass}${el}]`) !== undefined ? String(a.mass) : String(u);
+    const iso = u === undefined ? undefined : isotopesOf(`[${a.mass}${el}]`) ? String(a.mass) : String(u);
     const name = program === 'gaussian' && iso !== undefined ? `${el}(Iso=${iso})` : el;
     const line = `${name.padEnd(2)} ${f(xyz[3 * i])} ${f(-xyz[3 * i + 1])} ${f(-xyz[3 * i + 2])}`;
     return program === 'orca' && u !== undefined ? `${line} M = ${u}` : line;

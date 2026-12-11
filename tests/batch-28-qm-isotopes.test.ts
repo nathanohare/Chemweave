@@ -59,6 +59,14 @@ describe('QM input files of isotope-labeled structures', () => {
     expect(qmUnwrittenIsotopes(model)).toEqual([]);
   });
 
+  it('gives Gaussian a radionuclide by its mass and a natural isotope by its mass number (14C, 13C)', () => {
+    // 14C: 14.0032419884 u (NIST, Atomic Weights and Isotopic Compositions)
+    const model = buildModel(molblock('[14CH3][13CH2]O'), 1, 1)!;
+    const gjf = gaussianInput(model, 0, opts('gaussian'));
+    expect(Number(/^C\(Iso=(\d+\.\d+)\)\s/m.exec(gjf)![1])).toBeCloseTo(14.0032419884, 8);
+    expect(gjf.match(/^C\(Iso=13\)\s/gm)).toHaveLength(1);
+  });
+
   it('names a label no table has a mass for, written plain in both programs', () => {
     const model = buildModel(molblock('C[36Cl]'), 1, 1)!;
     // (no chlorine nuclide has mass number 300: no table of nuclide masses lists one)
