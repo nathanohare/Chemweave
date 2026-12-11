@@ -212,15 +212,17 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     expect(importedPeaks(mixture, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2]);
   });
 
-  it('outside round 2 recheck: plain per-solvent labels, plain impurities in a first Solvent column, "Chemical shift" labels', () => {
+  it('outside round 2 recheck: impurity columns beside a later Solvent column, plain impurities in a first Solvent column, "Chemical shift" labels', () => {
     // (acetone 1H: 2.17 in CDCl3, 2.09 in DMSO-d6: Gottlieb, Kotlyar, Nudelman, J. Org. Chem. 1997, 62, 7512)
-    const plainPerSolvent = JSON.stringify([{
-      id: 'user-plain-per-solvent', title: 'Example plain per solvent',
-      columns: [{ key: 'n', label: 'Compound' }, { key: 's', label: 'Solvent' }, { key: 'c', label: '1H Chloroform', shift: '1H' }, { key: 'd', label: '1H DMSO', shift: '1H' }],
-      rows: [{ n: 'Acetone', s: 'CDCl3', c: '2.17', d: '2.09' }],
+    // (a Solvent column after the first beside impurity columns, acetone among them: a row per
+    // solvent, even with an acetone-d6 row; water 1.56 in CDCl3, 2.84 in acetone-d6, same source)
+    const transposed = JSON.stringify([{
+      id: 'user-transposed-water', title: 'Example transposed water',
+      columns: [{ key: 'r', label: 'Source' }, { key: 's', label: 'Solvent' }, { key: 'a', label: '1H Acetone', shift: '1H' }, { key: 'w', label: '1H Water', shift: '1H' }],
+      rows: [{ r: 'Ref A', s: 'CDCl3', a: '2.17', w: '1.56' }, { r: 'Ref A', s: 'Acetone-d6', a: '2.05', w: '2.84' }],
     }]);
-    expect(importedPeaks(plainPerSolvent, 'CDCl3', '1H').map((p) => p.shift)).toEqual([2.17]);
-    expect(importedPeaks(plainPerSolvent, 'C6D6', '1H')).toEqual([]);
+    expect(importedPeaks(transposed, 'CDCl3', '1H')).toEqual([{ name: 'Acetone', shift: 2.17 }, { name: 'Water', shift: 1.56 }]);
+    expect(importedPeaks(transposed, 'acetone-d6', '1H').map((p) => p.shift)).toEqual([2.05, 2.84]);
     // (a first column headed Solvent naming acetone and toluene lists impurities, not acetone-d6)
     const plainFirst = JSON.stringify([{
       id: 'user-plain-first', title: 'Example plain first',

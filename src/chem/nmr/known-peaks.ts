@@ -177,12 +177,6 @@ function columnName(c: KbColumn): string {
   return /[\p{L}\p{N}]/u.test(l) ? l : '';
 }
 
-/** The solvents a shift column's label names (plain names too: "1H Chloroform" is CDCl3's). */
-function labelKeys(label: string): string[] {
-  const has = (list: Record<string, string[]>) => Object.entries(list).filter(([, ns]) => ns.some((n) => holdsWord(label, n))).map(([k]) => k);
-  return [...new Set([...has(SOLVENT_NAMES), ...has(PLAIN_NAMES)])];
-}
-
 /** Peaks from imported tables: every column marked as a shift of this nucleus. A table with a
  *  column naming solvents gives only the rows for this solvent (or a column per solvent: only that
  *  column). The row's first column names it, with real subscripts. */
@@ -212,14 +206,12 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // "1H DMSO-d6", leaves those columns per solvent)
     // (a later Solvent column is a row per solvent too when no shift column names a deuterated
     // solvent: "Source, Solvent, 1H Acetone, 1H Toluene")
-    // (and so is a later one whose shift columns name no solvent of its rows: "Source, Solvent, 1H
-    // Acetone, 1H Toluene" beside CDCl3 rows is impurities; "1H Chloroform, 1H DMSO" beside them is
-    // a column per solvent, plain names too)
-    const rowKeys = solventCol ? new Set(t.rows.map((r) => r?.[solventCol.col.key]).filter((v): v is string => typeof v === 'string').map((v) => solventKey(v, true)).filter((k) => k !== null)) : new Set<string>();
-    const labelsPerSolvent = solventCol?.col !== t.columns[0] && shiftCols.some((c) => typeof c.label === 'string' && ((namesSolvent(c.label) && looksDeuterated(c.label)) || labelKeys(c.label).some((k) => rowKeys.has(k))));
+    // (and so is a later one whose shift columns name no deuterated solvent: "Source, Solvent, 1H
+    // Acetone, 1H Water" beside CDCl3 rows is impurities, acetone among them; "1H CDCl3, 1H DMSO-d6"
+    // beside them is a column per solvent. Plain names in the labels, "1H Chloroform", stay impurities)
+    const labelsPerSolvent = solventCol?.col !== t.columns[0] && shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label) && looksDeuterated(c.label));
     const rowsBySolvent = !!solventCol && t.rows.some((r) => isNmrSolventName(r?.[solventCol.col.key])) && !labelsPerSolvent;
-    const labelNames = labelsPerSolvent ? namesOf(solvent, true) : names;
-    const perSolvent = rowsBySolvent ? [] : shiftCols.filter((c) => typeof c.label === 'string' && labelNames.some((n) => holdsWord(c.label, n)));
+    const perSolvent = rowsBySolvent ? [] : shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
     // (a plain name, Chloroform, is the solvent only in a column after the first headed Solvent: a
     // first column so headed may list the impurities, Chloroform among them)
     // (a first column so headed counts only deuterated names: acetone or toluene there are impurities)

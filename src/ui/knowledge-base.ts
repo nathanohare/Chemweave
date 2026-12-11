@@ -475,7 +475,10 @@ export class KnowledgeBaseWindow {
     const v = col ? filters[col.key] : undefined;
     if (!col || !v || v === PRESENT) return findRows(t, query, filters);
     const { [col.key]: _picked, ...rest } = filters;
-    return findRows(t, query, rest).filter((m) => { const c = m.row[col.key]; return typeof c === 'string' && (c === v || matchSolvent([c], v) !== null); });
+    // (each spelling checked once, not once per row)
+    const seen = new Map<string, boolean>();
+    const same = (c: string) => { let y = seen.get(c); if (y === undefined) seen.set(c, (y = c === v || matchSolvent([c], v) !== null)); return y; };
+    return findRows(t, query, rest).filter((m) => { const c = m.row[col.key]; return typeof c === 'string' && same(c); });
   }
 
   private findMatches(t: KbTable, filters: Record<string, string>): RowMatch[] {
