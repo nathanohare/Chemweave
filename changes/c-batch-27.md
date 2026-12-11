@@ -7,6 +7,5 @@ Fixed: Analysis panel: the estimated boiling point of a ring with a C=O that cou
 Fixed: Lab Calculator: a drawn polymer with a repeat group lettered n is no longer filled in with the mass of its end groups as the molecular weight.
 Fixed: Energy diagrams: a Gaussian log of a double-hybrid method written with options, such as upbe2dhx(maxcyc=100), now says its energy can't be read, as without options, instead of quietly using the SCF energy.
 Fixed: Knowledge Base: a compound's vapor pressure written with a caret in the exponent, such as "1.5 x 10^-3 mPa", is now read whole instead of as 3 mPa.
-Fixed: Knowledge Base: a shift typed in the search box with a true minus sign, such as −0.05, now searches for the negative shift.
 Fixed: Knowledge Base: a vapor pressure text that gives two measurements, one in scientific notation, such as "20 Pa at 25 °C; 1.2e-3 Pa at 80 °C", now shows the temperature of the pressure shown instead of the other one's.
 Fixed: Check NMR Data: a carbon list written with δC glued to each atom label, such as "δC1 (14.1), δC2 (18.2)", is read as 13C even when every shift is below 20 ppm.
