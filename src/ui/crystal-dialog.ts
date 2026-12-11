@@ -521,8 +521,10 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number }[]):
   };
   // (a molecule's sites weighed against its own fullest one: a solvent molecule half there, or one
   // orientation of a disordered one, is still the whole molecule, CH4O not CH2O; a molecule with
-  // only some of its sites shared keeps their shares)
-  const top = Math.max(0, ...atoms.map(weight));
+  // only some of its sites shared keeps their shares; one disordered about a special position, a
+  // negative part, holds both its orientations already, each half there)
+  const special = atoms.some((a) => Number(a.part) < 0);
+  const top = special ? 1 : Math.max(0, ...atoms.map(weight));
   for (const a of atoms) {
     let w = weight(a);
     if (top > 0 && top < 1) w /= top;
