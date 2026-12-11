@@ -18,7 +18,7 @@ import { highlightStyleFromTag } from '../render/highlight';
 import { attachRingFills, FILL_MAX_RING, ringGeometry } from '../chem/ring-fill';
 import { paperOf } from './cdxml-print';
 import { lipDirection } from '../chem/polymer';
-import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
+import { renameOldTorsionCharts, Doc, Atom, Bond, BondDisplay, TextRun, Arrow, Shape, Entity, Kind, StereoLabel, Caption, StepRoles, MorphStep, CHIRAL_FLAGS, keptKey, keptElementId, PARTIAL, PAPER, fileOrderShown, type Pin, type ArrowTextLook, type ArrowKind, type OrbitalTag, type PictureFx, type ShapeMath, type Media, type HighlightStyle } from '../model';
 import { TEXT_TAG, parseTextTag, runsFromChemDraw } from '../text/chemdraw-text';
 import { readPageTag } from '../page-grid';
 import { DocStyle, MAP_LOOKS, mapBoxStyle, type MapLook } from '../style';
@@ -1133,7 +1133,9 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const ang = a.getAttribute('AngularSize');
     if (ang !== null && Number(ang) !== 0) {
       // CDXML angles run anticlockwise (y up); ours run with y down.
-      sweep = -Number(ang) * DEG;
+      // (just under a whole turn either way at most, the most a circle's arc through two points can be: a huge or
+      // endless angle in a damaged or hostile file is read as that)
+      sweep = -Math.max(-359.9, Math.min(359.9, Number(ang) || 0)) * DEG;
       const c = pts(a.getAttribute('Center3D'));
       if (c.length >= 2) {
         const a0 = Math.atan2(tail[1] - c[1], tail[0] - c[0]);
@@ -2026,7 +2028,7 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
   const loaded = new WeakSet<Entity>();
   const keep = (kind: Kind, m: Map<number, Entity>) => { for (const e of m.values()) { const key = kind + e.id; if (ord.has(key)) { orig.set(key, copyOf(e)); loaded.add(e); } } };
   keep('a', doc.atoms); keep('b', doc.bonds); keep('c', doc.captions); keep('r', doc.arrows); keep('s', doc.shapes);
-  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.map(keptKey) };
+  doc.source = { text: readText, ord, orig, maxId, xml, loaded, page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]), kept: doc.kept.map(keptKey), keptEls: doc.kept.map((k) => keptElementId(k.xml)) };
   doc.allDirty = true;
   stats.buildMs = performance.now() - t1;
   return { doc, stats, fileIds: byFileId };

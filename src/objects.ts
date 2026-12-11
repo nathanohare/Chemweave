@@ -50,7 +50,7 @@ export function chordLocal(tail: Vec, head: Vec, p: Vec): Vec {
  */
 export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, angularSize: number): Vec[] | null {
   const ru = Math.hypot(u.x, u.y), rv = Math.hypot(v.x, v.y);
-  if (!angularSize || !ru || !rv || Math.abs(ru - rv) / Math.max(ru, rv) < 0.03) return null;
+  if (!angularSize || !Number.isFinite(angularSize) || !ru || !rv || Math.abs(ru - rv) / Math.max(ru, rv) < 0.03) return null;
   const det = u.x * v.y - u.y * v.x;
   if (Math.abs(det) < 1e-9) return null;
   const E = (t: number) => ({ x: c.x + u.x * Math.cos(t) + v.x * Math.sin(t), y: c.y + u.y * Math.cos(t) + v.y * Math.sin(t) });
@@ -58,7 +58,8 @@ export function ellipseArcPoints(c: Vec, u: Vec, v: Vec, tail: Vec, head: Vec, a
   // the tail's place on the ellipse, in its own angle
   const dx = tail.x - c.x, dy = tail.y - c.y;
   const t0 = Math.atan2((u.x * dy - u.y * dx) / det, (dx * v.y - dy * v.x) / det);
-  const span = (Math.abs(angularSize) * Math.PI) / 180;
+  // (no more than a whole turn: a file's huge or endless angle would otherwise make endless pieces)
+  const span = Math.min(2 * Math.PI, (Math.abs(angularSize) * Math.PI) / 180);
   const off = (sg: number) => dist(E(t0 + sg * span), head);
   const sweep = (off(1) <= off(-1) ? 1 : -1) * span;
   const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));

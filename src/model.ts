@@ -1939,7 +1939,15 @@ export interface CdxmlSource {
    * back an earlier list, and a paste after it can bring the count back to where it was.)
    */
   kept?: string[];
+  /**
+   * The id of each of `kept`'s elements in the file (null where it has none), so a save in place
+   * takes out one that Undo has taken away since. Without it (an older source), none is taken out.
+   */
+  keptEls?: (string | null)[];
 }
+
+/** The id of a kept ChemDraw object's own element, as its XML gives it (null without one). */
+export const keptElementId = (xml: string): string | null => /^\s*<[\w:]+[^>]*?\sid="([^"]*)"/.exec(xml)?.[1] ?? null;
 
 /**
  * Atoms changed since a watcher last looked (for work kept per atom outside the renderer, such

@@ -59,7 +59,7 @@ const ELEMENTS = SYMBOLS.map((el, z) => (z ? el : 'X'));
 
 /** Which program wrote this text, if either. */
 export function qmProgram(text: string): QmResult['program'] | null {
-  if (/Gaussian, Inc\.|Entering Gaussian System|^\s*#[pPnNtT]?\s/m.test(text.slice(0, 20000)) && /SCF Done:|Standard orientation:|Input orientation:/.test(text)) return 'Gaussian';
+  if (/Gaussian, Inc\.|Entering Gaussian System|^[ \t]*#[pPnNtT]?\s/m.test(text.slice(0, 20000)) && /SCF Done:|Standard orientation:|Input orientation:/.test(text)) return 'Gaussian';
   if (/\* O   R   C   A \*|O   R   C   A|FINAL SINGLE POINT ENERGY/.test(text)) return 'ORCA';
   return null;
 }

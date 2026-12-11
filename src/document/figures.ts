@@ -55,7 +55,22 @@ export class FigurePictures {
     // (one made while a picture in it is still loading is drawn without that picture: not kept, so
     // it is recorded again with the picture once it has loaded, for the screen, a PDF and print)
     if (!picturesLoading(contents)) this.recorded.set(contents, { style, r });
+    else this.loadingSeen = true;
     return r;
+  }
+
+  /** A drawing was recorded while a picture in it was loading (so laid out without it): */
+  private loadingSeen = false;
+
+  /**
+   * True once after a drawing was recorded while a picture in it was still loading: its size (and
+   * so the document's layout) was worked out without the picture, and is worked out again when a
+   * picture has loaded (a photo alone in a figure would stay 24 × 24 points until the next edit).
+   */
+  takeLoadingSeen(): boolean {
+    const seen = this.loadingSeen;
+    this.loadingSeen = false;
+    return seen;
   }
 
   /**
