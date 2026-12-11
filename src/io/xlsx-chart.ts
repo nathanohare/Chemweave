@@ -870,10 +870,14 @@ export function refreshChartCaches(text: string, valuesOf: (ref: string, text: b
     // MAX_LEVEL_CHARS characters: many cells of one long shared text would be written out in full for each)
     for (let li = 0; li < block.levels; li++) {
       const v = valuesOf(block.ref(li), true);
-      if (!v || (labels += v.length) > MAX_LEVEL_LABELS) break;
+      if (!v || labels + v.length > MAX_LEVEL_LABELS) break;
+      labels += v.length;
       const pts = v.map((x) => (x === null || x === '' ? null : String(x)));
-      for (const x of pts) if (x) chars += x.length;
-      if (chars > MAX_LEVEL_CHARS) break;
+      // (counted only when the level is kept: one over the budget leaves this cache as it was, not the later ones)
+      let n = 0;
+      for (const x of pts) if (x) n += x.length;
+      if (chars + n > MAX_LEVEL_CHARS) break;
+      chars += n;
       now.push(pts);
     }
     if (now.length !== block.levels) continue;

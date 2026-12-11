@@ -1214,6 +1214,9 @@ export class DocumentMode {
     void this.siUi.update(false, false, true).then(() => this.siPanel.refresh());
   }
 
+  /** figures.loadTick when each document was last laid out for its figures' pictures (show). */
+  private loadSeen = new WeakMap<DocFile, number>();
+
   show(tab: Tab | null): void {
     if (this.tab && this.tab !== tab) { this.leave(); this.figureOffer.leave(); }
     this.tab?.document?.endBox();
@@ -1232,6 +1235,10 @@ export class DocumentMode {
       return;
     }
     f.listener = (kind) => this.changed(kind);
+    // a picture in a figure loaded while this document wasn't shown: its figures measured again
+    const seen = this.loadSeen.get(f);
+    if (seen !== undefined && seen !== figures.loadTick) f.relayout();
+    this.loadSeen.set(f, figures.loadTick);
     // the SI changed while this document wasn't shown (or it was just opened): its labels and pages follow it now
     if (f.t.siLink && this.siSeen.get(f) !== this.siTick) {
       this.siSeen.set(f, this.siTick);
@@ -1314,6 +1321,7 @@ export class DocumentMode {
   /** Fonts finished loading: measure again. */
   fontsChanged(): void {
     this.file?.relayout();
+    if (this.file) this.loadSeen.set(this.file, figures.loadTick);
     this.sizeSpaces();
     this.redraw();
   }

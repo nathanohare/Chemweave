@@ -542,8 +542,11 @@ function clearOfLabels(doc: Doc, m: Measure, p: Vec, q1: Vec, q2: Vec, ids: numb
   const inside = (x: Vec) => boxes.some(({ b }) => b.some((r) => x.x >= r.x1 - 0.06 * L && x.x <= r.x2 + 0.06 * L && x.y >= r.y1 - 0.06 * L && x.y <= r.y2 + 0.06 * L));
   if (!inside(p)) return p;
   const u = norm(sub(q2, q1)), span = dist(q1, q2);
-  // try either way along the gap, a step at a time
-  for (let t = 0.05 * L; t < 0.4 * span; t += 0.05 * L) {
+  // try either way along the gap, a step at a time (no more than 200 steps: a file's tiny bond length would
+  // otherwise make the steps endless)
+  const step = Math.max(0.05 * L, (0.4 * span) / 200);
+  if (!(step > 0) || !Number.isFinite(step)) return p;
+  for (let t = step; t < 0.4 * span; t += step) {
     for (const s of [1, -1]) {
       const x = add(p, mul(u, s * t));
       if (!inside(x)) return x;

@@ -9473,8 +9473,8 @@ onImageReady(() => {
     editor.requestScene();
     slideList.refreshAll();
     // (a document's figure laid out while its picture loaded was measured without it: laid out again)
-    // (kept for later when no document shows: it is laid out when one does, or before it is printed)
-    if (docActive() && figures.takeLoadingSeen()) docMode?.fontsChanged();
+    // (a document not showing then is laid out again when it is shown: DocMode.show, by figures.loadTick)
+    if (figures.takeLoadingSeen() && docActive()) docMode?.fontsChanged();
   }, 60);
 });
 

@@ -1111,9 +1111,10 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     const ang = a.getAttribute('AngularSize');
     if (ang !== null && Number(ang) !== 0) {
       // CDXML angles run anticlockwise (y up); ours run with y down.
-      // (just under a whole turn either way at most, the most a circle's arc through two points can be: a huge or
-      // endless angle in a damaged or hostile file is read as that)
-      sweep = -Math.max(-359.9, Math.min(359.9, Number(ang) || 0)) * DEG;
+      // (what is left past whole turns, just under a whole turn at most, the most a circle's arc through two points
+      // can be: a huge angle in a damaged or hostile file is read as that, an endless one as none)
+      const turns = Number.isFinite(Number(ang)) ? Number(ang) : 0, past = Math.abs(turns) > 360 ? Math.abs(turns) % 360 : Math.abs(turns);
+      sweep = -Math.sign(turns) * Math.min(359.9, past) * DEG;
       const c = pts(a.getAttribute('Center3D'));
       if (c.length >= 2) {
         const a0 = Math.atan2(tail[1] - c[1], tail[0] - c[0]);
@@ -1145,13 +1146,15 @@ export function readCdxml(text: string, opts: { damaged?: 'open' } = {}): { doc:
     if (!(cs > 0 && hs > 0 && cs === Math.round(hs * 0.75))) arrow.headCenter = cs > 0 && hs > 0 ? Math.min(1, cs / hs) : 0.875;
     // an arc of an ellipse (its axes differ): drawn along the ellipse, as Bézier pieces, instead of
     // the circle through the tail
-    const ell = ellipseArcBez(a, tail, head, Number(ang ?? 0));
+    // (no more than just under a whole turn either way, as a circle's arc above: what is kept and written back too)
+    const angular = Math.sign(Number(ang ?? 0) || 0) * Math.min(Math.abs(Number(ang ?? 0) || 0), 359.9);
+    const ell = ellipseArcBez(a, tail, head, angular);
     if (ell) {
       arrow.sweep = 0;
       arrow.bez = ell.map((p) => chordLocal(arrow.tail, arrow.head, p));
       // the ellipse itself, so the arrow can go back to ChemDraw as its arc arrow
       const P = (n: string) => { const v = pts(a.getAttribute(n)); return chordLocal(arrow.tail, arrow.head, { x: v[0], y: v[1] }); };
-      arrow.ellipse = { center: P('Center3D'), major: P('MajorAxisEnd3D'), minor: P('MinorAxisEnd3D'), angular: Number(ang) };
+      arrow.ellipse = { center: P('Center3D'), major: P('MajorAxisEnd3D'), minor: P('MinorAxisEnd3D'), angular };
     }
     if (lw !== st.lineWidth) arrow.lineWidth = lw;
     // ChemDraw draws a bold shaft at the BoldWidth and dashes it at the HashSpacing, the arrow's or the drawing's

@@ -535,17 +535,17 @@ export function chartData(wb: Workbook, home: Sheet, chart: Chart, leaveOut?: Ma
     const outer = refs?.slice(0, Math.floor(budget / per));
     if (outer?.length) budget -= outer.length * per;
     // (nor more than MAX_LEVEL_CHARS characters in all: many cells of one long shared text would be
-    // written out in full for each when the chart is saved; the levels past it left off)
+    // written out in full for each when the chart is saved; a level past it kept without its labels, so the
+    // chart keeps its levels and saves them, only their text left out; and counted only when kept)
     if (outer?.length) {
-      const levels: string[][] = [];
-      for (const f of outer) {
+      d.levels = outer.map((f) => {
         const v = levelLabels(wb, f, home, chart.showHidden, leaveOut);
         const row = cats.map((_, j) => v[j] ?? '');
-        for (const t of row) chars += t.length;
-        if (chars > MAX_LEVEL_CHARS) break;
-        levels.push(row);
-      }
-      if (levels.length) d.levels = levels;
+        const n = row.reduce((t, x) => t + x.length, 0);
+        if (chars + n > MAX_LEVEL_CHARS) return cats.map(() => '');
+        chars += n;
+        return row;
+      });
     }
     if (chart.kind === 'bubble') {
       const sz = s.size ? (refValues(wb, s.size, home, chart.showHidden, leaveOut) ?? []).map(toNum) : [];
