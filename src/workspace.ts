@@ -1125,18 +1125,25 @@ export class Workspace {
   async closeAll(): Promise<boolean> {
     // (Don't Save counts only once every tab is answered: Cancel on a later tab keeps them all as they were)
     const discard: Tab[] = [];
-    for (const t of [...this.tabs]) {
-      if (!t.dirty || t.windowOf) continue;
-      this.activate(t);
-      const answer = await askSaveChanges(t.name);
-      if (answer === 'cancel') return false;
-      if (answer === 'save' && !(await this.save(t))) return false;
-      if (answer === 'discard') discard.push(t);
+    for (;;) {
+      for (const t of [...this.tabs]) {
+        if (!t.dirty || t.windowOf || discard.includes(t)) continue;
+        this.activate(t);
+        const answer = await askSaveChanges(t.name);
+        if (answer === 'cancel') return false;
+        if (answer === 'save' && !(await this.save(t))) return false;
+        if (answer === 'discard') discard.push(t);
+      }
+      // a save still being written (AutoSave's, or one started just before) is finished before the
+      // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
+      await this.finishWrites();
+      // (the window can still be worked in meanwhile: a change made then is asked about too, not
+      // closed unsaved with its recovery copy deleted)
+      this.noteChange(this.active);
+      if (this.pane) this.noteChange(this.pane);
+      if (!this.tabs.some((t) => t.dirty && !t.windowOf && !discard.includes(t))) break;
     }
     for (const t of discard) this.hooks.si?.discarded(t);
-    // a save still being written (AutoSave's, or one started just before) is finished before the
-    // window goes, as closing a tab waits for it; one that never ends doesn't keep the window open
-    await this.finishWrites();
     return true;
   }
 

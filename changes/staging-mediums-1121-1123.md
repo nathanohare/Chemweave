@@ -3,3 +3,4 @@ Fixed: A canvas beside a document or spreadsheet in the split screen is drawn ag
 Fixed: Paste in a document or spreadsheet after a Copy or Cut the browser would not put on the clipboard pastes that drawing, not older clipboard content.
 Fixed: Deleting two atoms of one structure at once names the largest piece left for a reaction step or label, also when it lies past the other atom deleted.
 Fixed: Energy Diagram: a value pasted with a decimal comma and a unit, such as "0,1 Eh", stays one value instead of splitting at the comma.
+Fixed: Closing the window while a save is still being written asks about changes made during that wait, instead of closing without asking and deleting their recovery copy.
