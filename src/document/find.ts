@@ -7,6 +7,7 @@ import * as rt from '../richtext';
 import { OBJECT_CHAR } from './document';
 import { parseRev, revText, trackedReplace, type Revisable } from './revisions';
 import { fitParas, paraCount } from '../text/paragraphs';
+import { scriptsPattern } from '../text/plain-scripts';
 
 export interface FindOptions {
   /** Capitals and small letters must match. */
@@ -38,24 +39,6 @@ export function plainQuery(q: string): string {
   });
 }
 
-/**
- * The pattern for one character of the search. A digit, + or - finds itself or its subscript
- * character (H2O finds H₂O); a superscript character finds itself or the plain one (m² finds a
- * typed m² and an m2 formatted as superscript), but never the subscript one, so O²⁻ does not
- * find O₂⁻. A plain digit never finds a superscript one: a search for 2 must not find m².
- */
-function charPattern(c: string): string {
-  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const i = SUBS.indexOf(c), j = SUPS.indexOf(c);
-  if (j >= 0) return `[${j}${c}]`;
-  if (c === '⁺') return '[+⁺]';
-  if (c === '⁻') return '[\\-⁻]';
-  if (i >= 0) return `[${i}${c}]`;
-  if (/[0-9]/.test(c)) return `[${c}${SUBS[+c]}]`;
-  if (c === '+' || c === '₊') return '[+₊]';
-  if (c === '-' || c === '₋') return '[\\-₋]';
-  return esc(c);
-}
 
 const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
 
@@ -63,7 +46,7 @@ const wordChar = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c);
 export function findAll(text: string, query: string, opts: FindOptions = {}): [number, number][] {
   if (!query) return [];
   // (each character of the search becomes one pattern that finds one character of the text, so places stay)
-  const re = new RegExp([...query].map(charPattern).join(''), opts.matchCase ? 'gu' : 'giu');
+  const re = new RegExp(scriptsPattern(query), opts.matchCase ? 'gu' : 'giu');
   const out: [number, number][] = [];
   const hay = text;
   for (let m = re.exec(hay); m; m = re.exec(hay)) {

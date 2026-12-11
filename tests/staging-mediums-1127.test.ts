@@ -37,3 +37,18 @@ describe('Find in a document, by how the text looks', () => {
     expect(find([{ text: 'O2- plain' }], 'O²⁻')).toEqual([[0, 3]]);
   });
 });
+
+describe('Knowledge Base search', () => {
+  it('a superscript search does not find the subscript species', async () => {
+    const { findRows } = await import('../src/kb/tables');
+    const { HSAB_TABLE } = await import('../src/kb/inorganic');
+    const names = (q: string) => findRows(HSAB_TABLE, q).map((m) => Object.values(m.row).join(' '));
+    // HSAB bases (Pearson, J. Am. Chem. Soc. 1963, 85, 3533): oxide O²⁻ is hard, nitrite NO₂⁻ borderline
+    expect(names('O²⁻').some((s) => s.includes('NO₂⁻'))).toBe(false);
+    expect(names('O²⁻').some((s) => s.includes('O²⁻'))).toBe(true);
+    expect(names('NO₂⁻').some((s) => s.includes('NO₂⁻'))).toBe(true);
+    // typed without scripts, both are still found
+    expect(names('no2-').some((s) => s.includes('NO₂⁻'))).toBe(true);
+    expect(names('o2-').some((s) => s.includes('O²⁻'))).toBe(true);
+  });
+});

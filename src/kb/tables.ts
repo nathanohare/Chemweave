@@ -5,7 +5,7 @@
 // filtered to one value.
 
 import type { Template } from '../chem/templates';
-import { plainScripts } from '../text/plain-scripts';
+import { hasScripts, plainScripts, scriptsPattern } from '../text/plain-scripts';
 import { elementNumber } from '../chem/elements';
 
 export type Cell = string | number | null;
@@ -197,6 +197,18 @@ export function rowText(row: Record<string, Cell>): string {
   return s;
 }
 
+const ROW_RAW = new WeakMap<Record<string, Cell>, string>();
+
+/** A row's text for searching with its subscripts and superscripts kept, lower case (kept, as rowText). */
+function rowRaw(row: Record<string, Cell>): string {
+  let s = ROW_RAW.get(row);
+  if (s === undefined) {
+    s = Object.values(row).filter((v) => v !== null).join(' • ').toLowerCase();
+    ROW_RAW.set(row, s);
+  }
+  return s;
+}
+
 /** Is this a CAS Registry Number with a correct check digit (109-99-9)? */
 export function isCas(text: string): boolean {
   const m = /^(\d{2,7})-(\d{2})-(\d)$/.exec(text.trim());
@@ -302,8 +314,9 @@ export function findRows(t: KbTable, query: string, filters: Record<string, stri
     if (hit.length) return hit.map((row) => ({ row }));
   }
   if (isCas(q) && t.columns.some((c) => c.key === 'cas')) return rows.filter((r) => r.cas === q).map((row) => ({ row }));
-  const words = plainScripts(q.toLowerCase()).split(/\s+/);
-  return rows.filter((r) => { const s = rowText(r); return words.every((w) => s.includes(w)); }).map((row) => ({ row }));
+  // (a word with a subscript or superscript keeps it: O²⁻ finds oxide, not the O₂⁻ of nitrite NO₂⁻)
+  const words = q.toLowerCase().split(/\s+/).map((w) => (hasScripts(w) ? new RegExp(scriptsPattern(w), 'u') : plainScripts(w)));
+  return rows.filter((r) => words.every((w) => (typeof w === 'string' ? rowText(r).includes(w) : w.test(rowRaw(r))))).map((row) => ({ row }));
 }
 
 /** The values a filter list offers for a column: each value once, in order of first appearance. */
