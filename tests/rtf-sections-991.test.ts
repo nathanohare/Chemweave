@@ -102,6 +102,12 @@ describe('RTF section paper', () => {
     expect(sectionsOf(doc).map((x) => x.page.w)).toEqual([612, 792, 792]);
   });
 
+  it('reads the first section\'s own paper after its \\sectd, and a later \\sectd puts the document\'s back', () => {
+    const src = String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}}\paperw12240\paperh15840\sectd\pgwsxn15840\pghsxn12240\lndscpsxn\pard One\sect\sectd\pard Two\par}`;
+    const { doc } = readRtf(new TextEncoder().encode(src));
+    expect(sectionsOf(doc).map((x) => [x.page.w, x.page.h])).toEqual([[792, 612], [612, 792]]);
+  });
+
   it('opens sections on the document\'s paper without paper of their own', async () => {
     const { doc } = readRtf(await writeRtf(sectioned()));
     expect(doc.paras[1].section?.page).toBeUndefined();
@@ -120,5 +126,74 @@ describe('RTF tracked changes', () => {
     expect(text(bytes)).toContain('{\\*\\revtbl {Unknown;}{Researcher;}}');
     const back = readRtf(bytes).doc.runs.filter((r) => r.rev).map((r) => [r.text, r.rev?.split('|')[0], r.rev?.split('|')[1]]);
     expect(back).toEqual([['for 2 h', 'del', 'Researcher'], ['overnight', 'ins', 'Researcher']]);
+  });
+});
+
+describe('RTF later sections: their own headers and footers kept as they are', () => {
+  // RTF 1.9.1, Headers and Footers: a section's \header group is its own; a section without one
+  // takes the section before's. A 1 x 1 PNG (PNG 1.2: signature, IHDR, IDAT, IEND), made for the test.
+  const PNG = '89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100c9fe92ef0000000049454e44ae426082';
+
+  it('keeps a picture used only in a later section\'s header', () => {
+    const src = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times New Roman;}}\\sectd{\\header \\pard Head\\par}\\pard One\\sect\\sectd{\\header \\pard {\\b Logo }{\\pict\\pngblip\\picw1\\pich1\\picwgoal720\\pichgoal720 ${PNG}}\\par}\\pard Two\\par}`;
+    const { doc } = readRtf(new TextEncoder().encode(src));
+    const body = doc.paras[1].section?.hf?.bodies?.header;
+    expect(body).toBeTruthy();
+    const ids = body!.runs.filter((r) => r.obj !== undefined).map((r) => r.obj!);
+    expect(ids.length).toBe(1);
+    expect(doc.objects[ids[0]]?.kind).toBe('picture');
+  });
+
+  it('keeps a later section\'s blank header blank, not the section before\'s', async () => {
+    const d = sectioned();
+    const blank: HeaderFooter = { ...defaultHeaderFooter(), numbers: 'footer-right' };
+    d.paras[1] = { ...d.paras[1], section: { kind: 'nextPage', hf: blank } };
+    const { doc } = readRtf(await writeRtf(d));
+    expect(sectionsOf(doc).map((x) => x.hf.header[0])).toEqual(['Part one', '', '']);
+  });
+});
+
+describe('RTF Different First Page with a blank first page', () => {
+  // RTF 1.9.1, Headers and Footers: \titlepg with \headerf and \footerf, here empty, is a first page
+  // without a header or footer while the others have theirs.
+  it('keeps it when saved and opened', async () => {
+    const d = newDocument();
+    const doc: DocText = {
+      ...d, runs: [{ ...runStyleOf(d.styles.Normal), text: 'Body text' }], paras: [paraFromStyle(d.styles.Normal, {})],
+      hf: { ...d.hf, header: ['Example Lab', '', ''], firstPage: true, first: { header: ['', '', ''], footer: ['', '', ''] } },
+    };
+    const back = readRtf(await writeRtf(doc)).doc.hf;
+    expect(back.header).toEqual(['Example Lab', '', '']);
+    expect(back.firstPage).toBe(true);
+    expect(back.first?.header).toEqual(['', '', '']);
+  });
+});
+
+describe('RTF later sections: odd and even pages, and page number formats', () => {
+  // RTF 1.9.1: \facingp (Different Odd & Even Pages) is a document property, with \headerl and
+  // \headerr for even and odd pages; a PAGE field's \* roman switch writes the number as i, ii, iii.
+  const N = () => runStyleOf(newDocument().styles.Normal);
+  it('keeps Different Odd & Even Pages set only in a later section', async () => {
+    const d = newDocument();
+    const own: HeaderFooter = { ...defaultHeaderFooter(), header: ['Odd', '', ''], oddEven: true, even: { header: ['Even', '', ''], footer: ['', '', ''] } };
+    const doc: DocText = {
+      ...d, hf: { ...defaultHeaderFooter(), header: ['Part one', '', ''] }, runs: [{ ...N(), text: 'One\nTwo' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', hf: own } })],
+    };
+    const back = readRtf(await writeRtf(doc)).doc;
+    expect(back.hf.header).toEqual(['Part one', '', '']);
+    expect(back.paras[1].section?.hf).toMatchObject({ header: ['Odd', '', ''], oddEven: true, even: { header: ['Even', '', ''] } });
+  });
+
+  it('writes a later section\'s page numbers in its own format, not the first section\'s', async () => {
+    const d = newDocument();
+    const own: HeaderFooter = { ...defaultHeaderFooter(), numbers: 'footer-right' };
+    const doc: DocText = {
+      ...d, numFormat: 'lowerRoman', hf: { ...defaultHeaderFooter(), numbers: 'footer-center' }, runs: [{ ...N(), text: 'One\nTwo' }],
+      paras: [paraFromStyle(d.styles.Normal, {}), paraFromStyle(d.styles.Normal, { section: { kind: 'nextPage', hf: own, restart: 1 } })],
+    };
+    const back = readRtf(await writeRtf(doc)).doc;
+    expect(back.numFormat).toBe('lowerRoman');
+    expect(back.paras[1].section?.format ?? 'decimal').toBe('decimal');
   });
 });

@@ -88,3 +88,14 @@ describe('#521: deleting a My Library reference can be undone', () => {
     expect(button('Undo Delete').hidden).toBe(true);
   });
 });
+
+describe('Undo Delete after the same reference was put back under another id', () => {
+  // (a reference is the same one by its DOI: Crossref, "DOI display guidelines", one DOI names one work)
+  it('does not add it a second time', async () => {
+    const { restoreRefs, emptyLibrary } = await import('../src/library/library');
+    const old = ref('A', { doi: '10.1000/example.1' });
+    const lib = { ...emptyLibrary(), references: [ref('A2', { doi: '10.1000/EXAMPLE.1' })] };
+    const back = restoreRefs(lib, [{ ref: old, at: 0 }]);
+    expect(back.references.map((r) => r.id)).toEqual(['A2']);
+  });
+});

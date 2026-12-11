@@ -9,7 +9,7 @@ import { acceptUnkept, parseRev, revText } from '../document/revisions';
 import type { Justify, ParaStyle, TabStop, TableCell, TableData, TextRun } from '../model';
 import type { BreakKind, PageNumFormat, PageSetup, SectionBreak } from '../document/document';
 import { hasTitlePg, sectionsOf, type Section } from '../document/sections';
-import { fieldTexts, styleOf, type DocObject, type DocText, type Float } from '../document/document';
+import { fieldTexts, styleOf, usedObjects, type DocObject, type DocText, type Float } from '../document/document';
 import { fitParas, laidParas, lineGroups, paraCount, splitParagraphs } from '../text/paragraphs';
 import { DocBuilder, fromCp1252, headingId, styleIdOf, toCp1252 } from './doc-build';
 import type { Contents } from '../model';
@@ -380,11 +380,19 @@ class RtfReader {
     while (this.note) this.endNote();
     if (this.marks.length && this.b.hasText) this.par();
     this.flushTable();
-    const page = { ...this.b.doc.page, ...this.page };
+    // (the document's paper, \\paperw and the like, that \\sectd puts back; the first section's own on it)
+    const paper = { ...this.b.doc.page, ...this.page };
+    const page = { ...paper, ...this.first.page };
     const hf = this.headerFooter(this.first);
     const numFormat = this.first.pgnFormat ?? this.first.pageSwitch;
     const doc = this.b.finish({ page, hf, ...(numFormat && numFormat !== 'decimal' ? { numFormat } : {}), ...(this.defaultTab !== undefined ? { defaultTab: this.defaultTab } : {}) });
-    this.sections(doc, page);
+    this.sections(doc, paper, page);
+    // (finish kept the objects the text and the first section's headers use: a picture, table or
+    // page number field only in a later section's header or footer is kept too)
+    if (this.later.length) {
+      const used = usedObjects({ ...doc, objects: this.b.objects });
+      for (const id of used) if (this.b.objects[id] && !doc.objects[id]) doc.objects[id] = this.b.objects[id];
+    }
     return { doc, warnings: [...this.warnings] };
   }
 
@@ -394,8 +402,8 @@ class RtfReader {
    * section with none takes the section before's (Word's Link to Previous, as RTF has it), and one
    * with only some takes the others from the section before, as docx-read reads Word's.
    */
-  private sections(doc: DocText, page: PageSetup): void {
-    let hfs = this.first.hfs, was = page;
+  private sections(doc: DocText, page: PageSetup, firstPage: PageSetup): void {
+    let hfs = this.first.hfs, was = firstPage;
     for (const s of this.later) {
       if (s.at <= 0 || s.at >= doc.paras.length) continue;
       const own = s.hfs.size > 0;
@@ -684,13 +692,14 @@ class RtfReader {
         return;
       case 'headery': (this.laterSect ? this.sec.page : this.page).header = pageTwips(n, 720); return;
       case 'footery': (this.laterSect ? this.sec.page : this.page).footer = pageTwips(n, 720); return;
-      // a later section's own paper and margins (RTF 1.9.1, Section Formatting Properties)
-      case 'pgwsxn': if (this.laterSect) this.sec.page.w = pageTwips(n, 12240); return;
-      case 'pghsxn': if (this.laterSect) this.sec.page.h = pageTwips(n, 15840); return;
-      case 'marglsxn': if (this.laterSect) this.sec.page.left = pageTwips(n, 1440); return;
-      case 'margrsxn': if (this.laterSect) this.sec.page.right = pageTwips(n, 1440); return;
-      case 'margtsxn': if (this.laterSect) this.sec.page.top = pageTwips(n, 1440); return;
-      case 'margbsxn': if (this.laterSect) this.sec.page.bottom = pageTwips(n, 1440); return;
+      // a section's own paper and margins (RTF 1.9.1, Section Formatting Properties); the first
+      // section's are the document's page, a later one's its section break's
+      case 'pgwsxn': this.sec.page.w = pageTwips(n, 12240); return;
+      case 'pghsxn': this.sec.page.h = pageTwips(n, 15840); return;
+      case 'marglsxn': this.sec.page.left = pageTwips(n, 1440); return;
+      case 'margrsxn': this.sec.page.right = pageTwips(n, 1440); return;
+      case 'margtsxn': this.sec.page.top = pageTwips(n, 1440); return;
+      case 'margbsxn': this.sec.page.bottom = pageTwips(n, 1440); return;
       // tab stops (RTF 1.9.1, Tabs): the kind and the leader come before the stop's place
       case 'tqc': this.ps.tabKind = 'center'; return;
       case 'tqr': this.ps.tabKind = 'right'; return;
@@ -1195,8 +1204,9 @@ class RtfReader {
         } else bodies[kind] = b;
       }
       const fb = got.get(`first${Kind}`);
-      // (Different First Page without the first page's own header or footer: a blank one there, as Word shows it)
-      if (!fb && sec.titlePg && b && !bodyEmpty(b)) firstUsed = true;
+      // (Different First Page without the first page's own header or footer, or with a blank one,
+      // where the other pages have one: a blank one there, as Word shows it)
+      if (sec.titlePg && b && !bodyEmpty(b)) firstUsed = true;
       if (fb && sec.titlePg) {
         const p = this.plainHf(fb, kind === 'footer');
         if (p && (!p.page || (page && p.page.zone === page.zone && p.page.prefix === page.prefix))) {
@@ -1741,9 +1751,16 @@ class RtfWriter {
     return `{\\field{\\*\\fldinst{${inst}}}{\\fldrslt{${result}}}}`;
   }
 
-  /** A page number's format switch (\\* roman...), when the document's page numbers aren't 1, 2, 3. */
+  /** How the page numbers of the section being written are written (the document's until a later section's start). */
+  private get pageFormat(): PageNumFormat | undefined {
+    return this.sectFormat === null ? this.t.numFormat : this.sectFormat;
+  }
+  /** A later section's own format (undefined for 1, 2, 3), once its start is written; null before. */
+  private sectFormat: PageNumFormat | undefined | null = null;
+
+  /** A page number's format switch (\\* roman...), when the section's page numbers aren't 1, 2, 3. */
   private pageSwitch(): string {
-    const f = this.t.numFormat;
+    const f = this.pageFormat;
     return f && f !== 'decimal' ? `\\* ${PAGE_SWITCHES[f]} ` : '';
   }
 
@@ -1806,7 +1823,7 @@ class RtfWriter {
     // a page number, or the number of pages, as Word's PAGE and NUMPAGES fields (worked out by Word on each page), what it shows here as their result
     if (o.kind === 'field' && (o.code === 'page' || o.code === 'numpages')) {
       // (the page number in the document's format, i, ii, iii and the like: shown so, as odt.ts shows it)
-      const fmt = o.code === 'page' && this.t.numFormat && this.t.numFormat !== 'decimal' ? this.t.numFormat : null;
+      const fmt = o.code === 'page' && this.pageFormat && this.pageFormat !== 'decimal' ? this.pageFormat : null;
       const raw = shown || '1';
       const text = fmt && /^\d+$/.test(raw) ? formatNumber(Number(raw), fmt) : raw;
       return this.field(o.code === 'page' ? ` PAGE ${this.pageSwitch()}` : ' NUMPAGES ', this.run({ ...r, obj: undefined, text }));
@@ -2047,7 +2064,9 @@ class RtfWriter {
     const { groups, titlepg } = await this.hfGroups(hf, t.page);
     const start = Number.isFinite(hf.start) && hf.start !== 1 ? `\\pgnstarts${Math.round(hf.start)}\\pgnrestart` : '';
     const fmt = t.numFormat && t.numFormat !== 'decimal' ? `\\${PGN_WORDS[t.numFormat]}` : '';
-    return `${hf.oddEven ? '\\facingp' : ''}\\sectd\\headery${twip(t.page.header ?? 36)}\\footery${twip(t.page.footer ?? 36)}${start}${fmt}${titlepg ? '\\titlepg' : ''}${groups.length ? '\n' : ''}${groups.join('\n')}`;
+    // (Different Odd & Even Pages is the document's in RTF: on when any section has it)
+    const facing = hf.oddEven || t.paras.some((p) => p.section?.hf?.oddEven);
+    return `${facing ? '\\facingp' : ''}\\sectd\\headery${twip(t.page.header ?? 36)}\\footery${twip(t.page.footer ?? 36)}${start}${fmt}${titlepg ? '\\titlepg' : ''}${groups.length ? '\n' : ''}${groups.join('\n')}`;
   }
 
   /**
@@ -2067,17 +2086,22 @@ class RtfWriter {
     out.push(`\\headery${twip(page.header ?? 36)}\\footery${twip(page.footer ?? 36)}`);
     out.push(s.restart !== undefined && Number.isFinite(s.restart) ? `\\pgnrestart\\pgnstarts${Math.max(0, Math.round(s.restart))}` : '\\pgncont');
     if (s.format && s.format !== 'decimal') out.push(`\\${PGN_WORDS[s.format]}`);
+    // (its page number fields, in its headers and footers and its text, in its own format)
+    this.sectFormat = s.format;
     let groups: string[] = [];
     if (s.hf) {
-      const got = await this.hfGroups(s.hf, page);
+      const got = await this.hfGroups(s.hf, page, true);
       groups = got.groups;
       if (got.titlepg) out.push('\\titlepg');
     } else if (hasTitlePg(sec.hf)) out.push('\\titlepg');
     return `${out.join('')}${groups.length ? '\n' : ' '}${groups.map((g) => `${g}\n`).join('')}`;
   }
 
-  /** A section's header and footer groups, and whether its first page has its own (\\titlepg). */
-  private async hfGroups(hf: HeaderFooter, page: PageSetup): Promise<{ groups: string[]; titlepg: boolean }> {
+  /**
+   * A section's header and footer groups, and whether its first page has its own (\\titlepg). A
+   * later section's own (`own`) writes a blank one too: left out, it would be the section before's.
+   */
+  private async hfGroups(hf: HeaderFooter, page: PageSetup, own = false): Promise<{ groups: string[]; titlepg: boolean }> {
     const t = this.t;
     const textW = Math.max(36, page.w - page.left - page.right);
     const newField = (): number => {
@@ -2092,7 +2116,7 @@ class RtfWriter {
     const groups: string[] = [];
     // (a first page's empty header still goes in: it is a first page without one)
     const put = async (word: string, b: HfBody | null, always = false) => { if (b || always) groups.push(`{\\${word} ${await this.hfBody(b ?? { runs: [{ text: '' }] })}}`); };
-    for (const kind of ['header', 'footer'] as const) await put(hf.oddEven ? `${kind}r` : kind, bodyOf(kind));
+    for (const kind of ['header', 'footer'] as const) await put(hf.oddEven ? `${kind}r` : kind, bodyOf(kind), own);
     let titlepg = false;
     if (hf.firstPage) {
       titlepg = true;
@@ -2105,7 +2129,7 @@ class RtfWriter {
         await put(`${kind}f`, bodyEmpty(b) ? null : b, true);
       }
     }
-    if (hf.oddEven) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'));
+    if (hf.oddEven) for (const kind of ['header', 'footer'] as const) await put(`${kind}l`, bodyOf(kind === 'header' ? 'evenHeader' : 'evenFooter'), own);
     return { groups, titlepg };
   }
 

@@ -87,3 +87,19 @@ describe('drop-down list items with commas (#989)', () => {
     }
   });
 });
+
+describe('a drop-down list item typed in quotes that starts with =', () => {
+  // Microsoft Support, "Create a drop-down list": a source starting with = is a reference or a
+  // formula; an item typed in quotes here is text, so it goes to Excel on the hidden sheet.
+  it('goes to Excel as the text, not a reference to cell A1', async () => {
+    const wb = new Workbook(['Sheet1']);
+    const typed = '"=A1", Run 2';
+    wb.edit('v', () => wb.sheet.setValidations([newValidation([{ r1: 0, c1: 0, r2: 9, c2: 0 }], { kind: 'list', value1: typed })]));
+    const f = await saved(wb);
+    const xml = strFromU8(f['xl/worksheets/sheet1.xml']);
+    expect(xml).not.toContain('<formula1>A1');
+    expect(xml).toContain('<formula1>Lists!$A$1:$A$2</formula1>');
+    const back = (await readXlsx(zipSync(f))).book;
+    expect(listItems(back.sheet.validations[0], back.sheet, back.validationHost(back.sheet))).toEqual(['=A1', 'Run 2']);
+  });
+});

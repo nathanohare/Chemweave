@@ -264,7 +264,8 @@ class OdtReader {
           if (p.page) numberedFirst = true;
           if (p.zones.some((z) => z)) firstUsed = true;
         } else if (fb && !bodyEmpty(fb)) { bodies[`first${Kind}`] = fb; firstUsed = true; }
-        if (!shown(`${kind}-first`) && b && !bodyEmpty(b)) firstUsed = true;
+        // (the usual one there, or a first page's own, blank one where the others have one: a first page of its own)
+        if (b && !bodyEmpty(b)) firstUsed = true;
       }
       if (shown(`${kind}-left`)) {
         const eb = part(`${kind}-left`);
@@ -275,7 +276,9 @@ class OdtReader {
         else if (eb) bodies[`even${Kind}`] = eb;
       } else if (evenUsed && b && !bodyEmpty(b)) {
         // (even pages as odd ones: the same header or footer, as its paragraphs where its number would move)
-        if (!at || at.zone === 1) even[kind] = [...hf[kind]];
+        // (a header read as its paragraphs, with a picture or bold text, goes on even pages as it is)
+        if (bodies[kind]) bodies[`even${Kind}`] = b;
+        else if (!at || at.zone === 1) even[kind] = [...hf[kind]];
         else bodies[`even${Kind}`] = b;
       }
     }

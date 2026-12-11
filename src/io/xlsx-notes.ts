@@ -335,8 +335,10 @@ export function validationsXml(list: Validation[], fn: (f: string) => string, lo
     const items = typedList ? typedListItems(typed) : [];
     const asTyped = typed.split(',').map((x) => x.trim()).filter((x) => x !== '');
     const excelText = typedList && (asTyped.length !== items.length || asTyped.some((x, i) => x !== items[i])) ? items.join(',') : typed;
-    const long = typedList && !!longList && (excelText.length > MAX_TYPED_LIST || items.some((x) => x.includes(',')));
-    const f1 = v.kind === 'any' ? null : long ? longList!(typed) : formulaFor(v.kind, typedList ? excelText : v.value1, fn, dateShift);
+    // (an item typed in quotes that starts with =, "=A1", is text: without the quotes it would be a formula)
+    const eqLead = typedList && excelText.startsWith('=');
+    const long = typedList && !!longList && (excelText.length > MAX_TYPED_LIST || items.some((x) => x.includes(',')) || eqLead);
+    const f1 = v.kind === 'any' ? null : long ? longList!(typed) : formulaFor(v.kind, typedList ? (eqLead ? typed : excelText) : v.value1, fn, dateShift);
     if (v.kind !== 'any' && f1 === null) continue;
     const comparing = v.kind !== 'any' && v.kind !== 'list' && v.kind !== 'custom';
     const op = v.op ?? 'between';

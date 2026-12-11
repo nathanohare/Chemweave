@@ -114,3 +114,35 @@ describe('OpenDocument headers and footers', () => {
     expect(back.even?.header).toEqual(['', '', '']);
   });
 });
+
+describe('OpenDocument first and even pages read as they were saved', () => {
+  // ODF 1.3 Part 3, 16.9 style:master-page: style:header-first is the first page's header (shown
+  // even when it is empty); style:header-left is even pages', and with none the even pages show
+  // style:header.
+  const NSD = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+  const file = (master: string) => {
+    const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NSD} office:version="1.3"><office:master-styles><style:master-page style:name="Standard">${master}</style:master-page></office:master-styles></office:document-styles>`;
+    const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NSD} office:version="1.3"><office:body><office:text><text:p>Body</text:p></office:text></office:body></office:document-content>`;
+    return zipSync({ mimetype: strToU8('application/vnd.oasis.opendocument.text'), 'content.xml': strToU8(content), 'styles.xml': strToU8(styles) });
+  };
+
+  it('keeps Different First Page with a blank first page header and footer when saved and opened', async () => {
+    const d = newDocument();
+    const doc: DocText = {
+      ...d, runs: [{ ...runStyleOf(d.styles.Normal), text: 'Body text' }], paras: [paraFromStyle(d.styles.Normal, {})],
+      hf: { ...d.hf, header: ['Example Lab', '', ''], firstPage: true, first: { header: ['', '', ''], footer: ['', '', ''] } },
+    };
+    const back = readOdt(await writeOdt(doc)).doc.hf;
+    expect(back.header).toEqual(['Example Lab', '', '']);
+    expect(back.firstPage).toBe(true);
+    expect(back.first?.header).toEqual(['', '', '']);
+  });
+
+  it('shows a header of two lines on even pages too when only the footer has an even pages\' one', () => {
+    const hf = readOdt(file('<style:header><text:p>Example Lab</text:p><text:p>Report</text:p></style:header><style:footer><text:p>Odd</text:p></style:footer><style:footer-left><text:p>Even</text:p></style:footer-left>')).doc.hf;
+    expect(hf.oddEven).toBe(true);
+    expect(hf.bodies?.header && rt.plainText(hf.bodies.header.runs)).toBe('Example Lab\nReport');
+    expect(hf.bodies?.evenHeader && rt.plainText(hf.bodies.evenHeader.runs)).toBe('Example Lab\nReport');
+    expect(hf.even?.footer).toEqual(['Even', '', '']);
+  });
+});

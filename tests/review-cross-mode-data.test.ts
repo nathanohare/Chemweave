@@ -9,7 +9,8 @@ import { Doc } from '../src/model';
 import { Deck, defaultMaster, slideDrawingStyle } from '../src/deck/deck';
 import { Workbook } from '../src/sheet/workbook';
 import type { Query, QTable } from '../src/sheet/query';
-import { writeResult, addedColumns } from '../src/sheet/query-sheet';
+import { writeResult, addedColumns, wouldCover, resultRange } from '../src/sheet/query-sheet';
+import { isError } from '../src/sheet/values';
 
 const ethane = (): ReturnType<Doc['contents']> => {
   const d = new Doc();
@@ -119,6 +120,69 @@ describe('refreshing a query table with a property column added to it (#848)', (
     expect(s.value(0, 2)).toBe('Length');
     expect(s.colDefs.get(2)).toBeTruthy();
     expect(s.value(3, 2)).toBe(4);
+  });
+});
+
+describe('refreshing a query table whose columns move under a property column', () => {
+  // A calculated column keeps reading the same field when the query's columns change (Microsoft
+  // Support, "Use calculated columns in an Excel table"); a reference to deleted cells shows #REF!
+  // (Microsoft Support, "How to correct a #REF! error"). LEN counts characters: 'CC' is 2, 'CCC' 3.
+  const q: Query = { id: 1, name: 'Screen', source: { kind: 'text', file: 'screen.csv', delimiter: 'auto' }, steps: [], table: null };
+  const t: QTable = { cols: ['Name', 'SMILES', 'Yield'], types: ['any', 'any', 'any'], rows: [['ethane', 'CC', 50], ['propane', 'CCC', 60]] };
+
+  function loaded(): { wb: Workbook; s: Workbook['sheets'][0]; query: Query } {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, t, null, q));
+    const query = { ...q, table: got.table.name, loaded: got.cols };
+    wb.edit('q', () => wb.setQueries([query]));
+    wb.edit('Insert Property Column', () => {
+      s.insertCols(2, 1);
+      s.setInput(0, 2, 'Length');
+      s.setColDef(2, { formula: '=LEN(B2)', firstRow: 1 });
+    });
+    return { wb, s, query };
+  }
+
+  it('keeps reading SMILES when a column before it is dropped', () => {
+    const { wb, s, query } = loaded();
+    const fewer: QTable = { cols: ['SMILES', 'Yield'], types: ['any', 'any'], rows: [['CC', 50], ['CCC', 60]] };
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, fewer, s.tables[0], query));
+    expect([0, 1, 2].map((c) => s.value(0, c))).toEqual(['SMILES', 'Length', 'Yield']);
+    expect(s.colDefs.get(1)?.formula).toBe('=LEN(A2)');
+    expect([1, 2].map((r) => s.value(r, 1))).toEqual([2, 3]);
+  });
+
+  it('moves a formula typed over the column with it, and shows #REF! when its column is gone', () => {
+    const { wb, s, query } = loaded();
+    wb.edit('Type', () => s.setInput(1, 2, '=LEN(B2)*10'));
+    const fewer: QTable = { cols: ['SMILES', 'Yield'], types: ['any', 'any'], rows: [['CC', 50], ['CCC', 60]] };
+    wb.edit('Refresh', () => writeResult(s, { row: 0, col: 0 }, fewer, s.tables[0], query));
+    expect(s.cell(1, 1)?.input).toBe('=LEN(A2)*10');
+    expect(s.value(1, 1)).toBe(20);
+    const noSmiles: QTable = { cols: ['Name', 'Yield'], types: ['any', 'any'], rows: [['ethane', 50], ['propane', 60]] };
+    const again = loaded();
+    again.wb.edit('Refresh', () => writeResult(again.s, { row: 0, col: 0 }, noSmiles, again.s.tables[0], again.query));
+    expect(again.s.value(0, 1)).toBe('Length');
+    expect(again.s.colDefs.get(1)?.formula).toContain('#REF!');
+    expect(isError(again.s.value(2, 1))).toBe(true);
+  });
+});
+
+describe('refreshing a query table that would reach another property column', () => {
+  const q: Query = { id: 1, name: 'Screen', source: { kind: 'text', file: 'screen.csv', delimiter: 'auto' }, steps: [], table: null };
+  const t: QTable = { cols: ['Name', 'SMILES'], types: ['any', 'any'], rows: [['ethane', 'CC'], ['propane', 'CCC']] };
+
+  it('asks first, as for any cells in use the results would cover', () => {
+    const wb = new Workbook();
+    const s = wb.sheets[0];
+    const got = wb.edit('Load', () => writeResult(s, { row: 0, col: 0 }, t, null, q));
+    // a property column of its own in column D, below the table, with nothing typed in its cells
+    wb.edit('Insert Property Column', () => { s.setInput(5, 4, 'x'); s.setInput(6, 4, 'y'); s.setColDef(3, { formula: '=LEN(E6)', firstRow: 5 }); });
+    const wider: QTable = { cols: ['Name', 'SMILES', 'Yield', 'Note'], types: ['any', 'any', 'any', 'any'], rows: [['ethane', 'CC', 50, 'a'], ['propane', 'CCC', 60, 'b'], ['butane', 'CCCC', 70, 'c'], ['pentane', 'CCCCC', 80, 'd'], ['hexane', 'CCCCCC', 90, 'e'], ['heptane', 'CCCCCCC', 95, 'f']] };
+    expect(wouldCover(s, resultRange({ row: 0, col: 0 }, wider), got.table)).toBe(true);
+    // the same results kept to columns A to C don't reach it
+    expect(wouldCover(s, resultRange({ row: 0, col: 0 }, { ...wider, cols: wider.cols.slice(0, 3) }), got.table)).toBe(false);
   });
 });
 
