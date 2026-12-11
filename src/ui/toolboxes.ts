@@ -968,11 +968,16 @@ export class Toolboxes {
     if (!left.length && !right.length) return w;
     // (the toolbox's own header, to drag it by, and a row of its tools at their size now, Touch Mode and
     // Toolbox Button Size included; its own width, so it goes beside a pane it fits beside)
+    // (and its frame's padding and border, and the 6 px it keeps from the area's edge; folded, the header alone)
     const least = { w: 0, h: 0 };
     if (f?.offsetWidth) {
       const head = f.querySelector<HTMLElement>(':scope > .tb-head')?.offsetHeight ?? 0;
-      const row = f.querySelector<HTMLElement>(':scope > .tb-body button')?.offsetHeight || 40;
-      least.h = head + row + 8;
+      const body = f.querySelector<HTMLElement>(':scope > .tb-body');
+      const rows = body?.offsetHeight ? [...body.querySelectorAll<HTMLElement>('button')].slice(0, 12).map((b) => b.offsetHeight) : [];
+      const row = f.classList.contains('collapsed') || !body?.offsetHeight ? 0 : Math.max(0, ...rows) || 40;
+      const cs = getComputedStyle(f);
+      const frame = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + (parseFloat(cs[k as 'paddingTop']) || 0), 0);
+      least.h = head + row + frame + 6 + 2;
       least.w = f.offsetWidth + 12;
     }
     const a = workArea(w, left, right, least);
