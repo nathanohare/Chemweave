@@ -108,14 +108,18 @@ export function kekuleGraph(g: MiniGraph, ext0 = 0): MiniGraph | null {
 }
 
 /** SMILES for a small graph, starting at its first atom (aromatic bonds written as double and single). */
-export function graphSmiles(graph: MiniGraph, ext0 = 0): string {
+export function graphSmiles(whole: MiniGraph, ext0 = 0): string {
+  // (coordination bonds, order 9, from a ligand's donor atom `a` to its metal `b`, take no valence
+  // and no part in the Kekulé structure: written as SMILES dative bonds, N->[Pt])
+  const coord = whole.bonds.filter((b) => b.order === 9);
+  const graph = coord.length ? { atoms: whole.atoms, bonds: whole.bonds.filter((b) => b.order !== 9) } : whole;
   // (rings with no Kekulé structure keep their 1.5 bonds, written as single: selectedGroup refuses those)
   const g = kekuleGraph(graph, ext0) ?? graph;
-  const bonds = g === graph ? kekulize(graph) : g.bonds;
+  const bonds = [...(g === graph ? kekulize(graph) : g.bonds), ...coord];
   // bonds each atom makes (the first also makes `ext0` to the rest of the drawing), for the
   // hydrogens an atom written in brackets must show: [13CH3], [NH3+], [SiH3]
   const valence = g.atoms.map((_, i) => (i === 0 ? ext0 : 0));
-  for (const b of bonds) { valence[b.a] += b.order; valence[b.b] += b.order; }
+  for (const b of bonds) if (b.order !== 9) { valence[b.a] += b.order; valence[b.b] += b.order; }
   const nbrs = g.atoms.map(() => [] as { to: number; order: number; bond: number }[]);
   bonds.forEach((b, i) => { nbrs[b.a].push({ to: b.b, order: b.order, bond: i }); nbrs[b.b].push({ to: b.a, order: b.order, bond: i }); });
   const seen = new Set<number>();
@@ -138,7 +142,7 @@ export function graphSmiles(graph: MiniGraph, ext0 = 0): string {
     const c = m.charge ? (m.charge > 0 ? '+' : '-') + (Math.abs(m.charge) > 1 ? Math.abs(m.charge) : '') : '';
     return `[${m.iso || ''}${s}${h}${c}]`;
   };
-  const bondSym = (o: number) => (o === 2 ? '=' : o === 3 ? '#' : '');
+  const bondSym = (o: number, at: number, bond: number) => (o === 2 ? '=' : o === 3 ? '#' : o === 9 ? (bonds[bond].a === at ? '->' : '<-') : '');
   const done = new Set<number>();
   const write = (i: number, from: number): string => {
     done.add(i);
@@ -147,12 +151,12 @@ export function graphSmiles(graph: MiniGraph, ext0 = 0): string {
     for (const n of nbrs[i]) {
       if (treeBonds.has(n.bond) || n.bond === from) continue;
       let k = ringNum.get(n.bond);
-      if (k === undefined) { k = nextRing++; ringNum.set(n.bond, k); out += bondSym(n.order); }
+      if (k === undefined) { k = nextRing++; ringNum.set(n.bond, k); out += bondSym(n.order, i, n.bond); }
       out += k > 9 ? `%${k}` : String(k);
     }
     const kids = nbrs[i].filter((n) => treeBonds.has(n.bond) && n.bond !== from && !done.has(n.to));
     kids.forEach((n, j) => {
-      const part = bondSym(n.order) + write(n.to, n.bond);
+      const part = bondSym(n.order, i, n.bond) + write(n.to, n.bond);
       out += j < kids.length - 1 ? `(${part})` : part;
     });
     return out;

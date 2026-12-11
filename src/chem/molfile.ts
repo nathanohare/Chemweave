@@ -11,6 +11,7 @@ import { stereoAnchor, stereoSense } from './stereo';
 import { aromaticAsSingle, aromaticBondInRing, kekuleDoubles } from './aromatic';
 import { flatStandIn } from './ring-views';
 import { readSpecies } from './species';
+import { givenPairs } from './given-pairs';
 import { chiralPrefs, flagsByAtom, type ChiralFlag } from './chiral-flag';
 import { cleanUp } from './cleanup';
 import { maxOf } from '../io/min-max';
@@ -61,7 +62,7 @@ export interface MolfileOptions {
    * Text boxes read as chemistry (BF4−, DMAP) counted with the atoms: each one's molecules
    * placed round its point, as separate molecules (map −1).
    */
-  species?: { graph: MiniGraph; x: number; y: number }[];
+  species?: { graph: MiniGraph; x: number; y: number; text?: string }[];
   /** Write atom-atom map numbers (Atom.mapNo) in the mmm column, for mapped reaction SMILES and RXN files. */
   maps?: boolean;
   /**
@@ -330,6 +331,19 @@ export function v2000Molfile(head: string[], atoms: MAtom[], bonds: MBond[], ext
   });
   lines.push('M  END');
   return lines.join('\n') + '\n';
+}
+
+/**
+ * A lone label's graph for a file with its neutral ligands' coordination bonds (Fe(CO)5,
+ * PdCl2(PPh3)2), or null when it has none or doesn't read as the same atoms as `engine`, the
+ * graph the chemistry engine gets.
+ */
+function ligandsAsFiled(label: string, engine: MiniGraph): MiniGraph | null {
+  const lg = labelGraph(label, 0);
+  const gp = lg && givenPairs(lg, label, { files: true, ext: 0 });
+  if (!gp || !gp.bonds.some((b) => b.order === 9)) return null;
+  const heavy = (g: MiniGraph) => g.atoms.filter((x) => x.z !== 1 || x.iso).map((x) => `${x.z}/${x.charge}/${x.iso ?? 0}`).sort().join(',');
+  return heavy(gp) === heavy(engine) ? gp : null;
 }
 
 /**
@@ -623,7 +637,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
    * `owner` (-1: none, every atom is one the drawing doesn't have).
    */
   const pushWritten = (g: MiniGraph, x0: number, y0: number, owner: number, map0?: number, label?: string): void => {
-    const kb = kekulize(g);
+    // (coordination bonds, from givenPairs for a file, take no valence: written as they are)
+    const coord = g.bonds.filter((b) => b.order === 9);
+    const kb = kekulize(coord.length ? { atoms: g.atoms, bonds: g.bonds.filter((b) => b.order !== 9) } : g);
     const base = atoms.length;
     const used = g.atoms.map(() => 0);
     for (const b of kb) { used[b.a] += b.order === 1.5 ? 1.5 : b.order; used[b.b] += b.order === 1.5 ? 1.5 : b.order; }
@@ -643,6 +659,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     });
     // (positions are made up, so double bonds are written as either cis or trans)
     for (const b of kb) bonds.push({ a: base + b.a, b: base + b.b, order: b.order === 1.5 ? 4 : b.order, stereo: b.order === 2 ? 3 : 0 });
+    for (const b of coord) bonds.push({ a: base + b.a, b: base + b.b, order: 9, stereo: 0 });
   };
   for (const id of ids) {
     const a = doc.atoms.get(id)!;
@@ -656,7 +673,9 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const lone = a.label && !isGenericLabel(a.label) && !a.group && !a.charge && !a.isotope && !a.radical && !doc.adj.get(id)?.length ? readSpecies(a.label, { fragments: true }) : null;
     if (lone && !lone.expected && !lone.graph.atoms.some((ga) => ga.dummy)) {
       attach.set(id, atoms.length);
-      pushWritten(lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
+      // (for a file, a metal with neutral ligands, Fe(CO)5, RhCl(COD), keeps them joined by
+      // coordination bonds, as a bonded label's are; the engine's reading leaves them out)
+      pushWritten((files && ligandsAsFiled(a.label!, lone.graph)) || lone.graph, x, y, id, opts.maps ? a.mapNo : undefined, a.label!);
       continue;
     }
     // (the bonds the label makes to the rest, dative ones left out)
@@ -666,6 +685,10 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
       // (a CO on a metal: carbon monoxide to the engine, and in a file M–C≡O as drawn, not a formyl group)
       const carbonyl = !a.group && isCarbonylLabel(a.label) && toMetal(id);
       g = carbonyl && files ? CARBONYL_AS_DRAWN : carbonyl && !own ? CARBONYL_LIGAND : atomLabelGraph(a, own);
+      // (a neutral ligand written in it, PdCl2(dppe), PtCl2(en), Fe(CO)5, gives its metal a lone
+      // pair: the bond is dative, left out for the engine and a coordination bond in a file, as a
+      // drawn one is, and the giving atom keeps its own hydrogens)
+      if (g && !a.group && !carbonyl) g = givenPairs(g, a.label, { files, ext: own }) ?? g;
       if (!g) unknown.push(a.label);
     }
     // (for a file, a label standing for an undefined group, R1, Ar, X, is written as that label)
@@ -830,7 +853,8 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     atoms.push({ sym: '*', x: (c.x - first.x) / L, y: -(c.y - first.y) / L, charge: 0, iso: 0 });
     map.push(cid);
   }
-  for (const sp of opts.species ?? []) pushWritten(sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
+  // (a text box naming a metal with neutral ligands, Fe(CO)5, keeps them joined in a file, as a label does)
+  for (const sp of opts.species ?? []) pushWritten((files && sp.text && ligandsAsFiled(sp.text, sp.graph)) || sp.graph, (sp.x - first.x) / L, -(sp.y - first.y) / L, -1);
   const seen = new Set<number>();
   for (const id of ids) {
     for (const bid of doc.adj.get(id) ?? []) {
