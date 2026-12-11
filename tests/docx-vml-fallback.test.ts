@@ -45,8 +45,18 @@ describe('Word shapes with a VML fallback', () => {
   });
 
   it('warns about a shape it can\'t draw instead of dropping it silently', async () => {
-    const { warnings } = await readDocx(wordFile(shape('bentConnector3', '<v:line from="0,0" to="144pt,0"/>')));
+    // (a custom geometry whose points are given by guides, ECMA-376 Part 1, 20.1.9.11 gdLst: not worked out here)
+    const guided = '<a:custGeom><a:avLst/><a:gdLst><a:gd name="x1" fmla="*/ w 1 2"/></a:gdLst><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/><a:pathLst><a:path><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="x1" y="b"/></a:lnTo></a:path></a:pathLst></a:custGeom>';
+    const { warnings } = await readDocx(wordFile(shape('rect', '<v:line from="0,0" to="144pt,0"/>').replace('<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>', guided)));
     expect(warnings.join(' ')).toMatch(/shapes were left out/);
+  });
+
+  it('reads an elbow connector from the choice as an arrow, not the fallback\'s line', async () => {
+    const { doc, warnings } = await readDocx(wordFile(shape('bentConnector3', '<v:line from="0,0" to="144pt,0"/>')));
+    const drawings = Object.values(doc.objects).filter((o) => o.kind === 'drawing');
+    expect(drawings).toHaveLength(1);
+    expect(drawings[0].kind === 'drawing' && drawings[0].contents.arrows).toHaveLength(1);
+    expect(warnings).toEqual([]);
   });
 
   it('warns when a VML group has more pictures than the one read', async () => {

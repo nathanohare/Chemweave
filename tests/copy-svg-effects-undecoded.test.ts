@@ -11,6 +11,11 @@ vi.mock('../src/render/picture-fx', async (importOriginal) => {
   const m = await importOriginal<typeof import('../src/render/picture-fx')>();
   return { ...m, fxPicturesReady: vi.fn(async () => undefined) };
 });
+// (nor are a cropped picture's pixels read: its image doesn't decode either)
+vi.mock('../src/render/images', async (importOriginal) => {
+  const m = await importOriginal<typeof import('../src/render/images')>();
+  return { ...m, imagePixels: vi.fn(async () => null) };
+});
 
 import { Doc } from '../src/model';
 import { drawingSvgToShare, documentPictureSvgToShare, missedPicturesNote } from '../src/io/clipboard';
@@ -44,6 +49,12 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     const got = await documentPictureSvgToShare({ kind: 'picture', src: ORIGINAL, w: 40, h: 10, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' } });
     expect(got?.svg ?? '').not.toContain(ORIGINAL.slice(22));
     expect(got?.missed).toBe(1);
+  });
+
+  it('in a Document, copies a picture with effects at the size it is placed, with no room round it', async () => {
+    // (a brightened picture, drawn from its effects picture: 40 x 10 pt as placed, not 44 x 14)
+    const got = await documentPictureSvgToShare({ kind: 'picture', src: ORIGINAL, w: 40, h: 10, px: { w: 4, h: 1 }, fx: { bright: 0.2 } });
+    expect(got?.svg).toMatch(/<svg[^>]* width="40pt" height="10pt"/);
   });
 
   it('in a Document, still copies a picture with no effects as itself', async () => {
@@ -92,6 +103,26 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
     expect(itemsToSvg(recordSlide(page, slide), { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h })).not.toContain(ORIGINAL.slice(22));
   });
 
+  it('Export Picture to SVG of a slide leaves out such a picture on the slide master or layout too, and counts it', () => {
+    const master = Deck.blank(new Doc()).master;
+    const behind = new Doc();
+    behind.edit('pic', () => behind.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { bg: {} } }));
+    const page = { size: WIDE, master: { ...master, items: behind.contents() }, layout: 'blank' as const, index: 0 };
+    const box = { x1: 0, y1: 0, x2: WIDE.w, y2: WIDE.h };
+    // (the master's picture is drawn behind the slide, whole, when nothing is left out)
+    expect(itemsToSvg(recordSlide(page, new Doc()), box)).toContain(ORIGINAL.slice(22));
+    let unmade = 0;
+    const svg = itemsToSvg(recordSlide(page, new Doc(), (d) => { const c = new Doc(); c.loadFrom(d); unmade += dropUnreadFx(c); return c; }), box);
+    expect(svg).not.toContain(ORIGINAL.slice(22));
+    expect(unmade).toBe(1);
+    // Export Picture's slide branch records the master's and layout's drawings that way when the file is an SVG
+    const main = readFileSync('src/main.ts', 'utf8');
+    const from = main.indexOf('const slide = snapshotOf(at.doc);');
+    const branch = main.slice(from, main.indexOf('} else {', from));
+    expect(branch).toContain('const layers = type === SVG ? (d: Doc) => { const copy = snapshotOf(d); unmade += dropUnreadFx(copy); return copy; } : undefined;');
+    expect(branch).toContain('recordSlide(page, slide, layers)');
+  });
+
   it('does not count a hidden picture whose effects are not there as one left out', async () => {
     const d = new Doc();
     d.edit('pic', () => {
@@ -110,6 +141,16 @@ describe('Copy as SVG of a picture whose effects could not be made', () => {
       d.addShape({ kind: 'rect', x1: 50, y1: 0, x2: 90, y2: 10, hidden: true } as never);
     });
     expect(await drawingSvgToShare(d, null)).toEqual({ svg: '', cropped: true, missed: 1 });
+  });
+
+  it('copies nothing, and says the pictures could not be read, when the rest is a cropped picture that could not be read either', async () => {
+    const d = new Doc();
+    d.edit('pic', () => {
+      d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: 40, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, fx: { shape: 'ellipse' } });
+      d.addShape({ kind: 'picture', x1: 50, y1: 0, x2: 90, y2: 10, src: ORIGINAL, px: { w: 4, h: 1 }, crop: { l: 0.25, t: 0, r: 0, b: 0 } });
+    });
+    // (an empty SVG would replace what is on the clipboard as if it were a copy: Copy as SVG says SVG_NOT_READ for svg '')
+    expect(await drawingSvgToShare(d, null)).toEqual({ svg: '', cropped: true, missed: 2 });
   });
 
   it('says a picture left out without calling it cropped', () => {

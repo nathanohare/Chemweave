@@ -86,10 +86,13 @@ export function dropUnreadFx(doc: Doc): number {
   return ids.length;
 }
 
-/** An SVG file of the picture to give someone, its cropped pictures cut down to the part shown (cropPicturesForSvg). */
-export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number }> {
+/**
+ * An SVG file of the picture to give someone, its cropped pictures cut down to the part shown
+ * (cropPicturesForSvg); `empty`: nothing was left to draw in it.
+ */
+export async function pictureSvgToShare(p: Picture): Promise<{ svg: string; missed: number; empty: boolean }> {
   const cut = await cropPicturesForSvg(p.items, imagePixels);
-  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed };
+  return { svg: itemsToSvg(cut.items, p.box), missed: cut.missed, empty: !cut.items.length };
 }
 
 // Bitmaps are kept below these sizes so a huge drawing does not run the computer out of memory.

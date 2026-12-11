@@ -817,7 +817,7 @@ export async function copySvg(svg: string, saveCommand: string | null = 'Export 
  * nothing to show. A picture made as SVG here (a crystal structure, say) picked on its own goes
  * out as that SVG itself, so other programs get its shapes rather than a picture inside a picture.
  */
-export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
+export function drawingSvg(doc: Doc, sel: Selection | null, margin = 2): string | null {
   const part = extractDrawing(doc, sel);
   if (isEmpty(part)) return null;
   const only = part.shapes.size === 1 && part.atoms.size + part.captions.size + part.arrows.size === 0 ? [...part.shapes.values()][0] : null;
@@ -829,7 +829,7 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
       return text.replace(/<svg\b([^>]*?)\swidth="[^"]*"([^>]*?)\sheight="[^"]*"/, `<svg$1 width="${+w.toFixed(2)}pt"$2 height="${+h.toFixed(2)}pt"`);
     } catch { /* drawn below instead */ }
   }
-  const pic = recordPicture(part);
+  const pic = recordPicture(part, margin);
   return pic ? pictureSvg(pic) : null;
 }
 
@@ -838,9 +838,9 @@ export function drawingSvg(doc: Doc, sel: Selection | null): string | null {
  * shown, so the part cut away is not in it (`cropped`: there was one; `missed`: ones that couldn't
  * be read, left out).
  */
-export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
+export async function drawingSvgToShare(doc: Doc, sel: Selection | null, /** Room round it, in points (a Document's picture: none, so it is its placed size). */ margin = 2): Promise<{ svg: string; cropped: boolean; missed: number } | null> {
   const part = extractDrawing(doc, sel);
-  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel); return svg ? { svg, cropped: false, missed: 0 } : null; }
+  if (!holdsCroppedPicture(part)) { const svg = drawingSvg(doc, sel, margin); return svg ? { svg, cropped: false, missed: 0 } : null; }
   // (a picture cut to a shape or with its background removed reaches the SVG through its effects picture, which is the
   // whole original until its image has decoded: wait for it, so a drawing never shown on screen is cut down too)
   // (only pictures with effects are drawn from a decoded copy; a plain crop is cut from the data itself)
@@ -850,11 +850,13 @@ export async function drawingSvgToShare(doc: Doc, sel: Selection | null): Promis
   // would be drawn as the whole original: left out, and counted with the ones that couldn't be read)
   const unmade = dropUnreadFx(part);
   if (isEmpty(part)) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
-  const pic = recordPicture(part);
+  const pic = recordPicture(part, margin);
   // (nothing left to draw but hidden things: said as pictures that couldn't be read, when there were some)
   if (!pic) return unmade ? { svg: '', cropped: true, missed: unmade } : null;
-  const got = await pictureSvgToShare(pic);
-  return { ...got, missed: got.missed + unmade, cropped: true };
+  const { svg, missed, empty } = await pictureSvgToShare(pic);
+  // (and when the pictures left were all cropped ones that couldn't be read: nothing is copied, and that is said)
+  if (empty && missed + unmade) return { svg: '', cropped: true, missed: missed + unmade };
+  return { svg, missed: missed + unmade, cropped: true };
 }
 
 /** Said when Copy as SVG had nothing to copy but pictures it couldn't read (drawingSvgToShare's svg ''). */
@@ -879,7 +881,7 @@ export async function documentPictureSvgToShare(o: { kind: 'picture'; src: strin
   if (hasFx(o.fx)) {
     const d = new Doc();
     d.bulk(() => d.addShape({ kind: 'picture', x1: 0, y1: 0, x2: w, y2: h, src: o.src, ...(o.px ? { px: o.px } : {}), fx: o.fx, ...(o.flipH ? { flipH: true } : {}), ...(o.flipV ? { flipV: true } : {}) }));
-    const got = await drawingSvgToShare(d, null);
+    const got = await drawingSvgToShare(d, null, 0);
     return got ? { svg: got.svg, missed: got.missed } : null;
   }
   if (/^data:image\/svg\+xml/.test(o.src)) {

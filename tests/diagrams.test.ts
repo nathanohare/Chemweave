@@ -429,3 +429,31 @@ describe('text sized to fit where it is drawn', () => {
     expect(bad).toEqual([]);
   });
 });
+
+describe('Word: a diagram with connectors changed in Word', () => {
+  const deps: DocxDeps = {
+    async picture(c) {
+      const d = new Doc();
+      d.restoreContents(c);
+      const b = d.bounds()!;
+      return { png: PNG, w: b.x2 - b.x1, h: b.y2 - b.y1, x: b.x1, y: b.y1 };
+    },
+    async svgToPng() { return PNG; },
+  };
+  // an org chart (elbow connectors) and a cycle (curved arrows), each with a shape's fill changed in Word
+  it.each([['org', 'Lab\n\tSynthesis\n\tAnalysis'], ['cycle', 'Plan\nRun\nReview']] as const)('opens a changed %s diagram with every connector as an arrow, none left out', async (layout, words) => {
+    const x = new Doc();
+    x.edit('d', () => putDiagram(x, POINTS, newDiagram(layout, words), { x: 0, y: 0 }));
+    const lines = x.contents().arrows.length;
+    expect(lines).toBeGreaterThan(1);
+    const t = newDocument();
+    const n = runStyleOf(t.styles.Normal);
+    const file = await writeDocx({ ...t, objects: { 1: { kind: 'drawing' as const, contents: x.contents() } }, runs: [objectRun(1, n)] }, deps);
+    const changed = edit(file, /word\/document\.xml$/, (s) => s.replace(/<mc:Fallback>.*?<\/mc:Fallback>/, '<mc:Fallback><w:pict/></mc:Fallback>').replace(/(<wps:spPr>.*?<a:solidFill>.*?val=")[^"]*/, '$1FF0000'));
+    const { doc, warnings } = await readDocx(changed);
+    const arrows = Object.values(doc.objects).filter((o) => o.kind === 'drawing' && o.contents.arrows.length === 1);
+    expect(arrows).toHaveLength(lines);
+    expect(warnings.some((w) => w.includes('diagrams were changed in Word'))).toBe(true);
+    expect(warnings.some((w) => w.includes('drawn shapes were left out'))).toBe(false);
+  });
+});

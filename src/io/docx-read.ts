@@ -14,7 +14,7 @@
 
 import { COVER_END_MARK, COVER_FIRST_OFF_MARK, COVER_MARK } from '../document/quick-parts';
 import { readDefaultTab, readKeptSettings } from './docx-settings';
-import type { AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
+import type { Arrow, AuthorityMark, CellBorders, Contents, IndexMark, Justify, ParaBorders, ParaStyle, PictureFx, RowHeight, TabStop, TableCell, TableData, TextRun } from '../model';
 import { parseIndex, parseTa, parseToa, parseXe } from '../document/index-toa';
 import { ALG_SIDS, type ProtectKind, type Protection } from '../document/protect';
 import { tidyFx } from '../render/picture-fx';
@@ -66,8 +66,10 @@ import { chartBoxPng } from '../render/chart-box-paint';
 import { contentsAlt } from '../accessibility';
 import { elementXml, readKeptParts, type ContentControl, type KeptParts } from './kept-parts';
 import { cmlGuid, contentsSig } from './cml';
-import { GEOS, GEO_BY_ID } from '../design/geo';
-import { maxOf } from './min-max';
+import { GEOS, GEO_BY_ID, freeformId } from '../design/geo';
+import { wordShapePaths } from './word-shape-path';
+import { chordLocal } from '../objects';
+import { maxOf, minOf } from './min-max';
 import { cropFraction, cropKeeps } from '../render/crop';
 
 export interface DocxReadDeps {
@@ -138,6 +140,7 @@ const WARN = {
   cmtLost: 'Comments on empty paragraphs in a file with no text were left out.',
   equations: 'Equations in table cells were kept as plain text.',
   shapes: 'SmartArt and drawn shapes were left out.',
+  boxes: 'Some Word shapes came in as boxes.',
   chartParts: 'Some charts mix chart types (a line over columns, a second axis): they show as one type.',
   vmerge: 'Table cells merged down a column were split (merging across a row is kept).',
   nested: 'A table inside a table cell was kept as text.',
@@ -3005,7 +3008,11 @@ class DocxReader {
    * lumOff...: ECMA-376 part 1, 20.1.2.3), a system colour as last shown. Null when there is none to read.
    */
   private solidFillOf(spPr: Element | null): string | null {
-    const c = kids(kid(spPr, 'solidFill'))[0];
+    return this.colourOf(kids(kid(spPr, 'solidFill'))[0]);
+  }
+
+  /** A DrawingML colour element (a:srgbClr, a:schemeClr, a:sysClr) as "#rrggbb", as solidFillOf reads it. */
+  private colourOf(c: Element | undefined): string | null {
     if (!c) return null;
     const ok = (v: string | null | undefined) => (v && /^[0-9a-f]{6}$/i.test(v) ? v : null);
     if (c.localName === 'srgbClr') { const v = ok(c.getAttribute('val')); return v ? `#${v.toLowerCase()}` : null; }
@@ -3091,12 +3098,16 @@ class DocxReader {
 
   /**
    * A shape of Word's (wps:wsp) as one of ours: a text box with its text, fill, line and place, or
-   * a shape with no text in it, empty. False (nothing added) for one not read here (a line, a
-   * connector). `place` is where it goes, given its frame and shadow.
+   * a shape with no text in it, empty; a line or connector as an arrow, a shape of its own geometry
+   * as a freeform (wordPaths), one the library has no shape for as a box. False (nothing added) for
+   * one not read here. `place` is where it goes, given its frame and shadow; `inGroup`: one of a
+   * Word group's shapes, whose boxes keep their height.
    */
-  private wordShape(wsp: Element, name: string, shown: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx): boolean {
+  private wordShape(wsp: Element, name: string, shown: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, inGroup = false): boolean {
     const spPr = kid(wsp, 'spPr');
     const content = kid(wsp, 'txbx', 'txbxContent');
+    const ext = kid(spPr, 'xfrm', 'ext');
+    const emu = { w: emuOf(ext?.getAttribute('cx')) || 0, h: emuOf(ext?.getAttribute('cy')) || 0 };
     if (content) {
       // a text box: its text, fill, line and place
       const look = readLook(spPr);
@@ -3105,15 +3116,27 @@ class DocxReader {
       const fill = fillClr ?? (kid(spPr, 'noFill') ? undefined : kid(spPr, 'solidFill') ? '#ffffff' : grad?.fill);
       const float = place(look);
       const { runs, paras, cmtLeft } = this.boxText(content, true);
-      const geo = this.shapeGeo(spPr, name);
-      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
+      let geo = this.shapeGeo(spPr, name);
+      // a shape of its own geometry (one outline, not turned): that outline
+      if (!geo && kid(spPr, 'custGeom') && !Number(kid(spPr, 'xfrm')?.getAttribute('rot'))) {
+        const paths = wordShapePaths(spPr, shown.w, shown.h, emu);
+        if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
+      }
+      // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
+      // the middle when Word has it there, rather than the box shrinking to its text
+      if (!geo && inGroup && kid(wsp, 'bodyPr')?.getAttribute('anchor') === 'ctr') geo = 'rect';
+      const o: DocObject = { kind: 'textbox', runs, w: round(shown.w), float, ...(geo ? { geo, h: round(shown.h) } : inGroup ? { h: round(shown.h) } : {}), ...(paras.some((q) => Object.keys(q).length) ? { paras } : {}), ...(grad ? { wfill: grad.xml } : {}), ...(fill ? { fill } : {}), ...(look ? { look } : {}) };
       this.emitObject(ctx, o, r);
       // (a comment on a point in a text box with no text: on the text box)
       if (cmtLeft.length && !ctx.cell) this.cmtOnObject(new Set(this.cmtMet), this.piece(ctx).runs, cmtLeft);
       return true;
     }
     // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
-    const bareGeo = spPr && (kid(spPr, 'prstGeom') || kid(spPr, 'custGeom')) ? this.shapeGeo(spPr, name) ?? (kid(spPr, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
+    let bareGeo = spPr && (kid(spPr, 'prstGeom') || kid(spPr, 'custGeom')) ? this.shapeGeo(spPr, name) ?? (kid(spPr, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
+    // a line, connector or shape of its own geometry: as arrows and freeforms
+    if (!bareGeo && this.wordPaths(wsp, spPr, shown, emu, place, r, ctx)) return true;
+    // a shape of Word's the library has no shape for: a box, with its fill and outline (said so)
+    if (!bareGeo && kid(spPr, 'prstGeom')) { bareGeo = 'rect'; this.warn('boxes'); }
     if (!bareGeo) return false;
     const look = readLook(spPr);
     const fillClr = this.solidFillOf(spPr);
@@ -3125,12 +3148,73 @@ class DocxReader {
   }
 
   /**
+   * A line, connector or shape of its own geometry of Word's (wordShapePaths): each open path an
+   * arrow (with Word's line ends, color, width and dashes) in a figure of its own, each closed one a
+   * freeform shape with its fill and outline. False (nothing added) when it is none of these.
+   */
+  private wordPaths(wsp: Element, spPr: Element | null, shown: { w: number; h: number }, emu: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx): boolean {
+    const paths = wordShapePaths(spPr, shown.w, shown.h, emu);
+    if (!paths) return false;
+    const ln = kid(spPr, 'ln');
+    const lnRef = kids(kid(wsp, 'style', 'lnRef'))[0];
+    // the line: its own, or the shape style's (wps:style's a:lnRef) when it gives none
+    const lineClr = ln && kid(ln, 'noFill') ? null : this.solidFillOf(ln) ?? this.colourOf(lnRef) ?? (ln || lnRef ? '#000000' : null);
+    const width = ln?.getAttribute('w') ? fromEmu(ln.getAttribute('w')) : 0.75;
+    const dash = kid(ln, 'prstDash')?.getAttribute('val');
+    const dashed = !!dash && dash !== 'solid';
+    const shadow = readLook(spPr)?.shadow;
+    for (const p of paths) {
+      const xs = p.pts.map((q) => q.x), ys = p.pts.map((q) => q.y);
+      const box = { x1: minOf(xs), y1: minOf(ys), x2: maxOf(xs), y2: maxOf(ys) };
+      const tail = p.pts[0], head = p.pts[p.pts.length - 1];
+      const loop = Math.hypot(head.x - tail.x, head.y - tail.y) < 0.5;
+      if (p.closed || loop) {
+        // a freeform shape (an open one that ends where it starts: its outline only)
+        if (box.x2 - box.x1 < 0.01 || box.y2 - box.y1 < 0.01) continue;
+        const closed = p.closed;
+        const fill = closed && p.filled ? this.solidFillOf(spPr) ?? (kid(spPr, 'gradFill') ? gradOf(kid(spPr, 'gradFill'))?.fill : undefined) ?? undefined : undefined;
+        if (!fill && !lineClr) continue;
+        const look: FigureLook = { ...(lineClr ? { frame: round(width) } : {}), ...(lineClr && lineClr !== '#000000' ? { frameColor: lineClr } : {}), ...(shadow ? { shadow } : {}) };
+        const fl = place(look);
+        if (!fl.inline) { fl.x = round(fl.x + box.x1); fl.y = round(fl.y + box.y1); }
+        this.emitObject(ctx, { kind: 'textbox', geo: freeformId(p.pts, box, closed), runs: [], w: round(box.x2 - box.x1), h: round(box.y2 - box.y1), float: fl, ...(fill ? { fill } : {}), ...(look.frame || look.shadow ? { look } : {}) }, r);
+        continue;
+      }
+      if (!lineClr) continue;
+      // Word's "head end" is where the line starts, its "tail end" where it finishes
+      const end = (n: string) => { const e = kid(ln, n); const t = e?.getAttribute('type'); return t && t !== 'none' ? e : null; };
+      const atStart = end('headEnd'), atEnd = end('tailEnd');
+      const pts = atStart && !atEnd ? [...p.pts].reverse() : p.pts;
+      const one = atEnd ?? atStart;
+      const size = (k: string | null | undefined) => (k === 'sm' ? 0.6 : k === 'lg' ? 1.5 : 1);
+      const lw = Math.max(width, 0.5);
+      const a = pts[0], b = pts[pts.length - 1];
+      // (one straight segment is a straight arrow; anything else follows its path, as curves)
+      const straight = pts.length === 4 && [pts[1], pts[2]].every((q) => Math.abs((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) < 1e-6 * Math.max(1, Math.hypot(b.x - a.x, b.y - a.y) ** 2));
+      const pad = 2 + lw * 4 * size(one?.getAttribute('w'));
+      const frame = { x: round(box.x1 - pad), y: round(box.y1 - pad), w: round(box.x2 - box.x1 + 2 * pad), h: round(box.y2 - box.y1 + 2 * pad) };
+      const arrow: Arrow = {
+        id: 1, tail: { x: a.x, y: a.y }, head: { x: b.x, y: b.y }, headStyle: one ? 'full' : 'none', tailStyle: atStart && atEnd ? 'full' : 'none',
+        headType: one?.getAttribute('type') === 'arrow' ? 'angle' : 'solid', line: dashed ? 'dashed' : 'solid', noGo: false, equilibrium: false, sweep: 0,
+        headLength: lw * 10 * size(one?.getAttribute('len')), headWidth: lw * 2.5 * size(one?.getAttribute('w')), lineWidth: round(width),
+        ...(lineClr !== '#000000' ? { color: lineClr } : {}),
+        ...(straight ? {} : { bez: pts.slice(1, -1).map((q) => chordLocal(a, b, q)) }),
+      };
+      // (floating where the line is; one in line with the text stays in the line)
+      const fl = place(null);
+      if (!fl.inline) { fl.x = round(fl.x + frame.x); fl.y = round(fl.y + frame.y); }
+      this.emitObject(ctx, { kind: 'drawing', contents: { atoms: [], bonds: [], captions: [], arrows: [arrow], shapes: [] }, frame, ...(fl.inline ? {} : { float: fl }) }, r);
+    }
+    return true;
+  }
+
+  /**
    * A group of pictures Word made (Group, or pasted as one), not one of ours: each picture is a
    * figure of its own, placed where the group has it and grouped with the rest (as Arrange >
    * Group does), so they move together. A group in the line becomes figures above and below the
    * text at the paragraph. Its shapes and text boxes are read as text boxes and shapes of ours,
-   * placed and grouped the same way (so one of our diagrams changed in Word opens as Word has it);
-   * lines, connectors and anything else in it are left out (and said so).
+   * placed and grouped the same way (so one of our diagrams changed in Word opens as Word has it),
+   * its lines and connectors as arrows; anything else in it is left out (and said so).
    */
   private wordGroup(group: Element, box: Element, shown: { w: number; h: number }, r: RProps, ctx: Ctx): void {
     const base: Float = (box.localName === 'anchor' ? this.floatOf(box, null, shown.w) : null) ?? { wrap: 'topBottom', x: 0, y: 0, gapTop: 0, gapBottom: 0 };
@@ -3169,6 +3253,9 @@ class DocxReader {
       const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
       delete fl.name;
       delete fl.effect;
+      // (a group aligned on the page, centered or on the right: each picture at its own place in
+      // it, from the group's left as worked out, not aligned itself)
+      delete fl.align;
       const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
       if (fx) fl.effect = fx;
       if (rh !== null) this.stack.push({ fl, rh });
@@ -3179,20 +3266,21 @@ class DocxReader {
     let left = false;
     for (const { sp, x, y, w, h } of pics.shapes) {
       const size = { w: round(w * kx), h: round(h * ky) };
-      // (a straight line or connector has no width or no height)
-      if (size.w <= 0 || size.h <= 0) { left = true; continue; }
+      // (a straight line or connector may have no width or no height: read as a line still)
+      if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; continue; }
       const place = (look: FigureLook | null): Float => {
         const [pl, pt] = lookExtent(look ?? undefined);
         const fl: Float = { ...base, x: round(base.x + x * kx - pl), y: round(base.y + y * ky - pt), group: g };
         delete fl.name;
         delete fl.effect;
+        delete fl.align;
         const fx = box.localName === 'anchor' ? effectBeyond(box, look ?? undefined) : null;
         if (fx) fl.effect = fx;
         if (rh !== null) this.stack.push({ fl, rh });
         return fl;
       };
       // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
-      if (!this.wordShape(sp, '', size, place, r, ctx)) left = true;
+      if (!this.wordShape(sp, '', size, place, r, ctx, true)) left = true;
     }
     if (left && !pics.skipped) this.warn('shapes');
   }
