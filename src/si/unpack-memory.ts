@@ -110,11 +110,17 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
   // (and the folder paths planning holds, all files together: many deep trees side by side, each
   // under the depth limit, would still hold millions of them)
   let keyChars = 0;
+  const planDirs = new Set<string>();
   for (const [k, v] of Object.entries(files)) {
     const parts = rawEntryParts(k);
     if (!parts) continue;
-    let at = 0;
-    for (const p of parts) { at += p.length + 1; keyChars += at; }
+    // (each folder counted once, as planning keeps it, so a big shallow project is never refused)
+    let key = '';
+    for (let d = 0; d < parts.length; d++) {
+      key = d ? `${key}/${parts[d].toLowerCase()}` : parts[d].toLowerCase();
+      if (d + 1 === parts.length) keyChars += key.length;
+      else if (!planDirs.has(key)) { planDirs.add(key); keyChars += key.length; }
+    }
     if (keyChars > (limits.planChars ?? MAX_PLAN_CHARS)) throw new SiUnpackError(`${name} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.`);
     // (no SI project nests folders this deep; a zip that does is refused rather than planned, which
     // would hold every one of its folder paths, as the desktop app does)

@@ -246,6 +246,11 @@ describe('SI unpack folder collisions, duplicates, and web parity', () => {
     for (let t = 0; t < 50; t++) files[Array.from({ length: 40 }, () => `t${t}`).join('/') + '/a.txt'] = strToU8('x');
     expect(() => unpackToMemory(zipSync(files), 'Example SI.chemsi', undefined, { planChars: 20_000 })).toThrow(/too many deeply nested folders/);
     expect(() => unpackToMemory(zipSync(files), 'Example SI.chemsi', undefined, { planChars: 200_000 })).not.toThrow();
+    // (a folder shared by many files is counted once: 1000 files in one 40-deep folder fit)
+    const shared: Record<string, Uint8Array> = { 'project.json': strToU8('{}') };
+    const dir = Array.from({ length: 40 }, () => 's0').join('/');
+    for (let i = 0; i < 1000; i++) shared[`${dir}/f${i}.txt`] = strToU8('x');
+    expect(() => unpackToMemory(zipSync(shared), 'Example SI.chemsi', undefined, { planChars: 200_000 })).not.toThrow();
   });
 
   it('omits rename notes for entries outside the project root (such as __MACOSX)', () => {

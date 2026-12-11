@@ -105,7 +105,7 @@ fn name_key(name: &str) -> String {
 
 /// The most folders and file a zipped name may have: an SI project nests only a few deep.
 const MAX_NAME_PARTS: usize = 64;
-/** The folder paths planning an unpack may hold, all files together, in bytes (as unpack-memory.ts). */
+/// The folder paths planning an unpack may hold, all files together, in bytes (as unpack-memory.ts).
 const MAX_PLAN_CHARS: usize = 64_000_000;
 
 /// Whether `dir` treats upper- and lower-case names as the same file (Windows, and most macOS volumes).
@@ -222,6 +222,7 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
     };
     let mut planned: Vec<PlannedEntry> = Vec::with_capacity(zip.len());
     let mut plan_chars: usize = 0;
+    let mut plan_dirs: std::collections::HashSet<String> = std::collections::HashSet::new();
     for i in 0..zip.len() {
         let e = zip.by_index_raw(i).map_err(|e| format!("{} could not be read (file {} of it: {e}).", file.display(), i + 1))?;
         if e.is_symlink() {
@@ -260,10 +261,18 @@ pub(crate) fn unpack(file: &Path, into: &Path, rename_devices: bool) -> Result<(
         }
         // (and the folder paths planning holds, all files together: many deep trees side by side,
         // each under the depth limit, would still hold millions of them)
-        let mut at = 0usize;
-        for p in &parts {
-            at += p.len() + 1;
-            plan_chars += at;
+        // (each folder counted once, as planning keeps it, so a big shallow project is never refused)
+        let mut key = String::new();
+        for (d, p) in parts.iter().enumerate() {
+            if d > 0 {
+                key.push('/');
+            }
+            key.push_str(&p.to_lowercase());
+            if d + 1 == parts.len() {
+                plan_chars += key.len();
+            } else if plan_dirs.insert(key.clone()) {
+                plan_chars += key.len();
+            }
         }
         if plan_chars > MAX_PLAN_CHARS {
             return Err(format!("{} could not be opened: it holds too many deeply nested folders; SI projects are never nested that deep.", file.display()));
