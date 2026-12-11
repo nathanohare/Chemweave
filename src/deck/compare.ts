@@ -5,14 +5,15 @@
 // to insert, a slide only in this one is one to delete, and a matched slide that differs lists
 // what differs: its title, text, structures, pictures, charts, shapes, layout and notes.
 
-import type { Contents, Caption, Atom, Bond, Shape, Arrow } from '../model';
+import { isMetalAtom, type Contents, type Caption, type Atom, type Bond, type Shape, type Arrow } from '../model';
 import type { Anim, AnimTarget, Transition } from './animation';
+import type { Background } from './background';
 
 /** A slide as compared: its layout, what is on it, and its speaker notes. */
 export interface SlideView {
   layout: string; contents: Contents; notes: string;
-  /** Its transition, animations and whether it is hidden in the slide show (not given: not compared). */
-  show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean };
+  /** Its transition, animations, whether it is hidden in the slide show, its own background and whether it hides the background graphics (not given: not compared). */
+  show?: { transition?: Transition; anims?: Anim[]; hidden?: boolean; background?: Background; hideGraphics?: boolean };
 }
 
 export type SlideChange =
@@ -118,7 +119,8 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
     // alike round a wedged centre that got no hand, the atoms of one such kind (null when there are none)
     const solve = (marks: number[]): { key: string; left: number[] | null } => {
       // each atom starts as what it is; each step adds what it is joined to, and how
-      let sig = new Map<number, string>(frag.map((x) => [x.id, `${x.label ?? `${x.z}${x.charge ? `(${x.charge})` : ''}`}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
+      // (the charge whether or not the atom has a label: Fe and Fe²⁺, a CO₂ label and CO₂•⁻, are different)
+      let sig = new Map<number, string>(frag.map((x) => [x.id, `${x.label ?? x.z}${x.charge ? `(${x.charge})` : ''}${x.isotope ? `^${x.isotope}` : ''}${x.radical ? `.${x.radical}` : ''}${marks.includes(x.id) ? `#${marks.indexOf(x.id)}` : ''}`]));
       // (a wedge, a hollow wedge and a hash are plain bonds here: which way they point is in the hands worked out below, so the same molecule
       // flipped over with its wedges turned to hashes, or with its wedge put on another bond of the same centre, has the same make-up)
       const stereo = (b: Bond): boolean => UP[b.display] !== undefined;
@@ -285,7 +287,7 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
       };
       // a centre drawn with no volume (a wedge and a hash in one line): its neighbours as they go round it, with the wedged and hashed ones
       // marked (a mirror image goes round the other way)
-      const turns = [...flat].map((id) => {
+      const goRound = (id: number) => {
         const x = byId.get(id)!;
         const round = (around.get(id) ?? []).map((b) => {
           const n = byId.get(b.a1 === id ? b.a2 : b.a1)!;
@@ -295,7 +297,15 @@ function structureKeys(c: Contents): { key: string; x: number; y: number }[] {
         // (the same, flipped over with its wedges turned to hashes, goes round the other way with the marks turned)
         const over = [...round].reverse().map((t) => t.replace(/:([wh])$/, (_, m: string) => (m === 'w' ? ':h' : ':w')));
         return `${sig.get(id)}@${[round, over].flatMap((r) => r.map((_, k) => [...r.slice(k), ...r.slice(0, k)].join(','))).sort()[0]}`;
-      }).concat([...poly].map((id) => `${sig.get(id)}@${ligands(id)}`)).sort().join(';');
+      };
+      // a metal with four or more bonds and no wedge or hash of its own, drawn flat (square-planar
+      // cis- and trans-PtCl2(NH3)2): its neighbours as they go round it, so cis and trans differ, the
+      // same turned or flipped over (a carbon drawn as a cross is a tetrahedral centre, its plain bonds no stereo)
+      const planar = frag.filter((x) => {
+        const ring = around.get(x.id) ?? [];
+        return ring.length >= 4 && isMetalAtom(x) && !ring.some((b) => b.a1 === x.id && stereo(b)) && new Set(ring.map((b) => sig.get(b.a1 === x.id ? b.a2 : b.a1))).size > 1;
+      }).map((x) => `sq${goRound(x.id)}`);
+      const turns = [...flat].map(goRound).concat([...poly].map((id) => `${sig.get(id)}@${ligands(id)}`), planar).sort().join(';');
       // a double bond's two sides: the substituents on the same side of it (cis) or opposite sides (trans), when each end has substituents that differ
       const geometry = (b: Bond): string => {
         if (b.order !== 2) return '';
@@ -465,6 +475,9 @@ export function slideDifferences(a: SlideView, b: SlideView): string[] {
     const effects = (x: Anim[] | undefined, c: Contents) => stable((x ?? []).map(({ target, trigger, ...r }) => ({ ...r, target: targetKey(target, c), trigger: trigger ? targetKey(trigger, c) : undefined })));
     if (effects(a.show.anims, a.contents) !== effects(b.show.anims, b.contents)) out.push('Animations changed');
     if (!!a.show.hidden !== !!b.show.hidden) out.push(b.show.hidden ? 'Slide hidden' : 'Slide no longer hidden');
+    // (its own background, or none: the master's)
+    if (stable(a.show.background ?? null) !== stable(b.show.background ?? null)) out.push('Background changed');
+    if (!!a.show.hideGraphics !== !!b.show.hideGraphics) out.push(b.show.hideGraphics ? 'Background graphics hidden' : 'Background graphics shown');
   }
   return out;
 }

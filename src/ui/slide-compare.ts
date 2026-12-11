@@ -19,7 +19,7 @@ export interface SlideCompareHost {
 
 /** A deck's slides as compared. */
 export function viewsOf(d: Deck): SlideView[] {
-  return d.slides.map((s, i) => ({ layout: s.layout, contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden } }));
+  return d.slides.map((s, i) => ({ layout: s.layout, contents: d.docOf(i).contents(), notes: s.notes, show: { transition: s.transition, anims: s.anims, hidden: s.hidden, background: s.background, hideGraphics: s.hideGraphics } }));
 }
 
 type State = 'open' | 'accepted' | 'rejected';

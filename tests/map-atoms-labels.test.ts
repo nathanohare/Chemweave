@@ -535,3 +535,35 @@ describe('outside reviews: labels written with their own atom, and deuterium in 
   }));
 });
 
+
+describe('Map Atoms: carbonyl ligands and written labels on both sides', () => {
+  it('reads a carbonyl ligand written OC on a metal as bonded through its carbon', arial(() => {
+    // Ni(CO)(PPh3)3, its CO bonded to nickel through carbon, as in every terminal carbonyl
+    // (Miessler, Fischer and Tarr, Inorganic Chemistry, 5th ed., Pearson 2014, §13.3.1): the CO
+    // written OC, as it is to the left of the metal; in the product the same CO is drawn out, Ni–C≡O
+    const ni = (x: number, drawn: boolean): Mol => [[
+      [x, 100, 28],
+      ...(drawn ? [[x - L, 100, 6], [x - 2 * L, 100, 8]] as Spec[] : [[x - L, 100, 6, { label: 'OC' }]] as Spec[]),
+      [x + L, 100, 15, { label: 'PPh3' }], [x, 100 - L, 15, { label: 'PPh3' }], [x, 100 + L, 15, { label: 'PPh3' }],
+    ], drawn ? [[0, 1], [1, 2, 3], [0, 3], [0, 4], [0, 5]] : [[0, 1], [0, 2], [0, 3], [0, 4]]];
+    const { sm, products: [p], map } = reaction(ni(20, false), [ni(160 + 2 * L, true)], 80);
+    expect(map.numbers.get(p[0])).toBe(map.numbers.get(sm[0]));
+    // (the OC label's atom is the carbon of the drawn-out CO, not its oxygen)
+    expect(map.numbers.get(sm[1])).toBeDefined();
+    expect(map.numbers.get(p[1])).toBe(map.numbers.get(sm[1]));
+    expect(map.numbers.get(p[2])).not.toBe(map.numbers.get(sm[1]));
+  }));
+
+  it('pairs a written CO2H, CO2Et or CH2OH label with the label it becomes, not with the chain\'s far carbon', arial(() => {
+    // Fischer esterification (propanoic acid to methyl propanoate), ester hydrolysis (ethyl
+    // propanoate to propanoic acid) and acetylation of 1-propanol to propyl acetate, the group
+    // written as a label on both sides (Clayden, Greeves and Warren, Organic Chemistry, 2nd ed.,
+    // OUP 2012, ch. 10): the chain's atoms keep their places, end to end
+    for (const [l, r] of [['CO2H', 'CO2Me'], ['CO2Et', 'CO2H'], ['CH2OH', 'CH2OAc']]) {
+      const { sm, products: [p], map } = reaction(
+        [[[0, 100, 6], [W, 100 - L / 2, 6], [2 * W, 100, 6, { label: l }]], [[0, 1], [1, 2]]],
+        [[[[140, 100, 6], [140 + W, 100 - L / 2, 6], [140 + 2 * W, 100, 6, { label: r }]], [[0, 1], [1, 2]]]], 70);
+      for (let i = 0; i < 3; i++) expect(map.numbers.get(p[i]), `${l} to ${r}, atom ${i}`).toBe(map.numbers.get(sm[i]));
+    }
+  }));
+});

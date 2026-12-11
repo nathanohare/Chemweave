@@ -6,7 +6,7 @@
 // there fixes the map too.
 
 import type { Doc } from '../model';
-import { kindOf, rootedKey, samePairing, type AtomKind } from './kind';
+import { kindIn, rootedKey, samePairing, type AtomKind } from './kind';
 import type { Renderer } from '../render/renderer';
 import type { Measure } from '../editor/arrange';
 import { reactionSteps, schemeItems, plainMeasure } from '../chem/reaction';
@@ -140,7 +140,7 @@ const HINT_LIMIT = 50 * 50;
 /**
  * What an atom is, for pairing: its element and isotope (a deuterium is not a hydrogen, nor ¹⁸O an
  * oxygen), or for a label that stands for a group (R, Ph, Boc) the group, so it is not taken for the
- * carbon it is stored as, nor for another group, however it is written (see kindOf).
+ * carbon it is stored as, nor for another group, however it is written (see kindOf in kind.ts).
  */
 type Kind = string | undefined;
 const kindsOf = (doc: Doc) => {
@@ -148,7 +148,7 @@ const kindsOf = (doc: Doc) => {
   return (k: string): AtomKind | undefined => {
     if (seen.has(k)) return seen.get(k);
     const a = doc.atoms.get(Number(k));
-    const kind = a ? kindOf(a, doc.degree(a.id)) : undefined;
+    const kind = a ? kindIn(doc, a) : undefined;
     seen.set(k, kind);
     return kind;
   };
@@ -168,7 +168,17 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
   const info = kindsOf(doc);
   /** The key atoms are grouped by (a plain atom with the labels written with it). */
   const z = (k: string): Kind => { const i = info(k); return i?.main ?? i?.key; };
-  const same = (x: string, y: string) => samePairing(info(x), info(y));
+  /**
+   * 2 for two group labels written with the same atom their bonds meet, one with more than carbon
+   * and hydrogen (CO2H and CO2Me, CH2OH and CH2OAc): the same atom, so they pair as it would,
+   * rather than each with a plain carbon on the other side (the chain turned end to end).
+   */
+  const twin = (x: string, y: string) => {
+    const p = info(x), q = info(y);
+    if (!p?.attach || !q?.attach || p.key === q.key || !p.key.startsWith('group:') || !q.key.startsWith('group:')) return 0;
+    return p.attach === q.attach && !!p.written && !!q.written && (!!p.main || !!q.main) ? 2 : 0;
+  };
+  const same = (x: string, y: string) => samePairing(info(x), info(y)) || twin(x, y) > 0;
   // Exact group matches and matches through a plain atom use separate buckets.
   // For a non-group kind, the exact key also determines its main ?? key value.
   const bucket = (atoms: Iterable<string>, includeSkeleton = false) => {
@@ -259,7 +269,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         let best: string | null = null, bestScore = -1;
         for (const x of A.nbr.get(a) ?? []) {
           if (m.has(x) || !same(x, y)) continue;
-          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y);
+          const score = (order(A, a, x) === order(B, b, y) ? 4 : 0) + alike(x, y) + (hint.get(x) === y ? 1 : 0) + exact(x, y) + near(x, y) + twin(x, y);
           if (score > bestScore) { best = x; bestScore = score; }
         }
         if (best === null) continue;
@@ -358,7 +368,7 @@ export function chemMap(doc: Doc, A: MScene, B: MScene, hint: NodeMap, forced: N
         for (const k of frag) {
           if (!tm.has(k)) continue;
           if (hint.get(k) === tm.get(k)) agree++;
-          like += alike(k, tm.get(k)!) + exact(k, tm.get(k)!) + near(k, tm.get(k)!);
+          like += alike(k, tm.get(k)!) + exact(k, tm.get(k)!) + near(k, tm.get(k)!) + twin(k, tm.get(k)!);
         }
         // most bonds kept, then atoms most like their partners (a methyl to a methyl, not to a ring carbon)
         const kept = keeps(tm, frag);

@@ -2539,11 +2539,24 @@ export class Deck {
   /** Slides made from copies out of a deck, for this one (and this deck's master with any layouts they bring). */
   private adopt(from: SlideSource, keep: boolean): { slides: Slide[]; master: Master | undefined } {
     // layouts made in the other deck's master come with its slides, as in PowerPoint
-    const missing = [...new Set(from.slides.map((c) => c.layout))].filter((id) => !hasLayout(this.master, id) && hasLayout(from.master, id));
-    const master: Master | undefined = missing.length
-      ? { ...this.master, layouts: [...(this.master.layouts ?? []).map(copyLayout), ...missing.map((id) => copyLayout(layoutDef(from.master, id)))] }
-      : undefined;
+    const used = [...new Set(from.slides.map((c) => c.layout))].filter((id) => hasLayout(from.master, id));
+    const missing = used.filter((id) => !hasLayout(this.master, id));
+    const added = missing.map((id) => copyLayout(layoutDef(from.master, id)));
+    // (a layout of its own with the id of another one here: each deck numbers its own u1, u2…, so the
+    // same id can be another layout; it comes in under a new id, its slides with it)
+    const renamed = new Map<LayoutId, LayoutId>();
+    const all = [...deckLayouts(this.master), ...added];
+    for (const id of used) {
+      if (isBuiltinLayout(id) || missing.includes(id) || JSON.stringify(layoutDef(this.master, id)) === JSON.stringify(layoutDef(from.master, id))) continue;
+      const def = { ...copyLayout(layoutDef(from.master, id)), id: newLayoutId(all) };
+      added.push(def);
+      all.push(def);
+      renamed.set(id, def.id);
+    }
+    const master: Master | undefined = added.length ? { ...this.master, layouts: [...(this.master.layouts ?? []).map(copyLayout), ...added] } : undefined;
     const target = master ?? this.master;
+    /** A pasted slide's layout here. */
+    const here = (id: LayoutId): LayoutId => { const to = renamed.get(id) ?? id; return hasLayout(target, to) ? to : 'title-content'; };
     const dx = (this.size.w - from.size.w) / 2, dy = (this.size.h - from.size.h) / 2;
     const resized = Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6;
     const restyle = !sameStyle(from.master.drawing, this.master.drawing);
@@ -2563,7 +2576,7 @@ export class Deck {
           for (const cap of [...d.captions.values()]) if (cap.ph) d.updateCaption(cap.id, { runs: applyBase(cap.runs, styles[cap.ph]) });
           // and its template's shapes (a band behind a white title, say) in place of this deck's
           const theirs = masterGraphics(from.size, from.master, c.layout, 0);
-          const ours = masterGraphics(this.size, target, hasLayout(target, c.layout) ? c.layout : 'title-content', 0);
+          const ours = masterGraphics(this.size, target, here(c.layout), 0);
           if (!motion.hideGraphics && JSON.stringify(theirs) !== JSON.stringify(ours)) {
             motion.hideGraphics = true;
             const z = Math.min(0, ...[...d.shapes.values()].map((x) => x.z ?? 0)) - 1;
@@ -2573,7 +2586,7 @@ export class Deck {
         if (restyle) applyStyle(d, this.master.drawing, keep ? 'new-only' : 'restyle');
         if (resized) scaleContents(d, from.size, this.size, 1, keep);
       });
-      const lay = hasLayout(target, c.layout) ? c.layout : 'title-content';
+      const lay = here(c.layout);
       const made = this.makeSlide(lay, d.contents(), c.notes, motion, target);
       // (kept formatting: the placeholders stay where they were among the source's own shapes, a
       // white title on its band, say, rather than moving to this size's places off the band)

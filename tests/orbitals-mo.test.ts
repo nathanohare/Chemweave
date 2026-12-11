@@ -111,6 +111,23 @@ describe('MO diagrams', () => {
     expect(arrows.every((a) => Math.abs(Math.abs(a.tail.y - a.head.y) - 14) < 1e-6)).toBe(true);
   });
 
+  it('draws HF\'s nonbonding π orbitals across the bond axis, not along it', () => {
+    // HF: the F 2px and 2py have no H orbital of their symmetry to mix with, so they stay
+    // nonbonding π orbitals, perpendicular to the H–F axis (Miessler, Fischer and Tarr, Inorganic
+    // Chemistry, 5th ed., Pearson 2014, ch. 5, heteronuclear diatomic molecules: HF)
+    const doc = new Doc();
+    doc.style = { ...ACS_1996 };
+    let ids: number[] = [];
+    doc.edit('MO', () => { ids = drawMo(doc, POINTS, { ...fromAtoms('H', 'F')!, pictures: true }, { x: 0, y: 0 }, 300, 320).shapes; });
+    const lobes = ids.map((id) => doc.shapes.get(id)!).filter((s) => s.geo === 'orbLobe');
+    // (the bond runs left to right: a lobe turned 90° or 270° points along it, one at 0° or 180° across it)
+    const across = lobes.filter((s) => ((s.rot ?? 0) % 180) === 0);
+    expect(across.length).toBe(2);
+    // the two lobes of one p orbital, one above the other
+    expect(across[0].x1).toBeCloseTo(across[1].x1);
+    expect(across[0].y1).not.toBeCloseTo(across[1].y1);
+  });
+
   it('grows and shrinks the electrons with the diagram', () => {
     const style = { captionSize: 10, lineWidth: 0.6, bondLength: 14.4 };
     const spec = fromAtoms('H', 'H')!;

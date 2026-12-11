@@ -3,8 +3,8 @@
 // group it stands for. Such a label is stored as one atom (often a carbon), so by element alone a
 // phenyl would pair with a Boc group or with any carbon of the skeleton, and an ¹⁸O with a plain O.
 
-import { ELEMENT_WITH_H, type Atom } from '../model';
-import { tokenize, atomLabelGraph, labelGraphWithMass, isGenericLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
+import { ELEMENT_WITH_H, isMetalAtom, type Atom, type Doc } from '../model';
+import { tokenize, atomLabelGraph, labelGraphWithMass, isGenericLabel, isCarbonylLabel, nicknameVersion, type MiniGraph } from '../chem/labels';
 import { SYMBOLS, elementNumber } from '../chem/elements';
 
 /** Labels that stand for any group (R, R1, R', Ar, X, Het, Alk, Nu…), not for an atom. */
@@ -62,12 +62,15 @@ const KINDS = new Map<string, AtomKind>();
  * label is read for that many bonds, as Expand Label reads it (CO with two bonds is a C=O, with
  * three a C–OH).
  */
-export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1): AtomKind {
+export function kindOf(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, degree = 1, toMetal = false): AtomKind {
+  // (a carbonyl ligand on a metal, written OC when it sits left of the metal, is bonded through its
+  // carbon, as CO is: M–C≡O, never a methoxy)
+  const carbonyl = toMetal && !a.group && !!a.label && isCarbonylLabel(a.label.trim());
   // (with the nicknames' version: a label read by a nickname is read again once the nicknames change)
-  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}|${degree}`;
+  const id = `${nicknameVersion}|${a.z}|${a.isotope || 0}|${a.label ?? ''}|${a.group ?? ''}|${degree}|${carbonyl ? 'M' : ''}`;
   let k = KINDS.get(id);
   if (!k) {
-    k = kindNow(a, degree);
+    k = kindNow(carbonyl ? { ...a, label: 'CO' } : a, degree);
     if (KINDS.size > 2000) KINDS.clear();
     KINDS.set(id, k);
   }
@@ -151,6 +154,15 @@ function kindNow(a: Pick<Atom, 'z' | 'label' | 'isotope'> & { group?: string }, 
     if (z !== undefined) return { key: elKey(z, iso || (el === 'D' ? 2 : el === 'T' ? 3 : 0)) };
   }
   return unread();
+}
+
+/** What an atom of a drawing is, for pairing (see kindOf): read for its bonds there, and a CO or OC label on a metal as carbon monoxide. */
+export function kindIn(doc: Doc, a: Atom): AtomKind {
+  const toMetal = !!a.label && (doc.adj.get(a.id) ?? []).some((bid) => {
+    const b = doc.bonds.get(bid);
+    return !!b && isMetalAtom(doc.atoms.get(b.a1 === a.id ? b.a2 : b.a1));
+  });
+  return kindOf(a, doc.degree(a.id), toMetal);
 }
 
 /** The pairing key alone (see AtomKind.key). */

@@ -7,6 +7,7 @@ import { Doc } from '../src/model';
 import { Deck } from '../src/deck/deck';
 import { compareDecks, matchSlides, slideDifferences } from '../src/deck/compare';
 import { SlideComparePane, viewsOf } from '../src/ui/slide-compare';
+import { solid } from '../src/deck/background';
 
 /** A deck of Title and Content slides with these titles (and body text, when given). */
 function deckOf(slides: { title: string; body?: string; atoms?: number }[], attach = false): Deck {
@@ -62,6 +63,19 @@ describe('matching slides', () => {
     const b = deckOf([{ title: 'A' }, { title: 'C' }]);
     const c = compareDecks(viewsOf(a), viewsOf(b));
     expect(c).toEqual([expect.objectContaining({ kind: 'deleted', mine: 1, title: 'B' })]);
+  });
+});
+
+describe('backgrounds', () => {
+  it('lists a slide\'s own background and hidden background graphics as changes', () => {
+    const a = deckOf([{ title: 'A' }, { title: 'B' }]);
+    const b = deckOf([{ title: 'A' }, { title: 'B' }]);
+    b.setBackground(solid('#203040'), [1]);
+    expect(compareDecks(viewsOf(a), viewsOf(b))).toEqual([expect.objectContaining({ kind: 'changed', mine: 1, details: ['Background changed'] })]);
+    const c = deckOf([{ title: 'A' }, { title: 'B' }]);
+    c.setBackground(undefined, [0], true);
+    expect(slideDifferences(viewsOf(a)[0], viewsOf(c)[0])).toEqual(['Background graphics hidden']);
+    expect(slideDifferences(viewsOf(c)[0], viewsOf(a)[0])).toEqual(['Background graphics shown']);
   });
 });
 
