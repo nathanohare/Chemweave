@@ -73,7 +73,7 @@ import { bondLayer, crossingBonds, layerByDepth } from '../chem/crossing';
 import { RING_VIEW_NAMES, depthCentres, stepRing, viewNow, viewRingOf, type RingStep } from '../chem/ring-views';
 import { nextNumber as nextCompound, planNumbers, ROMAN_MOST, type NumberOptions } from '../chem/compound-numbers';
 import { arrowClash, bendSide, isSBez, cleanUpArrow, endCentre, endPointToward, headEnd, isAtomSymbol, pushArrow, pushEndAt, pushPins, sameEnd, symbolAt, symbolPin, symbolSpot, tailEnd, SMALL_HEAD, type PushArrow, type PushEnd } from '../chem/mechanism';
-import { followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
+import { CHARGE_SIGNS, RADICAL_IONS, followPins, hasPins, makePin, mapArrowPins, mapPin, mirrorBend, shiftArrowPins, shiftPin, symbolOwner } from '../chem/pins';
 import { applyArrange, planArrange, readingOrder, type ArrangeOptions } from '../chem/scheme-arrange';
 import { buildCycle, type CycleLook, type CycleSpec } from '../chem/cycles';
 import { refitTableFigures, tableContents } from './table-figs';
@@ -10842,10 +10842,6 @@ function sameHit(a: Hit, b: Hit): boolean {
 
 export { MERGE_FRACTION, atomAt };
 
-/** The symbols that show a charge of one: circled, or a + or − moved off a label. */
-const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
-/** The radical cation and anion symbols. */
-const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
 
 /**
  * Give an atom a charge, inside an edit. A charge of one goes in a circle (a ⊕ or ⊖ symbol at

@@ -1,13 +1,9 @@
 // Join (Ctrl+J): two selected atoms, or two selected bonds, are put on top of each other and
 // become one. The smaller structure moves onto the larger, as in ChemDraw.
 
-import type { Doc, MorphStep, Pin } from '../model';
+import type { Doc, MorphStep, Pin, Shape } from '../model';
 import { Vec, add, sub, mul, dot, perp, angleOf, len } from '../geom';
-import { makePin, shapeAxis } from './pins';
-
-/** Symbols that show a charge of one: circled, or a + or − moved off a label (as the editor's charge command has them). */
-const CHARGE_SIGNS = ['CirclePlus', 'CircleMinus', 'Plus', 'Minus'];
-const RADICAL_IONS = ['RadicalCation', 'RadicalAnion'];
+import { CHARGE_SIGNS, RADICAL_IONS, makePin, pinPoint, shapeAxis } from './pins';
 
 /**
  * Make `drop` part of `keep`: its bonds move over to `keep` (a bond that would double up an
@@ -43,6 +39,21 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
   const d = doc.atoms.get(drop), k = doc.atoms.get(keep);
   // (its own: pinned with `drop` first, even when `keep`, its neighbour, frames it: #321 on #1145)
   const stuck = (id: number, kinds: string[]) => [...doc.shapes.values()].filter((s) => s.kind === 'symbol' && kinds.includes(s.symbol ?? '') && s.pin?.on === 'atom' && s.pin.ref[0] === id);
+  // how far a shape stuck to `drop` is to move to sit by `keep` as it sat by `drop`: to where its pin
+  // holds it now (`drop`'s structure moved onto `keep` by the join, the shape not yet), and on by
+  // what still parts `drop` from `keep` (none then; all of it when they are in one structure)
+  const lag = (s: Shape): Vec => {
+    const at = s.pin && pinPoint(doc, s.pin), dd = doc.atoms.get(drop), kk = doc.atoms.get(keep);
+    if (!at || !dd || !kk) return { x: 0, y: 0 };
+    return { x: at.x - (s.x1 + s.x2) / 2 + kk.x - dd.x, y: at.y - (s.y1 + s.y2) / 2 + kk.y - dd.y };
+  };
+  // (a •+ or •− gives way to a plain radical dot where it shows, stuck to `keep`, as the charge command does)
+  const toDot = (sg: Shape) => {
+    const off = lag(sg), at = { x: sg.x1 + off.x, y: sg.y1 + off.y };
+    doc.removeShape(sg.id);
+    const p = sg.pin ? makePin(doc, 'atom', [keep], at) ?? undefined : undefined;
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: at.x, y1: at.y, x2: at.x, y2: at.y, ...(sg.color ? { color: sg.color } : {}), ...(p ? { pin: p } : {}) });
+  };
   if (d && k) {
     // (a + or − moved off a label shows the charge as a circled one does: #321 on #1145)
     const signs = d.charge && d.hideCharge ? stuck(drop, [...CHARGE_SIGNS, ...RADICAL_IONS]) : [];
@@ -53,31 +64,33 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
       patch.charge = charge;
       if (!k.charge || k.hideCharge) {
         // shown by the signs when `keep`'s charge was too (or it had none), as the charge command
-        // leaves them: one sign for a charge of one, none for no charge or a larger one (the label
-        // shows that), so no stale or doubled sign is left (#321 on #1145)
+        // leaves them: one sign for a charge of one (a •+ or •− taking it where there is one), none
+        // for no charge or a larger one (the label shows that), so no stale or doubled sign is left
+        // (#321 on #1145)
         const all = [...(k.charge ? stuck(keep, [...CHARGE_SIGNS, ...RADICAL_IONS]) : []), ...signs];
         const plain = all.filter((sg) => CHARGE_SIGNS.includes(sg.symbol ?? ''));
-        if (Math.abs(charge) === 1 && plain.length) {
-          const pos = charge > 0, [one, ...rest] = plain;
+        const ions = all.filter((sg) => RADICAL_IONS.includes(sg.symbol ?? ''));
+        const pos = charge > 0;
+        if (Math.abs(charge) === 1 && ions.length) {
+          for (const sg of ions) if (sg.symbol !== (pos ? 'RadicalCation' : 'RadicalAnion')) doc.updateShape(sg.id, { symbol: pos ? 'RadicalCation' : 'RadicalAnion' });
+          for (const sg of plain) doc.removeShape(sg.id);
+          patch.hideCharge = true;
+        } else if (Math.abs(charge) === 1) {
+          const [one, ...rest] = plain;
           const kind = one.symbol === 'Plus' || one.symbol === 'Minus' ? (pos ? 'Plus' : 'Minus') : pos ? 'CirclePlus' : 'CircleMinus';
           if (one.symbol !== kind) doc.updateShape(one.id, { symbol: kind });
           for (const sg of rest) doc.removeShape(sg.id);
           patch.hideCharge = true;
-        } else if (Math.abs(charge) === 1) patch.hideCharge = true;
-        else {
+        } else {
           for (const sg of plain) doc.removeShape(sg.id);
-          // (a •+ or •− gives way to a plain radical dot where it was, as the charge command does)
-          for (const sg of all) {
-            if (!RADICAL_IONS.includes(sg.symbol ?? '')) continue;
-            doc.removeShape(sg.id);
-            const at = { x: sg.x1, y: sg.y1 };
-            const p = sg.pin ? makePin(doc, 'atom', [keep], at) ?? undefined : undefined;
-            doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: at.x, y1: at.y, x2: at.x, y2: at.y, ...(sg.color ? { color: sg.color } : {}), ...(p ? { pin: p } : {}) });
-          }
+          for (const sg of ions) toDot(sg);
           patch.hideCharge = undefined;
         }
-      } else for (const sg of signs) doc.removeShape(sg.id);
-      // (otherwise `keep`'s label shows its charge: it shows the sum, and the signs that came with `drop` go)
+      } else {
+        // (otherwise `keep`'s label shows its charge: it shows the sum, and the signs that came
+        // with `drop` go, a •+ or •− leaving its radical's dot)
+        for (const sg of signs) if (RADICAL_IONS.includes(sg.symbol ?? '')) toDot(sg); else doc.removeShape(sg.id);
+      }
     }
     if (dots.length) patch.radical = d.radical;
     if (Object.keys(patch).length) doc.updateAtom(keep, patch);
@@ -93,8 +106,10 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
     // what sits on `drop` but is framed by `keep` (a sign on a C=O's O, joined onto its C's
     // neighbour) is stuck afresh to `keep`, where it is, rather than let go (#321 on #1145)
     if (s.pin.on === 'atom' && s.pin.ref[0] === drop && s.pin.ref.includes(keep)) {
-      const fresh = makePin(doc, 'atom', [keep], { x: (s.x1 + s.x2) / 2, y: (s.y1 + s.y2) / 2 }, shapeAxis(s));
-      if (fresh) doc.updateShape(s.id, { pin: fresh });
+      // (where its pin holds it now, beside `keep`, not where it was beside `drop`)
+      const off = lag(s), at = { x: (s.x1 + s.x2) / 2 + off.x, y: (s.y1 + s.y2) / 2 + off.y };
+      const fresh = makePin(doc, 'atom', [keep], at, shapeAxis(s));
+      if (fresh) doc.updateShape(s.id, { x1: s.x1 + off.x, y1: s.y1 + off.y, x2: s.x2 + off.x, y2: s.y2 + off.y, pin: fresh });
       continue;
     }
     if (pin(s.pin) !== s.pin) doc.updateShape(s.id, { pin: pin(s.pin) });

@@ -114,6 +114,9 @@ export function setOwnTemplates(list: Template[]): void {
 /** Every way a bond is drawn (model.ts BondDisplay), for checking a template read from the settings file. */
 const BOND_DISPLAYS = new Set<unknown>(['solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'] satisfies BondDisplay[]);
 
+/** The bond orders the drawing has (model.ts Bond.order, and PARTIAL), for a variable attachment's order read from the settings file. */
+const BOND_ORDERS = new Set<unknown>([0.5, 1, 1.5, 2, 3, 4]);
+
 /** Own templates read from the settings file, keeping only ones that make sense. */
 export function parseOwnTemplates(raw: unknown): Template[] {
   if (!Array.isArray(raw)) return [];
@@ -133,7 +136,7 @@ export function parseOwnTemplates(raw: unknown): Template[] {
     const distinct = (l: unknown[]) => new Set(l).size === l.length;
     const variable = Array.isArray(t.variable) ? t.variable.filter((v) => Array.isArray(v) && idx(v[0]) && Array.isArray(v[1]) && Array.isArray(v[2])
       && v[2].length >= 2 && v[2].every(idx) && distinct(v[2]) && v[1].length >= 2 && v[1].every((i) => v[2].includes(i)) && distinct(v[1])
-      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || (Number.isFinite(v[5]) && v[5] > 0))) : [];
+      && !v[2].includes(v[0]) && (v[3] === undefined || BOND_DISPLAYS.has(v[3])) && (v[4] === undefined || v[4] === null || (Number.isInteger(v[4]) && v[4] >= 0)) && (v[5] === undefined || BOND_ORDERS.has(v[5]))) : [];
     // (groups that share a point, by its number, share its atoms and ring too: a later one that
     // doesn't keeps a point of its own)
     const firstOf = new Map<number, TemplateVariable>();
@@ -143,7 +146,7 @@ export function parseOwnTemplates(raw: unknown): Template[] {
       if (n === undefined || n === null) continue;
       const f = firstOf.get(n);
       if (!f) firstOf.set(n, v);
-      else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3]] : [v[0], v[1], v[2], v[3], null, v[5]];
+      else if (!same(f[1], v[1]) || !same(f[2], v[2])) variable[k] = v[5] === undefined ? [v[0], v[1], v[2], v[3] ?? 'solid'] : [v[0], v[1], v[2], v[3] ?? 'solid', null, v[5]];
     }
     out.push({ id: t.id, name: t.name, group: 'own', atoms: t.atoms, bonds: t.bonds, attach, ...(fuse ? { fuse } : {}), ...(t.join === 'bond' ? { join: 'bond' as const } : {}), ...(hapto.length ? { hapto } : {}), ...(variable.length ? { variable } : {}) });
   }

@@ -6,7 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { Doc } from '../src/model';
 import { makePin } from '../src/chem/pins';
 import { joinAtoms } from '../src/chem/join';
-import { freePlacement, parseOwnTemplates, placeTemplate, templateFromAtoms } from '../src/chem/templates';
+import { freePlacement, parseOwnTemplates, placeTemplate, templateFromAtoms, type Template } from '../src/chem/templates';
+import { freeLigandTemplate } from '../src/chem/expand';
+import { templateIcon } from '../src/ui/template-icons';
 
 /** Ethane C1-C2 and an N, each given its patch, with a sign stuck to the N (and one to C2 when asked). */
 function ethaneAndN(nPatch: object, nSign: string, keep?: { patch: object; sign: string }) {
@@ -45,7 +47,7 @@ describe('Join takes a charge sign of the atom that goes over (#321 on #1145)', 
       doc.addBond(c2, c1, 1);
       doc.addBond(c1, n, 1);
       doc.updateAtom(n, { label: 'N', charge: 1, hideCharge: true });
-      const at = { x: n ? doc.atoms.get(n)!.x + 6 : 0, y: doc.atoms.get(n)!.y - 6 };
+      const at = { x: doc.atoms.get(n)!.x + 6, y: doc.atoms.get(n)!.y - 6 };
       sign = doc.addShape({ kind: 'symbol', symbol: 'CirclePlus', x1: at.x - 3, y1: at.y - 3, x2: at.x + 3, y2: at.y + 3, pin: makePin(doc, 'atom', [n], at) ?? undefined }).id;
     });
     expect(doc.shapes.get(sign)!.pin!.ref).toContain(c2);
@@ -54,6 +56,9 @@ describe('Join takes a charge sign of the atom that goes over (#321 on #1145)', 
     expect(kept.charge).toBe(1);
     expect(kept.hideCharge).toBe(true);
     expect(doc.shapes.get(sign)?.pin?.ref[0]).toBe(c2);
+    // (beside the kept atom, where its pin holds it, not left where the N was)
+    const sh = doc.shapes.get(sign)!, mid = { x: (sh.x1 + sh.x2) / 2, y: (sh.y1 + sh.y2) / 2 };
+    expect(Math.hypot(mid.x - kept.x, mid.y - kept.y)).toBeLessThan(0.8 * L);
   });
 
   it('when the sign is a plain + moved off the label', () => {
@@ -75,6 +80,24 @@ describe('Join takes a charge sign of the atom that goes over (#321 on #1145)', 
     expect(kept.charge).toBe(2);
     expect(kept.hideCharge).toBeFalsy();
     expect(signs).toHaveLength(0);
+  });
+});
+
+describe('Join leaves a radical ion as the charge command would (review of #1145)', () => {
+  it('lets a •+ take a charge of one, with no other sign beside it', () => {
+    const { doc, kept, signs } = ethaneAndN({ charge: 2, hideCharge: true, radical: 'doublet' }, 'RadicalCation', { patch: { charge: -1, hideCharge: true }, sign: 'CircleMinus' });
+    expect(kept.charge).toBe(1);
+    expect(signs).toHaveLength(0);
+    expect([...doc.shapes.values()].map((s) => s.symbol)).toEqual(['RadicalCation']);
+  });
+  it('leaves a •+ that no longer shows a charge as a plain dot beside the kept atom', () => {
+    const { doc, kept } = ethaneAndN({ charge: 1, hideCharge: true, radical: 'doublet' }, 'RadicalCation', { patch: { charge: -1, hideCharge: true }, sign: 'CircleMinus' });
+    expect(kept.charge).toBe(0);
+    expect(kept.radical).toBe('doublet');
+    const dots = [...doc.shapes.values()].filter((s) => s.symbol === 'Electron');
+    expect(dots).toHaveLength(1);
+    expect(dots[0].pin?.ref[0]).toBe(kept.id);
+    expect(Math.hypot(dots[0].x1 - kept.x, dots[0].y1 - kept.y)).toBeLessThan(0.8 * doc.style.bondLength);
   });
 });
 
@@ -107,4 +130,29 @@ describe('a saved template keeps a variable attachment double (#321 on #1145)', 
   };
   it('for one =O', () => expect(placedBack(drawn(1))).toEqual([2]));
   it('for two on one shared point', () => expect(placedBack(drawn(2))).toEqual([2, 2]));
+  it('reads only an order the drawing has', () => {
+    const t = templateFromAtoms(drawn(1), drawn(1).atoms.keys(), 'Mine', 'own-1')!;
+    const raw = JSON.parse(JSON.stringify(t));
+    for (const bad of [7.3, 0, -1, '2', 1e9]) {
+      raw.variable[0][5] = bad;
+      expect(parseOwnTemplates([raw])[0].variable).toBeUndefined();
+    }
+  });
+  it('in Expand, as a free ligand', () => {
+    // (a made-up ligand on a metal: a benzene ring bonded to the metal, with an =O on any of its atoms)
+    const ring = Array.from({ length: 6 }, (_, i) => [Math.cos(i * Math.PI / 3), Math.sin(i * Math.PI / 3), 'C'] as [number, number, string]);
+    const t = {
+      id: 'x', name: 'X', group: 'own', onMetal: true, attach: 0,
+      atoms: [[-2, 0, 'Pd'], ...ring, [3, 0, 'O']], bonds: [[0, 1, 1], ...ring.map((_, i) => [1 + i, 1 + ((i + 1) % 6), 1])],
+      variable: [[7, [1, 2, 3, 4, 5, 6], [1, 2, 3, 4, 5, 6], 'solid', null, 2]],
+    } as unknown as Template;
+    const free = freeLigandTemplate(t)!;
+    expect(free.variable![0][5]).toBe(2);
+  });
+  it('and draws it double in the template icon', () => {
+    const t = templateFromAtoms(drawn(1), drawn(1).atoms.keys(), 'Mine', 'own-1')!;
+    const single = { ...t, variable: t.variable!.map((v) => v.slice(0, 3) as typeof v) };
+    const lines = (x: Template) => (templateIcon(x).match(/<line /g) ?? []).length;
+    expect(lines(t)).toBe(lines(single) + 1);
+  });
 });
