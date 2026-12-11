@@ -280,9 +280,10 @@ export function templateIcon(t: Template, size = 44, maxBond = 12): string {
     let u = 0;
     for (const r of clear[from]) u = Math.max(u, exitParam(p, c, r));
     const s = { x: p.x + (c.x - p.x) * u, y: p.y + (c.y - p.y) * u }, dash = disp === 'dash' || disp === 'hash';
-    // (a double or triple one, an =O on any ring atom, as lines side by side)
-    const n = bo === 2 ? 2 : bo === 3 ? 3 : 1, d = { x: c.x - s.x, y: c.y - s.y }, l = Math.hypot(d.x, d.y) || 1, nx = -d.y / l, ny = d.x / l;
-    for (let j = 0; j < n; j++) { const o = (j - (n - 1) / 2) * off; line({ x: s.x + nx * o, y: s.y + ny * o }, { x: c.x + nx * o, y: c.y + ny * o }, 1, dash); }
+    // (a double or triple one, an =O on any ring atom, as lines side by side; an aromatic one as
+    // two, a quadruple one as four: #321 on #1145)
+    const n = bo === 1.5 || bo === 2 ? 2 : bo === 3 ? 3 : bo === 4 ? 4 : 1, d = { x: c.x - s.x, y: c.y - s.y }, l = Math.hypot(d.x, d.y) || 1, nx = -d.y / l, ny = d.x / l;
+    for (let j = 0; j < n; j++) { const o = (j - (n - 1) / 2) * off; line({ x: s.x + nx * o, y: s.y + ny * o }, { x: c.x + nx * o, y: c.y + ny * o }, 1, dash || (bo === 1.5 && j === 1)); }
   }
   // a Newman projection's circle and back bonds
   for (const [kind, ax, ay, bx, by] of t.shapes ?? []) {

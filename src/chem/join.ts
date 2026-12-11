@@ -43,16 +43,22 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
   // holds it now (`drop`'s structure moved onto `keep` by the join, the shape not yet), and on by
   // what still parts `drop` from `keep` (none then; all of it when they are in one structure)
   const lag = (s: Shape): Vec => {
+    // (one stuck to `keep` already sits by it: #321 on #1145)
+    if (s.pin?.ref[0] === keep) return { x: 0, y: 0 };
     const at = s.pin && pinPoint(doc, s.pin), dd = doc.atoms.get(drop), kk = doc.atoms.get(keep);
     if (!at || !dd || !kk) return { x: 0, y: 0 };
     return { x: at.x - (s.x1 + s.x2) / 2 + kk.x - dd.x, y: at.y - (s.y1 + s.y2) / 2 + kk.y - dd.y };
   };
   // (a •+ or •− gives way to a plain radical dot where it shows, stuck to `keep`, as the charge command does)
+  // (one radical shows one dot: a second •+ or •−, or one where `keep` shows its dot already,
+  // just goes, #321 on #1145; the dot keeps the sign's color, group and hiding)
+  const hasDot = () => stuck(keep, ['Electron', ...RADICAL_IONS]).length > 0;
   const toDot = (sg: Shape) => {
-    const off = lag(sg), at = { x: sg.x1 + off.x, y: sg.y1 + off.y };
+    const off = lag(sg), at = { x: (sg.x1 + sg.x2) / 2 + off.x, y: (sg.y1 + sg.y2) / 2 + off.y };
     doc.removeShape(sg.id);
+    if (hasDot()) return;
     const p = sg.pin ? makePin(doc, 'atom', [keep], at) ?? undefined : undefined;
-    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: at.x, y1: at.y, x2: at.x, y2: at.y, ...(sg.color ? { color: sg.color } : {}), ...(p ? { pin: p } : {}) });
+    doc.addShape({ kind: 'symbol', symbol: 'Electron', x1: at.x, y1: at.y, x2: at.x, y2: at.y, ...(sg.color ? { color: sg.color } : {}), ...(sg.grp !== undefined ? { grp: sg.grp } : {}), ...(sg.grpName ? { grpName: sg.grpName } : {}), ...(sg.hidden ? { hidden: true } : {}), ...(p ? { pin: p } : {}) });
   };
   if (d && k) {
     // (a + or − moved off a label shows the charge as a circled one does: #321 on #1145)
@@ -72,7 +78,10 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
         const ions = all.filter((sg) => RADICAL_IONS.includes(sg.symbol ?? ''));
         const pos = charge > 0;
         if (Math.abs(charge) === 1 && ions.length) {
-          for (const sg of ions) if (sg.symbol !== (pos ? 'RadicalCation' : 'RadicalAnion')) doc.updateShape(sg.id, { symbol: pos ? 'RadicalCation' : 'RadicalAnion' });
+          // (one sign, `keep`'s own first: #321 on #1145)
+          const [ion, ...more] = ions;
+          if (ion.symbol !== (pos ? 'RadicalCation' : 'RadicalAnion')) doc.updateShape(ion.id, { symbol: pos ? 'RadicalCation' : 'RadicalAnion' });
+          for (const sg of more) doc.removeShape(sg.id);
           for (const sg of plain) doc.removeShape(sg.id);
           patch.hideCharge = true;
         } else if (Math.abs(charge) === 1) {
@@ -93,6 +102,9 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
       }
     }
     if (dots.length) patch.radical = d.radical;
+    // (`keep` a radical too, or given its dot above: `drop`'s dots and radical signs would show
+    // a second, #321 on #1145)
+    else if (d.radical && k.radical && hasDot()) for (const sg of stuck(drop, ['Electron', ...RADICAL_IONS])) doc.removeShape(sg.id);
     if (Object.keys(patch).length) doc.updateAtom(keep, patch);
   }
   // what is stuck to `drop` (a lone pair, an electron-pushing arrow's end) is stuck to `keep`

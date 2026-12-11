@@ -411,7 +411,16 @@ export function placeTemplate(doc: Doc, t: Template, pl: Placement, opts: PlaceO
       pt = doc.addAtom(at.x, at.y, 0, { multi, ...(ringOf ? { ringOf } : {}), variable: true, ...extra }).id;
       if (point !== undefined && point !== null) points.set(point, pt);
     }
-    if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, order ?? 1, display ?? 'solid', extra);
+    // (an =O placed on an atom already there with no room for a double bond, an O already
+    // bonded, is bonded singly rather than overbonded: #321 on #1145)
+    let bo = order ?? 1;
+    const fa = doc.atoms.get(ids[from]);
+    if (bo > 1 && fa && shared.has(ids[from])) {
+      let used = radicalElectrons(fa);
+      for (const bid of doc.adj.get(ids[from]) ?? []) { const bb = doc.bonds.get(bid)!; if (!outsideValence(bb)) used += bb.order; }
+      if (!takesBonds(fa, Math.ceil(used - 1e-6) + bo)) bo = 1;
+    }
+    if (!doc.bondBetween(ids[from], pt)) doc.addBond(ids[from], pt, bo, display ?? 'solid', extra);
   }
   if (opts.bondFrom !== undefined && !doc.bondBetween(opts.bondFrom, ids[t.attach])) doc.addBond(opts.bondFrom, ids[t.attach], 1, 'solid', extra);
   if (depth) layerByDepth(doc, ids);

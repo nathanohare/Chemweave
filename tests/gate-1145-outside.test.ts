@@ -101,6 +101,40 @@ describe('Join leaves a radical ion as the charge command would (review of #1145
   });
 });
 
+describe('Join shows one radical mark in its place (round 2 of #321 on #1145)', () => {
+  it('leaves the kept atom\'s own radical sign where it was as it turns to a dot', () => {
+    const { doc, kept } = ethaneAndN({ charge: -1, hideCharge: true }, 'CircleMinus', { patch: { charge: 1, hideCharge: true, radical: 'doublet' }, sign: 'RadicalCation' });
+    expect(kept.charge).toBe(0);
+    const dots = [...doc.shapes.values()].filter((s) => s.symbol === 'Electron');
+    expect(dots).toHaveLength(1);
+    expect(Math.hypot(dots[0].x1 - (kept.x + 6), dots[0].y1 - (kept.y - 6))).toBeLessThan(1);
+  });
+  it('gives two radicals joined into one a single dot', () => {
+    const { doc, kept } = ethaneAndN({ charge: 1, hideCharge: true, radical: 'doublet' }, 'RadicalCation', { patch: { charge: 1, hideCharge: true, radical: 'doublet' }, sign: 'RadicalCation' });
+    expect(kept.charge).toBe(2);
+    expect([...doc.shapes.values()].filter((s) => ['Electron', 'RadicalCation', 'RadicalAnion'].includes(s.symbol ?? ''))).toHaveLength(1);
+  });
+  it('keeps the group and hiding of a radical sign it turns to a dot', () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    let c2 = 0, n = 0;
+    doc.edit('Draw', () => {
+      const c1 = doc.addAtom(100, 100).id;
+      c2 = doc.addAtom(100 + L, 100).id;
+      doc.addBond(c1, c2, 1);
+      n = doc.addAtom(300, 100, 7).id;
+      doc.updateAtom(n, { label: 'N', charge: 1, hideCharge: true, radical: 'doublet' });
+      doc.updateAtom(c2, { charge: -1, hideCharge: true });
+      const at = { x: 306, y: 94 };
+      doc.addShape({ kind: 'symbol', symbol: 'RadicalCation', x1: at.x - 3, y1: at.y - 3, x2: at.x + 3, y2: at.y + 3, grp: 7, hidden: true, pin: makePin(doc, 'atom', [n], at) ?? undefined });
+    });
+    doc.edit('Join', () => joinAtoms(doc, c2, n));
+    const dot = [...doc.shapes.values()].find((s) => s.symbol === 'Electron')!;
+    expect(dot.grp).toBe(7);
+    expect(dot.hidden).toBe(true);
+  });
+});
+
 describe('a saved template keeps a variable attachment double (#321 on #1145)', () => {
   /** Benzene with `groups` O atoms double-bonded to one variable point over the ring. */
   const drawn = (groups: number) => {
@@ -154,5 +188,26 @@ describe('a saved template keeps a variable attachment double (#321 on #1145)', 
     const single = { ...t, variable: t.variable!.map((v) => v.slice(0, 3) as typeof v) };
     const lines = (x: Template) => (templateIcon(x).match(/<line /g) ?? []).length;
     expect(lines(t)).toBe(lines(single) + 1);
+  });
+  it('and draws an aromatic one as two lines and a quadruple one as four in the icon', () => {
+    const t = templateFromAtoms(drawn(1), drawn(1).atoms.keys(), 'Mine', 'own-1')!;
+    const withOrder = (o: number) => ({ ...t, variable: t.variable!.map((v) => [v[0], v[1], v[2], v[3] ?? 'solid', null, o] as typeof v) });
+    const lines = (x: Template) => (templateIcon(x).match(/<line /g) ?? []).length;
+    expect(lines(withOrder(1.5))).toBe(lines(withOrder(1)) + 1);
+    expect(lines(withOrder(4))).toBe(lines(withOrder(1)) + 3);
+  });
+  it('and bonds its =O singly to an O already there with no room for a double bond', () => {
+    const t = templateFromAtoms(drawn(1), drawn(1).atoms.keys(), 'Mine', 'own-1')!;
+    const [back] = parseOwnTemplates(JSON.parse(JSON.stringify([t])));
+    const pl = freePlacement({ x: 300, y: 300 }, new Doc().style.bondLength);
+    const probe = new Doc();
+    probe.edit('Place', () => placeTemplate(probe, back, pl));
+    const o = [...probe.atoms.values()].find((a) => a.z === 8)!;
+    // (an O already bonded to a carbon, as methanol's, where the template's O goes)
+    const out = new Doc();
+    out.edit('Draw', () => { const oo = out.addAtom(o.x, o.y, 8).id; out.addBond(out.addAtom(o.x + 30, o.y).id, oo, 1); });
+    out.edit('Place', () => placeTemplate(out, back, pl));
+    const oo = [...out.atoms.values()].find((a) => a.z === 8)!;
+    expect((out.adj.get(oo.id) ?? []).reduce((t2, b) => t2 + out.bonds.get(b)!.order, 0)).toBe(2);
   });
 });
