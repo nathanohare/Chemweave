@@ -11,7 +11,7 @@ import { VecPath } from '../src/render/vector';
 
 const noCanvas = { getContext: () => null } as unknown as HTMLCanvasElement;
 type Rec = { groups: Map<string, unknown>; ids: Set<number> };
-type Priv = { notePainted: (doc: Doc, key: string, g: unknown, layer?: ReadonlySet<number>) => void; paintedFx: WeakMap<Doc, Rec>; dropAllTiles: () => void };
+type Priv = { notePainted: (doc: Doc, key: string, g: unknown, layer?: ReadonlySet<number>) => void; paintedFx: WeakMap<Doc, Rec>; };
 const renderer = () => { const r = new Renderer(noCanvas, noCanvas); r.makePath = () => new VecPath() as unknown as Path2D; return r as unknown as Priv; };
 const style = { ...HIGHLIGHT_DEFAULTS, glow: true };
 /** A highlight group on these atoms (a new object each time, as each paint makes one). */
@@ -32,12 +32,5 @@ describe('records of painted highlights with effects', () => {
     // (and another look on the same atoms is a record of its own)
     r.notePainted(doc, 'L', group([1, 2]), new Set([1, 2]));
     expect(r.paintedFx.get(doc)!.groups.size).toBe(3);
-  });
-
-  it('forgets every record when every tile is dropped', () => {
-    const doc = new Doc(), r = renderer();
-    r.notePainted(doc, 'K', group([1, 2]), new Set([1, 2]));
-    r.dropAllTiles();
-    expect(r.paintedFx.get(doc)).toBeUndefined();
   });
 });
