@@ -177,6 +177,21 @@ export function infoIcon(text: string, className = ''): HTMLElement {
   return i;
 }
 
+/**
+ * Make each "i" written as HTML under `root` (a `.info-icon` span with its text in `title`) a full
+ * one, as infoIcon makes: hover or focus shows the tip, a click or tap pins it (S61). Its text,
+ * extra classes and label are kept; one already made is left as it is.
+ */
+export function upgradeInfoIcons(root: ParentNode): void {
+  for (const raw of root.querySelectorAll<HTMLElement>('.info-icon[title]:not([data-tip])')) {
+    const extra = [...raw.classList].filter((c) => c !== 'info-icon').join(' ');
+    const i = infoIcon(raw.getAttribute('title') ?? '', extra);
+    const label = raw.getAttribute('aria-label');
+    if (label) i.setAttribute('aria-label', label);
+    raw.replaceWith(i);
+  }
+}
+
 /** Change what an "i" says (for help that follows a choice). Empty text hides it. */
 export function setInfo(icon: HTMLElement, text: string): void {
   icon.dataset.tip = text;

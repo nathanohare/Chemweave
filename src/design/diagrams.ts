@@ -1330,7 +1330,7 @@ function itemSlots(frame: Shape, shapeOf: (id: number) => Shape | null | undefin
 
 /**
  * Which item holds which structure: the item whose shape has the structure's middle inside it (the
- * one with the nearest space, where shapes overlap). An item holds the first structure found.
+ * one with the nearest space, where shapes overlap). An item holds every structure found in it, as one.
  */
 function holders(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>[], take: (atoms: Set<number>) => boolean): Map<number, Set<number>> {
   const held = new Map<number, Set<number>>();
@@ -1344,9 +1344,26 @@ function holders(doc: Doc, slots: Map<number, ItemSlot>, structures: Set<number>
       const dist = away(s.room);
       if (!best || dist < best[1]) best = [line, dist];
     }
-    if (best && !held.has(best[0])) held.set(best[0], atoms);
+    // (every structure in the item: a salt drawn as a cation and an anion is two fragments, and
+    // its item holds both, so they are placed, moved and removed together; coordinators #797, from #669)
+    if (!best) continue;
+    const had = held.get(best[0]);
+    if (had) for (const a of atoms) had.add(a);
+    else held.set(best[0], new Set(atoms));
   }
   return held;
+}
+
+/** One atom of each fragment among `atoms` (a frame keeps one per fragment, so every part of a salt moves with it). */
+function fragmentAnchors(doc: Doc, atoms: Set<number>): number[] {
+  const out: number[] = [];
+  const seen = new Set<number>();
+  for (const id of [...atoms].sort((p, q) => p - q)) {
+    if (seen.has(id) || !doc.atoms.has(id)) continue;
+    for (const a of doc.fragmentOf(id)) seen.add(a);
+    out.push(id);
+  }
+  return out;
 }
 
 /** The atoms of the structures a diagram's items hold now (to move with it). */
@@ -1445,7 +1462,7 @@ export function renderDiagramDoc(d: DiagramData, structures?: Record<string, Con
         }
         shifted = true;
       }
-      anchors.push(Math.min(...placed.atoms));
+      anchors.push(...fragmentAnchors(tmp, placed.atoms));
     }
     anchors.sort((p, q) => p - q);
     tmp.updateShape(fid, { frame: { ...now.frame!, atoms: anchors } });
@@ -1507,9 +1524,19 @@ export function applyDiagramStructures(
     if (!(frame?.diagram && frame.frame)) return;
     const ownedFrags: Set<number>[] = [];
     const seenAtom = new Set<number>();
+    // (a structure an item holds can be more than one fragment, a salt: sets that share atoms merge,
+    // so the whole salt is reused or removed as one; #797 review)
     const addFrag = (atoms: Set<number>) => {
       const live = new Set([...atoms].filter((id) => doc.atoms.has(id)));
-      if (!live.size || [...live].some((id) => seenAtom.has(id))) return;
+      if (!live.size) return;
+      if ([...live].some((id) => seenAtom.has(id))) {
+        for (let i = ownedFrags.length - 1; i >= 0; i--) {
+          if ([...ownedFrags[i]].some((id) => live.has(id))) {
+            for (const id of ownedFrags[i]) live.add(id);
+            ownedFrags.splice(i, 1);
+          }
+        }
+      }
       for (const id of live) seenAtom.add(id);
       ownedFrags.push(live);
     };
@@ -1592,7 +1619,7 @@ export function applyDiagramStructures(
         }
         shifted = true;
       }
-      anchors.push(Math.min(...placed.atoms));
+      anchors.push(...fragmentAnchors(doc, placed.atoms));
     }
     anchors.sort((p, q) => p - q);
     doc.updateShape(frameId, { frame: { ...now.frame!, atoms: anchors } });
@@ -1692,10 +1719,13 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
           const to = was.get(line);
           return to === undefined ? [] : [[to, atoms]];
         });
-    const held = new Map<number, Set<number>>([
-      ...heldThen,
-      ...holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved),
-    ]);
+    // (merged per item: a counter-ion moved into an item that already holds its partner joins it; #797 review)
+    const held = new Map<number, Set<number>>(heldThen.map(([line, atoms]) => [line, new Set(atoms)]));
+    for (const [line, atoms] of holders(doc, itemSlots(frame, (id) => doc.shapes.get(id)), structures, justMoved)) {
+      const had = held.get(line);
+      if (had) for (const a of atoms) had.add(a);
+      else held.set(line, atoms);
+    }
     const spaces: NonNullable<DiagramData['figs']> = {};
     for (const [line, atoms] of held) {
       const b = selectionBox(doc, justAtoms(atoms), m);
@@ -1707,7 +1737,7 @@ export function refitDiagramStructures(doc: Doc, before: ReadonlyMap<string, Ent
     }
     const now = doc.shapes.get(frame.id)!;
     // one atom of each held structure goes in the frame, so the structure moves with the diagram
-    const anchors = [...held.values()].map((atoms) => Math.min(...atoms)).sort((p, q) => p - q);
+    const anchors = [...held.values()].flatMap((atoms) => fragmentAnchors(doc, atoms)).sort((p, q) => p - q);
     const listed = [...now.frame!.atoms].sort((p, q) => p - q);
     if (anchors.join() !== listed.join()) doc.updateShape(frame.id, { frame: { ...now.frame!, atoms: anchors } });
     const slots = itemSlots(now, (id) => doc.shapes.get(id));

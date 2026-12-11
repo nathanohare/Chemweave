@@ -17,7 +17,7 @@ import { ringsThroughBond } from './aromatic';
 import { FILL_MAX_RING } from './ring-fill';
 import { flatStandIn, shapedRingIn, wavyFromShape } from './ring-views';
 import { atomStereoText, bondStereoText, stereoAnchor, stereoSense, mirrorRule, ringBondIds, turnedDisplay, turnedHDot } from './stereo';
-import { bondLength } from './chemgeom';
+import { bondLength, lonePairBent } from './chemgeom';
 import { atomsOnBonds, countCrossings, CROSSING, inPolygon, segmentsCross, untangleSystem } from './untangle';
 
 export interface CleanAtom {
@@ -27,6 +27,8 @@ export interface CleanAtom {
   keepOrder?: boolean;
   /** Drawn with a label (N, OH, CO2Me…), so it needs more room. */
   labelled?: boolean;
+  /** Bent though it has two double bonds: a lone pair takes the third place (VSEPR: the S of SO2). */
+  bent?: boolean;
 }
 /** The two atoms (indexes into the atom list) and the bond order. */
 export type CleanBond = [number, number, number];
@@ -47,6 +49,7 @@ export function cleanUpVariants(atoms: CleanAtom[], bonds: CleanBond[], L: numbe
   const orig = atoms.map((a) => ({ x: a.x, y: a.y }));
   if (n === 1) return [orig];
   const g = new Graph(n, bonds);
+  g.bent = atoms.map((a) => !!a.bent);
   const keep = atoms.map((a) => !!a.keepOrder);
   const labelled = atoms.map((a) => !!a.labelled);
   const per = g.components().map((comp) => ({ comp, ways: layoutComponent(g, orig, keep, labelled, comp, L, seeds.filter((s) => s.length === n)) }));
@@ -102,7 +105,16 @@ export function cleanUpWays(doc: Doc, f: Set<number>, seeds: Map<number, Vec>[] 
   }
   // (an H-Dot or H-Dash shows its atom's configuration too)
   for (const id of ids) if (doc.atoms.get(id)!.hDot) stereo.add(id);
-  const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label }; });
+  // (an atom with two double bonds and a lone pair left over is bent, as VSEPR has it: the S of SO2
+  // and the Se of SeO2, while the C of CO2 and an allene's middle carbon stay straight; #797, from #195)
+  const bent = (id: number) => {
+    const a = doc.atoms.get(id)!;
+    if (a.label) return false;
+    const orders = (doc.adj.get(id) ?? []).map((b) => doc.bonds.get(b)!.order);
+    if (orders.length !== 2 || orders[0] !== 2 || orders[1] !== 2) return false;
+    return lonePairBent(a.z, a.charge ?? 0);
+  };
+  const atoms = ids.map((id) => { const a = doc.atoms.get(id)!; return { x: a.x, y: a.y, keepOrder: stereo.has(id), labelled: a.z !== 6 || !!a.label, bent: bent(id) }; });
   // the bond length the structure is drawn at (structures drawn smaller or larger keep their size)
   const L = bondLength(doc, doc.atoms.get(ids[0]));
   const starts = seeds.filter((m) => ids.every((id) => m.has(id))).map((m) => ids.map((id) => m.get(id)!));
@@ -642,6 +654,8 @@ function handedness(doc: Doc, id: number, c: number, around: number[], ids: numb
 
 class Graph {
   nbr: number[][];
+  /** Atoms with two double bonds and a lone pair, drawn bent (CleanAtom.bent). */
+  bent: boolean[] = [];
   private orders = new Map<string, number>();
   constructor(public n: number, bonds: CleanBond[]) {
     this.nbr = Array.from({ length: n }, () => []);
@@ -947,11 +961,11 @@ function closestPair(g: Graph, pos: Map<number, Vec>): number {
 
 // ------------------------------------------------------------------ the whole structure
 
-/** Is the atom straight (a triple bond, or two double bonds)? */
+/** Is the atom straight (a triple bond, or two double bonds with no lone pair: CO2 and allene, not SO2)? */
 function linear(g: Graph, a: number): boolean {
   if (g.nbr[a].length !== 2) return false;
   const [p, q] = g.nbr[a].map((b) => g.order(a, b));
-  return p === 3 || q === 3 || (p === 2 && q === 2);
+  return p === 3 || q === 3 || (p === 2 && q === 2 && !g.bent[a]);
 }
 
 /** Ways of laying out one structure, best first (more than one only when a ring system was untangled). */

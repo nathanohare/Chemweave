@@ -14,7 +14,7 @@ import { fixedOptionText } from './ui/fixed-options';
 import './old-webkit';
 // the menus made from the command list, before anything looks for their items
 import { pctToSlider, sliderToPct } from './ui/zoom-slider';
-import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing } from './ui/info-tip';
+import { hideWithTips, infoFromAttrs, infoTipsOnOpen, tipShowing, upgradeInfoIcons } from './ui/info-tip';
 import { focusedTab, canvasFocused } from './ui/focus-tab';
 import { boxLendsTab } from './ui/drawing-box';
 import { showSlideViewButtons } from './ui/slide-view-buttons';
@@ -378,7 +378,7 @@ import type { ArrowKind, OleMark, TableData } from './model';
 import { checkDrawing, checkDocument, checkWorkbook, repeatedTitles, structureAlt, setStructureAlt, type Issue, type IssuePlace } from './accessibility';
 import { AccessibilityPane, askAltText } from './ui/accessibility-pane';
 import type { PreflightPane } from './ui/preflight-pane';
-import { arrowBox, shapeBox } from './objects';
+import { arrowBox, paintedBox, shapeBox } from './objects';
 import { SlideComparePane } from './ui/slide-compare';
 import { BLANK_CARD, documentCategories, sheetCategories, slideCategories, templateChem } from './ui/file-templates';
 import { unitPrefs } from './sheet/template-units';
@@ -7741,11 +7741,16 @@ function refreshCanRun(): void {
   });
 }
 for (const ev of ['pointerup', 'keyup'] as const) document.addEventListener(ev, refreshCanRun, true);
-// the pointer resting on a ribbon button: its costly check is made now (G5-28)
-for (const id of ['#canvas-ribbon', '#ribbon']) document.querySelector(id)?.addEventListener('pointerover', (e) => {
-  const b = (e.target as Element).closest<HTMLButtonElement>('button[data-cmd]');
-  if (b && (b.dataset.cmd === 'stoichiometry-table' || b.dataset.cmd === 'check-balance')) paintCanRun([b], 'cmd', (c) => whyDrawingCannotRun(c));
-});
+// the pointer resting on, or the keys moving to, a ribbon or toolbox button (or one in a ribbon
+// menu): its costly check is made now (G5-28; the toolboxes and keyboard focus, coordinators #797, from #678)
+const FULL_CHECK = new Set(['stoichiometry-table', 'check-balance']);
+const checkFully = (e: Event): void => {
+  const b = (e.target as Element | null)?.closest?.<HTMLButtonElement>('button[data-cmd]');
+  if (!b || !FULL_CHECK.has(b.dataset.cmd ?? '') || !b.closest('#canvas-ribbon, #ribbon, .toolbox, .rb-fly-menu')) return;
+  const mode = menuMode();
+  if (mode === 'drawing' || mode === 'slides' || mode === 'design') paintCanRun([b], 'cmd', (c) => whyDrawingCannotRun(c));
+};
+for (const ev of ['pointerover', 'focusin'] as const) document.addEventListener(ev, checkFully, true);
 
 function refreshHistory(): void {
   if (historyQueued) return;
@@ -17844,7 +17849,7 @@ async function runAnalysis(force: boolean): Promise<void> {
       cas: lookup ? casHtml(casStateOf(r.smiles), i) : undefined,
     });
   }).join('');
-  if (analysisCustomize) panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR);
+  if (analysisCustomize) { panel.insertAdjacentHTML('afterbegin', CUSTOMIZE_BAR); upgradeInfoIcons(panel); }
   infoFromAttrs(panel);
   const nmrOn = prefs.rows.some((x) => x.key === 'nmr' && x.on);
   nmrPanel.attach(panel, results.map((r, i) => (!nmrOn || r.error || !r.smiles || polymers[i] || r.partial ? null : { molblock: exports[i].molblock, map: exports[i].map })));
@@ -20694,7 +20699,8 @@ function pagesInUse(p: PageSetup): Set<string> {
   // (a text box as tall as its lines, an arrow as far as it curves: what reaches onto a page is printed there)
   for (const c of doc.captions.values()) boxes.push(doc.captionExtent(c));
   for (const a of doc.arrows.values()) boxes.push(arrowBox(a));
-  for (const sh of doc.shapes.values()) boxes.push({ x1: Math.min(sh.x1, sh.x2), y1: Math.min(sh.y1, sh.y2), x2: Math.max(sh.x1, sh.x2), y2: Math.max(sh.y1, sh.y2) });
+  // (a shape as painted, turned too: a picture turned onto another page is printed there; #797, from #753)
+  for (const sh of doc.shapes.values()) boxes.push(paintedBox(sh));
   const set = usedPages(p, boxes);
   // a new, empty drawing shows its first page white, ready to draw on, not greyed as unused
   if (!set.size) set.add(pageKey(0, 0));
