@@ -34,6 +34,7 @@ import { bondsByAtomIndex, molProgramLine, needsV3000, toMolfile, v2000Molfile, 
 import { plainMeasure, reactionSteps, schemeItems, itemFinder } from '../chem/reaction';
 import { rxnV2000Counts } from '../chem/reaction-io';
 import { placeSpecies, readSpecies } from '../chem/species';
+import { givenPairs } from '../chem/given-pairs';
 import { v2000Counts, v2000Lines } from '../chem/engine-guard';
 import { withoutDoctype } from './xml';
 import { CARBONYL_AS_DRAWN, isCarbonylLabel, kekuleForms, kekulize, labelGraph, MAX_LABEL_ATOMS, sameGroupGraph, type MiniGraph } from '../chem/labels';
@@ -314,7 +315,11 @@ function molAt(lines: string[], start: number, keepSup = false): { mol: FMol; en
     if (l.startsWith('A  ')) {
       const n = parseInt(l.slice(3), 10) - 1;
       const alias = (lines[i + 1] ?? '').trim();
-      if (atoms[n] && alias) aliasAtom(atoms[n], alias);
+      if (atoms[n] && alias) {
+        aliasAtom(atoms[n], alias);
+        // (a D or T given by an alias is kept when M  ISO lines clear the mass differences; review of PR #1074)
+        if (alias === 'D' || alias === 'T') { const k = massDiff.indexOf(atoms[n]); if (k >= 0) massDiff.splice(k, 1); }
+      }
       i++;
       continue;
     }
@@ -395,6 +400,17 @@ function bondOf(a: number, b: number, order: number, stereo: number, v3000: bool
   // (a double bond's "cis or trans", V2000 stereo 3 and V3000 CFG=2: drawn crossed, E or Z not known)
   if (f.order === 2 && (v3000 ? stereo === 2 : stereo === 3)) f.stereo = 'wavy';
   return f;
+}
+
+/**
+ * The atomic number for a label atom with its own mass or radical (an ¹⁸O OMe): the label's first
+ * element, as it was drawn, so the next save writes them on that atom again; undefined otherwise, or
+ * when that first atom is a generic one (Ar, R) (review of PR #1074).
+ */
+function labelHeadZ(a: FAtom): number | undefined {
+  if (!a.label || !(a.iso || a.rad)) return undefined;
+  const z = labelGraph(a.sym)?.atoms[0]?.z;
+  return z && z > 0 ? z : undefined;
 }
 
 /** D and T as hydrogen isotopes. */
@@ -619,13 +635,30 @@ function contract(mol: FMol, groups: SupGroup[], ours = false): FMol {
     const reading = labelAsWritten(g.label, ext, outside);
     // Old files written here can use a one-atom group as an alias with an unreadable label.
     if (!reading && (!ours || g.atoms.length !== 1)) continue;
-    if (reading && !sameGroupAsLabel(reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) continue;
     const was = mol.atoms[head];
+    // (an M  SAL naming an atom the file doesn't have: no group; review of PR #1074)
+    if (!was || g.atoms.some((k) => !mol.atoms[k])) continue;
+    // (a label written here with the drawn atom's own isotope or radical, a ¹⁸O OMe, has them on its
+    // first atom, which the label's text doesn't say: matched without them, and given back below)
+    let carried: Pick<FAtom, 'iso' | 'rad'> = {};
+    if (reading && !sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near)) {
+      if (!ours || !(was.iso || was.rad) || reading.atoms[0]?.iso) continue;
+      const bare: FAtom = { ...was };
+      delete bare.iso;
+      delete bare.rad;
+      // (the head swapped for its bare copy and put back, not the whole atom list copied for each
+      // group: linear, as bondsByAtom keeps the rest; review of PR #1074)
+      mol.atoms[head] = bare;
+      let same = false;
+      try { same = sameAsLabel(g.label, reading, mol, g.atoms, ext, crossing.length ? head : undefined, near); } finally { mol.atoms[head] = was; }
+      if (!same) continue;
+      carried = { ...(was.iso ? { iso: was.iso } : {}), ...(was.rad ? { rad: was.rad } : {}) };
+    }
     // the group's charge less what the label's text says (PPh3 with +, CO2 with −; review F1d-R02)
     const own = reading?.atoms.reduce((t, a) => t + a.charge, 0) ?? 0;
     const charge = g.atoms.reduce((t, k) => t + (mol.atoms[k]?.charge ?? 0), 0) - own;
     for (const k of g.atoms) headOf.set(k, head);
-    mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...(charge ? { charge } : {}), ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
+    mol.atoms[head] = { sym: g.label, x: was.x, y: was.y, label: true, ...(charge ? { charge } : {}), ...carried, ...(was.map ? { map: was.map } : {}), ...(was.enh ? { enh: was.enh } : {}) };
     for (const k of g.atoms) if (k !== head) drop.add(k);
   }
   if (!drop.size) return mol;
@@ -646,12 +679,46 @@ function labelAsWritten(label: string, ext: number, outside: FAtom[]): MiniGraph
 }
 
 /**
+ * Whether a group in a file is the label read as `g`: with an ordinary bond from each neutral
+ * ligand to its metal (older files, other programs), or as the molfile writer writes it now, with
+ * coordination bonds from the ligands (PdCl2(dppe), PtCl2(en)) and M←C⁻≡O⁺ for Fe(CO)5.
+ */
+function sameAsLabel(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
+  if (sameGroupAsLabel(g, mol, ids, ext, head, near)) return true;
+  // (a chelate with a coordination bond from each donor atom, as written now, or from its first
+  // only, as written before; review of PR #1083)
+  return [true, false].some((chelates) => sameWithCoordination(label, g, mol, ids, ext, head, near, chelates));
+}
+
+function sameWithCoordination(label: string, g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[], chelates: boolean): boolean {
+  // (a lone label is read as the engine gets it, with no bonds to the metal: its file graph is
+  // the label's own, with the coordination bonds; review of PR #1083)
+  const inGroup = new Set(ids);
+  // (the label's bonds to the structure as the writer counts them, dative ones left out: a CO
+  // label joined only by a dative bond is carbon monoxide, not an acyl)
+  const outward = near.reduce((t, b) => t + (inGroup.has(b.a) !== inGroup.has(b.b) && !b.dative ? Math.round(b.order) : 0), 0);
+  const lone = ext ? null : labelGraph(label, 0);
+  const given = givenPairs(g, label, { files: true, ext: outward, chelates }) ?? (lone && givenPairs(lone, label, { files: true, ext: 0, chelates }));
+  if (!given) return false;
+  const coord = given.bonds.filter((b) => b.order === 9);
+  const fileDative = near.filter((b) => b.dative && inGroup.has(b.a) && inGroup.has(b.b));
+  const metalAt = (k: number) => isMetal(elementNumber(mol.atoms[k]?.sym ?? '') ?? 0);
+  // (each from its donor to the metal, as the bond type says: BIOVIA CTfile Formats, V3000 type 9)
+  if (fileDative.length !== coord.length || fileDative.some((b) => metalAt(b.a) || !metalAt(b.b))) return false;
+  // (the coordination bonds take no valence, so the Kekulé structures are the rest's; they are
+  // matched as bonds of their own, so each joins the same donor atom as the label's: a bond from
+  // a phenyl carbon of PPh3 is not the P's; review of PR #1083)
+  const bare: MiniGraph = { atoms: given.atoms, bonds: given.bonds.filter((b) => b.order !== 9) };
+  return sameGroupAsLabel(bare, mol, ids, ext, head, near, coord);
+}
+
+/**
  * A group's atom elements, connectivity, bond orders, mass numbers and radicals and, when bonded,
  * its attachment atom.
  * Hydrogens drawn as atoms are left aside, as the label's own are; a ring drawn in any of its
  * Kekulé structures matches the label's.
  */
-function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[]): boolean {
+function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, head: number | undefined, near: readonly FBond[], coord?: MiniGraph['bonds']): boolean {
   // (a group bigger than any label is read into, with hydrogens drawn as atoms besides, is not
   // that label: no need to look further)
   if (ids.length > MAX_LABEL_ATOMS * 4 || new Set(ids).size !== ids.length) return false;
@@ -667,7 +734,7 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
   // as drawn first (H2, HBF4), then with the plain hydrogens on both sides left aside; nor one whose
   // atoms carry a mass number or a radical the label doesn't say (a 13C or a radical in an "OMe"
   // group): the label's atom would drop them, so the group stays drawn out
-  return [false, true].some((noH) => sameGroupAtoms(g, mol, ids, head, noH, near, getForms, matchRadicals))
+  return [false, true].some((noH) => sameGroupAtoms(g, mol, ids, head, noH, near, getForms, matchRadicals, coord))
     && sameMarks(g, ids.map((k) => mol.atoms[k]), getRadicals);
 }
 
@@ -677,7 +744,7 @@ function sameGroupAsLabel(g: MiniGraph, mol: FMol, ids: number[], ext: number, h
  * `getRadicals`: the label's radicals, labelRadicals, to match the atoms' atom by atom, asked for
  * only after the counts, elements and bond count match)
  */
-function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | undefined, noH: boolean, near: readonly FBond[], getForms: () => ReturnType<typeof kekuleForms>, getRadicals?: () => number[]): boolean {
+function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | undefined, noH: boolean, near: readonly FBond[], getForms: () => ReturnType<typeof kekuleForms>, getRadicals?: () => number[], coord?: MiniGraph['bonds']): boolean {
   const generic = (sym: string) => /^(\*|R#?|R\d*|A|Q|X|Du)$/.test(sym);
   // the label's own atoms, with its plain hydrogens left aside as the file's are
   const keep = g.atoms.map((a, k) => !noH || k === 0 || !(a.z === 1 && !a.iso && !a.dummy));
@@ -710,15 +777,17 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
   const bonds: MiniGraph['bonds'] = [];
   for (const b of near) {
     if (!inGroup.has(b.a) || !inGroup.has(b.b)) continue;
-    if (b.dative || b.hbond || b.endpts?.length || (b.order === 1 && b.stereo)) return false;
+    // (a coordination bond, where the label has them, is matched as one: order 9 on both sides)
+    if ((b.dative && !coord) || b.hbond || b.endpts?.length || (b.order === 1 && b.stereo)) return false;
     const a = indices.get(b.a), c = indices.get(b.b);
     if (a === undefined || c === undefined) continue;
-    bonds.push({ a, b: c, order: b.order });
+    bonds.push({ a, b: c, order: b.dative ? 9 : b.order });
   }
   // the label's Kekulé structures, worked out with its hydrogens and charges (an NH in a pyrrole
   // takes no double bond), then its plain hydrogens left aside as the file's are
   const strip = (bs: MiniGraph['bonds']) => bs.filter((b) => at.has(b.a) && at.has(b.b)).map((b) => ({ a: at.get(b.a)!, b: at.get(b.b)!, order: b.order }));
-  label.bonds = strip(g.bonds);
+  const coordAt = coord ? strip(coord.map((b) => ({ ...b, order: 9 }))) : [];
+  label.bonds = [...strip(g.bonds), ...coordAt];
   if (label.bonds.length !== bonds.length) return false;
   const rads = getRadicals?.();
   if (rads) {
@@ -728,7 +797,7 @@ function sameGroupAtoms(g: MiniGraph, mol: FMol, ids: number[], head: number | u
     });
     for (const [k, i] of at) if (rads[k]) label.atoms[i].rad = rads[k];
   }
-  const forms = getForms().map(strip);
+  const forms = getForms().map((f) => [...strip(f), ...coordAt]);
   return sameGroupGraph(label, { atoms, bonds }, head === undefined ? undefined : indices.get(head), forms);
 }
 
@@ -938,14 +1007,18 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
   };
   const addBonds = (owner: Element) => {
     for (const arr of kids(owner, 'bondArray')) {
-      for (const b of kids(arr, 'bond')) {
-        const [r1, r2] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/);
-        const a = index.get(r1), c = index.get(r2);
+      const list = kids(arr, 'bond');
+      // (the array form: atomRef1, atomRef2 and order as space-separated lists, one entry per bond; CML schema)
+      const rows: { r1?: string; r2?: string; order?: string; convention?: string; el?: Element }[] = list.length
+        ? list.map((b) => { const [r1, r2] = (b.getAttribute('atomRefs2') ?? '').trim().split(/\s+/); return { r1, r2, order: b.getAttribute('order') ?? undefined, convention: b.getAttribute('convention') ?? undefined, el: b }; })
+        : arrayRows(arr).map((r) => ({ r1: r.atomRef1, r2: r.atomRef2, order: r.order || undefined }));
+      for (const { r1, r2, order, convention, el: b } of rows) {
+        const a = index.get(r1 ?? ''), c = index.get(r2 ?? '');
         if (a === undefined || c === undefined) continue;
-        const o = b.getAttribute('order') ?? '1';
+        const o = order ?? '1';
         const f: FBond = { a, b: c, order: o === '2' || o === 'D' ? 2 : o === '3' || o === 'T' ? 3 : o === 'A' || o === '1.5' ? 1.5 : 1 };
-        if (b.getAttribute('convention') === 'cxn:coord') f.dative = true;
-        const st = kids(b, 'bondStereo')[0];
+        if (convention === 'cxn:coord') f.dative = true;
+        const st = b ? kids(b, 'bondStereo')[0] : undefined;
         const sv = (st?.textContent ?? '').trim() || st?.getAttribute('convention') || '';
         if (f.order === 1 && sv === 'W') f.stereo = 'wedge';
         else if (f.order === 1 && sv === 'H') f.stereo = 'hash';
@@ -1005,7 +1078,7 @@ function cmlMolecule(m: Element, mrv: boolean, byId?: Map<string, FAtom>, ctx: G
     const ext = crossing.reduce((t, b) => t + Math.round(b.order), 0);
     const outside = crossing.map((b) => atoms[b.a === i ? b.b : b.a]);
     const reading = labelAsWritten(placeholder.sym, ext, outside);
-    if (reading && !child.leftOut && sameGroupAsLabel(reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
+    if (reading && !child.leftOut && sameAsLabel(placeholder.sym, reading, child, child.atoms.map((_, k) => k), ext, crossing.length ? head : undefined, child.bonds)) {
       // The label keeps the group's charge, less the charge already in its text.
       const net = child.atoms.reduce((t, a) => t + (a.charge ?? 0), 0);
       const own = reading.atoms.reduce((t, a) => t + a.charge, 0);
@@ -1085,12 +1158,17 @@ function atomRows(arr: Element, list = kids(arr, 'atom')): Record<string, string
     : arrayRows(arr);
 }
 
-/** An atomArray written as attribute arrays: one record per atom. */
+/**
+ * An atomArray or bondArray written as attribute arrays: one record per atom or bond, holding only
+ * the entries each list has (a short list's missing ones are left out, not filled in: one long list
+ * beside many short attributes would otherwise make rows × attributes entries; review of PR #1074).
+ */
 function arrayRows(arr: Element): Record<string, string>[] {
   const cols = Array.from(arr.attributes).map((x) => [x.localName, x.value.trim().split(/\s+/)] as const);
   const n = Math.max(0, maxOf(cols.map(([, v]) => v.length)));
   const rows: Record<string, string>[] = [];
-  for (let i = 0; i < n; i++) rows.push(Object.fromEntries(cols.map(([k, v]) => [k, v[i] ?? ''])));
+  for (let i = 0; i < n; i++) rows.push({});
+  for (const [k, v] of cols) for (let i = 0; i < v.length; i++) rows[i][k] = v[i];
   return rows;
 }
 
@@ -1759,9 +1837,12 @@ export function sceneToDoc(scene: FScene, style: DocStyle, page: Doc['page'] = n
         if (centres.has(i)) { ids.push(doc.addAtom(p.x, p.y, 0, { multi: [] }).id); continue; }
         const z = a.label ? undefined : elementNumber(a.sym);
         const radical = RADICAL_OF(a.rad);
+        // (a label with its own mass or radical, an ¹⁸O OMe: the atom is the label's first element,
+        // as it was drawn, so the next save writes them on that atom again; review of PR #1074)
+        const headZ = z === undefined ? labelHeadZ(a) : undefined;
         // (an element with the hydrogens the file states, where the valence rule gives another number: OH, CH)
         const label = z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums);
-        const atom = doc.addAtom(p.x, p.y, z ?? 6, {
+        const atom = doc.addAtom(p.x, p.y, z ?? headZ ?? 6, {
           charge: a.charge ?? 0, label, ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
           ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),
           ...(a.enh ? { enhStereo: a.enh.type === 'abs' ? { ...a.enh } : { ...a.enh, group: groups(a.enh.type, a.enh.group ?? 1) } } : {}),
@@ -1870,7 +1951,8 @@ export function addMolfile(doc: Doc, molblock: string, cx: number, cy: number, o
     if (centres.has(i)) { ids.push(doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, 0, { multi: [] }).id); continue; }
     const z = a.label ? undefined : elementNumber(a.sym);
     const radical = RADICAL_OF(a.rad);
-    const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? 6, {
+    // (pasted or inserted: a label with its own mass or radical on its first element, as when opened)
+    const atom = doc.addAtom(cx + (a.x - mx) * k, cy - (a.y - my) * k, z ?? labelHeadZ(a) ?? 6, {
       charge: a.charge ?? 0, label: z === undefined ? (a.sym === 'R#' ? 'R' : a.sym) : statedLabel(m, i, z, sums), ...(a.iso ? { isotope: a.iso } : {}), ...(radical ? { radical } : {}),
       // a mapped reaction's atom-atom numbers are shown beside the atoms
       ...(a.map ? { mapNo: a.map, atomNumber: String(a.map), showNumber: true } : {}),

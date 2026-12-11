@@ -32,7 +32,7 @@ export function styleColours(text: string, accent: string, accent2: string): str
 export function stylePatch(look: StyleLook, c: string): Partial<Shape> & { textColor: string } {
   const clear: Partial<Shape> = {
     filled: true, fillColor: c, color: c, fill: undefined, fill2: undefined, gradAngle: undefined, gradRadial: undefined,
-    pattern: undefined, transparency: undefined, picFill: undefined, dashed: undefined,
+    pattern: undefined, transparency: undefined, picFill: undefined, dashed: undefined, dotted: undefined,
     shadow: undefined, shadowSize: undefined, shadowBlur: undefined, shadowColor: undefined, shadowOpacity: undefined, shadowAngle: undefined,
     glow: undefined, softEdge: undefined, bevel: undefined, reflection: undefined,
   };

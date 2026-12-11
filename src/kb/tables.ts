@@ -141,7 +141,7 @@ export const SHIFT_TOLERANCE = { '1H': 0.05, '13C': 0.5 } as const;
 
 /** A number typed alone in the search box ("2.17", "2.17 ppm", "δ 77.2"), or null. */
 export function searchedShift(q: string): number | null {
-  // (a minus sign as a hyphen or the true minus, U+2212)
+  // (a typographic minus, "−0.05", is a minus, as in cellNumbers)
   const m = /^\s*(?:δ|delta)?\s*([-−]?\d+(?:\.\d+)?)\s*(?:ppm)?\s*$/i.exec(q);
   return m ? Number(m[1].replace('−', '-')) : null;
 }
@@ -163,16 +163,17 @@ function plainRaised(t: string): string {
   return t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]/g, (c) => (c === '⁻' ? '-' : c === '⁺' ? '+' : String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))));
 }
 
-/** A shift cell's peaks as ranges: "3.69–3.46" is one multiplet spanning both, a lone number a point. */
+/** A shift cell's peaks as ranges: "3.69–3.46" (or "3.69−3.46", "3.69-3.46") is one multiplet spanning
+ *  both, a lone number a point. */
 export function cellShiftRanges(c: Cell): [number, number][] {
   if (c === null) return [];
   if (typeof c === 'number') return [[c, c]];
   const out: [number, number][] = [];
-  // (a minus sign as a hyphen or the true minus, U+2212, as searchedShift reads it)
-  // (and a true minus straight after a number is a range's dash, "7.36−7.29", as the SI reader reads it)
-  for (const m of c.matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?)|−(\d+(?:\.\d+)?))?/g)) {
+  // (a hyphen or minus sign right between two digits is the range's dash, "7.40−7.28", not a minus;
+  // one after a space, "7.26 −0.50", is a minus)
+  for (const m of c.replace(/(\d)[-−](?=\d)/g, '$1–').matchAll(/([-−]?\d+(?:\.\d+)?)(?:\s*–\s*([-−]?\d+(?:\.\d+)?))?/g)) {
     const a = Number(m[1].replace('−', '-'));
-    const b = m[2] !== undefined ? Number(m[2].replace('−', '-')) : m[3] !== undefined ? Number(m[3]) : a;
+    const b = m[2] === undefined ? a : Number(m[2].replace('−', '-'));
     out.push([Math.min(a, b), Math.max(a, b)]);
   }
   return out;

@@ -211,8 +211,8 @@ export class Ruler {
     const d = this.drag;
     if (!d || !this.geo) return;
     // (an indent grip or a tab stop clicked without moving: left as it is, not snapped to the ruler's steps;
-    // a click on the ruler itself still puts a tab stop there)
-    if (!d.moved && e.offsetX === d.x0 && !d.fresh) { this.drag = null; this.paint(); return; }
+    // a click on the ruler itself still puts a tab stop there, and a tab stop dragged straight down off the ruler is taken away)
+    if (!d.moved && !d.off && e.offsetX === d.x0 && !d.fresh) { this.drag = null; this.paint(); return; }
     d.x = e.offsetX;
     const m = this.marks();
     this.drag = null;

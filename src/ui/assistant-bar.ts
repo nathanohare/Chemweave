@@ -27,7 +27,7 @@ export interface AssistantHost {
    * has been done since (a card's Undo takes back its own proposal, never a later change).
    */
   position?(): readonly unknown[];
-  /** Edit > Settings > AI and Online. */
+  /** Edit ▸ Settings ▸ AI and Online. */
   openSettings(): Promise<void>;
   /** The work area, to sit over. */
   area(): DOMRect | null;

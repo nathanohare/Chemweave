@@ -10,10 +10,12 @@
 
 import { Doc, type Contents, type TableData, type TextRun } from '../model';
 import { plainText } from '../richtext';
+import { charOfNumber } from '../text/char-number';
 import type { Selection } from '../editor/editor';
 import { units } from '../editor/arrange';
 import { plainMeasure } from '../chem/reaction';
 import type { Rect } from '../geom';
+import { scaleOwnWidths } from '../style';
 import { frameFields, layoutFrames, slideBackground, slideColours, textStyles, hasLayout, type LayoutId, type Master, type SlideSize } from './deck';
 import { backgroundColour, type Background } from './background';
 import {
@@ -122,7 +124,16 @@ function cutToView(d: Doc, view: Rect, size: SlideSize, drop: Part[]): void {
     const s = d.style;
     d.style = { ...s, bondLength: s.bondLength * k, lineWidth: s.lineWidth * k, boldWidth: s.boldWidth * k, marginWidth: s.marginWidth * k, hashSpacing: s.hashSpacing * k, labelSize: s.labelSize * k, captionSize: s.captionSize * k };
   }
-  for (const a of [...d.atoms.values()]) d.updateAtom(a.id, at(a.x, a.y));
+  // (a structure's own widths, read from a file or set by hand, go with the window as the style's do)
+  // (and a 3-D place kept with an atom, and its depth, as Scale and a move take them)
+  for (const a of [...d.atoms.values()]) {
+    const q = a.xyz && at(a.xyz[0], a.xyz[1]);
+    d.updateAtom(a.id, {
+      ...at(a.x, a.y), ...(scaled && a.marginWidth !== undefined ? { marginWidth: a.marginWidth * k } : {}),
+      ...(a.xyz && q ? { xyz: [q.x, q.y, a.xyz[2] * k] as [number, number, number] } : {}), ...(scaled && a.depth !== undefined ? { depth: a.depth * k } : {}),
+    });
+  }
+  if (scaled) for (const b of [...d.bonds.values()]) { const own = scaleOwnWidths(b, k); if (Object.keys(own).length) d.updateBond(b.id, own); }
   for (const c of [...d.captions.values()]) {
     const base = c.ph ? d.textStyles?.[c.ph]?.size : undefined;
     d.updateCaption(c.id, {
@@ -438,8 +449,11 @@ function printOf(bits: string[]): string {
   return `${bits.length}.${h.toString(16)}`;
 }
 
-const unescape = (t: string) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (_, hex: string, dec: string, name: string) =>
-  hex ? String.fromCodePoint(parseInt(hex, 16)) : dec ? String.fromCodePoint(Number(dec)) : ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()]);
+// (a number with no character, past U+10FFFF, NUL or a surrogate half, is left as written)
+const unescape = (t: string) => t.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(amp|lt|gt|quot|apos));/gi, (m: string, hex: string, dec: string, name: string) => {
+  if (!hex && !dec) return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[name.toLowerCase()];
+  return charOfNumber(hex ? parseInt(hex, 16) : Number(dec)) ?? m;
+});
 
 /**
  * slidePrint (the "v2." one) of a shape tree as written here (well-formed, without a DOCTYPE), read straight from

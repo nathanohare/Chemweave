@@ -12,6 +12,7 @@
 // lets through and still fails to paste is undone and the CDXML pasted instead (pasteFallback).
 
 import type { Atom, Bond, Caption, Arrow, Shape, Contents, TextRun, Pin, Frame, ParaStyle, StepRoles, StereoLabel, HighlightStyle, Attachment, TableCell, TableData, EnhancedStereo, MorphStep, PictureFx, BackgroundRemoval, Media, PictureLook, OrbitalTag, ShapeGlow, ShapeBevel, ShapeReflection, PicFill, ShapeMath, ArrowTextLook } from '../model';
+import { fileOrderShown } from '../model';
 import { emptyTable } from '../table';
 import { MAX_OBJECT_ID } from './xml';
 import { ENERGY_DEFAULTS, ENERGY_PRESETS } from '../design/energy';
@@ -156,11 +157,11 @@ const atom = {
   ecount: null, turnMorph: morph,
 } satisfies Record<keyof Atom, Spec>;
 const bond = {
-  id: 0, a1: 0, a2: 0, order: 0,
+  id: 0, a1: 0, a2: 0, order: 0, fileOrder: (v: unknown) => typeof v === 'string' && fileOrderShown(v) !== null,
   display: oneOf('solid', 'wedge', 'hashWedge', 'hash', 'bold', 'dash', 'wavy', 'dative', 'hollowWedge', 'wavyWedge', 'hydrogen', 'ionic'),
   dpos: oneOf('auto', 'left', 'right', 'center'), color: '', s: 0, boldWidth: 0, hashSpacing: length, marginWidth: 0, bondLength: length, bondSpacing: 0,
   circle: true, plain: true, z: 0, crossing: ids, line2: oneOf('dash', 'bold', 'hash'), beginAttach: 0, endAttach: 0, ignoreWarnings: true,
-  spokes: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
+  spokes: true, faceGuessed: true, showStereo: true, stereoLabel, highlight: '', hl: highlight,
 } satisfies Record<keyof Bond, Spec>;
 const caption = {
   ...common, x: 0, y: 0, runs: [run], justify: oneOf('left', 'center', 'right', 'justify'), width: 0, lineHeight: 0, lineSpacing: 0, inkLines: true,

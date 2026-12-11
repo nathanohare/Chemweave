@@ -20,6 +20,7 @@ import { TrueType } from '../io/pdf-fonts';
 import { FALLBACK_PACKAGES, fallbackFamily, fallbackPicks, hasKana, type FallbackFamily } from '../io/pdf-fallback';
 import { symbolFontText } from '../io/pdf';
 import { standInFont } from '../text/font-standins';
+import { charOfNumber } from '../text/char-number';
 import { arialWidth } from '../text-metrics';
 import { pictureMeasure, type TextMeasure } from '../render/renderer';
 
@@ -114,9 +115,10 @@ function* candidates(own: Face[], plain: Face[], ch: string, kana: boolean): Gen
   }
 }
 
-const unescape = (t: string) => t.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_, e: string) => {
+const unescape = (t: string) => t.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (m: string, e: string) => {
   const k = e.toLowerCase();
-  if (k[0] === '#') return String.fromCodePoint(k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10));
+  // (a number with no character, past U+10FFFF, NUL or a surrogate half, is left as written)
+  if (k[0] === '#') return charOfNumber(k[1] === 'x' ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10)) ?? m;
   return ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" } as Record<string, string>)[k];
 });
 const escape = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

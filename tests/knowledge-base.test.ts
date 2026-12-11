@@ -4,8 +4,9 @@
 // it belongs to, tables the user imports from their own copies, and abbreviations explained on hover.
 
 import { describe, expect, it } from 'vitest';
-import { cellNumbers, findRows, isCas, parseUserTable, searchedShift, sortRows, tableTsv, filterValues } from '../src/kb/tables';
+import { cellNumbers, cellShiftRanges, findRows, isCas, parseUserTable, searchedShift, sortRows, tableTsv, filterValues } from '../src/kb/tables';
 import { explainPieces, glossaryEntry, glossaryTip, GLOSSARY } from '../src/kb/glossary';
+import { importedPeaks } from '../src/chem/nmr/known-peaks';
 import { BUILT_IN_TABLES, GLOSSARY_TABLE } from '../src/kb/data';
 import { SOLVENTS_TABLE } from '../src/kb/solvents';
 import type { KbTable } from '../src/kb/tables';
@@ -53,6 +54,12 @@ describe('searching', () => {
     expect(searchedShift('7.26')).toBe(7.26);
     expect(searchedShift('2.50 ppm')).toBe(2.5);
     expect(searchedShift('δ 77.2')).toBe(77.2);
+    // (a typographic minus is a minus, as the tables print negative values: coordinators #1083's sibling)
+    expect(searchedShift('\u22120.05')).toBe(-0.05);
+    expect(cellShiftRanges('\u22120.05, 0.10\u2013\u22120.20')).toEqual([[-0.05, -0.05], [-0.2, 0.1]]);
+    expect(cellShiftRanges('7.40\u22127.28')).toEqual([[7.28, 7.4]]);
+    expect(cellShiftRanges('7.40-7.28')).toEqual([[7.28, 7.4]]);
+    expect(cellShiftRanges('7.26 \u22120.50')).toEqual([[7.26, 7.26], [-0.5, -0.5]]);
     expect(searchedShift('DMSO')).toBeNull();
     expect(cellNumbers('7.09, 7.01, 2.08')).toEqual([7.09, 7.01, 2.08]);
   });
@@ -161,5 +168,13 @@ describe('abbreviations', () => {
     expect(tip).toContain('CHD₂');
     expect(tip).toContain('CD₃');
     expect(tip).not.toMatch(/CD3|CHD2/);
+  });
+});
+
+describe('Check NMR Data ▸ ranges in an imported shift table', () => {
+  it('takes a range written with the minus sign or a hyphen as its two ends, not a negative shift', () => {
+    // (the numbers are parse inputs only, no chemistry claim)
+    const json = JSON.stringify([{ id: 'user-1', title: 'Example table', columns: [{ key: 'name', label: 'Impurity' }, { key: 'h', label: '1H', shift: '1H' }], rows: [{ name: 'Example A', h: '7.40−7.28' }, { name: 'Example B', h: '1.30-1.25' }] }]);
+    expect(importedPeaks(json, 'CDCl3', '1H').map((x) => x.shift)).toEqual([7.28, 7.4, 1.25, 1.3]);
   });
 });

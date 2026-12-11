@@ -476,6 +476,12 @@ export interface Bond {
   a2: number;
   /** 1, 1.5 (aromatic), 2, 3 or 4. */
   order: number;
+  /**
+   * A ChemDraw order this program has no bond for (2.5, 3.5, 4.5, 5, 5.5 or 6), read from a file:
+   * the bond is drawn as `order`, the nearest it has (fileOrderShown), and written back with the
+   * file's order while that is unchanged.
+   */
+  fileOrder?: string;
   display: BondDisplay;
   dpos: DoublePos;
   color?: string;
@@ -524,6 +530,14 @@ export interface Bond {
    * atoms, rather than one line to their middle.
    */
   spokes?: boolean;
+  /**
+   * A double bond to a group (a ring S=O's =O) that a chair or boat put axial or equatorial with no
+   * face given: its place there says nothing about the centre, so it is not read as a
+   * configuration (as a wavy bond would say, which a double bond can't be). It is never cleared
+   * (changing the bond's order or color keeps it): the centre's configuration is given by a wedge
+   * on one of its ring bonds.
+   */
+  faceGuessed?: boolean;
   /** Show this double bond's E/Z label when it has one. */
   showStereo?: boolean;
   /** Where the E/Z label sits, relative to the middle of the bond. */
@@ -1884,6 +1898,8 @@ type DocGuides = import('./editor/guides').CanvasGuides | null;
 const KEPT_ENTRY = 3;
 type KeptObject = { xml: string; refs: Record<string, string> };
 const copyKept = (k: KeptObject[]): KeptObject[] => k.map((x) => ({ xml: x.xml, refs: { ...x.refs } }));
+/** What tells a kept ChemDraw object from another, the same after Undo copies it back (CdxmlSource.kept). */
+export const keptKey = (k: KeptObject): string => `${k.xml}\u0000${JSON.stringify(Object.entries(k.refs).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))}`;
 const copyGuides = (g: DocGuides): DocGuides => g && { ...g, list: g.list.map((x) => ({ ...x })) };
 
 /**
@@ -1909,6 +1925,12 @@ export interface CdxmlSource {
   page?: string;
   /** The document style and background as read (JSON), to tell whether they have been changed since. */
   style?: string;
+  /**
+   * Which of Doc.kept the file itself holds, by keptKey (one entry for each copy): the others were
+   * added since (pasted), and a save in place writes those. (The objects, not a count: Undo puts
+   * back an earlier list, and a paste after it can bring the count back to where it was.)
+   */
+  kept?: string[];
 }
 
 /**
@@ -2738,6 +2760,8 @@ export class Doc {
     if (!b) return;
     this.touch('b', id);
     const next: Bond = { ...b, ...patch, id };
+    // (a ChemDraw order kept from the file goes once the bond is given another order)
+    if (next.order !== b.order && !('fileOrder' in patch)) delete next.fileOrder;
     if ((next.a1 !== b.a1 || next.a2 !== b.a2) && !('beginAttach' in patch) && !('endAttach' in patch)) {
       // the label characters a bond meets go with their atoms: swapped with the ends, dropped for a new atom
       const at = (a: number) => (a === b.a1 ? b.beginAttach : a === b.a2 ? b.endAttach : undefined);
@@ -3216,4 +3240,10 @@ function unchanged(tx: UndoEntry): boolean {
     if (!was || !now || JSON.stringify(was) !== JSON.stringify(now)) return false;
   }
   return true;
+}
+
+/** The order this program draws for a ChemDraw order it has no bond for (fileOrder): 2.5 as 2, 3.5 as 3, 4.5 to 6 as 4. Null for any other. */
+export function fileOrderShown(order: string): number | null {
+  const n = /^\s*\d+(\.\d+)?\s*$/.test(order) ? Number(order) : NaN;
+  return [2.5, 3.5, 4.5, 5, 5.5, 6].includes(n) ? Math.min(4, Math.floor(n)) : null;
 }

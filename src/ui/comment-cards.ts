@@ -135,6 +135,8 @@ export function mentionPicker(ta: HTMLTextAreaElement, people: readonly string[]
   const list = el('div', 'cmt-mentions');
   list.setAttribute('role', 'listbox');
   list.hidden = true;
+  // (a press on the list's padding or scroll bar, not on a name, keeps the typing where it is: the box isn't left, so the comment stays open)
+  list.addEventListener('mousedown', (e) => e.preventDefault());
   let items: string[] = [];
   let at = 0;
   let from = -1;

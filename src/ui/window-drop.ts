@@ -97,6 +97,55 @@ export function pasteTarget(o: { typing: boolean; inDialog: boolean; taken: bool
 export function modalWindowOpen(root: ParentNode = document): boolean {
   return [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].some((d) => !d.classList.contains('embedded') && isModal(d));
 }
+/** What the window says to files dropped (or dragged) over the page while a modal window is open. */
+export const DROP_BEHIND_WINDOW = 'Files aren’t opened while a dialog box is open: close it first, then drop the file again.';
+
+/**
+ * A file dragged over the page while a modal window is open, where no drop box in it took the
+ * drag (it would have cancelled the event first): the pointer shows that a drop does nothing,
+ * not "copy". True when so.
+ */
+export function refuseDropBehindWindow(e: DragEvent, root: ParentNode = document): boolean {
+  if (e.defaultPrevented || !modalWindowOpen(root)) return false;
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'none';
+  return true;
+}
+
+/** The open modal windows, the one on top last. */
+const modalWindows = (root: ParentNode): HTMLDialogElement[] =>
+  [...root.querySelectorAll<HTMLDialogElement>('dialog[open]')].filter((d) => !d.classList.contains('embedded') && isModal(d));
+
+/**
+ * A drag is over the page behind the modal windows, or over a window's backdrop or frame, not
+ * over what a window holds (where it may be on its way to a drop box): only then is it told that
+ * the page doesn't take files.
+ */
+export function dragBehindWindow(e: Event, root: ParentNode = document): boolean {
+  const t = e.target;
+  if (!(t instanceof Node)) return true;
+  return !modalWindows(root).some((d) => d !== t && d.contains(t));
+}
+
+const noteTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
+/**
+ * Say something in the modal window on top, where it can be seen (the window's own message line is
+ * under the window's backdrop): a line at the foot of the window, gone after a while.
+ */
+export function sayInTopWindow(text: string, root: ParentNode = document, ms = 5000): void {
+  const d = modalWindows(root).pop();
+  if (!d) return;
+  let note = [...d.children].find((c) => c.classList.contains('window-note'));
+  if (!note) {
+    note = document.createElement('div');
+    note.className = 'window-note';
+    note.setAttribute('role', 'status');
+    d.append(note);
+  }
+  note.textContent = text;
+  clearTimeout(noteTimers.get(note));
+  const n = note;
+  noteTimers.set(n, setTimeout(() => n.remove(), ms));
+}
 /** (a browser that doesn't know :modal: an open window is taken to be modal) */
 const isModal = (d: Element): boolean => { try { return d.matches(':modal'); } catch { return true; } };
 

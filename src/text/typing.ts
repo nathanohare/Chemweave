@@ -19,9 +19,9 @@ function tokenBefore(text: string, end: number): { from: number; word: string } 
   return { from, word: text.slice(from, end) };
 }
 
-/** The same, but no more than LOOK_BACK characters of it (a long token with no spaces is not read whole on every word end). */
-function shortTokenBefore(text: string, end: number): { from: number; word: string } {
-  const from = Math.max(tokenBefore(text, end).from, end - LOOK_BACK);
+/** The same, but no more than LOOK_BACK characters of it (a long token with no spaces is not read whole on every word end), and none before `floor`. */
+function shortTokenBefore(text: string, end: number, floor = 0): { from: number; word: string } {
+  const from = Math.max(tokenBefore(text, end).from, end - LOOK_BACK, floor);
   return { from, word: text.slice(from, end) };
 }
 
@@ -34,10 +34,7 @@ function autoLink(ed: TextEditing, end: number): void {
   const link = typedLink(word);
   if (!link || linkOfChar(ed.t.runs, from) !== undefined) return;
   const to = from + typedLinkLength(word);
-  const [a, f] = [ed.anchor, ed.focus];
-  ed.select(from, to);
-  ed.setLink(link);
-  ed.select(a, f);
+  ed.linkRange(from, to, link);
 }
 
 export interface TypingPrefs {
@@ -99,18 +96,24 @@ export function afterTyping(ed: TextEditing, typed: string, prefs: TypingPrefs =
     if (prefs.links && /\s/.test(typed)) autoLink(ed, end);
     return;
   }
+  // (where the new word starts after a replacement: the deleted text Track Changes keeps before it isn't part of it)
+  let floor = 0;
   if (prefs.replacements.length) {
     const r = replacementAt(ed.text, end, prefs.replacements);
     if (r) {
+      // (with Track Changes on, the replaced text can stay as deleted text before the new, so the
+      // word's end moves by how much the text grew, as in alkylWord)
+      const before = ed.text.length;
       ed.fix([{ start: r[0], end, text: r[1] }], 'replace');
-      end = r[0] + r[1].length;
+      end += ed.text.length - before;
+      floor = end - r[1].length;
     }
   }
   if (prefs.chemistry) formatWord(ed, end, prefs);
   nameFormatWord(ed, prefs, end);
   // (the dash alkylWord puts in or takes out moves the word's end)
-  end += alkylWord(ed, end);
-  rNumberWord(ed, end);
+  end += alkylWord(ed, end, floor);
+  rNumberWord(ed, end, floor);
 }
 
 /** Stereodescriptors in italics and compound numbers in bold, as the key at `end` ends a word (its own undo step, so Ctrl+Z straight after takes back just this). */
@@ -126,9 +129,9 @@ function nameFormatWord(ed: TextEditing, prefs: TypingPrefs, end: number): void 
  * or t of nBuLi, KOtBu or iPr2NEt in italics (or raised in italics), and a dash put in or taken
  * out (its own undo step). Gives how far that moved the word's end.
  */
-function alkylWord(ed: TextEditing, end: number): number {
+function alkylWord(ed: TextEditing, end: number, floor = 0): number {
   if (!alkylWants()) return 0;
-  const { from, word } = shortTokenBefore(ed.text, end);
+  const { from, word } = shortTokenBefore(ed.text, end, floor);
   const looks = ed.looksBetween(from, end);
   const edits = alkylEdits(word, (i) => !!looks[i]?.italic, undefined, (i) => looks[i]?.pos === 'sup').map((e) => ({ ...e, start: e.start + from, end: e.end + from }));
   const before = ed.text.length;
@@ -141,9 +144,9 @@ function alkylWord(ed: TextEditing, end: number): number {
  * The word ending at `end` with its R groups' numbers raised (R1 → R¹, CO2R1 → CO2R¹), when
  * Settings ▸ Drawing asks for that in ordinary text too (its own undo step).
  */
-function rNumberWord(ed: TextEditing, end: number): void {
+function rNumberWord(ed: TextEditing, end: number, floor = 0): void {
   if (!rNumberPrefs.superscriptR || !rNumberPrefs.plainText) return;
-  const { from, word } = shortTokenBefore(ed.text, end);
+  const { from, word } = shortTokenBefore(ed.text, end, floor);
   const looks = ed.looksBetween(from, end);
   const edits = rNumberDigits(word).filter((i) => (looks[i]?.pos ?? 'base') === 'base').map((i) => ({ start: from + i, end: from + i + 1, pos: 'sup' as const }));
   if (edits.length) ed.fix(edits, 'format');
@@ -191,8 +194,29 @@ function formatWord(ed: TextEditing, end: number, prefs: TypingPrefs): void {
   const looks = ed.looksBetween(from, end + 1);
   // (words the person chose to leave as written, in the dictionary or Leave as Written, stay as they are)
   const leave = new Set([...leftAsWritten, ...prefs.dictionary.map((w) => w.toLowerCase())]);
-  const edits = typingFormats(text.slice(from, end + 1), end - from, (i) => looks[i] ?? { pos: 'base', italic: false }, leave, prefs.autoChemRules);
-  if (edits.length) ed.fix(edits.map((e) => ({ ...e, start: e.start + from, end: e.end + from })), 'format');
+  // deleted text Track Changes keeps (such as the word a replacement took the place of) is read
+  // as not there, so mgso4 replaced by MgSO4 reads as MgSO4, not as one token mgso4MgSO4
+  const del = deletedBetween(ed, from, end + 1);
+  const keep: number[] = [];
+  for (let i = from; i < Math.min(end + 1, text.length); i++) if (!del.has(i)) keep.push(i);
+  const read = keep.map((i) => text[i]).join('');
+  const readEnd = keep.filter((i) => i < end).length;
+  const at = (i: number): number => keep[i] ?? end;
+  const edits = typingFormats(read, readEnd, (i) => looks[at(i) - from] ?? { pos: 'base', italic: false }, leave, prefs.autoChemRules);
+  if (edits.length) ed.fix(edits.map((e) => ({ ...e, start: at(e.start), end: e.end > e.start ? at(e.end - 1) + 1 : at(e.start) })), 'format');
+}
+
+/** The positions from..to-1 of `ed`'s text that are deleted text kept by Track Changes. */
+function deletedBetween(ed: TextEditing, from: number, to: number): Set<number> {
+  const out = new Set<number>();
+  let at = 0;
+  for (const r of ed.t.runs) {
+    const n = r.text.length;
+    if (r.rev?.startsWith('del') && at + n > from && at < to) for (let i = Math.max(at, from); i < Math.min(at + n, to); i++) out.add(i);
+    at += n;
+    if (at >= to) break;
+  }
+  return out;
 }
 
 /**
@@ -210,19 +234,22 @@ export function finishWord(ed: TextEditing, prefs: TypingPrefs = typingPrefs): v
     if (prefs.links) autoLink(ed, end);
     return;
   }
+  let floor = 0;
   if (prefs.replacements.length) {
     const r = replacementAt(text, end, prefs.replacements);
     if (r) {
+      const before = ed.text.length;
       ed.fix([{ start: r[0], end, text: r[1] }], 'replace');
-      end = r[0] + r[1].length;
+      end += ed.text.length - before;
+      floor = end - r[1].length;
     }
   }
   if (prefs.chemistry) formatWord(ed, end, prefs);
   // (a closing bracket ends the word as the key that ended it would: "(4)")
   const text2 = ed.text;
   nameFormatWord(ed, prefs, text2[end - 1] === ')' ? end - 1 : end);
-  end += alkylWord(ed, end);
-  rNumberWord(ed, end);
+  end += alkylWord(ed, end, floor);
+  rNumberWord(ed, end, floor);
 }
 
 const listeners = new Set<() => void>();

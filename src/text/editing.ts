@@ -594,6 +594,12 @@ export class TextEditing {
     this.commit('link', t, this.collapsed ? got.end : start, got.end);
   }
 
+  /** Link start..end to `link`, leaving the selection as it is (a link made as it is typed, so Undo puts the caret back where it was, not around the address). */
+  linkRange(start: number, end: number, link: string): void {
+    const got = setLinkRuns(this.t.runs, start, end, link);
+    this.commit('link', { ...this.t, runs: got.runs }, this.anchor, this.focus);
+  }
+
   /** Remove Link: on the selection, or on the whole link the caret is in. */
   removeLink(): void {
     let start = this.start, end = this.end;

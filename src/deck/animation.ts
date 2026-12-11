@@ -95,8 +95,8 @@ export const EFFECTS: { id: Effect; name: string; sides: boolean; emph?: boolean
 /** The keyframe moves, as the ribbon offers them. */
 export const MOVES: { id: CameraMove; name: string; tip: string }[] = [
   { id: 'pan', name: 'Pan', tip: 'the view glides straight to the next keyframe, zooming as it goes' },
-  { id: 'fly', name: 'Fly-over', tip: 'the view pulls back on the way, so the audience sees where it is going: for long jumps and detours' },
-  { id: 'fade', name: 'Fade', tip: 'the next keyframe fades in over this one: for jumping somewhere unrelated' },
+  { id: 'fly', name: 'Fly-over', tip: 'the view pulls back on the way, so the audience sees where it is going; for long jumps and detours' },
+  { id: 'fade', name: 'Fade', tip: 'the next keyframe fades in over this one; for jumping somewhere unrelated' },
   { id: 'cut', name: 'Cut', tip: 'straight to the next keyframe' },
 ];
 
@@ -216,7 +216,7 @@ export const PATHS: { id: PathKind; name: string; tip: string }[] = [
   { id: 'square', name: 'Square', tip: 'around a square, back to where it started' },
   { id: 'loop', name: 'Loop', tip: 'to the right with a loop in the center' },
   { id: 'wave', name: 'Wave', tip: 'to the right in a wave' },
-  { id: 'custom', name: 'Custom Path', tip: 'along a path you click out on the slide (double-click to finish)' },
+  { id: 'custom', name: 'Custom Path', tip: 'along a custom path drawn on the slide' },
 ];
 
 const f4 = (v: number) => String(+v.toFixed(5));

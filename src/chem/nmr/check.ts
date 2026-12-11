@@ -85,10 +85,9 @@ export interface CheckResult {
 // ---------------------------------------------------------------------------------------------
 // Reading peak lists
 
-// (a minus sign written as a hyphen or as the true minus, U+2212, which the app itself writes)
-const NUM = String.raw`[-−]?\d+(?:\.\d+)?`;
+const NUM = String.raw`-?\d+(?:\.\d+)?`;
 const num = (s: string): number => Number(s.replace('−', '-'));
-const DASH = String.raw`\s*[-–—−]\s*`;
+const DASH = String.raw`\s*[-‒–—−]\s*`;
 // A shift starts outside a label or other number.
 const NON_SHIFT_PREFIX = /[\p{L}\p{N}_]/u;
 // A peak's brackets, with one level of brackets inside them (a coupling written J(C,F) = 245 Hz or
@@ -127,9 +126,15 @@ export const plainDigits = (t: string): string => t
 
 /** Splits pasted text into 1H and 13C lists (an SI paragraph often holds both). */
 export function parsePeakLists(text: string): MeasuredList[] {
-  // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen)
+  // (a non-breaking hyphen, as in "DMSO‑d₆", or a Unicode hyphen is a hyphen; the minus sign
+  // U+2212 that journals and Copy as SI Text print, as in "−5.3", and its full-width and small
+  // forms are a minus, not a positive shift. An en dash or figure dash is a range's dash, "7.40–7.28",
+  // so it is a minus only where a shift starts: at the start, or after a comma, a semicolon, a colon,
+  // = or δ (δH, δC), with any spaces or a line break between, as in "18.3, –5.3" or "δC: –5.3", which
+  // word processors type for a minus. A line that starts with one after a number is a range, "7.40\n–7.28")
   // (and a non-breaking, thin or narrow no-break space is a space: "Elemental\u00a0analysis" still ends the list)
-  const t = plainDigits(text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011]/g, '-'));
+  const t = plainDigits(text.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/[\u2010\u2011\u2212\uFF0D\uFE63]/g, '-')
+    .replace(/(^|[,;:=]|δ[HC]?)(\s*)[\u2012\u2013](?=\d)/g, '$1$2-'));
   const marks: { at: number; nuc: CheckNucleus; head: boolean }[] = [];
   // (a δH or δC glued to its first shift or label, "δH7.26", "δC1 (14.1)", "δH−0.05", is a mark too,
   // though not a solvent, "δ H2O 4.79", nor a δC or δH inside a peak's brackets, "7.26 (s, 1H, δC128.4)")

@@ -926,17 +926,40 @@ export function genericAtoms(molblock: string): string[] {
   // (the atom lines the file has, however many atoms its counts line claims)
   const atomLines = v2000Lines(lines)?.atoms;
   if (!atomLines) return [];
+  // (properties only: from after the counts line to M  END, never the three header lines, whose
+  // title may read "A  1" or "M  RGP")
+  let end = lines.findIndex((l, k) => k >= 4 && l.startsWith('M  END'));
+  if (end < 0) end = lines.length;
+  const body = lines.slice(4, end);
   const rgp = new Map<number, number>();
-  for (const l of lines) {
+  // (an atom's alias, the line after "A  n": a "*" written for an element list is named by it, [Cl, Br];
+  // that line is the alias's text, never read as a property itself, even one that reads "M  RGP" or "A  2")
+  const alias = new Map<number, string>();
+  for (let k = 0; k < body.length; k++) {
+    const l = body[k];
+    const m = /^A\s+(\d+)\s*$/.exec(l);
+    if (m) { if (body[k + 1] !== undefined) alias.set(Number(m[1]), body[k + 1].trim()); k++; continue; }
     if (!l.startsWith('M  RGP')) continue;
     const f = l.slice(6).trim().split(/\s+/).map(Number);
-    for (let k = 1; k + 1 < f.length; k += 2) rgp.set(f[k], f[k + 1]);
+    for (let j = 1; j + 1 < f.length; j += 2) rgp.set(f[j], f[j + 1]);
   }
   const out = new Set<string>();
+  // (a list named once however it is spaced or ordered, [Cl,Br] and [Br, Cl], as genericNamesOf names it)
+  const listSeen = new Set<string>();
+  const named = (a: string): string | null => {
+    const m = /^\[(.*)\]$/.exec(a.trim());
+    const els = m ? m[1].split(',').map((x) => x.trim()) : null;
+    if (els && !els.every((x) => elementNumber(x) !== undefined)) return a;
+    if (!els) return a;
+    const k = [...els].sort().join(',');
+    if (listSeen.has(k)) return null;
+    listSeen.add(k);
+    return `[${els.join(', ')}]`;
+  };
   atomLines.forEach((l, i) => {
     const sym = l.slice(31, 34).trim();
     if (sym === 'R#') out.add(rgp.has(i + 1) ? `R${rgp.get(i + 1)}` : 'R');
-    else if (sym === 'R' || sym === '*') out.add('R');
+    else if (sym === 'R' || sym === '*') { const n = named(alias.get(i + 1) || 'R'); if (n) out.add(n); }
     else if (['A', 'Q', 'X', 'M', 'L', 'AH', 'QH', 'XH', 'MH'].includes(sym)) out.add(sym);
   });
   return [...out].sort();
