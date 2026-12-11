@@ -46,6 +46,7 @@ import { getPalettes, onPalettes, setPalettes, useDrawingColours, usePaletteMenu
 import { Doc, Atom, Bond, type BondDisplay, type Arrow, PARTIAL, Caption, Shape, type TextRun, type Placeholder, outsideValence, radicalElectrons, Contents, PICTURE_STYLES, type PictureLook, type HighlightStyle, type ShapeMath, PAPER, keepOnPage, enhancedGroupsFor, isDataFrame, type PageSetup, type PageWalls } from './model';
 import { Renderer, measureText, forgetTextWidths, WARN_LOOKS, type WarnLook } from './render/renderer';
 import { Editor, TOOLS, ringsWereFilled, setMarkTint, type HighlightToggle, type Selection } from './editor/editor';
+import { withCompoundParts } from './editor/compound-parts';
 import { LENGTH_UNITS, setAidTint } from './editor/cursor-aids';
 import { BUILT_IN_LOOKS, type HighlightLookPreset } from './ui/highlight-looks';
 import { selectionBox, atomsBox, POINTS, type Align, units, moveUnit, joinLoose } from './editor/arrange';
@@ -1481,7 +1482,9 @@ async function cut(): Promise<void> {
   if (!editor.hasSelection()) { flash(WHY.cut); return; }
   // what is copied is what is deleted, even when the selection, slide or tab changes while the copy
   // is made (review F304)
-  const s = editor.sel;
+  // (with every part of a compound object in it, a diagram's structures and their linked text
+  // too: what Delete takes, so nothing is deleted that wasn't copied; coordinators #796, from #350)
+  const s = withCompoundParts(doc, editor.sel);
   const took = { atoms: new Set(s.atoms), bonds: new Set(s.bonds), captions: new Set(s.captions), arrows: new Set(s.arrows), shapes: new Set(s.shapes) };
   // (a stand-in for a picture from a ChemDraw file goes on no clipboard, so it isn't deleted either)
   const left = notCopied(doc, took);
@@ -1502,7 +1505,7 @@ async function cut(): Promise<void> {
   if (here.left()) return;
   const keep = <T>(ids: Set<number>, m: Map<number, T>) => new Set([...ids].filter((id) => m.has(id)));
   editor.sel = { atoms: keep(took.atoms, doc.atoms), bonds: keep(took.bonds, doc.bonds), captions: keep(took.captions, doc.captions), arrows: keep(took.arrows, doc.arrows), shapes: keep(took.shapes, doc.shapes) };
-  editor.deleteSelection();
+  editor.deleteSelection(true);
   flash(msg.replace(/^Copied/, 'Cut') + kept);
 }
 

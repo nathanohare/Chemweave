@@ -1200,9 +1200,19 @@ export function putEnergy(doc: Doc, m: Measure, d: EnergyData, at: Vec, id?: num
     // settings' for a diagram that kept none), each matched to one structure only, the first in the
     // frame (the one drawn with the diagram; a copy put on by hand was added later), so a copy of a
     // species put on the diagram by hand stays (coordinators #796, from #339).
-    for (const q of (old.energy?.paths ?? d.paths).flatMap((p) => p.points)) {
-      if (!q.drawn?.atoms.length) continue;
-      const pieces = drawnPieces(q.drawn).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
+    // Only the species drawEnergy drew: one with an energy, and once for a species pathways share
+    // (the same column, energy and name), so a second pathway's point doesn't take the copy.
+    const drewOnce = new Set<string>();
+    const before = old.energy ?? d;
+    const drew = before.paths.flatMap((p) => p.points.flatMap((q, k) => {
+      const one = `${k}|${q.g}|${q.label}`;
+      const drawn = !!q.drawn?.atoms.length;
+      if (q.g === null || !isFinite(q.g) || (!drawn && (!before.structures || !q.geom?.length)) || drewOnce.has(one)) return [];
+      drewOnce.add(one);
+      return drawn ? [q] : [];
+    }));
+    for (const q of drew) {
+      const pieces = drawnPieces(q.drawn!).map((ps) => ({ sig: drawnSig(ps), corner: cornerOf(ps) }));
       const [lead, ...rest] = pieces;
       for (const f0 of frags) {
         if (drawnFor.has(f0.first) || f0.sig !== lead.sig) continue;

@@ -7,7 +7,7 @@ import { DEFAULT_CURSOR_AIDS, drawCursorAids, hintLines, modifierHints, readoutT
 import { Sketcher } from './sketch';
 import { installPenAndTouch } from './touch';
 import { labelAtoms, labelLookOf, setLabelFont, setLabelSize, toggleLabelBold } from './label-font';
-import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isDataFrame, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
+import { Doc, sameData, Atom, Bond, BondDisplay, PARTIAL, ELEMENT_WITH_H, Arrow, Shape, Caption, flipsFreely, isMetalAtom, isWedge, applyBase, captionBase, stripBase, type Contents, type StepRoles, type ArrowKind, type Justify, type TextRun, type HighlightStyle, type Entity } from '../model';
 import { doubleBondGap, scaleOwnWidths } from '../style';
 import { CaptionEditor } from '../ui/caption-editor';
 import { dragPress } from '../ui/drag-press';
@@ -91,6 +91,8 @@ import {
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
+import { withCompoundParts } from './compound-parts';
+export { withCompoundParts };
 import { atomsBox, Align, Measure, POINTS, Snapshot, type TurnText, units, joinGroups, focusOf as focusOfUnit, clearOffset, spotBeside, alignOffsets, distributeOffsets, moveUnit, selectionBox, snapshot, transform, withFrameContents, rotation, mirrorX, mirrorY } from './arrange';
 import { elementNumber, GROUP_LIKE, hasImplicitH, implicitHydrogens, SYMBOLS } from '../chem/elements';
 import { anyMarks, isMarkToggle, readMark, styleOfMark, toggleMarks, toggledMark, writeMark, type Mark, type MarkToggle } from '../chem/label-marks';
@@ -6031,7 +6033,12 @@ export class Editor {
     }
   }
 
-  deleteSelection(): void {
+  /**
+   * Delete the selection, with every part of the compound objects in it (withCompoundParts).
+   * `asIs`: the selection already holds those parts, less any left in place on purpose (Cut keeps
+   * what it couldn't copy), so it is deleted just as it is.
+   */
+  deleteSelection(asIs = false): void {
     // a curved arrow's join that was pressed: Delete takes out just that join
     const a = this.activePoint();
     const s0 = this.sel, alone = s0.arrows.size === 1 && !s0.atoms.size && !s0.bonds.size && !s0.captions.size && !s0.shapes.size;
@@ -6039,7 +6046,7 @@ export class Editor {
     // whole species of a Smart Scheme picked on the page: they go as × in its list takes them
     if (this.deleteSmartSpecies()) return;
     const doc = this.doc;
-    const picked = this.sel, s = withCompoundParts(doc, picked);
+    const picked = this.sel, s = asIs ? picked : withCompoundParts(doc, picked);
     // a bond taken out of the selection by Shift+click stays, with its atoms, though they are
     // still selected through their other bonds (those go), unless an atom was picked on its own
     const kept = new Set<number>();
@@ -6927,7 +6934,7 @@ export class Editor {
     const r = this.doc.arrows.get(arrowId);
     // (an energy diagram's axis is an arrow, not a reaction step; nor is an MO diagram's or a torsion chart's)
     if (!r || !isStepArrow(this.doc, r)) return null;
-    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength);
+    const roles = rolesOf(r, this.schemeItems(), this.doc.style.bondLength, this.doc);
     // (only a row's first arrow, with nothing before it, can go on from the row above: the rest
     // need no other step, so one selected arrow doesn't work out every step in the drawing)
     if (roles.manual || roles.reactants.length || !roles.products.length) return roles;
@@ -10898,34 +10905,6 @@ export function freeCharge(doc: Doc, id: number, box: Rect): number {
   const s = doc.addShape({ kind: 'symbol', symbol: a.charge > 0 ? 'Plus' : 'Minus', x1: c.x - size / 2, y1: c.y - size / 2, x2: c.x + size / 2, y2: c.y + size / 2, ...(a.color ? { color: a.color } : {}), ...(pin ? { pin } : {}) });
   doc.updateAtom(id, { hideCharge: true });
   return s.id;
-}
-
-/**
- * The selection with every part of the compound objects in it: an energy diagram, TLC plate,
- * Newman projection, torsion chart, diagram or Smart Scheme is picked by its frame, and goes as a
- * whole (its parts left behind were loose pieces of a drawing no longer there; coordinators #796,
- * from #350). A plain frame drawn round things with Frame goes alone, as before.
- */
-export function withCompoundParts(doc: Doc, sel: Selection): Selection {
-  const isCompound = (sh: Shape | undefined): sh is Shape => !!sh?.frame && isDataFrame(sh);
-  const compound = [...sel.shapes].map((id) => doc.shapes.get(id)).filter(isCompound);
-  if (!compound.length) return sel;
-  const all: Selection = { atoms: new Set(sel.atoms), bonds: new Set(sel.bonds), captions: new Set(sel.captions), arrows: new Set(sel.arrows), shapes: new Set(sel.shapes) };
-  const todo = [...compound];
-  while (todo.length) {
-    const f = todo.pop()!;
-    const mem = frameMembers(doc, f.frame!);
-    // (a diagram's structures are found by where they sit in its items, as after opening a file)
-    for (const a of diagramContents(doc, f)) for (const x of doc.fragmentOf(a)) { mem.atoms.add(x); for (const b of doc.adj.get(x) ?? []) mem.bonds.add(b); }
-    for (const k of ['atoms', 'bonds', 'captions', 'arrows', 'shapes'] as const) for (const id of mem[k]) {
-      if (all[k].has(id)) continue;
-      all[k].add(id);
-      // (a compound object inside another goes whole too)
-      const sh = k === 'shapes' ? doc.shapes.get(id) : undefined;
-      if (isCompound(sh)) todo.push(sh);
-    }
-  }
-  return all;
 }
 
 /**

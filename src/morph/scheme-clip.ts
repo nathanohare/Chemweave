@@ -9,7 +9,8 @@
 // gained one π bond, and only the new line is marked as forming. A whole bond is marked only when
 // the bond itself (its σ bond) goes or comes.
 
-import { Doc } from '../model';
+import { Doc, type Shape } from '../model';
+import { orbitalParts } from '../chem/orbitals';
 import type { Rect } from '../geom';
 import type { Renderer } from '../render/renderer';
 import { gifRate, timeline, type Plan, type Step, type Timing } from './clip';
@@ -135,13 +136,20 @@ export function schemeCopy(doc: Doc, plan: Plan): Doc {
       const chem = (s.kind === 'bracket' || !!s.orb || !!s.orbital) && (s.pin ? pinned(s.pin) : inside((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2));
       if (fill || line || sign || chem) take.add(s.id);
     }
-    for (const id of [...take]) {
-      const s = doc.shapes.get(id)!;
-      if (!(s.kind === 'bracket' && s.bracketPair !== undefined) && !((s.orb || s.orbital) && s.grp !== undefined)) continue;
-      for (const t of doc.shapes.values()) {
-        if (t.hidden || take.has(t.id)) continue;
-        if (s.kind === 'bracket' && s.bracketPair !== undefined && t.kind === 'bracket' && t.bracketPair === s.bracketPair) take.add(t.id);
-        else if ((s.orb || s.orbital) && s.grp !== undefined && t.grp === s.grp && (t.orb || t.orbital)) take.add(t.id);
+    // (worked through until nothing more comes, as a ChemDraw orbital's lobes each meet the next)
+    const todo = [...take];
+    const add = (t: Shape) => { if (!t.hidden && !take.has(t.id)) { take.add(t.id); todo.push(t.id); } };
+    while (todo.length) {
+      const s = doc.shapes.get(todo.pop()!)!;
+      if (s.kind === 'bracket' && s.bracketPair !== undefined) {
+        for (const t of doc.shapes.values()) if (t.kind === 'bracket' && t.bracketPair === s.bracketPair) add(t);
+      } else if (s.orb) {
+        // (only this orbital's parts: a group can hold several orbitals, one far from the scheme)
+        for (const t of orbitalParts(doc, s.id)) add(t);
+      } else if (s.orbital && s.grp !== undefined) {
+        // (a ChemDraw orbital's other parts: those in its group stuck to the same atom, or, not
+        // stuck, touching it, as an orbital's lobes meet at their atom)
+        for (const t of doc.shapes.values()) if (t.grp === s.grp && t.orbital && !t.orb && sameOrbital(s, t)) add(t);
       }
     }
     for (const s of doc.shapes.values()) if (take.has(s.id)) out.addShape(structuredClone(s));
@@ -222,4 +230,12 @@ export class SchemeClip {
   size(scale: number): { w: number; h: number } {
     return { w: Math.ceil((this.box.x2 - this.box.x1) * scale), h: Math.ceil((this.box.y2 - this.box.y1) * scale) };
   }
+}
+
+/** Two parts of a ChemDraw orbital in one group: stuck to the same atom, or, neither stuck, touching (within a point). */
+function sameOrbital(s: Shape, t: Shape): boolean {
+  if (s.pin?.on === 'atom' || t.pin?.on === 'atom') return s.pin?.on === 'atom' && t.pin?.on === 'atom' && s.pin.ref[0] === t.pin.ref[0];
+  const box = (x: Shape) => ({ x1: Math.min(x.x1, x.x2) - 1, y1: Math.min(x.y1, x.y2) - 1, x2: Math.max(x.x1, x.x2) + 1, y2: Math.max(x.y1, x.y2) + 1 });
+  const a = box(s), b = box(t);
+  return a.x1 <= b.x2 && b.x1 <= a.x2 && a.y1 <= b.y2 && b.y1 <= a.y2;
 }

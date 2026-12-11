@@ -126,7 +126,7 @@ export function readScheme(doc: Doc, m: Measure, scope: Scope): SchemeShape {
     // (with text written over or under a straight arrow since, which goes with its step: coordinators
     // #796, from #424; a cycle's curved arrows keep their stored text, as Clean Up Cycle places it)
     const reread = !r.sweep && !r.bez?.length && !smartArrows.has(r.id);
-    const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond), species) : kept) : interpretArrow(r, items, bond);
+    const roles = kept ? (reread && !kept.manual ? withLater(kept, rolesOf(r, items, bond, doc), species) : kept) : interpretArrow(r, items, bond);
     if (isStep(roles)) steps.push({ arrow: r, roles });
   }
 
@@ -890,7 +890,8 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       ? {
         headStyle: backwards ? first.tailStyle : first.headStyle, tailStyle: backwards ? first.headStyle : first.tailStyle, headType: first.headType, line: first.line, headLength: first.headLength, headWidth: first.headWidth,
         ...(first.lineWidth ? { lineWidth: first.lineWidth } : {}), ...(first.color ? { color: first.color } : {}),
-        ...(first.equilibrium ? { equilibrium: true } : {}), ...(first.shaftSpacing ? { shaftSpacing: first.shaftSpacing } : {}),
+        // (with a kind chosen by hand, as a double shaft set to Reaction, so it stays a reaction step)
+        ...(first.equilibrium ? { equilibrium: true } : {}), ...(first.shaftSpacing ? { shaftSpacing: first.shaftSpacing, ...(first.kind ? { kind: first.kind } : {}) } : {}),
       }
       : { headLength: lw * 10, headWidth: lw * 2.5 };
     for (const [id, a] of plan.arrows) {
@@ -910,8 +911,10 @@ export function applyArrange(doc: Doc, m: Measure, plan: ArrangePlan, label = 'A
       const owner = a.reagentOf?.arrow ?? (a.reagentOf?.added !== undefined ? ids[a.reagentOf.added] : undefined);
       const r = doc.addArrow({
         ...DEFAULT_ARROW, ...look, ...small, ...(a.small ? { headStyle: (a.noHead ? 'none' : 'full') as Arrow['headStyle'], tailStyle: 'none' as const, line: 'solid' as const } : {}),
-        // (a curved or small arrow is never an equilibrium's two shafts)
-        ...(a.small || a.sweep ? { equilibrium: false, shaftSpacing: undefined } : {}),
+        // (a curved or small arrow is never an equilibrium's two shafts, nor half-headed: one full
+        // head, as an arrow turned curved gets)
+        ...(a.small || a.sweep ? { equilibrium: false, shaftSpacing: undefined, kind: undefined } : {}),
+        ...(a.sweep && !a.small ? { headStyle: 'full' as const, tailStyle: 'none' as const } : {}),
         tail: a.tail, head: a.head, sweep: a.sweep, ...(a.step ? { step: a.step } : {}), ...(owner !== undefined ? { reagentFor: owner } : {}),
       });
       ids.push(r.id);

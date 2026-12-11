@@ -7,11 +7,15 @@
 import { describe, expect, it } from 'vitest';
 import { Doc, type Arrow, type Contents, type Shape } from '../src/model';
 import { applyArrange, planArrange, readScheme, type Scope } from '../src/chem/scheme-arrange';
-import { interpretArrow, itemFinder, plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
+import { interpretArrow, isStepArrow, itemFinder, plainMeasure, rolesOf, schemeItems } from '../src/chem/reaction';
 import { ENERGY_DEFAULTS, putEnergy, type EnergyData } from '../src/design/energy';
 import { elementSymbol } from '../src/chem/newman';
 import { orbitalParts, putOrbital, redrawOrbital } from '../src/chem/orbitals';
-import { Editor } from '../src/editor/editor';
+import { Editor, withCompoundParts } from '../src/editor/editor';
+import { POINTS } from '../src/editor/arrange';
+import { newDiagram, putDiagram, refitDiagramStructures, refitDiagrams } from '../src/design/diagrams';
+import { copiedIds, extractDrawing } from '../src/io/extract-drawing';
+import { insertDrawing, notCopied } from '../src/io/clipboard';
 import { Renderer, withMeasure } from '../src/render/renderer';
 import { planOf } from '../src/morph/clip';
 import { schemeCopy } from '../src/morph/scheme-clip';
@@ -256,5 +260,156 @@ describe('Arrange Scheme (#796, from #424)', () => {
     const lo = Math.min(r.tail.y, r.head.y), hi = Math.max(r.tail.y, r.head.y);
     expect(c.y).toBeGreaterThan(lo - 10);
     expect(c.y).toBeLessThan(hi + 10);
+  });
+});
+
+describe('outside review of #796', () => {
+  /** A diagram holding a two-atom structure in its second item, with an ID label linked to it, the frame not listing it (as after opening a file). */
+  function heldInDiagram() {
+    const doc = new Doc();
+    const frame = doc.edit('d', () => putDiagram(doc, POINTS, newDiagram('arch', 'A\nB\nC'), { x: 50, y: 40 }));
+    doc.beforeCommit = (b) => { refitDiagrams(doc, b, POINTS); refitDiagramStructures(doc, b, POINTS); };
+    const item = [...doc.shapes.values()].find((x) => x.name === 'Item 2')!;
+    const p = { x: (item.x1 + item.x2) / 2, y: (item.y1 + item.y2) / 2 };
+    const first = doc.edit('Draw', () => { const a = doc.addAtom(p.x - 20, p.y, 6).id; doc.addBond(a, doc.addAtom(p.x + 20, p.y, 6).id, 1); return a; });
+    doc.beforeCommit = undefined;
+    const label = doc.edit('label', () => doc.addCaption({ x: p.x, y: p.y + 30, runs: [{ text: '1' }], attach: { atoms: [first], side: 'below', gap: 4, shift: 0, role: 'label' } } as never).id);
+    doc.edit('unlist', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [] } }); });
+    return { doc, frame, first, label };
+  }
+
+  it('Cut and Copy of a diagram take the structures it holds and their linked captions, as Delete does', () => {
+    const { doc, frame, first, label } = heldInDiagram();
+    const ids = copiedIds(doc, only(frame));
+    for (const a of doc.fragmentOf(first)) expect(ids.atoms.has(a)).toBe(true);
+    expect(ids.captions.has(label)).toBe(true);
+    const copy = extractDrawing(doc, only(frame));
+    expect(copy.atoms.size).toBe(2);
+    expect(copy.captions.has(label)).toBe(true);
+    // and Delete takes no more than that
+    const gone = withCompoundParts(doc, only(frame));
+    for (const a of gone.atoms) expect(ids.atoms.has(a)).toBe(true);
+    for (const c of gone.captions) expect(ids.captions.has(c)).toBe(true);
+  });
+
+  it('Cut leaves a ChemDraw picture inside an energy diagram in place, as it can\'t be copied', () => {
+    const doc = new Doc();
+    const { pic, id } = doc.edit('b', () => {
+      const pic = doc.addShape({ kind: 'rect', x1: 5, y1: 5, x2: 20, y2: 20, picture: true } as never).id;
+      const id = doc.addShape({ kind: 'rect', x1: 0, y1: 0, x2: 50, y2: 50, frame: { atoms: [], captions: [], arrows: [], shapes: [pic], padX: 4, padY: 4, fit: true }, energy: energy([]) } as never).id;
+      return { pic, id };
+    });
+    const took = withCompoundParts(doc, only(id));
+    expect(notCopied(doc, took)).toEqual([pic]);
+    took.shapes.delete(pic);
+    const ed = editorOn(doc);
+    ed.sel = took;
+    ed.deleteSelection(true);
+    expect(doc.shapes.has(id)).toBe(false);
+    expect(doc.shapes.has(pic)).toBe(true);
+  });
+
+  it('an energy diagram redraw keeps a hand-placed copy when two pathways share the species, or a point has no energy', () => {
+    const doc = new Doc();
+    const m = plainMeasure(doc);
+    // the starting material shared by two pathways (same column, energy and name), and a drawn point with no energy
+    const d = energy([
+      { name: 'a', color: '#000000', points: [{ label: 'SM', g: 0, drawn: bromomethane() }, { label: 'TS', g: 20 }, { label: 'P', g: -5, drawn: bromomethane() }] },
+      { name: 'b', color: '#cc0000', points: [{ label: 'SM', g: 0, drawn: bromomethane() }, { label: 'TS', g: null, drawn: bromomethane() }, { label: 'P2', g: -8 }] },
+    ]);
+    const frame = doc.edit('e', () => putEnergy(doc, m, d, { x: 100, y: 100 }));
+    // SM and P drawn once each
+    expect(doc.atoms.size).toBe(4);
+    const copy = doc.edit('copy', () => { const c = doc.addAtom(400, 400, 6), br = doc.addAtom(426, 400, 35); doc.addBond(c.id, br.id, 1); return [c.id, br.id]; });
+    doc.edit('in', () => { const f = doc.shapes.get(frame)!.frame!; doc.updateShape(frame, { frame: { ...f, atoms: [...f.atoms, copy[0]] } }); });
+    for (let i = 0; i < 2; i++) {
+      doc.edit('re', () => putEnergy(doc, m, doc.shapes.get(frame)!.energy!, { x: 100, y: 100 }, frame));
+      expect(copy.every((id) => doc.atoms.has(id)), `redraw ${i + 1}`).toBe(true);
+      expect(doc.atoms.size, `redraw ${i + 1}`).toBe(6);
+    }
+  });
+
+  it("a stored step doesn't take the next step's starting material as its product (A → B + C → D)", () => {
+    const doc = new Doc();
+    const L = doc.style.bondLength;
+    const chain = (x: number) => doc.edit('c', () => { const a = doc.addAtom(x, 0, 6), b = doc.addAtom(x + 0.87 * L, -L / 2, 6); doc.addBond(a.id, b.id); return a.id; });
+    const arrowAt = (x1: number, x2: number) => doc.edit('a', () => doc.addArrow({ tail: { x: x1, y: 0 }, head: { x: x2, y: 0 }, sweep: 0, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, headLength: 6, headWidth: 1.5 }).id);
+    chain(0);
+    const one = arrowAt(2 * L, 5 * L);
+    const b = chain(6 * L);
+    doc.edit('plus', () => { doc.addCaption({ x: 7.6 * L, y: 3, runs: [{ text: '+' }], justify: 'left' }); });
+    const c = chain(9 * L);
+    const two = arrowAt(11 * L, 14 * L);
+    chain(15 * L);
+    const m = plainMeasure(doc);
+    const items = schemeItems(doc, m);
+    const find = itemFinder(items);
+    const ref = (atom: number) => items.find((it) => it.atoms.includes(atom))!.ref;
+    // step 1 stored as A → B (from a file), step 2 as B + C → D
+    const st1 = interpretArrow(doc.arrows.get(one)!, items, L);
+    doc.edit('store', () => {
+      doc.updateArrow(one, { step: { ...st1, products: [ref(b)], plusses: [] } });
+      doc.updateArrow(two, { step: interpretArrow(doc.arrows.get(two)!, items, L) });
+    });
+    expect(doc.arrows.get(two)!.step!.reactants.map((r) => find(r)?.atoms[0])).toContain(c);
+    const roles = rolesOf(doc.arrows.get(one)!, items, L, doc);
+    expect(roles.products).toEqual([ref(b)]);
+  });
+
+  it('a pasted pair of grouped orbitals, copied picking the second first, still changes one at a time', () => {
+    const doc = new Doc();
+    const [a, b] = doc.edit('draw', () => [putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 0, y: 0 }), putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 60, y: 0 })]);
+    doc.edit('Group', () => { for (const id of [...a, ...b]) doc.updateShape(id, { grp: 99 }); });
+    // (picked in the order a click on the second lobe of the second orbital gives)
+    const sel = { atoms: new Set<number>(), bonds: new Set<number>(), captions: new Set<number>(), arrows: new Set<number>(), shapes: new Set([b[1], b[0], a[1], a[0]]) };
+    const to = new Doc();
+    const got = insertDrawing(to, extractDrawing(doc, sel), { x: 200, y: 200 });
+    const pasted = [...got.shapes];
+    expect(pasted.length).toBe(4);
+    for (const id of pasted) expect(orbitalParts(to, id).length).toBe(2);
+  });
+
+  it('Whole Scheme takes only the orbital on the scheme, not another grouped with it far away', arial(() => {
+    const doc = new Doc();
+    const B = doc.style.bondLength, lw = doc.style.lineWidth;
+    const near = doc.edit('build', () => {
+      const c = doc.addAtom(0, 0, 6).id, i = doc.addAtom(B, 0, 53).id;
+      doc.addBond(c, i);
+      doc.addArrow({ tail: { x: 2.5 * B, y: 0 }, head: { x: 5 * B, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: lw * 10, headWidth: lw * 2.5 });
+      const o = doc.addAtom(7 * B, 0, 8).id, c2 = doc.addAtom(8 * B, 0, 6).id;
+      doc.addBond(o, c2);
+      const near = putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 0, y: 0 }, c);
+      const far = putOrbital(doc, { kind: 'p', look: 'shaded', angle: 0, size: 14.4 }, { x: 40 * B, y: 40 * B });
+      for (const id of [...near, ...far]) doc.updateShape(id, { grp: 99 });
+      return near;
+    });
+    const copy = schemeCopy(doc, planOf(doc));
+    expect([...copy.shapes.values()].filter((x) => x.orb).length).toBe(near.length);
+  }));
+
+  const arrangeFrom = (first: Partial<Arrow>, kind: string) => {
+    const doc = new Doc();
+    doc.edit('b', () => {
+      for (let i = 0; i < 3; i++) { const a = doc.addAtom(i * 80 - 6, 0), b = doc.addAtom(i * 80 + 6, 0); doc.addBond(a.id, b.id); }
+      doc.addArrow({ tail: { x: 12, y: 0 }, head: { x: 68, y: 0 }, headStyle: 'full', tailStyle: 'none', headType: 'solid', line: 'solid', noGo: false, equilibrium: false, sweep: 0, headLength: 6, headWidth: 2, ...first });
+    });
+    const m = plainMeasure(doc);
+    const made = applyArrange(doc, m, planArrange(doc, m, { atoms: new Set(), captions: new Set(), shapes: new Set(), arrows: new Set() }, { kind } as never)!);
+    return { doc, made };
+  };
+
+  it("Arrange Scheme's new curved arrows get one full head, not an equilibrium's half heads", () => {
+    const { doc, made } = arrangeFrom({ equilibrium: true, headStyle: 'halfLeft', tailStyle: 'halfLeft' }, 'cycle');
+    const curved = made.map((id) => doc.arrows.get(id)!).filter((r) => r.sweep);
+    expect(curved.length).toBeGreaterThan(0);
+    for (const r of curved) expect([r.headStyle, r.tailStyle, r.equilibrium]).toEqual(['full', 'none', false]);
+  });
+
+  it('Arrange Scheme keeps a new double-shaft arrow set to Reaction a reaction step', () => {
+    const { doc, made } = arrangeFrom({ shaftSpacing: 4, kind: 'reaction' }, 'line');
+    expect(made.length).toBe(1);
+    const r = doc.arrows.get(made[0])!;
+    expect(r.shaftSpacing).toBe(4);
+    expect(isStepArrow(doc, r)).toBe(true);
   });
 });

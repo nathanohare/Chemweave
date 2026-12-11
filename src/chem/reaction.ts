@@ -243,7 +243,7 @@ export const isStep = (s: StepRoles | null | undefined): boolean => !!s && s.rea
  * have left behind). Text written over or under an arrow after its roles were stored (a step
  * opened from a file, then a reagent typed in) is counted too.
  */
-export function rolesOf(r: Arrow, items: Item[], bond: number): StepRoles {
+export function rolesOf(r: Arrow, items: Item[], bond: number, doc?: Doc): StepRoles {
   const st = r.step;
   if (!st) return interpretArrow(r, items, bond);
   if (st.manual) return st;
@@ -283,9 +283,13 @@ export function rolesOf(r: Arrow, items: Item[], bond: number): StepRoles {
     const up = added(now.above), down = added(now.below);
     // and a starting material or product drawn in line since (a second reactant, "+ B", added to a
     // step opened from a file; coordinators #796, from #424), with the + signs between them
-    const more = added(now.reactants), after = added(now.products);
+    // (none another arrow's stored step names: in A -> B + C -> D, C is the next step's
+    // starting material, not this step's product; `doc` gives the other arrows)
+    const theirs = doc ? namedByOtherSteps(doc, r.id, find) : new Set<Item | string>();
+    const mine = (refs: string[]) => added(refs).filter((ref) => !theirs.has(find(ref) ?? ref));
+    const more = mine(now.reactants), after = mine(now.products);
     if (!up.length && !down.length && !more.length && !after.length) return out;
-    const plus = more.length || after.length ? added(now.plusses ?? []) : [];
+    const plus = more.length || after.length ? mine(now.plusses ?? []) : [];
     return {
       ...out,
       reactants: [...out.reactants, ...more], products: [...out.products, ...after],
@@ -297,6 +301,17 @@ export function rolesOf(r: Arrow, items: Item[], bond: number): StepRoles {
   const added = (refs: string[]) => refs.filter((ref) => ref[0] === 'c' && !known.has(ref));
   const above = added(now.above), below = added(now.below);
   return above.length || below.length ? { ...out, above: [...out.above, ...above], below: [...out.below, ...below] } : out;
+}
+
+/** What the stored steps of the drawing's other arrows name (as items, where found). */
+function namedByOtherSteps(doc: Doc, id: number, find: (ref: string) => Item | undefined): Set<Item | string> {
+  const out = new Set<Item | string>();
+  for (const a of doc.arrows.values()) {
+    if (a.id === id || !a.step) continue;
+    const st = a.step;
+    for (const ref of [...st.reactants, ...st.products, ...st.above, ...st.below, ...(st.plusses ?? []), ...(st.inside ?? [])]) out.add(find(ref) ?? ref);
+  }
+  return out;
 }
 
 /**
@@ -367,7 +382,7 @@ export function isStepArrow(doc: Doc, r: Arrow): boolean {
 /** Every reaction arrow in the drawing, with its roles (a row's first arrow continuing from the row above). */
 export function reactionSteps(doc: Doc, items: Item[]): { arrow: Arrow; roles: StepRoles }[] {
   const all: { arrow: Arrow; roles: StepRoles }[] = [];
-  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength) });
+  for (const r of doc.arrows.values()) if (isStepArrow(doc, r)) all.push({ arrow: r, roles: rolesOf(r, items, doc.style.bondLength, doc) });
   linkRows(all, items, doc.style.bondLength);
   return all.filter(({ arrow, roles }) => isStep(roles) || arrow.step);
 }
