@@ -4388,7 +4388,7 @@ const liveHost: LiveHost = {
     // (never in the middle of something the person is doing: SiMode also waits while they type on the page)
     const busy = windowBusy(liveWindowState());
     if (busy) throw new Error(busy);
-    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who);
+    const { done, changed } = await (await loadSiMode()).liveChange(t, op, args, who, () => windowBusy(liveWindowState()));
     if (changed) flash(`${who} changed the SI project. Ctrl+Z undoes it.`, 6000);
     return done;
   },
@@ -6045,8 +6045,9 @@ const docRead: DocxReadDeps = {
 const ws: Workspace = new Workspace(doc, {
   remember: (path) => rememberFile(path),
   si: {
-    // (a web project open read-only has nothing to save: a write it refused still counts as a change)
-    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly); },
+    // (a web project open read-only has nothing to save: a write it refused still counts as a change; one made
+    // read-only while open because it couldn't be read again, stopSaving, still has the changes made before)
+    dirty: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return !!st && st.counter.dirty && !(siWebStates.has(t.si!) && t.si!.readOnly && !t.si!.stoppedSaving); },
     changes: (t) => { const st = t.si ? siFileStates.get(t.si) ?? siWebStates.get(t.si) : undefined; return st ? st.counter.changes : 0; },
     save: (t, how) => saveSiFile(t, how),
     saveAs: (t) => saveSiFileAs(t),
@@ -12339,7 +12340,8 @@ async function heldRecoveries(): Promise<Set<string>> {
 const siWebCopyClock = new AutoSaveClock();
 if (!isTauri()) setInterval(() => {
   if (keepPrefs.recoveryMinutes <= 0) return;
-  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && !t.si.readOnly);
+  // (and one made read-only while open, stopSaving: its recovery copy kept up to date, to be offered back)
+  const tabs = ws.tabs.filter((t) => t.si && siWebStates.has(t.si) && (!t.si.readOnly || t.si.stoppedSaving));
   if (!tabs.length) return;
   const due = siWebCopyClock.due(tabs.map((t) => {
     const st = siWebStates.get(t.si!)!;
@@ -12736,12 +12738,12 @@ async function closeSiProject(si: SiProjectT): Promise<void> {
     if (pending) { st.notedDirty = true; await noteSiSource(si, st, true); stopNoteRetry(st); }
   }
   if (web) await siSavesDone(web);
-  if (!si.readOnly && si.lock && (await si.lockStillOurs().catch(() => false))) {
+  if ((!si.readOnly || si.stoppedSaving) && si.lock && (await si.lockStillOurs().catch(() => false))) {
     await journalOf(si.folder)?.clear().catch(() => {});
     await si.release().catch(() => {});
   }
   // (its recovery copy goes with it unless it holds changes the person didn't choose to drop: offered back at the next start)
-  if (web && (!web.counter.dirty || web.discarded || si.readOnly)) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
+  if (web && (!web.counter.dirty || web.discarded || (si.readOnly && !si.stoppedSaving))) void siWebKept().then((k) => k.remove(`si-recovery/${web.recoveryId}`)).catch(() => {});
   siWebStates.delete(si);
   // a project file's working copy goes, unless it holds changes the person didn't choose to drop (offered back at the next start)
   if (st && (!st.counter.dirty || st.discarded)) {
