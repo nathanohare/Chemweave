@@ -38,6 +38,8 @@ describe('Find in a document, by how the text looks', () => {
     expect(find([{ text: 'O2-', formula: true }], 'O²⁻')).toEqual([]);
     expect(find([{ text: 'x ' }, { text: 'O2-', formula: true }], 'O₂')).toEqual([[2, 4]]);
     expect(find([{ text: 'O2- plain' }], 'O²⁻')).toEqual([[0, 3]]);
+    // a minus sign (−) set in subscript is not a superscript minus
+    expect(find([{ text: 'O' }, { text: '2', sup: true }, { text: '−', sub: true }], 'O²⁻')).toEqual([]);
   });
 });
 
@@ -66,6 +68,7 @@ describe('Knowledge Base search', () => {
     expect(hits('O³⁻')).toBe(0);
     expect(hits('SO₃⁻')).toBe(1);
     expect(hits('so3-')).toBe(1);
+    expect(hits('so3−')).toBe(1);
     // a search too long for a pattern finds nothing rather than failing
     expect(() => findRows(HAMMETT_TABLE, 'O²⁻'.repeat(30000))).not.toThrow();
   });

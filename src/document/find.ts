@@ -107,7 +107,7 @@ export function matchingScripts(runs: readonly TextRun[], query: string, hits: [
     for (let j = 0; j < qs.length; t += qs[j].length, j++) {
       const w = want[j];
       // (a subscript or superscript character in the text is already the right one: findAll saw to that)
-      if (!w || !/[0-9+-]/.test(full[t] ?? '')) continue;
+      if (!w || !/[0-9+\-−]/.test(full[t] ?? '')) continue;
       const k = runAt(t), place = placesOf(k)[t - starts[k]];
       if (place && place !== 'base' && place !== w) return false;
     }
