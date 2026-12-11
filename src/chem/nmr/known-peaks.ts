@@ -108,19 +108,21 @@ export function isSolventHeading(label: unknown): boolean {
 export const isNmrSolventName = (v: unknown): boolean => typeof v === 'string' && solventKey(v) !== null && looksDeuterated(v);
 /** A name that says it is deuterated (CDCl3, DMSO-d6, C6D6, [D8]THF, MeOD, D2O, Chloroform-d), not a
  *  plain name that also names an impurity (acetone, toluene, THF). */
-const looksDeuterated = (v: string) => /cd|c\d+d\d|-d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
+const looksDeuterated = (v: string) => /cd|c\d+d\d|[\s-]d\d*\b|\[d\d*\]|deuter|meod|^d2o$|\bd2o\b/.test(norm(v));
 
 /**
  * The best column headed Solvent or Medium among `ok` ones: one whose cells name NMR solvents
- * first, then a plain Solvent heading over Medium or one with a note in brackets, then one after
- * the first column. So a later "Medium" column never overrides an earlier "Solvent" one.
+ * first, then one after the first column, then a plain Solvent heading over Medium or one with a
+ * note in brackets. So a later "Medium" column never overrides an earlier "Solvent" one.
  */
 export function bestSolventHeading(t: { columns: KbColumn[]; rows: Record<string, Cell>[] }, ok: (c: KbColumn, k: number) => boolean): { col: KbColumn; k: number } | undefined {
   let best: { col: KbColumn; k: number; score: number } | undefined;
   t.columns.forEach((col, k) => {
     if (!ok(col, k) || !isSolventHeading(col.label)) return;
     const label = String(col.label).normalize('NFKC').trim();
-    const score = (t.rows.some((r) => isNmrSolventName(r[col.key])) ? 4 : 0) + (/^(medium|media)\b|\(/i.test(label) ? 0 : 2) + (k > 0 ? 1 : 0);
+    // (a column after the first beats the first, which may list the compounds, unless the first
+    // holds deuterated names; then a plain Solvent heading beats Medium or one with a note in brackets)
+    const score = (t.rows.some((r) => isNmrSolventName(r[col.key])) ? 4 : 0) + (k > 0 ? 2 : 0) + (/^(medium|media)\b|\(/i.test(label) ? 0 : 1);
     if (!best || score > best.score) best = { col, k, score };
   });
   return best && { col: best.col, k: best.k };
@@ -181,14 +183,15 @@ export function importedPeaks(json: string | null, solvent: string, nuc: CheckNu
     // none for this solvent gives nothing (never another solvent's shifts) when its columns name
     // solvents, or when it has two or more of this nucleus (one per solvent, by names not known here)
     // and no column of solvents for its rows
-    const perSolvent = shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
     const solventCol = solventColumn(t, sameSolvent);
+    // (rows by NMR solvent: the shift columns are impurities, "13C C5D5N" pyridine's, never this solvent's)
+    const rowsBySolvent = !!solventCol && t.rows.some((r) => isNmrSolventName(r?.[solventCol.col.key]));
+    const perSolvent = rowsBySolvent ? [] : shiftCols.filter((c) => typeof c.label === 'string' && names.some((n) => holdsWord(c.label, n)));
     // (a plain name, Chloroform, is the solvent only in a column after the first headed Solvent: a
     // first column so headed may list the impurities, Chloroform among them)
     const inCol = solventCol?.headed && isSolventHeading(solventCol.col.label) ? sameHeaded : sameSolvent;
     // (shift columns naming other solvents: a table per solvent with none for this one, unless its
     // column of solvents holds NMR solvents, so its shift columns are impurities, "13C C5D5N" pyridine's)
-    const rowsBySolvent = !!solventCol && t.rows.some((r) => isNmrSolventName(r?.[solventCol.col.key]));
     if (!perSolvent.length && ((shiftCols.length > 1 && !solventCol) || (!rowsBySolvent && shiftCols.some((c) => typeof c.label === 'string' && namesSolvent(c.label))))) continue;
     const cols = perSolvent.length ? perSolvent : shiftCols;
     const nameKey = t.columns[0]?.key;

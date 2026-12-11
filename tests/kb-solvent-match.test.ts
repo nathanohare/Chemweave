@@ -139,6 +139,23 @@ describe('Knowledge Base ▸ NMR solvent matching and normalization', () => {
     }]);
     // (rows by NMR solvent: the shift columns are impurities, so the CDCl3 row is read)
     expect(importedPeaks(byFormula, 'CDCl3', '13C').map((p) => p.shift)).toEqual([1, 2]);
+    // (repair check: a first column of impurities named Solvent never beats a later Medium column of
+    // plain solvent names; "DMSO d6" written with a space is deuterated; a C5D5N column beside rows by
+    // solvent is pyridine's, so a pyridine-d5 report reads only its own row)
+    const impuritiesThenMedium = JSON.stringify([{
+      id: 'user-impurity-medium', title: 'Example impurities and medium',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'm', label: 'Medium' }, { key: 'h', label: '1H', shift: '1H' }],
+      rows: [{ s: 'Acetone', m: 'DMSO', h: '1.00' }, { s: 'Water', m: 'Acetone', h: '2.00' }],
+    }]);
+    expect(importedPeaks(impuritiesThenMedium, 'acetone-d6', '1H').map((p) => p.shift)).toEqual([2]);
+    expect(importedPeaks(impuritiesThenMedium, 'DMSO-d6', '1H').map((p) => p.shift)).toEqual([1]);
+    const spaced = JSON.stringify([{
+      id: 'user-spaced', title: 'Example spaced names',
+      columns: [{ key: 's', label: 'Solvent' }, { key: 'p', label: '13C C5D5N', shift: '13C' }, { key: 't', label: '13C C7D8', shift: '13C' }],
+      rows: [{ s: 'CDCl3', p: '1.00', t: '2.00' }, { s: 'DMSO d6', p: '3.00', t: '4.00' }, { s: 'Pyridine-d5', p: '5.00', t: '6.00' }],
+    }]);
+    expect(importedPeaks(spaced, 'DMSO-d6', '13C').map((p) => p.shift)).toEqual([3, 4]);
+    expect(importedPeaks(spaced, 'pyridine-d5', '13C').map((p) => p.shift)).toEqual([5, 6]);
   });
 
   it('outside round 1: keeps the spelling asked for, and never squashes a mixture into one solvent', () => {
