@@ -3126,9 +3126,11 @@ class DocxReader {
    * a shape with no text in it, empty; a line or connector as an arrow, a shape of its own geometry
    * as a freeform (wordPaths), one the library has no shape for as a box. False (nothing added) for
    * one not read here. `place` is where it goes, given its frame and shadow; `inGroup`: one of a
-   * Word group's shapes, whose boxes keep their height.
+   * Word group's shapes, whose boxes keep their height. A line, connector or outline of its own is
+   * turned and flipped with its group (`groupTurn`); a box or text box is placed where the group
+   * puts it but stays upright, as one turned on its own does.
    */
-  private wordShape(wsp: Element, name: string, shown: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, inGroup = false): boolean {
+  private wordShape(wsp: Element, name: string, shown: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, inGroup = false, /** The Word group's turn and flips, when it has any. */ groupTurn?: Turn): boolean {
     const spPr = kid(wsp, 'spPr');
     const content = kid(wsp, 'txbx', 'txbxContent');
     const ext = kid(spPr, 'xfrm', 'ext');
@@ -3143,8 +3145,8 @@ class DocxReader {
       const { runs, paras, cmtLeft } = this.boxText(content, true);
       let geo = this.shapeGeo(spPr, name);
       // a shape of its own geometry (one outline, not turned): that outline
-      if (!geo && kid(spPr, 'custGeom') && !Number(kid(spPr, 'xfrm')?.getAttribute('rot'))) {
-        const paths = wordShapePaths(spPr, shown.w, shown.h, emu);
+      if (!geo && kid(spPr, 'custGeom') && !Number(kid(spPr, 'xfrm')?.getAttribute('rot')) && !groupTurn?.rot) {
+        const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
         if (paths?.length === 1 && paths[0].closed) geo = freeformId(paths[0].pts, { x1: 0, y1: 0, x2: shown.w, y2: shown.h }, true);
       }
       // a box in a group (a diagram's, opened as Word has it): its height kept, and its text in
@@ -3159,7 +3161,7 @@ class DocxReader {
     // a shape with no text in it (Word's Insert > Shapes): one of ours, empty
     let bareGeo = spPr && (kid(spPr, 'prstGeom') || kid(spPr, 'custGeom')) ? this.shapeGeo(spPr, name) ?? (kid(spPr, 'prstGeom')?.getAttribute('prst') === 'rect' ? 'rect' : null) : null;
     // a line, connector or shape of its own geometry: as arrows and freeforms
-    if (!bareGeo && this.wordPaths(wsp, spPr, shown, emu, place, r, ctx)) return true;
+    if (!bareGeo && this.wordPaths(wsp, spPr, shown, emu, place, r, ctx, groupTurn)) return true;
     // a shape of Word's the library has no shape for: a box, with its fill and outline (said so)
     if (!bareGeo && kid(spPr, 'prstGeom')) { bareGeo = 'rect'; this.warn('boxes'); }
     if (!bareGeo) return false;
@@ -3177,8 +3179,8 @@ class DocxReader {
    * arrow (with Word's line ends, color, width and dashes) in a figure of its own, each closed one a
    * freeform shape with its fill and outline. False (nothing added) when it is none of these.
    */
-  private wordPaths(wsp: Element, spPr: Element | null, shown: { w: number; h: number }, emu: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx): boolean {
-    const paths = wordShapePaths(spPr, shown.w, shown.h, emu);
+  private wordPaths(wsp: Element, spPr: Element | null, shown: { w: number; h: number }, emu: { w: number; h: number }, place: (look: FigureLook | null) => Float, r: RProps, ctx: Ctx, groupTurn?: Turn): boolean {
+    const paths = wordShapePaths(spPr, shown.w, shown.h, emu, groupTurn);
     if (!paths) return false;
     const ln = kid(spPr, 'ln');
     const lnRef = kids(kid(wsp, 'style', 'lnRef'))[0];
@@ -3292,8 +3294,19 @@ class DocxReader {
       this.wordPicture(pic, name, descr ? { alt: descr } : {}, size, r, ctx, look, fl, turned ? gt : undefined);
     }
     let left = false;
-    for (const { sp, x, y, w, h } of pics.shapes) {
+    for (const found of pics.shapes) {
+      const { sp, w, h } = found;
+      let { x, y } = found;
       const size = { w: round(w * kx), h: round(h * ky) };
+      // (its middle moved where the group's turn and flips put it, as a picture's above; its outline turned with it in wordShape)
+      if (turned) {
+        let dx = (x + w / 2) * kx - shown.w / 2, dy = (y + h / 2) * ky - shown.h / 2;
+        if (gt.flipH) dx = -dx;
+        if (gt.flipV) dy = -dy;
+        const cx = shown.w / 2 + dx * Math.cos(a) - dy * Math.sin(a), cy = shown.h / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+        x = kx > 0 ? (cx - (w * kx) / 2) / kx : x;
+        y = ky > 0 ? (cy - (h * ky) / 2) / ky : y;
+      }
       // (a straight line or connector may have no width or no height: read as a line still)
       if (size.w < 0 || size.h < 0 || (size.w <= 0 && size.h <= 0)) { left = true; continue; }
       const place = (look: FigureLook | null): Float => {
@@ -3308,7 +3321,7 @@ class DocxReader {
         return fl;
       };
       // (the name '' so a shape named Shape 3 in the group isn't taken for this file's own Shape 3)
-      if (!this.wordShape(sp, '', size, place, r, ctx, true)) left = true;
+      if (!this.wordShape(sp, '', size, place, r, ctx, true, turned ? gt : undefined)) left = true;
     }
     if (left && !pics.skipped) this.warn('shapes');
   }

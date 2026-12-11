@@ -38,6 +38,16 @@ export function essentialProblems(page, label) {
         if (!el || !r.width || !r.height) out.push(`${label}: ${sel} does not show`);
       }
     }
+    // (a floating toolbox ends above the status bar, also straight after the window's resize handlers run,
+    // when two rules for its height could each have the last word)
+    dispatchEvent(new Event('resize'));
+    const foot = document.querySelector('footer#status')?.getBoundingClientRect();
+    if (foot?.height) {
+      for (const f of document.querySelectorAll('.toolbox.floating')) {
+        const r = f.getBoundingClientRect();
+        if (r.width && r.height && r.bottom > foot.top + 0.5 && r.top < foot.top) out.push(`${label}: the floating toolbox "${f.dataset.id}" runs ${Math.round(r.bottom - foot.top)} px over the status bar`);
+      }
+    }
     for (const sel of ESSENTIAL) {
       for (const el of document.querySelectorAll(sel)) {
         const cs = getComputedStyle(el);

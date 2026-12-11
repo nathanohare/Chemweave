@@ -881,7 +881,7 @@ export class Workspace {
     const t = this.makeTab('drawing', name, ref);
     t.stash = doc;
     // a V3000 file is saved back as V3000
-    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^\s*\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
+    if ((fmt === 'mol' || fmt === 'sdf' || fmt === 'rxn') && /^[ \t]*\$RXN V3000|^[ \d]+V3000[ \t]*$/m.test(o.v3000From ?? text)) t.v3000 = true;
     // a Ketcher file named .json is saved back as Ketcher, not as ChemDoodle JSON
     if (fmt === 'ket' && extensionOf(name) === 'json') t.ketJson = true;
     this.place(t, o.at);

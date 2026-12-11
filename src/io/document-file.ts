@@ -2,6 +2,7 @@
 // saving again writes only what changed (see cdxml-write.ts).
 
 import { Doc, Entity, Kind, keptKey } from '../model';
+import { keptWritten } from './cdxml-write';
 import { readCdxml } from './cdxml';
 
 /**
@@ -34,8 +35,20 @@ export function adoptSaved(doc: Doc, text: string): void {
   doc.source = {
     text, ord: src.ord, orig, maxId: src.maxId, loaded,
     page: JSON.stringify(doc.page ?? null), style: JSON.stringify([doc.style, doc.background]),
-    // (Doc.kept as just written: a later paste's are the ones after these)
-    kept: doc.kept.map(keptKey),
+    // (Doc.kept as the file now holds it: a later paste's are the ones after these. Where the writer
+    // said which it wrote, one it left out, its atom gone, is not counted as in the file, so it is
+    // written once Undo brings the atom back; and each one's element is known, so it can be taken
+    // out once Undo takes it away)
+    ...heldKept(doc, text),
   };
   doc.reserveIds(src.maxId); // ids the file uses inside abbreviations stay taken
+}
+
+/** Which of Doc.kept the file just written holds, by key, with their elements' ids. */
+function heldKept(doc: Doc, text: string): { kept: string[]; keptEls?: (string | null)[] } {
+  const w = keptWritten(doc, text);
+  if (!w) return { kept: doc.kept.map(keptKey) };
+  const kept: string[] = [], keptEls: (string | null)[] = [];
+  doc.kept.forEach((k, i) => { if (w[i] !== undefined) { kept.push(keptKey(k)); keptEls.push(w[i]); } });
+  return { kept, keptEls };
 }

@@ -106,7 +106,7 @@ import { gridColumns, splitRoomOf } from './ui/split-room';
 import { lineStart } from './text/line-start';
 import { cappedScale } from './ui/picture-scale';
 import { SAFE_OBJECT_FILE, TEXT_OBJECT_FILE, watchObjectFile } from './ui/watch-object-file';
-import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
+import { allSpecies, captionChemWarning, captionReading, captionSpecies, chargeSign, chemicalCaptions, groupedIonFragments, groupedIons, ionCharge, placeSpecies, speciesSmiles, stepMembers, type PlacedSpecies } from './chem/species';
 import { bestFit, fitMove, fitMatters } from './chem/orient';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -332,7 +332,6 @@ import { NameDialog } from './ui/name-dialog';
 import { SequenceDialog } from './ui/sequence-dialog';
 import { ArrangeDialog } from './ui/arrange-dialog';
 import { atomSignature } from './group-signature';
-import { atomCharge } from './label-charge';
 import { openTurn3d, type Turn3dShape } from './ui/turn3d-dialog';
 import type { AnimateDialog } from './ui/animate-dialog';
 import { PeriodicTable } from './ui/periodic-table';
@@ -5088,7 +5087,7 @@ function groupCounterion(id: number, charge: number): void {
     const f = doc.fragmentOf(a.id);
     for (const x of f) seen.add(x);
     let q = 0, d = Infinity;
-    for (const x of f) { const at = doc.atoms.get(x)!; q += atomCharge(at); d = Math.min(d, gap(at)); }
+    for (const x of f) { const at = doc.atoms.get(x)!; q += ionCharge(at); d = Math.min(d, gap(at)); }
     if (q * charge < 0 && d <= reach && (!best || d < best.d)) best = { d, atoms: [...f] };
   }
   for (const o of doc.captions.values()) {
@@ -5672,7 +5671,9 @@ function copyMolfile(): Promise<void> {
 
 /** Copy the selection (or the whole drawing) as CDXML text, for pasting into a text editor or script. */
 function copyCdxmlText(): Promise<void> | void {
-  const part = extractDrawing(doc, chemistrySelection(doc, editor.sel, editor.hasSelection()));
+  // (with nothing picked, what is shown: not a hidden figure or other hidden thing, as Copy As Molfile, withoutHidden)
+  const sel = chemistrySelection(doc, editor.sel, editor.hasSelection());
+  const part = extractDrawing(sel ? doc : withoutHidden(doc), sel);
   if (isEmpty(part)) { flash(WHY.copy); return; }
   return copyText(writeCdxml(part, { name: 'Clipboard.cdxml', textMeasure: measureText }), 'Copied as CDXML text.');
 }
@@ -9472,6 +9473,9 @@ onImageReady(() => {
     renderer.repaintAll();
     editor.requestScene();
     slideList.refreshAll();
+    // (a document's figure laid out while its picture loaded was measured without it: laid out again)
+    // (kept for later when no document shows: it is laid out when one does, or before it is printed)
+    if (docActive() && figures.takeLoadingSeen()) docMode?.fontsChanged();
   }, 60);
 });
 
@@ -10333,6 +10337,8 @@ async function exportPdf(watch?: PdfWatch, currentSlide = false): Promise<void> 
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen, figures as shapes and text so they stay sharp
+    // (a figure laid out while its picture loaded, the picture there now: laid out again first, not at its placeholder size)
+    if (figures.takeLoadingSeen()) docMode?.fontsChanged();
     pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
   } else if (deck) {
     // (not the hidden slides, as PowerPoint's Save as PDF; a design's one page whatever; the current slide when asked)
@@ -10435,6 +10441,7 @@ async function printNow(): Promise<void> {
   const docFile = docActive() ? tab.document : null;
   if (docFile) {
     // the pages as laid out on screen
+    if (figures.takeLoadingSeen()) docMode?.fontsChanged();
     const pages = recordPages(docFile.t, docFile.printLayout(), (c, style) => figures.record(c, style).pic);
     if (!pages.length) return;
     printPages({ pages: pages.map(pageSvgOf), w: pages[0].w, h: pages[0].h });
@@ -20117,13 +20124,14 @@ function scrollMainTools(): void {
   const dock = box.parentElement!;
   const across = dock.classList.contains('dock-h');
   const floating = box.classList.contains('floating');
-  // floating, the box ends above the window's foot (it scrolls from there)
-  if (floating) box.style.maxHeight = `${Math.max(120, Math.round(innerHeight - Math.max(0, box.getBoundingClientRect().top) - 8))}px`;
-  else box.style.removeProperty('max-height');
+  // floating, the box ends above the status bar (it scrolls from there): the toolboxes' own rule alone sets
+  // that height, so two rules never undo each other as the window is drawn or resized (a box hidden for now,
+  // in another kind of tab, gets its height when it shows)
+  if (floating) { if (toolboxesBuilt) toolboxes.keepOnScreen(); } else box.style.removeProperty('max-height');
   let scrolls = false;
   if (!box.classList.contains('collapsed') && !across) {
     const own = box.offsetHeight - body.clientHeight + body.scrollHeight;
-    if (floating) scrolls = own > parseFloat(box.style.maxHeight);
+    if (floating) scrolls = !!box.style.maxHeight && own > parseFloat(box.style.maxHeight);
     else {
       const kids = [...dock.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el.offsetParent !== null);
       const gap = parseFloat(getComputedStyle(dock).rowGap) || 0, pad = parseFloat(getComputedStyle(dock).paddingTop) + parseFloat(getComputedStyle(dock).paddingBottom);
