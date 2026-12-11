@@ -1971,7 +1971,15 @@ const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({
   async fromText(text) {
     // (asked of the engine even before it is ready: the request waits for it, so a SMILES typed
     // early is still read as SMILES rather than sent to the name reader)
-    const mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s)).catch(() => null);
+    // (an engine that stopped, or a structure too big for it, is said rather than sent to the name
+    // reader, as the species box does)
+    let engineError = '';
+    const mb = await molfileOrSmiles(text, (s) => chem.smilesToMol(s).catch((e) => {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/chemistry engine/.test(msg)) engineError = msg;
+      return null;
+    })).catch(() => null);
+    if (engineError) return { error: engineError };
     if (mb) {
       const c = molContents(mb, [], style());
       if (c) { const note = cxLeftOutNote(text); if (note) flash(note, 9000); return c; }
@@ -13037,7 +13045,7 @@ const DOC_COMMANDS: Record<string, () => unknown> = {
     }
     if (!text) { flash('The clipboard has no text on it.'); return; }
     const r = await textToStructure(text, docStyle());
-    if (!file || docMode?.file !== file || !docActive()) return;
+    if (!file || docMode?.file !== file || !docActive()) { flash('Paste SMILES: the structure was not inserted, because another document or window was opened while it was being read.', 8000); return; }
     if ('error' in r) { flash(r.error, 8000); return; }
     docMode.insertObject({ kind: 'drawing', contents: r.contents }, 'Paste SMILES');
     if (r.notes.length) flash('Note: ' + r.notes.join(' '), 9000);

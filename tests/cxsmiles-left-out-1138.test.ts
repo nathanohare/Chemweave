@@ -103,6 +103,24 @@ describe('Energy Diagram and Diagram ▸ From Name or SMILES before the engine i
     expect('atoms' in got && got.atoms.length === 3).toBe(true);
     expect(named).toBe(0);
   });
+
+  it('says the engine stopped rather than sending a SMILES to the name reader', async () => {
+    const hooksAt = mainText.indexOf('const structureHooksIn = (style: () => DocStyle): EnergyStructureHooks => ({');
+    const fromAt = mainText.indexOf('async fromText(text) {', hooksAt);
+    const thumbAt = mainText.indexOf('thumb(contents, canvas) {', fromAt);
+    let named = 0;
+    const fromText = runMethod<(text: string) => Promise<Contents | { error: string }>>(mainText.slice(fromAt, thumbAt), 'fromText', {
+      chem: { ready: false, smilesToMol: async () => { throw new Error('The chemistry engine stopped. Restart it from View ▸ Developer Tools.'); } },
+      molfileOrSmiles,
+      molContents: () => null,
+      style: () => ACS_1996,
+      cxLeftOutNote,
+      flash: () => {},
+      nameToMolfile: async (t: string) => { named++; return { error: `not a name: ${t}` }; },
+    });
+    expect(await fromText('CCO')).toEqual({ error: expect.stringMatching(/chemistry engine stopped/) });
+    expect(named).toBe(0);
+  });
 });
 
 describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', () => {
@@ -170,7 +188,7 @@ describe('Document ▸ Paste SMILES with CXSMILES parts a drawing leaves out', (
     });
     await pasteSwitched();
     expect(inserted).toHaveLength(0);
-    expect(flashes).toEqual([]);
+    expect(flashes).toEqual([expect.stringMatching(/was not inserted/)]);
   });
 });
 
