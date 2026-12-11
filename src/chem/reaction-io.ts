@@ -84,11 +84,23 @@ export function reactionGroupNames(species: readonly string[], atoms: readonly (
  */
 export function cxSmilesLeftOut(extras: string): string[] {
   const out: string[] = [];
-  if (/(^|,)Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
-  if (/(^|,)LN:/.test(extras)) out.push('link nodes');
-  if (/(^|,)LO:/.test(extras)) out.push('ligand orders');
+  // (a field may follow a space: "| Sg:n:1|", "|a:1, Sg:…|")
+  if (/(^|,)\s*Sg[DH]?:/.test(extras)) out.push('S-groups (polymer brackets, data)');
+  if (/(^|,)\s*LN:/.test(extras)) out.push('link nodes');
+  if (/(^|,)\s*LO:/.test(extras)) out.push('ligand orders');
   if (/\$_AV:/.test(extras)) out.push('atom values');
   return out;
+}
+
+/**
+ * What a SMILES or CXSMILES typed or pasted has that a drawing leaves out, as a sentence ("Its CXSMILES
+ * link nodes were left out, ..."); empty when nothing is. Every path that draws a SMILES says it, as
+ * pasting one does.
+ */
+export function cxLeftOutNote(text: string): string {
+  const cx = cxSmiles(text.trim());
+  const out = cx ? cxSmilesLeftOut(cx.extras) : [];
+  return out.length ? `Its CXSMILES ${out.join(', ')} were left out, as a drawing cannot show them, so check that the structure drawn is the one meant.` : '';
 }
 
 /**

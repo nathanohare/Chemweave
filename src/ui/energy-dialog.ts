@@ -68,9 +68,9 @@ export function energyKind(quantity: string): 'G' | 'H' | 'E' {
   return /^ΔG/.test(quantity) ? 'G' : /^ΔH/.test(quantity) ? 'H' : 'E';
 }
 
-/** A number written with a decimal comma ("-1,5"), optionally signed with a plus, hyphen, minus sign or en dash. */
+/** A number written with a decimal comma ("-1,5", "1,5e-3"), optionally signed with a plus, hyphen, minus sign or en dash. */
 export function isDecimalCommaNumber(s: string): boolean {
-  return /^[+\-−–]?\d+,\d+$/.test(s);
+  return /^[+\-−–]?\d+,\d+(?:[eE][+\-−–]?\d+)?$/.test(s);
 }
 
 /** Text made only of digits, separators and spaces, optionally signed (plus, hyphen, minus sign, en dash). */
@@ -80,12 +80,14 @@ export function looksNumeric(s: string): boolean {
 
 /**
  * One pasted line as cells: tab-separated cells, else comma-separated when some part is a number
- * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5" is one number with a decimal comma).
+ * ("A1,5" is the name A1 and the energy 5), else the whole line ("-1,5" or "0,1 Eh" is one number with a decimal comma).
  */
 export function splitPasteLine(ln: string): string[] {
   if (ln.includes('\t')) return ln.split('\t').map((s) => s.trim());
   const clean = ln.trim();
-  if (clean.includes(',') && !isDecimalCommaNumber(clean)) {
+  // (one number with a decimal comma and a unit or footnote mark after it, "0,1 Eh" or "-1,5 kcal/mol*", is one cell too)
+  const bare = numberText(clean)?.text;
+  if (clean.includes(',') && !isDecimalCommaNumber(clean) && !(bare && isDecimalCommaNumber(bare))) {
     const parts = clean.split(',').map((s) => s.trim());
     if (parts.length >= 2 && parts.some((p) => energyNumber(p) !== null)) return parts;
   }
