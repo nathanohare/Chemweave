@@ -104,7 +104,19 @@ export function counterOf(folder: SiFolder): ChangeCounter | null {
 }
 
 /** Where an open project file's copy is: `working` is deleted when it closes; `root` is the project's folder in it. */
-export interface SiWorking { working: string; root: string }
+/** The note for files renamed as an SI project was opened (a name Windows can't use: a device's, or with a colon, say). */
+export function renamedNote(renamed: readonly string[]): string {
+  const shown = renamed.slice(0, 3).join(', ') + (renamed.length > 3 ? ` and ${renamed.length - 3} more` : '');
+  return `${renamed.length === 1 ? 'A file in this project has a name' : `${renamed.length} files in this project have names`} Windows can't use, so ${renamed.length === 1 ? 'it was' : 'they were'} renamed: ${shown}. Anything in the project that names ${renamed.length === 1 ? 'it' : 'them'} by the old name won't find ${renamed.length === 1 ? 'it' : 'them'}, and saving keeps the new ${renamed.length === 1 ? 'name' : 'names'}.`;
+}
+
+export interface SiWorking {
+  working: string;
+  root: string;
+  /** Files given another name as the project was unpacked ("sections/aux.cdxml → sections/_aux.cdxml"):
+   *  on Windows a name it can't use (a device's, or one with a colon) is made one it can, and kept. */
+  renamed?: string[];
+}
 
 /**
  * What `source.json` in a working folder says: the file it was unpacked from (null: never saved
