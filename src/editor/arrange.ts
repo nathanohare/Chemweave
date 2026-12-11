@@ -258,7 +258,7 @@ export function distributeOffsets(us: Unit[], axis: 'h' | 'v', how: 'gaps' | 'fo
     const outer = us.findIndex((u, i) => !u.atoms.length && us.every((v, j) => j === i || spans(u.box, v.box)));
     if (outer >= 0) {
       const rest = us.map((_u, i) => i).filter((i) => i !== outer);
-      const inner = distributeOffsets(rest.map((i) => us[i]), axis, 'focal');
+      const inner = distributeOffsets(rest.map((i) => us[i]), axis, 'auto');
       rest.forEach((i, k) => { out[i] = inner[k]; });
       return out;
     }

@@ -6519,10 +6519,12 @@ export class Editor {
    * points equally far apart; 'auto' does the second when any of them has a focal point set, else
    * the first. Returns false when fewer than three are selected.
    */
-  distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' | 'auto' = 'gaps'): boolean {
+  distribute(axis: 'h' | 'v', by: 'gaps' | 'focal' | 'auto' = 'gaps'): boolean | 'still' {
     const us = joinGroups(this.doc, units(this.doc, this.sel, this.measure()));
     if (us.length < 3) return false;
     const off = distributeOffsets(us, axis, by);
+    // nothing to move (already even, or only the outermost ones and one between): say so, no Undo step
+    if (off.every((d) => Math.abs(d.x) < 1e-6 && Math.abs(d.y) < 1e-6)) return 'still';
     const focal = by === 'focal' || (by === 'auto' && distributeBy(us) === 'focal');
     this.doc.edit(focal ? 'Distribute Focal Points' : 'Distribute', () => us.forEach((u, i) => moveUnit(this.doc, u, off[i])));
     this.changed();

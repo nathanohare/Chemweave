@@ -5950,6 +5950,13 @@ function showDevTools(on: boolean): void {
   refreshBackstage();
 }
 
+/** Distribute, with the reason when it can't and a note when everything is already evenly spaced. */
+function distribute(axis: 'h' | 'v', how: 'gaps' | 'focal' | 'auto', why: string): void {
+  const done = editor.distribute(axis, how);
+  if (!done) flash(why);
+  else if (done === 'still') flash('Nothing moved: these are already evenly spaced (the ones furthest out each way stay where they are).');
+}
+
 function align(how: Align, by: AlignBy = focalPrefs.align): void {
   // once ever: structures that share a ring could line up on it
   const tip = (how === 'hcenter' || how === 'vcenter') && by !== 'box' && !focalPrefs.tipShown && editor.shareRingNoFocal();
@@ -14054,12 +14061,12 @@ const COMMANDS: Record<string, () => unknown> = {
   'align-vcenter-box': () => align('vcenter', 'box'),
   'align-vcenter-focal': () => align('vcenter', 'focal'),
   // (Automatic, equal gaps or equal focal point spacing: the choice on the Distribute buttons' menu)
-  'distribute-h': () => editor.distribute('h', distributeHow()) || flash(WHY.distribute),
-  'distribute-v': () => editor.distribute('v', distributeHow()) || flash(WHY.distribute),
-  'distribute-h-gaps': () => editor.distribute('h', 'gaps') || flash(WHY.distribute),
-  'distribute-v-gaps': () => editor.distribute('v', 'gaps') || flash(WHY.distribute),
-  'distribute-h-focal': () => editor.distribute('h', 'focal') || flash(WHY.distributeFocal),
-  'distribute-v-focal': () => editor.distribute('v', 'focal') || flash(WHY.distributeFocal),
+  'distribute-h': () => distribute('h', distributeHow(), WHY.distribute),
+  'distribute-v': () => distribute('v', distributeHow(), WHY.distribute),
+  'distribute-h-gaps': () => distribute('h', 'gaps', WHY.distribute),
+  'distribute-v-gaps': () => distribute('v', 'gaps', WHY.distribute),
+  'distribute-h-focal': () => distribute('h', 'focal', WHY.distributeFocal),
+  'distribute-v-focal': () => distribute('v', 'focal', WHY.distributeFocal),
   // with no atom, bond or ring picked, the next click on the drawing names the spot
   'set-focal-point': () => editor.setFocalPoint() || startFocalPick(),
   'pick-focal-point': () => startFocalPick(),
