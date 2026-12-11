@@ -22,6 +22,7 @@ import { makePin, shapeAxis } from './pins';
 import { atomWarnings, isTooMany } from './warnings';
 import { aromaticBondInRing } from './aromatic';
 import { atomLabelGraph } from './labels';
+import { stereoSense } from './stereo';
 
 /** Something wrong (or worth a second look) with the arrows: what, and the arrows, atoms and bonds it is about. */
 export interface PushIssue {
@@ -602,7 +603,9 @@ function fitAlongside(doc: Drawing, links: [number, number][], moving: Set<numbe
   }
   // flipped over the line through its first two linked atoms, which stay where they are
   const ends = [...new Set(links.map(([, b]) => b))].map(placed);
-  const wedged = [...doc.bonds.values()].some((b) => moving.has(b.a1) && moving.has(b.a2) && (isWedge(b.display) || b.display === 'hash'));
+  // (any mark a stereocentre is read from: a wedge, a hash, a bold or dashed bond, an H-Dot; a mirror image would invert it)
+  const wedged = [...doc.bonds.values()].some((b) => (moving.has(b.a1) || moving.has(b.a2)) && (isWedge(b.display) || (stereoSense(b) !== null && stereoSense(b) !== 'either')))
+    || [...moving].some((id) => !!doc.atoms.get(id)?.hDot);
   if (!wedged && ends.length > 1) {
     const u = norm(sub(ends[1], ends[0]));
     const flip: Lin = [u.x * u.x - u.y * u.y, 2 * u.x * u.y, 2 * u.x * u.y, u.y * u.y - u.x * u.x];
@@ -631,6 +634,13 @@ function capAlongside(doc: Drawing, anchors: number[], mover: number, moving: Se
   const g = rest.length ? mul(rest.reduce((s, a) => add(s, a), { x: 0, y: 0 }), 1 / rest.length) : null;
   let n = g && dist(c, g) > 1e-6 * L ? norm(sub(c, g)) : perp(norm(sub(as[1], as[0])));
   if (!g || dist(c, g) <= 1e-6 * L) { if ((v.x - c.x) * n.x + (v.y - c.y) * n.y < 0) n = mul(n, -1); }
+  // (two anchors: along the line square to theirs, on the side found, so both new bonds are a bond long;
+  // only that line is the same distance from both)
+  if (as.length === 2 && dist(as[0], as[1]) > 1e-6 * L) {
+    const p = perp(norm(sub(as[1], as[0])));
+    const along = n.x * p.x + n.y * p.y;
+    n = Math.abs(along) > 1e-6 ? mul(p, Math.sign(along)) : ((v.x - c.x) * p.x + (v.y - c.y) * p.y < 0 ? mul(p, -1) : p);
+  }
   const r = Math.max(...as.map((a) => dist(a, c)));
   const at = add(c, mul(n, Math.sqrt(Math.max(L * L - r * r, 0))));
   const nbrs = doc.neighbors(mover).filter((x) => moving.has(x.id));
