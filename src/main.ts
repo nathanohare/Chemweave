@@ -4075,6 +4075,7 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
   const rows: StepSpecies[] = [];
   const mols: { molblock: string; map: number[] }[] = [];
   const at: number[] = [];
+  const v3Of: [StepSpecies, () => string][] = [];
   for (const w of stepMembers(doc, step.roles, items, m)) {
     const name = w.cap ? plainText(w.cap.runs).trim() : '';
     if (w.role === 'Conditions') { rows.push({ role: 'Conditions', name, atoms: [] }); continue; }
@@ -4087,12 +4088,18 @@ async function stepSpecies(got: NonNullable<ReturnType<typeof pickedStep>>, maps
     const andOr = v3000 && w.atoms.some((id) => { const e = doc.atoms.get(id)?.enhStereo; return !!e && e.type !== 'abs'; });
     const because = andOr ? 'AND and OR stereo groups' : ex.v3000Because;
     const group = new Set(w.atoms), title = name.replace(/\s+/g, ' ').slice(0, 80);
-    // (written now, before the engine is waited on: by then the drawing may have been edited, or another tab be
-    // the one in front; an error is kept for when it is asked for, as before)
+    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock, ...(v3000 && because ? { v3000Because: because } : {}) });
+    if (v3000) v3Of.push([rows[rows.length - 1], () => toMolfile(doc, group, title, { species: w.species, maps, enhanced: true, v3000: true }).molblock]);
+  }
+  // (the V3000 molfiles, when the file is to be V3000 (copyReaction: a species that needs it, or more than 999
+  // molecules in a part), written now, before the engine is waited on: by then the drawing may have been edited, or
+  // another tab be the one in front; an error is kept for when one is asked for, as before)
+  const most = Math.max(...['Starting material', 'Reagent', 'Product'].map((r) => rows.filter((x) => x.role === r).length));
+  const needV3 = v3000 && (rows.some((r) => r.v3000Because) || most > 999);
+  for (const [row, make] of v3Of) {
     let v3: string | Error = '';
-    if (v3000) try { v3 = toMolfile(doc, group, title, { species: w.species, maps, enhanced: true, v3000: true }).molblock; } catch (e) { v3 = e instanceof Error ? e : new Error(String(e)); }
-    rows.push({ role: w.role, name, atoms: w.atoms, molblock: ex.molblock,
-      ...(v3000 ? { ...(because ? { v3000Because: because } : {}), molblockV3000: () => { if (v3 instanceof Error) throw v3; return v3; } } : {}) });
+    if (needV3) try { v3 = make(); } catch (e) { v3 = e instanceof Error ? e : new Error(String(e)); }
+    row.molblockV3000 = () => { if (v3 instanceof Error) throw v3; return v3; };
   }
   const res = mols.length ? await chem.analyze(mols).catch(() => null) : null;
   at.forEach((r, i) => {
@@ -4586,7 +4593,11 @@ async function pasteReaction(text: string, c: { x: number; y: number }, quiet = 
       for (const _ of species) byPlace.push(shared);
     } else {
       const used = usedStereoGroups(doc);
-      for (const mb of species) byPlace.push(enhancedGroupsFrom(used, (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)));
+      // (each made when its species is placed, so it sees the numbers the species before it took)
+      for (const mb of species) {
+        let f: ((type: 'and' | 'or', group: number) => number) | null = null;
+        byPlace.push((t, g) => (f ??= enhancedGroupsFrom(used, (readMolfile(mb)?.atoms ?? []).map((a) => a.enh)))(t, g));
+      }
     }
   }
   // (the species are placed in the order read: reactants, agents, products)
