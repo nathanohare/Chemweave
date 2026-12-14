@@ -1,3 +1,3 @@
-Fixed: Colors: an hsl() color with an angle unit or a sign (hsl(-120deg 50% 50%), 0.5turn) is kept as a color, and the Shape Styles gallery's swatches take only colors from a deck, never other style text.
-Fixed: Links: a link with an invisible character such as a zero-width space before javascript: or data: is no longer kept, and a file link typed with a leading space keeps it, as a file name may start with one.
-Fixed: Files: a table style read from a ChemDraw drawing is kept only when it is a short name, and an SI project's trash folder that is a link named in another case (Trash) is no longer listed.
+Fixed: Files: an hsl() color from a file with an angle unit or a sign (hsl(-120deg 50% 50%), 0.5turn) is kept as a color, and the Shape Styles gallery's swatches take only colors from a deck, never other style text.
+Fixed: Files: a link with an invisible character such as a zero-width space before javascript: or data: is no longer kept, and a file link typed with a leading space keeps it, as a file name may start with one.
+Fixed: SI Project: a trash folder that is a link to a folder elsewhere, named in another case (Trash) on a disk that doesn't tell case apart, is no longer listed in the Trash window.

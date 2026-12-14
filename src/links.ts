@@ -49,8 +49,16 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   let s = typed.trim();
   if (!s) return null;
   if (kind === 'place') return s.startsWith('#') ? s : `#${s}`;
-  // (a file's name may start with a space, kept as typed: only the end is trimmed)
-  if (kind === 'file') return typed.replace(/\s+$/, '').replace(/^"(.*)"$/, '$1');
+  // (a file's name may start with a space, kept as typed: only the end is trimmed; a path in
+  // quotes, as Copy as Path gives it, is what is inside them, with spaces around them dropped)
+  if (kind === 'file') {
+    const q = /^"(.*)"$/.exec(s);
+    if (q) return q[1].trim() ? q[1] : null;
+    // (nothing but invisible characters is no file)
+    if (!s.replace(/\p{Cf}/gu, '')) return null;
+    // (the plain spaces typed right before it: a tab or line break before them is no part of a name)
+    return (/ *$/.exec(typed.slice(0, typed.indexOf(s)))?.[0] ?? '') + s;
+  }
   const doi = doiOf(s);
   if (doi) return `https://doi.org/${doi}`;
   if (kind === 'doi') return /^10\./.test(s) ? `https://doi.org/${s}` : null;

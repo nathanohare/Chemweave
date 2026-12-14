@@ -71,8 +71,11 @@ export const RESTORABLE = new Set(['section', 'compound', 'scheme', 'gp', 'figur
 export async function listTrash(p: SiProject): Promise<TrashEntry[]> {
   const out: TrashEntry[] = [];
   // (a trash folder that is itself a link, to a folder elsewhere, holds no entry of the project's; coordinators #808)
-  // (by name in any case: on a disk that doesn't tell case apart, a link named Trash is the trash folder)
-  if ((await p.folder.entries('')).some((e) => e.name.toLowerCase() === TRASH_DIR.toLowerCase() && e.link)) return out;
+  // (by name in any case: on a disk that doesn't tell case apart, a link named Trash is the trash
+  // folder; unless the trash folder is there by its own name, not a link, as on a disk that does)
+  const top = await p.folder.entries('');
+  const own = top.some((e) => e.name === TRASH_DIR && !e.link);
+  if (top.some((e) => e.link && (e.name === TRASH_DIR || (!own && e.name.toLowerCase() === TRASH_DIR.toLowerCase())))) return out;
   for (const e of (await p.folder.entries(TRASH_DIR)).reverse()) {
     // (a link in the trash, to a folder elsewhere, is no entry of the project's: not read or listed; coordinators #808)
     if (!e.folder || e.link) continue;
