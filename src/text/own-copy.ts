@@ -59,9 +59,10 @@ const HEX6 = /^#?[0-9a-f]{6}(?:[0-9a-f]{2})?$/i;
 export function allowedLink(link: string, allowAnchor = false): boolean {
   if (!isStr(link)) return false;
   // (read as a browser reads an address: spaces and control characters at its ends, and tabs and
-  // line breaks anywhere in it, don't count, so " javascript:" or "java\tscript:" is that scheme)
-  // eslint-disable-next-line no-control-regex
-  const l = link.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '').replace(/[\t\n\r]/g, '');
+  // line breaks anywhere in it, don't count, so " javascript:" or "java\tscript:" is that scheme;
+  // and as a link is followed here (links-ui.ts followLink): any space, control or invisible format
+  // character at its ends doesn't either, so "\u200bjavascript:" is that scheme too)
+  const l = link.replace(/^[\s\p{Cc}\p{Cf}]+|[\s\p{Cc}\p{Cf}]+$/gu, '').replace(/[\t\n\r]/g, '');
   const place = l.startsWith('#');
   return place ? allowAnchor : LINK.test(l) || DRIVE.test(l) || !SCHEME.test(l);
 }

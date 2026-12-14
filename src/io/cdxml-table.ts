@@ -220,7 +220,8 @@ export function applyTableTag(t: TableData, tag: TableTag | null, fromBorders: {
     const fill = typeof f === 'string' ? safeColor(f) : null;
     if (rows[r]?.[c] && fill) rows[r][c] = { ...rows[r][c], fill };
   }
-  if (typeof tag.style === 'string' && tag.style) out.style = tag.style;
+  // (a table style is a short name: a long text is none, as for a table read from a drawing below)
+  if (typeof tag.style === 'string' && tag.style && tag.style.length <= 200) out.style = tag.style;
   if (tag.look && typeof tag.look === 'object') {
     const look: NonNullable<TableData['look']> = {};
     for (const [k, v] of Object.entries(tag.look)) if (typeof v === 'boolean') (look as Record<string, boolean>)[k] = v;

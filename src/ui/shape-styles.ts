@@ -5,6 +5,7 @@
 
 import type { Shape } from '../model';
 import { tint } from '../colours';
+import { safeColor } from '../render/css-string';
 import { mix } from '../render/fills';
 import { BEVELS, GLOW_SIZES, GLOW_TRANSPARENCY, REFLECTIONS, SOFT_EDGES } from '../render/shape-fx';
 import type { MenuItem } from './context-menu';
@@ -49,7 +50,11 @@ export function stylePatch(look: StyleLook, c: string): Partial<Shape> & { textC
 
 /** A swatch for the gallery: CSS that looks like the style. */
 export function swatchCss(look: StyleLook, c: string): string {
-  const p = stylePatch(look, c);
+  // (the deck's colours may come from a file: only a colour goes into the style, never a ';' or url()
+  // that would add a rule; css-string.ts safeColor)
+  const s = stylePatch(look, c);
+  const col = (x: string | undefined, or: string) => safeColor(x) ?? or;
+  const p = { ...s, fillColor: col(s.fillColor, '#ffffff'), fill2: col(s.fill2, '#ffffff'), color: col(s.color, 'transparent'), textColor: col(s.textColor, '#000000') };
   const fill = !p.filled ? '#ffffff' : p.fill === 'gradient' ? `linear-gradient(${(p.gradAngle ?? 90) === 270 ? 'to top' : 'to bottom'}, ${p.fillColor}, ${p.fill2})` : p.fillColor;
   const border = p.lineWidth ? `1.5px solid ${p.color}` : '1.5px solid transparent';
   const shadow = [p.shadow ? '0 2px 4px rgba(0,0,0,0.4)' : '', p.bevel ? 'inset 2px 2px 2px rgba(255,255,255,0.45), inset -2px -2px 2px rgba(0,0,0,0.3)' : ''].filter(Boolean).join(', ');

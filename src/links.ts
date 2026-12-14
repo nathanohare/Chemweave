@@ -49,7 +49,8 @@ export function normalizeLink(typed: string, kind?: LinkKind): string | null {
   let s = typed.trim();
   if (!s) return null;
   if (kind === 'place') return s.startsWith('#') ? s : `#${s}`;
-  if (kind === 'file') return s.replace(/^"(.*)"$/, '$1');
+  // (a file's name may start with a space, kept as typed: only the end is trimmed)
+  if (kind === 'file') return typed.replace(/\s+$/, '').replace(/^"(.*)"$/, '$1');
   const doi = doiOf(s);
   if (doi) return `https://doi.org/${doi}`;
   if (kind === 'doi') return /^10\./.test(s) ? `https://doi.org/${s}` : null;
