@@ -374,12 +374,13 @@ export function expandSmiles(doc: Doc, labelId: number, smiles: string): string 
  * for the atom the label hangs from): the * goes on that atom, the label's first atom where
  * the label was, the rest turned whichever way is least crowded. Call inside an edit.
  */
-export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] | null {
+export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
   // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
-  // bond: not expanded, and the label left as it is, rather than an error)
-  if (!raw.atoms.length) return null;
+  // bond: not expanded (no atoms added), and the label left as it is, rather than an error; nor one
+  // with nothing but the * read)
+  if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
@@ -593,10 +594,10 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
  * head atom (P), keeping all its bonds, and the groups on it go into the room round it. The
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
  */
-export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] | null {
+export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
-  if (!raw.atoms.length) return null;
+  if (!raw.atoms.some((x) => !isDummy(x.sym))) return [];
   const L = doc.style.bondLength * (a.s ?? 1);
   let sum = 0, n = 0;
   for (const [i, j] of raw.bonds) { sum += Math.hypot(raw.atoms[i].x - raw.atoms[j].x, raw.atoms[i].y - raw.atoms[j].y); n++; }
@@ -678,6 +679,12 @@ export function expandInPlace(doc: Doc, labelId: number, molblock: string): numb
   const outside = valenceOfBonds((doc.adj.get(a.id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b)).map((b) => b.order));
   const site = labelChargeSite(raw, 0, a.charge ?? 0, -1, outside);
   doc.updateAtom(a.id, { z: head, label: null, charge: o.chg + (site.at === 0 ? a.charge ?? 0 : 0), ...(o.iso ? { isotope: o.iso } : {}) });
+  // (the label's characters are gone: its bonds keep no attach character at its end; the other end's stays)
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    if (b.a1 === a.id && b.beginAttach !== undefined) doc.updateBond(bid, { beginAttach: undefined });
+    if (b.a2 === a.id && b.endAttach !== undefined) doc.updateBond(bid, { endAttach: undefined });
+  }
   const ids: number[] = [a.id];
   raw.atoms.forEach((p, i) => {
     if (i === 0) return;

@@ -229,7 +229,7 @@ export function selectedGroup(doc: Doc, ids: Iterable<number>): { start: number;
   const why: { join?: 'later' | 'gives' } = {};
   const g = groupGraph(doc, set, start, why);
   // (a label refused for where a bond meets it, not for its text: says which)
-  if (!g && why.join === 'later') return { error: 'The group joins the rest of the structure at a later atom of its first label, so it can\'t be written from there. Expand that label first, or leave the group drawn out.' };
+  if (!g && why.join === 'later') return { error: 'The group joins the rest of the structure at a later atom of its first label, so it can\'t be written from there. Use Expand Label on that label first, or leave the group drawn out.' };
   if (!g && why.join === 'gives') return { error: 'A metal\'s line meets a later atom of a label in the group that gives the metal its lone pair, which a label can\'t keep. Leave the group drawn out.' };
   if (!g) return { error: 'A label in the group can\'t be read as chemistry.' };
   const join = out[0] ? doc.bondBetween(out[0].inside, out[0].outside) : undefined;

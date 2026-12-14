@@ -2966,7 +2966,8 @@ export class Editor {
         if (!doc.atoms.has(id)) continue;
         const mb = molblocks.get(id);
         const ids = template ? expandLigand(doc, id, full) : mb ? (doc.degree(id) >= 2 ? expandInPlace(doc, id, mb) : expandWithMolblock(doc, id, mb)) : null;
-        if (ids) { added.push(...ids); n++; }
+        // (none added: not expanded, a molfile the reader couldn't read)
+        if (ids?.length) { added.push(...ids); n++; }
       }
     });
     if (!n) return 0;

@@ -14,11 +14,14 @@ describe('R numbers after a named group, on an onium, and after a group alone', 
     expect(rn.rNumberDigits('CbzNHR2')).toEqual([6]);
     expect(rn.rNumberDigits('FmocNHR2')).toEqual([7]);
     expect(rn.rNumberDigits('TBDMSOR1')).toEqual([7]);
+    expect(rn.rNumberDigits('TrtNHR2')).toEqual([6]);
   });
 
   it('counts the R groups of an ammonium or phosphonium: PhNHR2+ and PhPR3+', () => {
     expect(rn.rNumberDigits('PhNHR2+')).toEqual([]);
     expect(rn.rNumberDigits('PhPR3+')).toEqual([]);
+    expect(rn.rNumberDigits('PhNHR2+HCl')).toEqual([5]);
+    expect(rn.rNumberDigits('PhPR3+Br-')).toEqual([]);
     // (neutral, the same text is R² and R³, as before)
     expect(rn.rNumberDigits('PhNHR2')).toEqual([5]);
     expect(rn.rNumberDigits('PhPR3')).toEqual([4]);
@@ -67,8 +70,11 @@ describe('Aromatic Rings: Circle or Kekulé counts every ring it changes and und
   });
 
   it('names the undo step as the command', async () => {
-    const src = (await import('node:fs')).readFileSync(new URL('../src/editor/editor.ts', import.meta.url), 'utf8');
-    expect(src).toContain("doc.edit('Aromatic Rings: Circle or Kekulé'");
+    const fs = await import('node:fs');
+    const src = fs.readFileSync(new URL('../src/editor/editor.ts', import.meta.url), 'utf8');
+    const keymap = fs.readFileSync(new URL('../src/editor/keymap.ts', import.meta.url), 'utf8');
+    const name = /'aromatic-circles': '([^']+)'/.exec(keymap)![1];
+    expect(src).toContain(`doc.edit('${name}'`);
     expect(src).not.toContain("doc.edit('Aromatic Circles'");
   });
 });
@@ -81,7 +87,12 @@ describe('Expand Label leaves no attach character behind and no error on a molfi
     const v3 = '\n  RDKit          2D\n\n  0  0  0  0  0  0  0  0  0  0999 V3000\nM  V30 BEGIN CTAB\nM  V30 COUNTS 2 1 0 0 0\nM  V30 BEGIN ATOM\nM  V30 1 R# 0 0 0 0\nM  V30 2 C 1.5 0 0 0\nM  V30 END ATOM\nM  V30 BEGIN BOND\nM  V30 1 1 1 2\nM  V30 END BOND\nM  V30 END CTAB\nM  END\n';
     let out: unknown = 'not run';
     doc.edit('Expand Label', () => { out = expand.expandWithMolblock(doc, l, v3); });
-    expect(out).toBeNull();
+    expect(out).toEqual([]);
+    expect(doc.atoms.get(l)?.label).toBe('CH3');
+    // (nor one with only the * read)
+    const star = '\n  RDKit          2D\n\n  1  0  0  0  0  0  0  0  0  0999 V2000\n    0.0000    0.0000    0.0000 R#  0  0\nM  END\n';
+    doc.edit('Expand Label', () => { out = expand.expandWithMolblock(doc, l, star); });
+    expect(out).toEqual([]);
     expect(doc.atoms.get(l)?.label).toBe('CH3');
   });
 
