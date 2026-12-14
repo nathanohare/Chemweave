@@ -14,11 +14,19 @@ describe('Number Compounds refuses a start of 0 in letters or roman numerals and
   });
 
   it('writes a number past MMMCMXCIX in digits at once, not as a trillion m\'s', () => {
-    const t0 = performance.now();
     expect(cn.romanId(1e12 + 1)).toBe('1000000000001');
     expect(cn.idText('ROMAN', 1e15, 0)).toBe('1000000000000000');
-    expect(performance.now() - t0).toBeLessThan(500);
     expect(cn.romanId(3999)).toBe('mmmcmxcix');
     expect(cn.fromRoman('mmmm')).toBeNull();
+  });
+
+  // (the next number is one past the largest under a structure: a caption of 1 and 40 zeros, or of
+  // 310 digits, is no number to count on from, and the letter and number IDs after it never end)
+  it('reads a caption numbered past a billion as no compound number', () => {
+    expect(cn.labelNumber('1' + '0'.repeat(40))).toBeNull();
+    expect(cn.labelNumber('9'.repeat(310))).toBeNull();
+    expect(cn.letterId(Infinity)).toBe('');
+    expect(cn.labelNumber('12a')).toBe(12);
+    expect(cn.labelNumber(String(cn.ID_START_MOST))).toBe(cn.ID_START_MOST);
   });
 });

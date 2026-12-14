@@ -38,6 +38,8 @@ export interface NumberOptions {
 /** a, b, … z, aa, ab, … for 1, 2, … 26, 27, 28. */
 export function letterId(n: number): string {
   let out = '';
+  // (no letters for an endless number: Infinity / 26 is Infinity, and the loop would never end)
+  if (!Number.isFinite(n)) return out;
   for (let k = Math.max(1, Math.floor(n)); k > 0; k = Math.floor((k - 1) / 26)) out = String.fromCharCode(97 + ((k - 1) % 26)) + out;
   return out;
 }
@@ -87,7 +89,7 @@ export function parseIdStart(text: string, style: IdStyle): number | null {
   // (a number past a billion isn't a start: far past it, counting on is no longer exact, two
   // compounds getting one ID, and at 310 digits it never ends; nor is a roman numeral past MMMCMXCIX)
   if (n === null || !Number.isSafeInteger(n) || n > ID_START_MOST) return null;
-  // (nor is 0 for letters or roman numerals, which start at a and i: 0 would give a twice, then b)
+  // (nor is 0 for a, b, c or i, ii, iii, which start at a and i: 0 would give a twice, then b; 1a, 1b may be 0a, 0b)
   if (n < 1 && style !== 'numbers' && style !== 'letters') return null;
   return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
 }
@@ -229,7 +231,10 @@ export async function structureKeys(doc: Doc, frags: Iterable<Set<number>>, anal
 /** The number in a compound label (2 in "2", "2a" or "(±)-2"), if it has one. */
 export function labelNumber(text: string): number | null {
   const m = /(\d+)[a-z]?\s*$/.exec(text.trim());
-  return m ? Number(m[1]) : null;
+  // (a number past ID_START_MOST is no compound number: counting on from 10⁴⁰ or 310 digits
+  // (Infinity) can't give a new ID, and Number Compounds and Add ID Label would never stop looking)
+  const n = m ? Number(m[1]) : NaN;
+  return Number.isSafeInteger(n) && n <= ID_START_MOST ? n : null;
 }
 
 /** The next free compound number in a drawing: one more than the largest already under a structure. */
