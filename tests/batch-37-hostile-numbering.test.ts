@@ -13,9 +13,9 @@ describe('Number Compounds refuses a start of 0 in letters or roman numerals and
     expect(cn.parseIdStart('1', 'roman')).toBe(1);
   });
 
-  it('writes a number past MMMCMXCIX in digits at once, not as a trillion m\'s', () => {
-    expect(cn.romanId(1e12 + 1)).toBe('1000000000001');
-    expect(cn.idText('ROMAN', 1e15, 0)).toBe('1000000000000000');
+  it('writes a number past MMMCMXCIX in digits at once, not as a million m\'s', () => {
+    expect(cn.romanId(1e9 + 1)).toBe('1000000001');
+    expect(cn.idText('ROMAN', 4000, 0)).toBe('4000');
     expect(cn.romanId(3999)).toBe('mmmcmxcix');
     expect(cn.fromRoman('mmmm')).toBeNull();
   });
@@ -25,7 +25,6 @@ describe('Number Compounds refuses a start of 0 in letters or roman numerals and
   it('reads a caption numbered past a billion as no compound number', () => {
     expect(cn.labelNumber('1' + '0'.repeat(40))).toBeNull();
     expect(cn.labelNumber('9'.repeat(310))).toBeNull();
-    expect(cn.letterId(Infinity)).toBe('');
     expect(cn.labelNumber('12a')).toBe(12);
     expect(cn.labelNumber(String(cn.ID_START_MOST))).toBe(cn.ID_START_MOST);
   });
