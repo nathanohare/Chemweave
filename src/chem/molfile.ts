@@ -576,11 +576,18 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
    */
   const labelUses = (x: { z: number; label?: string | null; group?: string }): number | null => {
     if (!x.label || x.label === SYMBOLS[x.z]) return 0;
+    // (a charge written in the label, CH−, is one the drawing has already: not read here)
+    if (/[+\-−]/.test(x.label)) return null;
     const h = labelHydrogens(x.label, x.z);
     if (h !== null) return h;
+    // (a group read only where the label starts with the atom's element and the group hangs from it by
+    // single bonds, CMe or CPh: CHO's C=O or Ph's ring bonds are not counted here, nor Me on a carbon)
+    if (!x.label.startsWith(SYMBOLS[x.z])) return null;
     const g = atomLabelGraph(x, 0);
-    if (!g?.atoms.length || g.atoms[0].z !== x.z) return null;
-    return g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + (g.atoms[0].hCount ?? 0);
+    if (!g?.atoms.length || g.atoms[0].z !== x.z || g.atoms[0].charge) return null;
+    const head = g.bonds.filter((b) => b.a === 0 || b.b === 0);
+    if (head.some((b) => b.order !== 1)) return null;
+    return head.length + (g.atoms[0].hCount ?? 0);
   };
   const hapticSystem = (listed: number[], inner: (m: number) => Bond[], wide: boolean) => {
     const bonds = new Set<number>();
@@ -982,10 +989,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     // (and one labelled with a group of its own, CMe or CPh on a Cp: the bonds as written out plus
     // its bonds and hydrogens inside the label)
     const hv = hapticValence.get(id);
+    // (a group label that writes no hydrogens on its first atom, CMe at an allyl's end, takes the anion's valence)
     const typedH = hv === undefined ? null : g.atoms.length > 1
-      ? g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + (g.atoms[0].hCount ?? 0)
+      ? (g.atoms[0].hCount === undefined ? null : g.bonds.reduce((t, b) => t + (b.a === 0 || b.b === 0 ? (b.order === 1.5 ? 1 : b.order) : 0), 0) + g.atoms[0].hCount)
       : a.label !== SYMBOLS[a.z] ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
-    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
+    // (another atom of an η-bonded chain or ring written out above, labelled with its hydrogens, CH or
+    // CH2: the bonds as written out plus those hydrogens, not its drawn bonds', which the written-out
+    // double bond may have changed)
+    const inHapto = hv === undefined && g.atoms.length === 1 && a.label !== SYMBOLS[a.z] && (doc.adj.get(id) ?? []).some((bid) => hapticWritten.has(bid));
+    const haptoH = inHapto ? labelHydrogens(labelWithoutCharge(a.label!, a.z), a.z) : null;
+    const val = hv !== undefined ? (typedH !== null ? Math.round(own) + typedH : hv) : haptoH !== null ? Math.round(own) + haptoH : g.atoms.length === 1 ? shownValence(doc, id, labelWithoutCharge(a.label!, labelZ(g, a.z)!), labelZ(g, a.z)!, a.charge + (charged.get(id) ?? 0) + g.atoms[0].charge, dative) : undefined;
     // the drawn atom's own isotope and radical (a ¹³C typed CH2, a CH radical) go on the label's
     // first atom when that is the atom's element: the label's text doesn't say them (M  ISO, M  RAD)
     // (not an H-first label's, HN on a hydrogen atom: the drawn hydrogen's mass isn't the N's)

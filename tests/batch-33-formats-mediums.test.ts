@@ -3,7 +3,7 @@
 // labelled carbons, and Chem4Word hydrogen counts for a carbon labelled C.
 // Chemistry: cyclopentadienyl is C5H5⁻, allyl C3H5⁻, methylcyclopentadienyl C6H7⁻ and
 // phenylcyclopentadienyl C11H9⁻, so ferrocene is C10H10Fe, (allyl)(Cp)Fe C8H10Fe, methylferrocene
-// C11H12Fe and phenylferrocene C16H14Fe (Elschenbroich, Organometallics, 3rd ed., Wiley-VCH 2006,
+// C11H12Fe and phenylferrocene C16H14Fe; 1,3-dimethylallyl is C5H9⁻ (Elschenbroich, Organometallics, 3rd ed., Wiley-VCH 2006,
 // ch. 15). Formate is HCO2⁻ and dithioformate HCS2⁻ (IUPAC, Nomenclature of Inorganic Chemistry,
 // 2005, IR-8 and Table IX), so CpFe(HCO2) is C6H6FeO2 and CpFe(HCS2) C6H6FeS2. Structures are made up here in code.
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -64,6 +64,22 @@ describe('labelled carbons as the η-bonded anion', () => {
     expect(formulas(d)).toEqual(['C8H10Fe', 'C8H10Fe']);
   });
 
+  it('gives an allyl drawn with single bonds and labelled CH2–CH–CH2, or with CMe ends, its hydrogens in both molfiles', () => {
+    // (allyl C3H5 and 1,3-dimethylallyl C5H9 on CpFe: C8H10Fe and C10H14Fe)
+    for (const [labels, order, want] of [[['CH2', 'CH', 'CH2'], 1, 'C8H10Fe'], [['CMe', null, 'CMe'], 1.5, 'C10H14Fe']] as const) {
+      const d = new Doc();
+      d.edit('a', () => {
+        const fe = d.addAtom(0, 0, 26).id;
+        cp(d, fe, 30);
+        const ids = [-14, 0, 14].map((x, i) => d.addAtom(x, i === 1 ? -38 : -30, 6, labels[i] ? { label: labels[i]! } : {}).id);
+        d.addBond(ids[0], ids[1], order);
+        d.addBond(ids[1], ids[2], order);
+        bondHapto(d, fe, ids);
+      });
+      expect(formulas(d)).toEqual([want, want]);
+    }
+  });
+
   it('gives ferrocene with one Cp carbon labelled CMe or CPh C11H12Fe and C16H14Fe', () => {
     for (const [label, want] of [['CMe', 'C11H12Fe'], ['CPh', 'C16H14Fe']] as const) {
       const d = new Doc();
@@ -97,6 +113,9 @@ describe('Chem4Word CML: a carbon labelled C', () => {
       r.forEach((a, i) => d.addBond(a, r[(i + 1) % 6], 1.5, 'solid', { circle: true }));
       d.updateAtom(r[0], { label: 'C' });
     });
-    expect(cml.writeCml(d.contents(), 'g')).not.toMatch(/hydrogenCount="0"/);
+    // (the ring's carbons, circled, are left to the reader's count: none is written for any of them)
+    const atoms = [...cml.writeCml(d.contents(), 'g').matchAll(/<cml:atom [^>]*\/>/g)].map((m) => m[0]);
+    expect(atoms).toHaveLength(6);
+    expect(atoms.filter((a) => /hydrogenCount=/.test(a))).toEqual([]);
   });
 });

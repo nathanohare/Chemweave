@@ -294,9 +294,9 @@ function hydrogenCount(a: Atom, stats: Map<number, BondStat>): number | null {
   // say too (maintainer, 2026-11-23; it was left out before, review F1b-R12)
   // (a label read from a file whose hydrogens the file left to the rule, N with no NumHydrogens, has
   // the rule's: as this program's molfile says, shownValence)
-  // (an aromatic atom labelled with its bare symbol, a ring carbon typed C, has its ring's count as an
-  // unlabelled one has, as the molfile writer gives it: the label shows no hydrogens of its own there)
-  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && label === SYMBOLS[a.z]) ? labelHydrogens(label, a.z) : rule;
+  // (an aromatic carbon labelled C has its ring's count, as an unlabelled one has and as the molfile
+  // writer gives it: the label shows no hydrogens of its own there)
+  const n = label && !(a.fileLabel && a.hByRule) && !(aromatic && a.z === 6 && label === 'C') ? labelHydrogens(label, a.z) : rule;
   return n === null ? null : n + drawn;
 }
 
