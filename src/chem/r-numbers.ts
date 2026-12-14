@@ -11,8 +11,11 @@ const R_ROOM: Record<string, number> = { C: 3, Si: 3, Ge: 3, Sn: 3, N: 3, P: 3, 
 const AFTER_ACYL = /(?:C[OS]|C\(=?[OS]\)|S(?:O[2₂]|\(=?O\)[2₂]))$/;
 
 /** Groups written as letters before an atom that carries R groups (ArNHR2, PhPR2): each is one group on it. */
-const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu', 'nBu', 'iBu', 'sBu', 'tBu', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy']);
-const GROUP_OR_ATOM = /Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?/g;
+// (and the protecting and other groups written as names (labels.ts NICKNAMES): BocNHR2 is Boc, H and R² on N)
+const NAMED = ['Piv', 'Pv', 'Boc', 'Cbz', 'Fmoc', 'Troc', 'Alloc', 'Tos', 'MTPA', 'Ns', 'TMS', 'TES', 'TBS', 'TBDMS', 'TIPS', 'TBDPS', 'PMB', 'MPM', 'MOM', 'MEM', 'SEM', 'THP', 'Tr', 'Trt', 'Mes', 'Tol', 'Ad', 'PMP'];
+const GROUPS = new Set(['Ar', 'Het', 'Ph', 'Me', 'Et', 'Pr', 'iPr', 'nPr', 'Bu', 'nBu', 'iBu', 'sBu', 'tBu', 'Bn', 'Bz', 'Ac', 'Ts', 'Ms', 'Tf', 'Cy', ...NAMED]);
+// (the longest names first, so TBDMS is one group, not TBS and the rest)
+const GROUP_OR_ATOM = new RegExp(`${[...NAMED].sort((a, b) => b.length - a.length).join('|')}|Het|[nist]?(?:Pr|Bu)|[A-Z][a-z]?`, 'g');
 
 export const rNumberPrefs = {
   /** Raise R numbers in atom labels and in text in formula style. */
@@ -41,9 +44,9 @@ export function rNumberDigits(text: string): number[] {
       let lead = 0;
       while (lead < toks.length && GROUPS.has(toks[lead])) lead++;
       const atoms = toks.slice(lead);
-      // (a word, not atoms: left alone; a group alone before R, PhR2, too, but not Ar read as before)
+      // (a word, not atoms: left alone; a group alone before R, AcR1 or PhR1, is R¹: the group has
+      // no room for R groups to count)
       if (atoms.some((a) => GROUPS.has(a) || elementNumber(a) === undefined)) continue;
-      if (!atoms.length && letters !== 'Ar') continue;
       // the atom the R groups hang on, and the hydrogens written on it: those after it (CHR2), or
       // before it when nothing else is (HNR2), not every H in the word (NHCHR2 is CH with R2)
       let k = atoms.length - 1;
@@ -60,7 +63,9 @@ export function rNumberDigits(text: string): number[] {
       // R² on N. Their room of three counts an onium's or a metal's fourth bond, which the group
       // takes; the room of C, Si, B and the others leaves one bond out, which the group is: ArSiR3)
       const full = heavy === 'N' || heavy === 'P' || heavy === 'As';
-      const free = room - hs - (full && before.every((a) => a === 'H') ? lead : 0);
+      // (an onium, PhNHR2+ or PhPR3+, has the fourth bond the group took: R2 and R3 count again)
+      const onium = full && /^[+⁺]/.test(text.slice(at + 1 + m[1].length));
+      const free = room - hs - (full && before.every((a) => a === 'H') ? lead : 0) + (onium ? 1 : 0);
       // a count of R groups on that atom (NR2, PR3, SiR3, CHR2), not R²
       const n = Number(m[1]);
       if (n >= 2 && n <= free) continue;

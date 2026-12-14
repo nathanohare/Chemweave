@@ -374,9 +374,12 @@ export function expandSmiles(doc: Doc, labelId: number, smiles: string): string 
  * for the atom the label hangs from): the * goes on that atom, the label's first atom where
  * the label was, the rest turned whichever way is least crowded. Call inside an edit.
  */
-export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] {
+export function expandWithMolblock(doc: Doc, labelId: number, molblock: string): number[] | null {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
+  // (a molfile with no atom lines read, as the engine writes V3000 for *[CH3][Na] with its dative
+  // bond: not expanded, and the label left as it is, rather than an error)
+  if (!raw.atoms.length) return null;
   const L = doc.style.bondLength * (a.s ?? 1);
   const bondIds = doc.adj.get(a.id) ?? [];
   const old: Bond | undefined = bondIds.length === 1 ? doc.bonds.get(bondIds[0]) : undefined;
@@ -478,8 +481,16 @@ export function expandWithMolblock(doc: Doc, labelId: number, molblock: string):
       void _b; void _e;
       doc.addBond(ids[f], a1 === a.id ? a2 : a1, 1, 'dative', { ...plain, display: 'dative' });
     }
-    else if (toStar && rest.order === 1 && rest.display === 'solid') doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...rest, display: toStar });
-    else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, rest);
+    else {
+      // (the label's attach character goes with its characters; the other end's, the neighbor's own label's, stays)
+      const { beginAttach, endAttach, ...kept } = rest;
+      const own = { ...kept, ...(a1 !== a.id && beginAttach !== undefined ? { beginAttach } : {}), ...(a2 !== a.id && endAttach !== undefined ? { endAttach } : {}) };
+      // (drawn from the first atom: the neighbor's attach character is then the end attach)
+      if (toStar && rest.order === 1 && rest.display === 'solid') {
+        const theirs = a1 === a.id ? endAttach : beginAttach;
+        doc.addBond(ids[f], a1 === a.id ? a2 : a1, rest.order, toStar, { ...kept, display: toStar, ...(theirs !== undefined ? { endAttach: theirs } : {}) });
+      } else doc.addBond(a1 === a.id ? ids[f] : a1, a2 === a.id ? ids[f] : a2, rest.order, rest.display, own);
+    }
     // A chelate's label on a metal over a group other than the one its name stands for, with the
     // same donor atoms (an iPr pincer under PNP: sameDonorAtoms), is bonded by all its donor atoms,
     // not one: each other donor gets a dative bond to the metal (chelateDonors)
@@ -582,9 +593,10 @@ export function inPlaceSmiles(doc: Doc, a: Atom): string | null {
  * head atom (P), keeping all its bonds, and the groups on it go into the room round it. The
  * molfile is laid out from the label's SMILES, its first atom the head. Call inside an edit.
  */
-export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] {
+export function expandInPlace(doc: Doc, labelId: number, molblock: string): number[] | null {
   const a = doc.atoms.get(labelId)!;
   const raw = readMolblock(molblock);
+  if (!raw.atoms.length) return null;
   const L = doc.style.bondLength * (a.s ?? 1);
   let sum = 0, n = 0;
   for (const [i, j] of raw.bonds) { sum += Math.hypot(raw.atoms[i].x - raw.atoms[j].x, raw.atoms[i].y - raw.atoms[j].y); n++; }
