@@ -11904,7 +11904,7 @@ async function openSiWorking(w: SiWorkingT, file: string | null, opts: { create?
   let project: SiProjectT;
   try {
     // (a project file just unpacked: its own files that name a renamed file by the old name are given the new one, before it is read)
-    if (w.renamed?.length && !opts.recovered && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, siRootDepth(w));
+    if (w.renamed?.length && !opts.recovered && opts.create === undefined) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
     project = opts.create !== undefined ? await SiProject.create(siJournal(counter), opts.create) : await SiProject.open(siJournal(counter));
     project.file = file;
     if (opts.readOnly) project.readOnly = true;
@@ -12455,7 +12455,7 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   try {
     folder = bytes ? unpackToMemory(bytes, name, where) : new MemoryFolder(where);
     // (names given another name as it was unpacked just now, not those a recovered copy carries: its files were changed when it was first opened)
-    if (folder.renamed.length) await fixRenamedRefs(folder, folder.renamed, folder.renamedDepth);
+    if (folder.renamed.length) await fixRenamedRefs(folder, folder.renamed, folder.renamedRoot);
     if (recoveredRenamed?.length) {
       const had = new Set(folder.renamed);
       for (const r of recoveredRenamed) if (!had.has(r)) { had.add(r); folder.renamed.push(r); }
@@ -12500,22 +12500,15 @@ async function openSiWeb(bytes: Uint8Array | null, name: string, ref: FileRef, c
   return project;
 }
 
-/** How many folders down a working copy's project folder is (0: the working folder itself; 1: the one folder in it). */
-function siRootDepth(w: SiWorkingT): number {
-  const top = w.working.replace(/\\/g, '/').replace(/\/+$/, '');
-  const root = w.root.replace(/\\/g, '/').replace(/\/+$/, '');
-  return root.length > top.length && root.startsWith(top + '/') ? root.slice(top.length + 1).split('/').length : 0;
-}
-
 /**
  * Give the new names of files renamed as a project file was unpacked to the project's own files
  * that name them by the old one (si/renamed-refs.ts). A failure leaves them as they were: the
  * project's page says which files were renamed.
  */
-async function fixRenamedRefs(folder: SiFolderT, renamed: readonly string[], depth: number): Promise<void> {
+async function fixRenamedRefs(folder: SiFolderT, renamed: readonly string[], root: string | { working: string; root: string }): Promise<void> {
   try {
-    const { renamedMoves, rewriteRenamedRefs } = await import('./si/renamed-refs');
-    await rewriteRenamedRefs(folder, renamedMoves(renamed, depth));
+    const { renamedMoves, rewriteRenamedRefs, workingRenamedRoot } = await import('./si/renamed-refs');
+    await rewriteRenamedRefs(folder, renamedMoves(renamed, typeof root === 'string' ? root : workingRenamedRoot(root.working, root.root)));
   } catch (e) {
     console.error('The names of renamed files could not be changed in the project', e);
   }
@@ -12837,6 +12830,8 @@ async function readSiProjectAt(path: string): Promise<SiProjectT | null> {
     if (!stamp) return null;
     const w = await files.unpack(path);
     try {
+      // (its own copy: the references to renamed files are given the new names, as when it is opened)
+      if (w.renamed?.length) await fixRenamedRefs(new DiskFolder(w.root, siCall), w.renamed, { working: w.working, root: w.root });
       const p = await SiProject.open(new DiskFolder(w.root, siCall), { readOnly: true });
       p.file = path;
       // (a read-only copy: never offered for recovery)

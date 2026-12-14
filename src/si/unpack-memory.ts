@@ -231,7 +231,7 @@ export function unpackToMemory(bytes: Uint8Array, name: string, where = name, li
     if (isHidden(rel) && !rel.split('/').some(isAppFile)) folder.keptHidden.add(rel);
   }
   for (const [p, note] of renamed) if (p.startsWith(root)) folder.renamed.push(note);
-  folder.renamedDepth = root ? 1 : 0;
+  folder.renamedRoot = root.replace(/\/$/, '');
   return folder;
 }
 

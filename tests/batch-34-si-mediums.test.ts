@@ -6,20 +6,23 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, zipSync } from 'fflate';
 import { unpackToMemory } from '../src/si/unpack-memory';
-import type { MemoryFolder } from '../src/si/folder';
 import * as batch from '../src/io/batch-convert';
 import * as workspaceFile from '../src/io/workspace-file';
+import * as library from '../src/library/library-store';
+import * as msCheck from '../src/si/ms-check';
+import { MemoryFolder as Folder } from '../src/si/folder';
+import { SiProject } from '../src/si/project';
 
 /** The project's files in memory after opening, as the app does: unpacked, then the renamed names given to its own files. */
-async function opened(files: Record<string, string>): Promise<MemoryFolder> {
+async function opened(files: Record<string, string>): Promise<Folder> {
   const refs = await import('../src/si/renamed-refs');
   const zip: Record<string, Uint8Array> = {};
   for (const [k, v] of Object.entries(files)) zip[k] = strToU8(v);
   const folder = unpackToMemory(zipSync(zip), 'Example.chemsi');
-  await refs.rewriteRenamedRefs(folder, refs.renamedMoves(folder.renamed, folder.renamedDepth));
+  await refs.rewriteRenamedRefs(folder, refs.renamedMoves(folder.renamed, folder.renamedRoot));
   return folder;
 }
-const json = (f: MemoryFolder, p: string): unknown => JSON.parse(strFromU8(f.files.get(p)!));
+const json = (f: Folder, p: string): unknown => JSON.parse(strFromU8(f.files.get(p)!));
 
 describe('SI project file unpacked with renamed files', () => {
   it('gives the project\'s own files the new names of renamed files and folders', async () => {
@@ -63,6 +66,34 @@ describe('SI project file unpacked with renamed files', () => {
   });
 });
 
+describe('SI project file unpacked with renamed files: what is left alone', () => {
+  it('changes no key, id, web address or text in a renamed folder, and finds a name from the top there', async () => {
+    const compound = '{"aux": 1, "id": "aux", "doi": "https://doi.org/10.1000/x", "note": "either/or/", "img": "sections/s-1/images/aux.png", "self": "./spectra/1H.jdx"}';
+    const f = await opened({
+      'project.json': '{"title":"Example"}',
+      'sections/s-1/images/aux.png': 'png',
+      'sections/s-1/compounds/NUL/compound.json': compound,
+    });
+    expect(json(f, 'sections/s-1/compounds/_NUL/compound.json')).toEqual({ ...JSON.parse(compound), img: 'sections/s-1/images/_aux.png' });
+  });
+
+  it('leaves a file whose names need no change byte for byte as it was', async () => {
+    const text = '{"id": "c-1",\r\n "spectra": ["spectra/1H.jdx"]}\r\n';
+    const f = await opened({ 'project.json': '{"title":"Example"}', 'NUL/compound.json': text, 'NUL/spectra/1H.jdx': '##TITLE=1H' });
+    expect(strFromU8(f.files.get('_NUL/compound.json')!)).toBe(text);
+  });
+
+  it('takes the desktop app\'s notes from the folder the file was unpacked into, leaving out those outside the project', async () => {
+    const refs = await import('../src/si/renamed-refs');
+    // (si_unpack: working/<id>, unpacked into working/<id>/<file name>, the project there or in the one folder in it)
+    expect(refs.workingRenamedRoot('C:\\w\\a1', 'C:\\w\\a1\\Example')).toBe('');
+    expect(refs.workingRenamedRoot('/w/a1', '/w/a1/Example/_NUL')).toBe('_NUL');
+    const notes = ['_NUL/sections/aux.cdxml → _NUL/sections/_aux.cdxml', 'Other/aux.txt → Other/_aux.txt', 'NUL/x.md → _NUL/x.md'];
+    expect(refs.renamedMoves(notes, '_NUL')).toEqual([['sections/aux.cdxml', 'sections/_aux.cdxml']]);
+    expect(refs.renamedMoves(['sections/aux.cdxml → sections/_aux.cdxml', 'NUL → _NUL'], '')).toEqual([['sections/aux.cdxml', 'sections/_aux.cdxml'], ['NUL', '_NUL']]);
+  });
+});
+
 describe('device names in Batch Convert and Save Workspace', () => {
   it('gives every Windows device name a _ before it', () => {
     const used = new Set<string>();
@@ -74,5 +105,18 @@ describe('device names in Batch Convert and Save Workspace', () => {
     expect(workspaceFile.safeFileName('CON')).toBe('_CON');
     expect(workspaceFile.safeFileName('nul .cdxml')).toBe('_nul .cdxml');
     expect(workspaceFile.safeFileName('console.cdxml')).toBe('console.cdxml');
+    // (a Library attachment's name read from a shared library file)
+    expect(library.isAttachmentName('CLOCK$.pdf')).toBe(false);
+    expect(library.isAttachmentName('conout$.pdf')).toBe(false);
+    expect(library.isAttachmentName('console.pdf')).toBe(true);
+  });
+
+  it('stores a manuscript file named like a device under another name', async () => {
+    const f = new Folder('Example SI');
+    f.files.set('project.json', strToU8(JSON.stringify({ format_version: 1, title: 'Example SI', section_tree: [] })));
+    const p = await SiProject.open(f);
+    expect(await msCheck.addManuscriptFile(p, 'aux.docx', strToU8('x'))).toBe('aux_.docx');
+    expect(await msCheck.addManuscriptFile(p, 'CLOCK$.pdf', strToU8('x'))).toBe('CLOCK$_.pdf');
+    expect(await msCheck.addManuscriptFile(p, 'Manuscript.docx', strToU8('x'))).toBe('Manuscript.docx');
   });
 });
