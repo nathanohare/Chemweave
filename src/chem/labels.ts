@@ -2293,14 +2293,19 @@ export function labelAtomAt(label: string, ext: number, at: number, takes = 1): 
   // (an atom with no room for the bond, the F of CF3 or the =O of CO2Me, takes none: the first atom does, as before)
   if (k > 0) {
     const used = g.bonds.reduce((t, b) => t + (b.a === k || b.b === k ? b.order : 0), 0) + (g.atoms[k].hCount ?? 0);
-    const max = maxValence(g.atoms[k].z, g.atoms[k].charge);
+    // (a neutral P or S is full at its lowest valence, as a phosphine's P or a thioether's S: a bond drawn to
+    // the S of CH2SCH3 is not a sulfonium with an H more, it joins the first atom, as before)
+    const z = g.atoms[k].z;
+    const max = SOFT_DONORS.has(z) && !g.atoms[k].charge && takes > 0 ? lowestValence(z) : maxValence(z, g.atoms[k].charge);
     if (max !== undefined && used + takes > max) return null;
   }
   return k;
 }
 
-/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S have room for more bonds by maxValence, so a line to them stays their own bond.) */
+/** Elements whose atom, with no room left for another bond, gives a metal its lone pair along a line drawn to it (an amine's N, an alcohol's or a carbonyl's O). (P and S: SOFT_DONORS.) */
 const FULL_DONORS = new Set([7, 8]);
+/** Elements whose neutral atom is full at its lowest valence for a bond drawn to a later atom of a label (labelAtomAt): a phosphine's P, a thioether's S. (Whether a metal's line to one is its lone pair given, as for N and O, is the maintainer's to decide: it is not, for now.) */
+const SOFT_DONORS = new Set([15, 16]);
 
 /**
  * Which atom of a label a bond that meets its character `at` joins (labelAtomAt), and whether the

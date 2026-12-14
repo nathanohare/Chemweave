@@ -5,12 +5,12 @@
 // Checks are kept per atom and refreshed for edited atoms, nearby atoms, and affected
 // aromatic ring systems.
 
-import { isMetalAtom, LONG_BOND, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
+import { isMetalAtom, joinValence, LONG_BOND, otherIsMetal, outsideValence, PARTIAL, radicalElectrons, type Atom, type AtomWatch, type Bond, type Doc } from '../model';
 import { metalCarbonyl } from './hapto';
 import { aromaticBondInRing } from './aromatic';
 import { stereoDisagrees } from './stereo';
 import { LONE_PAIR_DONORS, SYMBOLS, elementNumber, hypervalentAnionMax, maxValence, minValence, valenceOfBonds } from './elements';
-import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelOverValent, tokenize } from './labels';
+import { atomLabelGraph, bracketsUnbalanced, labelDonates, labelGraph, labelJoinAt, labelOverValent, tokenize } from './labels';
 
 /** Atoms closer than this (a fraction of the bond length) look dropped on top of each other. */
 export const TOO_CLOSE_ATOM = 0.2;
@@ -66,6 +66,43 @@ export function tooManyText(who: string, z: number, charge: number, bonds: numbe
 /** True for a too-many-bonds warning made by tooManyText. */
 export const isTooMany = (text: string): boolean => /\(max \d+[;)]/.test(text);
 
+/**
+ * The bonds of a label's atom that meet a later atom of it (labelJoinAt, as the molfile writer joins
+ * them): the valence they take from the label as counted in `ext` (`taken`), and any later atom they
+ * fill past its valence together (`over`, as labelOverValent gives it). Null when none does.
+ * `ext`: the label's valence from its bonds; `donated`: the metal bonds were left out of it already
+ * (the label's first atom gives them a lone pair), so a later donor's line was not counted either.
+ */
+function laterJoins(doc: Doc, a: Atom, ext: number, donated: boolean): { taken: number; over: { atom: number; z: number; used: number; max: number }[] } | null {
+  if (!a.label) return null;
+  let taken = 0;
+  const at = new Map<number, number>();
+  for (const bid of doc.adj.get(a.id) ?? []) {
+    const b = doc.bonds.get(bid)!;
+    const ch = b.a1 === a.id ? b.beginAttach : b.a2 === a.id ? b.endAttach : undefined;
+    if (!ch) continue;
+    const toMetal = otherIsMetal(doc, b, a.id);
+    const j = labelJoinAt(a.label, ext, ch, joinValence(b), toMetal);
+    if (!j.k) continue;
+    // (a metal's line to a later N or O gives its lone pair: none of the label's valence, but it was counted in ext unless the metal bonds were left out)
+    if (j.gives) { if (!donated && !outsideValence(b)) taken += joinValence(b); continue; }
+    if (outsideValence(b)) continue;
+    taken += joinValence(b);
+    at.set(j.k, (at.get(j.k) ?? 0) + joinValence(b));
+  }
+  if (!taken && !at.size) return null;
+  const g = labelGraph(a.label, Math.max(0, ext - taken));
+  const over: { atom: number; z: number; used: number; max: number }[] = [];
+  for (const [k, n] of at) {
+    const x = g?.atoms[k];
+    if (!x) continue;
+    const used = (g!.bonds.reduce((t, e) => t + (e.a === k || e.b === k ? e.order : 0), 0)) + (x.hCount ?? 0) + n;
+    const max = maxValence(x.z, x.charge);
+    if (max !== undefined && used > max) over.push({ atom: k, z: x.z, used, max });
+  }
+  return { taken, over };
+}
+
 /** Problems with one atom on its own: too many bonds, an unreadable label, an impossible isotope. */
 export function atomWarnings(doc: Doc, a: Atom): string[] {
   const out: string[] = [];
@@ -113,7 +150,11 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
       // (the label's first atom may give the metal a lone pair: THF's O, DMSO's S)
       // (a bridging OMe or Cl may go past its valence by its bonds to metals)
       // (a contracted group's valence was checked as drawn before it was contracted)
-      const over = metal || a.group ? [] : labelOverValent(a.label, ext, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal);
+      // (a bond at a later atom of the label, the far CH2 of NH2CH2CH2, takes that atom's room, as the
+      // writer joins it there: only the rest count on the first atom, and the later ones on theirs)
+      const later = metal || a.group ? null : laterJoins(doc, a, ext, ext !== bonds);
+      const headExt = later ? Math.max(0, ext - later.taken) : ext;
+      const over = metal || a.group ? [] : [...labelOverValent(a.label, headExt, a.charge).filter((o) => o.atom !== 0 || o.used - o.max > toMetal), ...(later?.over ?? [])];
       if (over.length) {
         const o = over[0];
         const charge = maxValence(o.z, a.charge) === o.max ? a.charge : 0;
