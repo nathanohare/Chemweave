@@ -1,0 +1,2 @@
+Fixed: SI Project: opening a project file whose files or folders had to be renamed, such as Scheme 1: overview.cdxml or aux.pdf, now gives the project's figures, attachments and other references the new names, so it still finds them, in the desktop app and the web version.
+Fixed: Batch Convert, Save Workspace and the desktop app's new folders and moves now keep clear of every name Windows keeps for a device, such as CLOCK$, CONIN$ and COM¹, as SI projects do.
