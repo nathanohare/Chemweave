@@ -3,7 +3,7 @@
 // formula, mass and stereo come out right; "R"-type labels become dummy atoms.
 
 import { attachCode } from './attach-codes';
-import { Doc, isMetalAtom, joinValence, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
+import { Doc, isMetalAtom, joinValence, otherIsMetal, outsideValence, radicalElectrons, type Bond, type EnhancedStereo, type Shape } from '../model';
 import { metalCarbonyl } from './hapto';
 import { SYMBOLS, elementNumber, hasImplicitH, implicitHydrogens, isMetal, leadingMetal, maxValence, negativeChargeSite, valenceOfBonds } from './elements';
 import { CARBONYL_AS_DRAWN, CARBONYL_LIGAND, NICKNAMES, atomLabelGraph, isCarbonylLabel, isGenericLabel, kekulize, labelAtomAt, labelDonates, labelGraph, labelJoinAt, readAsWritten, MiniGraph } from './labels';
@@ -401,9 +401,9 @@ export function shownValence(doc: Doc, id: number, label: string, z: number, cha
   const shown = labelHydrogens(label, z);
   if (shown === null || z === 1) return undefined;
   // (tin, lead, aluminium: the hydrogens the label shows, which the engine would count otherwise, CH3SnH3 not CH3SnH)
-  if (STATED_H(z)) {
+  if (STATED_H(z) && shown) {
     const orders = (doc.adj.get(id) ?? []).map((bid) => doc.bonds.get(bid)!).filter((b) => !outsideValence(b) && !dative.has(b.id)).map((b) => b.order);
-    if (!shown || orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
+    if (orders.some((o) => o !== 1 && o !== 2 && o !== 3)) return undefined;
     return statedValence({ z, hCount: shown, charge }, orders.reduce((t, o) => t + o, 0));
   }
   if (!hasImplicitH(z)) return undefined;
@@ -536,7 +536,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     const L = labelAt.get(id);
     const i = !L ? 0 : id === b.a1 ? b.beginAttach : id === b.a2 ? b.endAttach : 0;
     // (a dative bond takes none of the atom's valence, any other its order)
-    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) ? 0 : joinValence(b)) : null;
+    const k = L && i ? labelAtomAt(L.label, L.ext, i, dative.has(b.id) ? 0 : joinValence(b), otherIsMetal(doc, b, id)) : null;
     return L && k !== null && k < L.n ? L.base + k : attach.get(id)!;
   };
   const unknown: string[] = [];
@@ -1013,14 +1013,16 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
         const k = endOf(id, xb) - base;
         if (k > 0 && k < g.atoms.length) { const v = valenceOfBonds([kekule.get(xb.id) ?? xb.order]); used[0] -= v; used[k] += v; }
       }
-      for (const kb of kekulize(g)) { used[kb.a] += kb.order; used[kb.b] += kb.order; }
+      // (a coordination bond, order 9 in a saved file, takes none of either atom's valence)
+      const coordAt = g.atoms.map(() => 0);
+      for (const kb of kekulize(g)) { used[kb.a] += kb.order; used[kb.b] += kb.order; if (kb.order === 9) { coordAt[kb.a] += 9; coordAt[kb.b] += 9; } }
       g.atoms.forEach((ga, k) => {
         if (ga.hCount === undefined || ga.dummy) return;
         if (!hasImplicitH(ga.z) || ga.z === 50) {
           // (hydrogens written on an element the engine counts otherwise, the SnH2 or PbH2 of a label: kept by its valence)
-          const v = statedValence(ga, used[k], ga.charge + (k === qAt ? q : 0));
-          if (v !== undefined) fixed.set(k, { val: v, rad: 0 });
-          return;
+          const v = statedValence(ga, used[k] - coordAt[k], ga.charge + (k === qAt ? q : 0));
+          if (v !== undefined) { fixed.set(k, { val: v, rad: 0 }); return; }
+          if (!hasImplicitH(ga.z)) return;
         }
         if (!abbreviation) return;
         const missing = implicitHydrogens(ga.z, used[k], ga.charge + (k === qAt ? q : 0)) - ga.hCount;

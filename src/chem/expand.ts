@@ -130,7 +130,7 @@ export function oneBondSmiles(doc: Doc, a: Atom): string | null {
   // (only where the writer joins it there: a label read from its text, or kept with a group that is that text)
   const g = atomLabelGraph(a, own);
   if (!g || (a.group && !readAsWritten(labelGraph(a.label, own), g))) return read;
-  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b));
+  const k = j ? j.k : labelAtomAt(a.label, own, at, joinValence(b), otherIsMetal(doc, b, a.id));
   if (k === null || k === 0) return read;
   // A contracted label, or one with its own charge (which the writer keeps on its first atom), joined
   // at a later atom can't be drawn out from there here: left as it is, not drawn joined wrongly

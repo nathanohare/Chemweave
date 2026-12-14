@@ -606,7 +606,7 @@ export function countElectrons(doc: Doc, atomId: number): MetalCount[] {
       const g = atomLabelGraph(a, 0);
       if (labelDonates(a.label, others, a.group ? g : undefined)) { for (const b of plain) pair(id, metalOf(b), a.label); continue; }
       // (a metal's line to a later atom of the label that gives its lone pair, the N of CH2NH2 or the P
-      // of CH2PMe2 (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
+      // of CH2OH (labelJoinAt), is an L ligand, as the molfile writer saves it and Expand Label draws it)
       if (!a.group) {
         const ext = others + plain.reduce((s, b) => s + joinValence(b), 0);
         const gives = plain.filter((b) => { const at = b.a1 === id ? b.beginAttach : b.endAttach; return !!at && labelJoinAt(a.label!, ext, at, joinValence(b), true).gives; });

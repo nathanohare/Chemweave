@@ -3,7 +3,8 @@
 // pair as a σ-donor, an L ligand (Clayden, Organic Chemistry, 2nd ed., ch. 4; Miessler, Inorganic
 // Chemistry, 5th ed., ch. 9 and 13; Green, J. Organomet. Chem. 1995, 500, 127). Stannane SnH₄,
 // plumbane PbH₄ and methylstannane CH₃SnH₃ are tin(IV) and lead(IV) hydrides (Greenwood & Earnshaw,
-// Chemistry of the Elements, 2nd ed., ch. 10).
+// Chemistry of the Elements, 2nd ed., ch. 10); alane AlH₃ an aluminum(III) hydride (ch. 7); dimethyl
+// sulfone CH₃SO₂CH₃ a sulfur(VI) compound (ch. 15).
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';
@@ -23,7 +24,7 @@ const formulaOf = (doc: Doc): string => {
 };
 
 describe('Check Structure counts a bond at a later atom of a label on that atom', () => {
-  // 3-aminopropyl, CH₃–CH₂CH₂NH₂ drawn as NH2CH2CH2 with the line at its last CH2: every atom has its valence
+  // propylamine, CH₃–CH₂CH₂NH₂, drawn as a 2-aminoethyl label NH2CH2CH2 with the line at its last CH2: every atom has its valence
   it('does not say the N of NH2CH2CH2 has 4 bonds when the line meets the far CH2', () => {
     const doc = new Doc();
     let l = 0;
@@ -35,16 +36,19 @@ describe('Check Structure counts a bond at a later atom of a label on that atom'
     expect(warnings.atomWarnings(doc, doc.atoms.get(l)!).filter(warnings.isTooMany)).toEqual([]);
   });
 
-  // a double bond to that CH2 gives its carbon 5 bonds (2 H, the C before it and 2): still a warning
+  // two lines to that CH2 give its carbon 5 bonds (2 H, the C before it and 2): a warning on the carbon
   it('still warns when the later atom has too many bonds', () => {
     const doc = new Doc();
     let l = 0;
     doc.edit('d', () => {
-      const c = doc.addAtom(0, 0, 6), a = doc.addAtom(20, 0, 6, { label: 'NH2CH2CH2' });
-      doc.addBond(c.id, a.id, 2, 'solid', { endAttach: 6 });
+      const c1 = doc.addAtom(0, 0, 6), c2 = doc.addAtom(0, 20, 6), a = doc.addAtom(20, 0, 6, { label: 'NH2CH2CH2' });
+      doc.addBond(c1.id, a.id, 1, 'solid', { endAttach: 6 });
+      doc.addBond(c2.id, a.id, 1, 'solid', { endAttach: 6 });
       l = a.id;
     });
-    expect(warnings.atomWarnings(doc, doc.atoms.get(l)!).filter(warnings.isTooMany).length).toBeGreaterThan(0);
+    const too = warnings.atomWarnings(doc, doc.atoms.get(l)!).filter(warnings.isTooMany);
+    expect(too.length).toBe(1);
+    expect(too[0]).toMatch(/^C\b/);
   });
 });
 
@@ -65,6 +69,22 @@ describe('the molfile writer keeps the hydrogens a tin or lead label states', ()
     });
     expect(formulaOf(doc)).toBe('CH6Sn');
   });
+
+  it('writes AlH3 as alane', () => {
+    const doc = new Doc();
+    doc.edit('d', () => { doc.addAtom(0, 0, 13, { label: 'AlH3' }); });
+    expect(formulaOf(doc)).toBe('AlH3');
+  });
+
+  // a bare Sn with three methyls states no hydrogen: the trimethyltin radical, (CH₃)₃Sn, C₃H₉Sn
+  it('adds no hydrogen to a bare Sn label', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const sn = doc.addAtom(0, 0, 50, { label: 'Sn' });
+      for (const [x, y] of [[20, 0], [-10, 17], [-10, -17]]) doc.addBond(doc.addAtom(x, y, 6).id, sn.id);
+    });
+    expect(formulaOf(doc)).toBe('C3H9Sn');
+  });
 });
 
 describe('a line to the S of CH2SCH3 joins the first carbon, as a thioether S has no room', () => {
@@ -76,6 +96,16 @@ describe('a line to the S of CH2SCH3 joins the first carbon, as a thioether S ha
       doc.addBond(c.id, a.id, 1, 'solid', { endAttach: 3 });
     });
     expect(formulaOf(doc)).toBe('C3H8S');
+  });
+
+  // CH₃–SO₂CH₃ drawn as CH3SO2 with the line at its S: dimethyl sulfone, C₂H₆O₂S, the S already past its lowest valence
+  it('still joins a line to the S of a sulfone label at the S', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const c = doc.addAtom(0, 0, 6), a = doc.addAtom(20, 0, 6, { label: 'CH3SO2' });
+      doc.addBond(c.id, a.id, 1, 'solid', { endAttach: 3 });
+    });
+    expect(formulaOf(doc)).toBe('C2H6O2S');
   });
 });
 
