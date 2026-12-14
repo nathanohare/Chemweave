@@ -70,6 +70,17 @@ describe('the molfile writer keeps the hydrogens a tin or lead label states', ()
     expect(formulaOf(doc)).toBe('CH6Sn');
   });
 
+  // methyl on PtHCl(PPh₃)₂, a platinum(II) hydride (Chatt & Shaw, J. Chem. Soc. 1962, 5075): CH₃ + Pt, H, Cl and
+  // two P(C₆H₅)₃, C₃₇H₃₄ClP₂Pt, keeping the Pt–H
+  it('keeps the hydride of a bonded PtHCl(PPh3)2 label', () => {
+    const doc = new Doc();
+    doc.edit('d', () => {
+      const c = doc.addAtom(0, 0, 6), pt = doc.addAtom(20, 0, 78, { label: 'PtHCl(PPh3)2' });
+      doc.addBond(c.id, pt.id);
+    });
+    expect(formulaOf(doc)).toBe('C37H34ClP2Pt');
+  });
+
   it('writes AlH3 as alane', () => {
     const doc = new Doc();
     doc.edit('d', () => { doc.addAtom(0, 0, 13, { label: 'AlH3' }); });
