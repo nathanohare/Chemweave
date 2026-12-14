@@ -1,0 +1,1 @@
+Fixed: Number Compounds: a start of 0 is refused for letters and roman numerals instead of giving the first ID twice, and opening it under a caption with a huge number no longer freezes the app while it writes that number in roman numerals.

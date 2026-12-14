@@ -42,9 +42,14 @@ export function letterId(n: number): string {
   return out;
 }
 
-/** Roman numerals in lower case: 1 is i, 4 is iv, 14 is xiv. */
+/**
+ * Roman numerals in lower case: 1 is i, 4 is iv, 14 is xiv. Past MMMCMXCIX (ROMAN_MOST), which the
+ * usual seven letters can't write, the number in digits: counting out a trillion m's would never end
+ * (a caption numbered 10¹² gives the next number to start from).
+ */
 export function romanId(n: number): string {
   let k = Math.max(1, Math.floor(n)), out = '';
+  if (!(k <= ROMAN_MOST)) return Number.isFinite(k) ? String(k) : '';
   for (const [v, r] of [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']] as [number, string][]) {
     while (k >= v) { out += r; k -= v; }
   }
@@ -82,6 +87,8 @@ export function parseIdStart(text: string, style: IdStyle): number | null {
   // (a number past a billion isn't a start: far past it, counting on is no longer exact, two
   // compounds getting one ID, and at 310 digits it never ends; nor is a roman numeral past MMMCMXCIX)
   if (n === null || !Number.isSafeInteger(n) || n > ID_START_MOST) return null;
+  // (nor is 0 for letters or roman numerals, which start at a and i: 0 would give a twice, then b)
+  if (n < 1 && style !== 'numbers' && style !== 'letters') return null;
   return (style === 'roman' || style === 'ROMAN') && n > ROMAN_MOST ? null : n;
 }
 /** The largest place Number Compounds starts counting from: start + count stays exact far beyond it. */
