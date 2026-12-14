@@ -90,6 +90,7 @@ import {
 } from '../design/diagrams';
 import { attachWhereItIs, placeAttached, refitAttached } from './attached';
 import { fullLook, lookCaption, USUAL } from './tied-look';
+import { shownFragments, isHidden } from '../live/visible';
 import { figureHeld, frameAround, frameBox, frameMembers, refitFrames, defaultPad, thingsInside } from './frames';
 import { withCompoundParts } from './compound-parts';
 export { withCompoundParts };
@@ -6448,7 +6449,7 @@ export class Editor {
         drawFocalMark(ctx, { x: x / spot.length, y: y / spot.length }, px, PREVIEW, this.focalLook, true);
       }
     }
-    const frags = this.showFocal ? this.doc.fragments() : this.pickedStructures();
+    const frags = this.showFocal ? shownFragments(this.doc) : this.pickedStructures();
     for (const f of frags) {
       const ids = focalAtoms(this.doc, f);
       if (!ids.length) continue;
@@ -6544,8 +6545,9 @@ export class Editor {
     const doc = this.doc, m = this.measure();
     const none = !this.hasSelection();
     // (nothing picked: everything that can be picked, so hidden and locked things stay where they are)
+    const shown = none && !this.structuresLocked ? new Set(shownFragments(doc).flatMap((f) => [...f])) : new Set<number>();
     const sel = none
-      ? { atoms: new Set(this.structuresLocked ? [] : doc.atoms.keys()), bonds: new Set(this.structuresLocked ? [] : doc.bonds.keys()), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
+      ? { atoms: shown, bonds: new Set([...doc.bonds.values()].filter((b) => shown.has(b.a1) && shown.has(b.a2)).map((b) => b.id)), captions: new Set(visibleCaptions(doc)), arrows: new Set(pickableArrows(doc)), shapes: new Set(pickableShapes(doc)) }
       : this.sel;
     const chosen = joinGroups(doc, units(doc, sel, m));
     // numbers under the chosen structures come along, picked or not
@@ -6574,7 +6576,7 @@ export class Editor {
    */
   autoArrange(): boolean {
     // (quick look first: three or more structures)
-    const frags = this.sel.atoms.size ? this.doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : this.doc.fragments();
+    const frags = this.sel.atoms.size ? this.doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : shownFragments(this.doc);
     if (frags.length < 3) return false;
     const us = this.gridUnits();
     // three or more structures and nothing else (a scheme is Clean Up Reaction's to tidy)
@@ -6710,7 +6712,8 @@ export class Editor {
   /** The structures Clean Up works on: the selected ones, or all of them when no atom is selected. */
   cleanUpTargets(): Set<number>[] {
     const doc = this.doc;
-    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : doc.fragments();
+    // (nothing selected: the structures that are shown, never one hidden in the Selection Pane)
+    const frags = this.sel.atoms.size ? doc.fragments().filter((f) => [...f].some((id) => this.sel.atoms.has(id))) : shownFragments(doc);
     return frags.filter((f) => f.size > 1);
   }
 
@@ -7394,7 +7397,11 @@ export class Editor {
   /** Show or hide the terminal methyls (CH3 or Me, as chosen) of the selection, or of the whole drawing. */
   toggleChainEnds(): string {
     let r = { count: 0, shown: false };
-    this.doc.edit('Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, this.sel.atoms, this.options.methylStyle); });
+    // (nothing selected: the structures that are shown, not one hidden in the Selection Pane)
+    const ids = this.sel.atoms.size ? this.sel.atoms : shownFragments(this.doc).flatMap((f) => [...f]);
+    // (an empty list would mean every atom, the hidden ones too)
+    if (!this.sel.atoms.size && ![...ids].length) return 'No chain ends here: a chain end is a plain carbon with one bond.';
+    this.doc.edit('Terminal Methyls', () => { r = toggleChainEndLabels(this.doc, ids, this.options.methylStyle); });
     if (!r.count) return 'No chain ends here: a chain end is a plain carbon with one bond.';
     this.changed();
     const how = this.options.methylStyle === 'Me' ? 'Me' : 'CH₃';
@@ -9567,18 +9574,20 @@ export class Editor {
    */
   private guideTargets(): GuideTarget[] {
     const out: GuideTarget[] = [];
-    for (const s of this.doc.shapes.values()) if (!this.sel.shapes.has(s.id) && s.kind !== 'line' && s.kind !== 'bracket' && s.kind !== 'symbol') out.push(boxStops(shapeBox(s)));
+    // (nothing hidden in the Selection Pane: it isn't drawn, so nothing lines up with it)
+    for (const s of this.doc.shapes.values()) if (!this.sel.shapes.has(s.id) && !s.hidden && !oleHidden(s) && s.kind !== 'line' && s.kind !== 'bracket' && s.kind !== 'symbol') out.push(boxStops(shapeBox(s)));
     if (this.fitArea) out.push({ ...boxStops(this.fitArea()), open: true });
     // structures, text and arrows line up too (worked out once, when the move starts)
     const m = this.measure();
     const add = (sel: Selection) => { const b = selectionBox(this.doc, sel, m); if (b) out.push(boxStops(b)); };
-    for (const f of this.doc.fragments()) {
+    for (const f of shownFragments(this.doc)) {
       if ([...f].some((id) => this.sel.atoms.has(id))) continue;
       const box = selectionBox(this.doc, { ...emptySel(), atoms: f }, m);
       if (box) out.push({ box, ...this.withFocal(atomStops(this.doc, f), [f]) });
     }
-    for (const c of this.doc.captions.values()) if (!this.sel.captions.has(c.id) && (c.runs.length || !c.ph)) add({ ...emptySel(), captions: new Set([c.id]) });
-    for (const r of this.doc.arrows.values()) if (!this.sel.arrows.has(r.id)) add({ ...emptySel(), arrows: new Set([r.id]) });
+    const held = figureHeld(this.doc).hidden;
+    for (const c of this.doc.captions.values()) if (!this.sel.captions.has(c.id) && !c.hidden && !oleHidden(c) && !held.captions.has(c.id) && (c.runs.length || !c.ph)) add({ ...emptySel(), captions: new Set([c.id]) });
+    for (const r of this.doc.arrows.values()) if (!this.sel.arrows.has(r.id) && !isHidden(r) && !held.arrows.has(r.id)) add({ ...emptySel(), arrows: new Set([r.id]) });
     return out;
   }
 

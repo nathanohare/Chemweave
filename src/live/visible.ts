@@ -39,3 +39,18 @@ export function withoutHidden(d: Doc): Doc {
   out.stereo = frozenStereo(d.stereo, d.atoms.keys(), d.bonds.keys());
   return out;
 }
+
+/**
+ * The structures that are shown: the drawing's structures (Doc.fragments) without those hidden in
+ * the Selection Pane (a ChemDraw object from PowerPoint hidden there, OleMark) or drawn by a hidden
+ * figure. A structure with any hidden atom is left out whole: a command run on the whole drawing,
+ * with nothing selected (Clean Up, Arrange, Match Focal Points, Show Terminal Methyls), leaves
+ * what is hidden as it is, as the person can't see it change.
+ */
+export function shownFragments(d: Doc): Set<number>[] {
+  const all = d.fragments();
+  const held = figureHeld(d).hidden.atoms;
+  const hidden = (id: number): boolean => { const a = d.atoms.get(id); return !!a && (isHidden(a) || held.has(id)); };
+  if (!held.size && ![...d.atoms.values()].some(isHidden)) return all;
+  return all.filter((f) => ![...f].some(hidden));
+}
