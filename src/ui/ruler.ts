@@ -220,6 +220,8 @@ export class Ruler {
     const p = this.geo.para;
     switch (d.grip.kind) {
       case 'first': case 'hang': case 'left': {
+        // (a grip that could not move, as a paragraph already past the right indent, is no change and no undo step)
+        if (m.left === (p.indent ?? 0) && m.first === (p.indent ?? 0) + (p.list ? 0 : p.firstLine ?? 0)) break;
         const firstLine = m.first - m.left;
         this.host.setParas(p.list ? { indent: m.left || undefined } : { indent: m.left || undefined, firstLine: Math.abs(firstLine) < 0.01 ? undefined : firstLine }, 'indent');
         break;
@@ -280,9 +282,10 @@ export class Ruler {
     // the tab stops
     ctx.strokeStyle = '#1d2330';
     ctx.lineWidth = 1.5;
-    // (a stop dragged off the ruler is left out of the marks, so it is drawn faint from the stops as they were: not the one after it)
+    // (a stop dragged off the ruler is left out of the marks, so it is drawn faint, where it was dragged to, from the stops as they were: not the one after it)
     const off = this.drag?.grip.kind === 'tab' && this.drag.off ? this.drag.grip.i : -1;
-    (off >= 0 ? [...(g.para.tabs ?? [])] : m.tabs).forEach((t, i) => {
+    const drawn = off >= 0 ? (g.para.tabs ?? []).map((t, i) => (i === off ? { ...t, pos: Math.max(1, Math.min(width, this.ptAt(this.drag!.x, this.drag!.free))) } : t)) : m.tabs;
+    drawn.forEach((t, i) => {
       const x = Math.round(this.xAt(t.pos)) + 0.5;
       const ghost = i === off;
       ctx.globalAlpha = ghost ? 0.3 : 1;

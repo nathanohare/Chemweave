@@ -755,7 +755,7 @@ export class ReferencesDialog {
     if (!p && h.panel) {
       p = h.panel({
         // (only its own: the same reference picked in another group, as in a file and in My Library, isn't counted again)
-        picked: () => h.refs().filter((r) => this.selected.has(rowKey(h.key, r.id))),
+        picked: () => (this.holder(h.key)?.refs() ?? []).filter((r) => this.selected.has(rowKey(h.key, r.id))),
         select: (ids) => { this.group = h.key; this.selected = new Set(ids.map((id) => rowKey(h.key, id))); this.anchor = [...this.selected][0] ?? null; this.fill(); },
         refresh: () => this.fill(),
         flash: (msg, ms) => this.host.flash(msg, ms),
