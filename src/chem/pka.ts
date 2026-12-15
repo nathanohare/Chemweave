@@ -152,8 +152,13 @@ export function estimatePka(json: string): PkaSite[] {
         if (hs[x]) return 'OH';
         // an exocyclic =O on an aromatic ring carbon (a pyridone's C=O) is no ether O: with the ring N
         // on that carbon it is a vinylogous amide, so it takes the amide's constants (CONH2, Table I
-        // of the Chem. Rev. 1991 survey), not a ketone's
-        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) return 'CONR2';
+        // of the Chem. Rev. 1991 survey), not a ketone's; with a ring O there (a 2-pyrone or a
+        // coumarin) it is a lactone's C=O, so an ester's (CO2Me), and with neither a ketone's
+        if (others.length === 0 && arom.has(from) && nb[x].some(([b, bo]) => b === from && bo === 2)) {
+          const ring = heavy(from).filter((b) => b !== x && arom.has(b));
+          if (ring.some((b) => z[b] === 7)) return 'CONR2';
+          return ring.some((b) => z[b] === 8) ? 'CO2R' : 'COR';
+        }
         if (others.some(isCarbonyl)) return 'OCOR';
         if (others.some((b) => arom.has(b))) return 'OAr';
         return 'OR';

@@ -718,7 +718,8 @@ export class LabCalculatorPane {
       if (src !== neat) write(neat, r.neatMl);
       if (src !== soln) write(soln, r.solutionMl);
       const lim = read(limiting);
-      if (lim && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
+      // (equivalents typed are kept as typed, not marked as calculated: clearing the limiting reagent leaves them)
+      if (lim && !equivTyped && document.activeElement !== equiv.input && !(this.look === 'guided' && guidedKnown === 'equiv')) {
         write(equiv, r.mmol / lim);
         equivCalculated = true;
       }
