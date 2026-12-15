@@ -340,7 +340,8 @@ export function estimatePka(json: string): PkaSite[] {
         // boric acid itself, B(OH)3, a Lewis acid that takes OH− rather than losing a proton: its
         // measured pKa, 9.27 (CRC Handbook of Chemistry and Physics, 84th ed., Dissociation
         // Constants of Inorganic Acids and Bases, 20 °C), as the Acids and Bases table uses
-        if (deg(c) === 3 && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
+        // (B itself with no H and no charge: [BH-](O)(O)O, a hydroxyborohydride, is not boric acid)
+        if (deg(c) === 3 && !hs[c] && !chg[c] && heavy(c).every((b) => z[b] === 8 && hs[b] && deg(b) === 1)) { add(a, 'acid', 9.27, 'boric acid'); continue; }
         // a boronic acid has one B–C bond; borate esters have none, and a borinic acid, R2B–OH,
         // two: the rules have no value for them
         if (heavy(c).filter((b) => z[b] === 6).length !== 1) continue;

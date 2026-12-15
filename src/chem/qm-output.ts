@@ -830,7 +830,8 @@ function ownBasisMethod(method: string): boolean {
  * cluster or another wavefunction method.
  */
 function takesDispersion(method: string): boolean {
-  return !/-(?:d\d?|v|nl)$|d3$/i.test(method) && !/^(?:hf|mp[234]|.*-mp2|ccsd.*|dlpno-.*|lpno-.*|qcisd.*|cisd?|casscf|nevpt2|caspt2|mrci|cepa.*)$/i.test(method);
+  // (a correction written in the name with its damping, B3LYP-D3(BJ) or B3LYP-D3BJ, is one too)
+  return !/-(?:d\d?|v|nl)$|d3$|-d3\(?bj\)?$/i.test(method) && !/^(?:hf|mp[234]|.*-mp2|ccsd.*|dlpno-.*|lpno-.*|qcisd.*|cisd?|casscf|nevpt2|caspt2|mrci|cepa.*)$/i.test(method);
 }
 
 /** The level written the way papers do. */
@@ -863,7 +864,8 @@ function orcaLevel(input: string[]): OrcaLevel {
       else if (!solv) solv = model;
       continue;
     }
-    if (/^(def2|ma-def2|(aug-)?cc-p|6-31|6-311|sto-|pcseg|x2c-|sarc)/.test(l)) { if (!basis) basis = basisName(w); continue; }
+    // (the Pople sets 3-21G and 6-21G too: a basis the list didn't know was taken for no basis, and the job before's kept)
+    if (/^(def2|ma-def2|(aug-)?cc-p|3-21|6-21|6-31|6-311|sto-|pcseg|x2c-|sarc)/.test(l)) { if (!basis) basis = basisName(w); continue; }
     if (!method) method = methodName(w);
   }
   const block = input.join('\n');

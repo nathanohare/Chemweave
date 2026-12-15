@@ -6,6 +6,7 @@
 import { charBefore } from '../../regex-behind';
 import { MULT_WORD, multParts, peakCount } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
+import { nmrSolventOf } from './known-peaks';
 
 export type CheckNucleus = '1H' | '13C';
 
@@ -225,6 +226,9 @@ function parseBlock(text: string, nuc: CheckNucleus): MeasuredList {
     out.sf = Number(head[2].replace(',', '.'));
     const sol = /(CDCl3|CD2Cl2|DMSO-d6|\(CD3\)2SO|\[D6\]DMSO|\[D6\]acetone|\[D4\]methanol|\[D6\]benzene|\[D3\]acetonitrile|\[D8\]THF|\[D8\]toluene|\[D5\]pyridine|CD3OD|methanol-d4|acetone-d6|\(CD3\)2CO|C6D6|benzene-d6|CD3CN|acetonitrile-d3|D2O|THF-d8|toluene-d8|pyridine-d5)/i.exec(head[1] + head[3]);
     if (sol) out.solvent = normalizeSolvent(sol[1]);
+    // (else a part of the header naming one as the Knowledge Base and known peaks do: chloroform-d,
+    // MeOD, dimethyl sulfoxide-d6, deuterium oxide, C5D5N)
+    else for (const part of `${head[1]},${head[3]}`.split(/[,;]/)) { const k = nmrSolventOf(part.trim()); if (k) { out.solvent = k; break; } }
   }
   let body = head ? text.slice(head.index + head[0].length) : text;
   // (a frequency outside brackets, "13C NMR, 100.6 MHz, δ 170.5", is no shift)
@@ -313,7 +317,8 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // "J = 15.9 Hz, 7.1 Hz" (or "15.9 Hz and 7.1 Hz", "15.9 Hz & 7.1 Hz": an "and" or "&" after Hz)
   // puts later values outside the first match
   // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
-  const later = [...s.matchAll(/(?:^|(?:^|\D),)\s*(\d+(?:[.,]\d+)?)\s*Hz/g), ...s.matchAll(/Hz\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*Hz)/g)];
+  // (the comma's own check looks behind, so the Hz just read isn't taken from the next value: "15.9 Hz, 7.1 Hz, 2.0 Hz")
+  const later = [...s.matchAll(/(?:^|(?<!\d),)\s*(\d+(?:[.,]\d+)?)\s*Hz/g), ...s.matchAll(/Hz\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*Hz)/g)];
   for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
   const n = peakCount(s, nuc === '1H' ? 'H' : 'C');
@@ -452,6 +457,8 @@ function findings(list: MeasuredList, rows: PredictedRow[], m: RowMatch[], extra
     const p = list.peaks[e.peak];
     const solvent = e.maybe && (e.maybe === 'Water' || e.maybe.startsWith('Residual'));
     if (solvent) out.push({ severity: 'info', peak: e.peak, text: `${peakName(p, nuc)}: ${e.maybe === 'Water' ? 'water' : e.maybe!.replace('Residual', 'residual')}.` });
+    // (part of a peak counted for more than one, one carbon of a "128.5 (2C)", says how much: the rest matched)
+    else if (p.n !== undefined && e.n > 0 && e.n < p.n) out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)}: ${+e.n.toFixed(2)}${unit} of its ${+p.n.toFixed(2)}${unit} ${e.n === 1 ? 'has' : 'have'} no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
     else out.push({ severity: 'bad', peak: e.peak, text: `${peakName(p, nuc)} has no match in the structure.${e.maybe ? ` ${e.maybe}?` : ''}` });
   }
   m.forEach((x, k) => {
