@@ -218,8 +218,15 @@ export class FindInFilesWindow {
       const named = this.label ? `${this.label}: ` : '';
       const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
       const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
-      const got = typeof tail === 'string' ? tail
+      let got = typeof tail === 'string' ? tail
         : await this.host.toSmiles(named && typed.startsWith(named) ? typed.slice(named.length).trim() : typed.replace(/^[^:\s]{1,12}:\s+/, ''));
+      // (the name with the space after it taken out, "c1:CCO": read whole first, as a SMILES can start
+      // that way, then without the name)
+      const bare = this.label ? `${this.label}:` : '';
+      if (typeof got !== 'string' && bare && typed.startsWith(bare) && !typed.startsWith(named) && typed.length > bare.length) {
+        const again = await this.host.toSmiles(typed.slice(bare.length).trim());
+        if (typeof again === 'string') got = again;
+      }
       if (typeof got !== 'string') { this.host.flash(got.error, 8000); this.status.textContent = was; return; }
       if (this.stop) { this.status.textContent = 'Stopped.'; return; }
       smiles = got;

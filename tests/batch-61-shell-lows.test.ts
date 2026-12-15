@@ -71,4 +71,28 @@ describe('Find Structure in Files', () => {
     await w.search();
     expect(asked).toEqual(['c1:ccccc1']);
   });
+
+  it('still takes the name off when only the space after it was deleted', async () => {
+    const asked: string[] = [];
+    const host: FindInFilesHost = {
+      flash: () => {},
+      pickFolder: async () => '/f',
+      listFolder: async () => ({ files: [], complete: true }),
+      selected: async () => 'nothing selected',
+      // (ethanol, CCO, is read; the name in front of it is not a structure)
+      toSmiles: async (t) => { asked.push(t); return t === 'CCO' ? t : { error: 'not a structure' }; },
+      deps: { read: async () => new Uint8Array(), found: async () => [], smiles: async (m) => m, contains: async (_q, s) => s.map(() => false) },
+      index: { read: async () => ({ version: 1, files: {} }) as never, write: async () => {} },
+      open: async () => {},
+      lastFolder: { get: () => '/f', set: () => {} },
+    };
+    document.body.replaceChildren();
+    const w = new FindInFilesWindow(host);
+    await w.open({ smiles: 'CC', label: 'Compound 5' });
+    const q = document.querySelector<HTMLInputElement>('input[aria-label=Structure]')!;
+    q.value = 'Compound 5:CCO';
+    q.dispatchEvent(new Event('input', { bubbles: true }));
+    await w.search();
+    expect(asked[asked.length - 1]).toBe('CCO');
+  });
 });
