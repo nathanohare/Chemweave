@@ -52,12 +52,14 @@ const NOT_A_CHANGE_NAME = /^(cancel|close|×|✕|help)$/i;
 // object, which hears every press first.
 // (each one kept, so a window counts only those it could be behind: a card left open in another
 // window under it, such as the Knowledge Base's Sources card opened by keyboard, is not in its way)
-let popupsAtPress: Element[] = [];
+// (the window each is in is read now, while it is still there: a pop-up closes itself from a capturing
+// listener on the page, before the window hears of the press, and is then in no window at all)
+let popupsAtPress: (HTMLDialogElement | null)[] = [];
 if (typeof window !== 'undefined') {
-  window.addEventListener('pointerdown', () => { popupsAtPress = [...document.querySelectorAll(POPUP)]; }, true);
+  window.addEventListener('pointerdown', () => { popupsAtPress = [...document.querySelectorAll(POPUP)].map((p) => p.closest('dialog')); }, true);
 }
 /** Whether a pop-up open when the press began belongs to window `d` or to the page, not to another window. */
-const popupFor = (d: HTMLDialogElement): boolean => popupsAtPress.some((p) => d.contains(p) || !p.closest('dialog'));
+const popupFor = (d: HTMLDialogElement): boolean => popupsAtPress.some((host) => !host || d.contains(host));
 
 /** A field that counts: not a search box, nor one in a part marked as changing nothing (the keyboard picture's Shortcut context). */
 function fieldOf(el: Element | null): Element | null {

@@ -100,4 +100,9 @@ describe('Crystal Structure: a formula with deuterium', () => {
     expect(crystal.formulaOf([{ el: 'O' }, { el: 'D' }, { el: 'D' }])).toBe('D2O');
     expect(crystal.formulaOf([{ el: 'C' }, { el: 'D' }, { el: 'Cl' }, { el: 'Cl' }, { el: 'Cl' }])).toBe('CDCl3');
   });
+
+  it('counts a hydrogen site shared by H and D, half each, as one atom', () => {
+    // (one site refined as half H, half D is one hydrogen: not one H and one D)
+    expect(crystal.formulaOf([{ el: 'C' }, { el: 'Cl' }, { el: 'Cl' }, { el: 'Cl' }, { el: 'H', occ: 0.5 }, { el: 'D', occ: 0.5 }])).toBe('CHCl3');
+  });
 });

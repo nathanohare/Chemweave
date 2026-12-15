@@ -606,14 +606,25 @@ export function formulaOf(atoms: { el: string; part?: string; occ?: number; xyz?
     const copies = Math.round(1 / top);
     if (copies >= 2 && Math.abs(copies * top - 1) < 0.02 && [...c.values()].every((k) => k % copies === 0)) top = 1;
   }
+  const hd = { H: 0, D: 0 };
   for (const a of atoms) {
     let w = weight(a);
     if (top > 0 && top < 1) w /= top;
     // (deuterium keeps its own symbol, D, as in D₂O: IUPAC Red Book 2005, IR-3.3.2)
     n.set(a.el, (n.get(a.el) ?? 0) + w);
+    if (a.el === 'H' || a.el === 'D') hd[a.el] += w;
   }
   // (rounded at the end, so 0.6 + 0.4 is one atom; an element whose sites add up to less than half an atom is left out)
   for (const [e, c] of n) { const k = Math.round(c + 1e-6); if (k > 0) n.set(e, k); else n.delete(e); }
+  // (a hydrogen site shared by H and D, half each, is one atom, not one of each: the D is counted
+  // only where most of an atom's share is D, and the hydrogens added up stay as many as before)
+  if (n.has('D')) {
+    const h = hd.H, dd = hd.D;
+    const all = Math.round(h + dd + 1e-6);
+    const d = Math.min(all, Math.ceil(dd - 0.5 - 1e-6));
+    if (d > 0) n.set('D', d); else n.delete('D');
+    if (all - d > 0) n.set('H', all - d); else n.delete('H');
+  }
   // (with carbon: C, then H, then D next to it, as in CDCl₃, then the rest by symbol)
   const rank = (e: string) => (n.has('C') ? ['C', 'H', 'D'].indexOf(e) + 1 || 4 : 0);
   const order = [...n.keys()].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));

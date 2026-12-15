@@ -67,3 +67,15 @@ it('still leaves the window open when the press closes a pop-up on the page', as
   await tick();
   expect(front.open).toBe(true);
 });
+
+it('closes the window in front when a pinned tip in the window under it closes itself on the press', async () => {
+  const under = win('<h2>Under</h2><div class="info-pop">A pinned tip</div>');
+  const tip = under.querySelector('.info-pop')!;
+  const front = win('<form method="dialog"><h2>Draw</h2><p class="ask-buttons"><button value="cancel">Cancel</button></p></form>');
+  // (the tip closes itself from the page's own capturing listener, before the window hears the press)
+  addEventListener('pointerdown', () => tip.remove(), { capture: true, once: true });
+  await tick();
+  clickAt(front, 20, 20);
+  await tick();
+  expect(front.open).toBe(false);
+});
