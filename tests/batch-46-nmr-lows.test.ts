@@ -18,6 +18,11 @@ describe('Check NMR Data: a name or a note before the multiplicity', () => {
     }
     const [l2] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 5.10 (1H, D2O exchangeable, br s).');
     expect(l2.peaks[0].mult).toBe('br s');
+    // still read: a compact multiplicity with its count after a name, and none in a name alone
+    const [l3] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 3.70 (OMe, s3H).');
+    expect(l3.peaks[0].mult).toBe('s');
+    const [l4] = parsePeakLists('1H NMR (400 MHz, CDCl3) δ 1.32 (t‑Bu, 9H).');
+    expect(l4.peaks[0].mult ?? null).toBeNull();
   });
 });
 
@@ -25,6 +30,7 @@ describe('Check NMR Data: the hydrogen count after a J labeled with its nuclei a
   it('reads 2H in "dt, J 1H–19F = 47.4 Hz, 2H", not 1 from the 1H', () => {
     expect(peakCount('dt, J 1H–19F = 47.4 Hz, 2H', 'H')).toBe(2);
     expect(peakCount('d, J 13C–19F = 245 Hz', 'C')).toBeNull();
+    expect(peakCount('d, J 7Hz, 2H', 'H')).toBe(2);
   });
 });
 
