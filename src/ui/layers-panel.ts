@@ -195,8 +195,9 @@ export class LayersPanel {
   private topRows(doc: Doc, now: Picked | undefined): HTMLElement[] {
     const picked = (k: keyof Picked, ids: number[]) => !!now && ids.length > 0 && ids.every((id) => now[k].includes(id));
     const rows: HTMLElement[] = [];
-    // (a hidden figure's text, arrows and structures go with the figure's own row, not rows of their own: figureHeld)
-    const fig = figureHeld(doc).hidden;
+    // (a hidden or locked figure's text, arrows and structures go with the figure's own row, not rows of their own,
+    // which would pick them for Delete: figureHeld, whose locked parts include the hidden ones)
+    const fig = figureHeld(doc).locked;
     for (const c of doc.captions.values()) {
       if (fig.captions.has(c.id)) continue;
       const gone = !!c.hidden || !!c.ole?.hidden;
@@ -211,8 +212,8 @@ export class LayersPanel {
     // structures, top to bottom as they sit on the slide
     // (not a hidden figure's, an energy diagram's or a Newman projection's, which isn't drawn: figureHeld)
     // (nor a locked figure's, whose row would pick it for Delete: it goes with the figure's row too)
-    const held = fig.atoms, locked = figureHeld(doc).locked.atoms;
-    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id) || locked.has(id)))
+    const held = fig.atoms;
+    const frags = doc.fragments().map((f) => [...f]).filter((f) => f.length && !f.every((id) => held.has(id)))
       .map((f) => ({ ids: f, y: Math.min(...f.map((id) => doc.atoms.get(id)!.y)) })).sort((a, b) => a.y - b.y);
     frags.forEach((f, i) => {
       // a ChemDraw object from PowerPoint can be hidden there, so it has the same Show and Hide here (every part of it, in one step)
