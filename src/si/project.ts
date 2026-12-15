@@ -2057,10 +2057,11 @@ export class SiProject {
   textPath(c: SiCompound, key: string): string {
     if (key === 'notes') return join(c.folder, NOTES_FILE);
     // (a field keyed CLOCK$ was kept in CLOCK$.txt before that name was avoided as a Windows
-    // device: a file there is still its own)
+    // device: a file there is still its own, unless one was since made under the new name)
+    const now = join(c.folder, `${safeFilename(key)}.txt`);
     const old = join(c.folder, `${key}.txt`);
-    if (/^clock\$$/i.test(key) && this.present.has(old)) return old;
-    return join(c.folder, `${safeFilename(key)}.txt`);
+    if (/^clock\$$/i.test(key) && this.present.has(old) && !this.present.has(now)) return old;
+    return now;
   }
   /** A compound's text field, as stored (markup.ts). */
   compoundText(c: SiCompound, key: string): string {

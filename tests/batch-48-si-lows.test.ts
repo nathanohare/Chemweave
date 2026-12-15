@@ -36,6 +36,10 @@ describe('SI Project: a field keyed CLOCK$ from an earlier version', () => {
     const c = p2.compounds.find((x) => x.folder === folder)!;
     expect(p2.textPath(c, 'CLOCK$')).toBe(`${folder}/CLOCK$.txt`);
     expect(p2.compoundText(c, 'CLOCK$')).toBe('kept text');
+    // (one made since under the new name is the one used)
+    f.files.set(`${folder}/CLOCK$_.txt`, strToU8('newer text'));
+    const p4 = await SiProject.open(new JournalFolder(f));
+    expect(p4.compoundText(p4.compounds.find((x) => x.folder === folder)!, 'CLOCK$')).toBe('newer text');
     // (with no such file, a new one avoids the device name)
     const { p: p3 } = await openProject();
     expect(p3.textPath(p3.compounds[0], 'CLOCK$')).toBe(`${folder}/CLOCK$_.txt`);
