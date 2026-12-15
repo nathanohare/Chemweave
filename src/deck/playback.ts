@@ -136,7 +136,8 @@ const STAYS_PUT = new Set<string>(['appear', 'fade', 'wipe', 'transparency', 'co
  */
 const covers = (s: Shape, p: Vec): boolean => {
   const solid = (t: number | undefined) => (t ?? 0) < 1;
-  const block = s.kind === 'picture' || s.kind === 'table' ? solid(s.transparency) : (!!s.filled && solid(s.transparency)) || (!!s.picFill && solid(s.picFill.transparency));
+  // (a picture's own Transparency, Format Picture's slider, is its effects' alpha)
+  const block = s.kind === 'picture' ? solid(s.transparency) && solid(s.fx?.alpha) : s.kind === 'table' ? solid(s.transparency) : (!!s.filled && solid(s.transparency)) || (!!s.picFill && solid(s.picFill.transparency));
   return block && shapeHit(s.filled ? s : { ...s, filled: true }, p, 0);
 };
 

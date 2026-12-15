@@ -123,7 +123,8 @@ export class ShowInk {
   cover(on: boolean): void {
     if (on === this.covered) return;
     this.covered = on;
-    this.drawing = null;
+    // (a stroke being drawn is kept, as it would be on letting go)
+    this.commit();
     this.overlay.style.visibility = on ? 'hidden' : '';
     this.use(this.tool);
   }
@@ -131,7 +132,7 @@ export class ShowInk {
   /** Pick a tool (as the bar or the keys do). */
   use(tool: InkTool): void {
     this.tool = tool;
-    this.drawing = null;
+    this.commit();
     if (tool !== 'laser') this.setLaser(null);
     const drawing = tool === 'pen' || tool === 'highlighter' || tool === 'eraser';
     this.overlay.style.pointerEvents = drawing && !this.covered ? 'auto' : 'none';
@@ -242,6 +243,8 @@ export class ShowInk {
   private down(e: PointerEvent): void {
     // (the main button only, and not Control-click on a Mac, that system's right-click)
     if (!dragPress(e)) return;
+    // (a covered screen takes no ink: the press goes to the show)
+    if (this.covered) return;
     e.preventDefault();
     e.stopPropagation();
     this.overlay.setPointerCapture?.(e.pointerId);
@@ -255,6 +258,8 @@ export class ShowInk {
   }
 
   private move(e: PointerEvent): void {
+    // (the pointer can stay captured after the screen is covered: its hidden ink isn't erased or drawn on)
+    if (this.covered) return;
     if (this.tool === 'eraser' && e.buttons & 1) { this.erase(this.toSlide(e)); return; }
     const d = this.drawing;
     if (!d) return;
@@ -266,6 +271,11 @@ export class ShowInk {
 
   private up(e: PointerEvent): void {
     e.stopPropagation();
+    this.commit();
+  }
+
+  /** Keep the stroke being drawn on its slide, and stop drawing. */
+  private commit(): void {
     const d = this.drawing;
     this.drawing = null;
     if (!d) return;
