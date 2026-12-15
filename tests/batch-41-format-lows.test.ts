@@ -6,8 +6,9 @@
 // - Propargyl is C3H3 (propyne C3H4, PubChem, propyne, less one H); as an η³ ligand the anion
 //   C3H3⁻, so (η³-propargyl)PdCl is C3H3ClPd. Allene, propa-1,2-diene, is C3H4 (PubChem,
 //   propadiene), a neutral ligand, so allene on PdCl is C3H4ClPd.
-// - Formamidine is CH4N2 (PubChem, formamidine); the amidinate HN–CH–NH⁻ is CH3N2⁻, and with Cp⁻
-//   (C5H5⁻) on Fe²⁺ the complex is C6H8FeN2 (Elschenbroich, Organometallics, 3rd ed., Wiley-VCH 2006).
+// - Formamidine is CH4N2 (PubChem, formamidine); the amidinate HN–CH–NH⁻ is CH3N2⁻, and
+//   cyclopentadienide is C5H5⁻ (PubChem, cyclopentadienide), so the made-up CpFe(amidinate) here,
+//   Fe²⁺ with the two anions, is CH3N2 + C5H5 + Fe = C6H8FeN2.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createRequire } from 'node:module';
 import { Doc } from '../src/model';

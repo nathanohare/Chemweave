@@ -681,7 +681,7 @@ export function toMolfile(doc: Doc, atomIds: Iterable<number>, name = '', opts: 
     if (!ends.length && c.multi.some(lonePair)) continue;
     // (a cumulated C=C=C drawn on the metal, an η³-allene, is a neutral ligand: left as drawn, not
     // rewritten as an allyl anion with a hydrogen more)
-    if (c.multi.some((m) => inner(m).filter((b) => b.order === 2).length >= 2)) continue;
+    if (ends.length && c.multi.some((m) => inner(m).filter((b) => b.order === 2).length >= 2)) continue;
     // (a ring or chain drawn with a charge already, a pyrrolide's N⁻, is left as drawn: it is the
     // anion already, and a second charge on one of its carbons would make it a dianion)
     if (c.multi.some((m) => doc.atoms.get(m)!.charge)) continue;
