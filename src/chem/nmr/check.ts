@@ -3,10 +3,13 @@
 // which are far from their prediction, which predicted signals are missing, and which measured
 // peaks belong to nothing (with the solvent or impurity they may be).
 
-import { charBefore } from '../../regex-behind';
+import { charBefore, guarded } from '../../regex-behind';
 import { MULT_WORD, multParts, peakCount } from './peak-details';
 import { J_READ, J_VALUE } from './j-label';
 import { nmrSolventOf } from './known-peaks';
+
+/** A J value with its Hz at the start or after a comma that follows no digit ("15.9 Hz, 7.1 Hz"; "7,5 Hz" is one value). */
+const LATER_HZ = guarded(/(?:^|,)\s*(\d+(?:[.,]\d+)?)\s*Hz/g, (m, t) => m[0][0] !== ',' || !/\d/.test(charBefore(t, m.index)));
 
 export type CheckNucleus = '1H' | '13C';
 
@@ -317,8 +320,8 @@ function readParen(s: string, nuc: CheckNucleus): Partial<MeasuredPeak> {
   // "J = 15.9 Hz, 7.1 Hz" (or "15.9 Hz and 7.1 Hz", "15.9 Hz & 7.1 Hz": an "and" or "&" after Hz)
   // puts later values outside the first match
   // (a comma between digits is a decimal comma: "J = 7,5 Hz" is one value, "21,1 Hz and 7,9 Hz" two)
-  // (the comma's own check looks behind, so the Hz just read isn't taken from the next value: "15.9 Hz, 7.1 Hz, 2.0 Hz")
-  const later = [...s.matchAll(/(?:^|(?<!\d),)\s*(\d+(?:[.,]\d+)?)\s*Hz/g), ...s.matchAll(/Hz\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*Hz)/g)];
+  // (the comma's own check looks at the character before it, so the Hz just read isn't taken from the next value: "15.9 Hz, 7.1 Hz, 2.0 Hz")
+  const later = [...s.matchAll(LATER_HZ), ...s.matchAll(/Hz\s*(?:and|&)\s*(\d+(?:[.,]\d+)?)(?=\s*Hz)/g)];
   for (const m of later) { const v = Number(m[1].replace(',', '.')); if (!js.includes(v)) js.push(v); }
   if (js.length) out.j = js.filter((x) => Number.isFinite(x) && x > 0).sort((a, b) => b - a);
   const n = peakCount(s, nuc === '1H' ? 'H' : 'C');

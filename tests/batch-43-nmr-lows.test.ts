@@ -9,6 +9,7 @@ import { nmrReportHtml } from '../src/ui/nmr-panel';
 import { readQmOutput } from '../src/chem/qm-output';
 import { estimatePka } from '../src/chem/pka';
 import { DEUTERATED, DEUTERATED_PREFIX, allMatches } from '../src/si/chemtext';
+import * as siFormat from '../src/si/format';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let RDKit: any;
@@ -67,9 +68,12 @@ describe('ORCA: levels of theory over two jobs', () => {
   ].join('\n');
   it('gives a job naming the 3-21G basis that basis, not the job before\'s', () => {
     expect(readQmOutput(out('! B3LYP D3BJ def2-TZVP Opt', '! MP2 3-21G'), 'h2o.out')!.theory).toMatch(/^MP2\/3-21G\b/);
+    expect(readQmOutput(out('! B3LYP D3BJ def2-TZVP Opt', '! MP2 4-31G'), 'h2o.out')!.theory).toMatch(/^MP2\/4-31G\b/);
   });
   it('gives a method written with its D3(BJ) no D4 from the job before', () => {
     expect(readQmOutput(out('! B3LYP D4 def2-SVP Opt', '! B3LYP-D3BJ def2-SVP'), 'h2o.out')!.theory).not.toMatch(/D3\(BJ\)-D4/);
+    // (and with zero damping: D3ZERO, D3(0))
+    for (const m of ['B3LYP-D3ZERO', 'B3LYP-D3(0)']) expect(readQmOutput(out('! B3LYP D4 def2-SVP Opt', `! ${m} def2-SVP`), 'h2o.out')!.theory).not.toMatch(/-D4/);
   });
 });
 
@@ -87,6 +91,8 @@ describe('SI text: a deuterated solvent written with a Unicode hyphen', () => {
     for (const h of ['-', '‐', '‑']) {
       expect(allMatches(DEUTERATED, `in DMSO${h}d6 at 25 °C`).map((m) => m.groups[2])).toEqual(['6']);
       expect(allMatches(DEUTERATED_PREFIX, `in d6${h}DMSO at 25 °C`).map((m) => m.groups[1])).toEqual(['6']);
+      // (formatted with the hyphen as written: a non-breaking one stays non-breaking)
+      for (const text of [`in DMSO${h}d6 at`, `in d6${h}DMSO at`]) expect(siFormat.plain(siFormat.formatChemistry([{ text }]))).toBe(text);
     }
   });
 });
