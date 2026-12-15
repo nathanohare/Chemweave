@@ -57,6 +57,10 @@ describe('Slide show ▸ a turned shape with a link', () => {
     const { x, y, k } = f.place;
     const at = (px: number, py: number) => f.shapeActionAt(x + px * k, y + py * k, 0)?.link ?? null;
     expect(at(250, 420)).toBe('https://example.org/');
+    // (and its box, which a zoom grows from, is where it shows)
+    const r = f.shapeActionAt(x + 250 * k, y + 420 * k, 0)!.rect;
+    expect((r.x2 - r.x1) / k).toBeCloseTo(40);
+    expect((r.y2 - r.y1) / k).toBeCloseTo(300);
     expect(at(120, 300)).toBeNull();
   });
 });
@@ -96,6 +100,7 @@ describe('Reuse Slides', () => {
       vi.runAllTimers();
       expect(paints.slides).toBe(4);
       document.querySelector('dialog')!.dispatchEvent(new Event('close'));
+      expect(paints.ready).toHaveLength(0);
     } finally {
       vi.useRealTimers();
     }
