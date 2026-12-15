@@ -3309,13 +3309,14 @@ export class Workbook {
    * worked out before those cells were. Work them out again, with the formulas that read them, in
    * the same order, until nothing changes.
    */
-  private settleVolatile(g: Graph, roots = g.volatile): void {
+  private settleVolatile(g: Graph, roots = g.volatile, held?: Set<string>): void {
     if (!roots.length) return;
     const todo = new Set<number>();
     const stack = [...roots];
     while (stack.length) {
       const i = stack.pop()!;
-      if (todo.has(i) || g.loop[i]) continue;
+      // (`held`: cells a trial puts values in, which keep them even when they hold formulas)
+      if (todo.has(i) || g.loop[i] || held?.has(`${g.nodes[i].s.uid}|${g.nodes[i].key}`)) continue;
       todo.add(i);
       for (const j of g.dependents[i]) if (!todo.has(j)) stack.push(j);
     }
@@ -3495,6 +3496,12 @@ export class Workbook {
         plan = this.widenTrialPlan(g, plan, moves, inputs);
         for (const i of plan) keep(g.nodes[i].s);
       }
+      // INDIRECT and OFFSET in the trial read cells their text doesn't name, which may have been
+      // worked out after them: they are worked out again until nothing changes, as in a recalc
+      // (the plan holds them and every formula that reads them, so nothing outside it changes)
+      const inPlan = new Set(plan);
+      const dynamic = g.dynamic.filter((i) => inPlan.has(i));
+      if (dynamic.length) this.settleVolatile(g, dynamic, new Set(inputs.map((i) => `${i.s.uid}|${i.key}`)));
       this.spillMoves = movesBefore;
       return read();
     } finally {
