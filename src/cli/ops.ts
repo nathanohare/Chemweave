@@ -850,10 +850,11 @@ export async function structures(d: Drawing | Doc): Promise<StructureInfo[]> {
     // numbered repeat group drawn out as the Analysis panel does, so CH3-[CH2CH2]3-CH3 is octane
     const x = groups.length ? expandNumbered(doc, ids, groups) : null;
     // (with any ion written as text and grouped with it, BF4- beside a cation, as the Analysis panel's analysisExport has it)
-    let charge = 0;
-    // (as the molfile writes it: an atom's own charge, or the one its label writes, NMe3+)
-    for (const id of ids) { const a = doc.atoms.get(id); if (a) charge += ionCharge(a); }
-    const ions = charge ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
+    // (asked for any structure holding an ion, even when the drawn ions merged here sum to none: a
+    // dication and a drawn anion grouped with a typed one still take the typed one, as in the
+    // Analysis panel. A neutral structure in the group, a methane, takes none)
+    const charged = [...ids].some((id) => { const a = doc.atoms.get(id); return !!a && ionCharge(a) !== 0; });
+    const ions = charged ? groupedIons(doc, ids).filter((c) => !usedIons.has(c.id)) : [];
     for (const c of ions) usedIons.add(c.id);
     const species = ions.length ? placeSpecies(doc, ions) : undefined;
     const raw = x ? smilesMolfile(x.doc, x.ids, species) : smilesMolfile(doc, ids, species);

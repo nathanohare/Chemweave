@@ -101,7 +101,9 @@ export function atomWarnings(doc: Doc, a: Atom): string[] {
   const head = a.label ? atomLabelGraph(a, 1)?.atoms[0] : undefined;
   const z = !a.label ? a.z : head && !head.dummy && LONE_PAIR_DONORS.has(head.z) && doc.inOddAromaticRing(a.id) ? head.z : 6;
   // (a charge lets a ring carbon go without a double bond only in an odd-sized carbocyclic ring: cyclopentadienide, not a phenyl anion or a 2-thienyl anion)
-  const bonds = valenceOfBonds(orders, z, a.label || !a.charge || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
+  // (and one labeled C or CH, as Cp⁻ or fluorenide's C9 may be: the label names the same carbon)
+  const plainCarbon = !a.label || (a.z === 6 && /^CH?$/.test(a.label));
+  const bonds = valenceOfBonds(orders, z, !plainCarbon || !a.charge || !doc.inOddAromaticRing(a.id) ? 0 : a.charge);
   // a label giving a metal a lone pair or π-bond (PPh3, NH3, COD) takes no valence from it
   // (a contracted label stands for the group it keeps, whatever its text says)
   const own = a.group ? atomLabelGraph(a, 0) : undefined;

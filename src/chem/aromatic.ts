@@ -292,7 +292,8 @@ export function kekuleDoubles(doc: Doc, todo: Set<number>, strict = false, writt
   // an atom already double-bonded outside the rings (a quinone's C=O) needs none inside
   const optional = (id: number) => {
     const a = doc.atoms.get(id)!;
-    if (a.z !== 6 || a.charge !== 0 || (strict && a.label)) return true;
+    // (a charge typed in the label, "CH-", counts as the atom's own)
+    if (a.z !== 6 || atomCharge(a) !== 0 || (strict && a.label)) return true;
     return [...(doc.adj.get(id) ?? [])].some((bid) => !todo.has(bid) && ord(doc.bonds.get(bid)!) === 2);
   };
   // (strict: only an atom with room for one more bond takes a double bond, so the neutral O of
@@ -503,7 +504,8 @@ function kekuleRoles(doc: Doc, todo: Set<number>, atoms: number[], written?: Rea
         role = room && !doc.inOddAromaticRing(id) ? 'must' : 'none';
       } else {
         const room = used < 4 && (!a.label || !labelOverValent(a.label, used + 1, a.charge).length);
-        role = !a.charge && room ? 'must' : 'none';
+        // (charged as the atom's own charge or one typed in its label, "CH-": no double bond, as a carbanion)
+        role = !atomCharge(a) && room ? 'must' : 'none';
       }
     } else if (a.label && a.label !== SYMBOLS[a.z]) {
       // (an N⁺ or P⁺ labeled NH or NMe, as in pyridinium, still takes a double bond when its label
