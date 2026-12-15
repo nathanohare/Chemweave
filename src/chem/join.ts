@@ -152,6 +152,15 @@ export function mergeAtom(doc: Doc, keep: number, drop: number): void {
       ...(m.shifts ? { shifts: m.shifts.map(([u, v, w]): [number, number, number] => [one(u), one(v), one(w)]) } : {}),
       ...(m.slides ? { slides: m.slides.map(([[a, b], [c, d]]): [[number, number], [number, number]] => [[one(a), one(b)], [one(c), one(d)]]) } : {}),
     };
+    // (two pairs now naming one atom would make the whole pairing fail: the first is kept)
+    if (next.pairs) {
+      const starts = new Set<number>(), ends = new Set<number>();
+      next.pairs = next.pairs.filter(([a, b]) => {
+        if (starts.has(a) || ends.has(b)) return false;
+        starts.add(a); ends.add(b);
+        return true;
+      });
+    }
     return JSON.stringify(next) === JSON.stringify(m) ? m : next;
   };
   for (const a of [...doc.atoms.values()]) if (a.id !== drop && a.turnMorph && morph(a.turnMorph) !== a.turnMorph) doc.updateAtom(a.id, { turnMorph: morph(a.turnMorph) });
