@@ -40,7 +40,8 @@ let asked = false;
 let spellerFailed = false;
 let project: SiDictionary | null = null;
 let projectWords = new Set<string>();
-let personalSeen = '';
+/** The personal words the speller was last given (null: none given yet, or the project changed). */
+let personalSeen: string | null = null;
 const misspelled = new Map<HTMLElement, Range[]>();
 const formatting = new Map<HTMLElement, { r: Range; issue: Issue; block: Node }[]>();
 const SPELL = 'si-misspelled', FORMAT = 'si-format';
@@ -51,7 +52,8 @@ const supported = (): boolean => typeof CSS !== 'undefined' && 'highlights' in C
 export function setSiDictionary(d: SiDictionary | null): void {
   project = d;
   projectWords = new Set((d?.words ?? []).map((w) => w.toLowerCase()));
-  personalSeen = '';
+  // (given again even when there are none now: an emptied dictionary's words are no longer spelled right)
+  personalSeen = null;
   recheckAll();
 }
 
