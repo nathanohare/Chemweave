@@ -165,8 +165,9 @@ export function parseSymop(text: string): [M3, V3] {
   const rot: M3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   const trans: V3 = [0, 0, 0];
   parts.forEach((part, row) => {
-    // (each part only terms such as -x, +1/2, 2*y or x-y: "foo" is no operation, not a row of zeros)
-    if (!/^[+-]?(?:[\d./]+\*?[xyz]?|[xyz])(?:[+-](?:[\d./]+\*?[xyz]?|[xyz]))*$/.test(part.replace(/\s+/g, ''))) throw new CrystalError(`The symmetry operation “${text}” could not be read.`);
+    // (each part only terms such as -x, +1/2, 2*y or x-y: "foo" is no operation, not a row of zeros;
+    // a number is a decimal or one fraction, so 1/2/3 is no number rather than read as 1/2)
+    if (!/^[+-]?(?:(?:\d+\.?\d*|\.\d+)(?:\/(?:\d+\.?\d*|\.\d+))?\*?[xyz]?|[xyz])(?:[+-](?:(?:\d+\.?\d*|\.\d+)(?:\/(?:\d+\.?\d*|\.\d+))?\*?[xyz]?|[xyz]))*$/.test(part.replace(/\s+/g, ''))) throw new CrystalError(`The symmetry operation “${text}” could not be read.`);
     for (const m of part.replace(/\s+/g, '').matchAll(/([+-]?)([\d./]*)\*?([xyz]?)/g)) {
       const [, sign, coef, v] = m;
       if (!coef && !v) continue;

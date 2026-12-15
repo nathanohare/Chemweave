@@ -7,8 +7,9 @@ export async function molfileOrSmiles(text: string, smilesToMol: (smiles: string
   // a molfile keeps its first lines (its name line may be blank), so it is not trimmed
   if (text.includes('M  END')) return text;
   const t = text.trim();
-  // (a CXSMILES is the SMILES, a space and its |…| extras: enhanced stereo, coordinates)
-  const cx = /^(\S+)\s+(\|[^|]*\|)$/.exec(t);
+  // (a CXSMILES is the SMILES, a space and its |…| extras: enhanced stereo, coordinates. The extras
+  // run to the last bar, as reaction-io.ts cxSmiles reads them for its note: a field may hold a bar)
+  const cx = /^(\S+)\s+(\|.*\|)$/.exec(t);
   if (cx) return smilesToMol(`${cx[1]} ${cx[2]}`).catch(() => null);
   if (!t || /\s/.test(t)) return null;
   return smilesToMol(t).catch(() => null);
