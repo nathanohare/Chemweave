@@ -214,7 +214,8 @@ export class FindInFilesWindow {
       // too, "Compound 5 (crude): …", up to the last ": " when what follows it is a structure;
       // else a short one typed)
       const typed = this.query.value.trim();
-      const named = this.label ? `${this.label}:` : '';
+      // (with the space setQuery writes: a SMILES typed over it that starts like the name, c1:ccccc1, keeps its start)
+      const named = this.label ? `${this.label}: ` : '';
       const cut = named && !typed.startsWith(named) ? typed.lastIndexOf(': ') : -1;
       const tail = cut > 0 ? await this.host.toSmiles(typed.slice(cut + 2).trim()) : null;
       const got = typeof tail === 'string' ? tail
