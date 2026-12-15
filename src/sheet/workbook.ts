@@ -3304,6 +3304,18 @@ export class Workbook {
     this.settleVolatile(this.graph);
   }
 
+  /** Work out these formulas once more: whether any of them came out differently (its value, chemistry failure or spill). */
+  private reworkChanged(g: Graph, ids: number[]): boolean {
+    let changed = false;
+    for (const i of ids) {
+      const n = g.nodes[i];
+      const before = n.s.values.get(n.key), beforeFailure = n.s.chemistryFailures.get(n.key), spillBefore = spilledValues(n.s, n.key);
+      this.evaluateNode(n);
+      if (!sameShown(before, n.s.values.get(n.key)) || beforeFailure !== n.s.chemistryFailures.get(n.key) || !sameSpill(spillBefore, spilledValues(n.s, n.key))) changed = true;
+    }
+    return changed;
+  }
+
   /**
    * INDIRECT and OFFSET read cells their formula's text doesn't name, so they may have been
    * worked out before those cells were. Work them out again, with the formulas that read them, in
@@ -3496,9 +3508,12 @@ export class Workbook {
       for (let pass = 0; pass < TRIAL_SPILL_PASSES; pass++) {
         this.spillMoves = [];
         for (const i of plan) this.evaluateNode(g.nodes[i]);
-        const inPlan = new Set(plan);
-        const dynamic = g.dynamic.filter((i) => inPlan.has(i));
-        if (dynamic.length) this.settleVolatile(g, dynamic, held);
+        if (g.dynamic.length) {
+          const inPlan = new Set(plan);
+          const dynamic = g.dynamic.filter((i) => inPlan.has(i));
+          // (only when one of them comes out differently worked out again: a trial runs many times)
+          if (dynamic.length && this.reworkChanged(g, dynamic)) this.settleVolatile(g, dynamic, held);
+        }
         const moves = this.spillMoves;
         if (!moves.length || pass === TRIAL_SPILL_PASSES - 1) break;
         plan = this.widenTrialPlan(g, plan, moves, inputs);
