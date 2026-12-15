@@ -26,7 +26,7 @@ describe('library structures: a salt keeps the label of the ion it took in', () 
 });
 
 describe('the command line: typed ions grouped with drawn ions that sum to none', () => {
-  it('counts the typed ions too, as the Analysis panel does', async () => {
+  it('counts the typed ions too', async () => {
     // tetramethylammonium and bromide drawn, "K+" and "Cl−" typed, all one group: the formula adds
     // C4H12N+ (tetramethylammonium, N(CH3)4+), Br−, K+ and Cl−, C4H12BrClKN
     const doc = new Doc();
