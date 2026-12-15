@@ -23,7 +23,7 @@ const ctx: unknown = new Proxy({}, {
 (HTMLDialogElement.prototype as unknown as { close: () => void }).close = function (this: HTMLDialogElement) { this.open = false; };
 
 describe('Delete in a ribbon fly-out menu (Align)', () => {
-  it('leaves the drawing\'s selection alone', () => {
+  for (const cls of ['rb-fly-menu', 'rb-group rb-popped']) it(`leaves the drawing's selection alone${cls === 'rb-fly-menu' ? '' : ' (and in a ribbon group dropped down from its button)'}`, () => {
     document.body.innerHTML = '';
     const doc = new Doc();
     // (ethane's two carbons, textbook)
@@ -32,7 +32,7 @@ describe('Delete in a ribbon fly-out menu (Align)', () => {
     const scene = document.createElement('canvas'), overlay = document.createElement('canvas'), host = document.createElement('div');
     host.append(scene, overlay);
     const menu = document.createElement('div');
-    menu.className = 'rb-fly-menu';
+    menu.className = cls;
     menu.setAttribute('role', 'menu');
     const button = document.createElement('button');
     menu.append(button);
