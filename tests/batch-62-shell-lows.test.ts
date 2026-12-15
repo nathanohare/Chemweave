@@ -106,3 +106,28 @@ describe('Crystal Structure: a formula with deuterium', () => {
     expect(crystal.formulaOf([{ el: 'C' }, { el: 'Cl' }, { el: 'Cl' }, { el: 'Cl' }, { el: 'H', occ: 0.5 }, { el: 'D', occ: 0.5 }])).toBe('CHCl3');
   });
 });
+
+describe('Developer ▸ Style Check: Esc', () => {
+  it('finishes the check with only a hidden card on the page (the Knowledge Base keeps its Sources card)', async () => {
+    const { StyleCheck } = await import('../src/ui/style-check');
+    const check = new StyleCheck({ copy: () => {}, context: () => '' });
+    check.start();
+    const card = document.createElement('div');
+    card.className = 'info-pop kb-sources';
+    card.hidden = true;
+    document.body.append(card);
+    expect(check.handleKey(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(true);
+    expect(check.on).toBe(false);
+  });
+
+  it('leaves Esc to a card showing', async () => {
+    const { StyleCheck } = await import('../src/ui/style-check');
+    const check = new StyleCheck({ copy: () => {}, context: () => '' });
+    check.start();
+    const card = document.createElement('div');
+    card.className = 'info-pop';
+    document.body.append(card);
+    expect(check.handleKey(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(false);
+    check.stop();
+  });
+});
